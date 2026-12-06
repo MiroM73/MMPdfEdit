@@ -7,6 +7,15 @@ use crate::app::*;
 use crate::session::{Session, SessionEntry};
 use crate::view::ZoomMode;
 
+/// The tabs whose name contains `filter` (case-insensitive; an empty filter keeps all).
+fn filter_tabs<'a>(sorted: &'a [(usize, String)], filter: &str) -> Vec<&'a (usize, String)> {
+    let needle = filter.trim().to_lowercase();
+    sorted
+        .iter()
+        .filter(|(_, name)| name.to_lowercase().contains(&needle))
+        .collect()
+}
+
 /// The index of the active tab after the tab `from` was moved to `to` (it stays the same document).
 fn active_after_move(active: usize, from: usize, to: usize) -> usize {
     if active == from {
@@ -107,13 +116,36 @@ impl App {
         let to_active = std::mem::take(&mut self.scroll_to_active_tab);
         ui.horizontal(|ui| {
             let list = ui.menu_button("≡", |ui| {
-                for (i, name) in &sorted {
-                    if ui.selectable_label(*i == self.active, name).clicked() {
-                        select = Some(*i);
-                        ui.close();
-                    }
+                let edit = ui.add(
+                    egui::TextEdit::singleline(&mut self.tab_filter)
+                        .hint_text(t!("tab.filter"))
+                        .desired_width(220.0),
+                );
+                if !edit.has_focus() && self.tab_filter.is_empty() {
+                    edit.request_focus();
                 }
+                let shown = filter_tabs(&sorted, &self.tab_filter);
+                if shown.is_empty() {
+                    ui.weak(t!("tab.filter_none"));
+                }
+                // Enter chooses the first match.
+                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                egui::ScrollArea::vertical()
+                    .max_height(400.0)
+                    .show(ui, |ui| {
+                        for (n, (i, name)) in shown.iter().enumerate() {
+                            let clicked = ui.selectable_label(*i == self.active, name).clicked();
+                            if clicked || (enter && n == 0) {
+                                select = Some(*i);
+                                ui.close();
+                            }
+                        }
+                    });
             });
+            if list.inner.is_none() {
+                // The list is closed: the next time it starts without a filter.
+                self.tab_filter.clear();
+            }
             list.response.on_hover_text(t!("tab.sorted"));
             egui::ScrollArea::horizontal()
                 .id_salt("tab_strip")
@@ -324,6 +356,19 @@ mod tests {
                 assert_eq!(moved[now], 'c', "move {from} -> {to}");
             }
         }
+    }
+
+    #[test]
+    fn the_tab_list_is_filtered_by_text() {
+        let tabs = vec![
+            (0, "Alpha.pdf".to_owned()),
+            (1, "Kali Linux.pdf".to_owned()),
+            (2, "kali notes.pdf".to_owned()),
+        ];
+        assert_eq!(filter_tabs(&tabs, "").len(), 3);
+        assert_eq!(filter_tabs(&tabs, "  KALI ").len(), 2);
+        assert_eq!(filter_tabs(&tabs, "pha")[0].0, 0);
+        assert!(filter_tabs(&tabs, "zzz").is_empty());
     }
 
     #[test]

@@ -63,6 +63,8 @@ pub struct App {
     session_structure_changed: bool,
     /// Bring the active tab into view in the tab strip (many tabs scroll).
     scroll_to_active_tab: bool,
+    /// Text typed into the Show Sorted Tabs list to narrow it down.
+    tab_filter: String,
     instance: Option<crate::instance::Server>,
     /// The window title last sent.
     title: String,
@@ -90,6 +92,7 @@ impl App {
             session_written: Instant::now(),
             session_structure_changed: false,
             scroll_to_active_tab: true,
+            tab_filter: String::new(),
             instance: None,
             title: String::new(),
             elevated: crate::elevation::is_elevated(),
