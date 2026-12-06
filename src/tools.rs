@@ -66,7 +66,8 @@ impl Tool for HandTool {
     }
 }
 
-/// Selects text (implemented in issue #7).
+/// Selects text. The selection itself is done by the viewer (`app/search.rs`, issue #7); this
+/// type only names the tool until the tools are routed through the trait (issue #32).
 #[derive(Default)]
 pub struct SelectTextTool;
 

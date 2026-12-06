@@ -136,7 +136,7 @@ impl App {
 
         // Keys and the wheel at the edge of the page. In single page mode pushing on past the end
         // of the page turns it (like PDF-XChange); the keys also scroll when nothing is typed.
-        let typing = ui.ctx().memory(|m| m.focused().is_some());
+        let typing = ui.ctx().text_edit_focused();
         let over = ui.rect_contains_pointer(ui.max_rect());
         let (key_dx, key_dy, wheel) = ui.input(|i| {
             let mut dx = 0.0;

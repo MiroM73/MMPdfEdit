@@ -7,7 +7,7 @@
 //! are never stuck behind a long search and a new search just changes the id the answers are
 //! compared with.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::app::document::DocView;
 use crate::app::*;
@@ -17,6 +17,9 @@ use crate::pdf::{DocId, PageSize};
 
 /// How many pages of text are kept per document (the ones nearest to the current page).
 const KEEP_TEXT_PAGES: usize = 24;
+/// How many pages of a search are with the worker at once: the answers go through the UI, so
+/// one at a time would limit the speed to a page per frame.
+const FIND_WINDOW: usize = 4;
 /// A press this close (points) to a character starts a selection.
 const PICK_DISTANCE: f32 = 20.0;
 
@@ -33,6 +36,9 @@ pub(in crate::app) struct Selection {
 pub(in crate::app) struct TextState {
     pages: HashMap<usize, PageText>,
     pending: HashSet<usize>,
+    /// The pages in view in the last frame: their text is never dropped (else it would be asked
+    /// for again and again).
+    shown: HashSet<usize>,
 }
 
 /// Bring this hit into view (the page text is needed for its position, so it may wait).
@@ -52,12 +58,14 @@ pub(in crate::app) struct FindState {
     /// The search starts at the current page; `sent` pages were asked for so far.
     started_at: usize,
     sent: usize,
+    answered: usize,
     pub running: bool,
     /// Hits by page, in page order.
     hits: BTreeMap<usize, Vec<Hit>>,
     /// The hit the view is at: page and index in that page's list.
     current: Option<(usize, usize)>,
-    token: Option<CancelToken>,
+    /// The jobs sent (the oldest ones are long done); all are cancelled with the search.
+    tokens: VecDeque<CancelToken>,
 }
 
 impl FindState {
@@ -105,6 +113,18 @@ impl FindState {
     }
 }
 
+/// Sends the job for the next page of the search (pages in order from where it started).
+fn send_next(doc: &mut DocView, pdf: &crate::pdf::service::PdfService) {
+    let f = &mut doc.find;
+    let page = (f.started_at + f.sent) % doc.pages.len();
+    f.sent += 1;
+    f.tokens
+        .push_back(pdf.find(doc.id, page, f.search, f.query.clone(), f.options));
+    if f.tokens.len() > 4 * FIND_WINDOW {
+        f.tokens.pop_front();
+    }
+}
+
 /// Asks the worker for the text of a page unless it is known or already asked for.
 pub(in crate::app) fn want_text(
     doc: &mut DocView,
@@ -145,9 +165,10 @@ impl PageOnScreen {
     }
 }
 
-const SELECTION_COLOR: egui::Color32 = egui::Color32::from_rgba_premultiplied(40, 90, 200, 90);
-const HIT_COLOR: egui::Color32 = egui::Color32::from_rgba_premultiplied(120, 95, 0, 120);
-const CURRENT_HIT_COLOR: egui::Color32 = egui::Color32::from_rgba_premultiplied(200, 90, 0, 170);
+const SELECTION_COLOR: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(40, 90, 200, 90);
+const HIT_COLOR: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(255, 200, 0, 110);
+const CURRENT_HIT_COLOR: egui::Color32 =
+    egui::Color32::from_rgba_unmultiplied_const(255, 120, 0, 170);
 
 /// What the select tool does with the pointer this frame, and what is painted over the pages
 /// (hits, selection). `pages` are the pages in view.
@@ -159,6 +180,7 @@ pub(in crate::app) fn text_layer(
     select_tool: bool,
     pdf: &crate::pdf::service::PdfService,
 ) {
+    doc.text.shown = pages.iter().map(|p| p.page).collect();
     for p in pages {
         let hits = doc.find.hits.contains_key(&p.page);
         if hits || select_tool {
@@ -327,11 +349,12 @@ impl App {
             query: query.clone(),
             options,
             started_at: doc.current,
-            sent: 1,
             running: true,
             ..FindState::default()
         };
-        doc.find.token = Some(self.pdf.find(doc.id, doc.current, id, query, options));
+        while doc.find.sent < FIND_WINDOW.min(doc.pages.len()) {
+            send_next(doc, &self.pdf);
+        }
     }
 
     /// F3 / Shift+F3 and the buttons of the bar: the next or the previous hit. Without a search
@@ -385,15 +408,11 @@ impl App {
                 doc.show_hit((page, 0));
             }
         }
-        let n = doc.pages.len();
-        if doc.find.sent < n {
-            let next = (doc.find.started_at + doc.find.sent) % n;
-            doc.find.sent += 1;
-            let (query, options) = (doc.find.query.clone(), doc.find.options);
-            doc.find.token = Some(self.pdf.find(doc_id, next, search, query, options));
-        } else {
-            doc.find.running = false;
+        doc.find.answered += 1;
+        if doc.find.sent < doc.pages.len() {
+            send_next(doc, &self.pdf);
         }
+        doc.find.running = doc.find.answered < doc.pages.len();
     }
 
     pub(in crate::app) fn text_received(
@@ -418,13 +437,16 @@ impl App {
             let mut keep: Vec<usize> = doc.text.pages.keys().copied().collect();
             keep.sort_by_key(|p| p.abs_diff(current));
             keep.truncate(KEEP_TEXT_PAGES / 2);
-            doc.text.pages.retain(|p, _| keep.contains(p) || *p == page);
+            let shown = &doc.text.shown;
+            doc.text
+                .pages
+                .retain(|p, _| keep.contains(p) || shown.contains(p) || *p == page);
         }
     }
 
     /// Ctrl+C with the Select Text tool: the selected text goes to the clipboard.
     pub(in crate::app) fn copy_selection(&mut self, ctx: &egui::Context) {
-        if !self.select_tool_active() || ctx.memory(|m| m.focused().is_some()) {
+        if !self.select_tool_active() || ctx.text_edit_focused() {
             return;
         }
         let copy = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
@@ -539,7 +561,7 @@ impl App {
 impl DocView {
     /// Forgets the hits of the last search (and stops it).
     pub fn clear_find(&mut self) {
-        if let Some(token) = self.find.token.take() {
+        for token in self.find.tokens.drain(..) {
             token.cancel();
         }
         self.find = FindState::default();

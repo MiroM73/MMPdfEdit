@@ -83,7 +83,7 @@ HDC printing and page handles).
   Handlers are not stored in the table: `App::run_action` executes the `Action`. Tests: unique ids and
   shortcuts, every key exists in the built-in languages.
 - **Tools** (`src/tools.rs`): `Tool` receives `PointerEvent`s in page coordinates (points, origin top left)
-  and may paint an overlay; Hand and Select Text are stubs. **Panes** (`src/panes/`): `SidePane` with a
+  and may paint an overlay; Hand and Select Text are done in the viewer (#7, see "Text: select, copy, find"; routing through the trait: #32). **Panes** (`src/panes/`): `SidePane` with a
   `PaneContext`; Thumbnails and Bookmarks are real since #6 (see "Side panes"), Comments is a placeholder (#13).
 - **Undo / redo** (`src/undo.rs`): documents live on the worker, so the stack (UI side) holds plain data, not
   closures; each undo / redo is a job. Small edits store the inverse operation, edits that cannot be
@@ -282,4 +282,6 @@ HDC printing and page handles).
   with `Sense::click_and_drag`); double click selects a word; Ctrl+C (`Event::Copy`, not while a text box has the
   focus) copies. Find: Ctrl+F (bar under the tabs, focus in the box), Enter / Shift+Enter, F3 / Shift+F3, Esc closes
   (and clears the hits), "n of m" count (`m+` while running), match-case option (`Config::find_match_case`).
-- **Not yet:** selection across pages, whole-word search, a results list (pane), Select All.
+- **Not yet:** selection across pages and Select All (#33), whole-word search and a results list (#34), the
+  tools routed through the `Tool` trait (#32). A search keeps 4 page jobs with the worker (`FIND_WINDOW`) so its
+  speed is not tied to the frame rate; the text of pages in view is never evicted from the cache.
