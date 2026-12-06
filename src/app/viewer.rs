@@ -176,15 +176,6 @@ impl App {
                 (ratio.y * layout.content.y - avail.y / 2.0).max(0.0),
             ));
         }
-        if (doc.percent - percent).abs() > 0.01 {
-            // Tiles of another zoom are of no use any more.
-            let pages = &doc.pages;
-            doc.tiles.retain(|k| {
-                pages
-                    .get(k.page)
-                    .is_some_and(|p| view::page_pixels(*p, percent, ppp) == (k.width, k.height))
-            });
-        }
         doc.percent = percent;
         doc.content = layout.content;
 
@@ -324,15 +315,44 @@ impl App {
                     view::tiles_in(pw, ph, min.x, min.y, max.x, max.y)
                 };
                 let visible: Vec<Tile> = area_px(viewport);
+                let spec_of = |tile: Tile| RenderSpec {
+                    doc: doc.id,
+                    page,
+                    width: pw,
+                    height: ph,
+                    tile,
+                    dark,
+                };
+                // Tiles of the page are still missing (after a zoom step, or scrolled to): the
+                // cached tiles of other zooms stand in, scaled, so there is no blank page.
+                if visible.iter().any(|t| !doc.tiles.contains(&spec_of(*t))) {
+                    let stand_ins =
+                        view::placeholders(doc.tiles.keys(), doc.id, page, dark, (pw, ph));
+                    for old in stand_ins {
+                        let frac = view::tile_fractions(old.tile, old.width, old.height);
+                        let size = on_screen.size();
+                        let dest = egui::Rect::from_min_max(
+                            on_screen.min + egui::vec2(frac.min.x * size.x, frac.min.y * size.y),
+                            on_screen.min + egui::vec2(frac.max.x * size.x, frac.max.y * size.y),
+                        );
+                        if !dest.intersects(ui.clip_rect()) {
+                            continue;
+                        }
+                        if let Some(texture) = doc.tiles.get(&old) {
+                            ui.painter().image(
+                                texture.id(),
+                                dest,
+                                egui::Rect::from_min_max(
+                                    egui::pos2(0.0, 0.0),
+                                    egui::pos2(1.0, 1.0),
+                                ),
+                                egui::Color32::WHITE,
+                            );
+                        }
+                    }
+                }
                 for tile in area_px(ahead) {
-                    let spec = RenderSpec {
-                        doc: doc.id,
-                        page,
-                        width: pw,
-                        height: ph,
-                        tile,
-                        dark,
-                    };
+                    let spec = spec_of(tile);
                     wanted.insert(spec);
                     if let Some(texture) = doc.tiles.get(&spec) {
                         let min = on_screen.min + egui::vec2(tile.x as f32, tile.y as f32) / ppp;

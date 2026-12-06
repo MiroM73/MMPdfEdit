@@ -116,7 +116,15 @@ HDC printing and page handles).
   touch the viewport (High) and half a viewport around it (Normal), draws the cached ones, and **cancels**
   the pending requests that are no longer wanted; a tile that still arrives after its request was
   cancelled (already running, or the tab was left) is not cached (#31). Zoom changes keep the middle of the view; tiles of
-  another zoom are dropped. Ctrl + mouse wheel / pinch zoom the document (`zoom_delta`), the View tab of the ribbon has
+  another zoom stay in the cache (the LRU evicts them) and **stand in as a placeholder** (#24): while a visible tile
+  of the page is missing, `view::placeholders` lists the cached tiles of that page / document / dark mode at other
+  zooms of the same shape (furthest zoom first), each is drawn scaled into the same fractions of the page
+  (`view::tile_fractions`, texture filter LINEAR) under the new tiles, so a zoom step shows the old picture scaled
+  instead of a blank page; the stand-ins are touched while used, so the arriving tiles do not evict them. A page
+  that was never rendered (scrolled to quickly) is still blank until its tiles arrive - a low-resolution page
+  preview for that is #44. Budget: a tile is 512 x 512 x 4 = 1 MiB, so the default 128 MB holds 128 tiles; a view
+  needs about 6-20 per zoom at 100 % scaling (more on high-DPI screens, then the old zoom is partly evicted and only
+  part of the placeholder survives). Ctrl + mouse wheel / pinch zoom the document (`zoom_delta`), the View tab of the ribbon has
   Zoom In / Out, Actual Size (Ctrl+1), Fit Page (Ctrl+2), Fit Width (Ctrl+3), Single / Continuous, page
   navigation (PageUp / PageDown, Ctrl+Home / Ctrl+End). The settings (`view_continuous`, `zoom_mode`,
   `zoom_percent`) are remembered in the config; the status bar shows the page and the zoom.

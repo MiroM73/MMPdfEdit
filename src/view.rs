@@ -9,7 +9,8 @@ use std::ops::Range;
 
 use eframe::egui::{Rect, Vec2, pos2, vec2};
 
-use crate::pdf::{PageSize, Tile};
+use crate::pdf::dark::Dark;
+use crate::pdf::{DocId, PageSize, RenderSpec, Tile};
 
 /// Side of a render tile in physical pixels.
 pub const TILE_SIZE: u32 = 512;
@@ -229,6 +230,50 @@ pub fn tiles_in(width: u32, height: u32, x0: f32, y0: f32, x1: f32, y1: f32) -> 
         }
     }
     out
+}
+
+/// Where a tile of a page that was rendered at `width` x `height` pixels lies on the page, as
+/// fractions (0..1) of its size. A tile of another zoom is drawn into the same fractions of the
+/// page as it is shown now, scaled, until the tiles of the right zoom arrive.
+pub fn tile_fractions(tile: Tile, width: u32, height: u32) -> Rect {
+    let (w, h) = (width.max(1) as f32, height.max(1) as f32);
+    Rect::from_min_max(
+        pos2(tile.x as f32 / w, tile.y as f32 / h),
+        pos2((tile.x + tile.w) as f32 / w, (tile.y + tile.h) as f32 / h),
+    )
+}
+
+/// Whether a page rendered at `width` x `height` has the shape of one that is `now` pixels big
+/// (rounding to whole pixels moves the ratio a little; a page of another size does not match).
+pub fn same_shape(width: u32, height: u32, now: (u32, u32)) -> bool {
+    let ratio =
+        (width.max(1) as f32 / height.max(1) as f32) / (now.0.max(1) as f32 / now.1.max(1) as f32);
+    (ratio - 1.0).abs() < 0.03
+}
+
+/// The cached tiles of the page (`doc`, `page`, `dark`) at other zooms that can stand in for the
+/// tiles of `now` while those render, the ones furthest from the current zoom first so that the
+/// closest are drawn last (on top).
+pub fn placeholders<'a>(
+    cached: impl Iterator<Item = &'a RenderSpec>,
+    doc: DocId,
+    page: usize,
+    dark: Dark,
+    now: (u32, u32),
+) -> Vec<RenderSpec> {
+    let mut found: Vec<RenderSpec> = cached
+        .filter(|k| {
+            k.doc == doc
+                && k.page == page
+                && k.dark == dark
+                && (k.width, k.height) != now
+                && same_shape(k.width, k.height, now)
+        })
+        .copied()
+        .collect();
+    let distance = |k: &RenderSpec| (k.width as f32 / now.0.max(1) as f32).ln().abs();
+    found.sort_by(|a, b| distance(b).total_cmp(&distance(a)));
+    found
 }
 
 #[cfg(test)]
@@ -454,5 +499,66 @@ mod tests {
         for t in all {
             assert!(t.x + t.w <= 1100 && t.y + t.h <= 700 && t.w > 0 && t.h > 0);
         }
+    }
+
+    fn spec(doc: DocId, page: usize, width: u32, dark: Dark) -> RenderSpec {
+        RenderSpec {
+            doc,
+            page,
+            width,
+            height: width * 2,
+            tile: Tile {
+                x: 0,
+                y: 0,
+                w: 1,
+                h: 1,
+            },
+            dark,
+        }
+    }
+
+    #[test]
+    fn a_tile_lies_at_the_same_fractions_whatever_the_zoom() {
+        let tile = Tile {
+            x: 512,
+            y: 512,
+            w: 100,
+            h: 200,
+        };
+        let r = tile_fractions(tile, 1024, 2048);
+        assert_eq!(
+            (r.min, r.max),
+            (pos2(0.5, 0.25), pos2(612.0 / 1024.0, 712.0 / 2048.0))
+        );
+        assert_eq!(
+            tile_fractions(tile, 0, 0).min,
+            pos2(512.0, 512.0),
+            "no division by zero"
+        );
+    }
+
+    #[test]
+    fn the_shape_check_tolerates_rounding_but_not_another_page() {
+        assert!(same_shape(793, 1123, (397, 562)));
+        assert!(same_shape(79, 112, (80, 113)));
+        assert!(!same_shape(1123, 793, (793, 1123)), "a turned page");
+    }
+
+    #[test]
+    fn placeholders_are_the_other_zooms_of_that_page_furthest_first() {
+        let (doc, other) = (1, 2);
+        let cached = [
+            spec(doc, 3, 1000, Dark::Off),
+            spec(doc, 3, 400, Dark::Off),
+            spec(doc, 3, 800, Dark::Off), // the current zoom: no stand-in for itself
+            spec(doc, 3, 1500, Dark::Off),
+            spec(doc, 4, 1000, Dark::Off),   // another page
+            spec(other, 3, 1000, Dark::Off), // another document
+        ];
+        let found = placeholders(cached.iter(), doc, 3, Dark::Off, (800, 1600));
+        let widths: Vec<u32> = found.iter().map(|k| k.width).collect();
+        assert_eq!(widths, vec![400, 1500, 1000]);
+        let dark = [spec(doc, 3, 1000, Dark::Invert)];
+        assert!(placeholders(dark.iter(), doc, 3, Dark::Off, (800, 1600)).is_empty());
     }
 }

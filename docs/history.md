@@ -56,6 +56,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   now go to the start / end of the document, ignored while a text field has focus.
 - 2026-12-06: Bookmarks pane follows the current page (#37): the bookmark of the section in view is highlighted,
   its ancestors are expanded and it is scrolled into view when it changes; see architecture.md → Side panes.
+- 2026-12-06: viewer keeps the tiles of the previous zoom as a scaled placeholder (#24): no blank page on a zoom
+  step; low-resolution page previews for fast scrolling split out as #44.
 
 ## Open ideas
 

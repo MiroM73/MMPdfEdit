@@ -39,6 +39,11 @@ impl<K: Hash + Eq + Copy, V> TileCache<K, V> {
         })
     }
 
+    /// The keys of all entries (does not count as a use).
+    pub fn keys(&self) -> impl Iterator<Item = &K> {
+        self.map.keys()
+    }
+
     /// Whether the entry is there (does not count as a use).
     pub fn contains(&self, key: &K) -> bool {
         self.map.contains_key(key)
@@ -114,6 +119,21 @@ mod tests {
         c.insert(2, "huge", 50);
         assert!(c.contains(&2) && !c.contains(&1));
         assert_eq!((c.len(), c.bytes()), (1, 50));
+    }
+
+    #[test]
+    fn keys_lists_every_entry_without_touching_the_order() {
+        let mut c = TileCache::new(100);
+        c.insert(1, "a", 40);
+        c.insert(2, "b", 40);
+        let mut keys: Vec<i32> = c.keys().copied().collect();
+        keys.sort();
+        assert_eq!(keys, vec![1, 2]);
+        c.insert(3, "c", 40);
+        assert!(
+            !c.contains(&1),
+            "1 is still the oldest, listing the keys did not touch it"
+        );
     }
 
     #[test]
