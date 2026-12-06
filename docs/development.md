@@ -36,3 +36,11 @@ builds). `target/` is ignored by git.
 Without the DLL the program still starts (the status bar says the PDF engine is not available) and the one
 test that uses the real engine (`pdf::pdfium::tests::open_and_render_a_minimal_file`) skips itself, which
 is what happens on CI. Everything else is tested with the mock engine (`src/pdf/mock.rs`).
+
+## Drag and drop
+
+Dropping a file on the window needs `with_drag_and_drop(true)` (set in `main.rs`) and works only when
+the program and the file manager run at the **same privilege level**: Windows (UIPI) does not deliver a
+drop from a normal Explorer window to a program that was started elevated – e.g. from a file manager or
+a shell running as administrator. Start the program normally (double click, or from a non-elevated
+shell) when you try it.

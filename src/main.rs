@@ -71,6 +71,8 @@ fn run(renderer: eframe::Renderer, created: &Cell<bool>) -> eframe::Result {
             .with_inner_size([1000.0, 650.0])
             .with_min_inner_size([500.0, 300.0])
             .with_title(app::base_title())
+            // Drop a PDF on the window to open it (not on by default).
+            .with_drag_and_drop(true)
             .with_icon(Arc::new(egui::IconData {
                 rgba: icon::rgba(64),
                 width: 64,
