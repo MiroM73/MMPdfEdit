@@ -228,7 +228,11 @@ HDC printing and page handles).
 - **Single page scrolling:** the wheel and the arrow keys (Up / Down / Left / Right, Space / Shift+Space by
   a screen) scroll inside the page; pushing on past the end (`TURN_PUSH` points) turns to the next /
   previous page, and going back shows the end of the previous page (`DocView::to_bottom`,
-  `overscroll`). The keys are ignored while a text field has focus.
+  `overscroll`). Home / End (no modifier) go to the start / the very end of the document (page 1 / the bottom of
+  the last page, via `goto` + `to_bottom`); Ctrl+Home / Ctrl+End are the registry commands for the first / last
+  page. These plain keys live in the viewer, not in the registry, because the registry consumes a shortcut
+  without looking at the text focus and would steal Home / End from the Find bar and the page box. All of them
+  are ignored while a text field has focus (#25).
 
 ## Side panes: Thumbnails and Bookmarks (issue #6)
 

@@ -192,7 +192,8 @@ impl App {
         // of the page turns it (like PDF-XChange); the keys also scroll when nothing is typed.
         let typing = ui.ctx().text_edit_focused();
         let over = ui.rect_contains_pointer(ui.max_rect());
-        let (key_dx, key_dy, wheel) = ui.input(|i| {
+        let (key_dx, key_dy, wheel, edge) = ui.input(|i| {
+            let mut edge = 0i32;
             let mut dx = 0.0;
             let mut dy = 0.0;
             if !typing {
@@ -208,6 +209,14 @@ impl App {
                 if i.key_pressed(egui::Key::ArrowLeft) {
                     dx -= KEY_STEP;
                 }
+                // Home / End: the start / the very end of the document (Ctrl+Home / Ctrl+End jump
+                // to the first / last page through the command registry).
+                if i.key_pressed(egui::Key::Home) && i.modifiers.is_none() {
+                    edge = -1;
+                }
+                if i.key_pressed(egui::Key::End) && i.modifiers.is_none() {
+                    edge = 1;
+                }
                 if i.key_pressed(egui::Key::Space) {
                     let screen = avail.y * 0.9;
                     dy += if i.modifiers.shift { -screen } else { screen };
@@ -218,8 +227,13 @@ impl App {
             } else {
                 0.0
             };
-            (dx, dy, wheel)
+            (dx, dy, wheel, edge)
         });
+        if edge != 0 && doc.goto.is_none() && !doc.pages.is_empty() {
+            doc.to_bottom = edge > 0;
+            doc.goto = Some(if edge > 0 { doc.pages.len() - 1 } else { 0 });
+            ui.ctx().request_repaint();
+        }
         let mut turn = 0i32;
         let push = if key_dy != 0.0 { key_dy } else { wheel };
         if view_mode == view::ViewMode::Single && push != 0.0 && jumped_to.is_none() {

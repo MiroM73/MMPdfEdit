@@ -52,6 +52,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   the DLL so the real-engine tests run. `PdfiumBackend::load` now reuses the process-wide handle (a second bind failed, so real-engine tests had been skipping). The updater half is split out as #42 (no updater exists yet).
 - 2026-12-06: PDFium cache trimming (#26): a document is reopened in the worker when the process memory grew
   by 256 MB since its last open and it touched 64+ pages; see architecture.md → Document view.
+- 2026-12-06: keyboard scrolling (#25): arrow keys and Space were added with single page scrolling (7501ef8); Home / End
+  now go to the start / end of the document, ignored while a text field has focus.
 
 ## Open ideas
 
