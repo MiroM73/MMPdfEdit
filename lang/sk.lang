@@ -72,3 +72,5 @@ filter.pdf = Dokumenty PDF
 error.open_pdf = Nepodarilo sa otvoriť {file}: {error}
 error.pdf_password = {file} je chránený heslom. Otváranie chránených súborov zatiaľ nie je podporované.
 error.not_pdf = {file} nie je platný súbor PDF.
+warn.elevated = Program beží ako správca: pretiahnutie súborov na okno nefunguje.
+warn.elevated.hint = Windows nedovolí pretiahnuť súbor z bežného okna Prieskumníka do programu spusteného ako správca. Na použitie pretiahnutia spusti program bežne.

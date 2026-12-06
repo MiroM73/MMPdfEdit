@@ -43,4 +43,5 @@ Dropping a file on the window needs `with_drag_and_drop(true)` (set in `main.rs`
 the program and the file manager run at the **same privilege level**: Windows (UIPI) does not deliver a
 drop from a normal Explorer window to a program that was started elevated – e.g. from a file manager or
 a shell running as administrator. Start the program normally (double click, or from a non-elevated
-shell) when you try it.
+shell) when you try it. Confirmed by the owner. When the program runs elevated, the status bar says so
+(`src/elevation.rs`, `GetTokenInformation(TokenElevation)`).

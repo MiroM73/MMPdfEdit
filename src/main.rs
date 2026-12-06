@@ -7,6 +7,7 @@
 mod app;
 mod commands;
 mod config;
+mod elevation;
 mod i18n;
 mod icon;
 mod panes;

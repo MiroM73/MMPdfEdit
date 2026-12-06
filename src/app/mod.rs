@@ -53,6 +53,8 @@ pub struct App {
     doc: Option<DocView>,
     /// The document that is being opened by the worker.
     opening: Option<crate::pdf::DocId>,
+    /// Running as administrator: drag and drop from a normal Explorer window does not work.
+    elevated: bool,
 }
 
 impl App {
@@ -70,6 +72,7 @@ impl App {
             pdf,
             doc: None,
             opening: None,
+            elevated: crate::elevation::is_elevated(),
         };
         app.apply_theme(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(app.cfg.ui_zoom);
@@ -149,6 +152,10 @@ impl eframe::App for App {
             }
             ui.horizontal(|ui| {
                 ui.label(self.status_info.as_ref().map_or("", |(s, _)| s.as_str()));
+                if self.elevated {
+                    ui.colored_label(ui.visuals().warn_fg_color, t!("warn.elevated"))
+                        .on_hover_text(t!("warn.elevated.hint"));
+                }
                 if let Some(doc) = &self.doc {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(t!("status.zoom", percent = doc.percent.round() as i32));

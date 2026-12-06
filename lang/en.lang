@@ -72,3 +72,5 @@ filter.pdf = PDF documents
 error.open_pdf = Cannot open {file}: {error}
 error.pdf_password = {file} is password protected. Opening protected files is not supported yet.
 error.not_pdf = {file} is not a valid PDF file.
+warn.elevated = Running as administrator: dropping files on the window does not work.
+warn.elevated.hint = Windows does not allow drag and drop from a normal Explorer window into a program that runs as administrator. Start the program normally to use it.
