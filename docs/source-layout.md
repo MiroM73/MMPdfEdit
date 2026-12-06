@@ -21,6 +21,7 @@ The files of `src/` and the conventions of the code.
 | `src/elevation.rs` | is the program running as administrator (warning in the status bar) |
 | `src/commands.rs` | command registry (ribbon, shortcuts) |
 | `src/tools.rs` | the `Tool` trait with its stubs |
+| `src/pdf/text.rs`, `src/app/search.rs` | page text with boxes and the pure find / selection helpers; the Select Text tool, copy, the find bar and the search state |
 | `src/panes/`, `src/app/sidepane.rs` | `SidePane` trait and `PaneState` (`mod.rs`), the Thumbnails and Bookmarks panes (pure layout / row functions + thin UI); the side area (pane strip, requests, F4) |
 | `src/undo.rs` | undo / redo stack with a byte budget |
 | `src/app/engine.rs` | running commands, shortcuts, the command state |

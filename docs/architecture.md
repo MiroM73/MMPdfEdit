@@ -259,3 +259,27 @@ HDC printing and page handles).
   out (it opens / closes its branch instead).
 - Tests: `PaneState` (accept / drop / cancel), `visible_rows`, `branch_ids`, `layout`, `thumb_width`, the
   service round trips with the mock, and the real-PDFium outline (tree, go-to action, none, cycle).
+
+## Text: select, copy, find (issue #7)
+
+- **Page text** (`pdf/text.rs`): `PageText` = `TextChar { ch, rect }` in reading order, rectangles in the viewer's
+  space (points, top left of the **rotated** page, y down). `PdfiumBackend::page_text` takes PDFium's loose
+  character boxes (user space) and converts them with `FPDF_PageToDevice` at 1/64 pt precision, so rotation and a
+  MediaBox not starting at 0,0 are handled in this one place (real-PDFium test with both). Capped at 200 000
+  chars per page. Pure helpers (unit-tested): `find` (case option; whitespace / line breaks count as one space;
+  hits do not overlap), `char_at`, `text_between`, `line_rects` (one bar per line for a hit / selection).
+- **Worker protocol:** `Request::PageText` (Normal) and `Request::Find` (Low, **one job per page** with the
+  search id in request and answer). The UI chains the jobs: the answer for a page sends the job for the next
+  (`App::found_received`), starting at the current page and wrapping, so no job blocks tiles for more than one
+  page and a new search only changes the id (answers of an older id are dropped; the queued job is cancelled).
+  Matching runs on the worker over `page_text`, not with PDFium's own search (one coordinate path).
+- **UI** (`app/search.rs`): `DocView` keeps `text` (pages near the current one, `KEEP_TEXT_PAGES`), `selection`
+  (one page: anchor / head char index), `find` (`FindState`: hits by page, current hit) and `reveal`. The viewer
+  asks for the text of shown pages that have hits or when the Select Text tool is active, draws hits (the current
+  one stronger) and the selection over the tiles (`text_layer`), and scrolls to a hit (`DocView::take_reveal`, waits
+  for the page text, puts the hit in the upper third). The tool (`Config::tool`, "hand" / "select_text", ids of
+  `tools::Tool`) decides the drag: Hand scrolls the page, Select Text selects (`ScrollSource::drag` Never, content
+  with `Sense::click_and_drag`); double click selects a word; Ctrl+C (`Event::Copy`, not while a text box has the
+  focus) copies. Find: Ctrl+F (bar under the tabs, focus in the box), Enter / Shift+Enter, F3 / Shift+F3, Esc closes
+  (and clears the hits), "n of m" count (`m+` while running), match-case option (`Config::find_match_case`).
+- **Not yet:** selection across pages, whole-word search, a results list (pane), Select All.

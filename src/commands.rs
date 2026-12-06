@@ -109,6 +109,11 @@ pub enum Action {
     NextTab,
     PrevTab,
     ToggleSidePane,
+    HandTool,
+    SelectTextTool,
+    Find,
+    FindNext,
+    FindPrev,
 }
 
 /// What the enabled / checked predicates may look at. Extended as features need it.
@@ -125,6 +130,8 @@ pub struct CommandState {
     pub tab_count: usize,
     /// The side pane (Bookmarks / Thumbnails / ...) is shown.
     pub side_pane_visible: bool,
+    /// The Select Text tool is active (otherwise the Hand tool).
+    pub select_text: bool,
 }
 
 pub struct Command {
@@ -175,6 +182,14 @@ fn is_continuous(s: &CommandState) -> bool {
 
 fn is_single(s: &CommandState) -> bool {
     !s.continuous
+}
+
+fn is_select_text(s: &CommandState) -> bool {
+    s.select_text
+}
+
+fn is_hand(s: &CommandState) -> bool {
+    !s.select_text
 }
 
 fn is_side_pane_visible(s: &CommandState) -> bool {
@@ -243,6 +258,61 @@ pub const COMMANDS: &[Command] = &[
         has_tab,
         None,
         Action::CloseTab,
+    ),
+    cmd(
+        "tool.hand",
+        "tool.hand",
+        "hand",
+        Tab::Home,
+        "group.tools",
+        None,
+        has_document,
+        Some(is_hand),
+        Action::HandTool,
+    ),
+    cmd(
+        "tool.select_text",
+        "tool.select_text",
+        "select_text",
+        Tab::Home,
+        "group.tools",
+        None,
+        has_document,
+        Some(is_select_text),
+        Action::SelectTextTool,
+    ),
+    cmd(
+        "find.find",
+        "find.find",
+        "search",
+        Tab::Home,
+        "group.find",
+        key(Modifiers::COMMAND, Key::F),
+        has_document,
+        None,
+        Action::Find,
+    ),
+    cmd(
+        "find.prev",
+        "find.prev",
+        "prev_page",
+        Tab::Home,
+        "group.find",
+        key(Modifiers::SHIFT, Key::F3),
+        has_document,
+        None,
+        Action::FindPrev,
+    ),
+    cmd(
+        "find.next",
+        "find.next",
+        "next_page",
+        Tab::Home,
+        "group.find",
+        key(Modifiers::NONE, Key::F3),
+        has_document,
+        None,
+        Action::FindNext,
     ),
     cmd(
         "app.preferences",

@@ -14,6 +14,7 @@ impl App {
             page_count: self.doc().map_or(0, |d| d.pages.len()),
             tab_count: self.tabs.len(),
             side_pane_visible: self.cfg.side_pane_visible,
+            select_text: self.select_tool_active(),
         }
     }
 
@@ -40,6 +41,11 @@ impl App {
             Action::LastPage => self.go_to_page(usize::MAX),
             Action::NextTab => self.switch_tab(true),
             Action::PrevTab => self.switch_tab(false),
+            Action::HandTool => self.set_tool("hand"),
+            Action::SelectTextTool => self.set_tool("select_text"),
+            Action::Find => self.open_find(),
+            Action::FindNext => self.find_step(true),
+            Action::FindPrev => self.find_step(false),
             Action::ToggleSidePane => {
                 self.cfg.side_pane_visible = !self.cfg.side_pane_visible;
                 self.cfg_dirty = true;

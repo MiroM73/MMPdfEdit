@@ -13,6 +13,7 @@ mod document;
 mod engine;
 mod native_window;
 mod ribbon;
+mod search;
 mod sidepane;
 mod statusbar;
 mod tabs;
@@ -78,6 +79,11 @@ pub struct App {
     instance: Option<crate::instance::Server>,
     /// The side panes (Bookmarks, Thumbnails, ...); what they keep per document is in `DocView`.
     panes: Vec<Box<dyn crate::panes::SidePane>>,
+    /// The find bar: shown, the focus goes to its box, its text, and the id of the last search.
+    find_open: bool,
+    find_focus: bool,
+    find_input: String,
+    next_search: u64,
     /// The window title last sent.
     title: String,
     /// Running as administrator: drag and drop from a normal Explorer window does not work.
@@ -111,6 +117,10 @@ impl App {
             page_input: String::new(),
             instance: None,
             panes: crate::panes::all(),
+            find_open: false,
+            find_focus: false,
+            find_input: String::new(),
+            next_search: 0,
             title: String::new(),
             elevated: crate::elevation::is_elevated(),
         };
@@ -222,11 +232,15 @@ impl eframe::App for App {
         self.handle_dropped_files(&ctx);
         self.handle_other_instances(&ctx);
         self.handle_shortcuts(&ctx);
+        self.copy_selection(&ctx);
         self.open_active_tab();
         self.update_title(&ctx);
 
         egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
         egui::Panel::top("tabs").show(ui, |ui| self.tab_strip(ui));
+        if self.find_open && self.doc().is_some() {
+            egui::Panel::top("find").show(ui, |ui| self.find_bar(ui));
+        }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         self.side_panes(ui);
         egui::CentralPanel::default().show(ui, |ui| self.central_panel(ui));

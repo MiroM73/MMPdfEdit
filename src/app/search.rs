@@ -1,0 +1,640 @@
+//! Text on the pages: the Select Text tool (selection, copy) and Find (the find bar, the search in
+//! the background, the highlighted hits, next / previous).
+//!
+//! The text of a page (characters with boxes) is asked from the worker only for pages that are
+//! shown and need it, and kept for a few pages around the current one. A search is one worker job
+//! per page, chained: the answer for a page sends the job for the next one, so the view's own jobs
+//! are never stuck behind a long search and a new search just changes the id the answers are
+//! compared with.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use crate::app::document::DocView;
+use crate::app::*;
+use crate::pdf::service::CancelToken;
+use crate::pdf::text::{Hit, PageText, SearchOptions};
+use crate::pdf::{DocId, PageSize};
+
+/// How many pages of text are kept per document (the ones nearest to the current page).
+const KEEP_TEXT_PAGES: usize = 24;
+/// A press this close (points) to a character starts a selection.
+const PICK_DISTANCE: f32 = 20.0;
+
+/// A selection of text on one page: characters from `anchor` to `head` (either may be the first).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) struct Selection {
+    pub page: usize,
+    pub anchor: usize,
+    pub head: usize,
+}
+
+/// The pages whose text is known, and the ones it was asked for.
+#[derive(Default)]
+pub(in crate::app) struct TextState {
+    pages: HashMap<usize, PageText>,
+    pending: HashSet<usize>,
+}
+
+/// Bring this hit into view (the page text is needed for its position, so it may wait).
+#[derive(Clone, Copy, Debug)]
+pub(in crate::app) struct Reveal {
+    pub page: usize,
+    pub start: usize,
+}
+
+/// The search of one document.
+#[derive(Default)]
+pub(in crate::app) struct FindState {
+    /// Id of the search the answers belong to (0 = none yet).
+    search: u64,
+    query: String,
+    options: SearchOptions,
+    /// The search starts at the current page; `sent` pages were asked for so far.
+    started_at: usize,
+    sent: usize,
+    pub running: bool,
+    /// Hits by page, in page order.
+    hits: BTreeMap<usize, Vec<Hit>>,
+    /// The hit the view is at: page and index in that page's list.
+    current: Option<(usize, usize)>,
+    token: Option<CancelToken>,
+}
+
+impl FindState {
+    pub fn total(&self) -> usize {
+        self.hits.values().map(Vec::len).sum()
+    }
+
+    /// The 1-based number of the current hit among all hits found so far.
+    pub fn current_number(&self) -> usize {
+        let Some((page, index)) = self.current else {
+            return 0;
+        };
+        let before: usize = self.hits.range(..page).map(|(_, v)| v.len()).sum();
+        before + index + 1
+    }
+
+    /// The hit after (or before) the current one, wrapping around the document.
+    fn step(&self, forward: bool) -> Option<(usize, usize)> {
+        let all: Vec<(usize, usize)> = self
+            .hits
+            .iter()
+            .flat_map(|(p, v)| (0..v.len()).map(move |i| (*p, i)))
+            .collect();
+        if all.is_empty() {
+            return None;
+        }
+        let Some(pos) = self.current.and_then(|c| all.iter().position(|x| *x == c)) else {
+            return Some(if forward { all[0] } else { all[all.len() - 1] });
+        };
+        let next = if forward {
+            (pos + 1) % all.len()
+        } else {
+            (pos + all.len() - 1) % all.len()
+        };
+        Some(all[next])
+    }
+
+    fn hit(&self, at: (usize, usize)) -> Option<Hit> {
+        self.hits.get(&at.0).and_then(|v| v.get(at.1)).copied()
+    }
+
+    /// A search that has the query, the options and the hits of `query` for these hits.
+    pub fn is_for(&self, query: &str, options: SearchOptions) -> bool {
+        self.search != 0 && self.query == query && self.options == options
+    }
+}
+
+/// Asks the worker for the text of a page unless it is known or already asked for.
+pub(in crate::app) fn want_text(
+    doc: &mut DocView,
+    pdf: &crate::pdf::service::PdfService,
+    page: usize,
+) {
+    if !doc.text.pages.contains_key(&page) && doc.text.pending.insert(page) {
+        pdf.page_text(doc.id, page);
+    }
+}
+
+/// Where a page is on the screen: page index, its rectangle and screen points per PDF point.
+pub(in crate::app) struct PageOnScreen {
+    pub page: usize,
+    pub rect: egui::Rect,
+    pub scale: f32,
+}
+
+impl PageOnScreen {
+    pub fn new(page: usize, rect: egui::Rect, size: PageSize) -> Self {
+        Self {
+            page,
+            rect,
+            scale: rect.width() / size.width.max(1.0),
+        }
+    }
+
+    fn to_page(&self, pos: egui::Pos2) -> (f32, f32) {
+        let v = (pos - self.rect.min) / self.scale;
+        (v.x, v.y)
+    }
+
+    fn to_screen(&self, r: &crate::pdf::text::TextRect) -> egui::Rect {
+        egui::Rect::from_min_max(
+            self.rect.min + egui::vec2(r.x0, r.y0) * self.scale,
+            self.rect.min + egui::vec2(r.x1, r.y1) * self.scale,
+        )
+    }
+}
+
+const SELECTION_COLOR: egui::Color32 = egui::Color32::from_rgba_premultiplied(40, 90, 200, 90);
+const HIT_COLOR: egui::Color32 = egui::Color32::from_rgba_premultiplied(120, 95, 0, 120);
+const CURRENT_HIT_COLOR: egui::Color32 = egui::Color32::from_rgba_premultiplied(200, 90, 0, 170);
+
+/// What the select tool does with the pointer this frame, and what is painted over the pages
+/// (hits, selection). `pages` are the pages in view.
+pub(in crate::app) fn text_layer(
+    doc: &mut DocView,
+    ui: &egui::Ui,
+    response: &egui::Response,
+    pages: &[PageOnScreen],
+    select_tool: bool,
+    pdf: &crate::pdf::service::PdfService,
+) {
+    for p in pages {
+        let hits = doc.find.hits.contains_key(&p.page);
+        if hits || select_tool {
+            want_text(doc, pdf, p.page);
+        }
+    }
+    if select_tool {
+        pointer(doc, ui, response, pages);
+    }
+    let painter = ui.painter();
+    for p in pages {
+        let Some(text) = doc.text.pages.get(&p.page) else {
+            continue;
+        };
+        if let Some(hits) = doc.find.hits.get(&p.page) {
+            for (i, hit) in hits.iter().enumerate() {
+                let color = if doc.find.current == Some((p.page, i)) {
+                    CURRENT_HIT_COLOR
+                } else {
+                    HIT_COLOR
+                };
+                for r in text.line_rects(hit.start, hit.start + hit.len.saturating_sub(1)) {
+                    painter.rect_filled(p.to_screen(&r), 1.0, color);
+                }
+            }
+        }
+        if let Some(sel) = doc.selection.filter(|s| s.page == p.page) {
+            for r in text.line_rects(sel.anchor, sel.head) {
+                painter.rect_filled(p.to_screen(&r), 0.0, SELECTION_COLOR);
+            }
+        }
+    }
+}
+
+fn pointer(doc: &mut DocView, ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) {
+    let hover = response.hover_pos();
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+    }
+    let under = |pos: egui::Pos2| pages.iter().find(|p| p.rect.contains(pos));
+    let pressed = ui.input(|i| i.pointer.primary_pressed());
+    if pressed && let Some(pos) = hover {
+        doc.selection = under(pos).and_then(|p| {
+            let (x, y) = p.to_page(pos);
+            let at = doc.text.pages.get(&p.page)?.char_at(x, y, PICK_DISTANCE)?;
+            Some(Selection {
+                page: p.page,
+                anchor: at,
+                head: at,
+            })
+        });
+    }
+    if response.double_clicked()
+        && let Some(sel) = doc.selection
+        && let Some(text) = doc.text.pages.get(&sel.page)
+    {
+        let (a, b) = word_around(text, sel.anchor);
+        doc.selection = Some(Selection {
+            anchor: a,
+            head: b,
+            ..sel
+        });
+        return;
+    }
+    if response.clicked() {
+        // A click without a drag only places the cursor: nothing stays selected.
+        doc.selection = None;
+    } else if response.dragged()
+        && let Some(sel) = doc.selection
+        && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
+        && let Some(p) = pages.iter().find(|p| p.page == sel.page)
+    {
+        let (x, y) = p.to_page(pos);
+        if let Some(head) = doc
+            .text
+            .pages
+            .get(&sel.page)
+            .and_then(|t| t.char_at(x, y, f32::INFINITY))
+        {
+            doc.selection = Some(Selection { head, ..sel });
+        }
+    }
+}
+
+/// The first and the last character of the word the character `at` is in.
+fn word_around(text: &PageText, at: usize) -> (usize, usize) {
+    let is_word = |i: usize| text.chars.get(i).is_some_and(|c| !c.ch.is_whitespace());
+    let (mut a, mut b) = (at, at);
+    while a > 0 && is_word(a - 1) {
+        a -= 1;
+    }
+    while is_word(b + 1) {
+        b += 1;
+    }
+    (a, b)
+}
+
+impl DocView {
+    /// The selected text, if any.
+    pub fn selected_text(&self) -> Option<String> {
+        let sel = self.selection?;
+        let text = self
+            .text
+            .pages
+            .get(&sel.page)?
+            .text_between(sel.anchor, sel.head);
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// The page text of the hit to reveal is known: the position to scroll to (points on the page).
+    pub fn take_reveal(&mut self) -> Option<(usize, f32, f32)> {
+        let reveal = self.reveal?;
+        let text = self.text.pages.get(&reveal.page)?;
+        self.reveal = None;
+        let first = text
+            .line_rects(reveal.start, reveal.start)
+            .first()
+            .copied()
+            .unwrap_or_default();
+        Some((reveal.page, first.x0, first.y0))
+    }
+}
+
+impl App {
+    pub(in crate::app) fn select_tool_active(&self) -> bool {
+        self.cfg.tool == "select_text"
+    }
+
+    pub(in crate::app) fn set_tool(&mut self, id: &str) {
+        if self.cfg.tool != id {
+            self.cfg.tool = id.to_owned();
+            self.cfg_dirty = true;
+        }
+    }
+
+    /// Ctrl+F: shows the find bar with the focus in the box.
+    pub(in crate::app) fn open_find(&mut self) {
+        self.find_open = true;
+        self.find_focus = true;
+    }
+
+    pub(in crate::app) fn close_find(&mut self) {
+        self.find_open = false;
+        if let Some(doc) = self.doc_mut() {
+            doc.clear_find();
+        }
+    }
+
+    /// Starts a search for the text of the find box in the active document (at its current page).
+    pub(in crate::app) fn start_find(&mut self) {
+        self.next_search += 1;
+        let id = self.next_search;
+        let options = SearchOptions {
+            match_case: self.cfg.find_match_case,
+        };
+        let query = self.find_input.trim().to_owned();
+        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+            return;
+        };
+        doc.clear_find();
+        if query.is_empty() || doc.pages.is_empty() {
+            return;
+        }
+        doc.find = FindState {
+            search: id,
+            query: query.clone(),
+            options,
+            started_at: doc.current,
+            sent: 1,
+            running: true,
+            ..FindState::default()
+        };
+        doc.find.token = Some(self.pdf.find(doc.id, doc.current, id, query, options));
+    }
+
+    /// F3 / Shift+F3 and the buttons of the bar: the next or the previous hit. Without a search
+    /// for the current text the search is started (the first hit is shown when it arrives).
+    pub(in crate::app) fn find_step(&mut self, forward: bool) {
+        if !self.find_open {
+            self.open_find();
+            return;
+        }
+        let (query, case) = (self.find_input.trim().to_owned(), self.cfg.find_match_case);
+        let options = SearchOptions { match_case: case };
+        let stale = self
+            .doc()
+            .is_some_and(|d| !query.is_empty() && !d.find.is_for(&query, options));
+        if stale {
+            self.start_find();
+            return;
+        }
+        if let Some(doc) = self.doc_mut()
+            && let Some(at) = doc.find.step(forward)
+        {
+            doc.show_hit(at);
+        }
+    }
+
+    /// An answer of the search: remember the hits, show the first one, ask for the next page.
+    pub(in crate::app) fn found_received(
+        &mut self,
+        doc_id: DocId,
+        page: usize,
+        search: u64,
+        result: Result<Vec<Hit>, PdfError>,
+    ) {
+        let Some(doc) = self
+            .tabs
+            .iter_mut()
+            .filter_map(|t| t.doc.as_mut())
+            .find(|d| d.id == doc_id)
+        else {
+            return;
+        };
+        if doc.find.search != search {
+            return; // an answer of an older search
+        }
+        // A page that could not be read is skipped; the search goes on.
+        if let Ok(hits) = result
+            && !hits.is_empty()
+        {
+            doc.find.hits.insert(page, hits);
+            if doc.find.current.is_none() {
+                doc.show_hit((page, 0));
+            }
+        }
+        let n = doc.pages.len();
+        if doc.find.sent < n {
+            let next = (doc.find.started_at + doc.find.sent) % n;
+            doc.find.sent += 1;
+            let (query, options) = (doc.find.query.clone(), doc.find.options);
+            doc.find.token = Some(self.pdf.find(doc_id, next, search, query, options));
+        } else {
+            doc.find.running = false;
+        }
+    }
+
+    pub(in crate::app) fn text_received(
+        &mut self,
+        doc_id: DocId,
+        page: usize,
+        result: Result<PageText, PdfError>,
+    ) {
+        let Some(doc) = self
+            .tabs
+            .iter_mut()
+            .filter_map(|t| t.doc.as_mut())
+            .find(|d| d.id == doc_id)
+        else {
+            return;
+        };
+        doc.text.pending.remove(&page);
+        // A page without readable text counts as a page without text.
+        doc.text.pages.insert(page, result.unwrap_or_default());
+        if doc.text.pages.len() > KEEP_TEXT_PAGES {
+            let current = doc.current;
+            let mut keep: Vec<usize> = doc.text.pages.keys().copied().collect();
+            keep.sort_by_key(|p| p.abs_diff(current));
+            keep.truncate(KEEP_TEXT_PAGES / 2);
+            doc.text.pages.retain(|p, _| keep.contains(p) || *p == page);
+        }
+    }
+
+    /// Ctrl+C with the Select Text tool: the selected text goes to the clipboard.
+    pub(in crate::app) fn copy_selection(&mut self, ctx: &egui::Context) {
+        if !self.select_tool_active() || ctx.memory(|m| m.focused().is_some()) {
+            return;
+        }
+        let copy = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
+        if copy && let Some(text) = self.doc().and_then(DocView::selected_text) {
+            let count = text.chars().count();
+            ctx.copy_text(text);
+            self.info(t!("status.copied", count = count));
+        }
+    }
+
+    /// The find bar under the tabs.
+    pub(in crate::app) fn find_bar(&mut self, ui: &mut egui::Ui) {
+        let mut restart = false;
+        let mut step = None;
+        let mut close = false;
+        ui.horizontal(|ui| {
+            let field = egui::TextEdit::singleline(&mut self.find_input)
+                .hint_text(t!("find.placeholder"))
+                .desired_width(220.0);
+            let response = ui.add(field);
+            if std::mem::take(&mut self.find_focus) {
+                response.request_focus();
+            }
+            if response.changed() {
+                restart = true;
+            }
+            if response.has_focus() || response.lost_focus() {
+                let (enter, shift, escape) = ui.input(|i| {
+                    (
+                        i.key_pressed(egui::Key::Enter),
+                        i.modifiers.shift,
+                        i.key_pressed(egui::Key::Escape),
+                    )
+                });
+                if enter {
+                    step = Some(!shift);
+                    response.request_focus();
+                }
+                close |= escape;
+            }
+            if ui
+                .checkbox(&mut self.cfg.find_match_case, t!("find.match_case"))
+                .changed()
+            {
+                self.cfg_dirty = true;
+                restart = true;
+            }
+            for (forward, icon, key) in [
+                (false, "prev_page", "find.prev"),
+                (true, "next_page", "find.next"),
+            ] {
+                let tint = ui.visuals().text_color();
+                if let Some(img) = crate::icons::image(icon, 14.0, tint)
+                    && ui
+                        .add(egui::Button::image(img))
+                        .on_hover_text(t!(key))
+                        .clicked()
+                {
+                    step = Some(forward);
+                }
+            }
+            if let Some(doc) = self.doc() {
+                let find = &doc.find;
+                let query = self.find_input.trim();
+                if find.is_for(
+                    query,
+                    SearchOptions {
+                        match_case: self.cfg.find_match_case,
+                    },
+                ) {
+                    let text = if find.total() == 0 {
+                        if find.running {
+                            String::new()
+                        } else {
+                            t!("find.none")
+                        }
+                    } else if find.running {
+                        t!(
+                            "find.count_running",
+                            current = find.current_number(),
+                            total = find.total()
+                        )
+                    } else {
+                        t!(
+                            "find.count",
+                            current = find.current_number(),
+                            total = find.total()
+                        )
+                    };
+                    ui.label(text);
+                    if find.running {
+                        ui.add(egui::Spinner::new().size(14.0));
+                    }
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.button("✕").on_hover_text(t!("find.close")).clicked() {
+                    close = true;
+                }
+            });
+        });
+        if close {
+            self.close_find();
+        } else if restart {
+            self.start_find();
+        } else if let Some(forward) = step {
+            self.find_step(forward);
+        }
+    }
+}
+
+impl DocView {
+    /// Forgets the hits of the last search (and stops it).
+    pub fn clear_find(&mut self) {
+        if let Some(token) = self.find.token.take() {
+            token.cancel();
+        }
+        self.find = FindState::default();
+    }
+
+    fn show_hit(&mut self, at: (usize, usize)) {
+        if let Some(hit) = self.find.hit(at) {
+            self.find.current = Some(at);
+            self.reveal = Some(Reveal {
+                page: at.0,
+                start: hit.start,
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pdf::text::sample;
+
+    fn state(hits: &[(usize, usize)]) -> FindState {
+        let mut f = FindState::default();
+        for (page, count) in hits {
+            f.hits.insert(
+                *page,
+                (0..*count).map(|i| Hit { start: i, len: 1 }).collect(),
+            );
+        }
+        f
+    }
+
+    #[test]
+    fn stepping_goes_through_the_pages_and_wraps() {
+        let mut f = state(&[(1, 2), (4, 1)]);
+        assert_eq!(f.total(), 3);
+        assert_eq!(f.step(true), Some((1, 0)), "no current hit: the first");
+        assert_eq!(f.step(false), Some((4, 0)), "no current hit: the last");
+        f.current = Some((1, 1));
+        assert_eq!(f.current_number(), 2);
+        assert_eq!(f.step(true), Some((4, 0)));
+        f.current = Some((4, 0));
+        assert_eq!(f.current_number(), 3);
+        assert_eq!(f.step(true), Some((1, 0)), "wraps to the start");
+        f.current = Some((1, 0));
+        assert_eq!(f.step(false), Some((4, 0)), "wraps to the end");
+        assert_eq!(FindState::default().step(true), None);
+    }
+
+    #[test]
+    fn a_search_is_recognised_by_its_query_and_options() {
+        let mut f = FindState::default();
+        assert!(!f.is_for("a", SearchOptions::default()), "no search yet");
+        f.search = 3;
+        f.query = "a".into();
+        assert!(f.is_for("a", SearchOptions::default()));
+        assert!(!f.is_for("b", SearchOptions::default()));
+        assert!(!f.is_for("a", SearchOptions { match_case: true }));
+    }
+
+    #[test]
+    fn word_selection_stops_at_spaces() {
+        let t = sample("ab cde f");
+        assert_eq!(word_around(&t, 4), (3, 5));
+        assert_eq!(word_around(&t, 0), (0, 1));
+        assert_eq!(word_around(&t, 7), (7, 7));
+    }
+
+    #[test]
+    fn reveal_waits_for_the_page_text() {
+        let mut doc = DocView::for_test();
+        doc.reveal = Some(Reveal { page: 2, start: 3 });
+        assert!(doc.take_reveal().is_none(), "no text yet");
+        assert!(doc.reveal.is_some(), "kept until the text arrives");
+        doc.text.pages.insert(2, sample("abcdef"));
+        assert_eq!(doc.take_reveal(), Some((2, 30.0, 0.0)));
+        assert!(doc.reveal.is_none());
+    }
+
+    #[test]
+    fn copied_text_is_the_selection() {
+        let mut doc = DocView::for_test();
+        doc.text.pages.insert(0, sample("Hello world"));
+        assert_eq!(doc.selected_text(), None);
+        doc.selection = Some(Selection {
+            page: 0,
+            anchor: 6,
+            head: 10,
+        });
+        assert_eq!(doc.selected_text().as_deref(), Some("world"));
+        doc.selection = Some(Selection {
+            page: 0,
+            anchor: 4,
+            head: 0,
+        });
+        assert_eq!(doc.selected_text().as_deref(), Some("Hello"));
+    }
+}

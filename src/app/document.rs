@@ -46,6 +46,11 @@ pub(in crate::app) struct DocView {
     pub to_bottom: bool,
     /// What the side panes keep for this document (thumbnails, outline, ...).
     pub pane: PaneState,
+    /// The text of the pages (selection, hits), the selection, the search and the hit to show.
+    pub text: search::TextState,
+    pub selection: Option<search::Selection>,
+    pub find: search::FindState,
+    pub reveal: Option<search::Reveal>,
 }
 
 /// A document tab. Without `doc` the tab is not shown yet: it is being opened, waits for its first
@@ -129,6 +134,11 @@ pub(in crate::app) fn strip_verbatim(text: &str) -> String {
 }
 
 impl DocView {
+    #[cfg(test)]
+    pub(in crate::app) fn for_test() -> Self {
+        Self::new(1, Vec::new(), 1024, 1024)
+    }
+
     fn new(id: DocId, pages: Vec<PageSize>, cache_bytes: usize, thumb_bytes: usize) -> Self {
         Self {
             id,
@@ -145,6 +155,10 @@ impl DocView {
             overscroll: 0.0,
             to_bottom: false,
             pane: PaneState::new(thumb_bytes),
+            text: search::TextState::default(),
+            selection: None,
+            find: search::FindState::default(),
+            reveal: None,
         }
     }
 }
@@ -248,7 +262,13 @@ impl App {
                 Response::Rendered { spec, result } => self.tile_rendered(ctx, spec, result),
                 Response::Thumbnail { spec, result } => self.thumb_rendered(ctx, spec, result),
                 Response::Outline { doc, result } => self.outline_received(doc, result),
-                Response::PageText { .. } | Response::Found { .. } => {}
+                Response::PageText { doc, page, result } => self.text_received(doc, page, result),
+                Response::Found {
+                    doc,
+                    page,
+                    search,
+                    result,
+                } => self.found_received(doc, page, search, result),
             }
         }
     }

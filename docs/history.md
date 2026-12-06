@@ -32,6 +32,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-06: side panes (#6): Thumbnails (lazy, only the rows in view, own request type so the view's
   clean-up cannot touch them) and Bookmarks (outline tree, expand / collapse all, find); F4 or a click on the shown
   pane's button hides the pane (the strip of buttons stays); its width, shown pane and visibility are kept.
+- 2026-12-06: search, select and copy text (#7): page text with boxes from PDFium (rotation / page box handled
+  once), a per-page chained Find job on the worker, Hand / Select Text tools (drag, double click = word, Ctrl+C), the
+  find bar (Ctrl+F, Enter / F3, hit highlighting, "n of m").
 
 ## Open ideas
 

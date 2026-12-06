@@ -46,6 +46,10 @@ pub struct Config {
     pub side_pane_visible: bool,
     pub side_pane_active: String,
     pub side_pane_width: f32,
+    /// The tool of the mouse on the page: "hand" or "select_text" (`tools::Tool::id`).
+    pub tool: String,
+    /// Find: match the case.
+    pub find_match_case: bool,
     /// Recently opened files, newest first.
     pub recent_files: Vec<String>,
     /// Open the documents of the last session at start.
@@ -76,6 +80,8 @@ impl Default for Config {
             side_pane_visible: true,
             side_pane_active: "thumbnails".into(),
             side_pane_width: 190.0,
+            tool: "hand".into(),
+            find_match_case: false,
             recent_files: Vec::new(),
             restore_session: true,
             single_instance: true,

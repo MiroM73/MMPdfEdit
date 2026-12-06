@@ -76,6 +76,13 @@ impl App {
 
         // A requested page change, resolved here because the layout is known now.
         let mut layout = Layout::new(&doc.pages, view_mode, doc.current, percent, ppp, avail.x);
+        // A hit to show: its page and position are known once the text of the page is here.
+        let reveal = doc.take_reveal();
+        if let Some((page, _, _)) = reveal {
+            doc.goto = Some(page);
+        } else if let Some(r) = doc.reveal {
+            search::want_text(doc, &self.pdf, r.page);
+        }
         let jumped_to = doc.goto.take();
         if let Some(target) = jumped_to {
             doc.current = target;
@@ -88,6 +95,22 @@ impl App {
                 y = layout.content.y;
             }
             doc.jump = Some(egui::vec2(doc.scroll.x, y));
+            if let Some((_, rx, ry)) = reveal
+                && let Some(prect) = layout.page_rect(target)
+            {
+                // Put the hit in the upper third of the view (and in view sideways).
+                let scale = prect.width() / doc.pages[target].width.max(1.0);
+                let hx = prect.min.x + rx * scale;
+                let x = if hx < doc.scroll.x + 20.0 || hx > doc.scroll.x + avail.x - 60.0 {
+                    (hx - avail.x / 3.0).max(0.0)
+                } else {
+                    doc.scroll.x
+                };
+                doc.jump = Some(egui::vec2(
+                    x,
+                    (prect.min.y + ry * scale - avail.y / 3.0).max(0.0),
+                ));
+            }
         } else if doc.percent > 0.0 && (doc.percent - percent).abs() > 0.01 {
             // Zoom changed: keep the point in the middle of the view in the middle.
             let ratio = egui::vec2(
@@ -172,8 +195,19 @@ impl App {
             ));
         }
 
+        // The Hand tool drags the page; the Select Text tool needs the drag for the selection.
+        let select_tool = self.cfg.tool == "select_text";
+        let drag = if select_tool {
+            egui::scroll_area::DragScroll::Never
+        } else {
+            egui::scroll_area::DragScroll::Always
+        };
         let mut area = egui::ScrollArea::both()
             .auto_shrink([false, false])
+            .scroll_source(egui::scroll_area::ScrollSource {
+                drag,
+                ..Default::default()
+            })
             .id_salt(("document", doc.id));
         if let Some(offset) = doc.jump.take() {
             area = area.scroll_offset(offset);
@@ -183,7 +217,13 @@ impl App {
         let mut shown_page = doc.current;
         let pdf = &self.pdf;
         let out = area.show_viewport(ui, |ui, viewport| {
-            let (rect, _) = ui.allocate_exact_size(layout.content, egui::Sense::hover());
+            let sense = if select_tool {
+                egui::Sense::click_and_drag()
+            } else {
+                egui::Sense::hover()
+            };
+            let (rect, content_response) = ui.allocate_exact_size(layout.content, sense);
+            let mut on_screen_pages: Vec<search::PageOnScreen> = Vec::new();
             let origin = rect.min.to_vec2();
             // Pages and tiles start on whole physical pixels, so the text stays sharp and tiles
             // do not show seams (the scroll offset may be fractional).
@@ -200,6 +240,7 @@ impl App {
                     egui::pos2(snap(moved.min.x), snap(moved.min.y)),
                     prect.size(),
                 );
+                on_screen_pages.push(search::PageOnScreen::new(page, on_screen, doc.pages[page]));
                 ui.painter()
                     .rect_filled(on_screen, 0.0, egui::Color32::WHITE);
                 ui.painter().rect_stroke(
@@ -245,6 +286,15 @@ impl App {
                     }
                 }
             }
+            // Hits and the selection over the pages (the tiles are drawn already).
+            search::text_layer(
+                doc,
+                ui,
+                &content_response,
+                &on_screen_pages,
+                select_tool,
+                pdf,
+            );
             shown_page = layout.most_visible(viewport.min.y, viewport.max.y);
         });
         doc.scroll = out.state.clamped_offset();
