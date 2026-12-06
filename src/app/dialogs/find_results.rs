@@ -126,7 +126,20 @@ impl App {
     fn results_list(&self, ui: &mut egui::Ui, rows: &[Row]) -> Option<Clicked> {
         let mut clicked = None;
         let font = egui::TextStyle::Body.resolve(ui.style());
-        let height = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+        // Every line has exactly this height (`show_rows` needs equal rows; it adds the spacing).
+        let spacing = ui.spacing();
+        let height = spacing
+            .interact_size
+            .y
+            .max(ui.text_style_height(&egui::TextStyle::Body) + 2.0 * spacing.button_padding.y);
+        let width = ui.available_width();
+        let fixed = |ui: &mut egui::Ui, text: egui::RichText| {
+            ui.allocate_ui_with_layout(
+                egui::vec2(width, height),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| ui.add(egui::Label::new(text).truncate()),
+            );
+        };
         egui::ScrollArea::vertical().auto_shrink(false).show_rows(
             ui,
             height,
@@ -136,14 +149,8 @@ impl App {
                     match *row {
                         Row::Document(tab, count) => {
                             let name = self.tab_name(tab);
-                            ui.label(
-                                egui::RichText::new(t!(
-                                    "results.document",
-                                    name = name,
-                                    count = count
-                                ))
-                                .strong(),
-                            );
+                            let text = t!("results.document", name = name, count = count);
+                            fixed(ui, egui::RichText::new(text).strong());
                         }
                         Row::NotSearched(tab) => {
                             let reason = self.tabs[tab].error.clone().unwrap_or_default();
@@ -152,11 +159,11 @@ impl App {
                                 name = self.tab_name(tab),
                                 reason = reason
                             );
-                            ui.add(egui::Label::new(egui::RichText::new(text).weak()).truncate());
+                            fixed(ui, egui::RichText::new(text).weak());
                         }
                         Row::NotOpened(count) => {
                             let text = t!("results.not_opened", count = count);
-                            ui.add(egui::Label::new(egui::RichText::new(text).weak()).truncate());
+                            fixed(ui, egui::RichText::new(text).weak());
                         }
                         Row::Hit(tab, page, i) => {
                             let Some(doc) = self.tabs[tab].doc.as_ref() else {
@@ -168,7 +175,8 @@ impl App {
                             };
                             let job = snippet_job(ui, &font, page, snippet);
                             let current = tab == self.active && doc.find.current == Some((page, i));
-                            let button = egui::Button::selectable(current, job);
+                            let button = egui::Button::selectable(current, job)
+                                .min_size(egui::vec2(width, height));
                             if ui.add(button).clicked() {
                                 clicked = Some(Clicked::Tab(tab, (page, i)));
                             }
@@ -177,7 +185,7 @@ impl App {
                             let path = self.folder_find.results[file].path.as_path();
                             let name = self.folder_find.relative(path).display().to_string();
                             let text = t!("results.file", path = name, count = count);
-                            ui.add(egui::Label::new(egui::RichText::new(text).strong()).truncate());
+                            fixed(ui, egui::RichText::new(text).strong());
                         }
                         Row::FileSkipped(file) => {
                             let r = &self.folder_find.results[file];
@@ -187,7 +195,7 @@ impl App {
                                 path = name,
                                 reason = r.skipped.clone().unwrap_or_default()
                             );
-                            ui.add(egui::Label::new(egui::RichText::new(text).weak()).truncate());
+                            fixed(ui, egui::RichText::new(text).weak());
                         }
                         Row::FileHit(file, page, i) => {
                             let r = &self.folder_find.results[file];
@@ -195,7 +203,9 @@ impl App {
                                 continue;
                             };
                             let job = snippet_job(ui, &font, page, snippet);
-                            if ui.add(egui::Button::selectable(false, job)).clicked() {
+                            let button = egui::Button::selectable(false, job)
+                                .min_size(egui::vec2(width, height));
+                            if ui.add(button).clicked() {
                                 clicked = Some(Clicked::File(file, page, i));
                             }
                         }

@@ -356,7 +356,13 @@ HDC printing and page handles).
   keeps the results; a new search, a scope change or closing the bar resets them (`stop_find_everywhere`).
   A click on a hit (`open_folder_hit`) opens the file in a tab (`open_file_at`) or shows its tab, then
   `apply_pending_hit` runs a normal search of that document and `FindState::want` makes `found_received` reveal exactly
-  the clicked hit (no other first-hit jump meanwhile).
+  the clicked hit (no other first-hit jump meanwhile). The folder search needs no open document: Ctrl+F is always
+  enabled and the bar is shown without a document. The skip reasons are translated when they are recorded
+  (`skip_reason`).
+- **The results list** has lines of exactly one height (`show_rows` requires it and adds the spacing itself): hit rows
+  are `Button::selectable` with a minimum size, every other row is a label in a fixed-height cell (`fixed`). With
+  thousands of hits the list scrolls to the very end without drift (checked with 7200 hits). Counts are written
+  without plural forms ("hits: 3") because the translation files have no plural support.
 - **Snippets and the results window:** the worker answers `Response::Found` with `Vec<Found { hit, snippet }>`
   (`text::find_with_snippets`: 40 chars on each side, whitespace collapsed, cuts marked with `…`, so the UI does not
   need the page text). `FindState::snippets` mirrors `hits`. `dialogs/find_results.rs` is a `ToolWindow` (`Config::

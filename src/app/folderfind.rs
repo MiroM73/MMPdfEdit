@@ -102,6 +102,15 @@ impl FolderFind {
     }
 }
 
+/// Why a file was not searched, in the language of the interface.
+fn skip_reason(e: &PdfError) -> String {
+    match e {
+        PdfError::NotPdf => t!("results.reason_not_pdf"),
+        PdfError::Password => t!("results.reason_password"),
+        other => t!("results.reason_other", error = other),
+    }
+}
+
 impl App {
     /// Starts the search of the folder of the settings for the text of the find box. Needs the
     /// context so the walking thread can wake the UI.
@@ -219,7 +228,7 @@ impl App {
                 }
             }
             Ok(_) => self.folder_finish_file(None),
-            Err(e) => self.folder_finish_file(Some(e.to_string())),
+            Err(e) => self.folder_finish_file(Some(skip_reason(e))),
         }
         true
     }

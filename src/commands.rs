@@ -380,7 +380,7 @@ pub const COMMANDS: &[Command] = &[
         Tab::Home,
         "group.find",
         key(Modifiers::COMMAND, Key::F),
-        has_document,
+        always, // a folder can be searched without any document
         None,
         Action::Find,
     ),

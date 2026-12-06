@@ -262,7 +262,7 @@ impl eframe::App for App {
 
         egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
         egui::Panel::top("tabs").show(ui, |ui| self.tab_strip(ui));
-        if self.find_open && self.doc().is_some() {
+        if self.find_open {
             egui::Panel::top("find").show(ui, |ui| self.find_bar(ui));
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
