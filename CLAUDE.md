@@ -117,6 +117,13 @@ it again – `docs/reuse.md` says where each feature lives.
 - Windows PowerShell 5.1 drops double quotes inside native arguments (a `gh --jq '... "x" ...'`
   filter breaks): filter the JSON in PowerShell instead. Scripts must run under `pwsh` and 5.1.
 
+## Before starting an issue
+- Read its draft `docs/issues/NN-*.md` (file `NN` = issue `#NN+1`). When it has an
+  **Implementation plan**, follow it step by step – it names traps in the existing code – and call
+  the advisor at **every checkpoint the plan lists**, not only at the start and the end. Bigger,
+  harder parts (more than one module, worker protocol, `unsafe`, a design choice the plan does not
+  cover) are always consulted with the advisor before writing the code.
+
 ## Working economically
 - `docs/architecture.md` and `docs/history.md` grow large – never read them whole. Grep for the
   section heading and read that section. For the new `docs/history.md` line read only the place
