@@ -1,0 +1,129 @@
+//! A cache with a byte budget that drops the least recently used entries first. The document view
+//! keeps the textures of the rendered tiles here, so the memory stays bounded however long the
+//! user scrolls through a big document.
+
+use std::collections::HashMap;
+use std::hash::Hash;
+
+struct Entry<V> {
+    value: V,
+    bytes: usize,
+    /// Value of the cache clock when the entry was last used.
+    used: u64,
+}
+
+pub struct TileCache<K, V> {
+    map: HashMap<K, Entry<V>>,
+    bytes: usize,
+    budget: usize,
+    clock: u64,
+}
+
+impl<K: Hash + Eq + Copy, V> TileCache<K, V> {
+    pub fn new(budget: usize) -> Self {
+        Self {
+            map: HashMap::new(),
+            bytes: 0,
+            budget,
+            clock: 0,
+        }
+    }
+
+    /// Returns the entry and marks it as just used.
+    pub fn get(&mut self, key: &K) -> Option<&V> {
+        self.clock += 1;
+        let clock = self.clock;
+        self.map.get_mut(key).map(|e| {
+            e.used = clock;
+            &e.value
+        })
+    }
+
+    #[cfg(test)]
+    pub fn contains(&self, key: &K) -> bool {
+        self.map.contains_key(key)
+    }
+
+    /// Adds an entry of `bytes` size and drops the least recently used ones while the budget is
+    /// exceeded (the new entry itself is never dropped).
+    pub fn insert(&mut self, key: K, value: V, bytes: usize) {
+        self.clock += 1;
+        if let Some(old) = self.map.insert(
+            key,
+            Entry {
+                value,
+                bytes,
+                used: self.clock,
+            },
+        ) {
+            self.bytes -= old.bytes;
+        }
+        self.bytes += bytes;
+        while self.bytes > self.budget && self.map.len() > 1 {
+            let Some(oldest) = self
+                .map
+                .iter()
+                .filter(|(k, _)| **k != key)
+                .min_by_key(|(_, e)| e.used)
+                .map(|(k, _)| *k)
+            else {
+                break;
+            };
+            if let Some(e) = self.map.remove(&oldest) {
+                self.bytes -= e.bytes;
+            }
+        }
+    }
+
+    /// Drops the entries `keep` rejects (e.g. tiles of another zoom).
+    pub fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
+        self.map.retain(|k, _| keep(k));
+        self.bytes = self.map.values().map(|e| e.bytes).sum();
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.map.len()
+    }
+
+    #[cfg(test)]
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evicts_the_least_recently_used() {
+        let mut c = TileCache::new(100);
+        c.insert(1, "a", 40);
+        c.insert(2, "b", 40);
+        assert_eq!(c.get(&1), Some(&"a"), "touch 1, so 2 is the oldest");
+        c.insert(3, "c", 40);
+        assert!(c.contains(&1) && c.contains(&3) && !c.contains(&2));
+        assert_eq!(c.bytes(), 80);
+    }
+
+    #[test]
+    fn the_new_entry_stays_even_when_over_budget() {
+        let mut c = TileCache::new(10);
+        c.insert(1, "a", 5);
+        c.insert(2, "huge", 50);
+        assert!(c.contains(&2) && !c.contains(&1));
+        assert_eq!((c.len(), c.bytes()), (1, 50));
+    }
+
+    #[test]
+    fn replacing_and_retain_keep_the_byte_count_right() {
+        let mut c = TileCache::new(1000);
+        c.insert(1, "a", 10);
+        c.insert(1, "a2", 30);
+        assert_eq!((c.len(), c.bytes()), (1, 30));
+        c.insert(2, "b", 5);
+        c.retain(|k| *k == 2);
+        assert_eq!((c.len(), c.bytes()), (1, 5));
+    }
+}

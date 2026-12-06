@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use pdfium_render::prelude::*;
 
-use super::{Bitmap, DocId, DocInfo, PageSize, PdfBackend, PdfError};
+use super::{Bitmap, DocId, DocInfo, PageSize, PdfBackend, PdfError, RenderSpec};
 
 pub struct PdfiumBackend {
     pdfium: &'static Pdfium,
@@ -71,7 +71,16 @@ fn map_open_error(e: PdfiumError) -> PdfError {
         PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
             PdfError::Password
         }
-        other => PdfError::Open(other.to_string()),
+        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::FormatError) => {
+            PdfError::NotPdf
+        }
+        // One line, whatever the wrapper puts into the message.
+        other => PdfError::Open(
+            format!("{other:?}")
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
     }
 }
 
@@ -106,32 +115,32 @@ impl PdfBackend for PdfiumBackend {
         Ok(DocInfo { pages })
     }
 
-    fn render(
-        &mut self,
-        doc: DocId,
-        page: usize,
-        width: u32,
-        height: u32,
-    ) -> Result<Bitmap, PdfError> {
-        let document = self.docs.get(&doc).ok_or(PdfError::NoSuchTarget)?;
-        let index = i32::try_from(page).map_err(|_| PdfError::NoSuchTarget)?;
+    fn render(&mut self, spec: &RenderSpec) -> Result<Bitmap, PdfError> {
+        let t = spec.tile;
+        if t.w == 0 || t.h == 0 || t.x + t.w > spec.width || t.y + t.h > spec.height {
+            return Err(PdfError::Failed("tile outside the page".into()));
+        }
+        let to_px =
+            |v: u32| i32::try_from(v).map_err(|_| PdfError::Failed("page too large".into()));
+        let document = self.docs.get(&spec.doc).ok_or(PdfError::NoSuchTarget)?;
         let page = document
             .pages()
-            .get(index)
+            .get(i32::try_from(spec.page).map_err(|_| PdfError::NoSuchTarget)?)
             .map_err(|_| PdfError::NoSuchTarget)?;
+        // The destination bitmap is only as large as the tile; the page is positioned so that the
+        // tile falls into it (PDFium clips the rest and never allocates the whole page).
+        let mut bitmap = PdfBitmap::empty(to_px(t.w)?, to_px(t.h)?, PdfBitmapFormat::BGRA)
+            .map_err(|e| PdfError::Failed(e.to_string()))?;
         let config = PdfRenderConfig::new()
-            .set_target_size(
-                i32::try_from(width).unwrap_or(i32::MAX),
-                i32::try_from(height).unwrap_or(i32::MAX),
-            )
+            .set_target_size(to_px(spec.width)?, to_px(spec.height)?)
+            .set_origin(-to_px(t.x)?, -to_px(t.y)?)
             .set_clear_color(PdfColor::WHITE)
             .render_form_data(true);
-        let bitmap = page
-            .render_with_config(&config)
+        page.render_into_bitmap_with_config(&mut bitmap, &config)
             .map_err(|e| PdfError::Failed(e.to_string()))?;
         Ok(Bitmap {
-            width: u32::try_from(bitmap.width()).unwrap_or(0),
-            height: u32::try_from(bitmap.height()).unwrap_or(0),
+            width: t.w,
+            height: t.h,
             rgba: bitmap.as_rgba_bytes(),
         })
     }
@@ -144,6 +153,7 @@ impl PdfBackend for PdfiumBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pdf::Tile;
 
     /// Page 1: 200 x 100, left half red. Page 2: the same page rotated by 90 degrees.
     const MINIMAL_PDF: &str = "%PDF-1.4
@@ -180,7 +190,14 @@ trailer<</Root 1 0 R/Size 6>>
                 height: 100.0
             }
         );
-        let bmp = backend.render(1, 0, 200, 100).unwrap();
+        let whole = |doc, page, w, h| RenderSpec {
+            doc,
+            page,
+            width: w,
+            height: h,
+            tile: Tile { x: 0, y: 0, w, h },
+        };
+        let bmp = backend.render(&whole(1, 0, 200, 100)).unwrap();
         assert_eq!((bmp.width, bmp.height), (200, 100));
         let px = |x: usize, y: usize| &bmp.rgba[(y * 200 + x) * 4..(y * 200 + x) * 4 + 4];
         assert_eq!(
@@ -190,8 +207,46 @@ trailer<</Root 1 0 R/Size 6>>
         );
         assert_eq!(px(150, 50), [255, 255, 255, 255], "right half is white");
         // The size is exactly what was asked for (the aspect ratio is not kept) ...
-        let squashed = backend.render(1, 0, 200, 200).unwrap();
+        let squashed = backend.render(&whole(1, 0, 200, 200)).unwrap();
         assert_eq!((squashed.width, squashed.height), (200, 200));
+        // ... a tile is the same part of the picture as in the whole page ...
+        let tile = Tile {
+            x: 80,
+            y: 10,
+            w: 50,
+            h: 40,
+        };
+        let part = backend
+            .render(&RenderSpec {
+                tile,
+                ..whole(1, 0, 200, 100)
+            })
+            .unwrap();
+        assert_eq!((part.width, part.height), (50, 40));
+        for y in 0..40usize {
+            for x in 0..50usize {
+                assert_eq!(
+                    part.rgba[(y * 50 + x) * 4..(y * 50 + x) * 4 + 4],
+                    bmp.rgba[((y + 10) * 200 + x + 80) * 4..((y + 10) * 200 + x + 80) * 4 + 4],
+                    "tile pixel ({x}, {y})"
+                );
+            }
+        }
+        // ... a tile outside the page is refused ...
+        let outside = Tile {
+            x: 180,
+            y: 0,
+            w: 50,
+            h: 40,
+        };
+        assert!(
+            backend
+                .render(&RenderSpec {
+                    tile: outside,
+                    ..whole(1, 0, 200, 100)
+                })
+                .is_err()
+        );
         // ... and a rotated page reports its size after the rotation.
         assert_eq!(
             info.pages[1],
@@ -200,9 +255,15 @@ trailer<</Root 1 0 R/Size 6>>
                 height: 200.0
             }
         );
-        assert_eq!(backend.render(1, 5, 10, 10), Err(PdfError::NoSuchTarget));
+        assert_eq!(
+            backend.render(&whole(1, 5, 10, 10)),
+            Err(PdfError::NoSuchTarget)
+        );
         backend.close(1);
-        assert_eq!(backend.render(1, 0, 10, 10), Err(PdfError::NoSuchTarget));
+        assert_eq!(
+            backend.render(&whole(1, 0, 10, 10)),
+            Err(PdfError::NoSuchTarget)
+        );
         let _ = std::fs::remove_file(path);
     }
 }

@@ -19,6 +19,13 @@ pub struct Config {
     pub ui_zoom: f32,
     /// Memory the undo history of the edits may use, in MB (oldest entries are dropped first).
     pub undo_budget_mb: u32,
+    /// Continuous scrolling (true) or one page at a time (false).
+    pub view_continuous: bool,
+    /// "fit_page", "fit_width" or "percent" (then `zoom_percent` is used).
+    pub zoom_mode: String,
+    pub zoom_percent: f32,
+    /// Memory of the cache of rendered page tiles (textures), in MB.
+    pub tile_cache_mb: u32,
 }
 
 impl Default for Config {
@@ -28,6 +35,10 @@ impl Default for Config {
             language: String::new(),
             ui_zoom: 1.0,
             undo_budget_mb: 256,
+            view_continuous: true,
+            zoom_mode: "fit_width".into(),
+            zoom_percent: 100.0,
+            tile_cache_mb: 128,
         }
     }
 }

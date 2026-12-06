@@ -9,6 +9,8 @@ impl App {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button(t!("menu.file"), |ui| self.command_items(ui, Menu::File));
             ui.menu_button(t!("menu.view"), |ui| {
+                self.command_items(ui, Menu::View);
+                ui.separator();
                 ui.menu_button(t!("menu.view.theme"), |ui| {
                     for (value, key) in [
                         ("system", "theme.system"),

@@ -15,6 +15,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   page ops, HDC printing, AES-256 via `lopdf`; results in `docs/architecture.md`, code in `docs/spike/`.
 - 2026-12-06: architecture skeleton (#2) – `PdfBackend` + PDFium on a worker thread, command registry,
   `Tool` / `SidePane` traits, undo stack with a byte budget.
+- 2026-12-06: open a PDF and view it (#3) – tiles rendered on the worker, single / continuous view, zoom,
+  bounded tile cache; checked with a 126 MB scan.
 
 ## Open ideas
 

@@ -1,0 +1,171 @@
+//! The central panel: the pages of the open document in a scroll area.
+//!
+//! Only the tiles that touch the visible part (plus a margin for scrolling ahead) are asked for;
+//! requests that are no longer wanted are cancelled, rendered tiles are cached as textures with a
+//! memory limit. The whole document is never rendered.
+
+use std::collections::HashSet;
+
+use crate::app::document::MAX_PENDING_TILES;
+use crate::app::*;
+use crate::pdf::service::Priority;
+use crate::pdf::{RenderSpec, Tile};
+use crate::view::{self, Layout, PAGE_GAP, ZOOM_MAX, ZOOM_MIN, ZoomMode};
+
+impl App {
+    pub(in crate::app) fn central_panel(&mut self, ui: &mut egui::Ui) {
+        if self.doc.is_none() {
+            ui.centered_and_justified(|ui| {
+                ui.weak(t!("viewer.empty"));
+            });
+            return;
+        }
+        let avail = ui.available_size();
+        let ppp = ui.ctx().pixels_per_point();
+
+        // Ctrl + mouse wheel (and the pinch gesture) zoom the document.
+        let zoom_delta = ui.input(|i| i.zoom_delta());
+        if zoom_delta != 1.0
+            && ui.rect_contains_pointer(ui.max_rect())
+            && let Some(shown) = self.doc.as_ref().map(|d| d.percent)
+        {
+            let percent = (shown * zoom_delta).clamp(ZOOM_MIN, ZOOM_MAX);
+            self.set_zoom_mode(ZoomMode::Percent(percent));
+        }
+
+        let view_mode = self.view_mode();
+        let zoom_mode = self.zoom_mode();
+        let Some(doc) = self.doc.as_mut() else { return };
+        let percent = view::effective_percent(zoom_mode, &doc.pages, view_mode, doc.current, avail);
+
+        // A requested page change, resolved here because the layout is known now.
+        let mut layout = Layout::new(&doc.pages, view_mode, doc.current, percent, ppp, avail.x);
+        let jumped_to = doc.goto.take();
+        if let Some(target) = jumped_to {
+            doc.current = target;
+            if view_mode == view::ViewMode::Single {
+                layout = Layout::new(&doc.pages, view_mode, target, percent, ppp, avail.x);
+            }
+            let y = layout.page_rect(target).map_or(0.0, |r| r.min.y - PAGE_GAP);
+            doc.jump = Some(egui::vec2(doc.scroll.x, y));
+        } else if doc.percent > 0.0 && (doc.percent - percent).abs() > 0.01 {
+            // Zoom changed: keep the point in the middle of the view in the middle.
+            let ratio = egui::vec2(
+                (doc.scroll.x + avail.x / 2.0) / doc.content.x.max(1.0),
+                (doc.scroll.y + avail.y / 2.0) / doc.content.y.max(1.0),
+            );
+            doc.jump = Some(egui::vec2(
+                (ratio.x * layout.content.x - avail.x / 2.0).max(0.0),
+                (ratio.y * layout.content.y - avail.y / 2.0).max(0.0),
+            ));
+        }
+        if (doc.percent - percent).abs() > 0.01 {
+            // Tiles of another zoom are of no use any more.
+            let pages = &doc.pages;
+            doc.tiles.retain(|k| {
+                pages
+                    .get(k.page)
+                    .is_some_and(|p| view::page_pixels(*p, percent, ppp) == (k.width, k.height))
+            });
+        }
+        doc.percent = percent;
+        doc.content = layout.content;
+
+        let mut area = egui::ScrollArea::both()
+            .auto_shrink([false, false])
+            .id_salt(("document", doc.id));
+        if let Some(offset) = doc.jump.take() {
+            area = area.scroll_offset(offset);
+        }
+
+        let mut wanted: HashSet<RenderSpec> = HashSet::new();
+        let mut shown_page = doc.current;
+        let pdf = &self.pdf;
+        let out = area.show_viewport(ui, |ui, viewport| {
+            let (rect, _) = ui.allocate_exact_size(layout.content, egui::Sense::hover());
+            let origin = rect.min.to_vec2();
+            // Pages and tiles start on whole physical pixels, so the text stays sharp and tiles
+            // do not show seams (the scroll offset may be fractional).
+            let snap = |v: f32| (v * ppp).round() / ppp;
+            let margin = viewport.height() * 0.5;
+            let ahead = viewport.expand(margin);
+            for page in layout.visible(ahead.min.y, ahead.max.y) {
+                let Some(prect) = layout.page_rect(page) else {
+                    continue;
+                };
+                let (pw, ph) = view::page_pixels(doc.pages[page], percent, ppp);
+                let moved = prect.translate(origin);
+                let on_screen = egui::Rect::from_min_size(
+                    egui::pos2(snap(moved.min.x), snap(moved.min.y)),
+                    prect.size(),
+                );
+                ui.painter()
+                    .rect_filled(on_screen, 0.0, egui::Color32::WHITE);
+                ui.painter().rect_stroke(
+                    on_screen,
+                    0.0,
+                    egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+                    egui::StrokeKind::Outside,
+                );
+                // The part of the page to show now and the part to prepare, in page pixels.
+                let area_px = |r: egui::Rect| {
+                    let r = r.intersect(prect);
+                    let (min, max) = ((r.min - prect.min) * ppp, (r.max - prect.min) * ppp);
+                    view::tiles_in(pw, ph, min.x, min.y, max.x, max.y)
+                };
+                let visible: Vec<Tile> = area_px(viewport);
+                for tile in area_px(ahead) {
+                    let spec = RenderSpec {
+                        doc: doc.id,
+                        page,
+                        width: pw,
+                        height: ph,
+                        tile,
+                    };
+                    wanted.insert(spec);
+                    if let Some(texture) = doc.tiles.get(&spec) {
+                        let min = on_screen.min + egui::vec2(tile.x as f32, tile.y as f32) / ppp;
+                        let size = egui::vec2(tile.w as f32, tile.h as f32) / ppp;
+                        ui.painter().image(
+                            texture.id(),
+                            egui::Rect::from_min_size(min, size),
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            egui::Color32::WHITE,
+                        );
+                    } else if !doc.pending.contains_key(&spec)
+                        && doc.pending.len() < MAX_PENDING_TILES
+                    {
+                        let priority = if visible.contains(&tile) {
+                            Priority::High
+                        } else {
+                            Priority::Normal
+                        };
+                        doc.pending.insert(spec, pdf.render(spec, priority));
+                    }
+                }
+            }
+            shown_page = layout.most_visible(viewport.min.y, viewport.max.y);
+        });
+        doc.scroll = out.state.clamped_offset();
+        if let Some(target) = jumped_to {
+            doc.sticky = Some((target, doc.scroll.y));
+        }
+        if view_mode == view::ViewMode::Continuous {
+            match doc.sticky {
+                Some((page, y)) if (doc.scroll.y - y).abs() < 1.0 => doc.current = page,
+                _ => {
+                    doc.sticky = None;
+                    doc.current = shown_page;
+                }
+            }
+        }
+        // What is no longer in view is not rendered any more.
+        doc.pending.retain(|spec, token| {
+            let keep = wanted.contains(spec);
+            if !keep {
+                token.cancel();
+            }
+            keep
+        });
+    }
+}

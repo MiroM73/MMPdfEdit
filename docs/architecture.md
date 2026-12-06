@@ -91,3 +91,39 @@ HDC printing and page handles).
   newest is always kept. The entry enum arrives with the first edits (#12).
 - Not yet: region / tile rendering (`render` returns a whole page of an exact size, #3), the ribbon and the
   shortcuts window generated from the registry (#5), `pdfium-render` patch (incremental save, HDC printing – #14, #10), see the spike section.
+
+## Document view (issue #3)
+
+- **Opening:** File → Open (Ctrl+O, `rfd` dialog on the UI thread), drop a `.pdf` on the window, or
+  `mmpdfedit file.pdf`. `App::open_file` sends `Request::Open`; the document appears when
+  `Response::Opened` arrives (`app/document.rs`). Errors go to the status bar (password needed – #9, not a
+  PDF, other). One document at a time until the tabs (#4): `App::doc: Option<DocView>`.
+- **Tiles:** the engine renders `RenderSpec { doc, page, width, height, tile }` = a tile (512 x 512 physical
+  px) of the page as it looks at that size. `pdfium.rs` makes a bitmap the size of the tile and positions
+  the page with `set_origin(-x, -y)` – PDFium clips the rest, so a huge page costs only its visible
+  tiles (a unit test compares a tile with the same region of the whole page).
+- **Layout** (`src/view.rs`, pure + tested): 100 % = 96 dpi; `ZoomMode` Fit Page / Fit Width / percent
+  (10-800 %); fit modes use the largest page in continuous mode so the zoom does not jump; `Layout` puts
+  the pages (continuous: all, centred, 10 px gap; single: only the current one) in content coordinates and
+  answers "which pages / tiles are visible"; page sizes are rounded to whole physical pixels so tiles
+  meet exactly.
+- **Viewer** (`app/viewer.rs`): an `egui::ScrollArea::show_viewport`; per frame it asks for the tiles that
+  touch the viewport (High) and half a viewport around it (Normal), draws the cached ones, and **cancels**
+  the pending requests that are no longer wanted. Zoom changes keep the middle of the view; tiles of
+  another zoom are dropped. Ctrl + mouse wheel / pinch zoom the document (`zoom_delta`), View menu has
+  Zoom In / Out, Actual Size (Ctrl+1), Fit Page (Ctrl+2), Fit Width (Ctrl+3), Single / Continuous, page
+  navigation (PageUp / PageDown, Ctrl+Home / Ctrl+End). The settings (`view_continuous`, `zoom_mode`,
+  `zoom_percent`) are remembered in the config; the status bar shows the page and the zoom.
+- **Memory:** rendered tiles are textures in a `TileCache` (`src/tilecache.rs`, LRU, byte budget
+  `Config::tile_cache_mb`, default 128 MB). Measured on a 126 MB / 467-page scan (release build): opens in
+  well under a second; paging through 300 pages ends at ~420 MB working set / ~690 MB private bytes (an
+  empty window is ~240 / ~290 MB). PDFium itself caches per document: alone it grows ~0.5 MB per page
+  touched and **plateaus at ~265 MB** for this file (all pages touched), and is freed when the document is
+  closed (measured without the UI). So the memory is bounded by the tile cache plus the document size.
+- **Current page:** continuous mode uses the topmost page of which at least half of `min(page height, view
+  height)` is visible (`Layout::most_visible`); after a jump to a page that page stays current until the
+  user scrolls away from the offset the jump ended at (`DocView::sticky`), so PageUp / PageDown / First /
+  Last behave even for pages shorter than the view and at the end of the document. Pages and tiles start
+  on whole physical pixels (sharp text, no seams).
+- **Not yet:** placeholders while a tile renders (#24), keyboard scrolling (#25), the PDFium cache (#26),
+  facing / split / rotated views.

@@ -5,8 +5,6 @@
 //! [`CancelToken`] was cancelled meanwhile (the user scrolled on), so a fast scroll never builds
 //! up a queue of pages nobody looks at any more.
 
-#![allow(dead_code)] // the document view (#3) is the first user of render / close / priorities
-
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -14,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
-use super::{Bitmap, DocId, DocInfo, PdfBackend, PdfError};
+use super::{Bitmap, DocId, DocInfo, PdfBackend, PdfError, RenderSpec};
 
 /// Cancels a queued job: the worker skips it when it is cancelled before it started.
 #[derive(Clone, Debug, Default)]
@@ -38,6 +36,7 @@ pub enum Priority {
     /// Pages next to the visible ones.
     Normal,
     /// Background work (thumbnails, search).
+    #[allow(dead_code)] // first used by the thumbnails (#6); the service tests use it
     Low,
 }
 
@@ -48,12 +47,7 @@ pub enum Request {
         path: PathBuf,
         password: Option<String>,
     },
-    Render {
-        doc: DocId,
-        page: usize,
-        width: u32,
-        height: u32,
-    },
+    Render(RenderSpec),
     Close {
         doc: DocId,
     },
@@ -78,10 +72,7 @@ pub enum Response {
         result: Result<DocInfo, PdfError>,
     },
     Rendered {
-        doc: DocId,
-        page: usize,
-        width: u32,
-        height: u32,
+        spec: RenderSpec,
         result: Result<Bitmap, PdfError>,
     },
 }
@@ -133,25 +124,9 @@ impl PdfService {
     }
 
     /// Asks for a page bitmap. Cancel the returned token when the page is not needed any more.
-    pub fn render(
-        &self,
-        doc: DocId,
-        page: usize,
-        width: u32,
-        height: u32,
-        priority: Priority,
-    ) -> CancelToken {
+    pub fn render(&self, spec: RenderSpec, priority: Priority) -> CancelToken {
         let cancel = CancelToken::default();
-        self.send(
-            Request::Render {
-                doc,
-                page,
-                width,
-                height,
-            },
-            priority,
-            cancel.clone(),
-        );
+        self.send(Request::Render(spec), priority, cancel.clone());
         cancel
     }
 
@@ -237,16 +212,8 @@ fn failure(request: &Request, error: PdfError) -> Option<Response> {
             path: path.clone(),
             result: Err(error),
         }),
-        Request::Render {
-            doc,
-            page,
-            width,
-            height,
-        } => Some(Response::Rendered {
-            doc: *doc,
-            page: *page,
-            width: *width,
-            height: *height,
+        Request::Render(spec) => Some(Response::Rendered {
+            spec: *spec,
             result: Err(error),
         }),
         Request::Close { .. } => None,
@@ -269,17 +236,9 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             path: path.clone(),
             result: b.open(*doc, path, password.as_deref()),
         }),
-        Request::Render {
-            doc,
-            page,
-            width,
-            height,
-        } => Some(Response::Rendered {
-            doc: *doc,
-            page: *page,
-            width: *width,
-            height: *height,
-            result: b.render(*doc, *page, *width, *height),
+        Request::Render(spec) => Some(Response::Rendered {
+            spec: *spec,
+            result: b.render(spec),
         }),
         Request::Close { doc } => {
             b.close(*doc);
@@ -297,10 +256,22 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pdf::Tile;
     use crate::pdf::mock::MockBackend;
     use std::sync::Mutex;
     use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
+
+    /// A render job for a whole page of `w` x `h` pixels.
+    fn spec(doc: DocId, page: usize, w: u32, h: u32) -> RenderSpec {
+        RenderSpec {
+            doc,
+            page,
+            width: w,
+            height: h,
+            tile: Tile { x: 0, y: 0, w, h },
+        }
+    }
 
     fn wait_for(svc: &PdfService, mut want: impl FnMut(&Response) -> bool) -> Response {
         for _ in 0..500 {
@@ -331,7 +302,7 @@ mod tests {
             unreachable!()
         };
         assert_eq!(result.unwrap().pages.len(), 3);
-        svc.render(doc, 1, 4, 2, Priority::High);
+        svc.render(spec(doc, 1, 4, 2), Priority::High);
         let Response::Rendered { result, .. } =
             wait_for(&svc, |r| matches!(r, Response::Rendered { .. }))
         else {
@@ -387,11 +358,11 @@ mod tests {
         let doc = svc.open("a.pdf".into(), None);
         wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
         // The first render blocks in the mock until the gate opens.
-        svc.render(doc, 0, 1, 1, Priority::Low);
+        svc.render(spec(doc, 0, 1, 1), Priority::Low);
         thread::sleep(Duration::from_millis(100));
-        svc.render(doc, 1, 1, 1, Priority::Low);
-        let dropped = svc.render(doc, 2, 1, 1, Priority::Normal);
-        svc.render(doc, 3, 1, 1, Priority::High);
+        svc.render(spec(doc, 1, 1, 1), Priority::Low);
+        let dropped = svc.render(spec(doc, 2, 1, 1), Priority::Normal);
+        svc.render(spec(doc, 3, 1, 1), Priority::High);
         dropped.cancel();
         gate_tx.send(()).unwrap();
         for _ in 0..3 {

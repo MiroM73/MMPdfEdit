@@ -66,22 +66,39 @@ impl Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
     File,
+    View,
     Help,
 }
 
 /// What a command does; executed by `App::run_action`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
+    Open,
     Exit,
     About,
+    ZoomIn,
+    ZoomOut,
+    ActualSize,
+    FitPage,
+    FitWidth,
+    SinglePage,
+    ContinuousScroll,
+    NextPage,
+    PrevPage,
+    FirstPage,
+    LastPage,
 }
 
-/// What the enabled predicates may look at. Extended as features need it.
+/// What the enabled / checked predicates may look at. Extended as features need it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CommandState {
-    /// A document is open in the active tab (set by the document tabs, #4).
-    #[allow(dead_code)] // read by the commands of the next issues
+    /// A document is open in the active tab.
     pub has_document: bool,
+    /// Continuous scrolling is on (otherwise one page at a time).
+    pub continuous: bool,
+    /// Number of the page shown (0-based) and the number of pages.
+    pub page: usize,
+    pub page_count: usize,
 }
 
 #[allow(dead_code)] // id, icon, tab and group are read by the ribbon (#5) and the shortcuts window
@@ -99,6 +116,8 @@ pub struct Command {
     pub menu: Option<Menu>,
     pub shortcut: Option<KeyboardShortcut>,
     pub enabled: fn(&CommandState) -> bool,
+    /// For commands that are a state (view mode): whether it is on now.
+    pub checked: Option<fn(&CommandState) -> bool>,
     pub action: Action,
 }
 
@@ -106,29 +125,226 @@ fn always(_: &CommandState) -> bool {
     true
 }
 
+fn has_document(s: &CommandState) -> bool {
+    s.has_document
+}
+
+fn has_prev_page(s: &CommandState) -> bool {
+    s.has_document && s.page > 0
+}
+
+fn has_next_page(s: &CommandState) -> bool {
+    s.has_document && s.page + 1 < s.page_count
+}
+
+fn is_continuous(s: &CommandState) -> bool {
+    s.continuous
+}
+
+fn is_single(s: &CommandState) -> bool {
+    !s.continuous
+}
+
+const fn key(modifiers: Modifiers, key: Key) -> Option<KeyboardShortcut> {
+    Some(KeyboardShortcut::new(modifiers, key))
+}
+
+#[allow(clippy::too_many_arguments)] // a table row; named arguments would only repeat the fields
+const fn cmd(
+    id: &'static str,
+    label: &'static str,
+    icon: &'static str,
+    tab: Tab,
+    group: &'static str,
+    menu: Option<Menu>,
+    shortcut: Option<KeyboardShortcut>,
+    enabled: fn(&CommandState) -> bool,
+    checked: Option<fn(&CommandState) -> bool>,
+    action: Action,
+) -> Command {
+    Command {
+        id,
+        label,
+        icon,
+        tab,
+        group,
+        menu,
+        shortcut,
+        enabled,
+        checked,
+        action,
+    }
+}
+
 pub const COMMANDS: &[Command] = &[
-    Command {
-        id: "file.exit",
-        label: "menu.file.exit",
-        icon: "exit",
-        tab: Tab::Home,
-        group: "group.file",
-        menu: Some(Menu::File),
-        shortcut: Some(KeyboardShortcut::new(Modifiers::COMMAND, Key::Q)),
-        enabled: always,
-        action: Action::Exit,
-    },
-    Command {
-        id: "help.about",
-        label: "menu.help.about",
-        icon: "info",
-        tab: Tab::Help,
-        group: "group.help",
-        menu: Some(Menu::Help),
-        shortcut: Some(KeyboardShortcut::new(Modifiers::NONE, Key::F1)),
-        enabled: always,
-        action: Action::About,
-    },
+    cmd(
+        "file.open",
+        "menu.file.open",
+        "open",
+        Tab::Home,
+        "group.file",
+        Some(Menu::File),
+        key(Modifiers::COMMAND, Key::O),
+        always,
+        None,
+        Action::Open,
+    ),
+    cmd(
+        "file.exit",
+        "menu.file.exit",
+        "exit",
+        Tab::Home,
+        "group.file",
+        Some(Menu::File),
+        key(Modifiers::COMMAND, Key::Q),
+        always,
+        None,
+        Action::Exit,
+    ),
+    cmd(
+        "view.zoom_in",
+        "menu.view.zoom_in",
+        "zoom_in",
+        Tab::View,
+        "group.zoom",
+        Some(Menu::View),
+        None,
+        has_document,
+        None,
+        Action::ZoomIn,
+    ),
+    cmd(
+        "view.zoom_out",
+        "menu.view.zoom_out",
+        "zoom_out",
+        Tab::View,
+        "group.zoom",
+        Some(Menu::View),
+        None,
+        has_document,
+        None,
+        Action::ZoomOut,
+    ),
+    cmd(
+        "view.actual_size",
+        "menu.view.actual_size",
+        "actual_size",
+        Tab::View,
+        "group.zoom",
+        Some(Menu::View),
+        key(Modifiers::COMMAND, Key::Num1),
+        has_document,
+        None,
+        Action::ActualSize,
+    ),
+    cmd(
+        "view.fit_page",
+        "menu.view.fit_page",
+        "fit_page",
+        Tab::View,
+        "group.zoom",
+        Some(Menu::View),
+        key(Modifiers::COMMAND, Key::Num2),
+        has_document,
+        None,
+        Action::FitPage,
+    ),
+    cmd(
+        "view.fit_width",
+        "menu.view.fit_width",
+        "fit_width",
+        Tab::View,
+        "group.zoom",
+        Some(Menu::View),
+        key(Modifiers::COMMAND, Key::Num3),
+        has_document,
+        None,
+        Action::FitWidth,
+    ),
+    cmd(
+        "view.single_page",
+        "menu.view.single_page",
+        "single_page",
+        Tab::View,
+        "group.page_display",
+        Some(Menu::View),
+        None,
+        has_document,
+        Some(is_single),
+        Action::SinglePage,
+    ),
+    cmd(
+        "view.continuous",
+        "menu.view.continuous",
+        "continuous",
+        Tab::View,
+        "group.page_display",
+        Some(Menu::View),
+        None,
+        has_document,
+        Some(is_continuous),
+        Action::ContinuousScroll,
+    ),
+    cmd(
+        "nav.next_page",
+        "menu.view.next_page",
+        "next_page",
+        Tab::View,
+        "group.navigate",
+        Some(Menu::View),
+        key(Modifiers::NONE, Key::PageDown),
+        has_next_page,
+        None,
+        Action::NextPage,
+    ),
+    cmd(
+        "nav.prev_page",
+        "menu.view.prev_page",
+        "prev_page",
+        Tab::View,
+        "group.navigate",
+        Some(Menu::View),
+        key(Modifiers::NONE, Key::PageUp),
+        has_prev_page,
+        None,
+        Action::PrevPage,
+    ),
+    cmd(
+        "nav.first_page",
+        "menu.view.first_page",
+        "first_page",
+        Tab::View,
+        "group.navigate",
+        Some(Menu::View),
+        key(Modifiers::COMMAND, Key::Home),
+        has_prev_page,
+        None,
+        Action::FirstPage,
+    ),
+    cmd(
+        "nav.last_page",
+        "menu.view.last_page",
+        "last_page",
+        Tab::View,
+        "group.navigate",
+        Some(Menu::View),
+        key(Modifiers::COMMAND, Key::End),
+        has_next_page,
+        None,
+        Action::LastPage,
+    ),
+    cmd(
+        "help.about",
+        "menu.help.about",
+        "info",
+        Tab::Help,
+        "group.help",
+        Some(Menu::Help),
+        key(Modifiers::NONE, Key::F1),
+        always,
+        None,
+        Action::About,
+    ),
 ];
 
 /// The commands listed in a menu, in registry order.
@@ -173,8 +389,30 @@ mod tests {
     }
 
     #[test]
+    fn page_commands_follow_the_position() {
+        let state = |page, page_count| CommandState {
+            has_document: true,
+            page,
+            page_count,
+            ..CommandState::default()
+        };
+        let by_id = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap();
+        let (next, prev) = (
+            by_id("nav.next_page").enabled,
+            by_id("nav.prev_page").enabled,
+        );
+        assert!(!next(&state(2, 3)) && prev(&state(2, 3)));
+        assert!(next(&state(0, 3)) && !prev(&state(0, 3)));
+        assert!(
+            !next(&CommandState::default()),
+            "no document, nothing to do"
+        );
+    }
+
+    #[test]
     fn every_menu_command_is_found_by_its_menu() {
-        assert_eq!(menu_commands(Menu::File).count(), 1);
+        assert_eq!(menu_commands(Menu::File).count(), 2);
+        assert_eq!(menu_commands(Menu::View).count(), 11);
         assert_eq!(menu_commands(Menu::Help).count(), 1);
     }
 }

@@ -14,6 +14,10 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 
 ## At a glance
 
+- open and read PDFs (`File → Open`, drag and drop, `mmpdfedit file.pdf`): single page or continuous
+  scrolling, zoom (fit page / width, 10–800 %, Ctrl + mouse wheel), pages rendered in the background
+  in tiles, so even a 120 MB scan opens at once (needs `pdfium.dll` next to the exe,
+  see [development](docs/development.md))
 - light / dark / system theme, UI zoom (Ctrl + plus / minus)
 - [translatable user interface](docs/languages.md) (English, Slovenčina) – no recompiling
 - settings in `%APPDATA%\MMPdfEdit\config.json`
@@ -34,7 +38,7 @@ cargo build --release      # target\release\mmpdfedit.exe
 cargo test
 ```
 
-Needs the Rust toolchain; on Windows the Visual Studio C++ build tools and the Windows SDK
+Needs the Rust toolchain and `pdfium.dll` (see [development](docs/development.md)); on Windows the Visual Studio C++ build tools and the Windows SDK
 (`rc.exe` embeds the icon). The C runtime is linked statically, so the exe runs without the
 Visual C++ Redistributable.
 

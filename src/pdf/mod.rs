@@ -31,7 +31,26 @@ pub struct DocInfo {
     pub pages: Vec<PageSize>,
 }
 
-/// A rendered page: tightly packed RGBA, row after row, straight alpha.
+/// A rectangle of pixels inside a page rendered at some size (a tile).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Tile {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+}
+
+/// What to render: `tile` of `page` as it looks when the whole page is `width` x `height` pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RenderSpec {
+    pub doc: DocId,
+    pub page: usize,
+    pub width: u32,
+    pub height: u32,
+    pub tile: Tile,
+}
+
+/// A rendered page or tile: tightly packed RGBA, row after row, straight alpha.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bitmap {
     pub width: u32,
@@ -45,7 +64,9 @@ pub enum PdfError {
     Password,
     /// The PDF library (`pdfium.dll`) could not be loaded.
     Library(String),
-    /// The file could not be read or is not a valid PDF.
+    /// The file is not a PDF (or too damaged to be read as one).
+    NotPdf,
+    /// The file could not be opened for another reason (missing, no access, …).
     Open(String),
     /// A job named a document or page that does not exist (any more).
     NoSuchTarget,
@@ -58,6 +79,7 @@ impl fmt::Display for PdfError {
         match self {
             Self::Password => f.write_str("password required or wrong"),
             Self::Library(e) => write!(f, "PDF library not available: {e}"),
+            Self::NotPdf => f.write_str("not a valid PDF file"),
             Self::Open(e) => write!(f, "cannot open the file: {e}"),
             Self::NoSuchTarget => f.write_str("no such document or page"),
             Self::Failed(e) => f.write_str(e),
@@ -82,14 +104,10 @@ pub trait PdfBackend {
         password: Option<&str>,
     ) -> Result<DocInfo, PdfError>;
 
-    /// Renders one page into a bitmap of exactly `width` x `height` pixels.
-    fn render(
-        &mut self,
-        doc: DocId,
-        page: usize,
-        width: u32,
-        height: u32,
-    ) -> Result<Bitmap, PdfError>;
+    /// Renders `spec.tile` of a page into a bitmap of exactly the tile size. The tile must lie
+    /// inside the page (`width` x `height`); the rest of the page is not rendered, so a huge page
+    /// costs only the memory of the visible tiles.
+    fn render(&mut self, spec: &RenderSpec) -> Result<Bitmap, PdfError>;
 
     /// Forgets the document and frees its memory.
     fn close(&mut self, doc: DocId);

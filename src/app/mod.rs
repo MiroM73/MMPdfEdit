@@ -9,18 +9,23 @@
 //! - keep files under ~800 lines.
 
 mod dialogs;
+mod document;
 mod engine;
 mod menu;
+mod viewer;
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 
 use crate::commands::{self, Action, CommandState};
 use crate::config::Config;
+use crate::pdf::PdfError;
 use crate::pdf::pdfium::PdfiumBackend;
 use crate::pdf::service::{PdfService, Response};
 use crate::{i18n, t};
+use document::DocView;
 
 /// How often changed settings are written to disk at most.
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
@@ -44,6 +49,10 @@ pub struct App {
     status_info: Option<(String, Instant)>,
     /// The PDF engine on its worker thread (documents are opened through it, see `engine.rs`).
     pdf: PdfService,
+    /// The open document (document tabs, #4, make this a list).
+    doc: Option<DocView>,
+    /// The document that is being opened by the worker.
+    opening: Option<crate::pdf::DocId>,
 }
 
 impl App {
@@ -51,7 +60,7 @@ impl App {
         let (cfg, _first_run) = Config::load();
         let repaint = cc.egui_ctx.clone();
         let pdf = PdfService::start(PdfiumBackend::load, move || repaint.request_repaint());
-        let app = Self {
+        let mut app = Self {
             lang_code: i18n::set_language(&cfg.language),
             cfg,
             cfg_dirty: false,
@@ -59,9 +68,19 @@ impl App {
             show_about: false,
             status_info: None,
             pdf,
+            doc: None,
+            opening: None,
         };
         app.apply_theme(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(app.cfg.ui_zoom);
+        // `mmpdfedit file.pdf` opens the file (more command line options come with #11).
+        if let Some(path) = std::env::args_os()
+            .nth(1)
+            .map(PathBuf::from)
+            .filter(|p| p.is_file())
+        {
+            app.open_file(path);
+        }
         app
     }
 
@@ -117,7 +136,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.track_zoom(&ctx);
-        self.poll_pdf();
+        self.poll_pdf(&ctx);
+        self.handle_dropped_files(&ctx);
         self.handle_shortcuts(&ctx);
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
@@ -127,17 +147,27 @@ impl eframe::App for App {
             {
                 self.status_info = None;
             }
-            ui.label(self.status_info.as_ref().map_or("", |(s, _)| s.as_str()));
+            ui.horizontal(|ui| {
+                ui.label(self.status_info.as_ref().map_or("", |(s, _)| s.as_str()));
+                if let Some(doc) = &self.doc {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(t!("status.zoom", percent = doc.percent.round() as i32));
+                        ui.separator();
+                        ui.label(t!(
+                            "status.page",
+                            page = doc.current + 1,
+                            pages = doc.pages.len()
+                        ));
+                    });
+                }
+            });
         });
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.heading(t!("app.name"));
-            ui.label(t!("app.hello"));
-        });
+        egui::CentralPanel::default().show(ui, |ui| self.central_panel(ui));
 
         self.about_window(&ctx);
         self.save_config(false);
         // Keep the status message timeout and the delayed settings write running while idle.
-        if self.cfg_dirty || self.status_info.is_some() {
+        if self.cfg_dirty || self.status_info.is_some() || self.opening.is_some() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
     }

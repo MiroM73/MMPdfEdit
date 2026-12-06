@@ -11,8 +11,10 @@ mod i18n;
 mod icon;
 mod panes;
 mod pdf;
+mod tilecache;
 mod tools;
 mod undo;
+mod view;
 
 use std::cell::Cell;
 use std::panic::AssertUnwindSafe;

@@ -11,10 +11,13 @@ The files of `src/` and the conventions of the code.
 | `src/app/menu.rs` | menu bar: File, View (theme, language), Help |
 | `src/app/dialogs/` | one file per window (`about.rs`) |
 | `src/pdf/` | PDF engine: `mod.rs` (`PdfBackend` trait, types), `pdfium.rs` (PDFium), `service.rs` (worker thread, jobs), `mock.rs` (tests) |
+| `src/view.rs` | zoom, page layout, visible tiles (pure, tested) |
+| `src/tilecache.rs` | LRU cache with a byte budget for the rendered tiles |
+| `src/app/document.rs`, `src/app/viewer.rs` | opening, polling the PDF worker, navigation / zoom; the scrolling page view |
 | `src/commands.rs` | command registry (menus, shortcuts, later ribbon) |
 | `src/tools.rs`, `src/panes.rs` | `Tool` and `SidePane` traits with their stubs |
 | `src/undo.rs` | undo / redo stack with a byte budget |
-| `src/app/engine.rs` | polling the PDF worker, running commands, shortcuts, generated menu items |
+| `src/app/engine.rs` | running commands, shortcuts, generated menu items |
 | `src/config.rs` | `Config` (serde defaults), load / atomic save |
 | `src/i18n.rs` | `t!()` macro, language files, built-in languages, completeness test |
 | `src/icon.rs` | the icon drawn in code (window icon, `.ico` for `build.rs`) |

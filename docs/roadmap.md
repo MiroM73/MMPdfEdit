@@ -16,7 +16,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 |-------|------|--------|
 | #1 | **Spike**: prove PDFium on Typewriter (Slovak diacritics), incremental save, 150 MB scan, page ops, print, encryption | done |
 | #2 | Architecture skeleton: `PdfBackend` trait + PDFium, command registry, `Tool` trait, side-pane trait, undo/redo | done |
-| #3 | Open a PDF, render pages (background thread, tile cache), single / continuous view, zoom, large-file handling | open |
+| #3 | Open a PDF, render pages (background thread, tile cache), single / continuous view, zoom, large-file handling | done |
 | #4 | Document tabs, recent files, session restore, single instance (files open as tabs) | open |
 | #5 | Ribbon (custom panel) with embedded SVG icons, status bar with page navigation and zoom | open |
 | #6 | Side panes: Thumbnails and Bookmarks | open |
@@ -26,6 +26,9 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #10 | Printing (Win32) | open |
 | #11 | Command line `--page`, `--print`; `.pdf` file association | open |
 | #23 | Ship `pdfium.dll`, third-party notices, updater handles the DLL | open |
+| #24 | Viewer: keep old tiles as a placeholder while new ones render (no white flash on zoom) | open |
+| #25 | Viewer: keyboard scrolling (arrow keys, Home / End, Space) | open |
+| #26 | PDFium per-document cache grows with the pages touched (~0.5 MB per page) | open |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |

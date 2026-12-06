@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
-use super::{Bitmap, DocId, DocInfo, PageSize, PdfBackend, PdfError};
+use super::{Bitmap, DocId, DocInfo, PageSize, PdfBackend, PdfError, RenderSpec};
 
 #[derive(Default)]
 pub struct MockBackend {
@@ -41,17 +41,12 @@ impl PdfBackend for MockBackend {
         })
     }
 
-    fn render(
-        &mut self,
-        _doc: DocId,
-        page: usize,
-        width: u32,
-        height: u32,
-    ) -> Result<Bitmap, PdfError> {
+    fn render(&mut self, spec: &RenderSpec) -> Result<Bitmap, PdfError> {
         if let Some(gate) = self.gate.take() {
             let _ = gate.lock().unwrap().recv();
         }
-        self.log.lock().unwrap().push(page);
+        self.log.lock().unwrap().push(spec.page);
+        let (width, height) = (spec.tile.w, spec.tile.h);
         Ok(Bitmap {
             width,
             height,
