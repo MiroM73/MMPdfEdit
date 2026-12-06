@@ -15,20 +15,24 @@ const PANE_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 120.0..=600.0;
 const MAX_PENDING_THUMBS: usize = 16;
 
 impl App {
-    /// Called every frame before the central panel; shows nothing without an open document or
-    /// when the pane is hidden (F4).
+    /// Called every frame before the central panel; shows nothing without an open document. The
+    /// strip of buttons stays when the pane is hidden (a click on a button brings the pane back);
+    /// F4 hides / shows the whole area.
     pub(in crate::app) fn side_panes(&mut self, ui: &mut egui::Ui) {
-        if !self.cfg.side_pane_visible || self.doc().is_none() {
-            // Nobody looks at thumbnails: what is waiting for the worker is not needed.
-            if let Some(doc) = self.doc_mut() {
-                doc.pane.cancel_unwanted_thumbs(&[]);
-            }
+        if self.doc().is_none() {
             return;
         }
         egui::Panel::left("side_pane_strip")
             .resizable(false)
             .exact_size(STRIP_WIDTH)
             .show(ui, |ui| self.pane_strip(ui));
+        if !self.cfg.side_pane_visible {
+            // Nobody looks at thumbnails: what is waiting for the worker is not needed.
+            if let Some(doc) = self.doc_mut() {
+                doc.pane.cancel_unwanted_thumbs(&[]);
+            }
+            return;
+        }
         let shown = egui::Panel::left("side_pane")
             .resizable(true)
             .default_size(self.cfg.side_pane_width)
@@ -43,13 +47,13 @@ impl App {
         }
     }
 
-    /// The buttons: a click on a pane shows it, a click on the shown one hides the area.
+    /// The buttons: a click on a pane shows it, a click on the shown one hides the pane.
     fn pane_strip(&mut self, ui: &mut egui::Ui) {
         let mut chosen = None;
         ui.vertical_centered(|ui| {
             ui.add_space(4.0);
             for pane in &self.panes {
-                let active = self.cfg.side_pane_active == pane.id();
+                let active = self.cfg.side_pane_visible && self.cfg.side_pane_active == pane.id();
                 let tint = if active {
                     ui.visuals().selection.stroke.color
                 } else {
@@ -67,10 +71,11 @@ impl App {
             }
         });
         if let Some(id) = chosen {
-            if self.cfg.side_pane_active == id {
+            if self.cfg.side_pane_active == id && self.cfg.side_pane_visible {
                 self.cfg.side_pane_visible = false;
             } else {
                 self.cfg.side_pane_active = id.to_owned();
+                self.cfg.side_pane_visible = true;
             }
             self.cfg_dirty = true;
         }

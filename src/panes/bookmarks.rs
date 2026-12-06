@@ -162,7 +162,12 @@ impl SidePane for Bookmarks {
             ui.weak(t!("pane.no_match"));
             return None;
         }
-        let row_height = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+        // `show_rows` adds the spacing between rows itself; a row made with `ui.horizontal` is at
+        // least `interact_size.y` high, so that is the height it has to be given (else the
+        // scroll bar and the rows drift apart in a long outline).
+        let row_height = ui
+            .text_style_height(&egui::TextStyle::Body)
+            .max(ui.spacing().interact_size.y);
         let tint = ui.visuals().text_color();
         let mut go_to = None;
         let mut toggle = None;

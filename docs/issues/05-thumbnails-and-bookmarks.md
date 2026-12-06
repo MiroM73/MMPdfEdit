@@ -3,6 +3,17 @@
 Left pane strip with Thumbnails (lazy, background-rendered, click to go to the page) and Bookmarks
 (outline tree, expand / collapse all, find). The pane framework is the `SidePane` trait of issue 01.
 
+> **Status (2026-12-06): implemented in commit `cd35c61` (+ follow-up).** Where the code differs from
+> this plan, **`docs/architecture.md` -> "Side panes: Thumbnails and Bookmarks (issue #6)" is
+> authoritative**. Deviations from the plan below, decided with the advisor:
+> - thumbnails have their own `Request::Thumbnail` -> `Response::Thumbnail` instead of "look up
+>   `thumb_pending` first in `tile_rendered`" (that routing would let a cancelled thumbnail's late
+>   error fall through to `fail_tab`);
+> - the thumbnail cache is a `TileCache<RenderSpec, _>` (not keyed by page), so another width is simply
+>   another key; `PaneContext` carries `&mut PaneState` and the output list `thumbs_wanted`
+>   (`Vec<PaneAction>` was not needed);
+> - Bookmarks use the pure `visible_rows` + `show_rows` instead of `CollapsingHeader`.
+>
 ## Implementation plan (written after the code review of 2026-12-06)
 
 This plan was written by Claude Opus 5.5 for the model that implements the issue (e.g. Sonnet).

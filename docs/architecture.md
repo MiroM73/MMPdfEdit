@@ -217,9 +217,10 @@ HDC printing and page handles).
 ## Side panes: Thumbnails and Bookmarks (issue #6)
 
 - **Shell** (`app/sidepane.rs`): `App::side_panes` runs before the central panel and shows two
-  `egui::Panel::left`s - a narrow strip of buttons (one per pane; a click on the shown one hides the area) and
-  the resizable pane. Only with an open document and `Config::side_pane_visible` (command `view.side_pane`,
-  **F4**, View -> Panes). `Config`: `side_pane_visible`, `side_pane_active` (`SidePane::id`, also the icon id),
+  `egui::Panel::left`s - a narrow strip of buttons (one per pane) and
+  the resizable pane. Only with an open document. A click on the button of the shown pane hides the pane (the strip
+  stays, a click on any button brings the pane back); `Config::side_pane_visible` is the pane (command
+  `view.side_pane`, **F4**, View -> Panes). `Config`: `side_pane_visible`, `side_pane_active` (`SidePane::id`, also the icon id),
   `side_pane_width` (written only when it changed by more than 0.5 pt - a value "changed" every frame would
   keep the repaint timer running), `thumb_cache_mb` (32).
 - **The panes are stateless** (`panes/mod.rs`): `App::panes` holds one object per pane for all tabs; what they

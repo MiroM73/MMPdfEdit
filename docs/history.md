@@ -30,8 +30,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   of the existing one (#30); a tile that arrives after its request was cancelled (tab left, view moved
   on) is not cached (#31); stale notes in `docs/architecture.md`, #27 added to the roadmap.
 - 2026-12-06: side panes (#6): Thumbnails (lazy, only the rows in view, own request type so the view's
-  clean-up cannot touch them) and Bookmarks (outline tree, expand / collapse all, find); F4 shows / hides the
-  area, its width, shown pane and visibility are kept.
+  clean-up cannot touch them) and Bookmarks (outline tree, expand / collapse all, find); F4 or a click on the shown
+  pane's button hides the pane (the strip of buttons stays); its width, shown pane and visibility are kept.
 
 ## Open ideas
 
