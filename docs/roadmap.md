@@ -27,8 +27,10 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #11 | Command line `--page`, `--print`; `.pdf` file association | open |
 | #23 | Ship `pdfium.dll`, third-party notices, updater handles the DLL | open |
 | #24 | Viewer: keep old tiles as a placeholder while new ones render (no white flash on zoom) | open |
-| #25 | Viewer: keyboard scrolling (arrow keys, Home / End, Space) | open |
+| #25 | Viewer: keyboard scrolling (arrow keys, Home / End, Space) | partly (arrows, Space, wheel in single page) |
 | #26 | PDFium per-document cache grows with the pages touched (~0.5 MB per page) | open |
+| #28 | Recent Files: filter the list by typed text (like Show Sorted Tabs) | open |
+| #29 | Preferences: configurable number of recent files (and related options) | open |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |
