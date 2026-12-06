@@ -13,3 +13,12 @@ Create the modular base every later feature plugs into.
 - Unit tests for the registry (unique ids, every label key exists in `lang/en.lang` and `sk.lang`).
 
 Verify: `cargo test`, clippy clean, a command added in one place appears in the ribbon and shortcuts.
+
+Review additions:
+- PDFium is **not thread-safe**: `PdfBackend` is a job / message API on a **single worker thread that owns
+  all documents**. Render, thumbnails, search, text extraction and print rendering are queued with priority
+  and cancellation of stale jobs; the UI never calls PDFium directly.
+- Decide the **undo strategy** (the library mutates in place, so plain do / undo does not work for page
+  delete): an in-memory snapshot before destructive operations, or edits kept in an app model and applied
+  on save.
+- Save over the open path = temp file, replace, reload (Windows file locking).

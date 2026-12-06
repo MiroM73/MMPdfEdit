@@ -25,8 +25,11 @@ issues in `docs/issues/` and phases in `docs/roadmap.md`.
 | `hayro` 0.9 (pure Rust) | yes, young | no | MIT/Apache | single exe, but less proven on scans / odd fonts |
 | `mupdf` 0.8 | yes, excellent | yes | **AGPL** | not compatible with an Unlicense release – avoid |
 
-Proposed: **PDFium for rendering / text / annotations + `lopdf` for structural operations**, both
-behind a `PdfBackend` trait so the engine can be swapped later.
+Proposed (revised after the design review): **PDFium as the single engine** for rendering, text, annotations,
+forms and page operations (import / delete / move / rotate pages are all in PDFium), behind a `PdfBackend`
+trait so the engine can be swapped later. Two libraries holding the same open document would mean
+save-and-reload cycles that break incremental save and undo, so **`lopdf` is used only for gaps confirmed by
+the spike** – currently: writing password encryption (lopdf 0.4x can encrypt, AES-256).
 
 ### Modularity (how "add features step by step" will work)
 
@@ -37,8 +40,12 @@ behind a `PdfBackend` trait so the engine can be swapped later.
 - **Tools** – `Tool` trait (Hand, Select Text, Highlight, Typewriter, …) receiving page-canvas
   pointer events and drawing overlays.
 - **Side panes** – pluggable panels (Bookmarks, Thumbnails, Comments, …).
-- **Undo/redo** stack from day one; rendering on a background thread with a tile cache
-  (page × zoom) so the UI never blocks.
+- **Undo/redo** from day one. PDFium mutates the document in place, so plain do/undo actions do not work
+  for e.g. page delete: the strategy (snapshot before destructive operations, or an app-side edit model
+  applied on save) is decided in issue 01.
+- **Threading:** PDFium is not thread-safe. All documents live on **one worker thread**; render, thumbnails,
+  search, text extraction and print rendering are queued jobs with priority and cancellation of stale jobs.
+  The UI talks to it through messages.
 - Honest expectation: viewing, annotating and page organisation are moderate work; real
   **Edit Text / Edit Objects** (rewriting content streams) and **OCR** are very large and come last.
 
@@ -179,3 +186,37 @@ The application icon itself stays drawn in code.
 - Typewriter details: fonts, font size, colour, default style, keeping the text editable.
 - Which scanners the owner has (WIA vs. TWAIN) – before the scanning issue.
 - Exact `--convert` formats.
+
+## Design review (Opus, 2026-12-06) – outcome
+
+Applied to the drafts:
+- **Spike first (issue 00).** The riskiest feature is the main use case (Typewriter), and it sits in
+  phase 2. Before building on PDFium, prove it: open a 150 MB scan and render; create a FreeText annotation
+  with Slovak diacritics (č ť ľ ň ĺ ŕ ô are outside WinAnsi, so the appearance stream needs an embedded
+  Unicode font) and check it in PDF-XChange and Edge; incremental save to the same path; move and delete a
+  page; print one page. Check the `pdfium-render` 0.9 API for the incremental-save flag, FreeText
+  creation and HDC rendering – do not assume them. A Pdfium mailing-list thread cites crbug.com/pdfium/1518
+  (incremental save of annotations possibly broken) – the spike must settle it. Fallbacks: text page objects
+  with an embedded TrueType/CID font (less editable); full rewrite instead of incremental save (this would
+  change answer 8).
+- **One engine**, see above. Issue 15 uses PDFium for page operations.
+- **Passwords:** PDFium opens encrypted files and can drop security on save, but cannot encrypt. Set / change
+  uses `lopdf` (encryption write confirmed in its API; to be proven in the spike).
+- **Threading and saving:** single PDFium worker thread (above). "Memory-map the file" is dropped – PDFium
+  reads the file itself. Saving over the open path needs temp file → replace → reload (Windows file locking).
+- **Windows OCR and Slovak:** verified on Microsoft Learn – the Windows OCR engine supports Slovak and
+  English, but only when the language's OCR pack is installed (`Language.OCR~~~sk-SK~...` capability, an
+  administrator action, several minutes). The program must detect a missing pack (`OcrEngine.AvailableRecognizerLanguages`)
+  and tell the user how to install it – or fall back to Tesseract (issue 21). The "Windows OCR first" plan holds.
+- **Binding crate exception:** WIA is COM and Windows.Media.Ocr is WinRT; hand-declaring them is not
+  reasonable, so the `windows` crate is used for those (and only those) parts. Recorded in `CLAUDE.md`.
+- **Distribution:** `package.ps1` and `release.yml` ship `pdfium.dll` (version matched to the
+  `pdfium-render` API feature) and a `THIRD-PARTY-NOTICES` file (PDFium BSD plus its bundled FreeType,
+  libjpeg-turbo, OpenJPEG, lcms, zlib; the SVG icon set MIT – the Unlicense covers only our own code).
+  The sibling updater replaces only the exe, so it must also update the DLL. CI tests that render need
+  the DLL on the runner or are gated.
+- **Printing:** if HDC rendering is not exposed, a 600 dpi A4 bitmap is ~140 MB → render in bands.
+  `--print` = default printer, no dialog, exit code 0 / non-zero.
+
+Decisions asked from the owner (see the chat): languages (EN + SK only vs. the template's four),
+moving page organisation to phase 2, and how to handle the case that set / change password cannot be proven.

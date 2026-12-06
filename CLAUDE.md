@@ -77,7 +77,10 @@ it again – `docs/reuse.md` says where each feature lives.
   `egui::Panel::top/bottom(..).show(ui, ..)`, `egui::CentralPanel::default().show(ui, ..)`,
   `egui::MenuBar::new().ui(..)`, `ui.close()`, `egui::Id::unique(..)` (not `Id::new`).
 - Win32 calls are declared directly (`unsafe extern "system"` + `#[link(name = "...")]`) with a
-  `// SAFETY:` comment; no binding crate unless the project really needs one.
+  `// SAFETY:` comment; no binding crate unless the project really needs one. **Exception in this
+  project:** the `windows` crate is allowed for the COM / WinRT parts only (WIA scanning, Windows.Media.Ocr).
+- **PDFium is not thread-safe:** every PDFium call runs on the single backend worker thread; the UI
+  sends jobs and never touches the library (see `docs/requirements-questions.md`).
 - Idle CPU matters: repaint only when something changes (`request_repaint_after`), never every frame.
 - **Separately opened windows (tool windows, dialogs, lists, statistics …) are movable outside the
   main window by default** – every new window of this kind is built like MM PortLens'

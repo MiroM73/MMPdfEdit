@@ -14,6 +14,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 ## Phase 1 – foundation and reading (viewer + printing)
 | Issue | What | Status |
 |-------|------|--------|
+| 00 | **Spike**: prove PDFium on Typewriter (Slovak diacritics), incremental save, 150 MB scan, page ops, print, encryption | open |
 | 01 | Architecture skeleton: `PdfBackend` trait + PDFium, command registry, `Tool` trait, side-pane trait, undo/redo | open |
 | 02 | Open a PDF, render pages (background thread, tile cache), single / continuous view, zoom, large-file handling | open |
 | 03 | Document tabs, recent files, session restore, single instance (files open as tabs) | open |
@@ -24,6 +25,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | 08 | Password-protected PDFs (open) | open |
 | 09 | Printing (Win32) | open |
 | 10 | Command line `--page`, `--print`; `.pdf` file association | open |
+| 22 | Ship `pdfium.dll`, third-party notices, updater handles the DLL | open |
 
 ## Phase 2 – writing
 | Issue | What | Status |
