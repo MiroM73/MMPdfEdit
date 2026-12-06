@@ -11,7 +11,43 @@ exists (`docs/reuse.md`), `t!` strings in all four languages, `Config` defaults,
 tests, check in the running program, README / `docs/architecture.md` / `docs/history.md`, detailed
 commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without asking.
 
-## Phase 1 – first features
+## Phase 1 – foundation and reading (viewer + printing)
 | Issue | What | Status |
 |-------|------|--------|
-| | | |
+| 01 | Architecture skeleton: `PdfBackend` trait + PDFium, command registry, `Tool` trait, side-pane trait, undo/redo | open |
+| 02 | Open a PDF, render pages (background thread, tile cache), single / continuous view, zoom, large-file handling | open |
+| 03 | Document tabs, recent files, session restore, single instance (files open as tabs) | open |
+| 04 | Ribbon (custom panel) with embedded SVG icons, status bar with page navigation and zoom | open |
+| 05 | Side panes: Thumbnails and Bookmarks | open |
+| 06 | Search, select and copy text | open |
+| 07 | Dark pages (render-time inversion) + UI theme check | open |
+| 08 | Password-protected PDFs (open) | open |
+| 09 | Printing (Win32) | open |
+| 10 | Command line `--page`, `--print`; `.pdf` file association | open |
+
+## Phase 2 – writing
+| Issue | What | Status |
+|-------|------|--------|
+| 11 | Typewriter / Text Box annotation (the main use case) | open |
+| 12 | Highlight, Underline, Strikeout, Sticky Note + Comments pane | open |
+| 13 | Incremental save of standard annotations, Save / Save As | open |
+| 14 | Fill existing forms | open |
+
+## Phase 3 – pages and scans
+| Issue | What | Status |
+|-------|------|--------|
+| 15 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate | open |
+| 16 | Scanner acquisition (WIA) into a PDF | open |
+| 17 | Enhance scans: deskew, edge crop, contrast, threshold | open |
+| 18 | Password: change / remove security | open |
+
+## Phase 4 – OCR and conversion
+| Issue | What | Status |
+|-------|------|--------|
+| 19 | `OcrEngine` trait + Windows OCR; searchable text layer; extract text to clipboard / `.txt` | open |
+| 20 | Export pages as images; `--convert` | open |
+| 21 | Optional Tesseract engine | open |
+
+## Later / ideas
+Facing and split views, rotate view, Word / Excel export, more annotation types, signatures,
+Linux / macOS builds.

@@ -1,6 +1,6 @@
 # Requirements and open questions
 
-Status: **draft, waiting for the owner's answers.** Each question has lettered options; the
+Status: **answered by the owner (see the end); turned into the roadmap and issue drafts.** Each question has lettered options; the
 recommended one is marked **(rec.)**. Answers are recorded here (`Answer:`) and then turned into
 issues in `docs/issues/` and phases in `docs/roadmap.md`.
 
@@ -99,4 +99,76 @@ behind a `PdfBackend` trait so the engine can be swapped later.
 
 ## Answers
 
-_(to be filled in)_
+Decisions of the owner (numbers refer to the questions above):
+
+1. Main use: **read, write (onto scanned worksheets) and print.**
+2. Phase 1 scope in the owner's wish: viewer, annotations, page organisation, printing, forms –
+   split into phases in `roadmap.md` (the viewer + printing first, because everything builds on it).
+3. Most used features: reading, search, several open files, **scanning and reordering scanned pages**,
+   **Typewriter** (inserting text into a document), **OCR and extracting text** from a document.
+4. **PDFium DLL next to the exe: yes.**
+5. Platforms: Windows is the target; Linux must keep building. (Owner asked what Linux/macOS support
+   would mean – see "Clarifications".)
+6. Annotations first: Highlight, Underline, Strikeout, Sticky Note, Typewriter / Text Box.
+7. Annotations are saved as **standard PDF annotations.**
+8. Save: **incremental.**
+9. Page modes first: **continuous and single** (facing / split / rotate view later).
+10. **Dark mode: yes** – both the UI theme (already in the template) and *dark pages* (see below).
+11. Password-protected PDFs: open with password **and** change / remove security.
+12. Page operations first: **insert, delete, extract, move, rotate.**
+13. Forms: **fill existing forms.**
+14. Convert / OCR: see "Clarifications" (owner asked for details).
+15. **Printing in phase 1.**
+16. **Full ribbon** like PDF-XChange.
+17. Icons: owner asked for a recommendation – see "Clarifications".
+18. Reopen the last session: **yes**; recent files: **yes.**
+19. Single instance, files open as tabs: **yes.**
+20. `.pdf` file association: **yes.**
+21. Command line, for a start: `--page`, `--print`, `--convert`.
+22. Languages for now: **English and Slovenčina** (the other two language files of the template stay,
+    but are not maintained for the new strings until requested).
+23. Typical files up to ~150 MB; **optimise for larger** (lazy page loading, tile cache, memory-mapped
+    file, rendering off the UI thread, never rasterise the whole document).
+24. Updates / GitHub / releases: **same flow as the siblings.**
+
+### Clarifications
+
+**5 – what Linux / macOS support would mean.** The Rust / egui part runs there as it is. Extra work:
+a PDFium binary for each OS; replacing every Win32 part (printing, single instance, file association,
+splash, in-place update, scanner access); packaging (AppImage / .deb, a signed and notarised `.app`);
+and testing on those systems. Decision: not now; CI keeps the Linux build green so the door stays open.
+
+**10 – dark mode.** Two separate things. (a) The *UI theme* (dark / light / system) – already in the
+template. (b) *Dark pages* – the PDF page itself is rendered with inverted lightness (white paper →
+dark grey, black text → light), hue kept, so reading at night does not blind you; images can be
+excluded. It is a post-process of the rendered page bitmap, switchable in View, per document.
+
+**14 – convert / OCR / scans in detail** (ordered by how well they fit the owner's use):
+- *Scanner acquisition* – scan straight into a PDF page (Windows WIA API; many scanners also support
+  it through the system "Scan" driver). Needed for "scan and reorder pages".
+- *Enhance scans* – deskew, crop the dark scan edges (visible on the worksheet screenshots),
+  contrast / brightness, despeckle, B/W threshold. Pure Rust (`image` crate); moderate effort.
+- *OCR* – recognise text on scanned pages and (a) add an **invisible text layer** so the scan becomes
+  searchable / copyable, (b) **extract the text** to the clipboard / a `.txt` file. Engine options:
+  **Tesseract** (best quality, languages `eng`, `slk`; a native library + language data shipped with
+  the program), **Windows.Media.Ocr** (built into Windows 10/11, no extra files, languages depend on
+  the installed Windows language packs), or the pure-Rust `ocrs` (smaller, Latin scripts, weaker on
+  diacritics). Recommended: Windows OCR first (zero dependencies), Tesseract as an optional engine
+  behind an `OcrEngine` trait.
+- *Export page as image* – PNG / JPEG at a chosen DPI. Easy.
+- *PDF → Word / Excel* – needs layout reconstruction (paragraphs, tables); text-only `.docx` is easy,
+  faithful Word / Excel is a very large effort. Deferred.
+- *`--convert`* (command line) – proposal: `--convert png|txt|ocr <file> [--page N] [--out path]`;
+  to be fixed when the feature is implemented.
+
+**17 – icons: recommendation.** An **embedded SVG icon set, tinted by the theme**. Reason: a ribbon needs
+60+ icons and they must look right in both dark and light themes; icons drawn in code (like the app
+icon) do not scale to that many and are slow to author; PNG sets do not follow the theme colour. Use
+an MIT-licensed set (Tabler Icons or Fluent UI System Icons), rendered by `egui_extras` SVG support,
+monochrome with an accent colour – clean, consistent, and in the spirit of the MM family look.
+The application icon itself stays drawn in code.
+
+### Still open (to settle when the feature comes)
+- Typewriter details: fonts, font size, colour, default style, keeping the text editable.
+- Which scanners the owner has (WIA vs. TWAIN) – before the scanning issue.
+- Exact `--convert` formats.
