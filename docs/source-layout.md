@@ -14,6 +14,8 @@ The files of `src/` and the conventions of the code.
 | `src/view.rs` | zoom, page layout, visible tiles (pure, tested) |
 | `src/tilecache.rs` | LRU cache with a byte budget for the rendered tiles |
 | `src/app/document.rs`, `src/app/viewer.rs` | opening, polling the PDF worker, navigation / zoom; the scrolling page view |
+| `src/app/tabs.rs` | tab strip, closing / moving tabs, recent files menu, session sync / restore |
+| `src/session.rs`, `src/instance.rs` | `session.json` (open tabs, crash flag); single instance (loopback TCP + token) |
 | `src/elevation.rs` | is the program running as administrator (warning in the status bar) |
 | `src/commands.rs` | command registry (menus, shortcuts, later ribbon) |
 | `src/tools.rs`, `src/panes.rs` | `Tool` and `SidePane` traits with their stubs |

@@ -10,8 +10,10 @@ mod config;
 mod elevation;
 mod i18n;
 mod icon;
+mod instance;
 mod panes;
 mod pdf;
+mod session;
 mod tilecache;
 mod tools;
 mod undo;
@@ -101,6 +103,19 @@ fn run(renderer: eframe::Renderer, created: &Cell<bool>) -> eframe::Result {
 
 fn main() -> eframe::Result {
     let (cfg, _) = config::Config::load();
+    // Another window is already running: hand it the files (opened as tabs) and end.
+    if cfg.single_instance
+        && let Some(dir) = config::Config::dir()
+    {
+        let files: Vec<std::path::PathBuf> = std::env::args_os()
+            .skip(1)
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_file())
+            .collect();
+        if instance::forward(&dir, &files) {
+            return Ok(());
+        }
+    }
     i18n::set_language(&cfg.language);
     start()
 }

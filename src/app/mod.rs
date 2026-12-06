@@ -12,6 +12,7 @@ mod dialogs;
 mod document;
 mod engine;
 mod menu;
+mod tabs;
 mod viewer;
 
 use std::path::PathBuf;
@@ -24,8 +25,9 @@ use crate::config::Config;
 use crate::pdf::PdfError;
 use crate::pdf::pdfium::PdfiumBackend;
 use crate::pdf::service::{PdfService, Response};
+use crate::session::Session;
 use crate::{i18n, t};
-use document::DocView;
+use document::DocTab;
 
 /// How often changed settings are written to disk at most.
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
@@ -49,10 +51,19 @@ pub struct App {
     status_info: Option<(String, Instant)>,
     /// The PDF engine on its worker thread (documents are opened through it, see `engine.rs`).
     pdf: PdfService,
-    /// The open document (document tabs, #4, make this a list).
-    doc: Option<DocView>,
-    /// The document that is being opened by the worker.
-    opening: Option<crate::pdf::DocId>,
+    /// The document tabs and the index of the active one.
+    tabs: Vec<DocTab>,
+    active: usize,
+    /// This instance owns the session file (the only one that writes it) and the listener of
+    /// the other processes that open files.
+    owns_session: bool,
+    session_saved: Session,
+    session_written: Instant,
+    /// Tabs were reordered / closed: write the session at once.
+    session_structure_changed: bool,
+    instance: Option<crate::instance::Server>,
+    /// The window title last sent.
+    title: String,
     /// Running as administrator: drag and drop from a normal Explorer window does not work.
     elevated: bool,
 }
@@ -70,20 +81,39 @@ impl App {
             show_about: false,
             status_info: None,
             pdf,
-            doc: None,
-            opening: None,
+            tabs: Vec::new(),
+            active: 0,
+            owns_session: false,
+            session_saved: Session::default(),
+            session_written: Instant::now(),
+            session_structure_changed: false,
+            instance: None,
+            title: String::new(),
             elevated: crate::elevation::is_elevated(),
         };
         app.apply_theme(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(app.cfg.ui_zoom);
-        // `mmpdfedit file.pdf` opens the file (more command line options come with #11).
-        if let Some(path) = std::env::args_os()
-            .nth(1)
+        // Only the instance that listens for the other processes owns the session (with
+        // `single_instance` off, several windows would overwrite each other's session).
+        if app.cfg.single_instance
+            && let Some(dir) = Config::dir()
+        {
+            let repaint = cc.egui_ctx.clone();
+            app.instance = crate::instance::Server::start(&dir, move || repaint.request_repaint());
+            app.owns_session = app.instance.is_some();
+        }
+        if app.owns_session && app.cfg.restore_session && app.restore_session() {
+            app.info(t!("status.restored_after_crash"));
+        }
+        // `mmpdfedit a.pdf b.pdf` opens the files (more command line options come with #11).
+        let files: Vec<PathBuf> = std::env::args_os()
+            .skip(1)
             .map(PathBuf::from)
             .filter(|p| p.is_file())
-        {
-            app.open_file(path);
-        }
+            .collect();
+        app.open_files(files);
+        let session = app.current_session(true);
+        app.write_session(session);
         app
     }
 
@@ -130,6 +160,30 @@ impl App {
         self.last_save = Instant::now();
     }
 
+    /// Documents other processes handed over (and the window comes to the front).
+    fn handle_other_instances(&mut self, ctx: &egui::Context) {
+        let Some(server) = &self.instance else { return };
+        let batches = server.poll();
+        for paths in batches {
+            let files: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
+            self.open_files(files);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
+    }
+
+    /// The window title names the active document.
+    fn update_title(&mut self, ctx: &egui::Context) {
+        let title = match self.tabs.get(self.active) {
+            Some(tab) => format!("{} – {}", tab.name(), base_title()),
+            None => base_title(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+
     fn info(&mut self, s: String) {
         self.status_info = Some((s, Instant::now()));
     }
@@ -141,9 +195,13 @@ impl eframe::App for App {
         self.track_zoom(&ctx);
         self.poll_pdf(&ctx);
         self.handle_dropped_files(&ctx);
+        self.handle_other_instances(&ctx);
         self.handle_shortcuts(&ctx);
+        self.open_active_tab();
+        self.update_title(&ctx);
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
+        egui::Panel::top("tabs").show(ui, |ui| self.tab_strip(ui));
         egui::Panel::bottom("status").show(ui, |ui| {
             if let Some((_, at)) = &self.status_info
                 && at.elapsed() > Duration::from_secs(8)
@@ -156,7 +214,7 @@ impl eframe::App for App {
                     ui.colored_label(ui.visuals().warn_fg_color, t!("warn.elevated"))
                         .on_hover_text(t!("warn.elevated.hint"));
                 }
-                if let Some(doc) = &self.doc {
+                if let Some(doc) = self.doc() {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(t!("status.zoom", percent = doc.percent.round() as i32));
                         ui.separator();
@@ -173,13 +231,16 @@ impl eframe::App for App {
 
         self.about_window(&ctx);
         self.save_config(false);
+        let session_pending = self.sync_session();
         // Keep the status message timeout and the delayed settings write running while idle.
-        if self.cfg_dirty || self.status_info.is_some() || self.opening.is_some() {
+        let opening = self.tabs.iter().any(|t| t.opening.is_some());
+        if self.cfg_dirty || self.status_info.is_some() || opening || session_pending {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_config(true);
+        self.save_session_at_exit();
     }
 }

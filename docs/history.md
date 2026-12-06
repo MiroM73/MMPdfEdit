@@ -17,6 +17,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   `Tool` / `SidePane` traits, undo stack with a byte budget.
 - 2026-12-06: open a PDF and view it (#3) – tiles rendered on the worker, single / continuous view, zoom,
   bounded tile cache; checked with a 126 MB scan.
+- 2026-12-06: document tabs, recent files, session restore, single instance (#4) – a bad document stays in
+  its own tab; a crash marker prevents a crash loop; files from other processes open as tabs.
 
 ## Open ideas
 

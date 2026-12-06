@@ -13,11 +13,40 @@ use crate::pdf::{RenderSpec, Tile};
 use crate::view::{self, Layout, PAGE_GAP, ZOOM_MAX, ZOOM_MIN, ZoomMode};
 
 impl App {
-    pub(in crate::app) fn central_panel(&mut self, ui: &mut egui::Ui) {
-        if self.doc.is_none() {
+    /// What the central panel shows while the active tab has no document: nothing open, the file
+    /// is being opened, or it failed (with a button to try again).
+    fn no_document_view(&mut self, ui: &mut egui::Ui) {
+        let Some(tab) = self.tabs.get(self.active) else {
             ui.centered_and_justified(|ui| {
                 ui.weak(t!("viewer.empty"));
             });
+            return;
+        };
+        let mut reopen = false;
+        let name = tab.name();
+        match (&tab.error, tab.opening) {
+            (Some(error), _) => {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(ui.available_height() * 0.35);
+                    ui.colored_label(ui.visuals().warn_fg_color, error);
+                    ui.add_space(8.0);
+                    reopen = ui.button(t!("tab.reopen")).clicked();
+                });
+            }
+            _ => {
+                ui.centered_and_justified(|ui| {
+                    ui.weak(t!("tab.opening", file = name));
+                });
+            }
+        }
+        if reopen {
+            self.start_opening(self.active);
+        }
+    }
+
+    pub(in crate::app) fn central_panel(&mut self, ui: &mut egui::Ui) {
+        if self.doc().is_none() {
+            self.no_document_view(ui);
             return;
         }
         let avail = ui.available_size();
@@ -27,7 +56,7 @@ impl App {
         let zoom_delta = ui.input(|i| i.zoom_delta());
         if zoom_delta != 1.0
             && ui.rect_contains_pointer(ui.max_rect())
-            && let Some(shown) = self.doc.as_ref().map(|d| d.percent)
+            && let Some(shown) = self.doc().map(|d| d.percent)
         {
             let percent = (shown * zoom_delta).clamp(ZOOM_MIN, ZOOM_MAX);
             self.set_zoom_mode(ZoomMode::Percent(percent));
@@ -35,7 +64,9 @@ impl App {
 
         let view_mode = self.view_mode();
         let zoom_mode = self.zoom_mode();
-        let Some(doc) = self.doc.as_mut() else { return };
+        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+            return;
+        };
         let percent = view::effective_percent(zoom_mode, &doc.pages, view_mode, doc.current, avail);
 
         // A requested page change, resolved here because the layout is known now.

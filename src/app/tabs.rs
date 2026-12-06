@@ -1,0 +1,314 @@
+//! Document tabs: the tab strip (click, middle click, close button, drag to reorder), closing,
+//! switching, the recent files menu and the session (written while the program runs, restored at
+//! start, see `session.rs`).
+
+use crate::app::document::{DocTab, path_key};
+use crate::app::*;
+use crate::session::{Session, SessionEntry};
+use crate::view::ZoomMode;
+
+/// The index of the active tab after the tab `from` was moved to `to` (it stays the same document).
+fn active_after_move(active: usize, from: usize, to: usize) -> usize {
+    if active == from {
+        to
+    } else if from < active && to >= active {
+        active - 1
+    } else if from > active && to <= active {
+        active + 1
+    } else {
+        active
+    }
+}
+
+impl App {
+    /// Shows the tab `index`; the tab left frees its textures.
+    pub(in crate::app) fn activate_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() || index == self.active {
+            return;
+        }
+        if let Some(old) = self.tabs.get_mut(self.active) {
+            old.release_tiles();
+        }
+        self.active = index;
+    }
+
+    /// Opens the document of the active tab when that has not happened yet (restored session).
+    pub(in crate::app) fn open_active_tab(&mut self) {
+        let index = self.active;
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        if tab.doc.is_none() && tab.opening.is_none() && tab.error.is_none() {
+            self.start_opening(index);
+        }
+    }
+
+    pub(in crate::app) fn close_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        let tab = self.tabs.remove(index);
+        if let Some(doc) = tab.doc {
+            for token in doc.pending.values() {
+                token.cancel();
+            }
+            self.pdf.close(doc.id);
+        }
+        // A document that is being opened is closed when its answer arrives (`document_opened`).
+        if index < self.active || self.active >= self.tabs.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+        self.session_structure_changed = true;
+    }
+
+    pub(in crate::app) fn switch_tab(&mut self, forward: bool) {
+        let n = self.tabs.len();
+        if n > 1 {
+            let next = if forward {
+                (self.active + 1) % n
+            } else {
+                (self.active + n - 1) % n
+            };
+            self.activate_tab(next);
+        }
+    }
+
+    fn move_tab(&mut self, from: usize, to: usize) {
+        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
+            return;
+        }
+        let tab = self.tabs.remove(from);
+        self.tabs.insert(to, tab);
+        self.active = active_after_move(self.active, from, to);
+        self.session_structure_changed = true;
+    }
+
+    /// The strip of tabs under the menu bar (not shown without tabs).
+    pub(in crate::app) fn tab_strip(&mut self, ui: &mut egui::Ui) {
+        if self.tabs.is_empty() {
+            return;
+        }
+        let mut select = None;
+        let mut close = None;
+        let mut moved = None;
+        egui::ScrollArea::horizontal()
+            .id_salt("tab_strip")
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let mut rects = Vec::new();
+                    let mut dragged = None;
+                    for (i, tab) in self.tabs.iter().enumerate() {
+                        let mut name = tab.name();
+                        if name.chars().count() > 28 {
+                            name = name.chars().take(27).collect::<String>() + "…";
+                        }
+                        if tab.error.is_some() {
+                            name = format!("⚠ {name}");
+                        }
+                        let label = egui::Button::new(name)
+                            .selected(i == self.active)
+                            .sense(egui::Sense::click_and_drag());
+                        let r = ui
+                            .add(label)
+                            .on_hover_text(tab.path.to_string_lossy().as_ref());
+                        if r.clicked() {
+                            select = Some(i);
+                        }
+                        if r.middle_clicked() {
+                            close = Some(i);
+                        }
+                        if r.drag_stopped() {
+                            dragged = Some(i);
+                        }
+                        rects.push(r.rect);
+                        let x = ui
+                            .add(egui::Button::new("×").small().frame(false))
+                            .on_hover_text(t!("tab.close"));
+                        if x.clicked() {
+                            close = Some(i);
+                        }
+                        ui.add_space(4.0);
+                    }
+                    if let (Some(from), Some(pos)) =
+                        (dragged, ui.input(|i| i.pointer.interact_pos()))
+                    {
+                        // The tab under the pointer when the drag ended.
+                        let to = rects
+                            .iter()
+                            .position(|r| pos.x < r.right())
+                            .unwrap_or(rects.len() - 1);
+                        moved = Some((from, to));
+                    }
+                });
+            });
+        if let Some(i) = close {
+            self.close_tab(i);
+        } else if let Some((from, to)) = moved {
+            self.move_tab(from, to);
+        } else if let Some(i) = select {
+            self.activate_tab(i);
+        }
+    }
+
+    /// File → Recent Files.
+    pub(in crate::app) fn recent_menu(&mut self, ui: &mut egui::Ui) {
+        ui.menu_button(t!("menu.file.recent"), |ui| {
+            if self.cfg.recent_files.is_empty() {
+                ui.add_enabled(false, egui::Button::new(t!("menu.file.recent_empty")));
+                return;
+            }
+            let mut open = None;
+            for path in &self.cfg.recent_files {
+                let name = document::file_name(std::path::Path::new(path));
+                if ui.button(name).on_hover_text(path.as_str()).clicked() {
+                    open = Some(PathBuf::from(path));
+                    ui.close();
+                }
+            }
+            ui.separator();
+            if ui.button(t!("menu.file.recent_clear")).clicked() {
+                self.cfg.recent_files.clear();
+                self.cfg_dirty = true;
+                ui.close();
+            }
+            if let Some(path) = open {
+                self.open_file(path, true);
+            }
+        });
+    }
+
+    // ---- session ---------------------------------------------------------------------------
+
+    pub(in crate::app) fn current_session(&self, running: bool) -> Session {
+        Session {
+            tabs: self
+                .tabs
+                .iter()
+                .map(|t| {
+                    let (zoom_mode, zoom_percent) = t.zoom.to_config();
+                    SessionEntry {
+                        path: t.path.to_string_lossy().into_owned(),
+                        page: t.page(),
+                        zoom_mode: zoom_mode.to_owned(),
+                        zoom_percent,
+                    }
+                })
+                .collect(),
+            active: self.active,
+            running,
+        }
+    }
+
+    /// Builds the tabs of the last session (none of them is opened yet; the active one is opened
+    /// by `open_active_tab`). Returns `true` when the last run ended abnormally.
+    pub(in crate::app) fn restore_session(&mut self) -> bool {
+        let last = Session::load();
+        let crashed = last.running;
+        for e in &last.tabs {
+            let path = PathBuf::from(&e.path);
+            if !path.is_file()
+                || self
+                    .tabs
+                    .iter()
+                    .any(|t| path_key(&t.path) == path_key(&path))
+            {
+                continue;
+            }
+            let zoom = ZoomMode::from_config(&e.zoom_mode, e.zoom_percent);
+            self.tabs.push(DocTab::new(path, zoom, e.page));
+        }
+        // The active tab of the session (counted before files that no longer exist were dropped).
+        let wanted = last
+            .tabs
+            .get(last.active)
+            .map(|e| path_key(&PathBuf::from(&e.path)));
+        self.active = wanted
+            .and_then(|k| self.tabs.iter().position(|t| path_key(&t.path) == k))
+            .unwrap_or(0);
+        if crashed && let Some(tab) = self.tabs.get_mut(self.active) {
+            // A document that crashed the program is not opened again by itself (a crash loop).
+            tab.error = Some(t!("tab.crashed"));
+        }
+        crashed
+    }
+
+    /// Writes the session when it changed: at once when tabs were opened, closed or moved,
+    /// otherwise (page, zoom) at most every `SAVE_INTERVAL`. `true` = a write is still pending.
+    pub(in crate::app) fn sync_session(&mut self) -> bool {
+        if !self.owns_session {
+            return false;
+        }
+        let now = self.current_session(true);
+        if now == self.session_saved {
+            return false;
+        }
+        let opened_or_closed = now.tabs.len() != self.session_saved.tabs.len()
+            || now
+                .tabs
+                .iter()
+                .zip(&self.session_saved.tabs)
+                .any(|(a, b)| a.path != b.path)
+            || self.session_structure_changed;
+        if !opened_or_closed && self.session_written.elapsed() < SAVE_INTERVAL {
+            return true;
+        }
+        self.write_session(now);
+        false
+    }
+
+    pub(in crate::app) fn write_session(&mut self, session: Session) {
+        if let Err(e) = session.save() {
+            self.info(t!("error.session_save", error = e));
+        }
+        self.session_saved = session;
+        self.session_written = Instant::now();
+        self.session_structure_changed = false;
+    }
+
+    /// At a normal exit: the session without the "running" flag.
+    pub(in crate::app) fn save_session_at_exit(&mut self) {
+        if self.owns_session {
+            let session = self.current_session(false);
+            self.write_session(session);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_active_tab_follows_its_document_when_tabs_move() {
+        // Tabs a b c d, the active one is c (2).
+        let order = |from: usize, to: usize| {
+            let mut tabs = vec!['a', 'b', 'c', 'd'];
+            let t = tabs.remove(from);
+            tabs.insert(to, t);
+            tabs
+        };
+        for from in 0..4 {
+            for to in 0..4 {
+                let moved = order(from, to);
+                let now = active_after_move(2, from, to);
+                assert_eq!(moved[now], 'c', "move {from} -> {to}");
+            }
+        }
+    }
+
+    #[test]
+    fn one_file_has_one_key() {
+        let dir = std::env::temp_dir().join(format!("mmpdfedit-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("Doc.pdf");
+        std::fs::write(&file, b"x").unwrap();
+        let other = dir.join(".").join("Doc.pdf");
+        assert_eq!(path_key(&file), path_key(&other));
+        if cfg!(windows) {
+            assert_eq!(path_key(&file), path_key(&dir.join("DOC.PDF")));
+            assert!(!path_key(&file).starts_with(r"\?\"));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

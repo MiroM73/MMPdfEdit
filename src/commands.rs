@@ -74,6 +74,7 @@ pub enum Menu {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Open,
+    CloseTab,
     Exit,
     About,
     ZoomIn,
@@ -87,6 +88,8 @@ pub enum Action {
     PrevPage,
     FirstPage,
     LastPage,
+    NextTab,
+    PrevTab,
 }
 
 /// What the enabled / checked predicates may look at. Extended as features need it.
@@ -99,6 +102,8 @@ pub struct CommandState {
     /// Number of the page shown (0-based) and the number of pages.
     pub page: usize,
     pub page_count: usize,
+    /// Number of document tabs.
+    pub tab_count: usize,
 }
 
 #[allow(dead_code)] // id, icon, tab and group are read by the ribbon (#5) and the shortcuts window
@@ -127,6 +132,14 @@ fn always(_: &CommandState) -> bool {
 
 fn has_document(s: &CommandState) -> bool {
     s.has_document
+}
+
+fn has_tab(s: &CommandState) -> bool {
+    s.tab_count > 0
+}
+
+fn has_tabs_to_switch(s: &CommandState) -> bool {
+    s.tab_count > 1
 }
 
 fn has_prev_page(s: &CommandState) -> bool {
@@ -188,6 +201,18 @@ pub const COMMANDS: &[Command] = &[
         always,
         None,
         Action::Open,
+    ),
+    cmd(
+        "file.close",
+        "menu.file.close",
+        "close",
+        Tab::Home,
+        "group.file",
+        Some(Menu::File),
+        key(Modifiers::COMMAND, Key::W),
+        has_tab,
+        None,
+        Action::CloseTab,
     ),
     cmd(
         "file.exit",
@@ -334,6 +359,30 @@ pub const COMMANDS: &[Command] = &[
         Action::LastPage,
     ),
     cmd(
+        "nav.prev_tab",
+        "menu.view.prev_tab",
+        "prev_tab",
+        Tab::View,
+        "group.navigate",
+        Some(Menu::View),
+        key(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Tab),
+        has_tabs_to_switch,
+        None,
+        Action::PrevTab,
+    ),
+    cmd(
+        "nav.next_tab",
+        "menu.view.next_tab",
+        "next_tab",
+        Tab::View,
+        "group.navigate",
+        Some(Menu::View),
+        key(Modifiers::COMMAND, Key::Tab),
+        has_tabs_to_switch,
+        None,
+        Action::NextTab,
+    ),
+    cmd(
         "help.about",
         "menu.help.about",
         "info",
@@ -411,8 +460,8 @@ mod tests {
 
     #[test]
     fn every_menu_command_is_found_by_its_menu() {
-        assert_eq!(menu_commands(Menu::File).count(), 2);
-        assert_eq!(menu_commands(Menu::View).count(), 11);
+        assert_eq!(menu_commands(Menu::File).count(), 3);
+        assert_eq!(menu_commands(Menu::View).count(), 13);
         assert_eq!(menu_commands(Menu::Help).count(), 1);
     }
 }

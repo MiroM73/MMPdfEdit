@@ -8,6 +8,9 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+/// How many recently opened files are remembered.
+pub const MAX_RECENT_FILES: usize = 15;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -26,6 +29,12 @@ pub struct Config {
     pub zoom_percent: f32,
     /// Memory of the cache of rendered page tiles (textures), in MB.
     pub tile_cache_mb: u32,
+    /// Recently opened files, newest first.
+    pub recent_files: Vec<String>,
+    /// Open the documents of the last session at start.
+    pub restore_session: bool,
+    /// Opening a PDF while the program runs hands it to the running window as a new tab.
+    pub single_instance: bool,
 }
 
 impl Default for Config {
@@ -39,13 +48,28 @@ impl Default for Config {
             zoom_mode: "fit_width".into(),
             zoom_percent: 100.0,
             tile_cache_mb: 128,
+            recent_files: Vec::new(),
+            restore_session: true,
+            single_instance: true,
         }
     }
 }
 
 impl Config {
+    /// The folder of the settings and the other state files (`%APPDATA%\MMPdfEdit`).
+    pub fn dir() -> Option<PathBuf> {
+        dirs::config_dir().map(|d| d.join("MMPdfEdit"))
+    }
+
     pub fn path() -> Option<PathBuf> {
-        dirs::config_dir().map(|d| d.join("MMPdfEdit").join("config.json"))
+        Self::dir().map(|d| d.join("config.json"))
+    }
+
+    /// Puts a file at the top of the recent files list.
+    pub fn push_recent(&mut self, path: &str) {
+        self.recent_files.retain(|p| p != path);
+        self.recent_files.insert(0, path.to_owned());
+        self.recent_files.truncate(MAX_RECENT_FILES);
     }
 
     /// Loads the settings. The second value is `false` on first run (no settings file yet).
@@ -90,6 +114,25 @@ mod tests {
         assert_eq!(cfg.ui_zoom, 1.0);
         assert_eq!(cfg.undo_budget_mb, 256);
         assert_eq!(Config::parse("{}").unwrap(), Config::default());
+    }
+
+    #[test]
+    fn recent_files_are_unique_newest_first_and_limited() {
+        let mut c = Config::default();
+        for i in 0..20 {
+            c.push_recent(&format!("f{i}.pdf"));
+        }
+        c.push_recent("f10.pdf");
+        assert_eq!(c.recent_files.len(), MAX_RECENT_FILES);
+        assert_eq!(c.recent_files[0], "f10.pdf");
+        assert_eq!(c.recent_files.iter().filter(|p| *p == "f10.pdf").count(), 1);
+        assert_eq!(c.recent_files[1], "f19.pdf");
+    }
+
+    #[test]
+    fn new_settings_have_defaults_in_an_old_file() {
+        let c = Config::parse(r#"{ "theme": "dark" }"#).unwrap();
+        assert!(c.restore_session && c.single_instance && c.recent_files.is_empty());
     }
 
     #[test]

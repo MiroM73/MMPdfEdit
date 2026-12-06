@@ -1,7 +1,7 @@
-//! The open document: opening (dialog, drag and drop, command line), the answers of the PDF
-//! worker (opened, rendered tile), page navigation and zoom commands.
-//!
-//! One document at a time for now; the document tabs (#4) turn `App::doc` into a list.
+//! The documents: opening (dialog, drag and drop, command line, other instances), the answers of
+//! the PDF worker (opened, rendered tile), page navigation and zoom commands. Every document lives
+//! in a tab (`DocTab`, tab strip and session in `tabs.rs`); a problem with one document stays in
+//! its tab and never touches the others.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,6 @@ pub(in crate::app) const MAX_PENDING_TILES: usize = 96;
 /// A document shown in the view.
 pub(in crate::app) struct DocView {
     pub id: DocId,
-    pub path: PathBuf,
     pub pages: Vec<PageSize>,
     /// The page shown (single mode) or the one in the middle of the view (continuous mode).
     pub current: usize,
@@ -41,11 +40,74 @@ pub(in crate::app) struct DocView {
     pub sticky: Option<(usize, f32)>,
 }
 
+/// A document tab. Without `doc` the tab is not shown yet: it is being opened, waits for its first
+/// activation (restored session) or failed (`error`).
+pub(in crate::app) struct DocTab {
+    pub path: PathBuf,
+    pub doc: Option<DocView>,
+    /// The worker is opening the file.
+    pub opening: Option<DocId>,
+    /// Why the document cannot be shown; the tab offers to open it again.
+    pub error: Option<String>,
+    /// Zoom of this document.
+    pub zoom: ZoomMode,
+    /// Page to show once the document is open (restored session), 0-based.
+    pub page: usize,
+}
+
+impl DocTab {
+    pub fn new(path: PathBuf, zoom: ZoomMode, page: usize) -> Self {
+        Self {
+            path,
+            doc: None,
+            opening: None,
+            error: None,
+            zoom,
+            page,
+        }
+    }
+
+    pub fn name(&self) -> String {
+        file_name(&self.path)
+    }
+
+    /// The page shown now (or to be shown).
+    pub fn page(&self) -> usize {
+        self.doc.as_ref().map_or(self.page, |d| d.current)
+    }
+
+    /// Frees the textures of a tab that is no longer shown (the memory of many open tabs stays
+    /// small); they are rendered again when the tab is shown.
+    pub fn release_tiles(&mut self) {
+        if let Some(doc) = &mut self.doc {
+            for token in doc.pending.values() {
+                token.cancel();
+            }
+            doc.pending.clear();
+            doc.tiles.retain(|_| false);
+        }
+    }
+}
+
+/// The key two paths of the same file share: absolute, without the `\?\` prefix, on Windows
+/// case-insensitive.
+pub(in crate::app) fn path_key(path: &Path) -> String {
+    let full = std::fs::canonicalize(path)
+        .or_else(|_| std::path::absolute(path))
+        .unwrap_or_else(|_| path.to_path_buf());
+    let text = full.to_string_lossy();
+    let text = text.strip_prefix(r"\?\").unwrap_or(&text);
+    if cfg!(windows) {
+        text.to_lowercase()
+    } else {
+        text.to_owned()
+    }
+}
+
 impl DocView {
-    fn new(id: DocId, path: PathBuf, pages: Vec<PageSize>, cache_bytes: usize) -> Self {
+    fn new(id: DocId, pages: Vec<PageSize>, cache_bytes: usize) -> Self {
         Self {
             id,
-            path,
             pages,
             current: 0,
             tiles: TileCache::new(cache_bytes),
@@ -58,11 +120,6 @@ impl DocView {
             sticky: None,
         }
     }
-
-    /// File name for messages and the window title.
-    pub fn name(&self) -> String {
-        file_name(&self.path)
-    }
 }
 
 pub(in crate::app) fn file_name(path: &Path) -> String {
@@ -73,34 +130,74 @@ pub(in crate::app) fn file_name(path: &Path) -> String {
 }
 
 impl App {
-    /// Asks the worker to open a file; the document appears when the answer arrives.
-    pub(in crate::app) fn open_file(&mut self, path: PathBuf) {
-        self.opening = Some(self.pdf.open(path, None));
+    /// The document of the active tab, if it is open.
+    pub(in crate::app) fn doc(&self) -> Option<&DocView> {
+        self.tabs.get(self.active).and_then(|t| t.doc.as_ref())
     }
 
-    /// File → Open: the file dialog, then `open_file`.
+    pub(in crate::app) fn doc_mut(&mut self) -> Option<&mut DocView> {
+        self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut())
+    }
+
+    /// Opens a file in a tab (or shows the tab it is already open in). `activate`: show it.
+    pub(in crate::app) fn open_file(&mut self, path: PathBuf, activate: bool) {
+        let key = path_key(&path);
+        if let Some(i) = self.tabs.iter().position(|t| path_key(&t.path) == key) {
+            if activate {
+                self.activate_tab(i);
+            }
+            return;
+        }
+        self.cfg.push_recent(&path.to_string_lossy());
+        self.cfg_dirty = true;
+        let zoom = ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent);
+        self.tabs.push(DocTab::new(path, zoom, 0));
+        let index = self.tabs.len() - 1;
+        if activate {
+            self.activate_tab(index);
+        }
+        self.start_opening(index);
+    }
+
+    /// Asks the worker to open the file of a tab; the document appears when the answer arrives.
+    pub(in crate::app) fn start_opening(&mut self, index: usize) {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        tab.error = None;
+        tab.opening = Some(self.pdf.open(tab.path.clone(), None));
+    }
+
+    /// File → Open: the file dialog (several files at once), then `open_file` for each.
     pub(in crate::app) fn open_dialog(&mut self) {
         let mut dialog = rfd::FileDialog::new()
             .set_title(t!("dialog.open_pdf"))
             .add_filter(t!("filter.pdf"), &["pdf"]);
-        if let Some(dir) = self.doc.as_ref().and_then(|d| d.path.parent()) {
+        if let Some(dir) = self.tabs.get(self.active).and_then(|t| t.path.parent()) {
             dialog = dialog.set_directory(dir);
         }
-        if let Some(path) = dialog.pick_file() {
-            self.open_file(path);
+        if let Some(paths) = dialog.pick_files() {
+            self.open_files(paths);
         }
     }
 
-    /// Opens the first PDF dropped on the window.
+    /// Opens the files in tabs; the last one is shown.
+    pub(in crate::app) fn open_files(&mut self, paths: Vec<PathBuf>) {
+        let last = paths.len().saturating_sub(1);
+        for (i, path) in paths.into_iter().enumerate() {
+            self.open_file(path, i == last);
+        }
+    }
+
+    /// Opens the PDFs dropped on the window.
     pub(in crate::app) fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-        let pdf = dropped
+        let pdfs: Vec<PathBuf> = dropped
             .into_iter()
             .map(|f| f.path().to_path_buf())
-            .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")));
-        if let Some(path) = pdf {
-            self.open_file(path);
-        }
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")))
+            .collect();
+        self.open_files(pdfs);
     }
 
     /// Takes the answers the PDF worker has queued (called every frame, cheap when there are none).
@@ -113,9 +210,7 @@ impl App {
                 Response::Unavailable(e) => {
                     self.info(t!("error.pdf_engine", error = e));
                 }
-                Response::Opened { doc, path, result } => {
-                    self.document_opened(ctx, doc, path, result)
-                }
+                Response::Opened { doc, path, result } => self.document_opened(doc, path, result),
                 Response::Rendered { spec, result } => self.tile_rendered(ctx, spec, result),
             }
         }
@@ -123,36 +218,36 @@ impl App {
 
     fn document_opened(
         &mut self,
-        ctx: &egui::Context,
         id: DocId,
         path: PathBuf,
         result: Result<crate::pdf::DocInfo, PdfError>,
     ) {
-        if self.opening != Some(id) {
-            // Superseded by a newer open: forget it.
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.opening == Some(id)) else {
+            // The tab was closed meanwhile: forget the document.
             if result.is_ok() {
                 self.pdf.close(id);
             }
             return;
-        }
-        self.opening = None;
+        };
+        tab.opening = None;
         let name = file_name(&path);
-        match result {
+        let error = match result {
             Ok(info) => {
-                self.close_document();
                 let cache = self.cfg.tile_cache_mb as usize * 1024 * 1024;
-                let doc = DocView::new(id, path, info.pages, cache);
-                ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
-                    "{} – {}",
-                    doc.name(),
-                    base_title()
-                )));
-                self.doc = Some(doc);
+                let mut doc = DocView::new(id, info.pages, cache);
+                if tab.page > 0 {
+                    doc.goto = Some(tab.page.min(doc.pages.len().saturating_sub(1)));
+                }
+                tab.doc = Some(doc);
+                return;
             }
-            Err(PdfError::NotPdf) => self.info(t!("error.not_pdf", file = name)),
-            Err(PdfError::Password) => self.info(t!("error.pdf_password", file = name)),
-            Err(e) => self.info(t!("error.open_pdf", file = name, error = e)),
-        }
+            Err(PdfError::NotPdf) => t!("error.not_pdf", file = name),
+            Err(PdfError::Password) => t!("error.pdf_password", file = name),
+            Err(e) => t!("error.open_pdf", file = name, error = e),
+        };
+        // The file stays in its tab with the reason; the other tabs are not affected.
+        tab.error = Some(error.clone());
+        self.info(error);
     }
 
     fn tile_rendered(
@@ -161,11 +256,28 @@ impl App {
         spec: RenderSpec,
         result: Result<crate::pdf::Bitmap, PdfError>,
     ) {
-        let Some(doc) = self.doc.as_mut().filter(|d| d.id == spec.doc) else {
+        let Some(index) = self
+            .tabs
+            .iter()
+            .position(|t| t.doc.as_ref().is_some_and(|d| d.id == spec.doc))
+        else {
             return;
         };
+        let tab = &mut self.tabs[index];
+        let Some(doc) = tab.doc.as_mut() else { return };
         doc.pending.remove(&spec);
-        let Ok(bmp) = result else { return };
+        let bmp = match result {
+            Ok(bmp) => bmp,
+            // A page that is not there any more: nothing to show, nothing wrong.
+            Err(PdfError::NoSuchTarget) => return,
+            Err(e) => {
+                // The engine failed (or panicked) on this document: the tab shows the problem and
+                // offers to open it again, the other tabs go on.
+                let message = t!("tab.failed", file = tab.name(), error = e);
+                self.fail_tab(index, message);
+                return;
+            }
+        };
         let image = egui::ColorImage::from_rgba_unmultiplied(
             [bmp.width as usize, bmp.height as usize],
             &bmp.rgba,
@@ -175,19 +287,29 @@ impl App {
         doc.tiles.insert(spec, texture, bmp.rgba.len());
     }
 
-    /// Closes the open document (frees its textures and its memory in the worker).
-    pub(in crate::app) fn close_document(&mut self) {
-        if let Some(doc) = self.doc.take() {
+    /// Puts a tab into the failed state: its document is closed (the handle may be in a bad state)
+    /// and the message is shown in the tab and the status bar.
+    fn fail_tab(&mut self, index: usize, message: String) {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        if let Some(doc) = tab.doc.take() {
+            tab.page = doc.current;
             for token in doc.pending.values() {
                 token.cancel();
             }
             self.pdf.close(doc.id);
         }
+        tab.error = Some(message.clone());
+        self.info(message);
     }
 
-    /// The zoom mode as set in the view settings.
+    /// The zoom mode of the active document (the default for a new one when there is none).
     pub(in crate::app) fn zoom_mode(&self) -> ZoomMode {
-        ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent)
+        self.tabs.get(self.active).map_or_else(
+            || ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent),
+            |t| t.zoom,
+        )
     }
 
     pub(in crate::app) fn view_mode(&self) -> ViewMode {
@@ -198,16 +320,20 @@ impl App {
         }
     }
 
+    /// Sets the zoom of the active document; it is also the zoom the next new document starts with.
     pub(in crate::app) fn set_zoom_mode(&mut self, mode: ZoomMode) {
         let (name, percent) = mode.to_config();
         self.cfg.zoom_mode = name.to_owned();
         self.cfg.zoom_percent = percent;
         self.cfg_dirty = true;
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.zoom = mode;
+        }
     }
 
     /// Zoom In / Zoom Out: from the zoom shown now to the next step.
     pub(in crate::app) fn step_zoom(&mut self, up: bool) {
-        let Some(doc) = &self.doc else { return };
+        let Some(doc) = self.doc() else { return };
         let target = view::step_zoom(doc.percent, up);
         self.set_zoom_mode(ZoomMode::Percent(target));
     }
@@ -218,7 +344,7 @@ impl App {
         }
         self.cfg.view_continuous = continuous;
         self.cfg_dirty = true;
-        if let Some(doc) = &mut self.doc {
+        if let Some(doc) = self.doc_mut() {
             // Stay on the page that is shown.
             doc.goto = Some(doc.current);
         }
@@ -226,13 +352,13 @@ impl App {
 
     /// Shows the page `index` (clamped); resolved by the viewer once the layout is known.
     pub(in crate::app) fn go_to_page(&mut self, index: usize) {
-        if let Some(doc) = &mut self.doc {
+        if let Some(doc) = self.doc_mut() {
             doc.goto = Some(index.min(doc.pages.len().saturating_sub(1)));
         }
     }
 
     pub(in crate::app) fn go_relative(&mut self, delta: isize) {
-        if let Some(doc) = &self.doc {
+        if let Some(doc) = self.doc() {
             let target = doc.goto.unwrap_or(doc.current).saturating_add_signed(delta);
             self.go_to_page(target);
         }

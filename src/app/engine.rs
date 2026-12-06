@@ -9,10 +9,11 @@ impl App {
     /// What the enabled predicates of the commands may look at.
     fn command_state(&self) -> CommandState {
         CommandState {
-            has_document: self.doc.is_some(),
+            has_document: self.doc().is_some(),
             continuous: self.cfg.view_continuous,
-            page: self.doc.as_ref().map_or(0, |d| d.current),
-            page_count: self.doc.as_ref().map_or(0, |d| d.pages.len()),
+            page: self.doc().map_or(0, |d| d.current),
+            page_count: self.doc().map_or(0, |d| d.pages.len()),
+            tab_count: self.tabs.len(),
         }
     }
 
@@ -20,6 +21,7 @@ impl App {
     pub(in crate::app) fn run_action(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::Open => self.open_dialog(),
+            Action::CloseTab => self.close_tab(self.active),
             Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::About => self.show_about = true,
             Action::ZoomIn => self.step_zoom(true),
@@ -33,6 +35,8 @@ impl App {
             Action::PrevPage => self.go_relative(-1),
             Action::FirstPage => self.go_to_page(0),
             Action::LastPage => self.go_to_page(usize::MAX),
+            Action::NextTab => self.switch_tab(true),
+            Action::PrevTab => self.switch_tab(false),
         }
     }
 
@@ -59,6 +63,9 @@ impl App {
             if ui.add_enabled((c.enabled)(&state), button).clicked() {
                 ui.close();
                 self.run_action(ui.ctx(), c.action);
+            }
+            if c.action == Action::Open {
+                self.recent_menu(ui);
             }
         }
     }

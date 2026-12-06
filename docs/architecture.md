@@ -97,7 +97,7 @@ HDC printing and page handles).
 - **Opening:** File → Open (Ctrl+O, `rfd` dialog on the UI thread), drop a `.pdf` on the window, or
   `mmpdfedit file.pdf`. `App::open_file` sends `Request::Open`; the document appears when
   `Response::Opened` arrives (`app/document.rs`). Errors go to the status bar (password needed – #9, not a
-  PDF, other). One document at a time until the tabs (#4): `App::doc: Option<DocView>`.
+  PDF, other). Every document lives in a tab (#4, see below).
 - **Tiles:** the engine renders `RenderSpec { doc, page, width, height, tile }` = a tile (512 x 512 physical
   px) of the page as it looks at that size. `pdfium.rs` makes a bitmap the size of the tile and positions
   the page with `set_origin(-x, -y)` – PDFium clips the rest, so a huge page costs only its visible
@@ -127,3 +127,40 @@ HDC printing and page handles).
   on whole physical pixels (sharp text, no seams).
 - **Not yet:** placeholders while a tile renders (#24), keyboard scrolling (#25), the PDFium cache (#26),
   facing / split / rotated views.
+
+## Document tabs, session, single instance (issue #4)
+
+- **Tabs** (`app/document.rs`, `app/tabs.rs`): `App::tabs: Vec<DocTab>` + `active`. A `DocTab` holds the path,
+  the zoom of that document, the page to go to, and `doc: Option<DocView>`; without a `doc` the tab is being
+  opened (`opening`), waits for its first activation (restored session) or has an `error` (the viewer then
+  shows the message and an *Open again* button). The strip: click selects, middle click / x closes, drag
+  reorders. Ctrl+W closes, Ctrl+Tab / Ctrl+Shift+Tab switch (registry commands). Opening a file that is
+  already open shows its tab (`path_key`: canonical, no `\?\` prefix, case-insensitive on Windows).
+  File → Open takes several files; `mmpdfedit a.pdf b.pdf` and dropping several files open all of them.
+- **A bad file does not take the others down:** an open error, or an engine error / caught panic while
+  rendering (`Rendered { Err }`; cancelled jobs send no answer, so an error is always real) only marks that tab
+  (`fail_tab`: its document is closed in the worker, the tab shows the reason). The other tabs go on. A real
+  crash or hang of PDFium (native code) cannot be caught in the same process: see *Crash handling* and issue
+  #27 (process isolation).
+- **Memory with many tabs:** a tab that is left frees its textures (`DocTab::release_tiles`); a restored
+  session opens **only the active tab**, the others are opened on their first activation.
+- **Per-document zoom:** `DocTab::zoom`; `Config::zoom_*` is only the zoom a new document starts with.
+- **Recent files:** `Config::recent_files` (15, newest first, `push_recent`), File → Recent Files.
+- **Session** (`src/session.rs`): `%APPDATA%\MMPdfEdit\session.json` = tabs (path, page, zoom), the active
+  tab and `running`. Written at once when tabs are opened / closed / moved and at most every 2 s for page
+  and zoom changes (`App::sync_session`), so a crash loses nothing. Not part of `config.json` (changes with
+  every page turn; only the owning instance writes it).
+- **Crash handling:** `running` is set while the program runs and cleared at a normal exit. When it is still
+  set at start, the last run ended abnormally: the tabs are restored, but the **active tab is not opened
+  automatically** (it shows "ended unexpectedly" and *Open again*), so a document that crashes PDFium cannot
+  cause a crash loop. A document that crashes while being opened is the active tab as well.
+- **Single instance** (`src/instance.rs`): the first instance listens on `127.0.0.1:<random port>` and writes
+  `instance.json` (port, random token, pid) next to the settings. A new process reads it, calls
+  `AllowSetForegroundWindow(pid)`, sends the token and the absolute paths and **waits for "ok"**; without
+  the answer (no file, stale file, other program on the port, 3 s timeout) it starts its own window, so a
+  file is never lost. The running window opens the paths as tabs, un-minimizes and focuses. TCP on loopback
+  works between a normal and an elevated process (a named pipe would need its own security descriptor) and
+  builds everywhere; the token in the user's own folder keeps other users out. The siblings have no such
+  mechanism (the issue text assumed a mutex + pipe), so this is new code. `single_instance` (default on)
+  and `restore_session` (default on) are in `Config`; with `single_instance` off the session is neither
+  read nor written (two windows would overwrite each other's file).
