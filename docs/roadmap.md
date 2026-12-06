@@ -30,11 +30,12 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #24 | Viewer: keep old tiles as a placeholder while new ones render (no white flash on zoom) | done (previews for fast scrolling → #44) |
 | #25 | Viewer: keyboard scrolling (arrow keys, Home / End, Space) | done (text-field key conflict → #43) |
 | #26 | PDFium per-document cache grows with the pages touched (~0.5 MB per page) | done |
-| #28 | Recent Files: filter the list by typed text (like Show Sorted Tabs) | open |
-| #29 | Preferences: configurable number of recent files (and related options) | open |
+| #28 | Recent Files: filter the list by typed text (like Show Sorted Tabs) | done |
+| #29 | Preferences: configurable number of recent files (and related options) | done (file name / missing files → #45) |
 | #37 | Bookmarks pane follows the current page: highlight (and scroll to) the current bookmark | done |
-| #43 | Shortcut registry steals keys from focused text fields (Ctrl+End, PageUp ...) | open |
+| #43 | Shortcut registry steals keys from focused text fields (Ctrl+End, PageUp ...) | done |
 | #44 | Viewer: low-resolution page previews as a placeholder for fast scrolling | open |
+| #45 | Recent files: show the full path, hide entries of missing files (options) | open |
 | #38 | Find in all open documents (results grouped by document) | open |
 | #39 | Find in the PDF files of a folder and its subfolders | open |
 
