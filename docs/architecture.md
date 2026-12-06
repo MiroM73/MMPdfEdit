@@ -134,7 +134,7 @@ HDC printing and page handles).
   the zoom of that document, the page to go to, and `doc: Option<DocView>`; without a `doc` the tab is being
   opened (`opening`), waits for its first activation (restored session) or has an `error` (the viewer then
   shows the message and an *Open again* button). The strip: click selects, middle click / x closes, drag
-  reorders. Ctrl+W closes, Ctrl+Tab / Ctrl+Shift+Tab switch (registry commands). Opening a file that is
+  reorders; with many tabs the strip scrolls (solid scroll bar in its own row) and the active tab is scrolled into view when it is opened, switched or moved. Ctrl+W closes, Ctrl+Tab / Ctrl+Shift+Tab switch (registry commands). Opening a file that is
   already open shows its tab (`path_key`: canonical, no `\?\` prefix, case-insensitive on Windows).
   File → Open takes several files; `mmpdfedit a.pdf b.pdf` and dropping several files open all of them.
 - **A bad file does not take the others down:** an open error, or an engine error / caught panic while

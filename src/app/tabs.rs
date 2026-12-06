@@ -30,6 +30,7 @@ impl App {
             old.release_tiles();
         }
         self.active = index;
+        self.scroll_to_active_tab = true;
     }
 
     /// Opens the document of the active tab when that has not happened yet (restored session).
@@ -59,6 +60,7 @@ impl App {
             self.active = self.active.saturating_sub(1);
         }
         self.session_structure_changed = true;
+        self.scroll_to_active_tab = true;
     }
 
     pub(in crate::app) fn switch_tab(&mut self, forward: bool) {
@@ -80,6 +82,7 @@ impl App {
         let tab = self.tabs.remove(from);
         self.tabs.insert(to, tab);
         self.active = active_after_move(self.active, from, to);
+        self.scroll_to_active_tab = true;
         self.session_structure_changed = true;
     }
 
@@ -91,6 +94,9 @@ impl App {
         let mut select = None;
         let mut close = None;
         let mut moved = None;
+        // The scroll bar takes its own row instead of floating over the tab names.
+        ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
+        let to_active = std::mem::take(&mut self.scroll_to_active_tab);
         egui::ScrollArea::horizontal()
             .id_salt("tab_strip")
             .auto_shrink([false, true])
@@ -112,6 +118,10 @@ impl App {
                         let r = ui
                             .add(label)
                             .on_hover_text(tab.path.to_string_lossy().as_ref());
+                        if to_active && i == self.active {
+                            // A new, switched or moved tab is brought into view.
+                            r.scroll_to_me(Some(egui::Align::Center));
+                        }
                         if r.clicked() {
                             select = Some(i);
                         }

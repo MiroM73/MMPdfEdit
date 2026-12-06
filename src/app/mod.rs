@@ -61,6 +61,8 @@ pub struct App {
     session_written: Instant,
     /// Tabs were reordered / closed: write the session at once.
     session_structure_changed: bool,
+    /// Bring the active tab into view in the tab strip (many tabs scroll).
+    scroll_to_active_tab: bool,
     instance: Option<crate::instance::Server>,
     /// The window title last sent.
     title: String,
@@ -87,6 +89,7 @@ impl App {
             session_saved: Session::default(),
             session_written: Instant::now(),
             session_structure_changed: false,
+            scroll_to_active_tab: true,
             instance: None,
             title: String::new(),
             elevated: crate::elevation::is_elevated(),
