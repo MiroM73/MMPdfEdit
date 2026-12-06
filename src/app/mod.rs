@@ -12,6 +12,8 @@ mod dialogs;
 mod document;
 mod engine;
 mod menu;
+mod ribbon;
+mod statusbar;
 mod tabs;
 mod viewer;
 
@@ -65,6 +67,8 @@ pub struct App {
     scroll_to_active_tab: bool,
     /// Text typed into the Show Sorted Tabs list to narrow it down.
     tab_filter: String,
+    /// Text of the page number box in the status bar.
+    page_input: String,
     instance: Option<crate::instance::Server>,
     /// The window title last sent.
     title: String,
@@ -93,10 +97,12 @@ impl App {
             session_structure_changed: false,
             scroll_to_active_tab: true,
             tab_filter: String::new(),
+            page_input: String::new(),
             instance: None,
             title: String::new(),
             elevated: crate::elevation::is_elevated(),
         };
+        egui_extras::install_image_loaders(&cc.egui_ctx);
         app.apply_theme(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(app.cfg.ui_zoom);
         // Only the instance that listens for the other processes owns the session (with
@@ -209,31 +215,8 @@ impl eframe::App for App {
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::top("tabs").show(ui, |ui| self.tab_strip(ui));
-        egui::Panel::bottom("status").show(ui, |ui| {
-            if let Some((_, at)) = &self.status_info
-                && at.elapsed() > Duration::from_secs(8)
-            {
-                self.status_info = None;
-            }
-            ui.horizontal(|ui| {
-                ui.label(self.status_info.as_ref().map_or("", |(s, _)| s.as_str()));
-                if self.elevated {
-                    ui.colored_label(ui.visuals().warn_fg_color, t!("warn.elevated"))
-                        .on_hover_text(t!("warn.elevated.hint"));
-                }
-                if let Some(doc) = self.doc() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(t!("status.zoom", percent = doc.percent.round() as i32));
-                        ui.separator();
-                        ui.label(t!(
-                            "status.page",
-                            page = doc.current + 1,
-                            pages = doc.pages.len()
-                        ));
-                    });
-                }
-            });
-        });
+        egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
+        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         egui::CentralPanel::default().show(ui, |ui| self.central_panel(ui));
 
         self.about_window(&ctx);

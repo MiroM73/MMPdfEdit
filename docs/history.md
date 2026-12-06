@@ -19,6 +19,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   bounded tile cache; checked with a 126 MB scan.
 - 2026-12-06: document tabs, recent files, session restore, single instance (#4) – a bad document stays in
   its own tab; a crash marker prevents a crash loop; files from other processes open as tabs.
+- 2026-12-06: ribbon built from the command registry with embedded Tabler SVG icons, status bar with page
+  navigation and zoom slider (#5).
 
 ## Open ideas
 

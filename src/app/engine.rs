@@ -7,7 +7,7 @@ use crate::view::ZoomMode;
 
 impl App {
     /// What the enabled predicates of the commands may look at.
-    fn command_state(&self) -> CommandState {
+    pub(in crate::app) fn command_state(&self) -> CommandState {
         CommandState {
             has_document: self.doc().is_some(),
             continuous: self.cfg.view_continuous,

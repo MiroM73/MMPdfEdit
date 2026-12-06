@@ -1,0 +1,145 @@
+//! The ribbon: tabs (Home, View, ...) and, under them, the groups of buttons of the selected tab,
+//! built from the command registry (`commands.rs`). Double click on a tab (or the arrow at the right)
+//! collapses the ribbon to the tab row. A tab without commands shows a short note: the commands
+//! come with their features.
+
+use crate::app::*;
+use crate::commands::{Command, Tab};
+
+/// Size of the icon of a large ribbon button (points) and of the whole button.
+const ICON: f32 = 26.0;
+const BUTTON: egui::Vec2 = egui::vec2(58.0, 58.0);
+
+impl App {
+    pub(in crate::app) fn ribbon(&mut self, ui: &mut egui::Ui) {
+        let current = Tab::from_id(&self.cfg.ribbon_tab);
+        ui.horizontal(|ui| {
+            for tab in Tab::ALL {
+                let r = ui.selectable_label(tab == current, t!(tab.label()));
+                if r.double_clicked() {
+                    self.cfg.ribbon_collapsed = !self.cfg.ribbon_collapsed;
+                    self.cfg_dirty = true;
+                } else if r.clicked() {
+                    self.cfg.ribbon_tab = tab.id().to_owned();
+                    // Choosing a tab of a collapsed ribbon shows it again.
+                    self.cfg.ribbon_collapsed = false;
+                    self.cfg_dirty = true;
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (icon, hint) = if self.cfg.ribbon_collapsed {
+                    ("next_page", t!("ribbon.expand"))
+                } else {
+                    ("prev_page", t!("ribbon.collapse"))
+                };
+                let tint = ui.visuals().text_color();
+                if let Some(img) = crate::icons::image(icon, 14.0, tint)
+                    && ui
+                        .add(egui::Button::image(img).frame(false))
+                        .on_hover_text(hint)
+                        .clicked()
+                {
+                    self.cfg.ribbon_collapsed = !self.cfg.ribbon_collapsed;
+                    self.cfg_dirty = true;
+                }
+            });
+        });
+        if self.cfg.ribbon_collapsed {
+            return;
+        }
+        ui.separator();
+        let commands: Vec<&'static Command> = commands::COMMANDS
+            .iter()
+            .filter(|c| c.tab == current)
+            .collect();
+        if commands.is_empty() {
+            ui.allocate_ui(egui::vec2(ui.available_width(), BUTTON.y + 18.0), |ui| {
+                ui.centered_and_justified(|ui| ui.weak(t!("ribbon.empty")));
+            });
+            return;
+        }
+        // Groups in the order of their first command.
+        let mut groups: Vec<&'static str> = Vec::new();
+        for c in &commands {
+            if !groups.contains(&c.group) {
+                groups.push(c.group);
+            }
+        }
+        let state = self.command_state();
+        let mut run = None;
+        ui.horizontal_top(|ui| {
+            for (n, group) in groups.iter().enumerate() {
+                if n > 0 {
+                    ui.separator();
+                }
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.0;
+                        for c in commands.iter().filter(|c| c.group == *group) {
+                            if large_button(ui, c, &state) {
+                                run = Some(c.action);
+                            }
+                        }
+                    });
+                    ui.vertical_centered(|ui| {
+                        ui.label(egui::RichText::new(t!(group)).small().weak());
+                    });
+                });
+            }
+        });
+        if let Some(action) = run {
+            self.run_action(ui.ctx(), action);
+        }
+    }
+}
+
+/// One large button (icon above the label); `true` when it was clicked.
+fn large_button(ui: &mut egui::Ui, c: &Command, state: &commands::CommandState) -> bool {
+    let enabled = (c.enabled)(state);
+    let checked = c.checked.is_some_and(|f| f(state));
+    let (rect, response) = ui.allocate_exact_size(BUTTON, egui::Sense::click());
+    let response = response.on_hover_text(match c.shortcut {
+        Some(s) => format!("{} ({})", t!(c.label), ui.ctx().format_shortcut(&s)),
+        None => t!(c.label),
+    });
+    let visuals = ui.style().interact(&response);
+    if checked {
+        ui.painter()
+            .rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
+    } else if enabled && (response.hovered() || response.has_focus()) {
+        ui.painter().rect(
+            rect,
+            4.0,
+            visuals.bg_fill,
+            visuals.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+    let tint = if !enabled {
+        ui.visuals().weak_text_color().gamma_multiply(0.6)
+    } else if checked {
+        ui.visuals().selection.stroke.color
+    } else {
+        ui.visuals().text_color()
+    };
+    if let Some(img) = crate::icons::image(c.icon, ICON, tint) {
+        let icon_rect = egui::Rect::from_center_size(
+            egui::pos2(rect.center().x, rect.min.y + 6.0 + ICON / 2.0),
+            egui::vec2(ICON, ICON),
+        );
+        img.paint_at(ui, icon_rect);
+    }
+    // The label under the icon, wrapped on two lines at most.
+    let galley = ui.painter().layout(
+        t!(c.label),
+        egui::FontId::proportional(11.5),
+        tint,
+        BUTTON.x - 4.0,
+    );
+    let pos = egui::pos2(
+        rect.center().x - galley.size().x / 2.0,
+        rect.min.y + 6.0 + ICON + 3.0,
+    );
+    ui.painter().galley(pos, galley, tint);
+    enabled && response.clicked()
+}

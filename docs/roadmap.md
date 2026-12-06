@@ -18,7 +18,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #2 | Architecture skeleton: `PdfBackend` trait + PDFium, command registry, `Tool` trait, side-pane trait, undo/redo | done |
 | #3 | Open a PDF, render pages (background thread, tile cache), single / continuous view, zoom, large-file handling | done |
 | #4 | Document tabs, recent files, session restore, single instance (files open as tabs) | done |
-| #5 | Ribbon (custom panel) with embedded SVG icons, status bar with page navigation and zoom | open |
+| #5 | Ribbon (custom panel) with embedded SVG icons, status bar with page navigation and zoom | done |
 | #6 | Side panes: Thumbnails and Bookmarks | open |
 | #7 | Search, select and copy text | open |
 | #8 | Dark pages (render-time inversion) + UI theme check | open |

@@ -1,0 +1,108 @@
+//! The SVG icons of the ribbon and the status bar: the Tabler icon set (MIT, `assets/icons/`,
+//! licence in `assets/icons/LICENSE.txt`) embedded in the exe. The icons are drawn with
+//! `stroke="currentColor"`; it is replaced by white and the image is tinted with the theme colour,
+//! so one set serves the light and the dark theme.
+
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
+
+use eframe::egui;
+
+/// Command icon id (`Command::icon`) -> the SVG file.
+const ICONS: &[(&str, &str)] = &[
+    ("open", include_str!("../assets/icons/folder-open.svg")),
+    ("close", include_str!("../assets/icons/x.svg")),
+    ("exit", include_str!("../assets/icons/power.svg")),
+    ("zoom_in", include_str!("../assets/icons/zoom-in.svg")),
+    ("zoom_out", include_str!("../assets/icons/zoom-out.svg")),
+    (
+        "actual_size",
+        include_str!("../assets/icons/zoom-reset.svg"),
+    ),
+    (
+        "fit_page",
+        include_str!("../assets/icons/arrows-maximize.svg"),
+    ),
+    (
+        "fit_width",
+        include_str!("../assets/icons/arrows-horizontal.svg"),
+    ),
+    ("single_page", include_str!("../assets/icons/file.svg")),
+    (
+        "continuous",
+        include_str!("../assets/icons/layout-rows.svg"),
+    ),
+    (
+        "next_page",
+        include_str!("../assets/icons/chevron-down.svg"),
+    ),
+    ("prev_page", include_str!("../assets/icons/chevron-up.svg")),
+    (
+        "first_page",
+        include_str!("../assets/icons/chevrons-up.svg"),
+    ),
+    (
+        "last_page",
+        include_str!("../assets/icons/chevrons-down.svg"),
+    ),
+    ("prev_tab", include_str!("../assets/icons/chevron-left.svg")),
+    (
+        "next_tab",
+        include_str!("../assets/icons/chevron-right.svg"),
+    ),
+    ("info", include_str!("../assets/icons/info-circle.svg")),
+];
+
+fn table() -> &'static HashMap<&'static str, Arc<[u8]>> {
+    static TABLE: OnceLock<HashMap<&'static str, Arc<[u8]>>> = OnceLock::new();
+    TABLE.get_or_init(|| {
+        ICONS
+            .iter()
+            .map(|(id, svg)| {
+                (
+                    *id,
+                    Arc::from(svg.replace("currentColor", "#ffffff").into_bytes()),
+                )
+            })
+            .collect()
+    })
+}
+
+/// The icon as an image of `size` x `size` points, tinted with `tint`; `None` for an unknown id.
+pub fn image(id: &str, size: f32, tint: egui::Color32) -> Option<egui::Image<'static>> {
+    let bytes = table().get(id)?.clone();
+    Some(
+        egui::Image::from_bytes(
+            format!("bytes://icon/{id}.svg"),
+            egui::load::Bytes::Shared(bytes),
+        )
+        .fit_to_exact_size(egui::vec2(size, size))
+        .tint(tint),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every icon a command names is embedded, and every embedded file is an SVG.
+    #[test]
+    fn command_icons_exist() {
+        for c in crate::commands::COMMANDS {
+            if !c.icon.is_empty() {
+                assert!(
+                    table().contains_key(c.icon),
+                    "no icon {} (command {})",
+                    c.icon,
+                    c.id
+                );
+            }
+        }
+        for (id, svg) in ICONS {
+            assert!(
+                svg.contains("<svg") && svg.contains("currentColor"),
+                "{id} is not a Tabler SVG"
+            );
+        }
+    }
+}

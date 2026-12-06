@@ -21,6 +21,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - several documents in tabs (reorder, middle click closes, Ctrl+W / Ctrl+Tab), recent files, the last session is
   restored at start, and opening a PDF while the program runs adds a tab to the running window; a bad file
   only affects its own tab
+- ribbon (Home, View, ... like PDF-XChange Editor) built from one command registry, status bar with page
+  navigation and a zoom slider; icons: [Tabler](https://tabler.io/icons) (MIT)
 - light / dark / system theme, UI zoom (Ctrl + plus / minus)
 - [translatable user interface](docs/languages.md) (English, Slovenčina) – no recompiling
 - settings in `%APPDATA%\MMPdfEdit\config.json`

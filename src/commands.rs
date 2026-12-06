@@ -10,7 +10,6 @@ use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 
 /// The ribbon tabs (modelled on PDF-XChange Editor), in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // the ribbon (#5) lists them all; commands of the other tabs come with their features
 pub enum Tab {
     Home,
     View,
@@ -26,7 +25,6 @@ pub enum Tab {
     Help,
 }
 
-#[allow(dead_code)] // see `Tab`
 impl Tab {
     pub const ALL: [Tab; 12] = [
         Tab::Home,
@@ -42,6 +40,32 @@ impl Tab {
         Tab::Bookmarks,
         Tab::Help,
     ];
+
+    /// The stable id kept in the settings.
+    pub fn id(self) -> &'static str {
+        match self {
+            Tab::Home => "home",
+            Tab::View => "view",
+            Tab::Comment => "comment",
+            Tab::Protect => "protect",
+            Tab::Form => "form",
+            Tab::Organize => "organize",
+            Tab::Convert => "convert",
+            Tab::Share => "share",
+            Tab::Review => "review",
+            Tab::Accessibility => "accessibility",
+            Tab::Bookmarks => "bookmarks",
+            Tab::Help => "help",
+        }
+    }
+
+    /// The tab with this id (Home for an unknown one).
+    pub fn from_id(id: &str) -> Tab {
+        Tab::ALL
+            .into_iter()
+            .find(|t| t.id() == id)
+            .unwrap_or(Tab::Home)
+    }
 
     /// The translation key of the tab title.
     pub fn label(self) -> &'static str {
@@ -106,8 +130,8 @@ pub struct CommandState {
     pub tab_count: usize,
 }
 
-#[allow(dead_code)] // id, icon, tab and group are read by the ribbon (#5) and the shortcuts window
 pub struct Command {
+    #[allow(dead_code)] // read by the shortcuts window and the command line (later issues)
     /// Stable id, e.g. "file.exit" (used by the configuration of shortcuts, the command line …).
     pub id: &'static str,
     /// Translation key of the label.

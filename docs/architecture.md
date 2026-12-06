@@ -169,3 +169,21 @@ HDC printing and page handles).
   the window is open and the program does not get a normal exit, the next start shows the "ended unexpectedly"
   notice for the active tab; with `single_instance` off the session is neither
   read nor written (two windows would overwrite each other's file).
+
+## Ribbon and status bar (issue #5)
+
+- **Ribbon** (`app/ribbon.rs`): a top panel under the menu bar and the document tabs. Tab row = all 12
+  `commands::Tab`s; the body shows the groups of the selected tab, built from `COMMANDS` (commands with that
+  `tab`, grouped by `group` in registry order, large buttons = icon above the label). Disabled commands are
+  greyed, state commands (`checked`) are highlighted, the tooltip shows the label and the shortcut. A tab
+  without commands shows a note (its commands come with their features). Double click on a tab or the arrow
+  at the right collapses the ribbon to the tab row. `Config::ribbon_tab` / `ribbon_collapsed` are remembered.
+  A new feature only adds a row to the registry (with an icon id) and appears in the menu and the ribbon.
+- **Icons** (`src/icons.rs`, `assets/icons/`): the Tabler outline set (MIT, `assets/icons/LICENSE.txt`),
+  embedded with `include_str!`, rendered by `egui_extras` (resvg, feature `svg`; no raster image decoders).
+  The SVGs use `stroke="currentColor"`: it is replaced by white at start and the image is tinted with the
+  theme colour, so one set serves the light and the dark theme. `Command::icon` is the id in the table
+  `ICONS`; a test checks that every command icon is embedded.
+- **Status bar** (`app/statusbar.rs`): messages and warnings on the left; on the right first / previous /
+  page number box (type a number + Enter) / "of N" / next / last, then zoom out, a logarithmic slider
+  (10-800 %), zoom in and the percentage. Only shown for an open document.

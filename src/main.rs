@@ -10,6 +10,7 @@ mod config;
 mod elevation;
 mod i18n;
 mod icon;
+mod icons;
 mod instance;
 mod panes;
 mod pdf;
