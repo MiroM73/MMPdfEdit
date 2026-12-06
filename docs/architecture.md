@@ -81,7 +81,10 @@ HDC printing and page handles).
   shortcuts (`app/engine.rs`) are generated from it (the menu bar was removed); the shortcuts window
   will be generated from it later.
   Handlers are not stored in the table: `App::run_action` executes the `Action`. Tests: unique ids and
-  shortcuts, every key exists in the built-in languages.
+  shortcuts, every key exists in the built-in languages. Each command has a `scope` (#43): `Global` shortcuts
+  always work, `Viewer` ones (keys a text field uses itself: PageUp / PageDown, Ctrl+Home / End; set with
+  `.viewer()` on the table row) are skipped without being consumed while `ctx.text_edit_focused()`. The test
+  `text_field_shortcuts_are_viewer_scoped` (`text_field_uses`) fails when a new command takes such a key as `Global`.
 - **Tools** (`src/tools.rs`): `Tool` receives `PointerEvent`s in page coordinates (points, origin top left)
   and may paint an overlay; Hand and Select Text are done in the viewer (#7, see "Text: select, copy, find"; routing through the trait: #32). **Panes** (`src/panes/`): `SidePane` with a
   `PaneContext`; Thumbnails and Bookmarks are real since #6 (see "Side panes"), Comments is a placeholder (#13).
@@ -238,9 +241,9 @@ HDC printing and page handles).
   previous page, and going back shows the end of the previous page (`DocView::to_bottom`,
   `overscroll`). Home / End (no modifier) go to the start / the very end of the document (page 1 / the bottom of
   the last page, via `goto` + `to_bottom`); Ctrl+Home / Ctrl+End are the registry commands for the first / last
-  page. These plain keys live in the viewer, not in the registry, because the registry consumes a shortcut
-  without looking at the text focus and would steal Home / End from the Find bar and the page box. All of them
-  are ignored while a text field has focus (#25).
+  page. The plain Home / End live in the viewer key block, not in the registry. All of them
+  are ignored while a text field has focus (#25); since #43 the registry skips its `Viewer`-scoped shortcuts
+  (Ctrl+Home / End, PageUp / PageDown) the same way.
 
 ## Side panes: Thumbnails and Bookmarks (issue #6)
 

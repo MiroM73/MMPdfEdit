@@ -65,8 +65,13 @@ impl App {
     /// Runs the command whose keyboard shortcut was pressed.
     pub(in crate::app) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
         let state = self.command_state();
+        // Keys a text field uses itself stay with it (and are not consumed, or it never sees them).
+        let typing = ctx.text_edit_focused();
         for c in commands::COMMANDS {
             let Some(shortcut) = c.shortcut else { continue };
+            if typing && c.scope == commands::ShortcutScope::Viewer {
+                continue;
+            }
             if (c.enabled)(&state) && ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
                 self.run_action(ctx, c.action);
             }

@@ -142,6 +142,46 @@ pub struct CommandState {
     pub dark_keep_images: bool,
 }
 
+/// Where a keyboard shortcut works.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShortcutScope {
+    /// Always (Ctrl+O, F3, Ctrl+Tab ...): nothing a text field needs.
+    Global,
+    /// Only while no text field has focus: the shortcut is a key a text field uses itself (PageUp,
+    /// Ctrl+End ...), so it must stay with the field.
+    Viewer,
+}
+
+/// Whether a text field handles `shortcut` itself (so a `Global` command must not use it): keys
+/// without a modifier (except the function keys), Ctrl+Home / End and the editing keys.
+#[cfg(test)] // the rule the registry test checks; the scope itself is explicit on the command
+pub fn text_field_uses(shortcut: &KeyboardShortcut) -> bool {
+    let plain = shortcut.modifiers == Modifiers::NONE || shortcut.modifiers == Modifiers::SHIFT;
+    let function_key = matches!(
+        shortcut.logical_key,
+        Key::F1
+            | Key::F2
+            | Key::F3
+            | Key::F4
+            | Key::F5
+            | Key::F6
+            | Key::F7
+            | Key::F8
+            | Key::F9
+            | Key::F10
+            | Key::F11
+            | Key::F12
+    );
+    if plain {
+        return !function_key;
+    }
+    shortcut.modifiers.matches_logically(Modifiers::COMMAND)
+        && matches!(
+            shortcut.logical_key,
+            Key::Home | Key::End | Key::A | Key::C | Key::X | Key::V | Key::Z | Key::Y
+        )
+}
+
 pub struct Command {
     #[allow(dead_code)] // read by the shortcuts window and the command line (later issues)
     /// Stable id, e.g. "file.exit" (used by the configuration of shortcuts, the command line …).
@@ -154,6 +194,8 @@ pub struct Command {
     /// Translation key of the ribbon group the command belongs to.
     pub group: &'static str,
     pub shortcut: Option<KeyboardShortcut>,
+    /// Where the shortcut works (see [`ShortcutScope`]).
+    pub scope: ShortcutScope,
     pub enabled: fn(&CommandState) -> bool,
     /// For commands that are a state (view mode): whether it is on now.
     pub checked: Option<fn(&CommandState) -> bool>,
@@ -249,9 +291,18 @@ const fn cmd(
         tab,
         group,
         shortcut,
+        scope: ShortcutScope::Global,
         enabled,
         checked,
         action,
+    }
+}
+
+impl Command {
+    /// The shortcut is a key a text field uses too: it works only while no text field has focus.
+    const fn viewer(mut self) -> Self {
+        self.scope = ShortcutScope::Viewer;
+        self
     }
 }
 
@@ -497,7 +548,8 @@ pub const COMMANDS: &[Command] = &[
         has_next_page,
         None,
         Action::NextPage,
-    ),
+    )
+    .viewer(),
     cmd(
         "nav.prev_page",
         "menu.view.prev_page",
@@ -508,7 +560,8 @@ pub const COMMANDS: &[Command] = &[
         has_prev_page,
         None,
         Action::PrevPage,
-    ),
+    )
+    .viewer(),
     cmd(
         "nav.first_page",
         "menu.view.first_page",
@@ -519,7 +572,8 @@ pub const COMMANDS: &[Command] = &[
         has_prev_page,
         None,
         Action::FirstPage,
-    ),
+    )
+    .viewer(),
     cmd(
         "nav.last_page",
         "menu.view.last_page",
@@ -530,7 +584,8 @@ pub const COMMANDS: &[Command] = &[
         has_next_page,
         None,
         Action::LastPage,
-    ),
+    )
+    .viewer(),
     cmd(
         "nav.prev_tab",
         "menu.view.prev_tab",
@@ -596,6 +651,29 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A shortcut a text field handles itself must be a `Viewer` one (it stays with the focused
+    /// field), and the check must really see those keys.
+    #[test]
+    fn text_field_shortcuts_are_viewer_scoped() {
+        for c in COMMANDS {
+            if let Some(s) = c.shortcut {
+                assert_eq!(
+                    text_field_uses(&s),
+                    c.scope == ShortcutScope::Viewer,
+                    "scope of {} does not match its shortcut",
+                    c.id
+                );
+            }
+        }
+        let k = |m, k| KeyboardShortcut::new(m, k);
+        assert!(text_field_uses(&k(Modifiers::NONE, Key::PageUp)));
+        assert!(text_field_uses(&k(Modifiers::COMMAND, Key::End)));
+        assert!(text_field_uses(&k(Modifiers::COMMAND, Key::A)));
+        assert!(!text_field_uses(&k(Modifiers::NONE, Key::F3)));
+        assert!(!text_field_uses(&k(Modifiers::COMMAND, Key::F)));
+        assert!(!text_field_uses(&k(Modifiers::COMMAND, Key::Tab)));
     }
 
     /// Every label, group and tab key exists in every built-in language.

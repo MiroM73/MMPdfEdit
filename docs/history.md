@@ -58,6 +58,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
   its ancestors are expanded and it is scrolled into view when it changes; see architecture.md → Side panes.
 - 2026-12-06: viewer keeps the tiles of the previous zoom as a scaled placeholder (#24): no blank page on a zoom
   step; low-resolution page previews for fast scrolling split out as #44.
+- 2026-12-06: shortcut registry no longer steals keys from text fields (#43): `Command::scope`
+  (`Global` / `Viewer`); PageUp / PageDown / Ctrl+Home / Ctrl+End are `Viewer` and skipped (not consumed) while a
+  text field has focus.
 
 ## Open ideas
 
