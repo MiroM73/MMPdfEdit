@@ -31,6 +31,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #26 | PDFium per-document cache grows with the pages touched (~0.5 MB per page) | open |
 | #28 | Recent Files: filter the list by typed text (like Show Sorted Tabs) | open |
 | #29 | Preferences: configurable number of recent files (and related options) | open |
+| #37 | Bookmarks pane follows the current page: highlight (and scroll to) the current bookmark | open |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |
