@@ -11,6 +11,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-11-20: convention added – every separately opened window must be movable outside the main
   window (own OS window with in-window fallback, MM PortLens `native_window.rs`); `CLAUDE.md`,
   `TEMPLATE.md`, `docs/reuse.md`. RusTrace migration: issues #68, #69.
+- 2026-12-06: PDFium spike done (#1) – big file, Slovak FreeText with an embedded font, incremental save,
+  page ops, HDC printing, AES-256 via `lopdf`; results in `docs/architecture.md`, code in `docs/spike/`.
 
 ## Open ideas
 
