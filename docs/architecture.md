@@ -205,3 +205,8 @@ HDC printing and page handles).
   inside the main window. Position and size are kept in `Config::*_window` (`ToolWindowState`).
 - The ribbon group names are centred under their own buttons (an earlier version stretched the first group
   across the whole ribbon, so only one group was shown).
+- **Tab strip under the ribbon** (like PDF-XChange): panel order is ribbon, tab strip, document.
+- **Single page scrolling:** the wheel and the arrow keys (Up / Down / Left / Right, Space / Shift+Space by
+  a screen) scroll inside the page; pushing on past the end (`TURN_PUSH` points) turns to the next /
+  previous page, and going back shows the end of the previous page (`DocView::to_bottom`,
+  `overscroll`). The keys are ignored while a text field has focus.

@@ -12,6 +12,11 @@ use crate::pdf::service::Priority;
 use crate::pdf::{RenderSpec, Tile};
 use crate::view::{self, Layout, PAGE_GAP, ZOOM_MAX, ZOOM_MIN, ZoomMode};
 
+/// How far an arrow key scrolls (points) and how much pushing against the end of a page in single
+/// page mode turns it.
+const KEY_STEP: f32 = 60.0;
+const TURN_PUSH: f32 = 40.0;
+
 impl App {
     /// What the central panel shows while the active tab has no document: nothing open, the file
     /// is being opened, or it failed (with a button to try again).
@@ -77,7 +82,11 @@ impl App {
             if view_mode == view::ViewMode::Single {
                 layout = Layout::new(&doc.pages, view_mode, target, percent, ppp, avail.x);
             }
-            let y = layout.page_rect(target).map_or(0.0, |r| r.min.y - PAGE_GAP);
+            let mut y = layout.page_rect(target).map_or(0.0, |r| r.min.y - PAGE_GAP);
+            if std::mem::take(&mut doc.to_bottom) {
+                // The end of the page (the scroll area clamps the offset).
+                y = layout.content.y;
+            }
             doc.jump = Some(egui::vec2(doc.scroll.x, y));
         } else if doc.percent > 0.0 && (doc.percent - percent).abs() > 0.01 {
             // Zoom changed: keep the point in the middle of the view in the middle.
@@ -101,6 +110,67 @@ impl App {
         }
         doc.percent = percent;
         doc.content = layout.content;
+
+        // Keys and the wheel at the edge of the page. In single page mode pushing on past the end
+        // of the page turns it (like PDF-XChange); the keys also scroll when nothing is typed.
+        let typing = ui.ctx().memory(|m| m.focused().is_some());
+        let over = ui.rect_contains_pointer(ui.max_rect());
+        let (key_dx, key_dy, wheel) = ui.input(|i| {
+            let mut dx = 0.0;
+            let mut dy = 0.0;
+            if !typing {
+                if i.key_pressed(egui::Key::ArrowDown) {
+                    dy += KEY_STEP;
+                }
+                if i.key_pressed(egui::Key::ArrowUp) {
+                    dy -= KEY_STEP;
+                }
+                if i.key_pressed(egui::Key::ArrowRight) {
+                    dx += KEY_STEP;
+                }
+                if i.key_pressed(egui::Key::ArrowLeft) {
+                    dx -= KEY_STEP;
+                }
+                if i.key_pressed(egui::Key::Space) {
+                    let screen = avail.y * 0.9;
+                    dy += if i.modifiers.shift { -screen } else { screen };
+                }
+            }
+            let wheel = if over && !i.modifiers.command {
+                -i.smooth_scroll_delta.y
+            } else {
+                0.0
+            };
+            (dx, dy, wheel)
+        });
+        let mut turn = 0i32;
+        let push = if key_dy != 0.0 { key_dy } else { wheel };
+        if view_mode == view::ViewMode::Single && push != 0.0 && jumped_to.is_none() {
+            let at_top = doc.scroll.y <= 0.5;
+            let at_bottom = doc.scroll.y + avail.y >= layout.content.y - 0.5;
+            if (push > 0.0 && at_bottom) || (push < 0.0 && at_top) {
+                if doc.overscroll.signum() != push.signum() {
+                    doc.overscroll = 0.0;
+                }
+                doc.overscroll += push;
+                if doc.overscroll.abs() >= TURN_PUSH {
+                    turn = if push > 0.0 { 1 } else { -1 };
+                    doc.overscroll = 0.0;
+                }
+            } else {
+                doc.overscroll = 0.0;
+            }
+        }
+        if turn == 0
+            && (key_dx != 0.0 || key_dy != 0.0)
+            && doc.jump.is_none()
+            && jumped_to.is_none()
+        {
+            doc.jump = Some(egui::vec2(
+                (doc.scroll.x + key_dx).max(0.0),
+                (doc.scroll.y + key_dy).max(0.0),
+            ));
+        }
 
         let mut area = egui::ScrollArea::both()
             .auto_shrink([false, false])
@@ -188,6 +258,13 @@ impl App {
                     doc.sticky = None;
                     doc.current = shown_page;
                 }
+            }
+        }
+        if turn != 0 {
+            let target = (doc.current as isize + turn as isize).max(0) as usize;
+            if target < doc.pages.len() && target != doc.current {
+                doc.to_bottom = turn < 0;
+                doc.goto = Some(target);
             }
         }
         // What is no longer in view is not rendered any more.

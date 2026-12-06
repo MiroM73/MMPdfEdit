@@ -221,8 +221,8 @@ impl eframe::App for App {
         self.open_active_tab();
         self.update_title(&ctx);
 
-        egui::Panel::top("tabs").show(ui, |ui| self.tab_strip(ui));
         egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
+        egui::Panel::top("tabs").show(ui, |ui| self.tab_strip(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         egui::CentralPanel::default().show(ui, |ui| self.central_panel(ui));
 

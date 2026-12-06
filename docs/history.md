@@ -23,6 +23,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   navigation and zoom slider (#5).
 - 2026-12-06: menu bar removed (the ribbon has everything), Preferences window (language, theme, windows,
   documents, page display) and tool windows that can leave the main window.
+- 2026-12-06: single page mode scrolls with the wheel / arrow keys / Space and turns pages at the page
+  end (#25 partly); the tab strip moved under the ribbon.
 
 ## Open ideas
 
