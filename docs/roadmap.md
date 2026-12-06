@@ -22,7 +22,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #6 | Side panes: Thumbnails and Bookmarks (plan: `docs/issues/05-thumbnails-and-bookmarks.md`) | done |
 | #7 | Search, select and copy text (Select Text / Hand tools, Find bar, background search) | done |
 | #8 | Dark pages (render-time inversion) + UI theme check | done |
-| #9 | Password-protected PDFs (open) | open |
+| #9 | Password-protected PDFs (open) | done |
 | #10 | Printing (Win32) | open |
 | #11 | Command line `--page`, `--print`; `.pdf` file association | open |
 | #23 | Ship `pdfium.dll`, third-party notices, updater handles the DLL | open |

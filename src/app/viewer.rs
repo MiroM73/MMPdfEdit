@@ -29,6 +29,11 @@ impl App {
         };
         let mut reopen = false;
         let name = tab.name();
+        if tab.opening.is_none() && tab.password.is_some() {
+            self.password_form(ui);
+            return;
+        }
+        let tab = &self.tabs[self.active];
         match (&tab.error, tab.opening) {
             (Some(error), _) => {
                 ui.vertical_centered(|ui| {
@@ -46,6 +51,48 @@ impl App {
         }
         if reopen {
             self.start_opening(self.active);
+        }
+    }
+
+    /// The form of a document that needs a password; Enter or the button sends it.
+    fn password_form(&mut self, ui: &mut egui::Ui) {
+        let index = self.active;
+        let name = self.tabs[index].name();
+        let Some(prompt) = self.tabs[index].password.as_mut() else {
+            return;
+        };
+        let mut send = false;
+        ui.vertical_centered(|ui| {
+            ui.add_space(ui.available_height() * 0.3);
+            ui.label(t!("password.prompt", file = name));
+            ui.add_space(8.0);
+            if prompt.wrong {
+                ui.colored_label(ui.visuals().warn_fg_color, t!("password.wrong"));
+                ui.add_space(4.0);
+            }
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut prompt.input)
+                    .password(true)
+                    .hint_text(t!("password.label"))
+                    .desired_width(240.0),
+            );
+            if std::mem::take(&mut prompt.focus) {
+                edit.request_focus();
+            }
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            ui.add_space(8.0);
+            let button = ui.add_enabled(
+                !prompt.input.is_empty(),
+                egui::Button::new(t!("password.open")),
+            );
+            send = button.clicked() || (enter && !prompt.input.is_empty());
+            if enter && !send {
+                edit.request_focus();
+            }
+        });
+        if send {
+            let password = self.tabs[index].take_password();
+            self.start_opening_with(index, password);
         }
     }
 

@@ -315,6 +315,52 @@ trailer<</Root 1 0 R/Size 6>>
 %%EOF
 ";
 
+    /// A one-page file encrypted with the standard handler (RC4 40 bit); the user password is
+    /// "secret", the owner password "owner". The page has no content, so only the /O and /U
+    /// strings are encrypted.
+    const ENCRYPTED_PDF: &str = "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj
+4 0 obj<</Filter/Standard/V 1/R 2/P -4
+/O<92FE0F4454AD4C9644693F33C07CB54F587DCE1E2682FE9ECEA6107A1EF630DD>
+/U<A2D98DD93474875EC95C60445C51FE1DF35FFAAC7DA1BACA629058B1C08A8E39>>>endobj
+trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><000102030405060708090A0B0C0D0E0F>]>>
+%%EOF
+";
+
+    /// Needs `pdfium.dll` (skipped without it): no password and a wrong one are reported as
+    /// `PdfError::Password`, the right one (user or owner) opens the file.
+    #[test]
+    fn encrypted_file_needs_its_password() {
+        let mut backend = match PdfiumBackend::load() {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("skipped, no PDFium: {e}");
+                return;
+            }
+        };
+        let path = std::env::temp_dir().join(format!("mmpdfedit-enc-{}.pdf", std::process::id()));
+        std::fs::write(&path, ENCRYPTED_PDF).unwrap();
+        assert_eq!(
+            backend.open(1, &path, None).unwrap_err(),
+            PdfError::Password
+        );
+        assert_eq!(
+            backend.open(2, &path, Some("wrong")).unwrap_err(),
+            PdfError::Password
+        );
+        assert_eq!(
+            backend.open(3, &path, Some("secret")).unwrap().pages.len(),
+            1
+        );
+        assert_eq!(
+            backend.open(4, &path, Some("owner")).unwrap().pages.len(),
+            1
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
     /// Needs `pdfium.dll`: skipped (with a note) where the library is not available, e.g. on CI.
     #[test]
     fn open_and_render_a_minimal_file() {

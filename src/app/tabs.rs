@@ -48,7 +48,11 @@ impl App {
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
-        if tab.doc.is_none() && tab.opening.is_none() && tab.error.is_none() {
+        if tab.doc.is_none()
+            && tab.opening.is_none()
+            && tab.error.is_none()
+            && tab.password.is_none()
+        {
             self.start_opening(index);
         }
     }

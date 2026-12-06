@@ -68,6 +68,20 @@ pub(in crate::app) struct DocTab {
     pub page: usize,
     /// Night reading of this document.
     pub dark: Dark,
+    /// The file needs a password: the form shown in the tab. Never stored anywhere (not in the
+    /// settings, not in the session); it only travels in the open request.
+    pub password: Option<PasswordPrompt>,
+}
+
+/// The state of the password form of a tab.
+#[derive(Default)]
+pub(in crate::app) struct PasswordPrompt {
+    /// What is typed (the characters are hidden in the box); emptied when it is sent.
+    pub input: String,
+    /// The last password sent was wrong.
+    pub wrong: bool,
+    /// Put the cursor into the box in the next frame.
+    pub focus: bool,
 }
 
 impl DocTab {
@@ -80,7 +94,27 @@ impl DocTab {
             zoom,
             page,
             dark: Dark::Off,
+            password: None,
         }
+    }
+
+    /// The worker says the file needs a password (none was sent, or a wrong one): shows the form,
+    /// marking the repeated failure as a wrong password.
+    pub fn password_needed(&mut self) {
+        let wrong = self.password.is_some();
+        self.password = Some(PasswordPrompt {
+            input: String::new(),
+            wrong,
+            focus: true,
+        });
+    }
+
+    /// Takes the typed password for sending (the form stays, so that a failure is a wrong
+    /// password); `None` when nothing is typed.
+    pub fn take_password(&mut self) -> Option<String> {
+        let prompt = self.password.as_mut()?;
+        let typed = std::mem::take(&mut prompt.input);
+        (!typed.is_empty()).then_some(typed)
     }
 
     pub fn name(&self) -> String {
@@ -211,11 +245,16 @@ impl App {
 
     /// Asks the worker to open the file of a tab; the document appears when the answer arrives.
     pub(in crate::app) fn start_opening(&mut self, index: usize) {
+        self.start_opening_with(index, None);
+    }
+
+    /// Like `start_opening`, with the password the user typed.
+    pub(in crate::app) fn start_opening_with(&mut self, index: usize, password: Option<String>) {
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
         };
         tab.error = None;
-        tab.opening = Some(self.pdf.open(tab.path.clone(), None));
+        tab.opening = Some(self.pdf.open(tab.path.clone(), password));
     }
 
     /// File → Open: the file dialog (several files at once), then `open_file` for each.
@@ -302,13 +341,19 @@ impl App {
                     doc.goto = Some(tab.page.min(doc.pages.len().saturating_sub(1)));
                 }
                 tab.doc = Some(doc);
+                tab.password = None;
                 self.pdf.outline(id);
                 return;
             }
+            Err(PdfError::Password) => {
+                // Not an error: the tab asks for the password (again, when it was wrong).
+                tab.password_needed();
+                return;
+            }
             Err(PdfError::NotPdf) => t!("error.not_pdf", file = name),
-            Err(PdfError::Password) => t!("error.pdf_password", file = name),
             Err(e) => t!("error.open_pdf", file = name, error = e),
         };
+        tab.password = None;
         // The file stays in its tab with the reason; the other tabs are not affected.
         tab.error = Some(error.clone());
         self.info(error);
@@ -505,5 +550,42 @@ impl App {
             let target = doc.goto.unwrap_or(doc.current).saturating_add_signed(delta);
             self.go_to_page(target);
         }
+    }
+}
+
+#[cfg(test)]
+mod password_tests {
+    use super::*;
+
+    fn tab() -> DocTab {
+        DocTab::new(PathBuf::from("locked.pdf"), ZoomMode::FitWidth, 0)
+    }
+
+    #[test]
+    fn first_failure_asks_without_complaint() {
+        let mut t = tab();
+        t.password_needed();
+        let p = t.password.as_ref().unwrap();
+        assert!(!p.wrong && p.focus && p.input.is_empty());
+    }
+
+    #[test]
+    fn failure_after_sending_is_a_wrong_password() {
+        let mut t = tab();
+        t.password_needed();
+        t.password.as_mut().unwrap().input = "nope".into();
+        assert_eq!(t.take_password().as_deref(), Some("nope"));
+        // The typed text is gone from the form as soon as it is taken.
+        assert!(t.password.as_ref().unwrap().input.is_empty());
+        t.password_needed();
+        assert!(t.password.as_ref().unwrap().wrong);
+    }
+
+    #[test]
+    fn empty_input_sends_nothing() {
+        let mut t = tab();
+        assert_eq!(t.take_password(), None);
+        t.password_needed();
+        assert_eq!(t.take_password(), None);
     }
 }

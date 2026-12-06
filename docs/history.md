@@ -35,6 +35,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-06: search, select and copy text (#7): page text with boxes from PDFium (rotation / page box handled
   once), a per-page chained Find job on the worker, Hand / Select Text tools (drag, double click = word, Ctrl+C), the
   find bar (Ctrl+F, Enter / F3, hit highlighting, "n of m").
+- 2026-12-06: password-protected PDFs (#9): a file that needs a password shows a password form in its tab; a wrong
+  password is reported and asked again; the password is never stored.
 - 2026-12-06: dark pages (#8): View → Dark Pages (Ctrl+Shift+D) inverts the lightness of the rendered tiles (hue
   kept), View → Keep Pictures in Colour leaves the pictures alone; per document, kept in the session and as the start
   value of the next documents.

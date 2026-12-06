@@ -97,8 +97,12 @@ HDC printing and page handles).
 
 - **Opening:** File → Open (Ctrl+O, `rfd` dialog on the UI thread), drop a `.pdf` on the window, or
   `mmpdfedit file.pdf`. `App::open_file` sends `Request::Open`; the document appears when
-  `Response::Opened` arrives (`app/document.rs`). Errors go to the status bar (password needed – #9, not a
-  PDF, other). Every document lives in a tab (#4, see below).
+  `Response::Opened` arrives (`app/document.rs`). Errors go to the status bar (not a
+  PDF, other). A file that needs a password (`PdfError::Password`, #9) is no error: `DocTab::password` holds a
+  `PasswordPrompt` and the tab shows a password form (`viewer.rs::password_form`, hidden characters, Enter or
+  *Open* sends it with `start_opening_with`); a failure while a prompt is already there is a wrong password and
+  the form says so. The password only travels in `Request::Open`: never stored (settings, session), the typed
+  text is taken out of the form when sent. Background tabs just wait with their form. Every document lives in a tab (#4, see below).
 - **Tiles:** the engine renders `RenderSpec { doc, page, width, height, tile }` = a tile (512 x 512 physical
   px) of the page as it looks at that size. `pdfium.rs` makes a bitmap the size of the tile and positions
   the page with `set_origin(-x, -y)` – PDFium clips the rest, so a huge page costs only its visible
