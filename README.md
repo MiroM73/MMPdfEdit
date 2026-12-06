@@ -1,4 +1,4 @@
-# MM PdfEdit – A PDF reader and editor modelled on PDF-XChange Editor
+# MM PdfEdit – A PDF reader and editor
 
 > **This program was created entirely by AI.** Everything in this repository – the source code,
 > program logic, architecture, user interface design, translations, tests, build and release
@@ -8,7 +8,7 @@
 > The code was compiled and tested (unit tests and checks in the running application) during
 > generation. Review it like any other third-party code before using it in production.
 
-A desktop application in Rust (egui/eframe). A PDF reader and editor modelled on PDF-XChange Editor, with the look of the MM family (RusTrace, MM PortLens). It is built modularly so features can be added one by one. _Work in progress – see [requirements and open questions](docs/requirements-questions.md)._
+A desktop application in Rust (egui/eframe). A PDF reader and editor with the look of the MM family (RusTrace, MM PortLens). It is built modularly so features can be added one by one. _Work in progress – see [requirements and open questions](docs/requirements-questions.md)._
 
 [![CI](https://github.com/MiroM73/MMPdfEdit/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/MiroM73/MMPdfEdit/actions/workflows/ci.yml)
 
