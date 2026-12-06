@@ -54,6 +54,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   by 256 MB since its last open and it touched 64+ pages; see architecture.md → Document view.
 - 2026-12-06: keyboard scrolling (#25): arrow keys and Space were added with single page scrolling (7501ef8); Home / End
   now go to the start / end of the document, ignored while a text field has focus.
+- 2026-12-06: Bookmarks pane follows the current page (#37): the bookmark of the section in view is highlighted,
+  its ancestors are expanded and it is scrolled into view when it changes; see architecture.md → Side panes.
 
 ## Open ideas
 

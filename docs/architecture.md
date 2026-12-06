@@ -277,6 +277,20 @@ HDC printing and page handles).
   (case-insensitive) keeps the matches and their parents and ignores `open` without changing it; the rows are
   drawn with `show_rows`. Expand all = `branch_ids`, Collapse all = clear. A bookmark without a page is greyed
   out (it opens / closes its branch instead).
+- **The Bookmarks pane follows the page in view** (#37): `current_bookmark(items, page)` (pure) is the last
+  bookmark in document order (the same pre-order numbering) whose page is <= the page in view - bookmarks without
+  a page are skipped, document order (not page order) decides, of two on one page the later wins. `BookmarkFollow`
+  (in `PaneState::follow`, per document) calls it only when the page in view changes; when the current bookmark
+  changes it opens its `ancestors` in `open` and asks for one scroll: the row is put in the middle through
+  `ScrollArea::vertical_scroll_offset` on that one frame (rows have a fixed height and are numbered after the
+  ancestors were opened, so its place is known at once - no waiting for an animation). Between two changes the
+  user's own collapsing is left alone. The row is highlighted with the selection colour. A click on a bookmark
+  sets the highlight itself (`clicked`) and holds the follow while the view is still on the page it showed at the
+  click; the first other page ends the hold (the target or not, so a clamped target cannot freeze the pane). The
+  highlight may land on a child that shares the page (it comes later in the walk), so `clicked` also opens its
+  ancestors. That
+  way the highlight does not jump back and the list does not scroll under the pointer. The pane works only while it is visible; when it is
+  shown again it catches up.
 - Tests: `PaneState` (accept / drop / cancel), `visible_rows`, `branch_ids`, `layout`, `thumb_width`, the
   service round trips with the mock, and the real-PDFium outline (tree, go-to action, none, cycle).
 

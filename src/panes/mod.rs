@@ -46,6 +46,8 @@ pub struct PaneState {
     pub last_current: Option<usize>,
     /// The width (pixels) the thumbnails have now; another width frees the old thumbnails.
     pub thumb_width_px: u32,
+    /// How the Bookmarks pane follows the page in view.
+    pub follow: bookmarks::BookmarkFollow,
 }
 
 impl PaneState {
@@ -59,6 +61,7 @@ impl PaneState {
             filter: String::new(),
             last_current: None,
             thumb_width_px: 0,
+            follow: bookmarks::BookmarkFollow::default(),
         }
     }
 

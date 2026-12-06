@@ -111,6 +111,116 @@ pub fn branch_ids(items: &[OutlineItem]) -> HashSet<usize> {
     out
 }
 
+/// The bookmark of the section the reader is in: the last one in document order (pre-order walk of
+/// the tree, the numbering of [`Row::id`]) whose page is <= `page`. Bookmarks without a page are
+/// skipped; `None` before the first bookmark with a page.
+pub fn current_bookmark(items: &[OutlineItem], page: usize) -> Option<usize> {
+    fn go(items: &[OutlineItem], page: usize, counter: &mut usize, best: &mut Option<usize>) {
+        for item in items {
+            let id = *counter;
+            *counter += 1;
+            if item.page.is_some_and(|p| p <= page) {
+                *best = Some(id);
+            }
+            go(&item.children, page, counter, best);
+        }
+    }
+    let mut best = None;
+    go(items, page, &mut 0, &mut best);
+    best
+}
+
+/// The ids of the bookmarks above bookmark `id` (the branches to open to show it), outermost
+/// first. Empty for a top-level bookmark or an unknown id.
+pub fn ancestors(items: &[OutlineItem], id: usize) -> Vec<usize> {
+    fn go(items: &[OutlineItem], id: usize, counter: &mut usize, path: &mut Vec<usize>) -> bool {
+        for item in items {
+            let this = *counter;
+            *counter += 1;
+            if this == id {
+                return true;
+            }
+            path.push(this);
+            if go(&item.children, id, counter, path) {
+                return true;
+            }
+            path.pop();
+        }
+        false
+    }
+    let mut path = Vec::new();
+    if go(items, id, &mut 0, &mut path) {
+        path
+    } else {
+        Vec::new()
+    }
+}
+
+/// How the pane follows the page in view (kept per document).
+#[derive(Debug, Default)]
+pub struct BookmarkFollow {
+    /// The page the current bookmark was last worked out for (recomputed only when the page in
+    /// view changes).
+    page: Option<usize>,
+    /// The bookmark of the section in view (position in the pre-order walk), highlighted.
+    pub current: Option<usize>,
+    /// The current bookmark changed: its row is to be scrolled into view.
+    scroll: bool,
+    /// The user clicked a bookmark: `(the page it goes to, the page that was in view)`. The
+    /// highlight is already right, so the pane does not follow while the view is still on the old
+    /// page; the first other page ends the hold, whether or not it is the target.
+    click: Option<(usize, usize)>,
+}
+
+impl BookmarkFollow {
+    /// Works out the current bookmark when the page in view changed and, when the bookmark
+    /// changed, expands its ancestors in `open` and asks for a scroll to its row. The user's own
+    /// collapsing is respected between two changes.
+    pub fn update(&mut self, items: &[OutlineItem], open: &mut HashSet<usize>, page: usize) {
+        if let Some((target, from)) = self.click {
+            if page == from && page != target {
+                return; // the view is still on its way to the clicked bookmark
+            }
+            self.click = None;
+            if page == target {
+                self.page = Some(page); // arrived: the highlight is right already
+                return;
+            }
+        }
+        if self.page == Some(page) {
+            return;
+        }
+        self.page = Some(page);
+        let current = current_bookmark(items, page);
+        if current != self.current {
+            self.current = current;
+            if let Some(id) = current {
+                open.extend(ancestors(items, id));
+                self.scroll = true;
+            }
+        }
+    }
+
+    /// The user clicked a bookmark that leads to `page` (`shown`: the page in view now): highlight
+    /// what the view will show there. That may be a child of the clicked bookmark (it comes later
+    /// on the same page), so its ancestors are opened to keep the highlight visible.
+    pub fn clicked(
+        &mut self,
+        items: &[OutlineItem],
+        open: &mut HashSet<usize>,
+        page: usize,
+        shown: usize,
+    ) {
+        self.current = current_bookmark(items, page);
+        if let Some(id) = self.current {
+            open.extend(ancestors(items, id));
+        }
+        self.scroll = false;
+        self.click = (page != shown).then_some((page, shown));
+        self.page = Some(page);
+    }
+}
+
 impl SidePane for Bookmarks {
     fn id(&self) -> &'static str {
         "bookmarks"
@@ -122,10 +232,12 @@ impl SidePane for Bookmarks {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut PaneContext<'_>) -> Option<PaneAction> {
         let doc = ctx.doc;
+        let page = ctx.current_page;
         let PaneState {
             outline,
             open,
             filter,
+            follow,
             ..
         } = &mut *ctx.state;
         let items = match outline {
@@ -143,6 +255,7 @@ impl SidePane for Bookmarks {
             }
             OutlineState::Loaded(items) => items,
         };
+        follow.update(items, open, page);
         ui.add(
             egui::TextEdit::singleline(filter)
                 .hint_text(t!("pane.find"))
@@ -169,49 +282,71 @@ impl SidePane for Bookmarks {
             .text_style_height(&egui::TextStyle::Body)
             .max(ui.spacing().interact_size.y);
         let tint = ui.visuals().text_color();
+        let highlight = ui.visuals().selection.bg_fill;
         let mut go_to = None;
         let mut toggle = None;
-        egui::ScrollArea::vertical()
+        let mut area = egui::ScrollArea::vertical()
             .id_salt(("bookmarks", doc))
-            .auto_shrink([false, false])
-            .show_rows(ui, row_height, rows.len(), |ui, range| {
-                for row in &rows[range] {
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        ui.add_space(row.depth as f32 * INDENT);
-                        if row.has_children {
-                            let icon = if row.open { "next_page" } else { "next_tab" };
-                            if let Some(img) = crate::icons::image(icon, ARROW, tint)
-                                && ui.add(egui::Button::image(img).frame(false)).clicked()
-                            {
-                                toggle = Some(row.id);
-                            }
-                        } else {
-                            ui.add_space(ARROW + ui.spacing().button_padding.x * 2.0);
+            .auto_shrink([false, false]);
+        // The current bookmark changed: put its row in the middle (the rows are fixed in height,
+        // and the rows are worked out after the ancestors were opened, so its place is known).
+        if std::mem::take(&mut follow.scroll)
+            && let Some(index) = rows.iter().position(|r| Some(r.id) == follow.current)
+        {
+            let step = row_height + ui.spacing().item_spacing.y;
+            let offset = index as f32 * step - (ui.available_height() - row_height) / 2.0;
+            area = area.vertical_scroll_offset(offset.max(0.0));
+        }
+        let current = follow.current;
+        area.show_rows(ui, row_height, rows.len(), |ui, range| {
+            for row in &rows[range] {
+                let background = ui.painter().add(egui::Shape::Noop);
+                let line = ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    ui.add_space(row.depth as f32 * INDENT);
+                    if row.has_children {
+                        let icon = if row.open { "next_page" } else { "next_tab" };
+                        if let Some(img) = crate::icons::image(icon, ARROW, tint)
+                            && ui.add(egui::Button::image(img).frame(false)).clicked()
+                        {
+                            toggle = Some(row.id);
                         }
-                        let mut text = egui::RichText::new(row.title);
-                        if row.page.is_none() {
-                            text = text.weak();
+                    } else {
+                        ui.add_space(ARROW + ui.spacing().button_padding.x * 2.0);
+                    }
+                    let mut text = egui::RichText::new(row.title);
+                    if row.page.is_none() {
+                        text = text.weak();
+                    }
+                    let label = ui.add(egui::Label::new(text).truncate().sense(egui::Sense::CLICK));
+                    if label.clicked() {
+                        match row.page {
+                            Some(page) => go_to = Some(page),
+                            None if row.has_children => toggle = Some(row.id),
+                            None => {}
                         }
-                        let label =
-                            ui.add(egui::Label::new(text).truncate().sense(egui::Sense::CLICK));
-                        if label.clicked() {
-                            match row.page {
-                                Some(page) => go_to = Some(page),
-                                None if row.has_children => toggle = Some(row.id),
-                                None => {}
-                            }
-                        }
-                        if row.page.is_some() {
-                            label.on_hover_cursor(egui::CursorIcon::PointingHand);
-                        }
-                    });
+                    }
+                    if row.page.is_some() {
+                        label.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    }
+                });
+                if Some(row.id) == current {
+                    let rect = egui::Rect::from_min_max(
+                        line.response.rect.min,
+                        egui::pos2(ui.max_rect().right(), line.response.rect.max.y),
+                    );
+                    ui.painter()
+                        .set(background, egui::Shape::rect_filled(rect, 2.0, highlight));
                 }
-            });
+            }
+        });
         if let Some(id) = toggle
             && !open.remove(&id)
         {
             open.insert(id);
+        }
+        if let Some(page) = go_to {
+            follow.clicked(items, open, page, ctx.current_page);
         }
         go_to.map(PaneAction::GoToPage)
     }
@@ -298,6 +433,141 @@ mod tests {
         assert!(!rows[0].has_children, "so no arrow that opens nothing");
         assert!(visible_rows(&t, &open, "zzz").is_empty());
         assert_eq!(visible_rows(&t, &open, "   ").len(), 3, "blank = no filter");
+    }
+
+    #[test]
+    fn the_current_bookmark_is_the_last_one_in_document_order_not_after_the_page() {
+        let t = tree(); // ids: 0 p0, 1 p1, 2 p2, 3 p3, 4 p4, 5 no page
+        assert_eq!(current_bookmark(&t, 0), Some(0));
+        assert_eq!(current_bookmark(&t, 1), Some(1));
+        assert_eq!(current_bookmark(&t, 2), Some(2));
+        assert_eq!(current_bookmark(&t, 3), Some(3));
+        assert_eq!(
+            current_bookmark(&t, 99),
+            Some(4),
+            "the bookmark without a page is skipped"
+        );
+        assert_eq!(current_bookmark(&[], 5), None);
+    }
+
+    #[test]
+    fn nothing_is_current_before_the_first_bookmark() {
+        let t = vec![item("Late", Some(3), vec![])];
+        assert_eq!(current_bookmark(&t, 2), None);
+        assert_eq!(current_bookmark(&t, 3), Some(0));
+        let only_blank = vec![item("Web", None, vec![item("Also", None, vec![])])];
+        assert_eq!(current_bookmark(&only_blank, 9), None);
+    }
+
+    #[test]
+    fn document_order_wins_over_page_order_and_the_later_one_on_the_same_page() {
+        // 0 A p5, 1 A1 (child of A) p2 - an earlier page than its parent, 2 B p5, 3 C p5, 4 D p9
+        let t = vec![
+            item("A", Some(5), vec![item("A1", Some(2), vec![])]),
+            item("B", Some(5), vec![]),
+            item("C", Some(5), vec![]),
+            item("D", Some(9), vec![]),
+        ];
+        // Page 2: only A1 qualifies (A is on page 5), although its parent comes first.
+        assert_eq!(current_bookmark(&t, 2), Some(1));
+        // Page 5: A, A1, B and C qualify; C is the last in the walk (the later one wins).
+        assert_eq!(current_bookmark(&t, 5), Some(3));
+        assert_eq!(current_bookmark(&t, 6), Some(3));
+        assert_eq!(current_bookmark(&t, 9), Some(4));
+    }
+
+    #[test]
+    fn ancestors_lead_to_the_bookmark_outermost_first() {
+        let t = tree();
+        assert_eq!(ancestors(&t, 2), vec![0, 1]);
+        assert_eq!(ancestors(&t, 3), vec![0]);
+        assert!(ancestors(&t, 0).is_empty());
+        assert!(ancestors(&t, 4).is_empty());
+        assert!(ancestors(&t, 77).is_empty());
+    }
+
+    #[test]
+    fn following_expands_and_scrolls_only_when_the_current_bookmark_changes() {
+        let t = tree();
+        let mut f = BookmarkFollow::default();
+        let mut open = HashSet::new();
+        f.update(&t, &mut open, 2);
+        assert_eq!(f.current, Some(2));
+        assert_eq!(open, HashSet::from([0, 1]));
+        assert!(std::mem::take(&mut f.scroll));
+        // The user collapses; the same page does not fight it, nor does a page of the same bookmark.
+        open.clear();
+        f.update(&t, &mut open, 2);
+        assert!(open.is_empty() && !f.scroll);
+        // A page that has the same current bookmark again changes nothing either.
+        f.update(&t, &mut open, 2);
+        assert!(open.is_empty() && !f.scroll);
+        // Scrolling on to another bookmark follows again.
+        f.update(&t, &mut open, 3);
+        assert_eq!(f.current, Some(3));
+        assert_eq!(open, HashSet::from([0]));
+        assert!(f.scroll);
+    }
+
+    #[test]
+    fn a_click_that_the_view_never_follows_does_not_freeze_the_pane() {
+        let t = tree();
+        let mut open = HashSet::new();
+        // The view went to another page than the bookmark's (e.g. the target was clamped).
+        let mut f = BookmarkFollow::default();
+        f.clicked(&t, &mut open, 3, 0);
+        f.update(&t, &mut open, 4);
+        assert_eq!(f.current, Some(4));
+        let mut f = BookmarkFollow::default();
+        f.clicked(&t, &mut open, 99, 0);
+        f.update(&t, &mut open, 4);
+        assert_eq!(f.current, Some(4));
+        // The view was already on the page of the bookmark: nothing to hold.
+        let mut f = BookmarkFollow::default();
+        f.clicked(&t, &mut open, 3, 3);
+        assert_eq!((f.current, f.click), (Some(3), None));
+    }
+
+    #[test]
+    fn clicking_a_collapsed_parent_opens_the_child_that_wins_the_page() {
+        // Chapter (p5) and its first section (p5): the section comes later, so it is current.
+        let t = vec![item(
+            "Chapter",
+            Some(5),
+            vec![item("Section", Some(5), vec![])],
+        )];
+        let mut f = BookmarkFollow::default();
+        let mut open = HashSet::new();
+        f.clicked(&t, &mut open, 5, 0);
+        assert_eq!(f.current, Some(1));
+        assert_eq!(
+            open,
+            HashSet::from([0]),
+            "so the highlighted row is visible"
+        );
+        assert!(!f.scroll);
+    }
+
+    #[test]
+    fn a_click_keeps_its_highlight_until_the_view_got_there() {
+        let t = tree();
+        let mut f = BookmarkFollow::default();
+        let mut open = HashSet::new();
+        f.update(&t, &mut open, 0);
+        f.scroll = false;
+        // Click "Section B" (page 3) while the view still shows page 0.
+        f.clicked(&t, &mut open, 3, 0);
+        assert_eq!(f.current, Some(3));
+        f.update(&t, &mut open, 0);
+        assert_eq!(f.current, Some(3), "the view has not moved yet");
+        f.update(&t, &mut open, 3);
+        assert_eq!(
+            (f.current, f.scroll),
+            (Some(3), false),
+            "arrived, no scroll"
+        );
+        f.update(&t, &mut open, 4);
+        assert_eq!(f.current, Some(4), "and it follows again");
     }
 
     #[test]
