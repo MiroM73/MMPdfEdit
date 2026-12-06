@@ -65,6 +65,14 @@ pub struct Config {
     pub separate_windows: bool,
     pub preferences_window: ToolWindowState,
     pub about_window: ToolWindowState,
+    pub print_window: ToolWindowState,
+    /// Print dialog: the printer last used (empty = the default printer), the scaling, whether the
+    /// annotations are printed, pages are turned to the paper and copies are collated.
+    pub print_printer: String,
+    pub print_scaling: crate::print::Scaling,
+    pub print_annotations: bool,
+    pub print_auto_rotate: bool,
+    pub print_collate: bool,
 }
 
 impl Default for Config {
@@ -94,6 +102,12 @@ impl Default for Config {
             separate_windows: true,
             preferences_window: ToolWindowState::default(),
             about_window: ToolWindowState::default(),
+            print_window: ToolWindowState::default(),
+            print_printer: String::new(),
+            print_scaling: crate::print::Scaling::default(),
+            print_annotations: true,
+            print_auto_rotate: true,
+            print_collate: true,
         }
     }
 }

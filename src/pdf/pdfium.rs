@@ -9,6 +9,9 @@ use std::path::{Path, PathBuf};
 
 use pdfium_render::prelude::*;
 
+#[cfg(windows)]
+use super::PrintId;
+
 use super::{
     Bitmap, DocId, DocInfo, MAX_OUTLINE_DEPTH, MAX_OUTLINE_ITEMS, OutlineItem, PageSize,
     PdfBackend, PdfError, RenderSpec,
@@ -23,6 +26,9 @@ const TEXT_SCALE: f32 = 64.0;
 pub struct PdfiumBackend {
     pdfium: &'static Pdfium,
     docs: HashMap<DocId, PdfDocument<'static>>,
+    /// The running print jobs (Windows only, see `winprint.rs`).
+    #[cfg(windows)]
+    prints: HashMap<PrintId, super::winprint::PrintSession>,
 }
 
 /// The places where the PDFium library is looked for, in order: next to the exe and, in debug
@@ -62,6 +68,8 @@ impl PdfiumBackend {
                     return Ok(Self {
                         pdfium,
                         docs: HashMap::new(),
+                        #[cfg(windows)]
+                        prints: HashMap::new(),
                     });
                 }
                 Err(e) => last = format!("{}: {e}", path.display()),
@@ -291,7 +299,60 @@ impl PdfBackend for PdfiumBackend {
         Ok(PageText { chars })
     }
 
+    #[cfg(windows)]
+    fn print_start(
+        &mut self,
+        id: PrintId,
+        doc: DocId,
+        settings: &crate::print::PrintSettings,
+    ) -> Result<(), PdfError> {
+        use super::winprint::{PrintSession, render_page_fn};
+        if !self.docs.contains_key(&doc) {
+            return Err(PdfError::NoSuchTarget);
+        }
+        let render = render_page_fn()
+            .ok_or_else(|| PdfError::Failed("the PDF library cannot print".into()))?;
+        let session = PrintSession::start(settings, doc, render)?;
+        self.prints.insert(id, session);
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    fn print_page(&mut self, id: PrintId, page: usize) -> Result<(), PdfError> {
+        let session = self.prints.get_mut(&id).ok_or(PdfError::NoSuchTarget)?;
+        let document = self.docs.get(&session.doc).ok_or(PdfError::NoSuchTarget)?;
+        let page = document
+            .pages()
+            .get(i32::try_from(page).map_err(|_| PdfError::NoSuchTarget)?)
+            .map_err(|_| PdfError::NoSuchTarget)?;
+        // SAFETY: the handle belongs to `page`, which is alive, of the library this session's
+        // render function comes from; we are on the worker thread.
+        unsafe {
+            session.print_page(
+                page.page_handle() as *mut std::ffi::c_void,
+                page.width().value,
+                page.height().value,
+            )
+        }
+    }
+
+    #[cfg(windows)]
+    fn print_end(&mut self, id: PrintId) -> Result<(), PdfError> {
+        self.prints
+            .remove(&id)
+            .ok_or(PdfError::NoSuchTarget)?
+            .finish()
+    }
+
+    #[cfg(windows)]
+    fn print_abort(&mut self, id: PrintId) {
+        // Dropping the session aborts the document.
+        self.prints.remove(&id);
+    }
+
     fn close(&mut self, doc: DocId) {
+        #[cfg(windows)]
+        self.prints.retain(|_, p| p.doc != doc);
         self.docs.remove(&doc);
     }
 }
@@ -300,6 +361,14 @@ impl PdfBackend for PdfiumBackend {
 mod tests {
     use super::*;
     use crate::pdf::Tile;
+    use std::sync::{Mutex, MutexGuard};
+
+    /// The tests that load the real library run one at a time: PDFium is single-threaded (the
+    /// program calls it from one worker), `cargo test` runs tests on several threads.
+    fn lock_engine() -> MutexGuard<'static, ()> {
+        static ENGINE: Mutex<()> = Mutex::new(());
+        ENGINE.lock().unwrap_or_else(|e| e.into_inner())
+    }
 
     /// Page 1: 200 x 100, left half red. Page 2: the same page rotated by 90 degrees.
     const MINIMAL_PDF: &str = "%PDF-1.4
@@ -333,6 +402,7 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
     /// `PdfError::Password`, the right one (user or owner) opens the file.
     #[test]
     fn encrypted_file_needs_its_password() {
+        let _engine = lock_engine();
         let mut backend = match PdfiumBackend::load() {
             Ok(b) => b,
             Err(e) => {
@@ -361,9 +431,152 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
         let _ = std::fs::remove_file(&path);
     }
 
+    /// The whole print path into a file through the "Microsoft Print to PDF" driver: two pages in,
+    /// two pages out, the red half of the page really drawn. Needs `pdfium.dll` and that driver
+    /// (a Windows feature); skipped where either is missing.
+    #[cfg(windows)]
+    #[test]
+    fn prints_into_a_pdf_through_the_print_driver() {
+        use crate::print::{PrintSettings, Scaling};
+        const DRIVER: &str = "Microsoft Print to PDF";
+        let _engine = lock_engine();
+        let mut backend = match PdfiumBackend::load() {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("skipped, no PDFium: {e}");
+                return;
+            }
+        };
+        if !crate::pdf::winprint::list_printers()
+            .iter()
+            .any(|p| p == DRIVER)
+        {
+            eprintln!("skipped, no {DRIVER}");
+            return;
+        }
+        let path = write_temp("print-in", MINIMAL_PDF);
+        let out =
+            std::env::temp_dir().join(format!("mmpdfedit-print-out-{}.pdf", std::process::id()));
+        let _ = std::fs::remove_file(&out);
+        backend.open(1, &path, None).unwrap();
+        let settings = PrintSettings {
+            printer: DRIVER.into(),
+            devmode: Vec::new(),
+            scaling: Scaling::Fit,
+            annotations: true,
+            auto_rotate: true,
+            job_name: "MM PdfEdit test".into(),
+            output: Some(out.clone()),
+        };
+        backend.print_start(7, 1, &settings).unwrap();
+        backend.print_page(7, 0).unwrap();
+        backend.print_page(7, 1).unwrap();
+        backend.print_end(7).unwrap();
+        assert!(backend.prints.is_empty());
+        let info = backend.open(2, &out, None).unwrap();
+        assert_eq!(info.pages.len(), 2);
+        let (w, h) = (
+            info.pages[0].width as u32 / 4,
+            info.pages[0].height as u32 / 4,
+        );
+        let spec = RenderSpec {
+            doc: 2,
+            page: 0,
+            width: w,
+            height: h,
+            tile: Tile { x: 0, y: 0, w, h },
+            dark: Default::default(),
+        };
+        let bitmap = backend.render(&spec).unwrap();
+        let red = bitmap
+            .rgba
+            .chunks(4)
+            .filter(|p| p[0] > 200 && p[1] < 80 && p[2] < 80)
+            .count();
+        assert!(
+            red > 100,
+            "the red half of the page was not printed ({red} red pixels)"
+        );
+        // An aborted job leaves nothing behind and no file.
+        let aborted =
+            std::env::temp_dir().join(format!("mmpdfedit-print-abort-{}.pdf", std::process::id()));
+        let _ = std::fs::remove_file(&aborted);
+        let settings = PrintSettings {
+            output: Some(aborted.clone()),
+            ..settings
+        };
+        backend.print_start(8, 1, &settings).unwrap();
+        backend.print_page(8, 0).unwrap();
+        backend.print_abort(8);
+        assert!(backend.prints.is_empty());
+        for f in [path, out, aborted] {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+
+    /// The `DEVMODE` path: the driver's defaults are changed to landscape (`dmOrientation`), sent
+    /// back through the driver (the `DM_IN_BUFFER` round trip of the property box, without the
+    /// box) and used for the device context; the printed page is wider than high although the
+    /// source page is portrait and scaling is "actual size". Skipped without the driver / PDFium.
+    #[cfg(windows)]
+    #[test]
+    fn prints_with_a_devmode_from_the_driver() {
+        use crate::print::{PrintSettings, Scaling};
+        const DRIVER: &str = "Microsoft Print to PDF";
+        let _engine = lock_engine();
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            return;
+        };
+        if !crate::pdf::winprint::list_printers()
+            .iter()
+            .any(|p| p == DRIVER)
+        {
+            return;
+        }
+        let defaults = crate::pdf::winprint::printer_properties(DRIVER, &[], false)
+            .expect("the driver returns its default DEVMODE");
+        let mut devmode = defaults.clone();
+        // DEVMODEW: dmFields (u32) at 72, dmOrientation (i16) at 76; DM_ORIENTATION = 1.
+        devmode[72] |= 1;
+        devmode[76..78].copy_from_slice(&2i16.to_le_bytes());
+        let devmode = crate::pdf::winprint::printer_properties(DRIVER, &devmode, false)
+            .expect("the driver accepts the changed DEVMODE");
+        assert_eq!(i16::from_le_bytes([devmode[76], devmode[77]]), 2);
+        let path = write_temp("print-devmode-in", MINIMAL_PDF);
+        let out = std::env::temp_dir().join(format!(
+            "mmpdfedit-print-devmode-{}.pdf",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_file(&out);
+        backend.open(1, &path, None).unwrap();
+        let settings = PrintSettings {
+            printer: DRIVER.into(),
+            devmode,
+            scaling: Scaling::Actual,
+            annotations: true,
+            auto_rotate: false,
+            job_name: "MM PdfEdit devmode test".into(),
+            output: Some(out.clone()),
+        };
+        backend.print_start(9, 1, &settings).unwrap();
+        // Page 2 of the sample file is the landscape page turned by 90 degrees: portrait.
+        backend.print_page(9, 1).unwrap();
+        backend.print_end(9).unwrap();
+        let info = backend.open(2, &out, None).unwrap();
+        let page = info.pages[0];
+        assert!(
+            page.width > page.height,
+            "landscape was not applied: {page:?}"
+        );
+        for f in [path, out] {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+
     /// Needs `pdfium.dll`: skipped (with a note) where the library is not available, e.g. on CI.
     #[test]
     fn open_and_render_a_minimal_file() {
+        let _engine = lock_engine();
         let mut backend = match PdfiumBackend::load() {
             Ok(b) => b,
             Err(e) => {
@@ -518,6 +731,7 @@ trailer<</Root 1 0 R/Size 7>>
     /// the paper around it is inverted, also on a rotated page and in a tile that cuts the picture.
     #[test]
     fn dark_pages_keep_the_pictures() {
+        let _engine = lock_engine();
         let Ok(mut backend) = PdfiumBackend::load() else {
             eprintln!("skipped, no PDFium");
             return;
@@ -591,12 +805,14 @@ trailer<</Root 1 0 R/Size 7>>
             [0, 0, 0, 255],
             "paper inverted, rotated"
         );
+        let _ = std::fs::remove_file(&path);
     }
 
     /// Needs `pdfium.dll` (skipped without it): the outline tree with pages, a document without an
     /// outline, and a damaged outline with a cycle that must end.
     #[test]
     fn reads_the_outline() {
+        let _engine = lock_engine();
         let Ok(mut backend) = PdfiumBackend::load() else {
             eprintln!("skipped, no PDFium");
             return;
@@ -653,6 +869,7 @@ trailer<</Root 1 0 R/Size 6>>
     /// the rotated page (top left, y down), also with a page box that does not start at 0, 0.
     #[test]
     fn page_text_boxes_follow_rotation_and_page_box() {
+        let _engine = lock_engine();
         let Ok(mut backend) = PdfiumBackend::load() else {
             eprintln!("skipped, no PDFium");
             return;

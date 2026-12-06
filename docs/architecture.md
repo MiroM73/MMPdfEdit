@@ -90,8 +90,8 @@ HDC printing and page handles).
   inverted (page delete / insert / reorder) store a snapshot of the saved document. The stack has a
   **byte budget** (`Config::undo_budget_mb`, default 256 MB): the oldest entries are dropped first, the
   newest is always kept. The entry enum arrives with the first edits (#12).
-- Not yet: the shortcuts window generated from the registry, `pdfium-render` patch (incremental save,
-  HDC printing – #14, #10), see the spike section. (Tile rendering came with #3, the ribbon with #5.)
+- Not yet: the shortcuts window generated from the registry, the incremental save patch of `pdfium-render`
+  (#14; the printing patch exists since #10), see the spike section. (Tile rendering came with #3, the ribbon with #5.)
 
 ## Document view (issue #3)
 
@@ -309,3 +309,32 @@ HDC printing and page handles).
   opened documents (like the zoom); the combine / toggle rules are the pure `Dark::new` / `toggled` / `toggled_images`. Commands `view.dark_pages`
   (toggle) and `view.dark_keep_images` (enabled while dark pages are on) in the View tab, page display group.
   A page whose tiles are not there yet is drawn black instead of white while dark.
+
+## Printing (issue #10)
+
+- **Vendored `pdfium-render`:** `vendor/pdfium-render` (0.9.7, `[patch.crates-io]`) with `PdfPage::page_handle()` made
+  `pub` – the only way to hand the `FPDF_PAGE` to `FPDF_RenderPage`. Changes are listed in its `PATCHES.md`; the
+  incremental-save patch (#14) goes there too.
+- **Threads:** a device context is a raw handle and PDFium is single-threaded, so the **worker creates and owns
+  the print session** (`pdf::winprint::PrintSession`, kept in `PdfiumBackend::prints`); the UI sends only plain data
+  (`print::PrintSettings`: printer name, `DEVMODE` bytes, scaling, flags, optional output file). The job is not one
+  blocking request: `PrintStart` -> one `PrintPage` per page (the UI sends the next when the answer arrives) ->
+  `PrintEnd`; `PrintAbort` (High priority) drops the session, whose `Drop` calls `AbortDoc`. A page that fails (e.g.
+  the tab was closed) aborts the job. The trait methods default to "not supported" (Linux); the mock records the calls.
+- **Drawing:** `FPDF_RenderPage` (resolved with `GetProcAddress` per job) into the printer DC with
+  `FPDF_PRINTING` (+ `FPDF_ANNOT`): text and vectors stay vector, images go at their own resolution, so no band
+  rendering is needed (the 600 dpi A4 bitmap of ~140 MB never exists). `StartDocW` of "Microsoft Print to PDF" shows
+  the driver's own save dialog **on the worker**, the UI stays responsive.
+- **Placement** (`print::place_page`, pure): from `GetDeviceCaps` (printable size, physical size and offset, dpi) –
+  Fit / Shrink centre on the printable area, Actual size centres on the sheet (minus the physical offset, because the
+  DC origin is the printable area's corner); a page whose orientation differs from the sheet is drawn with
+  `rotate = 1`.
+- **Dialog / state:** `app/dialogs/print.rs` (tool window), `app/printing.rs` (`PrintDialog`, `PrintJob`, answers). The
+  printer, scaling and flags are kept in `Config` (`print_*`). Copies are expanded by `print::print_sequence`
+  (not `dmCopies`, which not every driver honours). Win32 declarations (`gdi32`, `winspool`) have `// SAFETY:` comments.
+- **Tests:** pure range / sequence / placement tests; a service test with the mock; a Windows-only end-to-end test
+  (`prints_into_a_pdf_through_the_print_driver`) prints two pages through "Microsoft Print to PDF" into a temp file
+  and renders the result (skipped without the driver or `pdfium.dll`).
+- **Not done / not verified:** the live form-fill layer (`FPDF_FFLDraw`) is not drawn on paper (saved widget
+  appearances print with `FPDF_ANNOT`); a driver's own dialogs (`StartDocW` Save box on the worker, Properties on the UI thread) block their thread; `--print` without a dialog is #11 (it reuses
+  `PrintSettings`).

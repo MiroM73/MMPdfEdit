@@ -13,6 +13,8 @@ pub struct MockBackend {
     pub gate: Option<Mutex<Receiver<()>>>,
     /// The page numbers of the renders that really ran, in order.
     pub log: Arc<Mutex<Vec<usize>>>,
+    /// The print calls in order: "start", "page N", "end", "abort".
+    pub prints: Arc<Mutex<Vec<String>>>,
 }
 
 impl PdfBackend for MockBackend {
@@ -83,6 +85,33 @@ impl PdfBackend for MockBackend {
             1 => super::text::sample("second hello"),
             _ => PageText::default(),
         })
+    }
+
+    fn print_start(
+        &mut self,
+        _id: super::PrintId,
+        _doc: DocId,
+        settings: &crate::print::PrintSettings,
+    ) -> Result<(), PdfError> {
+        if settings.printer == "broken" {
+            return Err(PdfError::Failed("no such printer".into()));
+        }
+        self.prints.lock().unwrap().push("start".into());
+        Ok(())
+    }
+
+    fn print_page(&mut self, _id: super::PrintId, page: usize) -> Result<(), PdfError> {
+        self.prints.lock().unwrap().push(format!("page {page}"));
+        Ok(())
+    }
+
+    fn print_end(&mut self, _id: super::PrintId) -> Result<(), PdfError> {
+        self.prints.lock().unwrap().push("end".into());
+        Ok(())
+    }
+
+    fn print_abort(&mut self, _id: super::PrintId) {
+        self.prints.lock().unwrap().push("abort".into());
     }
 
     fn close(&mut self, _doc: DocId) {}

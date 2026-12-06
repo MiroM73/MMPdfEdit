@@ -15,7 +15,15 @@ impl App {
             self.status_info = None;
         }
         let page_state = self.doc().map(|d| (d.current, d.pages.len(), d.percent));
+        let print_progress = self.print_job.as_ref().map(|j| j.progress());
         ui.horizontal(|ui| {
+            if let Some((done, total)) = print_progress {
+                ui.label(t!("print.progress", done = done, total = total));
+                if ui.small_button(t!("print.cancel_job")).clicked() {
+                    self.cancel_print();
+                }
+                ui.separator();
+            }
             ui.label(self.status_info.as_ref().map_or("", |(s, _)| s.as_str()));
             if self.elevated {
                 ui.colored_label(ui.visuals().warn_fg_color, t!("warn.elevated"))

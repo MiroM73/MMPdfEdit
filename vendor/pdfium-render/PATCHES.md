@@ -1,0 +1,8 @@
+# Changes to pdfium-render 0.9.7
+
+Upstream: https://github.com/ajrcarey/pdfium-render (MIT / Apache-2.0, see `LICENSE.md`).
+Only `src/`, `Cargo.toml`, `build.rs` and the licence were copied (no `include/`, no tests).
+
+- `src/pdf/document/page.rs`: `PdfPage::page_handle()` is `pub` instead of `pub(crate)`. Needed to hand
+  the `FPDF_PAGE` to `FPDF_RenderPage` for printing into a device context (issue #10).
+- `src/lib.rs`: `#![allow(warnings)]`, so the build output only shows our own warnings.

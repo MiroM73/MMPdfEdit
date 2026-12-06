@@ -26,6 +26,8 @@ The files of `src/` and the conventions of the code.
 | `src/panes/`, `src/app/sidepane.rs` | `SidePane` trait and `PaneState` (`mod.rs`), the Thumbnails and Bookmarks panes (pure layout / row functions + thin UI); the side area (pane strip, requests, F4) |
 | `src/undo.rs` | undo / redo stack with a byte budget |
 | `src/app/engine.rs` | running commands, shortcuts, the command state |
+| `src/print.rs`, `src/pdf/winprint.rs`, `src/app/printing.rs`, `src/app/dialogs/print.rs` | printing: pure page range / copies / placement on the paper (tested); Win32 printer list, device context and print session; the job state and progress; the Print window |
+| `vendor/pdfium-render/` | patched copy of `pdfium-render` 0.9.7 (see its `PATCHES.md`) |
 | `src/config.rs` | `Config` (serde defaults), load / atomic save |
 | `src/i18n.rs` | `t!()` macro, language files, built-in languages, completeness test |
 | `src/icon.rs` | the icon drawn in code (window icon, `.ico` for `build.rs`) |

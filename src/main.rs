@@ -14,6 +14,7 @@ mod icons;
 mod instance;
 mod panes;
 mod pdf;
+mod print;
 mod session;
 mod tilecache;
 mod tools;

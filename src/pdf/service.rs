@@ -13,7 +13,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 use super::text::{self, Hit, PageText, SearchOptions};
-use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfBackend, PdfError, RenderSpec};
+use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfBackend, PdfError, PrintId, RenderSpec};
+use crate::print::PrintSettings;
 
 /// Cancels a queued job: the worker skips it when it is cancelled before it started.
 #[derive(Clone, Debug, Default)]
@@ -70,6 +71,25 @@ pub enum Request {
         query: String,
         options: SearchOptions,
     },
+    /// Opens the printer and the document of a print job (see `PdfBackend::print_start`). The UI
+    /// sends one [`Request::PrintPage`] at a time, so a long job never blocks the view and can be
+    /// cancelled between pages.
+    PrintStart {
+        id: PrintId,
+        doc: DocId,
+        settings: PrintSettings,
+    },
+    PrintPage {
+        id: PrintId,
+        page: usize,
+    },
+    PrintEnd {
+        id: PrintId,
+    },
+    /// Cancels a job; has no answer.
+    PrintAbort {
+        id: PrintId,
+    },
     Close {
         doc: DocId,
     },
@@ -115,6 +135,18 @@ pub enum Response {
         page: usize,
         search: u64,
         result: Result<Vec<Hit>, PdfError>,
+    },
+    PrintStarted {
+        id: PrintId,
+        result: Result<(), PdfError>,
+    },
+    PrintedPage {
+        id: PrintId,
+        result: Result<(), PdfError>,
+    },
+    PrintFinished {
+        id: PrintId,
+        result: Result<(), PdfError>,
     },
 }
 
@@ -218,6 +250,36 @@ impl PdfService {
         };
         self.send(request, Priority::Low, cancel.clone());
         cancel
+    }
+
+    /// Starts a print job (answer: [`Response::PrintStarted`]).
+    pub fn print_start(&self, id: PrintId, doc: DocId, settings: PrintSettings) {
+        let request = Request::PrintStart { id, doc, settings };
+        self.send(request, Priority::Normal, CancelToken::default());
+    }
+
+    /// Prints one page of a started job (answer: [`Response::PrintedPage`]).
+    pub fn print_page(&self, id: PrintId, page: usize) {
+        let request = Request::PrintPage { id, page };
+        self.send(request, Priority::Normal, CancelToken::default());
+    }
+
+    /// Ends a job after its last page (answer: [`Response::PrintFinished`]).
+    pub fn print_end(&self, id: PrintId) {
+        self.send(
+            Request::PrintEnd { id },
+            Priority::Normal,
+            CancelToken::default(),
+        );
+    }
+
+    /// Cancels a job; it overtakes the queued pages.
+    pub fn print_abort(&self, id: PrintId) {
+        self.send(
+            Request::PrintAbort { id },
+            Priority::High,
+            CancelToken::default(),
+        );
     }
 
     pub fn close(&self, doc: DocId) {
@@ -327,7 +389,19 @@ fn failure(request: &Request, error: PdfError) -> Option<Response> {
             search: *search,
             result: Err(error),
         }),
-        Request::Close { .. } => None,
+        Request::PrintStart { id, .. } => Some(Response::PrintStarted {
+            id: *id,
+            result: Err(error),
+        }),
+        Request::PrintPage { id, .. } => Some(Response::PrintedPage {
+            id: *id,
+            result: Err(error),
+        }),
+        Request::PrintEnd { id } => Some(Response::PrintFinished {
+            id: *id,
+            result: Err(error),
+        }),
+        Request::PrintAbort { .. } | Request::Close { .. } => None,
     }
 }
 
@@ -378,6 +452,22 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
                 .page_text(*doc, *page)
                 .map(|t| text::find(&t, query, *options)),
         }),
+        Request::PrintStart { id, doc, settings } => Some(Response::PrintStarted {
+            id: *id,
+            result: b.print_start(*id, *doc, settings),
+        }),
+        Request::PrintPage { id, page } => Some(Response::PrintedPage {
+            id: *id,
+            result: b.print_page(*id, *page),
+        }),
+        Request::PrintEnd { id } => Some(Response::PrintFinished {
+            id: *id,
+            result: b.print_end(*id),
+        }),
+        Request::PrintAbort { id } => {
+            b.print_abort(*id);
+            None
+        }
         Request::Close { doc } => {
             b.close(*doc);
             None
@@ -521,6 +611,72 @@ mod tests {
         }
     }
 
+    fn print_settings(printer: &str) -> PrintSettings {
+        PrintSettings {
+            printer: printer.into(),
+            devmode: Vec::new(),
+            scaling: crate::print::Scaling::Fit,
+            annotations: true,
+            auto_rotate: true,
+            job_name: "test".into(),
+            output: None,
+        }
+    }
+
+    /// A print job runs as start, one job per page, end; each step has its own answer, and an
+    /// abort has none but reaches the engine.
+    #[test]
+    fn print_job_runs_page_by_page() {
+        let backend = MockBackend::default();
+        let prints = backend.prints.clone();
+        let mut svc = PdfService::start(move || Ok(backend), || {});
+        let doc = svc.open("a.pdf".into(), None);
+        wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
+        svc.print_start(5, doc, print_settings("p"));
+        let r = wait_for(&svc, |r| matches!(r, Response::PrintStarted { .. }));
+        assert!(matches!(
+            r,
+            Response::PrintStarted {
+                id: 5,
+                result: Ok(())
+            }
+        ));
+        for page in [2, 0] {
+            svc.print_page(5, page);
+            let r = wait_for(&svc, |r| matches!(r, Response::PrintedPage { .. }));
+            assert!(matches!(
+                r,
+                Response::PrintedPage {
+                    id: 5,
+                    result: Ok(())
+                }
+            ));
+        }
+        svc.print_end(5);
+        let r = wait_for(&svc, |r| matches!(r, Response::PrintFinished { .. }));
+        assert!(matches!(
+            r,
+            Response::PrintFinished {
+                id: 5,
+                result: Ok(())
+            }
+        ));
+        svc.print_start(6, doc, print_settings("p"));
+        wait_for(&svc, |r| matches!(r, Response::PrintStarted { .. }));
+        svc.print_abort(6);
+        svc.print_start(7, doc, print_settings("broken"));
+        let r = wait_for(&svc, |r| matches!(r, Response::PrintStarted { .. }));
+        assert!(matches!(
+            r,
+            Response::PrintStarted {
+                id: 7,
+                result: Err(_)
+            }
+        ));
+        let log = prints.lock().unwrap().clone();
+        assert_eq!(log, ["start", "page 2", "page 0", "end", "start", "abort"]);
+    }
+
     /// Without an engine the new jobs are answered with the error too (the UI never waits for ever).
     #[test]
     fn thumbnail_and_outline_fail_without_an_engine() {
@@ -575,6 +731,7 @@ mod tests {
         let backend = MockBackend {
             gate: Some(Mutex::new(gate_rx)),
             log: log.clone(),
+            ..Default::default()
         };
         let mut svc = PdfService::start(move || Ok(backend), || {});
         let doc = svc.open("a.pdf".into(), None);

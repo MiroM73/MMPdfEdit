@@ -27,6 +27,7 @@ impl App {
     pub(in crate::app) fn run_action(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::Open => self.open_dialog(),
+            Action::Print => self.open_print_dialog(),
             Action::CloseTab => self.close_tab(self.active),
             Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::About => self.about.open(),

@@ -40,6 +40,10 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-06: dark pages (#8): View → Dark Pages (Ctrl+Shift+D) inverts the lightness of the rendered tiles (hue
   kept), View → Keep Pictures in Colour leaves the pictures alone; per document, kept in the session and as the start
   value of the next documents.
+- 2026-12-06: printing (#10): Home → Print… (Ctrl+P) with printer + driver properties, page range, copies / collate,
+  scaling (fit / shrink / actual size), annotations on / off; PDFium draws straight into the printer's device
+  context (vector, no huge bitmaps), page by page from the worker with progress and cancel in the status bar.
+  `pdfium-render` is vendored with `page_handle()` made public (`vendor/pdfium-render/PATCHES.md`).
 
 ## Open ideas
 

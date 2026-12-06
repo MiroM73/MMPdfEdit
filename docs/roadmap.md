@@ -23,7 +23,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #7 | Search, select and copy text (Select Text / Hand tools, Find bar, background search) | done |
 | #8 | Dark pages (render-time inversion) + UI theme check | done |
 | #9 | Password-protected PDFs (open) | done |
-| #10 | Printing (Win32) | open |
+| #10 | Printing (Win32) | done |
 | #11 | Command line `--page`, `--print`; `.pdf` file association | open |
 | #23 | Ship `pdfium.dll`, third-party notices, updater handles the DLL | open |
 | #24 | Viewer: keep old tiles as a placeholder while new ones render (no white flash on zoom) | open |

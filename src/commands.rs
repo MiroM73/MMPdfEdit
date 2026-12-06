@@ -90,6 +90,7 @@ impl Tab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Open,
+    Print,
     RecentFiles,
     CloseTab,
     Preferences,
@@ -164,6 +165,11 @@ fn always(_: &CommandState) -> bool {
 
 fn has_document(s: &CommandState) -> bool {
     s.has_document
+}
+
+/// Printing needs a document and the Windows print system.
+fn can_print(s: &CommandState) -> bool {
+    s.has_document && cfg!(windows)
 }
 
 fn has_tab(s: &CommandState) -> bool {
@@ -254,6 +260,17 @@ pub const COMMANDS: &[Command] = &[
         always,
         None,
         Action::Open,
+    ),
+    cmd(
+        "file.print",
+        "menu.file.print",
+        "print",
+        Tab::Home,
+        "group.file",
+        key(Modifiers::COMMAND, Key::P),
+        can_print,
+        None,
+        Action::Print,
     ),
     cmd(
         "file.recent",

@@ -12,6 +12,7 @@ mod dialogs;
 mod document;
 mod engine;
 mod native_window;
+mod printing;
 mod ribbon;
 mod search;
 mod sidepane;
@@ -27,10 +28,10 @@ use eframe::egui;
 
 use crate::commands::{self, Action, CommandState};
 use crate::config::Config;
-use crate::pdf::PdfError;
 use crate::pdf::dark::Dark;
 use crate::pdf::pdfium::PdfiumBackend;
 use crate::pdf::service::{PdfService, Response};
+use crate::pdf::{DocId, PdfError};
 use crate::session::Session;
 use crate::{i18n, t};
 use document::DocTab;
@@ -57,6 +58,11 @@ pub struct App {
     preferences: native_window::ToolWindow,
     pref_category: dialogs::PrefCategory,
     pref_search: String,
+    /// The Print window, what it edits, the running print job and the next job id.
+    print_win: native_window::ToolWindow,
+    print_dlg: printing::PrintDialog,
+    print_job: Option<printing::PrintJob>,
+    next_print: crate::pdf::PrintId,
     /// A message for the status bar (text, since when); cleared after a few seconds.
     status_info: Option<(String, Instant)>,
     /// The PDF engine on its worker thread (documents are opened through it, see `engine.rs`).
@@ -105,6 +111,10 @@ impl App {
             preferences: native_window::ToolWindow::new("preferences"),
             pref_category: dialogs::PrefCategory::General,
             pref_search: String::new(),
+            print_win: native_window::ToolWindow::new("print"),
+            print_dlg: printing::PrintDialog::default(),
+            print_job: None,
+            next_print: 1,
             status_info: None,
             pdf,
             tabs: Vec::new(),
@@ -248,6 +258,7 @@ impl eframe::App for App {
 
         self.about_window(&ctx);
         self.preferences_window(&ctx);
+        self.print_window(&ctx);
         self.save_config(false);
         let session_pending = self.sync_session();
         // Keep the status message timeout and the delayed settings write running while idle.

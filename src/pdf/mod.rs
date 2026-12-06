@@ -10,6 +10,25 @@ pub mod dark;
 pub mod pdfium;
 pub mod service;
 pub mod text;
+#[cfg(windows)]
+pub mod winprint;
+
+/// Printing exists on Windows only; the other systems get an empty printer list (the Print
+/// command is disabled there), so the UI code needs no `cfg`.
+#[cfg(not(windows))]
+pub mod winprint {
+    pub fn list_printers() -> Vec<String> {
+        Vec::new()
+    }
+
+    pub fn default_printer() -> Option<String> {
+        None
+    }
+
+    pub fn printer_properties(_printer: &str, _current: &[u8], _prompt: bool) -> Option<Vec<u8>> {
+        None
+    }
+}
 
 #[cfg(test)]
 pub mod mock;
@@ -17,8 +36,13 @@ pub mod mock;
 use std::fmt;
 use std::path::Path;
 
+use crate::print::PrintSettings;
+
 /// Identifies an open document for the whole run of the program (handed out by the service).
 pub type DocId = u64;
+
+/// Identifies one print job (handed out by the UI, unique for the run of the program).
+pub type PrintId = u64;
 
 /// How deep and how large an outline may get; a malformed file can contain a cycle.
 pub const MAX_OUTLINE_DEPTH: usize = 64;
@@ -87,6 +111,8 @@ pub enum PdfError {
     Open(String),
     /// A job named a document or page that does not exist (any more).
     NoSuchTarget,
+    /// The user cancelled (e.g. the Save dialog of a "print to file" driver).
+    Cancelled,
     /// Rendering or another operation failed.
     Failed(String),
 }
@@ -99,6 +125,7 @@ impl fmt::Display for PdfError {
             Self::NotPdf => f.write_str("not a valid PDF file"),
             Self::Open(e) => write!(f, "cannot open the file: {e}"),
             Self::NoSuchTarget => f.write_str("no such document or page"),
+            Self::Cancelled => f.write_str("cancelled"),
             Self::Failed(e) => f.write_str(e),
         }
     }
@@ -133,6 +160,31 @@ pub trait PdfBackend {
     /// The characters of a page with their boxes (see [`text::PageText`]); empty for a page
     /// without text (a scan).
     fn page_text(&mut self, doc: DocId, page: usize) -> Result<text::PageText, PdfError>;
+
+    /// Starts a print job of an open document: opens the printer and the document in the spooler.
+    /// The pages follow with [`print_page`](Self::print_page), the end with
+    /// [`print_end`](Self::print_end) (or [`print_abort`](Self::print_abort)).
+    fn print_start(
+        &mut self,
+        _id: PrintId,
+        _doc: DocId,
+        _settings: &PrintSettings,
+    ) -> Result<(), PdfError> {
+        Err(PdfError::Failed("printing is not supported here".into()))
+    }
+
+    /// Prints one page (0-based) of the document of the job.
+    fn print_page(&mut self, _id: PrintId, _page: usize) -> Result<(), PdfError> {
+        Err(PdfError::NoSuchTarget)
+    }
+
+    /// Ends the job: the spooler prints what was sent.
+    fn print_end(&mut self, _id: PrintId) -> Result<(), PdfError> {
+        Err(PdfError::NoSuchTarget)
+    }
+
+    /// Cancels the job; nothing stays in the print queue. Unknown ids are ignored.
+    fn print_abort(&mut self, _id: PrintId) {}
 
     /// Forgets the document and frees its memory.
     fn close(&mut self, doc: DocId);
