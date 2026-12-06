@@ -13,6 +13,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   `TEMPLATE.md`, `docs/reuse.md`. RusTrace migration: issues #68, #69.
 - 2026-12-06: PDFium spike done (#1) – big file, Slovak FreeText with an embedded font, incremental save,
   page ops, HDC printing, AES-256 via `lopdf`; results in `docs/architecture.md`, code in `docs/spike/`.
+- 2026-12-06: architecture skeleton (#2) – `PdfBackend` + PDFium on a worker thread, command registry,
+  `Tool` / `SidePane` traits, undo stack with a byte budget.
 
 ## Open ideas
 

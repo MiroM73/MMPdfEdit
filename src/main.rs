@@ -5,9 +5,14 @@
 )]
 
 mod app;
+mod commands;
 mod config;
 mod i18n;
 mod icon;
+mod panes;
+mod pdf;
+mod tools;
+mod undo;
 
 use std::cell::Cell;
 use std::panic::AssertUnwindSafe;

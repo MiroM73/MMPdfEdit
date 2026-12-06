@@ -266,6 +266,12 @@ pub fn tr(key: &str) -> String {
     tr_opt(key).unwrap_or_else(|| key.to_owned())
 }
 
+/// The parsed built-in languages (code, key -> text), for tests that check translation keys.
+#[cfg(test)]
+pub fn builtin_catalogs() -> Vec<(&'static str, HashMap<String, String>)> {
+    BUILTIN.iter().map(|(c, t)| (*c, parse(t))).collect()
+}
+
 /// The English language file – a starting point for a new translation.
 #[allow(dead_code)] // for a "New translation…" menu item (see RusTrace `app/menu.rs`)
 pub fn template() -> &'static str {

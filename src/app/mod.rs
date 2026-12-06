@@ -9,13 +9,17 @@
 //! - keep files under ~800 lines.
 
 mod dialogs;
+mod engine;
 mod menu;
 
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 
+use crate::commands::{self, Action, CommandState};
 use crate::config::Config;
+use crate::pdf::pdfium::PdfiumBackend;
+use crate::pdf::service::{PdfService, Response};
 use crate::{i18n, t};
 
 /// How often changed settings are written to disk at most.
@@ -38,11 +42,15 @@ pub struct App {
     show_about: bool,
     /// A message for the status bar (text, since when); cleared after a few seconds.
     status_info: Option<(String, Instant)>,
+    /// The PDF engine on its worker thread (documents are opened through it, see `engine.rs`).
+    pdf: PdfService,
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let (cfg, _first_run) = Config::load();
+        let repaint = cc.egui_ctx.clone();
+        let pdf = PdfService::start(PdfiumBackend::load, move || repaint.request_repaint());
         let app = Self {
             lang_code: i18n::set_language(&cfg.language),
             cfg,
@@ -50,6 +58,7 @@ impl App {
             last_save: Instant::now(),
             show_about: false,
             status_info: None,
+            pdf,
         };
         app.apply_theme(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(app.cfg.ui_zoom);
@@ -108,6 +117,8 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.track_zoom(&ctx);
+        self.poll_pdf();
+        self.handle_shortcuts(&ctx);
 
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::bottom("status").show(ui, |ui| {

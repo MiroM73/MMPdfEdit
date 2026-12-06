@@ -15,7 +15,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | Issue | What | Status |
 |-------|------|--------|
 | #1 | **Spike**: prove PDFium on Typewriter (Slovak diacritics), incremental save, 150 MB scan, page ops, print, encryption | done |
-| #2 | Architecture skeleton: `PdfBackend` trait + PDFium, command registry, `Tool` trait, side-pane trait, undo/redo | open |
+| #2 | Architecture skeleton: `PdfBackend` trait + PDFium, command registry, `Tool` trait, side-pane trait, undo/redo | done |
 | #3 | Open a PDF, render pages (background thread, tile cache), single / continuous view, zoom, large-file handling | open |
 | #4 | Document tabs, recent files, session restore, single instance (files open as tabs) | open |
 | #5 | Ribbon (custom panel) with embedded SVG icons, status bar with page navigation and zoom | open |

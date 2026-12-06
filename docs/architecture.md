@@ -60,3 +60,34 @@ Sources: `docs/spike/`. PDFium binaries: bblanchon/pdfium-binaries (`pdfium.dll`
 
 Consequence: keep a small vendored / patched `pdfium-render` (or an own FFI layer for save flags,
 HDC printing and page handles).
+
+## Architecture skeleton (issue #2)
+
+- **PDF engine** (`src/pdf/`): `PdfBackend` is a blocking trait (`open`, `render`, `close`; text, outline,
+  annotations, save and page operations are added by their issues). `PdfiumBackend` implements it with
+  `pdfium-render` 0.9 (`default-features = false`, features `pdfium_latest` + `thread_safe`; no `image` crate,
+  pixels leave as raw RGBA). `pdfium.dll` is loaded at run time from next to the exe, then the current
+  directory, in debug builds also `target/spike`. The `Pdfium` handle is leaked once so documents are
+  `'static`. A missing library is not fatal: the status bar says so and every job fails with the error.
+- **Threading** (`pdf/service.rs`): `PdfService::start(make, wake)` spawns the `pdf-worker` thread, which
+  creates the backend itself (it need not be `Send`) and owns all documents. The UI sends `Request`s
+  (`open`, `render`, `close`) and polls `Response`s once per frame (`App::poll_pdf`); `wake` repaints the
+  UI after answers were queued. The worker collects the queue, runs the most urgent job (`Priority`
+  High / Normal / Low, FIFO inside one level) and skips render jobs whose `CancelToken` was cancelled.
+  A panic inside the engine becomes an error answer for that job instead of killing the thread.
+  Tests use `pdf/mock.rs` (no DLL); `pdfium.rs` has one real-engine test that skips itself without the DLL.
+- **Commands** (`src/commands.rs`): `COMMANDS` is the single list (id, label key, icon, ribbon tab + group,
+  menu, shortcut, enabled predicate, `Action`). The File and Help menus and the keyboard shortcuts are
+  generated from it (`app/engine.rs`); the ribbon and the shortcuts window will be generated from it in #5.
+  Handlers are not stored in the table: `App::run_action` executes the `Action`. Tests: unique ids and
+  shortcuts, every key exists in the built-in languages.
+- **Tools** (`src/tools.rs`): `Tool` receives `PointerEvent`s in page coordinates (points, origin top left)
+  and may paint an overlay; Hand and Select Text are stubs. **Panes** (`src/panes.rs`): `SidePane` with a
+  `PaneContext`; Bookmarks, Thumbnails and Comments are placeholders. Both are used from #3 / #6 on.
+- **Undo / redo** (`src/undo.rs`): documents live on the worker, so the stack (UI side) holds plain data, not
+  closures; each undo / redo is a job. Small edits store the inverse operation, edits that cannot be
+  inverted (page delete / insert / reorder) store a snapshot of the saved document. The stack has a
+  **byte budget** (`Config::undo_budget_mb`, default 256 MB): the oldest entries are dropped first, the
+  newest is always kept. The entry enum arrives with the first edits (#12).
+- Not yet: region / tile rendering (`render` returns a whole page of an exact size, #3), the ribbon and the
+  shortcuts window generated from the registry (#5), `pdfium-render` patch (incremental save, HDC printing – #14, #10), see the spike section.

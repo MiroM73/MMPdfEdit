@@ -17,6 +17,8 @@ pub struct Config {
     pub language: String,
     /// UI zoom factor (Ctrl + plus / minus).
     pub ui_zoom: f32,
+    /// Memory the undo history of the edits may use, in MB (oldest entries are dropped first).
+    pub undo_budget_mb: u32,
 }
 
 impl Default for Config {
@@ -25,6 +27,7 @@ impl Default for Config {
             theme: "system".into(),
             language: String::new(),
             ui_zoom: 1.0,
+            undo_budget_mb: 256,
         }
     }
 }
@@ -74,6 +77,7 @@ mod tests {
         let cfg = Config::parse(r#"{ "theme": "dark" }"#).unwrap();
         assert_eq!(cfg.theme, "dark");
         assert_eq!(cfg.ui_zoom, 1.0);
+        assert_eq!(cfg.undo_budget_mb, 256);
         assert_eq!(Config::parse("{}").unwrap(), Config::default());
     }
 

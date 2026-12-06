@@ -10,11 +10,16 @@ The files of `src/` and the conventions of the code.
 | `src/app/mod.rs` | the `App` struct, helper types / consts, `App::new`, the frame loop (`eframe::App::ui`) |
 | `src/app/menu.rs` | menu bar: File, View (theme, language), Help |
 | `src/app/dialogs/` | one file per window (`about.rs`) |
+| `src/pdf/` | PDF engine: `mod.rs` (`PdfBackend` trait, types), `pdfium.rs` (PDFium), `service.rs` (worker thread, jobs), `mock.rs` (tests) |
+| `src/commands.rs` | command registry (menus, shortcuts, later ribbon) |
+| `src/tools.rs`, `src/panes.rs` | `Tool` and `SidePane` traits with their stubs |
+| `src/undo.rs` | undo / redo stack with a byte budget |
+| `src/app/engine.rs` | polling the PDF worker, running commands, shortcuts, generated menu items |
 | `src/config.rs` | `Config` (serde defaults), load / atomic save |
 | `src/i18n.rs` | `t!()` macro, language files, built-in languages, completeness test |
 | `src/icon.rs` | the icon drawn in code (window icon, `.ico` for `build.rs`) |
 | `build.rs` | embeds the icon and version information into the exe (Windows) |
-| `lang/*.lang` | built-in translations (en, sk, cs, de) |
+| `lang/*.lang` | built-in translations (en, sk) |
 
 ## Conventions
 

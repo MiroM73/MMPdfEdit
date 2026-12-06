@@ -1,16 +1,13 @@
-//! The menu bar: File, View (theme, language), Help.
+//! The menu bar: File and Help are generated from the command registry (`commands.rs`), View
+//! holds the settings (theme, language).
 
 use crate::app::*;
+use crate::commands::Menu;
 
 impl App {
     pub(in crate::app) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
-            ui.menu_button(t!("menu.file"), |ui| {
-                if ui.button(t!("menu.file.exit")).clicked() {
-                    ui.close();
-                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
+            ui.menu_button(t!("menu.file"), |ui| self.command_items(ui, Menu::File));
             ui.menu_button(t!("menu.view"), |ui| {
                 ui.menu_button(t!("menu.view.theme"), |ui| {
                     for (value, key) in [
@@ -28,12 +25,7 @@ impl App {
                 });
                 self.language_menu(ui);
             });
-            ui.menu_button(t!("menu.help"), |ui| {
-                if ui.button(t!("menu.help.about")).clicked() {
-                    ui.close();
-                    self.show_about = true;
-                }
-            });
+            ui.menu_button(t!("menu.help"), |ui| self.command_items(ui, Menu::Help));
         });
     }
 

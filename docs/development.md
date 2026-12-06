@@ -24,3 +24,15 @@ the version information into the exe; this uses the resource compiler `rc.exe` o
 
 Renderer: OpenGL (glow) by default, wgpu (DX12 preferred) when OpenGL cannot start;
 `MMPDFEDIT_RENDERER=wgpu` forces wgpu.
+
+## PDFium for development
+
+The program loads `pdfium.dll` at run time (`src/pdf/pdfium.rs`). For development download
+`pdfium-win-x64.tgz` from a release of <https://github.com/bblanchon/pdfium-binaries> (the spike used
+`chromium/8193`), unpack it and copy `bin/pdfium.dll` to **`target/spike/`** (searched in debug builds,
+and the current directory too) or next to `target/debug/mmpdfedit.exe` (the only place searched in release
+builds). `target/` is ignored by git.
+
+Without the DLL the program still starts (the status bar says the PDF engine is not available) and the one
+test that uses the real engine (`pdf::pdfium::tests::open_and_render_a_minimal_file`) skips itself, which
+is what happens on CI. Everything else is tested with the mock engine (`src/pdf/mock.rs`).
