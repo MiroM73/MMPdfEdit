@@ -61,6 +61,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-06: shortcut registry no longer steals keys from text fields (#43): `Command::scope`
   (`Global` / `Viewer`); PageUp / PageDown / Ctrl+Home / Ctrl+End are `Viewer` and skipped (not consumed) while a
   text field has focus.
+- 2026-12-06: Recent Files list has a filter field (#28), same behaviour as Show Sorted Tabs; pure `text_matches`
+  shared with the tab filter.
 
 ## Open ideas
 

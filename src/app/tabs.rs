@@ -7,12 +7,17 @@ use crate::app::*;
 use crate::session::{Session, SessionEntry};
 use crate::view::ZoomMode;
 
-/// The tabs whose name contains `filter` (case-insensitive; an empty filter keeps all).
+/// Whether `text` contains the typed `filter` (case-insensitive, surrounding blanks ignored; an
+/// empty filter matches everything). Shared by the tab list and the Recent Files list.
+fn text_matches(text: &str, filter: &str) -> bool {
+    text.to_lowercase().contains(&filter.trim().to_lowercase())
+}
+
+/// The tabs whose name contains `filter`.
 fn filter_tabs<'a>(sorted: &'a [(usize, String)], filter: &str) -> Vec<&'a (usize, String)> {
-    let needle = filter.trim().to_lowercase();
     sorted
         .iter()
-        .filter(|(_, name)| name.to_lowercase().contains(&needle))
+        .filter(|(_, name)| text_matches(name, filter))
         .collect()
 }
 
@@ -224,20 +229,52 @@ impl App {
         }
     }
 
-    /// The drop-down list of the Recent Files button of the ribbon.
+    /// The drop-down list of the Recent Files button of the ribbon: a filter field (like the one of
+    /// the sorted tab list) above the entries; matches the file name or the path.
     pub(in crate::app) fn recent_list(&mut self, ui: &mut egui::Ui) {
         if self.cfg.recent_files.is_empty() {
             ui.add_enabled(false, egui::Button::new(t!("menu.file.recent_empty")));
             return;
         }
-        let mut open = None;
-        for path in &self.cfg.recent_files {
-            let name = document::file_name(std::path::Path::new(path));
-            if ui.button(name).on_hover_text(path.as_str()).clicked() {
-                open = Some(PathBuf::from(path));
-                ui.close();
-            }
+        ui.set_min_width(320.0);
+        let edit = ui.add(
+            egui::TextEdit::singleline(&mut self.recent_filter)
+                .hint_text(t!("tab.filter"))
+                .desired_width(220.0),
+        );
+        if !edit.has_focus() && self.recent_filter.is_empty() {
+            edit.request_focus();
         }
+        // Enter opens the first match.
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let shown: Vec<&String> = self
+            .cfg
+            .recent_files
+            .iter()
+            .filter(|p| text_matches(p, &self.recent_filter))
+            .collect();
+        if shown.is_empty() {
+            ui.weak(t!("menu.file.recent_none"));
+        }
+        // The height comes from the whole list: a popup that shrank for a short result would stay
+        // small when the filter is cleared.
+        let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+        let height = (self.cfg.recent_files.len() as f32 * row).min(400.0);
+        let mut open = None;
+        egui::ScrollArea::vertical()
+            .min_scrolled_height(height)
+            .max_height(height)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                for (n, path) in shown.iter().enumerate() {
+                    let name = document::file_name(std::path::Path::new(path.as_str()));
+                    let clicked = ui.button(name).on_hover_text(path.as_str()).clicked();
+                    if clicked || (enter && n == 0) {
+                        open = Some(PathBuf::from(path.as_str()));
+                        ui.close();
+                    }
+                }
+            });
         ui.separator();
         if ui.button(t!("menu.file.recent_clear")).clicked() {
             self.cfg.recent_files.clear();
@@ -382,6 +419,14 @@ mod tests {
         assert_eq!(filter_tabs(&tabs, "  KALI ").len(), 2);
         assert_eq!(filter_tabs(&tabs, "pha")[0].0, 0);
         assert!(filter_tabs(&tabs, "zzz").is_empty());
+    }
+
+    #[test]
+    fn text_matches_ignores_case_and_surrounding_blanks() {
+        assert!(text_matches(r"D:\Docs\Invoice.pdf", ""));
+        assert!(text_matches(r"D:\Docs\Invoice.pdf", " invoice "));
+        assert!(text_matches(r"D:\Docs\Invoice.pdf", r"docs\inv"));
+        assert!(!text_matches(r"D:\Docs\Invoice.pdf", "report"));
     }
 
     #[test]

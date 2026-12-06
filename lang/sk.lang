@@ -73,6 +73,7 @@ menu.file.close = Zavrieť
 menu.file.recent = Posledné súbory
 menu.file.recent_empty = Žiadne posledné súbory
 menu.file.recent_clear = Vymazať zoznam
+menu.file.recent_none = Žiadny posledný súbor nevyhovuje.
 menu.view.next_tab = Ďalšia karta
 menu.view.prev_tab = Predchádzajúca karta
 tab.close = Zavrieť kartu (stredné tlačidlo)

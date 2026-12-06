@@ -175,7 +175,10 @@ HDC printing and page handles).
 - **Memory with many tabs:** a tab that is left frees its textures (`DocTab::release_tiles`); a restored
   session opens **only the active tab**, the others are opened on their first activation.
 - **Per-document zoom:** `DocTab::zoom`; `Config::zoom_*` is only the zoom a new document starts with.
-- **Recent files:** `Config::recent_files` (15, newest first, `push_recent`), File → Recent Files.
+- **Recent files:** `Config::recent_files` (15, newest first, `push_recent`), File → Recent Files. The list (`App::recent_list`, #28) has a filter field like the sorted tab list
+  (`text_matches`, shared with `filter_tabs`: case-insensitive, matches the whole path): focused when the list opens,
+  Enter opens the first match, the height comes from the whole list so it does not shrink, `recent_filter` is cleared
+  when the popup closes. The popup uses `PopupCloseBehavior::CloseOnClickOutside` so a click into the field keeps it open.
 - **Session** (`src/session.rs`): `%APPDATA%\MMPdfEdit\session.json` = tabs (path, page, zoom), the active
   tab and `running`. Written at once when tabs are opened / closed / moved and at most every 2 s for page
   and zoom changes (`App::sync_session`), so a crash loses nothing. Not part of `config.json` (changes with

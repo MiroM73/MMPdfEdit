@@ -78,7 +78,13 @@ impl App {
                         for c in commands.iter().filter(|c| c.group == *group) {
                             let (clicked, response) = large_button(ui, c, &state);
                             if c.action == Action::RecentFiles {
-                                egui::Popup::menu(&response).show(|ui| self.recent_list(ui));
+                                let list = egui::Popup::menu(&response)
+                                    // A click into the filter field must not close the list.
+                                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                                    .show(|ui| self.recent_list(ui));
+                                if list.is_none() {
+                                    self.recent_filter.clear();
+                                }
                             } else if clicked {
                                 run = Some(c.action);
                             }
