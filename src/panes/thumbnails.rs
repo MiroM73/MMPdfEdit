@@ -141,8 +141,8 @@ impl SidePane for Thumbnails {
                 let shown = layout.visible(viewport.min.y, viewport.max.y);
                 let first = shown.start.saturating_sub(1);
                 let last = (shown.end + 1).min(layout.rows.len());
-                for page in first..last {
-                    let row = layout.rows[page];
+                for (page, row) in layout.rows.iter().enumerate().take(last).skip(first) {
+                    let row = *row;
                     let height_px = (row.thumb_height * ppp).round().max(1.0) as u32;
                     let spec = thumb_spec(doc, page, width_px, height_px);
                     thumbs_wanted.push(spec);
