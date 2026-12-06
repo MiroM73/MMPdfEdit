@@ -141,18 +141,30 @@ impl DocTab {
 }
 
 /// The key two paths of the same file share: absolute, without the `\\?\` prefix, on Windows
-/// case-insensitive. An existing file (canonicalized) and a missing one (only made absolute) get
-/// the same key.
+/// case-insensitive. An existing file (canonicalized) and a missing one (its folder canonicalized,
+/// else only made absolute) get the same key – also when the folder is spelled with a short 8.3
+/// name (`RUNNER~1`).
 pub(in crate::app) fn path_key(path: &Path) -> String {
-    let full = std::fs::canonicalize(path)
-        .or_else(|_| std::path::absolute(path))
-        .unwrap_or_else(|_| path.to_path_buf());
+    let full = canonical_or_absolute(path);
     let text = strip_verbatim(&full.to_string_lossy());
     if cfg!(windows) {
         text.to_lowercase()
     } else {
         text
     }
+}
+
+fn canonical_or_absolute(path: &Path) -> PathBuf {
+    if let Ok(full) = std::fs::canonicalize(path) {
+        return full;
+    }
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    if let (Some(parent), Some(name)) = (abs.parent(), abs.file_name())
+        && let Ok(parent) = std::fs::canonicalize(parent)
+    {
+        return parent.join(name);
+    }
+    abs
 }
 
 /// Removes the Windows verbatim prefix `canonicalize` adds: `\\?\C:\a` → `C:\a`,
