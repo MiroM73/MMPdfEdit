@@ -1,6 +1,6 @@
 # Roadmap
 
-The order in which the GitHub issues are solved, agreed with the owner. The owner refers to the
+The order in which the GitHub issues are solved, agreed with the owner. Issue numbers are the GitHub numbers (the draft file `docs/issues/NN-*.md` is `#NN+1`). The owner refers to the
 phases by number ("fáza 1" = phase 1). Keep the status column up to date: mark an issue done when
 its commit lands, add new issues to the phase where they fit. When every issue of a phase is done,
 add "(done)" to the phase heading, and once a release ships it, name that release there
@@ -14,41 +14,41 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 ## Phase 1 – foundation and reading (viewer + printing)
 | Issue | What | Status |
 |-------|------|--------|
-| 00 | **Spike**: prove PDFium on Typewriter (Slovak diacritics), incremental save, 150 MB scan, page ops, print, encryption | open |
-| 01 | Architecture skeleton: `PdfBackend` trait + PDFium, command registry, `Tool` trait, side-pane trait, undo/redo | open |
-| 02 | Open a PDF, render pages (background thread, tile cache), single / continuous view, zoom, large-file handling | open |
-| 03 | Document tabs, recent files, session restore, single instance (files open as tabs) | open |
-| 04 | Ribbon (custom panel) with embedded SVG icons, status bar with page navigation and zoom | open |
-| 05 | Side panes: Thumbnails and Bookmarks | open |
-| 06 | Search, select and copy text | open |
-| 07 | Dark pages (render-time inversion) + UI theme check | open |
-| 08 | Password-protected PDFs (open) | open |
-| 09 | Printing (Win32) | open |
-| 10 | Command line `--page`, `--print`; `.pdf` file association | open |
-| 22 | Ship `pdfium.dll`, third-party notices, updater handles the DLL | open |
+| #1 | **Spike**: prove PDFium on Typewriter (Slovak diacritics), incremental save, 150 MB scan, page ops, print, encryption | open |
+| #2 | Architecture skeleton: `PdfBackend` trait + PDFium, command registry, `Tool` trait, side-pane trait, undo/redo | open |
+| #3 | Open a PDF, render pages (background thread, tile cache), single / continuous view, zoom, large-file handling | open |
+| #4 | Document tabs, recent files, session restore, single instance (files open as tabs) | open |
+| #5 | Ribbon (custom panel) with embedded SVG icons, status bar with page navigation and zoom | open |
+| #6 | Side panes: Thumbnails and Bookmarks | open |
+| #7 | Search, select and copy text | open |
+| #8 | Dark pages (render-time inversion) + UI theme check | open |
+| #9 | Password-protected PDFs (open) | open |
+| #10 | Printing (Win32) | open |
+| #11 | Command line `--page`, `--print`; `.pdf` file association | open |
+| #23 | Ship `pdfium.dll`, third-party notices, updater handles the DLL | open |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |
 |-------|------|--------|
-| 11 | Typewriter / Text Box annotation (the main use case) | open |
-| 12 | Highlight, Underline, Strikeout, Sticky Note + Comments pane | open |
-| 13 | Incremental save of standard annotations, Save / Save As | open |
-| 14 | Fill existing forms | open |
-| 15 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate | open |
+| #12 | Typewriter / Text Box annotation (the main use case) | open |
+| #13 | Highlight, Underline, Strikeout, Sticky Note + Comments pane | open |
+| #14 | Incremental save of standard annotations, Save / Save As | open |
+| #15 | Fill existing forms | open |
+| #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate | open |
 
 ## Phase 3 – scans and security
 | Issue | What | Status |
 |-------|------|--------|
-| 16 | Scanner acquisition (WIA) into a PDF | open |
-| 17 | Enhance scans: deskew, edge crop, contrast, threshold | open |
-| 18 | Password: change / remove security | open |
+| #17 | Scanner acquisition (WIA) into a PDF | open |
+| #18 | Enhance scans: deskew, edge crop, contrast, threshold | open |
+| #19 | Password: change / remove security | open |
 
 ## Phase 4 – OCR and conversion
 | Issue | What | Status |
 |-------|------|--------|
-| 19 | `OcrEngine` trait + Windows OCR; searchable text layer; extract text to clipboard / `.txt` | open |
-| 20 | Export pages as images; `--convert` | open |
-| 21 | Optional Tesseract engine | open |
+| #20 | `OcrEngine` trait + Windows OCR; searchable text layer; extract text to clipboard / `.txt` | open |
+| #21 | Export pages as images; `--convert` | open |
+| #22 | Optional Tesseract engine | open |
 
 ## Later / ideas
 Facing and split views, rotate view, Word / Excel export, more annotation types, signatures,
