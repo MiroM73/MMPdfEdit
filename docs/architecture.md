@@ -175,7 +175,7 @@ HDC printing and page handles).
 - **Memory with many tabs:** a tab that is left frees its textures (`DocTab::release_tiles`); a restored
   session opens **only the active tab**, the others are opened on their first activation.
 - **Per-document zoom:** `DocTab::zoom`; `Config::zoom_*` is only the zoom a new document starts with.
-- **Recent files:** `Config::recent_files` (15, newest first, `push_recent`), File → Recent Files. The list (`App::recent_list`, #28) has a filter field like the sorted tab list
+- **Recent files:** `Config::recent_files` (newest first, `push_recent`; at most `Config::max_recent_files`, default 15, 0 = none, clamped to 100, #29 - set in Preferences → Documents → Recent files, `trim_recent` cuts the list at once; the field has a serde default of 15, not the `usize` default 0, which would wipe an old list), File → Recent Files. The list (`App::recent_list`, #28) has a filter field like the sorted tab list
   (`text_matches`, shared with `filter_tabs`: case-insensitive, matches the whole path): focused when the list opens,
   Enter opens the first match, the height comes from the whole list so it does not shrink, `recent_filter` is cleared
   when the popup closes. The popup uses `PopupCloseBehavior::CloseOnClickOutside` so a click into the field keeps it open.
@@ -230,7 +230,7 @@ HDC printing and page handles).
 - **Preferences** (`app/dialogs/preferences.rs`, Home -> Settings, Ctrl+K): categories on the left with a search
   box (matches the category and the labels of its settings), titled sections on the right, every change is
   applied and saved at once. Categories now: General (language, theme, open windows separately), Documents
-  (restore the last session, single instance, clear recent files), Page Display (page layout, memory for
+  (restore the last session, single instance), Recent files (number of remembered files, clear the list), Page Display (page layout, memory for
   rendered pages). New settings are added as a row in a category (`PrefCategory`, `keywords` for the search).
 - **Tool windows** (`app/native_window.rs`, from MM PortLens without the text zoom): About and Preferences
   are OS windows (egui immediate viewports) that can leave the main window; with

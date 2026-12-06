@@ -38,6 +38,7 @@ impl PrefCategory {
             Self::Documents => &[
                 "prefs.restore_session",
                 "prefs.single_instance",
+                "prefs.recent_max",
                 "prefs.clear_recent",
             ],
             Self::PageDisplay => &["prefs.view_mode", "prefs.tile_cache"],
@@ -207,6 +208,21 @@ impl App {
                 .changed();
             ui.weak(t!("prefs.restart_hint"));
             self.cfg_dirty |= changed;
+        });
+        section(ui, "prefs.sec.recent", |ui| {
+            ui.horizontal(|ui| {
+                ui.label(t!("prefs.recent_max"));
+                let changed = ui
+                    .add(
+                        egui::DragValue::new(&mut self.cfg.max_recent_files)
+                            .range(0..=crate::config::MAX_RECENT_FILES_LIMIT),
+                    )
+                    .changed();
+                if changed {
+                    self.cfg.trim_recent();
+                    self.cfg_dirty = true;
+                }
+            });
             ui.add_space(4.0);
             let has_recent = !self.cfg.recent_files.is_empty();
             if ui

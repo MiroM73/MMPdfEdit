@@ -105,6 +105,8 @@ prefs.sec.appearance = Vzhľad
 prefs.sec.windows = Okná
 prefs.sec.open = Otváranie dokumentov a pohyb v nich
 prefs.sec.view = Zobrazenie
+prefs.sec.recent = Posledné súbory
+prefs.recent_max = Počet pamätaných súborov (0 = žiadne):
 prefs.language = Jazyk:
 prefs.theme = Téma:
 prefs.separate_windows = Otvárať okná samostatne (môžu opustiť hlavné okno)

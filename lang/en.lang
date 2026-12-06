@@ -105,6 +105,8 @@ prefs.sec.appearance = Appearance
 prefs.sec.windows = Windows
 prefs.sec.open = Open and Navigate Documents
 prefs.sec.view = Viewing
+prefs.sec.recent = Recent files
+prefs.recent_max = Number of remembered files (0 = none):
 prefs.language = Language:
 prefs.theme = Theme:
 prefs.separate_windows = Open windows separately (they can leave the main window)

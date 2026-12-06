@@ -16,8 +16,9 @@ pub struct ToolWindowState {
     pub size: Option<[f32; 2]>,
 }
 
-/// How many recently opened files are remembered.
-pub const MAX_RECENT_FILES: usize = 15;
+/// How many recently opened files are remembered by default, and the most a setting may ask for.
+pub const DEFAULT_MAX_RECENT_FILES: usize = 15;
+pub const MAX_RECENT_FILES_LIMIT: usize = 100;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -56,6 +57,8 @@ pub struct Config {
     pub find_match_case: bool,
     /// Recently opened files, newest first.
     pub recent_files: Vec<String>,
+    /// How many recent files are remembered (0 = none); Preferences → Documents.
+    pub max_recent_files: usize,
     /// Open the documents of the last session at start.
     pub restore_session: bool,
     /// Opening a PDF while the program runs hands it to the running window as a new tab.
@@ -98,6 +101,7 @@ impl Default for Config {
             tool: "hand".into(),
             find_match_case: false,
             recent_files: Vec::new(),
+            max_recent_files: DEFAULT_MAX_RECENT_FILES,
             restore_session: true,
             single_instance: true,
             separate_windows: true,
@@ -128,7 +132,14 @@ impl Config {
     pub fn push_recent(&mut self, path: &str) {
         self.recent_files.retain(|p| p != path);
         self.recent_files.insert(0, path.to_owned());
-        self.recent_files.truncate(MAX_RECENT_FILES);
+        self.trim_recent();
+    }
+
+    /// Drops the oldest recent files above the limit (also a hand-edited one: at most
+    /// [`MAX_RECENT_FILES_LIMIT`]).
+    pub fn trim_recent(&mut self) {
+        self.recent_files
+            .truncate(self.max_recent_files.min(MAX_RECENT_FILES_LIMIT));
     }
 
     /// Loads the settings. The second value is `false` on first run (no settings file yet).
@@ -182,10 +193,34 @@ mod tests {
             c.push_recent(&format!("f{i}.pdf"));
         }
         c.push_recent("f10.pdf");
-        assert_eq!(c.recent_files.len(), MAX_RECENT_FILES);
+        assert_eq!(c.recent_files.len(), DEFAULT_MAX_RECENT_FILES);
         assert_eq!(c.recent_files[0], "f10.pdf");
         assert_eq!(c.recent_files.iter().filter(|p| *p == "f10.pdf").count(), 1);
         assert_eq!(c.recent_files[1], "f19.pdf");
+    }
+
+    #[test]
+    fn recent_files_limit_is_a_setting() {
+        // An old file without the field keeps the default (a plain usize default would be 0 =
+        // remember nothing and would wipe the list).
+        let mut c = Config::parse(r#"{ "recent_files": ["a.pdf", "b.pdf", "c.pdf"] }"#).unwrap();
+        assert_eq!(c.max_recent_files, DEFAULT_MAX_RECENT_FILES);
+        assert_eq!(c.recent_files.len(), 3);
+        c.max_recent_files = 2;
+        c.trim_recent();
+        assert_eq!(c.recent_files, ["a.pdf", "b.pdf"]);
+        c.push_recent("d.pdf");
+        assert_eq!(c.recent_files, ["d.pdf", "a.pdf"]);
+        c.max_recent_files = 0;
+        c.trim_recent();
+        assert!(c.recent_files.is_empty());
+        c.push_recent("e.pdf");
+        assert!(c.recent_files.is_empty());
+        c.max_recent_files = 5000; // hand-edited
+        for i in 0..200 {
+            c.push_recent(&format!("f{i}.pdf"));
+        }
+        assert_eq!(c.recent_files.len(), MAX_RECENT_FILES_LIMIT);
     }
 
     #[test]
