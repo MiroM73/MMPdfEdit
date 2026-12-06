@@ -9,16 +9,24 @@
 //! on every system. The token in a file of the user's own folder keeps other users out.
 
 use std::collections::hash_map::RandomState;
+use std::fs::{File, TryLockError};
 use std::hash::{BuildHasher, Hasher};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
 const FILE_NAME: &str = "instance.json";
+const LOCK_NAME: &str = "instance.lock";
+/// How long a process that is not the owner keeps trying to reach it (the owner may still be
+/// starting: Explorer starts one process per selected file at almost the same moment).
+const OWNER_WAIT: Duration = Duration::from_secs(5);
+/// The lock of the owning process, held until it ends (the system releases it, also after a crash).
+static LOCK: OnceLock<File> = OnceLock::new();
 /// How long a new process waits for the running one to answer.
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(3);
 /// The longest request accepted (bytes).
@@ -35,6 +43,72 @@ struct InstanceFile {
 struct Request {
     token: String,
     paths: Vec<PathBuf>,
+}
+
+/// What this process is.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Role {
+    /// The first process: it listens for the others (`Server::start`) and owns the session.
+    Owner,
+    /// The files were handed to the running window: end.
+    Forwarded,
+    /// The owner did not answer in time: a window of its own, without listener and session, so no
+    /// file is lost.
+    Standalone,
+}
+
+/// Takes the lock of the owner, or hands the files to the owner. Several processes starting at the
+/// same moment cannot all become owners: only one gets the lock, the others wait for its listener.
+pub fn claim(dir: &Path, files: &[PathBuf]) -> Role {
+    claim_within(dir, files, OWNER_WAIT)
+}
+
+fn claim_within(dir: &Path, files: &[PathBuf], wait: Duration) -> Role {
+    match try_lock(dir) {
+        Ok(Some(lock)) => {
+            let _ = LOCK.set(lock);
+            return Role::Owner;
+        }
+        Ok(None) => {}
+        // No locking on this file system: the old way, a live instance answers or we are first.
+        Err(_) => {
+            return if forward(dir, files) {
+                Role::Forwarded
+            } else {
+                Role::Owner
+            };
+        }
+    }
+    let start = Instant::now();
+    loop {
+        if forward(dir, files) {
+            return Role::Forwarded;
+        }
+        if start.elapsed() >= wait {
+            return Role::Standalone;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// `Ok(Some(file))` = the lock is ours, `Ok(None)` = another process holds it.
+fn try_lock(dir: &Path) -> std::io::Result<Option<File>> {
+    std::fs::create_dir_all(dir)?;
+    let file = File::options()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join(LOCK_NAME))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
+}
+
+/// Whether this process won the lock (`claim` returned `Owner`).
+pub fn is_owner() -> bool {
+    LOCK.get().is_some()
 }
 
 fn random_token() -> String {
@@ -225,6 +299,28 @@ mod tests {
             "the file goes with the server"
         );
         assert!(!forward(&dir, &[]), "nobody listens any more");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_one_process_gets_the_lock() {
+        let dir = temp_dir("inst-lock");
+        let first = try_lock(&dir).unwrap();
+        assert!(first.is_some());
+        assert!(
+            try_lock(&dir).unwrap().is_none(),
+            "second handle must not get it"
+        );
+        drop(first);
+        assert!(
+            try_lock(&dir).unwrap().is_some(),
+            "free again after the owner is gone"
+        );
+        // A process that is not the owner and finds nobody answering ends up standalone.
+        let held = try_lock(&dir).unwrap();
+        let role = claim_within(&dir, &[], Duration::from_millis(300));
+        assert_eq!(role, Role::Standalone);
+        drop(held);
         let _ = std::fs::remove_dir_all(dir);
     }
 

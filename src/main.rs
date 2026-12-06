@@ -103,7 +103,7 @@ fn run(renderer: eframe::Renderer, created: &Cell<bool>) -> eframe::Result {
 
 fn main() -> eframe::Result {
     let (cfg, _) = config::Config::load();
-    // Another window is already running: hand it the files (opened as tabs) and end.
+    // Only one window: the first process owns it, the others hand their files over and end.
     if cfg.single_instance
         && let Some(dir) = config::Config::dir()
     {
@@ -112,7 +112,7 @@ fn main() -> eframe::Result {
             .map(std::path::PathBuf::from)
             .filter(|p| p.is_file())
             .collect();
-        if instance::forward(&dir, &files) {
+        if instance::claim(&dir, &files) == instance::Role::Forwarded {
             return Ok(());
         }
     }

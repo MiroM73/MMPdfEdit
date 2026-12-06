@@ -148,6 +148,10 @@ impl App {
             }
             return;
         }
+        // The same file in another spelling (case, ./) is one entry.
+        self.cfg
+            .recent_files
+            .retain(|p| path_key(Path::new(p)) != key);
         self.cfg.push_recent(&path.to_string_lossy());
         self.cfg_dirty = true;
         let zoom = ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent);
@@ -205,7 +209,10 @@ impl App {
         while let Some(response) = self.pdf.poll() {
             match response {
                 Response::Ready { engine } => {
-                    self.info(t!("status.pdf_engine", engine = engine));
+                    // Does not replace a message that is already there (e.g. the crash notice).
+                    if self.status_info.is_none() {
+                        self.info(t!("status.pdf_engine", engine = engine));
+                    }
                 }
                 Response::Unavailable(e) => {
                     self.info(t!("error.pdf_engine", error = e));

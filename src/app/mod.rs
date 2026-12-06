@@ -96,6 +96,7 @@ impl App {
         // Only the instance that listens for the other processes owns the session (with
         // `single_instance` off, several windows would overwrite each other's session).
         if app.cfg.single_instance
+            && crate::instance::is_owner()
             && let Some(dir) = Config::dir()
         {
             let repaint = cc.egui_ctx.clone();

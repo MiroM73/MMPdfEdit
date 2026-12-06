@@ -153,8 +153,11 @@ HDC printing and page handles).
 - **Crash handling:** `running` is set while the program runs and cleared at a normal exit. When it is still
   set at start, the last run ended abnormally: the tabs are restored, but the **active tab is not opened
   automatically** (it shows "ended unexpectedly" and *Open again*), so a document that crashes PDFium cannot
-  cause a crash loop. A document that crashes while being opened is the active tab as well.
-- **Single instance** (`src/instance.rs`): the first instance listens on `127.0.0.1:<random port>` and writes
+  cause a crash loop.
+- **Single instance** (`src/instance.rs`): the first process takes an exclusive lock on `instance.lock`
+  (`File::try_lock`, held until the process ends, released by the system also after a crash) and becomes the
+  owner; processes started at the same moment (Explorer starts one per selected file) do not get the lock
+  and retry handing over for up to 5 s, then run standalone (no listener, no session). The owner listens on `127.0.0.1:<random port>` and writes
   `instance.json` (port, random token, pid) next to the settings. A new process reads it, calls
   `AllowSetForegroundWindow(pid)`, sends the token and the absolute paths and **waits for "ok"**; without
   the answer (no file, stale file, other program on the port, 3 s timeout) it starts its own window, so a
@@ -162,5 +165,7 @@ HDC printing and page handles).
   works between a normal and an elevated process (a named pipe would need its own security descriptor) and
   builds everywhere; the token in the user's own folder keeps other users out. The siblings have no such
   mechanism (the issue text assumed a mutex + pipe), so this is new code. `single_instance` (default on)
-  and `restore_session` (default on) are in `Config`; with `single_instance` off the session is neither
+  and `restore_session` (default on) are in `Config`; known limitation: if Windows ends the session while
+  the window is open and the program does not get a normal exit, the next start shows the "ended unexpectedly"
+  notice for the active tab; with `single_instance` off the session is neither
   read nor written (two windows would overwrite each other's file).
