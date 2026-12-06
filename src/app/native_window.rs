@@ -1,0 +1,214 @@
+//! Tool windows (settings, About, later lists, statistics, ...): one window with its own OS window
+//! (egui immediate viewport) that can be moved outside the main window and onto another monitor,
+//! or - when the setting `Config::separate_windows` is off or the backend has no native windows
+//! (`Context::embed_viewports`) - an `egui::Window` inside the main window. Taken from MM PortLens
+//! (`app/native_window.rs`, its issue #42) without the text zoom bar.
+//!
+//! The position and size are kept in a `config::ToolWindowState`.
+
+use crate::app::*;
+use crate::config::ToolWindowState;
+
+/// The fixed look of a tool window.
+pub(in crate::app) struct ToolSpec {
+    pub title: String,
+    /// Inner size of the first window (logical pixels) and its minimum.
+    pub default_size: [f32; 2],
+    pub min_size: [f32; 2],
+}
+
+/// One tool window: open or not, and the geometry its native window opened with.
+pub(in crate::app) struct ToolWindow {
+    /// Unique key: the viewport id and the egui id are derived from it.
+    key: &'static str,
+    open: bool,
+    /// Bring the window to the front in the next frame.
+    focus: bool,
+    /// Position and size the native window was opened with. Fixed at its first frame: a builder
+    /// that changes between frames moves the open window.
+    opened_at: Option<(Option<[f32; 2]>, [f32; 2])>,
+}
+
+impl ToolWindow {
+    pub(in crate::app) const fn new(key: &'static str) -> Self {
+        Self {
+            key,
+            open: false,
+            focus: false,
+            opened_at: None,
+        }
+    }
+
+    /// Opens the window, or brings the open one to the front.
+    pub(in crate::app) fn open(&mut self) {
+        self.open = true;
+        self.focus = true;
+    }
+
+    pub(in crate::app) fn close(&mut self) {
+        self.open = false;
+        self.focus = false;
+        self.opened_at = None;
+    }
+
+    /// Draws the window when it is open. `state` gets the position and size of a native window;
+    /// Esc (native) and × close it.
+    pub(in crate::app) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        native: bool,
+        spec: &ToolSpec,
+        state: &mut ToolWindowState,
+        content: impl FnOnce(&mut egui::Ui),
+    ) {
+        if !self.open {
+            return;
+        }
+        let close = if native {
+            self.show_native(ctx, spec, state, content)
+        } else {
+            self.opened_at = None;
+            self.show_embedded(ctx, spec, content)
+        };
+        if close {
+            self.close();
+        }
+    }
+
+    fn show_native(
+        &mut self,
+        ctx: &egui::Context,
+        spec: &ToolSpec,
+        state: &mut ToolWindowState,
+        content: impl FnOnce(&mut egui::Ui),
+    ) -> bool {
+        let (pos, size) = *self.opened_at.get_or_insert_with(|| {
+            let size = state
+                .size
+                .map(|[w, h]| [w.max(spec.min_size[0]), h.max(spec.min_size[1])])
+                .unwrap_or(spec.default_size);
+            (state.pos, size)
+        });
+        let mut builder = egui::ViewportBuilder::default()
+            .with_title(&spec.title)
+            .with_icon(Arc::new(egui::IconData {
+                rgba: crate::icon::rgba(64),
+                width: 64,
+                height: 64,
+            }))
+            .with_inner_size(size)
+            .with_min_inner_size(spec.min_size);
+        if let Some(pos) = pos {
+            builder = builder.with_position(pos);
+        }
+        let viewport = egui::ViewportId::from_hash_of(self.key);
+        if self.focus {
+            self.focus = false;
+            ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Focus);
+        }
+        let mut content = Some(content);
+        ctx.show_viewport_immediate(viewport, builder, |ui, _class| {
+            let ctx = ui.ctx().clone();
+            egui::CentralPanel::default().show(ui, |ui| {
+                if let Some(c) = content.take() {
+                    c(ui);
+                }
+            });
+            // Not inside `input`: the context is locked there.
+            let ui_zoom = ctx.zoom_factor();
+            let (close_requested, esc, geometry) = ctx.input(|i| {
+                let vp = i.viewport();
+                (
+                    vp.close_requested(),
+                    i.key_pressed(egui::Key::Escape),
+                    window_geometry(vp, ui_zoom),
+                )
+            });
+            if let Some((pos, size)) = geometry {
+                state.pos = pos;
+                state.size = Some(size);
+            }
+            close_requested || esc
+        })
+    }
+
+    fn show_embedded(
+        &mut self,
+        ctx: &egui::Context,
+        spec: &ToolSpec,
+        content: impl FnOnce(&mut egui::Ui),
+    ) -> bool {
+        let id = egui::Id::unique(self.key);
+        if self.focus {
+            self.focus = false;
+            ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
+        }
+        let mut open = true;
+        egui::Window::new(&spec.title)
+            .id(id)
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size(spec.default_size)
+            .min_size(spec.min_size)
+            .show(ctx, content);
+        !open
+    }
+}
+
+/// The position and size of a native window in logical pixels (egui points include the zoom);
+/// `None` while minimized / maximized or before the size is known (a maximized window keeps the
+/// last normal geometry).
+fn window_geometry(vp: &egui::ViewportInfo, zoom: f32) -> Option<(Option<[f32; 2]>, [f32; 2])> {
+    if vp.minimized == Some(true) || vp.maximized == Some(true) {
+        return None;
+    }
+    let inner = vp.inner_rect?;
+    Some((
+        vp.outer_rect.map(|r| [r.min.x * zoom, r.min.y * zoom]),
+        [inner.width() * zoom, inner.height() * zoom],
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn geometry_in_logical_pixels() {
+        let vp = egui::ViewportInfo {
+            outer_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(100.0, 50.0),
+                egui::vec2(410.0, 330.0),
+            )),
+            inner_rect: Some(egui::Rect::from_min_size(
+                egui::pos2(105.0, 80.0),
+                egui::vec2(400.0, 300.0),
+            )),
+            ..Default::default()
+        };
+        let (pos, size) = window_geometry(&vp, 1.5).unwrap();
+        assert_eq!(pos, Some([150.0, 75.0]));
+        assert_eq!(size, [600.0, 450.0]);
+        let min = egui::ViewportInfo {
+            minimized: Some(true),
+            ..vp
+        };
+        assert_eq!(window_geometry(&min, 1.0), None);
+    }
+
+    #[test]
+    fn open_focus_close() {
+        let mut w = ToolWindow::new("test_tool");
+        w.open();
+        assert!(w.open && w.focus);
+        w.opened_at = Some((None, [1.0, 1.0]));
+        // Opening again only focuses.
+        w.focus = false;
+        w.open();
+        assert!(w.focus && w.opened_at.is_some());
+        // Closing forgets the opening geometry, so the next one uses the remembered state.
+        w.close();
+        assert!(!w.open && w.opened_at.is_none());
+    }
+}

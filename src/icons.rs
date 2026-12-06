@@ -50,6 +50,8 @@ const ICONS: &[(&str, &str)] = &[
         "next_tab",
         include_str!("../assets/icons/chevron-right.svg"),
     ),
+    ("settings", include_str!("../assets/icons/settings.svg")),
+    ("recent", include_str!("../assets/icons/history.svg")),
     ("info", include_str!("../assets/icons/info-circle.svg")),
 ];
 

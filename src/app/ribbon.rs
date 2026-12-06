@@ -8,7 +8,7 @@ use crate::commands::{Command, Tab};
 
 /// Size of the icon of a large ribbon button (points) and of the whole button.
 const ICON: f32 = 26.0;
-const BUTTON: egui::Vec2 = egui::vec2(58.0, 58.0);
+const BUTTON: egui::Vec2 = egui::vec2(66.0, 68.0);
 
 impl App {
     pub(in crate::app) fn ribbon(&mut self, ui: &mut egui::Ui) {
@@ -73,17 +73,23 @@ impl App {
                     ui.separator();
                 }
                 ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
+                    let row = ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.0;
                         for c in commands.iter().filter(|c| c.group == *group) {
-                            if large_button(ui, c, &state) {
+                            let (clicked, response) = large_button(ui, c, &state);
+                            if c.action == Action::RecentFiles {
+                                egui::Popup::menu(&response).show(|ui| self.recent_list(ui));
+                            } else if clicked {
                                 run = Some(c.action);
                             }
                         }
                     });
-                    ui.vertical_centered(|ui| {
-                        ui.label(egui::RichText::new(t!(group)).small().weak());
-                    });
+                    // The group name, centred under the buttons (not across the whole ribbon).
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(row.response.rect.width(), 14.0),
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| ui.label(egui::RichText::new(t!(group)).small().weak()),
+                    );
                 });
             }
         });
@@ -93,8 +99,12 @@ impl App {
     }
 }
 
-/// One large button (icon above the label); `true` when it was clicked.
-fn large_button(ui: &mut egui::Ui, c: &Command, state: &commands::CommandState) -> bool {
+/// One large button (icon above the label): whether it was clicked, and its response.
+fn large_button(
+    ui: &mut egui::Ui,
+    c: &Command,
+    state: &commands::CommandState,
+) -> (bool, egui::Response) {
     let enabled = (c.enabled)(state);
     let checked = c.checked.is_some_and(|f| f(state));
     let (rect, response) = ui.allocate_exact_size(BUTTON, egui::Sense::click());
@@ -132,7 +142,7 @@ fn large_button(ui: &mut egui::Ui, c: &Command, state: &commands::CommandState) 
     // The label under the icon, wrapped on two lines at most.
     let galley = ui.painter().layout(
         t!(c.label),
-        egui::FontId::proportional(11.5),
+        egui::FontId::proportional(11.0),
         tint,
         BUTTON.x - 4.0,
     );
@@ -141,5 +151,5 @@ fn large_button(ui: &mut egui::Ui, c: &Command, state: &commands::CommandState) 
         rect.min.y + 6.0 + ICON + 3.0,
     );
     ui.painter().galley(pos, galley, tint);
-    enabled && response.clicked()
+    (enabled && response.clicked(), response)
 }

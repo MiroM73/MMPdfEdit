@@ -1,6 +1,6 @@
 //! Localization.
 //!
-//! All user-visible text is looked up by key, e.g. `t!("menu.file")`.
+//! All user-visible text is looked up by key, e.g. `t!("about.title")`.
 //!
 //! Language files are plain UTF-8 text files named `<code>.lang` (e.g. `sk.lang`, `pt-BR.lang`):
 //!

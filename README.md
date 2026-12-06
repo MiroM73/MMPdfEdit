@@ -14,16 +14,16 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 
 ## At a glance
 
-- open and read PDFs (`File → Open`, drag and drop, `mmpdfedit file.pdf`): single page or continuous
+- open and read PDFs (Home → Open, drag and drop, `mmpdfedit file.pdf`): single page or continuous
   scrolling, zoom (fit page / width, 10–800 %, Ctrl + mouse wheel), pages rendered in the background
   in tiles, so even a 120 MB scan opens at once (needs `pdfium.dll` next to the exe,
   see [development](docs/development.md))
 - several documents in tabs (reorder, middle click closes, Ctrl+W / Ctrl+Tab), recent files, the last session is
   restored at start, and opening a PDF while the program runs adds a tab to the running window; a bad file
   only affects its own tab
-- ribbon (Home, View, ... like PDF-XChange Editor) built from one command registry, status bar with page
+- ribbon (Home, View, ... like PDF-XChange Editor) built from one command registry (no menu bar), status bar with page
   navigation and a zoom slider; icons: [Tabler](https://tabler.io/icons) (MIT)
-- light / dark / system theme, UI zoom (Ctrl + plus / minus)
+- Preferences window (Home → Settings, Ctrl+K): language, light / dark / system theme, windows, documents, page display; UI zoom (Ctrl + plus / minus)
 - [translatable user interface](docs/languages.md) (English, Slovenčina) – no recompiling
 - settings in `%APPDATA%\MMPdfEdit\config.json`
 

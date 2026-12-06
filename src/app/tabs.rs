@@ -1,5 +1,5 @@
 //! Document tabs: the tab strip (click, middle click, close button, drag to reorder), closing,
-//! switching, the recent files menu and the session (written while the program runs, restored at
+//! switching, the recent files list and the session (written while the program runs, restored at
 //! start, see `session.rs`).
 
 use crate::app::document::{DocTab, path_key};
@@ -95,7 +95,7 @@ impl App {
         self.session_structure_changed = true;
     }
 
-    /// The strip of tabs under the menu bar (not shown without tabs).
+    /// The strip of tabs at the top (not shown without tabs).
     pub(in crate::app) fn tab_strip(&mut self, ui: &mut egui::Ui) {
         if self.tabs.is_empty() {
             return;
@@ -219,31 +219,29 @@ impl App {
         }
     }
 
-    /// File → Recent Files.
-    pub(in crate::app) fn recent_menu(&mut self, ui: &mut egui::Ui) {
-        ui.menu_button(t!("menu.file.recent"), |ui| {
-            if self.cfg.recent_files.is_empty() {
-                ui.add_enabled(false, egui::Button::new(t!("menu.file.recent_empty")));
-                return;
-            }
-            let mut open = None;
-            for path in &self.cfg.recent_files {
-                let name = document::file_name(std::path::Path::new(path));
-                if ui.button(name).on_hover_text(path.as_str()).clicked() {
-                    open = Some(PathBuf::from(path));
-                    ui.close();
-                }
-            }
-            ui.separator();
-            if ui.button(t!("menu.file.recent_clear")).clicked() {
-                self.cfg.recent_files.clear();
-                self.cfg_dirty = true;
+    /// The drop-down list of the Recent Files button of the ribbon.
+    pub(in crate::app) fn recent_list(&mut self, ui: &mut egui::Ui) {
+        if self.cfg.recent_files.is_empty() {
+            ui.add_enabled(false, egui::Button::new(t!("menu.file.recent_empty")));
+            return;
+        }
+        let mut open = None;
+        for path in &self.cfg.recent_files {
+            let name = document::file_name(std::path::Path::new(path));
+            if ui.button(name).on_hover_text(path.as_str()).clicked() {
+                open = Some(PathBuf::from(path));
                 ui.close();
             }
-            if let Some(path) = open {
-                self.open_file(path, true);
-            }
-        });
+        }
+        ui.separator();
+        if ui.button(t!("menu.file.recent_clear")).clicked() {
+            self.cfg.recent_files.clear();
+            self.cfg_dirty = true;
+            ui.close();
+        }
+        if let Some(path) = open {
+            self.open_file(path, true);
+        }
     }
 
     // ---- session ---------------------------------------------------------------------------

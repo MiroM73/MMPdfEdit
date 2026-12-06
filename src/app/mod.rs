@@ -1,5 +1,5 @@
 //! The whole UI. `App` and the frame loop live here; every other file of this folder is an
-//! `impl App` block for one area (menu, dialogs, ...).
+//! `impl App` block for one area (ribbon, tabs, dialogs, ...).
 //!
 //! Conventions (see `docs/source-layout.md`):
 //! - each submodule starts with `use crate::app::*;` (gets the imports, private types and consts
@@ -11,13 +11,14 @@
 mod dialogs;
 mod document;
 mod engine;
-mod menu;
+mod native_window;
 mod ribbon;
 mod statusbar;
 mod tabs;
 mod viewer;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
@@ -48,7 +49,11 @@ pub struct App {
     last_save: Instant,
     /// Code of the language in use, e.g. "sk".
     lang_code: String,
-    show_about: bool,
+    /// The About and Preferences windows, the category chosen in Preferences and its search box.
+    about: native_window::ToolWindow,
+    preferences: native_window::ToolWindow,
+    pref_category: dialogs::PrefCategory,
+    pref_search: String,
     /// A message for the status bar (text, since when); cleared after a few seconds.
     status_info: Option<(String, Instant)>,
     /// The PDF engine on its worker thread (documents are opened through it, see `engine.rs`).
@@ -86,7 +91,10 @@ impl App {
             cfg,
             cfg_dirty: false,
             last_save: Instant::now(),
-            show_about: false,
+            about: native_window::ToolWindow::new("about"),
+            preferences: native_window::ToolWindow::new("preferences"),
+            pref_category: dialogs::PrefCategory::General,
+            pref_search: String::new(),
             status_info: None,
             pdf,
             tabs: Vec::new(),
@@ -213,13 +221,13 @@ impl eframe::App for App {
         self.open_active_tab();
         self.update_title(&ctx);
 
-        egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::top("tabs").show(ui, |ui| self.tab_strip(ui));
         egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         egui::CentralPanel::default().show(ui, |ui| self.central_panel(ui));
 
         self.about_window(&ctx);
+        self.preferences_window(&ctx);
         self.save_config(false);
         let session_pending = self.sync_session();
         // Keep the status message timeout and the delayed settings write running while idle.

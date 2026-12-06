@@ -8,6 +8,14 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+/// What a tool window remembers: the position and inner size of the last one (logical pixels).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolWindowState {
+    pub pos: Option<[f32; 2]>,
+    pub size: Option<[f32; 2]>,
+}
+
 /// How many recently opened files are remembered.
 pub const MAX_RECENT_FILES: usize = 15;
 
@@ -38,6 +46,11 @@ pub struct Config {
     pub restore_session: bool,
     /// Opening a PDF while the program runs hands it to the running window as a new tab.
     pub single_instance: bool,
+    /// Tool windows (settings, About, ...) are OS windows that can leave the main window; off = they
+    /// stay inside it.
+    pub separate_windows: bool,
+    pub preferences_window: ToolWindowState,
+    pub about_window: ToolWindowState,
 }
 
 impl Default for Config {
@@ -56,6 +69,9 @@ impl Default for Config {
             recent_files: Vec::new(),
             restore_session: true,
             single_instance: true,
+            separate_windows: true,
+            preferences_window: ToolWindowState::default(),
+            about_window: ToolWindowState::default(),
         }
     }
 }

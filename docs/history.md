@@ -21,6 +21,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   its own tab; a crash marker prevents a crash loop; files from other processes open as tabs.
 - 2026-12-06: ribbon built from the command registry with embedded Tabler SVG icons, status bar with page
   navigation and zoom slider (#5).
+- 2026-12-06: menu bar removed (the ribbon has everything), Preferences window (language, theme, windows,
+  documents, page display) and tool windows that can leave the main window.
 
 ## Open ideas
 

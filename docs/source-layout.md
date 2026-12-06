@@ -8,7 +8,7 @@ The files of `src/` and the conventions of the code.
 |------|---------|
 | `src/main.rs` | window start-up, renderer choice (OpenGL, wgpu fallback with DX12 preference) |
 | `src/app/mod.rs` | the `App` struct, helper types / consts, `App::new`, the frame loop (`eframe::App::ui`) |
-| `src/app/menu.rs` | menu bar: File, View (theme, language), Help |
+| `src/app/native_window.rs`, `src/app/dialogs/preferences.rs` | tool windows (OS window or inside the main window); the Preferences window |
 | `src/app/dialogs/` | one file per window (`about.rs`) |
 | `src/pdf/` | PDF engine: `mod.rs` (`PdfBackend` trait, types), `pdfium.rs` (PDFium), `service.rs` (worker thread, jobs), `mock.rs` (tests) |
 | `src/view.rs` | zoom, page layout, visible tiles (pure, tested) |
@@ -16,13 +16,13 @@ The files of `src/` and the conventions of the code.
 | `src/app/document.rs`, `src/app/viewer.rs` | opening, polling the PDF worker, navigation / zoom; the scrolling page view |
 | `src/app/ribbon.rs`, `src/app/statusbar.rs` | the ribbon (from the command registry), the status bar |
 | `src/icons.rs`, `assets/icons/` | embedded Tabler SVG icons tinted by the theme |
-| `src/app/tabs.rs` | tab strip, closing / moving tabs, recent files menu, session sync / restore |
+| `src/app/tabs.rs` | tab strip, closing / moving tabs, recent files list, session sync / restore |
 | `src/session.rs`, `src/instance.rs` | `session.json` (open tabs, crash flag); single instance (loopback TCP + token) |
 | `src/elevation.rs` | is the program running as administrator (warning in the status bar) |
-| `src/commands.rs` | command registry (menus, shortcuts, later ribbon) |
+| `src/commands.rs` | command registry (ribbon, shortcuts) |
 | `src/tools.rs`, `src/panes.rs` | `Tool` and `SidePane` traits with their stubs |
 | `src/undo.rs` | undo / redo stack with a byte budget |
-| `src/app/engine.rs` | running commands, shortcuts, generated menu items |
+| `src/app/engine.rs` | running commands, shortcuts, the command state |
 | `src/config.rs` | `Config` (serde defaults), load / atomic save |
 | `src/i18n.rs` | `t!()` macro, language files, built-in languages, completeness test |
 | `src/icon.rs` | the icon drawn in code (window icon, `.ico` for `build.rs`) |

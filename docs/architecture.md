@@ -187,3 +187,21 @@ HDC printing and page handles).
 - **Status bar** (`app/statusbar.rs`): messages and warnings on the left; on the right first / previous /
   page number box (type a number + Enter) / "of N" / next / last, then zoom out, a logarithmic slider
   (10-800 %), zoom in and the percentage. Only shown for an open document.
+
+## No menu bar, Preferences, tool windows
+
+- **The menu bar is gone:** the ribbon (Home / View / ... / Help) holds every command, so a second copy of
+  the same list in a menu was removed (`commands::Menu`, `Command::menu`, `app/menu.rs`). Home: Open, Recent
+  Files (a drop-down list, `Action::RecentFiles`, `recent_list`), Close | Settings, Exit; View: zoom, page
+  display, navigation, tabs; Help: About. Theme, language and the other settings live in Preferences.
+- **Preferences** (`app/dialogs/preferences.rs`, Home -> Settings, Ctrl+K): categories on the left with a search
+  box (matches the category and the labels of its settings), titled sections on the right, every change is
+  applied and saved at once. Categories now: General (language, theme, open windows separately), Documents
+  (restore the last session, single instance, clear recent files), Page Display (page layout, memory for
+  rendered pages). New settings are added as a row in a category (`PrefCategory`, `keywords` for the search).
+- **Tool windows** (`app/native_window.rs`, from MM PortLens without the text zoom): About and Preferences
+  are OS windows (egui immediate viewports) that can leave the main window; with
+  `Config::separate_windows` off (Preferences -> General) or without native windows they are `egui::Window`s
+  inside the main window. Position and size are kept in `Config::*_window` (`ToolWindowState`).
+- The ribbon group names are centred under their own buttons (an earlier version stretched the first group
+  across the whole ribbon, so only one group was shown).

@@ -86,19 +86,13 @@ impl Tab {
     }
 }
 
-/// The menus of the menu bar a command can be listed in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Menu {
-    File,
-    View,
-    Help,
-}
-
 /// What a command does; executed by `App::run_action`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Open,
+    RecentFiles,
     CloseTab,
+    Preferences,
     Exit,
     About,
     ZoomIn,
@@ -141,8 +135,6 @@ pub struct Command {
     pub tab: Tab,
     /// Translation key of the ribbon group the command belongs to.
     pub group: &'static str,
-    /// The menu bar menu that lists the command, if any.
-    pub menu: Option<Menu>,
     pub shortcut: Option<KeyboardShortcut>,
     pub enabled: fn(&CommandState) -> bool,
     /// For commands that are a state (view mode): whether it is on now.
@@ -193,7 +185,6 @@ const fn cmd(
     icon: &'static str,
     tab: Tab,
     group: &'static str,
-    menu: Option<Menu>,
     shortcut: Option<KeyboardShortcut>,
     enabled: fn(&CommandState) -> bool,
     checked: Option<fn(&CommandState) -> bool>,
@@ -205,7 +196,6 @@ const fn cmd(
         icon,
         tab,
         group,
-        menu,
         shortcut,
         enabled,
         checked,
@@ -220,11 +210,21 @@ pub const COMMANDS: &[Command] = &[
         "open",
         Tab::Home,
         "group.file",
-        Some(Menu::File),
         key(Modifiers::COMMAND, Key::O),
         always,
         None,
         Action::Open,
+    ),
+    cmd(
+        "file.recent",
+        "menu.file.recent",
+        "recent",
+        Tab::Home,
+        "group.file",
+        None,
+        always,
+        None,
+        Action::RecentFiles,
     ),
     cmd(
         "file.close",
@@ -232,19 +232,28 @@ pub const COMMANDS: &[Command] = &[
         "close",
         Tab::Home,
         "group.file",
-        Some(Menu::File),
         key(Modifiers::COMMAND, Key::W),
         has_tab,
         None,
         Action::CloseTab,
     ),
     cmd(
+        "app.preferences",
+        "menu.file.preferences",
+        "settings",
+        Tab::Home,
+        "group.application",
+        key(Modifiers::COMMAND, Key::K),
+        always,
+        None,
+        Action::Preferences,
+    ),
+    cmd(
         "file.exit",
         "menu.file.exit",
         "exit",
         Tab::Home,
-        "group.file",
-        Some(Menu::File),
+        "group.application",
         key(Modifiers::COMMAND, Key::Q),
         always,
         None,
@@ -256,7 +265,6 @@ pub const COMMANDS: &[Command] = &[
         "zoom_in",
         Tab::View,
         "group.zoom",
-        Some(Menu::View),
         None,
         has_document,
         None,
@@ -268,7 +276,6 @@ pub const COMMANDS: &[Command] = &[
         "zoom_out",
         Tab::View,
         "group.zoom",
-        Some(Menu::View),
         None,
         has_document,
         None,
@@ -280,7 +287,6 @@ pub const COMMANDS: &[Command] = &[
         "actual_size",
         Tab::View,
         "group.zoom",
-        Some(Menu::View),
         key(Modifiers::COMMAND, Key::Num1),
         has_document,
         None,
@@ -292,7 +298,6 @@ pub const COMMANDS: &[Command] = &[
         "fit_page",
         Tab::View,
         "group.zoom",
-        Some(Menu::View),
         key(Modifiers::COMMAND, Key::Num2),
         has_document,
         None,
@@ -304,7 +309,6 @@ pub const COMMANDS: &[Command] = &[
         "fit_width",
         Tab::View,
         "group.zoom",
-        Some(Menu::View),
         key(Modifiers::COMMAND, Key::Num3),
         has_document,
         None,
@@ -316,7 +320,6 @@ pub const COMMANDS: &[Command] = &[
         "single_page",
         Tab::View,
         "group.page_display",
-        Some(Menu::View),
         None,
         has_document,
         Some(is_single),
@@ -328,7 +331,6 @@ pub const COMMANDS: &[Command] = &[
         "continuous",
         Tab::View,
         "group.page_display",
-        Some(Menu::View),
         None,
         has_document,
         Some(is_continuous),
@@ -340,7 +342,6 @@ pub const COMMANDS: &[Command] = &[
         "next_page",
         Tab::View,
         "group.navigate",
-        Some(Menu::View),
         key(Modifiers::NONE, Key::PageDown),
         has_next_page,
         None,
@@ -352,7 +353,6 @@ pub const COMMANDS: &[Command] = &[
         "prev_page",
         Tab::View,
         "group.navigate",
-        Some(Menu::View),
         key(Modifiers::NONE, Key::PageUp),
         has_prev_page,
         None,
@@ -364,7 +364,6 @@ pub const COMMANDS: &[Command] = &[
         "first_page",
         Tab::View,
         "group.navigate",
-        Some(Menu::View),
         key(Modifiers::COMMAND, Key::Home),
         has_prev_page,
         None,
@@ -376,7 +375,6 @@ pub const COMMANDS: &[Command] = &[
         "last_page",
         Tab::View,
         "group.navigate",
-        Some(Menu::View),
         key(Modifiers::COMMAND, Key::End),
         has_next_page,
         None,
@@ -388,7 +386,6 @@ pub const COMMANDS: &[Command] = &[
         "prev_tab",
         Tab::View,
         "group.navigate",
-        Some(Menu::View),
         key(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Tab),
         has_tabs_to_switch,
         None,
@@ -400,7 +397,6 @@ pub const COMMANDS: &[Command] = &[
         "next_tab",
         Tab::View,
         "group.navigate",
-        Some(Menu::View),
         key(Modifiers::COMMAND, Key::Tab),
         has_tabs_to_switch,
         None,
@@ -412,18 +408,12 @@ pub const COMMANDS: &[Command] = &[
         "info",
         Tab::Help,
         "group.help",
-        Some(Menu::Help),
         key(Modifiers::NONE, Key::F1),
         always,
         None,
         Action::About,
     ),
 ];
-
-/// The commands listed in a menu, in registry order.
-pub fn menu_commands(menu: Menu) -> impl Iterator<Item = &'static Command> {
-    COMMANDS.iter().filter(move |c| c.menu == Some(menu))
-}
 
 #[cfg(test)]
 mod tests {
@@ -480,12 +470,5 @@ mod tests {
             !next(&CommandState::default()),
             "no document, nothing to do"
         );
-    }
-
-    #[test]
-    fn every_menu_command_is_found_by_its_menu() {
-        assert_eq!(menu_commands(Menu::File).count(), 3);
-        assert_eq!(menu_commands(Menu::View).count(), 13);
-        assert_eq!(menu_commands(Menu::Help).count(), 1);
     }
 }
