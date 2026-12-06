@@ -168,6 +168,13 @@ an MIT-licensed set (Tabler Icons or Fluent UI System Icons), rendered by `egui_
 monochrome with an accent colour – clean, consistent, and in the spirit of the MM family look.
 The application icon itself stays drawn in code.
 
+### Confirmed after the clarifications
+- Platform: **Windows only for now** (Linux build kept green in CI).
+- Dark mode: **both** the UI theme and dark pages.
+- Convert / OCR / scans plan (clarification 14): **agreed.**
+- Icons: **embedded SVG set tinted by the theme** (recommendation accepted).
+- GitHub issues are **not created yet** and phase 1 is **not started** – waiting for the owner's go-ahead.
+
 ### Still open (to settle when the feature comes)
 - Typewriter details: fonts, font size, colour, default style, keeping the text editable.
 - Which scanners the owner has (WIA vs. TWAIN) – before the scanning issue.
