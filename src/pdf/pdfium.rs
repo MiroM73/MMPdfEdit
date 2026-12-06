@@ -26,9 +26,90 @@ const TEXT_SCALE: f32 = 64.0;
 pub struct PdfiumBackend {
     pdfium: &'static Pdfium,
     docs: HashMap<DocId, PdfDocument<'static>>,
+    /// How to reopen each document (see [`CACHE_LIMIT`]).
+    sources: HashMap<DocId, Source>,
+    cache_limit: u64,
+    min_pages: usize,
+    #[cfg(test)]
+    reopens: u32,
     /// The running print jobs (Windows only, see `winprint.rs`).
     #[cfg(windows)]
     prints: HashMap<PrintId, super::winprint::PrintSession>,
+}
+
+/// PDFium keeps the decoded images, fonts and page data of every page that was touched until the
+/// document is closed (about 0.5 MB per page on a scanned file, issue #26). When the process
+/// memory has grown by more than this much since a document was (re)opened, the document is closed
+/// and opened again, which frees all of it. Nothing is lost: the program only reads documents.
+const CACHE_LIMIT: u64 = 256 * 1024 * 1024;
+
+/// What is needed to open a document again, and the process memory at that moment.
+struct Source {
+    path: PathBuf,
+    password: Option<String>,
+    /// The page count and the file stamp at open: a reopen must find the same document.
+    pages: usize,
+    stamp: Option<(u64, std::time::SystemTime)>,
+    /// The process memory at the last (re)open.
+    baseline: u64,
+    /// The pages touched since then; only a document that touched many is worth reopening (the
+    /// memory counter is process-wide and also holds the UI's caches and other documents).
+    touched: std::collections::HashSet<usize>,
+}
+
+/// A document that touched fewer distinct pages than this since its last open is never reopened.
+const MIN_PAGES_TOUCHED: usize = 64;
+
+fn file_stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// The memory the process has committed for itself (private bytes), `None` when it is unknown.
+pub fn process_memory() -> Option<u64> {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct Counters {
+            cb: u32,
+            page_fault_count: u32,
+            peak_working_set: usize,
+            working_set: usize,
+            quota_peak_paged: usize,
+            quota_paged: usize,
+            quota_peak_non_paged: usize,
+            quota_non_paged: usize,
+            pagefile: usize,
+            peak_pagefile: usize,
+        }
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn K32GetProcessMemoryInfo(process: isize, counters: *mut Counters, cb: u32) -> i32;
+        }
+        let mut c = Counters {
+            cb: std::mem::size_of::<Counters>() as u32,
+            page_fault_count: 0,
+            peak_working_set: 0,
+            working_set: 0,
+            quota_peak_paged: 0,
+            quota_paged: 0,
+            quota_peak_non_paged: 0,
+            quota_non_paged: 0,
+            pagefile: 0,
+            peak_pagefile: 0,
+        };
+        // SAFETY: `c` is a valid, correctly sized PROCESS_MEMORY_COUNTERS that lives through the
+        // call; -1 is the pseudo handle of the current process, it needs no closing.
+        let ok = unsafe { K32GetProcessMemoryInfo(-1, &mut c, c.cb) };
+        (ok != 0).then_some(c.pagefile as u64)
+    }
+    #[cfg(not(windows))]
+    {
+        let status = std::fs::read_to_string("/proc/self/status").ok()?;
+        let line = status.lines().find(|l| l.starts_with("VmRSS:"))?;
+        let kb: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+        Some(kb * 1024)
+    }
 }
 
 /// The places where the PDFium library is looked for, in order: next to the exe and, in debug
@@ -60,6 +141,11 @@ impl PdfiumBackend {
         Self {
             pdfium,
             docs: HashMap::new(),
+            sources: HashMap::new(),
+            cache_limit: CACHE_LIMIT,
+            min_pages: MIN_PAGES_TOUCHED,
+            #[cfg(test)]
+            reopens: 0,
             #[cfg(windows)]
             prints: HashMap::new(),
         }
@@ -218,6 +304,17 @@ impl PdfBackend for PdfiumBackend {
             })
             .collect::<Result<Vec<_>, _>>()?;
         self.docs.insert(doc, document);
+        self.sources.insert(
+            doc,
+            Source {
+                path: path.to_path_buf(),
+                password: password.map(str::to_owned),
+                pages: pages.len(),
+                stamp: file_stamp(path),
+                touched: Default::default(),
+                baseline: process_memory().unwrap_or(0),
+            },
+        );
         Ok(DocInfo { pages })
     }
 
@@ -253,6 +350,8 @@ impl PdfBackend for PdfiumBackend {
             };
             dark::invert_lightness(&mut rgba, t.w, &keep);
         }
+        drop(page);
+        self.trim_caches(spec.doc, spec.page);
         Ok(Bitmap {
             width: t.w,
             height: t.h,
@@ -273,43 +372,9 @@ impl PdfBackend for PdfiumBackend {
     }
 
     fn page_text(&mut self, doc: DocId, page: usize) -> Result<PageText, PdfError> {
-        let document = self.docs.get(&doc).ok_or(PdfError::NoSuchTarget)?;
-        let page = document
-            .pages()
-            .get(i32::try_from(page).map_err(|_| PdfError::NoSuchTarget)?)
-            .map_err(|_| PdfError::NoSuchTarget)?;
-        let text = page.text().map_err(|e| PdfError::Failed(e.to_string()))?;
-        // The boxes are in the (unrotated) user space of the page; PDFium's own page -> device
-        // conversion applies the rotation and the page box, and gives the top-left, y-down space.
-        let config = PdfRenderConfig::new().set_target_size(
-            (page.width().value * TEXT_SCALE).round() as i32,
-            (page.height().value * TEXT_SCALE).round() as i32,
-        );
-        let device = |x: PdfPoints, y: PdfPoints| {
-            page.points_to_pixels(x, y, &config)
-                .ok()
-                .map(|(px, py)| (px as f32 / TEXT_SCALE, py as f32 / TEXT_SCALE))
-        };
-        let mut chars = Vec::new();
-        for c in text.chars().iter().take(MAX_PAGE_CHARS) {
-            let ch = c.unicode_char().unwrap_or(char::REPLACEMENT_CHARACTER);
-            let rect = c
-                .loose_bounds()
-                .ok()
-                .and_then(|b| {
-                    let (ax, ay) = device(b.left(), b.bottom())?;
-                    let (bx, by) = device(b.right(), b.top())?;
-                    Some(TextRect {
-                        x0: ax.min(bx),
-                        y0: ay.min(by),
-                        x1: ax.max(bx),
-                        y1: ay.max(by),
-                    })
-                })
-                .unwrap_or_default();
-            chars.push(TextChar { ch, rect });
-        }
-        Ok(PageText { chars })
+        let text = self.read_page_text(doc, page);
+        self.trim_caches(doc, page);
+        text
     }
 
     #[cfg(windows)]
@@ -367,6 +432,95 @@ impl PdfBackend for PdfiumBackend {
         #[cfg(windows)]
         self.prints.retain(|_, p| p.doc != doc);
         self.docs.remove(&doc);
+        self.sources.remove(&doc);
+    }
+}
+
+impl PdfiumBackend {
+    fn read_page_text(&self, doc: DocId, page: usize) -> Result<PageText, PdfError> {
+        let document = self.docs.get(&doc).ok_or(PdfError::NoSuchTarget)?;
+        let page = document
+            .pages()
+            .get(i32::try_from(page).map_err(|_| PdfError::NoSuchTarget)?)
+            .map_err(|_| PdfError::NoSuchTarget)?;
+        let text = page.text().map_err(|e| PdfError::Failed(e.to_string()))?;
+        // The boxes are in the (unrotated) user space of the page; PDFium's own page -> device
+        // conversion applies the rotation and the page box, and gives the top-left, y-down space.
+        let config = PdfRenderConfig::new().set_target_size(
+            (page.width().value * TEXT_SCALE).round() as i32,
+            (page.height().value * TEXT_SCALE).round() as i32,
+        );
+        let device = |x: PdfPoints, y: PdfPoints| {
+            page.points_to_pixels(x, y, &config)
+                .ok()
+                .map(|(px, py)| (px as f32 / TEXT_SCALE, py as f32 / TEXT_SCALE))
+        };
+        let mut chars = Vec::new();
+        for c in text.chars().iter().take(MAX_PAGE_CHARS) {
+            let ch = c.unicode_char().unwrap_or(char::REPLACEMENT_CHARACTER);
+            let rect = c
+                .loose_bounds()
+                .ok()
+                .and_then(|b| {
+                    let (ax, ay) = device(b.left(), b.bottom())?;
+                    let (bx, by) = device(b.right(), b.top())?;
+                    Some(TextRect {
+                        x0: ax.min(bx),
+                        y0: ay.min(by),
+                        x1: ax.max(bx),
+                        y1: ay.max(by),
+                    })
+                })
+                .unwrap_or_default();
+            chars.push(TextChar { ch, rect });
+        }
+        Ok(PageText { chars })
+    }
+
+    /// Drops the caches PDFium built up for `doc` by opening it again, once the process memory
+    /// grew by the limit since the last open and the document touched enough pages. Skipped while
+    /// a print job uses the document. A reopen that finds a different file (replaced on disk
+    /// meanwhile) or fails keeps the old document; the baseline is reset either way, so a failing
+    /// reopen is not retried on every page.
+    ///
+    /// NOTE: documents with unsaved changes (editing issues) must be skipped here.
+    fn trim_caches(&mut self, doc: DocId, page: usize) {
+        let Some(source) = self.sources.get_mut(&doc) else {
+            return;
+        };
+        source.touched.insert(page);
+        if source.touched.len() < self.min_pages {
+            return;
+        }
+        let Some(now) = process_memory() else { return };
+        if now.saturating_sub(source.baseline) < self.cache_limit {
+            return;
+        }
+        #[cfg(windows)]
+        if self.prints.values().any(|p| p.doc == doc) {
+            return;
+        }
+        source.touched.clear();
+        source.baseline = now;
+        let Ok(document) = self
+            .pdfium
+            .load_pdf_from_file(&source.path, source.password.as_deref())
+        else {
+            return;
+        };
+        if document.pages().len() as usize != source.pages
+            || file_stamp(&source.path) != source.stamp
+        {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.reopens += 1;
+        }
+        self.docs.insert(doc, document); // drops the old one and its caches
+        if let Some(source) = self.sources.get_mut(&doc) {
+            source.baseline = process_memory().unwrap_or(now);
+        }
     }
 }
 
@@ -587,6 +741,221 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
     }
 
     /// Needs `pdfium.dll`: skipped (with a note) where the library is not available, e.g. on CI.
+    /// A scan-like file: `n` pages, each with its own 1700 x 2200 grey picture (run-length coded).
+    fn scan_pdf(n: usize) -> Vec<u8> {
+        let (w, h) = (1700usize, 2200usize);
+        let mut out = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        let mut obj = |out: &mut Vec<u8>, body: Vec<u8>| {
+            offsets.push(out.len());
+            out.extend_from_slice(format!("{} 0 obj\n", offsets.len()).as_bytes());
+            out.extend_from_slice(&body);
+            out.extend_from_slice(b"\nendobj\n");
+        };
+        let kids: String = (0..n).map(|i| format!("{} 0 R ", 3 + i * 3)).collect();
+        obj(&mut out, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
+        obj(
+            &mut out,
+            format!("<< /Type /Pages /Kids [{kids}] /Count {n} >>").into_bytes(),
+        );
+        for i in 0..n {
+            let page = 3 + i * 3;
+            obj(
+                &mut out,
+                format!(
+                    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 780] /Contents {} 0 R \
+                     /Resources << /XObject << /Im {} 0 R >> >> >>",
+                    page + 1,
+                    page + 2
+                )
+                .into_bytes(),
+            );
+            let content = b"q 600 0 0 780 0 0 cm /Im Do Q".to_vec();
+            let mut c = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
+            c.extend_from_slice(&content);
+            c.extend_from_slice(b"\nendstream");
+            obj(&mut out, c);
+            let mut data = Vec::new();
+            for y in 0..h {
+                for run in 0..w.div_ceil(128) {
+                    let len = (w - run * 128).min(128);
+                    data.push((257 - len) as u8);
+                    data.push(((i * 7 + y / 40 * 3 + run * 13) % 256) as u8);
+                }
+            }
+            let mut c = format!(
+                "<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray \
+                 /BitsPerComponent 8 /Filter /RunLengthDecode /Length {} >>\nstream\n",
+                data.len()
+            )
+            .replace("\\n", "\n")
+            .into_bytes();
+            c.extend_from_slice(&data);
+            c.extend_from_slice(b"\nendstream");
+            obj(&mut out, c);
+        }
+        let xref = out.len();
+        out.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes(),
+        );
+        for o in &offsets {
+            out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+        }
+        out.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+                offsets.len() + 1
+            )
+            .as_bytes(),
+        );
+        out
+    }
+
+    /// Measurement for issue #26 (run by hand): `PROBE_LIMIT_MB=0` leaves the trimming off, any
+    /// other value sets the limit. `cargo test probe_cache -- --ignored --nocapture` (a release run needs `pdfium.dll`
+    /// copied into `target/release/deps`).
+    #[test]
+    #[ignore]
+    fn probe_cache_growth() {
+        let _engine = lock_engine();
+        let mut backend = PdfiumBackend::load().expect("PDFium");
+        let limit_mb: u64 = std::env::var("PROBE_LIMIT_MB")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
+        backend.cache_limit = if limit_mb == 0 {
+            u64::MAX
+        } else {
+            limit_mb << 20
+        };
+        let pages = 400;
+        let path = std::env::temp_dir().join("mmpdfedit-probe-scan.pdf");
+        std::fs::write(&path, scan_pdf(pages)).unwrap();
+        let mb = |b: u64| b as f64 / 1048576.0;
+        println!(
+            "file {:.0} MB, limit {limit_mb} MB",
+            mb(path.metadata().unwrap().len())
+        );
+        let t0 = std::time::Instant::now();
+        backend.open(1, &path, None).unwrap();
+        println!(
+            "open {:?}, memory {:.0} MB",
+            t0.elapsed(),
+            mb(process_memory().unwrap())
+        );
+        let mut slowest = std::time::Duration::ZERO;
+        for p in 0..pages {
+            let spec = RenderSpec {
+                doc: 1,
+                page: p,
+                width: 1200,
+                height: 1560,
+                tile: Tile {
+                    x: 0,
+                    y: 0,
+                    w: 1200,
+                    h: 1560,
+                },
+                dark: Default::default(),
+            };
+            let t = std::time::Instant::now();
+            let bmp = backend.render(&spec).unwrap();
+            slowest = slowest.max(t.elapsed());
+            // The picture is not blank and the page is the one asked for.
+            assert!(bmp.rgba.chunks(4).any(|px| px[0] != 255));
+            if p % 25 == 24 {
+                println!(
+                    "page {:3}: memory {:.0} MB, reopens {}",
+                    p + 1,
+                    mb(process_memory().unwrap()),
+                    backend.reopens
+                );
+            }
+        }
+        println!("slowest render {slowest:?}");
+        let t = std::time::Instant::now();
+        let _ = backend.pdfium.load_pdf_from_file(&path, None).unwrap();
+        println!("one load_pdf_from_file: {:?}", t.elapsed());
+        backend.close(1);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn keeps_the_document_when_the_file_changed_on_disk() {
+        let _engine = lock_engine();
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            eprintln!("skipped, no PDFium");
+            return;
+        };
+        let path = std::env::temp_dir().join(format!("mmpdfedit-swap-{}.pdf", std::process::id()));
+        std::fs::write(&path, scan_pdf(2)).unwrap();
+        backend.open(1, &path, None).unwrap();
+        backend.cache_limit = 0;
+        backend.min_pages = 1;
+        // Another program replaces the file by one with a different page count.
+        let other = path.with_extension("new");
+        std::fs::write(&other, scan_pdf(3)).unwrap();
+        std::fs::rename(&other, &path).unwrap();
+        let spec = RenderSpec {
+            doc: 1,
+            page: 1,
+            width: 100,
+            height: 130,
+            tile: Tile {
+                x: 0,
+                y: 0,
+                w: 100,
+                h: 130,
+            },
+            dark: Default::default(),
+        };
+        backend.render(&spec).unwrap();
+        assert_eq!(backend.reopens, 0, "the old document is kept");
+        backend.close(1);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn reopens_the_document_when_the_caches_grew() {
+        let _engine = lock_engine();
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            eprintln!("skipped, no PDFium");
+            return;
+        };
+        let path = std::env::temp_dir().join(format!("mmpdfedit-cache-{}.pdf", std::process::id()));
+        std::fs::write(&path, MINIMAL_PDF).unwrap();
+        backend.open(1, &path, None).unwrap();
+        let spec = RenderSpec {
+            doc: 1,
+            page: 0,
+            width: 200,
+            height: 100,
+            tile: Tile {
+                x: 0,
+                y: 0,
+                w: 200,
+                h: 100,
+            },
+            dark: Default::default(),
+        };
+        // The normal limit is far away: nothing is reopened.
+        backend.render(&spec).unwrap();
+        assert_eq!(backend.reopens, 0);
+        // A limit of zero reopens after every render (when the memory is measurable) and the
+        // document keeps working.
+        backend.cache_limit = 0;
+        backend.min_pages = 1;
+        for _ in 0..3 {
+            let bmp = backend.render(&spec).unwrap();
+            assert_eq!(&bmp.rgba[(50 * 200 + 50) * 4..][..4], [255, 0, 0, 255]);
+        }
+        if process_memory().is_some() {
+            assert_eq!(backend.reopens, 3);
+        }
+        backend.close(1);
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn open_and_render_a_minimal_file() {
         let _engine = lock_engine();

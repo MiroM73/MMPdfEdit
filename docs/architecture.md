@@ -126,6 +126,18 @@ HDC printing and page handles).
   empty window is ~240 / ~290 MB). PDFium itself caches per document: alone it grows ~0.5 MB per page
   touched and **plateaus at ~265 MB** for this file (all pages touched), and is freed when the document is
   closed (measured without the UI). So the memory is bounded by the tile cache plus the document size.
+- **PDFium cache trimming (issue #26):** `PdfiumBackend::trim_caches` (called after every `render` and
+  `page_text`, so also during Find) reopens a document when the process private bytes grew by 256 MB
+  (`CACHE_LIMIT`) since the document was (re)opened **and** the document touched at least 64 distinct
+  pages since then (the counter is process-wide, so a small file must not be blamed for the tile cache).
+  Reopening is lazy and takes well under 1 ms. It is skipped while a print job uses the document, and it
+  keeps the old document (resetting the baseline, so it does not retry on every page) when the file
+  changed on disk (page count / length / mtime differ) or fails to open. **Documents with unsaved changes
+  must be skipped** (editing issues #12-#15 have to add that check). Measured with the `#[ignore]`d probe
+  `probe_cache_growth` (400-page synthetic scan; `PROBE_LIMIT_MB`): without trimming private bytes grow
+  steadily (3 -> 34 MB); with an 8 MB limit they drop back at every reopen (stay at 10-16 MB), the renders
+  stay correct. The real 126 MB scan was not at hand; the synthetic file caches only ~0.08 MB per page, so
+  the real effect is bigger.
 - **Current page:** continuous mode uses the topmost page of which at least half of `min(page height, view
   height)` is visible (`Layout::most_visible`); after a jump to a page that page stays current until the
   user scrolls away from the offset the jump ended at (`DocView::sticky`), so PageUp / PageDown / First /

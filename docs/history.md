@@ -50,6 +50,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-06: distribution (#23): the release archives ship `pdfium.dll` (pinned `chromium/8193`, SHA-256 checked by
   `scripts/get-pdfium.ps1`), `licenses/` and `THIRD-PARTY-NOTICES.txt`; Windows CI and the release workflow fetch
   the DLL so the real-engine tests run. `PdfiumBackend::load` now reuses the process-wide handle (a second bind failed, so real-engine tests had been skipping). The updater half is split out as #42 (no updater exists yet).
+- 2026-12-06: PDFium cache trimming (#26): a document is reopened in the worker when the process memory grew
+  by 256 MB since its last open and it touched 64+ pages; see architecture.md → Document view.
 
 ## Open ideas
 

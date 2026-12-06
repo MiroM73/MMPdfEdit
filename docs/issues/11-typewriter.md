@@ -13,3 +13,5 @@ annotation. The spike proved that any chosen TrueType font works: the font is em
 appearance stream as Type0 / CIDFontType2 (Identity-H, ToUnicode), all Slovak diacritics render
 correctly (checked with Calibri). Embed only the used glyphs (subset) in the real implementation;
 check the font licence flag (fsType) and warn for fonts that forbid embedding.
+
+> **Trap (#26):** `PdfiumBackend::trim_caches` reopens a document from its file to free the PDFium caches; it must skip documents with unsaved changes (add that check when the document becomes editable).
