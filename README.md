@@ -2,9 +2,10 @@
 
 > **This program was created entirely by AI.** Everything in this repository – the source code,
 > program logic, architecture, user interface design, translations, tests, build and release
-> scripts and the documentation – was created by **Claude Opus 5.5** (model ID `claude-opus-5-5`),
-> a large language model by [Anthropic](https://www.anthropic.com). The project owner only
-> specified the requirements and gave feedback; he did not write the code.
+> scripts and the documentation – was created by **Claude Sonnet 5.5** (model ID `claude-sonnet-5-5`),
+> a large language model by [Anthropic](https://www.anthropic.com), with **Claude Opus 5.5**
+> (`claude-opus-5-5`) consulted as an advisor (design review, plans, review of the results). The
+> project owner only specified the requirements and gave feedback; he did not write the code.
 > The code was compiled and tested (unit tests and checks in the running application) during
 > generation. Review it like any other third-party code before using it in production.
 

@@ -17,8 +17,8 @@
 - When Claude runs into something broken, a performance problem or an improvement idea while
   working on the project, it creates a new GitHub issue for it.
 - The **first block of the README** states that everything (code, logic, architecture, UI design,
-  translations, tests, scripts, docs) was created by Claude (Claude Opus 5.5, `claude-opus-5-5`,
-  Anthropic) and the owner only specified requirements. Keep it at the top when editing the README.
+  translations, tests, scripts, docs) was created by Claude (Claude Sonnet 5.5, `claude-sonnet-5-5`,
+  Anthropic; Claude Opus 5.5, `claude-opus-5-5`, was used as the advisor) and the owner only specified requirements. Keep it at the top when editing the README.
 - License: **the Unlicense** (public domain, `LICENSE`, `license = "Unlicense"` in Cargo.toml).
   `LICENSE` is also shipped in the release archive.
 - This file (`CLAUDE.md`) and `docs/` are committed in the repository.
