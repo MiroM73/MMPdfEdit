@@ -53,6 +53,16 @@ const ICONS: &[(&str, &str)] = &[
     ("settings", include_str!("../assets/icons/settings.svg")),
     ("recent", include_str!("../assets/icons/history.svg")),
     ("info", include_str!("../assets/icons/info-circle.svg")),
+    (
+        "side_pane",
+        include_str!("../assets/icons/layout-sidebar.svg"),
+    ),
+    ("bookmarks", include_str!("../assets/icons/bookmark.svg")),
+    (
+        "thumbnails",
+        include_str!("../assets/icons/layout-grid.svg"),
+    ),
+    ("comments", include_str!("../assets/icons/message.svg")),
 ];
 
 fn table() -> &'static HashMap<&'static str, Arc<[u8]>> {

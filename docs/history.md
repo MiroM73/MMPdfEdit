@@ -13,7 +13,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   `TEMPLATE.md`, `docs/reuse.md`. RusTrace migration: issues #68, #69.
 - 2026-12-06: PDFium spike done (#1) – big file, Slovak FreeText with an embedded font, incremental save,
   page ops, HDC printing, AES-256 via `lopdf`; results in `docs/architecture.md`, code in `docs/spike/`.
-- 2026-12-06: architecture skeleton (#2) – `PdfBackend` + PDFium on a worker thread, command registry,
+
+- 2026-12-06: architecture skeleton (#2) – `PdfBackend` + PDFium on a worker thread, command registry,
   `Tool` / `SidePane` traits, undo stack with a byte budget.
 - 2026-12-06: open a PDF and view it (#3) – tiles rendered on the worker, single / continuous view, zoom,
   bounded tile cache; checked with a 126 MB scan.
@@ -28,6 +29,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-06: review fixes – `path_key` strips the real `\\?\` prefix, so a missing file keeps the key
   of the existing one (#30); a tile that arrives after its request was cancelled (tab left, view moved
   on) is not cached (#31); stale notes in `docs/architecture.md`, #27 added to the roadmap.
+- 2026-12-06: side panes (#6): Thumbnails (lazy, only the rows in view, own request type so the view's
+  clean-up cannot touch them) and Bookmarks (outline tree, expand / collapse all, find); F4 shows / hides the
+  area, its width, shown pane and visibility are kept.
 
 ## Open ideas
 

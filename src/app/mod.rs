@@ -13,6 +13,7 @@ mod document;
 mod engine;
 mod native_window;
 mod ribbon;
+mod sidepane;
 mod statusbar;
 mod tabs;
 mod viewer;
@@ -75,6 +76,8 @@ pub struct App {
     /// Text of the page number box in the status bar.
     page_input: String,
     instance: Option<crate::instance::Server>,
+    /// The side panes (Bookmarks, Thumbnails, ...); what they keep per document is in `DocView`.
+    panes: Vec<Box<dyn crate::panes::SidePane>>,
     /// The window title last sent.
     title: String,
     /// Running as administrator: drag and drop from a normal Explorer window does not work.
@@ -107,6 +110,7 @@ impl App {
             tab_filter: String::new(),
             page_input: String::new(),
             instance: None,
+            panes: crate::panes::all(),
             title: String::new(),
             elevated: crate::elevation::is_elevated(),
         };
@@ -224,6 +228,7 @@ impl eframe::App for App {
         egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
         egui::Panel::top("tabs").show(ui, |ui| self.tab_strip(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        self.side_panes(ui);
         egui::CentralPanel::default().show(ui, |ui| self.central_panel(ui));
 
         self.about_window(&ctx);

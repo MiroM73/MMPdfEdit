@@ -18,6 +18,10 @@ use std::path::Path;
 /// Identifies an open document for the whole run of the program (handed out by the service).
 pub type DocId = u64;
 
+/// How deep and how large an outline may get; a malformed file can contain a cycle.
+pub const MAX_OUTLINE_DEPTH: usize = 64;
+pub const MAX_OUTLINE_ITEMS: usize = 10_000;
+
 /// The size of a page in PDF points (1/72 inch), after the page rotation.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PageSize {
@@ -29,6 +33,15 @@ pub struct PageSize {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocInfo {
     pub pages: Vec<PageSize>,
+}
+
+/// One entry of the outline (bookmarks) of a document. `page` is 0-based; it is `None` when the
+/// entry points nowhere inside the document (no destination, another file, a web address).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutlineItem {
+    pub title: String,
+    pub page: Option<usize>,
+    pub children: Vec<OutlineItem>,
 }
 
 /// A rectangle of pixels inside a page rendered at some size (a tile).
@@ -90,7 +103,7 @@ impl fmt::Display for PdfError {
 impl std::error::Error for PdfError {}
 
 /// The blocking engine interface. It lives on the worker thread only (hence no `Send` bound – the
-/// service creates it there). Later issues extend it: text with positions (#7), outline (#6),
+/// service creates it there). Later issues extend it: text with positions (#7),
 /// annotations (#12, #13), incremental save (#14), page operations (#16).
 pub trait PdfBackend {
     /// Name of the engine for the status bar and the About box, e.g. "PDFium".
@@ -108,6 +121,10 @@ pub trait PdfBackend {
     /// inside the page (`width` x `height`); the rest of the page is not rendered, so a huge page
     /// costs only the memory of the visible tiles.
     fn render(&mut self, spec: &RenderSpec) -> Result<Bitmap, PdfError>;
+
+    /// The outline (bookmarks) of an open document; empty when it has none. A damaged outline
+    /// (cycles, absurd depth) is cut off at [`MAX_OUTLINE_DEPTH`] / [`MAX_OUTLINE_ITEMS`].
+    fn outline(&mut self, doc: DocId) -> Result<Vec<OutlineItem>, PdfError>;
 
     /// Forgets the document and frees its memory.
     fn close(&mut self, doc: DocId);

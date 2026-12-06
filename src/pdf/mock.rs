@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
-use super::{Bitmap, DocId, DocInfo, PageSize, PdfBackend, PdfError, RenderSpec};
+use super::{Bitmap, DocId, DocInfo, OutlineItem, PageSize, PdfBackend, PdfError, RenderSpec};
 
 #[derive(Default)]
 pub struct MockBackend {
@@ -52,6 +52,27 @@ impl PdfBackend for MockBackend {
             height,
             rgba: vec![255; (width * height * 4) as usize],
         })
+    }
+
+    /// Two chapters (the first with a section), the last one points nowhere.
+    fn outline(&mut self, doc: DocId) -> Result<Vec<OutlineItem>, PdfError> {
+        if doc == 999 {
+            return Err(PdfError::Failed("no outline for you".into()));
+        }
+        let item = |title: &str, page: Option<usize>, children: Vec<OutlineItem>| OutlineItem {
+            title: title.into(),
+            page,
+            children,
+        };
+        Ok(vec![
+            item(
+                "Chapter 1",
+                Some(0),
+                vec![item("Section 1.1", Some(1), vec![])],
+            ),
+            item("Chapter 2", Some(2), vec![]),
+            item("Appendix", None, vec![]),
+        ])
     }
 
     fn close(&mut self, _doc: DocId) {}

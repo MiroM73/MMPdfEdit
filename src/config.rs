@@ -37,9 +37,15 @@ pub struct Config {
     pub zoom_percent: f32,
     /// Memory of the cache of rendered page tiles (textures), in MB.
     pub tile_cache_mb: u32,
+    /// Memory of the cache of the thumbnails (textures) of one document, in MB.
+    pub thumb_cache_mb: u32,
     /// The selected ribbon tab (`commands::Tab::id`) and whether the ribbon is collapsed.
     pub ribbon_tab: String,
     pub ribbon_collapsed: bool,
+    /// The side pane (Bookmarks / Thumbnails / ...): shown, which one (`SidePane::id`) and its width.
+    pub side_pane_visible: bool,
+    pub side_pane_active: String,
+    pub side_pane_width: f32,
     /// Recently opened files, newest first.
     pub recent_files: Vec<String>,
     /// Open the documents of the last session at start.
@@ -64,8 +70,12 @@ impl Default for Config {
             zoom_mode: "fit_width".into(),
             zoom_percent: 100.0,
             tile_cache_mb: 128,
+            thumb_cache_mb: 32,
             ribbon_tab: "home".into(),
             ribbon_collapsed: false,
+            side_pane_visible: true,
+            side_pane_active: "thumbnails".into(),
+            side_pane_width: 190.0,
             recent_files: Vec::new(),
             restore_session: true,
             single_instance: true,

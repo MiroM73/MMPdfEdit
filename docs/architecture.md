@@ -83,8 +83,8 @@ HDC printing and page handles).
   Handlers are not stored in the table: `App::run_action` executes the `Action`. Tests: unique ids and
   shortcuts, every key exists in the built-in languages.
 - **Tools** (`src/tools.rs`): `Tool` receives `PointerEvent`s in page coordinates (points, origin top left)
-  and may paint an overlay; Hand and Select Text are stubs. **Panes** (`src/panes.rs`): `SidePane` with a
-  `PaneContext`; Bookmarks, Thumbnails and Comments are placeholders. Both are used from #3 / #6 on.
+  and may paint an overlay; Hand and Select Text are stubs. **Panes** (`src/panes/`): `SidePane` with a
+  `PaneContext`; Thumbnails and Bookmarks are real since #6 (see "Side panes"), Comments is a placeholder (#13).
 - **Undo / redo** (`src/undo.rs`): documents live on the worker, so the stack (UI side) holds plain data, not
   closures; each undo / redo is a job. Small edits store the inverse operation, edits that cannot be
   inverted (page delete / insert / reorder) store a snapshot of the saved document. The stack has a
@@ -213,3 +213,48 @@ HDC printing and page handles).
   a screen) scroll inside the page; pushing on past the end (`TURN_PUSH` points) turns to the next /
   previous page, and going back shows the end of the previous page (`DocView::to_bottom`,
   `overscroll`). The keys are ignored while a text field has focus.
+
+## Side panes: Thumbnails and Bookmarks (issue #6)
+
+- **Shell** (`app/sidepane.rs`): `App::side_panes` runs before the central panel and shows two
+  `egui::Panel::left`s - a narrow strip of buttons (one per pane; a click on the shown one hides the area) and
+  the resizable pane. Only with an open document and `Config::side_pane_visible` (command `view.side_pane`,
+  **F4**, View -> Panes). `Config`: `side_pane_visible`, `side_pane_active` (`SidePane::id`, also the icon id),
+  `side_pane_width` (written only when it changed by more than 0.5 pt - a value "changed" every frame would
+  keep the repaint timer running), `thumb_cache_mb` (32).
+- **The panes are stateless** (`panes/mod.rs`): `App::panes` holds one object per pane for all tabs; what they
+  remember is **per document** in `DocView::pane: PaneState` (thumbnail cache, pending requests, failed pages,
+  outline, expanded bookmarks, filter text). A pane gets a `PaneContext` (doc id, page sizes, current page,
+  `&mut PaneState`) and returns `Option<PaneAction::GoToPage>`; it never touches the PDF service. Thumbnails
+  it shows are listed in `PaneContext::thumbs_wanted`; the shell requests the missing ones (at most 16 waiting,
+  `Priority::Low`, so the view is never held up) and cancels the requests that are not listed any more. When
+  no pane draws (hidden, another pane, no document) the list is empty and everything pending is cancelled.
+- **Thumbnails are not tiles.** The view's clean-up (`doc.pending.retain(wanted)`), the zoom purge of
+  `doc.tiles` and `fail_tab` on any render error would all have destroyed them, so a thumbnail has its own
+  protocol: `Request::Thumbnail` -> `Response::Thumbnail` (same `render` call on the worker) and its own
+  `thumb_pending` / `thumbs` / `thumb_failed` in `PaneState`. `App::thumb_rendered` asks
+  `PaneState::accept_thumb`: an answer is kept only when its request is still pending (the rule of #31 - a stale
+  error cannot mark a page as failed on an inactive tab); an error marks the page (placeholder text) and never
+  fails the tab. `PaneState::release_thumbs` (tab left in `release_tiles`, closed, failed) cancels the tokens
+  **before** the state is dropped - dropping a token does not cancel it.
+- **Thumbnails pane** (`panes/thumbnails.rs`): `layout(pages, width)` (pure) gives the row of each page (the pages
+  differ in shape); `ThumbLayout::visible` finds the rows in view by binary search; a `show_viewport` scroll
+  area paints only those, and rows one step outside the view are *asked for* (so they are there when scrolled
+  to) but not drawn. Width is a multiple of 16 pt (`thumb_width`), so dragging the pane edge does not render
+  everything again for every pixel; another width frees the old thumbnails (`keep_one_size`). The pane follows
+  the view: when the current page changes it scrolls to it unless it is already fully visible. The cells use
+  `Sense::CLICK` (not focusable), so the viewer's arrow keys still work after a click. Only the visible rows
+  are rendered - rendering every page would touch every page in PDFium (~0.5 MB each, #26).
+- **Outline** (`pdf/`): `PdfBackend::outline(doc) -> Vec<OutlineItem { title, page: Option<usize>, children }>`,
+  `Request::Outline` / `Response::Outline`, asked for right after `Response::Opened`
+  (`DocView::pane.outline`: `Loading` / `Loaded` / `Failed`; a failure shows only in the pane). PDFium side
+  (`pdfium.rs`): explicit `first_child` / `next_sibling` loops with one shared budget (`MAX_OUTLINE_DEPTH` 64,
+  `MAX_OUTLINE_ITEMS` 10 000), so a cycle in a damaged file ends; the page comes from the bookmark's
+  destination or the destination of its go-to action and is checked against the page count (else `None`).
+- **Bookmarks pane** (`panes/bookmarks.rs`): `visible_rows(items, open, filter)` (pure) flattens the tree - ids are
+  pre-order numbers of the whole outline, so they stay stable while collapsing / filtering; the filter
+  (case-insensitive) keeps the matches and their parents and ignores `open` without changing it; the rows are
+  drawn with `show_rows`. Expand all = `branch_ids`, Collapse all = clear. A bookmark without a page is greyed
+  out (it opens / closes its branch instead).
+- Tests: `PaneState` (accept / drop / cancel), `visible_rows`, `branch_ids`, `layout`, `thumb_width`, the
+  service round trips with the mock, and the real-PDFium outline (tree, go-to action, none, cycle).

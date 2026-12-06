@@ -108,6 +108,7 @@ pub enum Action {
     LastPage,
     NextTab,
     PrevTab,
+    ToggleSidePane,
 }
 
 /// What the enabled / checked predicates may look at. Extended as features need it.
@@ -122,6 +123,8 @@ pub struct CommandState {
     pub page_count: usize,
     /// Number of document tabs.
     pub tab_count: usize,
+    /// The side pane (Bookmarks / Thumbnails / ...) is shown.
+    pub side_pane_visible: bool,
 }
 
 pub struct Command {
@@ -172,6 +175,10 @@ fn is_continuous(s: &CommandState) -> bool {
 
 fn is_single(s: &CommandState) -> bool {
     !s.continuous
+}
+
+fn is_side_pane_visible(s: &CommandState) -> bool {
+    s.side_pane_visible
 }
 
 const fn key(modifiers: Modifiers, key: Key) -> Option<KeyboardShortcut> {
@@ -335,6 +342,17 @@ pub const COMMANDS: &[Command] = &[
         has_document,
         Some(is_continuous),
         Action::ContinuousScroll,
+    ),
+    cmd(
+        "view.side_pane",
+        "menu.view.side_pane",
+        "side_pane",
+        Tab::View,
+        "group.panes",
+        key(Modifiers::NONE, Key::F4),
+        has_document,
+        Some(is_side_pane_visible),
+        Action::ToggleSidePane,
     ),
     cmd(
         "nav.next_page",

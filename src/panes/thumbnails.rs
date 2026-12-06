@@ -1,0 +1,318 @@
+//! The Thumbnails pane: a small picture of every page, rendered lazily. Only the rows in view (plus
+//! one on each side) are asked for, at a small size, so a big document neither fills the memory
+//! (each page PDFium touches costs memory, #26) nor keeps the worker busy. The layout is a pure
+//! function ([`layout`]) because the pages differ in size.
+
+use std::ops::Range;
+
+use eframe::egui;
+
+use super::{PaneAction, PaneContext, PaneState, SidePane};
+use crate::pdf::{DocId, PageSize, RenderSpec, Tile};
+use crate::t;
+
+/// Space at the sides of a thumbnail, and the steps its width changes in (points): dragging the
+/// edge of the pane does not render everything again for every pixel.
+const MARGIN: f32 = 8.0;
+const STEP: f32 = 16.0;
+const MIN_WIDTH: f32 = 48.0;
+/// The page number under a thumbnail, and the gap below it.
+const LABEL_HEIGHT: f32 = 16.0;
+const GAP: f32 = 8.0;
+
+pub struct Thumbnails;
+
+/// Where a page lies in the scrolled content (points, from the top).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Row {
+    pub top: f32,
+    /// Height of the picture; the label and the gap come below it.
+    pub thumb_height: f32,
+}
+
+impl Row {
+    pub fn height(&self) -> f32 {
+        self.thumb_height + LABEL_HEIGHT + GAP
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct ThumbLayout {
+    pub rows: Vec<Row>,
+    pub total: f32,
+}
+
+impl ThumbLayout {
+    /// The pages whose rows touch the vertical range `y0..y1`.
+    pub fn visible(&self, y0: f32, y1: f32) -> Range<usize> {
+        let first = self.rows.partition_point(|r| r.top + r.height() <= y0);
+        let end = self.rows.partition_point(|r| r.top < y1);
+        first..end.max(first)
+    }
+}
+
+/// The width of a thumbnail (points) in a pane `available` points wide: a multiple of `STEP`.
+pub fn thumb_width(available: f32) -> f32 {
+    (((available - 2.0 * MARGIN) / STEP).floor() * STEP).max(MIN_WIDTH)
+}
+
+/// The rows of all pages for thumbnails `width` points wide (the page shape is kept).
+pub fn layout(pages: &[PageSize], width: f32) -> ThumbLayout {
+    let mut rows = Vec::with_capacity(pages.len());
+    let mut top = 0.0;
+    for p in pages {
+        let thumb_height = if p.width > 0.0 {
+            (width * p.height / p.width).max(1.0)
+        } else {
+            width
+        };
+        let row = Row { top, thumb_height };
+        top += row.height();
+        rows.push(row);
+    }
+    ThumbLayout { rows, total: top }
+}
+
+/// The request for the thumbnail of `page`: the whole page `width_px` x `height_px` big.
+fn thumb_spec(doc: DocId, page: usize, width_px: u32, height_px: u32) -> RenderSpec {
+    RenderSpec {
+        doc,
+        page,
+        width: width_px,
+        height: height_px,
+        tile: Tile {
+            x: 0,
+            y: 0,
+            w: width_px,
+            h: height_px,
+        },
+    }
+}
+
+impl SidePane for Thumbnails {
+    fn id(&self) -> &'static str {
+        "thumbnails"
+    }
+
+    fn title(&self) -> &'static str {
+        "pane.thumbnails"
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut PaneContext<'_>) -> Option<PaneAction> {
+        let PaneContext {
+            doc,
+            pages,
+            current_page,
+            state,
+            thumbs_wanted,
+        } = ctx;
+        let (doc, current) = (*doc, *current_page);
+        let available = ui.available_width();
+        let width = thumb_width(available);
+        let ppp = ui.ctx().pixels_per_point();
+        let width_px = (width * ppp).round() as u32;
+        let layout = layout(pages, width);
+        keep_one_size(state, width_px);
+
+        let mut go_to = None;
+        egui::ScrollArea::vertical()
+            .id_salt(("thumbnails", doc))
+            .auto_shrink([false, false])
+            .show_viewport(ui, |ui, viewport| {
+                let (area, _) = ui
+                    .allocate_exact_size(egui::vec2(available, layout.total), egui::Sense::hover());
+                let origin = area.min.to_vec2();
+                // The pane follows the view: the page that came into view is scrolled to (not when
+                // it is on show already, e.g. after a click on it).
+                if state.last_current != Some(current) {
+                    state.last_current = Some(current);
+                    if let Some(row) = layout.rows.get(current) {
+                        let rect = egui::Rect::from_min_size(
+                            egui::pos2(0.0, row.top),
+                            egui::vec2(available, row.height()),
+                        );
+                        if !viewport.contains_rect(rect) {
+                            ui.scroll_to_rect(rect.translate(origin), Some(egui::Align::Center));
+                        }
+                    }
+                }
+                let shown = layout.visible(viewport.min.y, viewport.max.y);
+                let first = shown.start.saturating_sub(1);
+                let last = (shown.end + 1).min(layout.rows.len());
+                for page in first..last {
+                    let row = layout.rows[page];
+                    let height_px = (row.thumb_height * ppp).round().max(1.0) as u32;
+                    let spec = thumb_spec(doc, page, width_px, height_px);
+                    thumbs_wanted.push(spec);
+                    if !shown.contains(&page) {
+                        continue; // only asked for, so it is there when scrolled to
+                    }
+                    let left = area.min.x + (available - width) / 2.0;
+                    let picture = egui::Rect::from_min_size(
+                        egui::pos2(left, area.min.y + row.top),
+                        egui::vec2(width, row.thumb_height),
+                    );
+                    let cell = egui::Rect::from_min_size(
+                        egui::pos2(area.min.x, area.min.y + row.top),
+                        egui::vec2(available, row.height()),
+                    );
+                    let response = ui.interact(
+                        cell,
+                        ui.scope_id().with(("thumb", page)),
+                        egui::Sense::CLICK,
+                    );
+                    if response.clicked() {
+                        go_to = Some(page);
+                    }
+                    paint_thumb(
+                        ui,
+                        state,
+                        page,
+                        &spec,
+                        picture,
+                        cell,
+                        page == current,
+                        &response,
+                    );
+                }
+            });
+        go_to.map(PaneAction::GoToPage)
+    }
+}
+
+/// Thumbnails of another width are of no use (the pane was resized): free them.
+fn keep_one_size(state: &mut PaneState, width_px: u32) {
+    if state.thumb_width_px != width_px {
+        state.thumb_width_px = width_px;
+        state.thumbs.retain(|k| k.width == width_px);
+        state.thumb_failed.clear();
+    }
+}
+
+#[allow(clippy::too_many_arguments)] // all of it is needed to draw one cell
+fn paint_thumb(
+    ui: &egui::Ui,
+    state: &mut PaneState,
+    page: usize,
+    spec: &RenderSpec,
+    picture: egui::Rect,
+    cell: egui::Rect,
+    current: bool,
+    response: &egui::Response,
+) {
+    let painter = ui.painter();
+    painter.rect_filled(picture, 0.0, egui::Color32::WHITE);
+    if let Some(texture) = state.thumbs.get(spec) {
+        painter.image(
+            texture.id(),
+            picture,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else if state.thumb_failed.contains(&page) {
+        painter.text(
+            picture.center(),
+            egui::Align2::CENTER_CENTER,
+            t!("pane.thumb_failed"),
+            egui::FontId::proportional(11.0),
+            egui::Color32::GRAY,
+        );
+    }
+    let visuals = ui.visuals();
+    let stroke = if current {
+        egui::Stroke::new(2.0, visuals.selection.stroke.color)
+    } else if response.hovered() {
+        egui::Stroke::new(1.5, visuals.widgets.hovered.fg_stroke.color)
+    } else {
+        egui::Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color)
+    };
+    painter.rect_stroke(picture, 0.0, stroke, egui::StrokeKind::Outside);
+    let color = if current {
+        visuals.selection.stroke.color
+    } else {
+        visuals.text_color()
+    };
+    painter.text(
+        egui::pos2(cell.center().x, picture.max.y + 3.0),
+        egui::Align2::CENTER_TOP,
+        (page + 1).to_string(),
+        egui::FontId::proportional(11.0),
+        color,
+    );
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn page(w: f32, h: f32) -> PageSize {
+        PageSize {
+            width: w,
+            height: h,
+        }
+    }
+
+    #[test]
+    fn the_width_is_a_multiple_of_the_step_with_a_minimum() {
+        assert_eq!(thumb_width(190.0), 160.0);
+        assert_eq!(thumb_width(200.0), 176.0);
+        assert_eq!(thumb_width(203.9), 176.0);
+        assert_eq!(thumb_width(10.0), MIN_WIDTH);
+    }
+
+    #[test]
+    fn rows_follow_the_page_shape() {
+        let l = layout(
+            &[page(100.0, 200.0), page(200.0, 100.0), page(0.0, 0.0)],
+            100.0,
+        );
+        assert_eq!(l.rows[0].thumb_height, 200.0);
+        assert_eq!(l.rows[1].thumb_height, 50.0);
+        assert_eq!(
+            l.rows[2].thumb_height, 100.0,
+            "a broken page size is not fatal"
+        );
+        assert_eq!(l.rows[1].top, 200.0 + LABEL_HEIGHT + GAP);
+        assert_eq!(
+            l.total,
+            l.rows[2].top + 100.0 + LABEL_HEIGHT + GAP,
+            "the content ends with the last row"
+        );
+        assert!(layout(&[], 100.0).rows.is_empty());
+    }
+
+    #[test]
+    fn only_the_rows_in_view_are_visible() {
+        // Ten equal rows, each 100 + 16 + 8 = 124 points high.
+        let l = layout(&[page(100.0, 100.0); 10], 100.0);
+        assert_eq!(l.visible(0.0, 10.0), 0..1);
+        assert_eq!(
+            l.visible(0.0, 124.0),
+            0..1,
+            "the second row starts exactly at 124"
+        );
+        assert_eq!(l.visible(0.0, 125.0), 0..2);
+        assert_eq!(l.visible(124.0, 300.0), 1..3);
+        assert_eq!(l.visible(5000.0, 6000.0), 10..10, "below the end: nothing");
+        assert_eq!(l.visible(0.0, 100000.0), 0..10);
+        assert_eq!(layout(&[], 100.0).visible(0.0, 100.0), 0..0);
+    }
+
+    #[test]
+    fn a_thumbnail_is_the_whole_page_at_its_size() {
+        let s = thumb_spec(3, 7, 160, 226);
+        assert_eq!((s.doc, s.page, s.width, s.height), (3, 7, 160, 226));
+        assert_eq!(
+            s.tile,
+            Tile {
+                x: 0,
+                y: 0,
+                w: 160,
+                h: 226
+            }
+        );
+    }
+}

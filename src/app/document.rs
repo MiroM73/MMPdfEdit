@@ -7,8 +7,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::app::*;
+use crate::panes::{OutlineState, PaneState};
 use crate::pdf::service::CancelToken;
-use crate::pdf::{DocId, PageSize, RenderSpec};
+use crate::pdf::{DocId, OutlineItem, PageSize, RenderSpec};
 use crate::tilecache::TileCache;
 use crate::view::{self, ViewMode, ZoomMode};
 
@@ -43,6 +44,8 @@ pub(in crate::app) struct DocView {
     pub overscroll: f32,
     /// After turning back to the previous page, show its end (not its top).
     pub to_bottom: bool,
+    /// What the side panes keep for this document (thumbnails, outline, ...).
+    pub pane: PaneState,
 }
 
 /// A document tab. Without `doc` the tab is not shown yet: it is being opened, waits for its first
@@ -90,6 +93,7 @@ impl DocTab {
             }
             doc.pending.clear();
             doc.tiles.retain(|_| false);
+            doc.pane.release_thumbs();
         }
     }
 }
@@ -125,7 +129,7 @@ pub(in crate::app) fn strip_verbatim(text: &str) -> String {
 }
 
 impl DocView {
-    fn new(id: DocId, pages: Vec<PageSize>, cache_bytes: usize) -> Self {
+    fn new(id: DocId, pages: Vec<PageSize>, cache_bytes: usize, thumb_bytes: usize) -> Self {
         Self {
             id,
             pages,
@@ -140,6 +144,7 @@ impl DocView {
             sticky: None,
             overscroll: 0.0,
             to_bottom: false,
+            pane: PaneState::new(thumb_bytes),
         }
     }
 }
@@ -241,6 +246,8 @@ impl App {
                 }
                 Response::Opened { doc, path, result } => self.document_opened(doc, path, result),
                 Response::Rendered { spec, result } => self.tile_rendered(ctx, spec, result),
+                Response::Thumbnail { spec, result } => self.thumb_rendered(ctx, spec, result),
+                Response::Outline { doc, result } => self.outline_received(doc, result),
             }
         }
     }
@@ -263,11 +270,13 @@ impl App {
         let error = match result {
             Ok(info) => {
                 let cache = self.cfg.tile_cache_mb as usize * 1024 * 1024;
-                let mut doc = DocView::new(id, info.pages, cache);
+                let thumbs = self.cfg.thumb_cache_mb as usize * 1024 * 1024;
+                let mut doc = DocView::new(id, info.pages, cache, thumbs);
                 if tab.page > 0 {
                     doc.goto = Some(tab.page.min(doc.pages.len().saturating_sub(1)));
                 }
                 tab.doc = Some(doc);
+                self.pdf.outline(id);
                 return;
             }
             Err(PdfError::NotPdf) => t!("error.not_pdf", file = name),
@@ -319,17 +328,64 @@ impl App {
         doc.tiles.insert(spec, texture, bmp.rgba.len());
     }
 
+    /// A thumbnail arrived. It is routed apart from the tiles of the view (its own request and
+    /// answer type), and whatever happens to it, the document is never failed because of it.
+    fn thumb_rendered(
+        &mut self,
+        ctx: &egui::Context,
+        spec: RenderSpec,
+        result: Result<crate::pdf::Bitmap, PdfError>,
+    ) {
+        let Some(doc) = self
+            .tabs
+            .iter_mut()
+            .filter_map(|t| t.doc.as_mut())
+            .find(|d| d.id == spec.doc)
+        else {
+            return;
+        };
+        if !doc.pane.accept_thumb(&spec, &result) {
+            return;
+        }
+        let Ok(bmp) = result else { return };
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [bmp.width as usize, bmp.height as usize],
+            &bmp.rgba,
+        );
+        let name = format!("thumb {} {} {}", spec.doc, spec.page, spec.width);
+        let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
+        doc.pane.thumbs.insert(spec, texture, bmp.rgba.len());
+    }
+
+    /// The outline of a document arrived (an answer for a document that is gone is ignored). A
+    /// failure only shows in the Bookmarks pane.
+    fn outline_received(&mut self, id: DocId, result: Result<Vec<OutlineItem>, PdfError>) {
+        let Some(doc) = self
+            .tabs
+            .iter_mut()
+            .filter_map(|t| t.doc.as_mut())
+            .find(|d| d.id == id)
+        else {
+            return;
+        };
+        doc.pane.outline = match result {
+            Ok(items) => OutlineState::Loaded(items),
+            Err(_) => OutlineState::Failed,
+        };
+    }
+
     /// Puts a tab into the failed state: its document is closed (the handle may be in a bad state)
     /// and the message is shown in the tab and the status bar.
     fn fail_tab(&mut self, index: usize, message: String) {
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
         };
-        if let Some(doc) = tab.doc.take() {
+        if let Some(mut doc) = tab.doc.take() {
             tab.page = doc.current;
             for token in doc.pending.values() {
                 token.cancel();
             }
+            doc.pane.release_thumbs();
             self.pdf.close(doc.id);
         }
         tab.error = Some(message.clone());

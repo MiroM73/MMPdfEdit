@@ -58,10 +58,11 @@ impl App {
             return;
         }
         let tab = self.tabs.remove(index);
-        if let Some(doc) = tab.doc {
+        if let Some(mut doc) = tab.doc {
             for token in doc.pending.values() {
                 token.cancel();
             }
+            doc.pane.release_thumbs();
             self.pdf.close(doc.id);
         }
         // A document that is being opened is closed when its answer arrives (`document_opened`).

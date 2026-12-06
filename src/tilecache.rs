@@ -39,7 +39,7 @@ impl<K: Hash + Eq + Copy, V> TileCache<K, V> {
         })
     }
 
-    #[cfg(test)]
+    /// Whether the entry is there (does not count as a use).
     pub fn contains(&self, key: &K) -> bool {
         self.map.contains_key(key)
     }

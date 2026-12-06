@@ -21,6 +21,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - several documents in tabs (reorder, middle click closes, Ctrl+W / Ctrl+Tab), recent files, the last session is
   restored at start, and opening a PDF while the program runs adds a tab to the running window; a bad file
   only affects its own tab
+- side panes (F4): Thumbnails (rendered lazily, click to go to the page) and Bookmarks (outline tree, expand /
+  collapse all, find box)
 - ribbon (Home, View, ... like PDF-XChange Editor) built from one command registry (no menu bar), status bar with page
   navigation and a zoom slider; icons: [Tabler](https://tabler.io/icons) (MIT)
 - Preferences window (Home → Settings, Ctrl+K): language, light / dark / system theme, windows, documents, page display; UI zoom (Ctrl + plus / minus)

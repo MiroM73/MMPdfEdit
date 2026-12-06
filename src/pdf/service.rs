@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
-use super::{Bitmap, DocId, DocInfo, PdfBackend, PdfError, RenderSpec};
+use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfBackend, PdfError, RenderSpec};
 
 /// Cancels a queued job: the worker skips it when it is cancelled before it started.
 #[derive(Clone, Debug, Default)]
@@ -36,7 +36,6 @@ pub enum Priority {
     /// Pages next to the visible ones.
     Normal,
     /// Background work (thumbnails, search).
-    #[allow(dead_code)] // first used by the thumbnails (#6); the service tests use it
     Low,
 }
 
@@ -48,6 +47,13 @@ pub enum Request {
         password: Option<String>,
     },
     Render(RenderSpec),
+    /// A thumbnail of a page: rendered like a tile, but answered with [`Response::Thumbnail`], so
+    /// the UI can never mistake it for a tile of the view (and a failed thumbnail never fails the
+    /// document).
+    Thumbnail(RenderSpec),
+    Outline {
+        doc: DocId,
+    },
     Close {
         doc: DocId,
     },
@@ -74,6 +80,14 @@ pub enum Response {
     Rendered {
         spec: RenderSpec,
         result: Result<Bitmap, PdfError>,
+    },
+    Thumbnail {
+        spec: RenderSpec,
+        result: Result<Bitmap, PdfError>,
+    },
+    Outline {
+        doc: DocId,
+        result: Result<Vec<OutlineItem>, PdfError>,
     },
 }
 
@@ -128,6 +142,23 @@ impl PdfService {
         let cancel = CancelToken::default();
         self.send(Request::Render(spec), priority, cancel.clone());
         cancel
+    }
+
+    /// Asks for the thumbnail of a page (`spec` is the whole page at thumbnail size). Background
+    /// work: it never overtakes what the view needs. Cancel the token when it is not needed.
+    pub fn thumbnail(&self, spec: RenderSpec) -> CancelToken {
+        let cancel = CancelToken::default();
+        self.send(Request::Thumbnail(spec), Priority::Low, cancel.clone());
+        cancel
+    }
+
+    /// Asks for the outline (bookmarks) of an open document.
+    pub fn outline(&self, doc: DocId) {
+        self.send(
+            Request::Outline { doc },
+            Priority::Normal,
+            CancelToken::default(),
+        );
     }
 
     pub fn close(&self, doc: DocId) {
@@ -216,6 +247,14 @@ fn failure(request: &Request, error: PdfError) -> Option<Response> {
             spec: *spec,
             result: Err(error),
         }),
+        Request::Thumbnail(spec) => Some(Response::Thumbnail {
+            spec: *spec,
+            result: Err(error),
+        }),
+        Request::Outline { doc } => Some(Response::Outline {
+            doc: *doc,
+            result: Err(error),
+        }),
         Request::Close { .. } => None,
     }
 }
@@ -239,6 +278,14 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
         Request::Render(spec) => Some(Response::Rendered {
             spec: *spec,
             result: b.render(spec),
+        }),
+        Request::Thumbnail(spec) => Some(Response::Thumbnail {
+            spec: *spec,
+            result: b.render(spec),
+        }),
+        Request::Outline { doc } => Some(Response::Outline {
+            doc: *doc,
+            result: b.outline(*doc),
         }),
         Request::Close { doc } => {
             b.close(*doc);
@@ -311,6 +358,62 @@ mod tests {
         let bmp = result.unwrap();
         assert_eq!((bmp.width, bmp.height, bmp.rgba.len()), (4, 2, 32));
         assert!(wakes.load(Ordering::Relaxed) >= 1);
+    }
+
+    /// Waits for the answer to a thumbnail job and to an outline job (they may come in any order).
+    fn thumbnail_and_outline_answers(
+        svc: &PdfService,
+    ) -> (
+        Result<crate::pdf::Bitmap, PdfError>,
+        Result<Vec<crate::pdf::OutlineItem>, PdfError>,
+    ) {
+        let (mut thumbnail, mut outline) = (None, None);
+        while thumbnail.is_none() || outline.is_none() {
+            match wait_for(svc, |r| {
+                matches!(r, Response::Thumbnail { .. } | Response::Outline { .. })
+            }) {
+                Response::Thumbnail { result, .. } => thumbnail = Some(result),
+                Response::Outline { result, .. } => outline = Some(result),
+                _ => unreachable!(),
+            }
+        }
+        (thumbnail.unwrap(), outline.unwrap())
+    }
+
+    /// A thumbnail is answered as a `Thumbnail` (never as a `Rendered` tile) and the outline
+    /// comes back from the engine.
+    #[test]
+    fn thumbnail_and_outline_have_their_own_answers() {
+        let mut svc = PdfService::start(|| Ok(MockBackend::default()), || {});
+        let doc = svc.open("a.pdf".into(), None);
+        wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
+        svc.thumbnail(spec(doc, 2, 3, 4));
+        svc.outline(doc);
+        let (thumbnail, outline) = thumbnail_and_outline_answers(&svc);
+        assert_eq!(thumbnail.unwrap().rgba.len(), 48);
+        let outline = outline.unwrap();
+        assert_eq!(outline.len(), 3);
+        assert_eq!(outline[0].children[0].page, Some(1));
+        assert_eq!(outline[2].page, None);
+        // Nothing was answered as a tile.
+        thread::sleep(Duration::from_millis(50));
+        while let Some(r) = svc.poll() {
+            assert!(!matches!(r, Response::Rendered { .. }));
+        }
+    }
+
+    /// Without an engine the new jobs are answered with the error too (the UI never waits for ever).
+    #[test]
+    fn thumbnail_and_outline_fail_without_an_engine() {
+        let svc = PdfService::start(
+            || -> Result<MockBackend, PdfError> { Err(PdfError::Library("no dll".into())) },
+            || {},
+        );
+        svc.thumbnail(spec(1, 0, 2, 2));
+        svc.outline(1);
+        let (thumbnail, outline) = thumbnail_and_outline_answers(&svc);
+        assert!(matches!(thumbnail, Err(PdfError::Library(_))));
+        assert!(matches!(outline, Err(PdfError::Library(_))));
     }
 
     #[test]

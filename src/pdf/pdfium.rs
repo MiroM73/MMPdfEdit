@@ -9,7 +9,10 @@ use std::path::{Path, PathBuf};
 
 use pdfium_render::prelude::*;
 
-use super::{Bitmap, DocId, DocInfo, PageSize, PdfBackend, PdfError, RenderSpec};
+use super::{
+    Bitmap, DocId, DocInfo, MAX_OUTLINE_DEPTH, MAX_OUTLINE_ITEMS, OutlineItem, PageSize,
+    PdfBackend, PdfError, RenderSpec,
+};
 
 pub struct PdfiumBackend {
     pdfium: &'static Pdfium,
@@ -84,6 +87,50 @@ fn map_open_error(e: PdfiumError) -> PdfError {
     }
 }
 
+/// The page a bookmark points to: its own destination, else the destination of a "go to" action.
+/// `None` for anything that is not a page of this document.
+fn bookmark_page(bookmark: &PdfBookmark<'_>, page_count: usize) -> Option<usize> {
+    let from_destination = bookmark.destination().and_then(|d| d.page_index().ok());
+    let index = from_destination.or_else(|| {
+        let action = bookmark.action()?;
+        let local = action.as_local_destination_action()?;
+        local.destination().ok()?.page_index().ok()
+    })?;
+    let index = usize::try_from(index).ok()?;
+    (index < page_count).then_some(index)
+}
+
+/// Reads one level of the outline and, below each entry, its children. The tree is walked with
+/// explicit `first_child` / `next_sibling` steps and one shared `budget`, so a cycle in a damaged
+/// file ends after `MAX_OUTLINE_ITEMS` entries instead of running for ever.
+fn read_outline_level(
+    first: Option<PdfBookmark<'_>>,
+    page_count: usize,
+    depth: usize,
+    budget: &mut usize,
+) -> Vec<OutlineItem> {
+    let mut items = Vec::new();
+    let mut node = first;
+    while let Some(bookmark) = node {
+        if *budget == 0 {
+            break;
+        }
+        *budget -= 1;
+        let children = if depth + 1 < MAX_OUTLINE_DEPTH {
+            read_outline_level(bookmark.first_child(), page_count, depth + 1, budget)
+        } else {
+            Vec::new()
+        };
+        items.push(OutlineItem {
+            title: bookmark.title().unwrap_or_default(),
+            page: bookmark_page(&bookmark, page_count),
+            children,
+        });
+        node = bookmark.next_sibling();
+    }
+    items
+}
+
 impl PdfBackend for PdfiumBackend {
     fn name(&self) -> String {
         "PDFium".into()
@@ -143,6 +190,18 @@ impl PdfBackend for PdfiumBackend {
             height: t.h,
             rgba: bitmap.as_rgba_bytes(),
         })
+    }
+
+    fn outline(&mut self, doc: DocId) -> Result<Vec<OutlineItem>, PdfError> {
+        let document = self.docs.get(&doc).ok_or(PdfError::NoSuchTarget)?;
+        let page_count = usize::try_from(document.pages().len()).unwrap_or(0);
+        let mut budget = MAX_OUTLINE_ITEMS;
+        Ok(read_outline_level(
+            document.bookmarks().root(),
+            page_count,
+            0,
+            &mut budget,
+        ))
     }
 
     fn close(&mut self, doc: DocId) {
@@ -265,5 +324,67 @@ trailer<</Root 1 0 R/Size 6>>
             Err(PdfError::NoSuchTarget)
         );
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Two pages; "Chapter 1" (page 1, with the section "Section" on page 2) and "Chapter 2"
+    /// (page 2, given by a go-to action instead of a destination).
+    const OUTLINE_PDF: &str = "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R/Outlines 6 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj
+5 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj
+6 0 obj<</Type/Outlines/First 7 0 R/Last 8 0 R/Count 3>>endobj
+7 0 obj<</Title(Chapter 1)/Parent 6 0 R/Next 8 0 R/First 9 0 R/Last 9 0 R/Count 1/Dest[3 0 R/Fit]>>endobj
+8 0 obj<</Title(Chapter 2)/Parent 6 0 R/Prev 7 0 R/A<</S/GoTo/D[5 0 R/Fit]>>>>endobj
+9 0 obj<</Title(Section)/Parent 7 0 R/Dest[5 0 R/Fit]>>endobj
+trailer<</Root 1 0 R/Size 10>>
+%%EOF
+";
+
+    /// The same, but the first chapter is its own next sibling (a cycle).
+    fn cyclic_outline_pdf() -> String {
+        OUTLINE_PDF.replace("/Next 8 0 R/First", "/Next 7 0 R/First")
+    }
+
+    fn write_temp(name: &str, text: &str) -> PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("mmpdfedit-{name}-{}.pdf", std::process::id()));
+        std::fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// Needs `pdfium.dll` (skipped without it): the outline tree with pages, a document without an
+    /// outline, and a damaged outline with a cycle that must end.
+    #[test]
+    fn reads_the_outline() {
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            eprintln!("skipped, no PDFium");
+            return;
+        };
+        let path = write_temp("outline", OUTLINE_PDF);
+        backend.open(1, &path, None).unwrap();
+        let outline = backend.outline(1).unwrap();
+        let shape: Vec<(&str, Option<usize>, usize)> = outline
+            .iter()
+            .map(|i| (i.title.as_str(), i.page, i.children.len()))
+            .collect();
+        assert_eq!(
+            shape,
+            vec![("Chapter 1", Some(0), 1), ("Chapter 2", Some(1), 0)]
+        );
+        assert_eq!(outline[0].children[0].title, "Section");
+        assert_eq!(outline[0].children[0].page, Some(1));
+        assert_eq!(backend.outline(77), Err(PdfError::NoSuchTarget));
+
+        let plain = write_temp("plain", MINIMAL_PDF);
+        backend.open(2, &plain, None).unwrap();
+        assert_eq!(backend.outline(2).unwrap(), vec![]);
+
+        let cyclic = write_temp("cyclic", &cyclic_outline_pdf());
+        backend.open(3, &cyclic, None).unwrap();
+        assert!(backend.outline(3).unwrap().len() <= crate::pdf::MAX_OUTLINE_ITEMS);
+        for p in [path, plain, cyclic] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }

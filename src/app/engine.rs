@@ -13,6 +13,7 @@ impl App {
             page: self.doc().map_or(0, |d| d.current),
             page_count: self.doc().map_or(0, |d| d.pages.len()),
             tab_count: self.tabs.len(),
+            side_pane_visible: self.cfg.side_pane_visible,
         }
     }
 
@@ -39,6 +40,10 @@ impl App {
             Action::LastPage => self.go_to_page(usize::MAX),
             Action::NextTab => self.switch_tab(true),
             Action::PrevTab => self.switch_tab(false),
+            Action::ToggleSidePane => {
+                self.cfg.side_pane_visible = !self.cfg.side_pane_visible;
+                self.cfg_dirty = true;
+            }
         }
     }
 
