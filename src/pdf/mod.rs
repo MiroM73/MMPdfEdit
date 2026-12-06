@@ -8,6 +8,7 @@
 
 pub mod pdfium;
 pub mod service;
+pub mod text;
 
 #[cfg(test)]
 pub mod mock;
@@ -125,6 +126,10 @@ pub trait PdfBackend {
     /// The outline (bookmarks) of an open document; empty when it has none. A damaged outline
     /// (cycles, absurd depth) is cut off at [`MAX_OUTLINE_DEPTH`] / [`MAX_OUTLINE_ITEMS`].
     fn outline(&mut self, doc: DocId) -> Result<Vec<OutlineItem>, PdfError>;
+
+    /// The characters of a page with their boxes (see [`text::PageText`]); empty for a page
+    /// without text (a scan).
+    fn page_text(&mut self, doc: DocId, page: usize) -> Result<text::PageText, PdfError>;
 
     /// Forgets the document and frees its memory.
     fn close(&mut self, doc: DocId);

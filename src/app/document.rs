@@ -248,6 +248,7 @@ impl App {
                 Response::Rendered { spec, result } => self.tile_rendered(ctx, spec, result),
                 Response::Thumbnail { spec, result } => self.thumb_rendered(ctx, spec, result),
                 Response::Outline { doc, result } => self.outline_received(doc, result),
+                Response::PageText { .. } | Response::Found { .. } => {}
             }
         }
     }

@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
+use super::text::{self, Hit, PageText, SearchOptions};
 use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfBackend, PdfError, RenderSpec};
 
 /// Cancels a queued job: the worker skips it when it is cancelled before it started.
@@ -54,6 +55,21 @@ pub enum Request {
     Outline {
         doc: DocId,
     },
+    /// The characters of a page with their boxes (selection, copy, highlighting the hits).
+    PageText {
+        doc: DocId,
+        page: usize,
+    },
+    /// Searches one page. The UI sends one such job per page and the next one when the answer
+    /// came, so a long search never blocks the view for more than one page; `search` is the id
+    /// of the search (answers of an older one are ignored).
+    Find {
+        doc: DocId,
+        page: usize,
+        search: u64,
+        query: String,
+        options: SearchOptions,
+    },
     Close {
         doc: DocId,
     },
@@ -88,6 +104,17 @@ pub enum Response {
     Outline {
         doc: DocId,
         result: Result<Vec<OutlineItem>, PdfError>,
+    },
+    PageText {
+        doc: DocId,
+        page: usize,
+        result: Result<PageText, PdfError>,
+    },
+    Found {
+        doc: DocId,
+        page: usize,
+        search: u64,
+        result: Result<Vec<Hit>, PdfError>,
     },
 }
 
@@ -159,6 +186,38 @@ impl PdfService {
             Priority::Normal,
             CancelToken::default(),
         );
+    }
+
+    /// Asks for the text of a page (Normal priority: the user is selecting or looking at hits).
+    pub fn page_text(&self, doc: DocId, page: usize) -> CancelToken {
+        let cancel = CancelToken::default();
+        self.send(
+            Request::PageText { doc, page },
+            Priority::Normal,
+            cancel.clone(),
+        );
+        cancel
+    }
+
+    /// Asks for the hits of `query` on one page (see [`Request::Find`]); background work.
+    pub fn find(
+        &self,
+        doc: DocId,
+        page: usize,
+        search: u64,
+        query: String,
+        options: SearchOptions,
+    ) -> CancelToken {
+        let cancel = CancelToken::default();
+        let request = Request::Find {
+            doc,
+            page,
+            search,
+            query,
+            options,
+        };
+        self.send(request, Priority::Low, cancel.clone());
+        cancel
     }
 
     pub fn close(&self, doc: DocId) {
@@ -255,6 +314,19 @@ fn failure(request: &Request, error: PdfError) -> Option<Response> {
             doc: *doc,
             result: Err(error),
         }),
+        Request::PageText { doc, page } => Some(Response::PageText {
+            doc: *doc,
+            page: *page,
+            result: Err(error),
+        }),
+        Request::Find {
+            doc, page, search, ..
+        } => Some(Response::Found {
+            doc: *doc,
+            page: *page,
+            search: *search,
+            result: Err(error),
+        }),
         Request::Close { .. } => None,
     }
 }
@@ -286,6 +358,25 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
         Request::Outline { doc } => Some(Response::Outline {
             doc: *doc,
             result: b.outline(*doc),
+        }),
+        Request::PageText { doc, page } => Some(Response::PageText {
+            doc: *doc,
+            page: *page,
+            result: b.page_text(*doc, *page),
+        }),
+        Request::Find {
+            doc,
+            page,
+            search,
+            query,
+            options,
+        } => Some(Response::Found {
+            doc: *doc,
+            page: *page,
+            search: *search,
+            result: b
+                .page_text(*doc, *page)
+                .map(|t| text::find(&t, query, *options)),
         }),
         Request::Close { doc } => {
             b.close(*doc);
@@ -399,6 +490,33 @@ mod tests {
         thread::sleep(Duration::from_millis(50));
         while let Some(r) = svc.poll() {
             assert!(!matches!(r, Response::Rendered { .. }));
+        }
+    }
+
+    /// A page is searched by its own job, the answer carries the id of the search, and the text of
+    /// a page can be asked for too.
+    #[test]
+    fn find_and_page_text_answers() {
+        let mut svc = PdfService::start(|| Ok(MockBackend::default()), || {});
+        let doc = svc.open("a.pdf".into(), None);
+        wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
+        svc.find(doc, 1, 7, "HELLO".into(), SearchOptions::default());
+        match wait_for(&svc, |r| matches!(r, Response::Found { .. })) {
+            Response::Found {
+                page,
+                search,
+                result,
+                ..
+            } => {
+                assert_eq!((page, search), (1, 7));
+                assert_eq!(result.unwrap(), vec![Hit { start: 7, len: 5 }]);
+            }
+            _ => unreachable!(),
+        }
+        svc.page_text(doc, 0);
+        match wait_for(&svc, |r| matches!(r, Response::PageText { .. })) {
+            Response::PageText { result, .. } => assert_eq!(result.unwrap().chars.len(), 11),
+            _ => unreachable!(),
         }
     }
 

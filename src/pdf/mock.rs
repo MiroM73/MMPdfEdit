@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
+use super::text::PageText;
 use super::{Bitmap, DocId, DocInfo, OutlineItem, PageSize, PdfBackend, PdfError, RenderSpec};
 
 #[derive(Default)]
@@ -73,6 +74,15 @@ impl PdfBackend for MockBackend {
             item("Chapter 2", Some(2), vec![]),
             item("Appendix", None, vec![]),
         ])
+    }
+
+    /// Page 0 says "Hello world", page 1 "second hello"; the others have no text.
+    fn page_text(&mut self, _doc: DocId, page: usize) -> Result<PageText, PdfError> {
+        Ok(match page {
+            0 => super::text::sample("Hello world"),
+            1 => super::text::sample("second hello"),
+            _ => PageText::default(),
+        })
     }
 
     fn close(&mut self, _doc: DocId) {}

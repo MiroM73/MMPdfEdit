@@ -12,7 +12,12 @@ use pdfium_render::prelude::*;
 use super::{
     Bitmap, DocId, DocInfo, MAX_OUTLINE_DEPTH, MAX_OUTLINE_ITEMS, OutlineItem, PageSize,
     PdfBackend, PdfError, RenderSpec,
+    text::{MAX_PAGE_CHARS, PageText, TextChar, TextRect},
 };
+
+/// Page points are converted to device units of 1/64 point to keep the precision of PDFium's
+/// integer coordinate conversion.
+const TEXT_SCALE: f32 = 64.0;
 
 pub struct PdfiumBackend {
     pdfium: &'static Pdfium,
@@ -204,6 +209,46 @@ impl PdfBackend for PdfiumBackend {
         ))
     }
 
+    fn page_text(&mut self, doc: DocId, page: usize) -> Result<PageText, PdfError> {
+        let document = self.docs.get(&doc).ok_or(PdfError::NoSuchTarget)?;
+        let page = document
+            .pages()
+            .get(i32::try_from(page).map_err(|_| PdfError::NoSuchTarget)?)
+            .map_err(|_| PdfError::NoSuchTarget)?;
+        let text = page.text().map_err(|e| PdfError::Failed(e.to_string()))?;
+        // The boxes are in the (unrotated) user space of the page; PDFium's own page -> device
+        // conversion applies the rotation and the page box, and gives the top-left, y-down space.
+        let config = PdfRenderConfig::new().set_target_size(
+            (page.width().value * TEXT_SCALE).round() as i32,
+            (page.height().value * TEXT_SCALE).round() as i32,
+        );
+        let device = |x: PdfPoints, y: PdfPoints| {
+            page.points_to_pixels(x, y, &config)
+                .ok()
+                .map(|(px, py)| (px as f32 / TEXT_SCALE, py as f32 / TEXT_SCALE))
+        };
+        let mut chars = Vec::new();
+        for c in text.chars().iter().take(MAX_PAGE_CHARS) {
+            let ch = c.unicode_char().unwrap_or(char::REPLACEMENT_CHARACTER);
+            let rect = c
+                .loose_bounds()
+                .ok()
+                .and_then(|b| {
+                    let (ax, ay) = device(b.left(), b.bottom())?;
+                    let (bx, by) = device(b.right(), b.top())?;
+                    Some(TextRect {
+                        x0: ax.min(bx),
+                        y0: ay.min(by),
+                        x1: ax.max(bx),
+                        y1: ay.max(by),
+                    })
+                })
+                .unwrap_or_default();
+            chars.push(TextChar { ch, rect });
+        }
+        Ok(PageText { chars })
+    }
+
     fn close(&mut self, doc: DocId) {
         self.docs.remove(&doc);
     }
@@ -386,5 +431,62 @@ trailer<</Root 1 0 R/Size 10>>
         for p in [path, plain, cyclic] {
             let _ = std::fs::remove_file(p);
         }
+    }
+    /// Two pages with "Hello world" at (60, 100) on a MediaBox that does not start at 0, 0; the
+    /// second one rotated by 90 degrees.
+    fn text_pdf() -> String {
+        let content = "BT /F1 20 Tf 60 100 Td (Hello world) Tj ET";
+        let font = "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>";
+        format!(
+            "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[50 50 250 150]/Resources<</Font<</F1 {font}>>>>/Contents 4 0 R>>endobj
+4 0 obj<</Length {}>>stream
+{content}
+endstream
+endobj
+5 0 obj<</Type/Page/Parent 2 0 R/MediaBox[50 50 250 150]/Rotate 90/Resources<</Font<</F1 {font}>>>>/Contents 4 0 R>>endobj
+trailer<</Root 1 0 R/Size 6>>
+%%EOF
+",
+            content.len()
+        )
+    }
+
+    /// Needs `pdfium.dll` (skipped without it): the boxes of the characters are in the space of
+    /// the rotated page (top left, y down), also with a page box that does not start at 0, 0.
+    #[test]
+    fn page_text_boxes_follow_rotation_and_page_box() {
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            eprintln!("skipped, no PDFium");
+            return;
+        };
+        let path = write_temp("text", &text_pdf());
+        backend.open(1, &path, None).unwrap();
+        let upright = backend.page_text(1, 0).unwrap();
+        let text: String = upright.chars.iter().map(|c| c.ch).collect();
+        assert!(text.starts_with("Hello world"), "{text:?}");
+        assert_eq!(
+            crate::pdf::text::find(&upright, "WORLD", Default::default()).len(),
+            1
+        );
+        // "H": left edge 10 pt from the page edge, the baseline 50 pt from the top.
+        let h = upright.chars[0].rect;
+        assert!((h.x0 - 10.0).abs() < 2.0, "{h:?}");
+        assert!(h.y0 > 25.0 && h.y1 < 58.0 && h.y1 > 45.0, "{h:?}");
+        // The same page turned by 90 degrees clockwise: (x, y) becomes (100 - y, x).
+        let turned = backend.page_text(1, 1).unwrap();
+        let r = turned.chars[0].rect;
+        assert!(
+            (r.y0 - h.x0).abs() < 2.0 && (r.y1 - r.y0 - (h.x1 - h.x0)).abs() < 2.0,
+            "{r:?}"
+        );
+        assert!(
+            (r.x0 - (100.0 - h.y1)).abs() < 2.0 && (r.x1 - (100.0 - h.y0)).abs() < 2.0,
+            "{r:?}"
+        );
+        assert_eq!(backend.page_text(1, 9), Err(PdfError::NoSuchTarget));
+        let _ = std::fs::remove_file(path);
     }
 }
