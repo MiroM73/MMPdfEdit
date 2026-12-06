@@ -65,6 +65,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
   shared with the tab filter.
 - 2026-12-06: Preferences → Documents → Recent files: the number of remembered files is a setting (#29), 0..100,
   lowering it trims the list at once. Showing only the file name / hiding missing files split out as #45.
+- 2026-12-07: Find in all open documents (#38) – scope "All open documents" in the find bar, documents searched one
+  after another (shown tab first), results window grouped by document with page + snippet, click = tab + page + hit.
+  The results list asked for in #34 now exists (Whole words is still open there).
 
 ## Open ideas
 

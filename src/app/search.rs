@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use crate::app::document::DocView;
 use crate::app::*;
 use crate::pdf::service::CancelToken;
-use crate::pdf::text::{Hit, PageText, SearchOptions};
+use crate::pdf::text::{Found, Hit, PageText, SearchOptions, Snippet};
 use crate::pdf::{DocId, PageSize};
 
 /// How many pages of text are kept per document (the ones nearest to the current page).
@@ -52,18 +52,20 @@ pub(in crate::app) struct Reveal {
 #[derive(Default)]
 pub(in crate::app) struct FindState {
     /// Id of the search the answers belong to (0 = none yet).
-    search: u64,
-    query: String,
-    options: SearchOptions,
+    pub search: u64,
+    pub query: String,
+    pub options: SearchOptions,
     /// The search starts at the current page; `sent` pages were asked for so far.
     started_at: usize,
     sent: usize,
     answered: usize,
     pub running: bool,
     /// Hits by page, in page order.
-    hits: BTreeMap<usize, Vec<Hit>>,
+    pub hits: BTreeMap<usize, Vec<Hit>>,
+    /// The text around every hit (same shape as `hits`), for the results list.
+    pub snippets: BTreeMap<usize, Vec<Snippet>>,
     /// The hit the view is at: page and index in that page's list.
-    current: Option<(usize, usize)>,
+    pub current: Option<(usize, usize)>,
     /// The jobs sent (the oldest ones are long done); all are cancelled with the search.
     tokens: VecDeque<CancelToken>,
 }
@@ -368,29 +370,54 @@ impl App {
 
     pub(in crate::app) fn close_find(&mut self) {
         self.find_open = false;
-        if let Some(doc) = self.doc_mut() {
-            doc.clear_find();
-        }
+        self.stop_find_everywhere();
     }
 
     /// Starts a search for the text of the find box in the active document (at its current page).
     pub(in crate::app) fn start_find(&mut self) {
-        self.next_search += 1;
-        let id = self.next_search;
+        self.stop_find_everywhere();
         let options = SearchOptions {
             match_case: self.cfg.find_match_case,
         };
         let query = self.find_input.trim().to_owned();
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        if query.is_empty() || self.doc().is_none() {
             return;
+        }
+        if self.cfg.find_all_documents {
+            self.start_find_all(options);
+        } else {
+            self.begin_find(self.active, query, options);
+        }
+    }
+
+    /// Forgets the hits of every document and ends the search in all documents.
+    pub(in crate::app) fn stop_find_everywhere(&mut self) {
+        for doc in self.tabs.iter_mut().filter_map(|t| t.doc.as_mut()) {
+            doc.clear_find();
+        }
+        self.find_all.reset();
+    }
+
+    /// Starts the search of the document of tab `index` at its current page (the answers are
+    /// chained in `found_received`). Returns false when there is nothing to search.
+    pub(in crate::app) fn begin_find(
+        &mut self,
+        index: usize,
+        query: String,
+        options: SearchOptions,
+    ) -> bool {
+        self.next_search += 1;
+        let id = self.next_search;
+        let Some(doc) = self.tabs.get_mut(index).and_then(|t| t.doc.as_mut()) else {
+            return false;
         };
         doc.clear_find();
-        if query.is_empty() || doc.pages.is_empty() {
-            return;
+        if doc.pages.is_empty() {
+            return false;
         }
         doc.find = FindState {
             search: id,
-            query: query.clone(),
+            query,
             options,
             started_at: doc.current,
             running: true,
@@ -399,6 +426,7 @@ impl App {
         while doc.find.sent < FIND_WINDOW.min(doc.pages.len()) {
             send_next(doc, &self.pdf);
         }
+        true
     }
 
     /// F3 / Shift+F3 and the buttons of the bar: the next or the previous hit. Without a search
@@ -430,8 +458,11 @@ impl App {
         doc_id: DocId,
         page: usize,
         search: u64,
-        result: Result<Vec<Hit>, PdfError>,
+        result: Result<Vec<Found>, PdfError>,
     ) {
+        // Only the shown document jumps to its first hit; the others of a search in all
+        // documents just collect theirs (the view would move behind the user's back).
+        let active_id = self.doc().map(|d| d.id);
         let Some(doc) = self
             .tabs
             .iter_mut()
@@ -444,11 +475,13 @@ impl App {
             return; // an answer of an older search
         }
         // A page that could not be read is skipped; the search goes on.
-        if let Ok(hits) = result
-            && !hits.is_empty()
+        if let Ok(found) = result
+            && !found.is_empty()
         {
+            let (hits, snippets) = found.into_iter().map(|f| (f.hit, f.snippet)).unzip();
             doc.find.hits.insert(page, hits);
-            if doc.find.current.is_none() {
+            doc.find.snippets.insert(page, snippets);
+            if doc.find.current.is_none() && active_id == Some(doc_id) {
                 doc.show_hit((page, 0));
             }
         }
@@ -457,6 +490,9 @@ impl App {
             send_next(doc, &self.pdf);
         }
         doc.find.running = doc.find.answered < doc.pages.len();
+        if !doc.find.running {
+            self.find_all_finished(doc_id);
+        }
     }
 
     pub(in crate::app) fn text_received(
@@ -538,6 +574,28 @@ impl App {
                 self.cfg_dirty = true;
                 restart = true;
             }
+            let scope = if self.cfg.find_all_documents {
+                t!("find.scope_all")
+            } else {
+                t!("find.scope_doc")
+            };
+            egui::ComboBox::from_id_salt("find_scope")
+                .selected_text(scope)
+                .width(150.0)
+                .show_ui(ui, |ui| {
+                    for (all, key) in [(false, "find.scope_doc"), (true, "find.scope_all")] {
+                        if ui
+                            .selectable_value(&mut self.cfg.find_all_documents, all, t!(key))
+                            .clicked()
+                        {
+                            self.cfg_dirty = true;
+                            restart = true;
+                            if all {
+                                self.find_results.open();
+                            }
+                        }
+                    }
+                });
             for (forward, icon, key) in [
                 (false, "prev_page", "find.prev"),
                 (true, "next_page", "find.next"),
@@ -552,7 +610,15 @@ impl App {
                     step = Some(forward);
                 }
             }
-            if let Some(doc) = self.doc() {
+            if ui.button(t!("find.results")).clicked() {
+                self.find_results.open();
+            }
+            if self.cfg.find_all_documents && self.find_all.started {
+                ui.label(self.find_all_summary());
+                if self.find_all.running() {
+                    ui.add(egui::Spinner::new().size(14.0));
+                }
+            } else if let Some(doc) = self.doc() {
                 let find = &doc.find;
                 let query = self.find_input.trim();
                 if find.is_for(
@@ -611,7 +677,7 @@ impl DocView {
         self.find = FindState::default();
     }
 
-    fn show_hit(&mut self, at: (usize, usize)) {
+    pub(in crate::app) fn show_hit(&mut self, at: (usize, usize)) {
         if let Some(hit) = self.find.hit(at) {
             self.find.current = Some(at);
             self.reveal = Some(Reveal {

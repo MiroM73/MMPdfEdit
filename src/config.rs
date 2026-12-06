@@ -55,6 +55,8 @@ pub struct Config {
     pub tool: String,
     /// Find: match the case.
     pub find_match_case: bool,
+    /// Find: search all open documents (not only the active one).
+    pub find_all_documents: bool,
     /// Recently opened files, newest first.
     pub recent_files: Vec<String>,
     /// How many recent files are remembered (0 = none); Preferences → Documents.
@@ -70,6 +72,7 @@ pub struct Config {
     pub about_window: ToolWindowState,
     pub print_window: ToolWindowState,
     pub assoc_window: ToolWindowState,
+    pub find_results_window: ToolWindowState,
     /// Print dialog: the printer last used (empty = the default printer), the scaling, whether the
     /// annotations are printed, pages are turned to the paper and copies are collated.
     pub print_printer: String,
@@ -100,6 +103,7 @@ impl Default for Config {
             side_pane_width: 190.0,
             tool: "hand".into(),
             find_match_case: false,
+            find_all_documents: false,
             recent_files: Vec::new(),
             max_recent_files: DEFAULT_MAX_RECENT_FILES,
             restore_session: true,
@@ -109,6 +113,7 @@ impl Default for Config {
             about_window: ToolWindowState::default(),
             print_window: ToolWindowState::default(),
             assoc_window: ToolWindowState::default(),
+            find_results_window: ToolWindowState::default(),
             print_printer: String::new(),
             print_scaling: crate::print::Scaling::default(),
             print_annotations: true,

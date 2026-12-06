@@ -1,0 +1,192 @@
+//! The Find results window: the hits of the search grouped by document, each with the page and
+//! the text around it. A click shows the hit (activates its tab, goes to the page, highlights it).
+//! A tool window (see `native_window.rs`).
+
+use crate::app::native_window::{ToolSpec, ToolWindow};
+use crate::app::*;
+
+/// A line of the list.
+#[derive(Clone, Copy)]
+enum Row {
+    /// Header of a document with hits: tab and the number of hits.
+    Document(usize, usize),
+    /// A hit: tab, page, index in the page's list.
+    Hit(usize, usize, usize),
+    /// A tab whose document failed to open (shown with the reason).
+    NotSearched(usize),
+    /// The number of tabs whose document is not open yet (restored session).
+    NotOpened(usize),
+}
+
+impl App {
+    /// The lines of the list: documents with hits (in tab order), then the tabs not searched.
+    fn result_rows(&self) -> Vec<Row> {
+        let mut rows = Vec::new();
+        for (tab, t) in self.tabs.iter().enumerate() {
+            let Some(doc) = &t.doc else { continue };
+            if doc.find.total() == 0 {
+                continue;
+            }
+            rows.push(Row::Document(tab, doc.find.total()));
+            for (page, hits) in &doc.find.hits {
+                rows.extend((0..hits.len()).map(|i| Row::Hit(tab, *page, i)));
+            }
+        }
+        if self.cfg.find_all_documents && self.find_all.started {
+            let closed = || (0..self.tabs.len()).filter(|i| self.tabs[*i].doc.is_none());
+            let failed = |i: &usize| self.tabs[*i].error.is_some();
+            rows.extend(closed().filter(failed).map(Row::NotSearched));
+            let waiting = closed().filter(|i| !failed(i)).count();
+            if waiting > 0 {
+                rows.push(Row::NotOpened(waiting));
+            }
+        }
+        rows
+    }
+
+    pub(in crate::app) fn find_results_window(&mut self, ctx: &egui::Context) {
+        let native = self.cfg.separate_windows && !ctx.embed_viewports();
+        let spec = ToolSpec {
+            title: t!("results.title"),
+            default_size: [560.0, 420.0],
+            min_size: [320.0, 200.0],
+        };
+        let mut window = std::mem::replace(&mut self.find_results, ToolWindow::new("find_results"));
+        let mut state = std::mem::take(&mut self.cfg.find_results_window);
+        let before = state.clone();
+        let mut clicked = None;
+        if window.is_open() {
+            let rows = self.result_rows();
+            let summary = if self.find_input.trim().is_empty() {
+                t!("results.empty")
+            } else if self.cfg.find_all_documents && self.find_all.started {
+                self.find_all_summary()
+            } else if let Some(doc) = self.doc() {
+                if doc.find.total() == 0 && !doc.find.running {
+                    t!("find.none")
+                } else {
+                    t!("find.all_count", total = doc.find.total(), docs = 1)
+                }
+            } else {
+                String::new()
+            };
+            let this = &*self;
+            window.show(ctx, native, &spec, &mut state, |ui| {
+                ui.label(summary);
+                ui.separator();
+                clicked = this.results_list(ui, &rows);
+            });
+        }
+        self.find_results = window;
+        if state != before {
+            self.cfg_dirty = true;
+        }
+        self.cfg.find_results_window = state;
+        if let Some((tab, at)) = clicked {
+            self.show_result(tab, at);
+        }
+    }
+
+    /// The scrolling list (only the visible lines are built); returns the clicked hit.
+    fn results_list(&self, ui: &mut egui::Ui, rows: &[Row]) -> Option<(usize, (usize, usize))> {
+        let mut clicked = None;
+        let font = egui::TextStyle::Body.resolve(ui.style());
+        let height = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+        egui::ScrollArea::vertical().auto_shrink(false).show_rows(
+            ui,
+            height,
+            rows.len(),
+            |ui, range| {
+                for row in &rows[range] {
+                    match *row {
+                        Row::Document(tab, count) => {
+                            let name = self.tab_name(tab);
+                            ui.label(
+                                egui::RichText::new(t!(
+                                    "results.document",
+                                    name = name,
+                                    count = count
+                                ))
+                                .strong(),
+                            );
+                        }
+                        Row::NotSearched(tab) => {
+                            let reason = self.tabs[tab].error.clone().unwrap_or_default();
+                            let text = t!(
+                                "results.not_searched",
+                                name = self.tab_name(tab),
+                                reason = reason
+                            );
+                            ui.add(egui::Label::new(egui::RichText::new(text).weak()).truncate());
+                        }
+                        Row::NotOpened(count) => {
+                            let text = t!("results.not_opened", count = count);
+                            ui.add(egui::Label::new(egui::RichText::new(text).weak()).truncate());
+                        }
+                        Row::Hit(tab, page, i) => {
+                            let Some(doc) = self.tabs[tab].doc.as_ref() else {
+                                continue;
+                            };
+                            let Some(snippet) = doc.find.snippets.get(&page).and_then(|v| v.get(i))
+                            else {
+                                continue;
+                            };
+                            let job = snippet_job(ui, &font, page, snippet);
+                            let current = tab == self.active && doc.find.current == Some((page, i));
+                            let button = egui::Button::selectable(current, job);
+                            if ui.add(button).clicked() {
+                                clicked = Some((tab, (page, i)));
+                            }
+                        }
+                    }
+                }
+            },
+        );
+        clicked
+    }
+
+    fn tab_name(&self, tab: usize) -> String {
+        self.tabs[tab]
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+}
+
+/// "p. 3   …text before HIT text after…" with the hit highlighted.
+fn snippet_job(
+    ui: &egui::Ui,
+    font: &egui::FontId,
+    page: usize,
+    s: &crate::pdf::text::Snippet,
+) -> egui::text::LayoutJob {
+    let text = ui.visuals().text_color();
+    let format = |color: egui::Color32, background: egui::Color32| egui::TextFormat {
+        font_id: font.clone(),
+        color,
+        background,
+        ..Default::default()
+    };
+    let none = egui::Color32::TRANSPARENT;
+    let mut job = egui::text::LayoutJob::default();
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job.append(
+        &t!("results.page", page = page + 1),
+        0.0,
+        format(ui.visuals().weak_text_color(), none),
+    );
+    job.append("  ", 0.0, format(text, none));
+    job.append(&s.before, 0.0, format(text, none));
+    job.append(
+        &s.hit,
+        0.0,
+        format(
+            egui::Color32::BLACK,
+            egui::Color32::from_rgba_unmultiplied(255, 200, 0, 200),
+        ),
+    );
+    job.append(&s.after, 0.0, format(text, none));
+    job
+}

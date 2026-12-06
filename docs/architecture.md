@@ -332,7 +332,22 @@ HDC printing and page handles).
   (and clears the hits), "n of m" count (`m+` while running), match-case option (`Config::find_match_case`).
 - **Context menu** (`selection_menu`): right click on the selected text opens a menu (now: Copy; more actions
   for the selection are added there).
-- **Not yet:** selection across pages and Select All (#33), whole-word search and a results list (#34), the
+- **Find in all open documents (#38, `app/findall.rs`):** `Config::find_all_documents` (combo in the find bar). The
+  search runs over the open tabs **one document after another**, the shown tab first (`FindAll`: queue, `current`,
+  `done` / `total` for "document n of m"). Every document keeps its own `FindState` (per-page jobs as above), so its hits
+  are highlighted when its tab is shown; only the shown document jumps to its first hit (`found_received`), a background
+  tab never moves its view. `found_received` calls `find_all_finished` when a document is done (starts the next one);
+  `close_tab` calls `find_all_closed` so a closed document does not stall the queue. Any change of the query / options /
+  scope or closing the bar cancels every document (`stop_find_everywhere`). Tabs whose document is not open (restored
+  session, failed, password) are not searched and are listed as such. F3 / Shift+F3 and the "n of m" step through the
+  hits of the shown document; the bar shows "N hits in M documents (document n of m)".
+- **Snippets and the results window:** the worker answers `Response::Found` with `Vec<Found { hit, snippet }>`
+  (`text::find_with_snippets`: 40 chars on each side, whitespace collapsed, cuts marked with `…`, so the UI does not
+  need the page text). `FindState::snippets` mirrors `hits`. `dialogs/find_results.rs` is a `ToolWindow` (`Config::
+  find_results_window`, button *Results* in the bar) with one flat list (`Row`: document header, hit, not searched)
+  drawn with `ScrollArea::show_rows`; a click calls `show_result` (activate the tab, `show_hit`). It lists the hits
+  of the "This document" scope too.
+- **Not yet:** selection across pages and Select All (#33), whole-word search (#34; the results list exists since #38), the
   tools routed through the `Tool` trait (#32). A search keeps 4 page jobs with the worker (`FIND_WINDOW`) so its
   speed is not tied to the frame rate; the text of pages in view is never evicted from the cache.
 

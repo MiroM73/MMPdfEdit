@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
-use super::text::{self, Hit, PageText, SearchOptions};
+use super::text::{self, Found, PageText, SearchOptions};
 use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfBackend, PdfError, PrintId, RenderSpec};
 use crate::print::PrintSettings;
 
@@ -134,7 +134,7 @@ pub enum Response {
         doc: DocId,
         page: usize,
         search: u64,
-        result: Result<Vec<Hit>, PdfError>,
+        result: Result<Vec<Found>, PdfError>,
     },
     PrintStarted {
         id: PrintId,
@@ -456,7 +456,7 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             search: *search,
             result: b
                 .page_text(*doc, *page)
-                .map(|t| text::find(&t, query, *options)),
+                .map(|t| text::find_with_snippets(&t, query, *options)),
         }),
         Request::PrintStart { id, doc, settings } => Some(Response::PrintStarted {
             id: *id,
@@ -606,7 +606,9 @@ mod tests {
                 ..
             } => {
                 assert_eq!((page, search), (1, 7));
-                assert_eq!(result.unwrap(), vec![Hit { start: 7, len: 5 }]);
+                let found = result.unwrap();
+                assert_eq!(found.len(), 1);
+                assert_eq!(found[0].hit, super::text::Hit { start: 7, len: 5 });
             }
             _ => unreachable!(),
         }

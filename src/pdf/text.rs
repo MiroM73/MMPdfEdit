@@ -174,6 +174,84 @@ pub fn find(text: &PageText, query: &str, options: SearchOptions) -> Vec<Hit> {
     hits
 }
 
+/// Characters of context kept on each side of a hit in a snippet.
+pub const SNIPPET_CONTEXT: usize = 40;
+/// A hit longer than this is cut in its snippet (a phrase over several lines).
+const SNIPPET_HIT_MAX: usize = 80;
+
+/// The text around a hit for a results list: whitespace and line breaks are one space, `…` marks
+/// a cut.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Snippet {
+    pub before: String,
+    pub hit: String,
+    pub after: String,
+}
+
+/// A hit with its snippet (what the worker answers to a find job).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Found {
+    pub hit: Hit,
+    pub snippet: Snippet,
+}
+
+/// Collapses runs of whitespace / control characters into one space.
+fn collapse(chars: impl Iterator<Item = char>) -> String {
+    let mut out = String::new();
+    for c in chars {
+        if c.is_whitespace() || c.is_control() {
+            if !out.ends_with(' ') {
+                out.push(' ');
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The snippet of a hit: up to `context` chars on each side.
+pub fn snippet(text: &PageText, hit: Hit, context: usize) -> Snippet {
+    let len = text.chars.len();
+    let start = hit.start.min(len);
+    let end = (hit.start + hit.len).min(len);
+    let from = start.saturating_sub(context);
+    let to = (end + context).min(len);
+    let chars = |a: usize, b: usize| text.chars[a..b].iter().map(|c| c.ch);
+    let mut before = collapse(chars(from, start));
+    if from > 0 {
+        before.insert(0, '…');
+    } else {
+        before = before.trim_start().to_owned();
+    }
+    let mut matched = collapse(chars(start, end));
+    if matched.chars().count() > SNIPPET_HIT_MAX {
+        matched = matched.chars().take(SNIPPET_HIT_MAX).collect::<String>() + "…";
+    }
+    let mut after = collapse(chars(end, to));
+    if to < len {
+        after.push('…');
+    } else {
+        after = after.trim_end().to_owned();
+    }
+    Snippet {
+        before,
+        hit: matched,
+        after,
+    }
+}
+
+/// [`find`] with the snippet of every hit.
+pub fn find_with_snippets(text: &PageText, query: &str, options: SearchOptions) -> Vec<Found> {
+    find(text, query, options)
+        .into_iter()
+        .map(|hit| Found {
+            hit,
+            snippet: snippet(text, hit, SNIPPET_CONTEXT),
+        })
+        .collect()
+}
+
 /// A page of the given text, one 10 x 10 box per char on a single line (tests).
 #[cfg(test)]
 pub fn sample(text: &str) -> PageText {
@@ -223,6 +301,24 @@ mod tests {
     fn hits_do_not_overlap() {
         let t = sample("aaaa");
         assert_eq!(find(&t, "aa", SearchOptions::default()).len(), 2);
+    }
+
+    #[test]
+    fn snippets_keep_the_context_and_mark_the_cuts() {
+        let t = sample("alpha beta\r\ngamma delta epsilon");
+        let hit = find(&t, "gamma", SearchOptions::default())[0];
+        let s = snippet(&t, hit, 8);
+        assert_eq!(s.hit, "gamma");
+        assert_eq!(s.before, "…a beta ");
+        assert_eq!(s.after, " delta e…");
+        // Whole text in reach: no marks, edges trimmed.
+        let s = snippet(&t, hit, 100);
+        assert_eq!(s.before, "alpha beta ");
+        assert_eq!(s.after, " delta epsilon");
+        // A hit across a line break is one line; a long hit is cut.
+        let t = sample(&format!("x {}", "word ".repeat(40)));
+        let hit = Hit { start: 2, len: 150 };
+        assert!(snippet(&t, hit, 5).hit.ends_with('…'));
     }
 
     #[test]

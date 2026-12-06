@@ -11,6 +11,7 @@
 mod dialogs;
 mod document;
 mod engine;
+mod findall;
 mod native_window;
 mod printing;
 mod ribbon;
@@ -96,6 +97,9 @@ pub struct App {
     find_focus: bool,
     find_input: String,
     next_search: u64,
+    /// Find in all open documents: the documents still to search (see `findall.rs`).
+    find_all: findall::FindAll,
+    find_results: native_window::ToolWindow,
     /// The window title last sent.
     title: String,
     /// Running as administrator: drag and drop from a normal Explorer window does not work.
@@ -140,6 +144,8 @@ impl App {
             find_focus: false,
             find_input: String::new(),
             next_search: 0,
+            find_all: findall::FindAll::default(),
+            find_results: native_window::ToolWindow::new("find_results"),
             title: String::new(),
             elevated: crate::elevation::is_elevated(),
         };
@@ -263,6 +269,7 @@ impl eframe::App for App {
         self.preferences_window(&ctx);
         self.print_window(&ctx);
         self.assoc_window(&ctx);
+        self.find_results_window(&ctx);
         self.save_config(false);
         let session_pending = self.sync_session();
         // Keep the status message timeout and the delayed settings write running while idle.

@@ -72,7 +72,9 @@ impl App {
                 token.cancel();
             }
             doc.pane.release_thumbs();
+            doc.clear_find();
             self.pdf.close(doc.id);
+            self.find_all_closed(doc.id);
         }
         // A document that is being opened is closed when its answer arrives (`document_opened`).
         if index < self.active || self.active >= self.tabs.len() {
