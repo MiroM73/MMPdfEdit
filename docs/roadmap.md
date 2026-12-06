@@ -24,15 +24,17 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #8 | Dark pages (render-time inversion) + UI theme check | done |
 | #9 | Password-protected PDFs (open) | done |
 | #10 | Printing (Win32) | done |
-| #11 | Command line `--page`, `--print`; `.pdf` file association | open |
+| #11 | Command line `--page`, `--print`; `.pdf` file association | done |
 | #23 | Ship `pdfium.dll`, third-party notices, updater handles the DLL | done (updater part → #42) |
 | #42 | Update check and in-place updater that also replaces `pdfium.dll` | open |
-| #24 | Viewer: keep old tiles as a placeholder while new ones render (no white flash on zoom) | open |
-| #25 | Viewer: keyboard scrolling (arrow keys, Home / End, Space) | partly (arrows, Space, wheel in single page) |
-| #26 | PDFium per-document cache grows with the pages touched (~0.5 MB per page) | open |
+| #24 | Viewer: keep old tiles as a placeholder while new ones render (no white flash on zoom) | done (previews for fast scrolling → #44) |
+| #25 | Viewer: keyboard scrolling (arrow keys, Home / End, Space) | done (text-field key conflict → #43) |
+| #26 | PDFium per-document cache grows with the pages touched (~0.5 MB per page) | done |
 | #28 | Recent Files: filter the list by typed text (like Show Sorted Tabs) | open |
 | #29 | Preferences: configurable number of recent files (and related options) | open |
-| #37 | Bookmarks pane follows the current page: highlight (and scroll to) the current bookmark | open |
+| #37 | Bookmarks pane follows the current page: highlight (and scroll to) the current bookmark | done |
+| #43 | Shortcut registry steals keys from focused text fields (Ctrl+End, PageUp ...) | open |
+| #44 | Viewer: low-resolution page previews as a placeholder for fast scrolling | open |
 | #38 | Find in all open documents (results grouped by document) | open |
 | #39 | Find in the PDF files of a folder and its subfolders | open |
 
