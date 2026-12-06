@@ -1,0 +1,43 @@
+# MM PdfEdit – A PDF reader and editor modelled on PDF-XChange Editor
+
+> **This program was created entirely by AI.** Everything in this repository – the source code,
+> program logic, architecture, user interface design, translations, tests, build and release
+> scripts and the documentation – was created by **Claude Opus 5.5** (model ID `claude-opus-5-5`),
+> a large language model by [Anthropic](https://www.anthropic.com). The project owner only
+> specified the requirements and gave feedback; he did not write the code.
+> The code was compiled and tested (unit tests and checks in the running application) during
+> generation. Review it like any other third-party code before using it in production.
+
+A desktop application in Rust (egui/eframe). A PDF reader and editor modelled on PDF-XChange Editor, with the look of the MM family (RusTrace, MM PortLens). It is built modularly so features can be added one by one. _Work in progress – see [requirements and open questions](docs/requirements-questions.md)._
+
+[![CI](https://github.com/MiroM73/MMPdfEdit/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/MiroM73/MMPdfEdit/actions/workflows/ci.yml)
+
+## At a glance
+
+- light / dark / system theme, UI zoom (Ctrl + plus / minus)
+- [translatable user interface](docs/languages.md) (English, Slovenčina, Čeština, Deutsch) – no recompiling
+- settings in `%APPDATA%\MMPdfEdit\config.json`
+
+## Documentation
+
+- [Languages and translations](docs/languages.md)
+- [Development: tests, checks, CI](docs/development.md)
+- [Making a release](docs/releasing.md)
+- [Source layout and conventions](docs/source-layout.md)
+- [Reusing code from the sibling projects](docs/reuse.md)
+- [Architecture](docs/architecture.md) · [History](docs/history.md) · [Roadmap](docs/roadmap.md)
+
+## Build
+
+```
+cargo build --release      # target\release\mmpdfedit.exe
+cargo test
+```
+
+Needs the Rust toolchain; on Windows the Visual Studio C++ build tools and the Windows SDK
+(`rc.exe` embeds the icon). The C runtime is linked statically, so the exe runs without the
+Visual C++ Redistributable.
+
+## License
+
+[The Unlicense](LICENSE) – public domain.
