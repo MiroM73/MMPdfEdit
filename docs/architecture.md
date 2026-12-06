@@ -77,8 +77,9 @@ HDC printing and page handles).
   A panic inside the engine becomes an error answer for that job instead of killing the thread.
   Tests use `pdf/mock.rs` (no DLL); `pdfium.rs` has one real-engine test that skips itself without the DLL.
 - **Commands** (`src/commands.rs`): `COMMANDS` is the single list (id, label key, icon, ribbon tab + group,
-  menu, shortcut, enabled predicate, `Action`). The File and Help menus and the keyboard shortcuts are
-  generated from it (`app/engine.rs`); the ribbon and the shortcuts window will be generated from it in #5.
+  shortcut, enabled predicate, `Action`). The ribbon (`app/ribbon.rs`, #5) and the keyboard
+  shortcuts (`app/engine.rs`) are generated from it (the menu bar was removed); the shortcuts window
+  will be generated from it later.
   Handlers are not stored in the table: `App::run_action` executes the `Action`. Tests: unique ids and
   shortcuts, every key exists in the built-in languages.
 - **Tools** (`src/tools.rs`): `Tool` receives `PointerEvent`s in page coordinates (points, origin top left)
@@ -89,8 +90,8 @@ HDC printing and page handles).
   inverted (page delete / insert / reorder) store a snapshot of the saved document. The stack has a
   **byte budget** (`Config::undo_budget_mb`, default 256 MB): the oldest entries are dropped first, the
   newest is always kept. The entry enum arrives with the first edits (#12).
-- Not yet: region / tile rendering (`render` returns a whole page of an exact size, #3), the ribbon and the
-  shortcuts window generated from the registry (#5), `pdfium-render` patch (incremental save, HDC printing – #14, #10), see the spike section.
+- Not yet: the shortcuts window generated from the registry, `pdfium-render` patch (incremental save,
+  HDC printing – #14, #10), see the spike section. (Tile rendering came with #3, the ribbon with #5.)
 
 ## Document view (issue #3)
 
@@ -109,8 +110,9 @@ HDC printing and page handles).
   meet exactly.
 - **Viewer** (`app/viewer.rs`): an `egui::ScrollArea::show_viewport`; per frame it asks for the tiles that
   touch the viewport (High) and half a viewport around it (Normal), draws the cached ones, and **cancels**
-  the pending requests that are no longer wanted. Zoom changes keep the middle of the view; tiles of
-  another zoom are dropped. Ctrl + mouse wheel / pinch zoom the document (`zoom_delta`), View menu has
+  the pending requests that are no longer wanted; a tile that still arrives after its request was
+  cancelled (already running, or the tab was left) is not cached (#31). Zoom changes keep the middle of the view; tiles of
+  another zoom are dropped. Ctrl + mouse wheel / pinch zoom the document (`zoom_delta`), the View tab of the ribbon has
   Zoom In / Out, Actual Size (Ctrl+1), Fit Page (Ctrl+2), Fit Width (Ctrl+3), Single / Continuous, page
   navigation (PageUp / PageDown, Ctrl+Home / Ctrl+End). The settings (`view_continuous`, `zoom_mode`,
   `zoom_percent`) are remembered in the config; the status bar shows the page and the zoom.
@@ -135,7 +137,8 @@ HDC printing and page handles).
   opened (`opening`), waits for its first activation (restored session) or has an `error` (the viewer then
   shows the message and an *Open again* button). The strip: click selects, middle click / x closes, drag
   reorders; the button at the start of the strip (Show Sorted Tabs) lists all tabs alphabetically, with a text box that narrows the list (case-insensitive, Enter picks the first match); with many tabs the strip scrolls (solid scroll bar in its own row) and the active tab is scrolled into view when it is opened, switched or moved. Ctrl+W closes, Ctrl+Tab / Ctrl+Shift+Tab switch (registry commands). Opening a file that is
-  already open shows its tab (`path_key`: canonical, no `\?\` prefix, case-insensitive on Windows).
+  already open shows its tab (`path_key`: canonical – only made absolute when the file is missing –, without the `\\?\`
+  prefix (`\\?\UNC\` → `\\`, `strip_verbatim`, #30), case-insensitive on Windows).
   File → Open takes several files; `mmpdfedit a.pdf b.pdf` and dropping several files open all of them.
 - **A bad file does not take the others down:** an open error, or an engine error / caught panic while
   rendering (`Rendered { Err }`; cancelled jobs send no answer, so an error is always real) only marks that tab

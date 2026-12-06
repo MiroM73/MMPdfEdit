@@ -386,8 +386,27 @@ mod tests {
         assert_eq!(path_key(&file), path_key(&other));
         if cfg!(windows) {
             assert_eq!(path_key(&file), path_key(&dir.join("DOC.PDF")));
-            assert!(!path_key(&file).starts_with(r"\?\"));
+            assert!(!path_key(&file).starts_with(r"\\"), "{}", path_key(&file));
         }
+        // A file that is gone (Recent Files, restored session) keeps the key it had.
+        let existing = path_key(&file);
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(path_key(&file), existing);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn verbatim_prefix_is_removed() {
+        use crate::app::document::strip_verbatim;
+        assert_eq!(strip_verbatim(r"\\?\C:\a\b.pdf"), r"C:\a\b.pdf");
+        assert_eq!(
+            strip_verbatim(r"\\?\UNC\server\share\b.pdf"),
+            r"\\server\share\b.pdf"
+        );
+        assert_eq!(
+            strip_verbatim(r"\\server\share\b.pdf"),
+            r"\\server\share\b.pdf"
+        );
+        assert_eq!(strip_verbatim("/home/a.pdf"), "/home/a.pdf");
     }
 }

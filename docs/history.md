@@ -25,6 +25,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
   documents, page display) and tool windows that can leave the main window.
 - 2026-12-06: single page mode scrolls with the wheel / arrow keys / Space and turns pages at the page
   end (#25 partly); the tab strip moved under the ribbon.
+- 2026-12-06: review fixes – `path_key` strips the real `\\?\` prefix, so a missing file keeps the key
+  of the existing one (#30); a tile that arrives after its request was cancelled (tab left, view moved
+  on) is not cached (#31); stale notes in `docs/architecture.md`, #27 added to the roadmap.
 
 ## Open ideas
 

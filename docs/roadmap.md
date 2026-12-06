@@ -56,5 +56,9 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #22 | Optional Tesseract engine | open |
 
 ## Later / ideas
+| Issue | What | Status |
+|-------|------|--------|
+| #27 | Run PDFium in a separate process (a crash or hang affects only one document) | open |
+
 Facing and split views, rotate view, Word / Excel export, more annotation types, signatures,
 Linux / macOS builds.

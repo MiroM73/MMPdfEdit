@@ -1,5 +1,5 @@
 //! The command registry as seen from the UI: running commands, keyboard shortcuts and the
-//! the command state (the answers of the PDF worker are handled in `document.rs`).
+//! command state (the answers of the PDF worker are handled in `document.rs`).
 
 use crate::app::*;
 use crate::view::ZoomMode;

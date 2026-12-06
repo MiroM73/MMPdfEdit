@@ -1,7 +1,7 @@
 //! The command registry: **one list** every part of the UI is built from.
 //!
-//! A command is declared once in [`COMMANDS`]; the menus, the keyboard shortcuts and (issue #5) the
-//! ribbon and the shortcuts window are generated from it, so a new feature registers its command
+//! A command is declared once in [`COMMANDS`]; the ribbon and the keyboard shortcuts (and later the
+//! shortcuts window) are generated from it, so a new feature registers its command
 //! here and appears everywhere. Handlers are not stored in the table: a command names an
 //! [`Action`] and `App::run_action` executes it (keeps this module free of the UI state and the
 //! table a plain `const`).

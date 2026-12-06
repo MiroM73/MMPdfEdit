@@ -94,16 +94,31 @@ impl DocTab {
     }
 }
 
-/// The key two paths of the same file share: absolute, without the `\?\` prefix, on Windows
-/// case-insensitive.
+/// The key two paths of the same file share: absolute, without the `\\?\` prefix, on Windows
+/// case-insensitive. An existing file (canonicalized) and a missing one (only made absolute) get
+/// the same key.
 pub(in crate::app) fn path_key(path: &Path) -> String {
     let full = std::fs::canonicalize(path)
         .or_else(|_| std::path::absolute(path))
         .unwrap_or_else(|_| path.to_path_buf());
-    let text = full.to_string_lossy();
-    let text = text.strip_prefix(r"\?\").unwrap_or(&text);
+    let text = strip_verbatim(&full.to_string_lossy());
     if cfg!(windows) {
         text.to_lowercase()
+    } else {
+        text
+    }
+}
+
+/// Removes the Windows verbatim prefix `canonicalize` adds: `\\?\C:\a` → `C:\a`,
+/// `\\?\UNC\server\share` → `\\server\share`.
+pub(in crate::app) fn strip_verbatim(text: &str) -> String {
+    if let Some(rest) = text
+        .strip_prefix(r"\\?\UNC\")
+        .or_else(|| text.strip_prefix(r"\\?\unc\"))
+    {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        rest.to_owned()
     } else {
         text.to_owned()
     }
@@ -279,8 +294,11 @@ impl App {
         };
         let tab = &mut self.tabs[index];
         let Some(doc) = tab.doc.as_mut() else { return };
-        doc.pending.remove(&spec);
+        // A tile nobody waits for any more (the view moved on, or the tab was left and released
+        // its textures while the tile was being rendered) is not kept.
+        let wanted = doc.pending.remove(&spec).is_some();
         let bmp = match result {
+            Ok(_) if !wanted => return,
             Ok(bmp) => bmp,
             // A page that is not there any more: nothing to show, nothing wrong.
             Err(PdfError::NoSuchTarget) => return,
