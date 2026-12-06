@@ -116,6 +116,7 @@ impl App {
         let to_active = std::mem::take(&mut self.scroll_to_active_tab);
         ui.horizontal(|ui| {
             let list = ui.menu_button("≡", |ui| {
+                ui.set_min_width(320.0);
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut self.tab_filter)
                         .hint_text(t!("tab.filter"))
@@ -130,8 +131,14 @@ impl App {
                 }
                 // Enter chooses the first match.
                 let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                // The size depends on all tabs, not on the filtered ones: a popup that shrank for a
+                // short result would stay small when the filter is cleared.
+                let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
+                let height = (sorted.len() as f32 * row).min(400.0);
                 egui::ScrollArea::vertical()
-                    .max_height(400.0)
+                    .min_scrolled_height(height)
+                    .max_height(height)
+                    .auto_shrink([false, false])
                     .show(ui, |ui| {
                         for (n, (i, name)) in shown.iter().enumerate() {
                             let clicked = ui.selectable_label(*i == self.active, name).clicked();
