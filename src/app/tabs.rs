@@ -94,64 +94,83 @@ impl App {
         let mut select = None;
         let mut close = None;
         let mut moved = None;
+        // All tabs in alphabetical order (the strip itself keeps the opening order).
+        let mut sorted: Vec<(usize, String)> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (i, t.name()))
+            .collect();
+        sorted.sort_by_cached_key(|(_, name)| name.to_lowercase());
         // The scroll bar takes its own row instead of floating over the tab names.
         ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
         let to_active = std::mem::take(&mut self.scroll_to_active_tab);
-        egui::ScrollArea::horizontal()
-            .id_salt("tab_strip")
-            .auto_shrink([false, true])
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let mut rects = Vec::new();
-                    let mut dragged = None;
-                    for (i, tab) in self.tabs.iter().enumerate() {
-                        let mut name = tab.name();
-                        if name.chars().count() > 28 {
-                            name = name.chars().take(27).collect::<String>() + "…";
-                        }
-                        if tab.error.is_some() {
-                            name = format!("⚠ {name}");
-                        }
-                        let label = egui::Button::new(name)
-                            .selected(i == self.active)
-                            .sense(egui::Sense::click_and_drag());
-                        let r = ui
-                            .add(label)
-                            .on_hover_text(tab.path.to_string_lossy().as_ref());
-                        if to_active && i == self.active {
-                            // A new, switched or moved tab is brought into view.
-                            r.scroll_to_me(Some(egui::Align::Center));
-                        }
-                        if r.clicked() {
-                            select = Some(i);
-                        }
-                        if r.middle_clicked() {
-                            close = Some(i);
-                        }
-                        if r.drag_stopped() {
-                            dragged = Some(i);
-                        }
-                        rects.push(r.rect);
-                        let x = ui
-                            .add(egui::Button::new("×").small().frame(false))
-                            .on_hover_text(t!("tab.close"));
-                        if x.clicked() {
-                            close = Some(i);
-                        }
-                        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let list = ui.menu_button("≡", |ui| {
+                for (i, name) in &sorted {
+                    if ui.selectable_label(*i == self.active, name).clicked() {
+                        select = Some(*i);
+                        ui.close();
                     }
-                    if let (Some(from), Some(pos)) =
-                        (dragged, ui.input(|i| i.pointer.interact_pos()))
-                    {
-                        // The tab under the pointer when the drag ended.
-                        let to = rects
-                            .iter()
-                            .position(|r| pos.x < r.right())
-                            .unwrap_or(rects.len() - 1);
-                        moved = Some((from, to));
-                    }
-                });
+                }
             });
+            list.response.on_hover_text(t!("tab.sorted"));
+            egui::ScrollArea::horizontal()
+                .id_salt("tab_strip")
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let mut rects = Vec::new();
+                        let mut dragged = None;
+                        for (i, tab) in self.tabs.iter().enumerate() {
+                            let mut name = tab.name();
+                            if name.chars().count() > 28 {
+                                name = name.chars().take(27).collect::<String>() + "…";
+                            }
+                            if tab.error.is_some() {
+                                name = format!("⚠ {name}");
+                            }
+                            let label = egui::Button::new(name)
+                                .selected(i == self.active)
+                                .sense(egui::Sense::click_and_drag());
+                            let r = ui
+                                .add(label)
+                                .on_hover_text(tab.path.to_string_lossy().as_ref());
+                            if to_active && i == self.active {
+                                // A new, switched or moved tab is brought into view.
+                                r.scroll_to_me(Some(egui::Align::Center));
+                            }
+                            if r.clicked() {
+                                select = Some(i);
+                            }
+                            if r.middle_clicked() {
+                                close = Some(i);
+                            }
+                            if r.drag_stopped() {
+                                dragged = Some(i);
+                            }
+                            rects.push(r.rect);
+                            let x = ui
+                                .add(egui::Button::new("×").small().frame(false))
+                                .on_hover_text(t!("tab.close"));
+                            if x.clicked() {
+                                close = Some(i);
+                            }
+                            ui.add_space(4.0);
+                        }
+                        if let (Some(from), Some(pos)) =
+                            (dragged, ui.input(|i| i.pointer.interact_pos()))
+                        {
+                            // The tab under the pointer when the drag ended.
+                            let to = rects
+                                .iter()
+                                .position(|r| pos.x < r.right())
+                                .unwrap_or(rects.len() - 1);
+                            moved = Some((from, to));
+                        }
+                    });
+                });
+        });
         if let Some(i) = close {
             self.close_tab(i);
         } else if let Some((from, to)) = moved {

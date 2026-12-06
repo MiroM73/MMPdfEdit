@@ -87,3 +87,4 @@ tab.reopen = Otvoriť znova
 tab.crashed = Program sa počas práce s týmto dokumentom neočakávane ukončil. Neotvára sa automaticky.
 status.restored_after_crash = Posledná relácia sa neočakávane skončila: aktívny dokument sa neotvára automaticky.
 error.session_save = Reláciu sa nepodarilo uložiť: {error}
+tab.sorted = Zobraziť karty podľa abecedy
