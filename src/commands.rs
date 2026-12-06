@@ -114,6 +114,8 @@ pub enum Action {
     Find,
     FindNext,
     FindPrev,
+    DarkPages,
+    DarkKeepImages,
 }
 
 /// What the enabled / checked predicates may look at. Extended as features need it.
@@ -132,6 +134,10 @@ pub struct CommandState {
     pub side_pane_visible: bool,
     /// The Select Text tool is active (otherwise the Hand tool).
     pub select_text: bool,
+    /// The active document is shown with inverted lightness (night reading) and whether the
+    /// pictures keep their colours then.
+    pub dark_pages: bool,
+    pub dark_keep_images: bool,
 }
 
 pub struct Command {
@@ -190,6 +196,18 @@ fn is_select_text(s: &CommandState) -> bool {
 
 fn is_hand(s: &CommandState) -> bool {
     !s.select_text
+}
+
+fn is_dark_pages(s: &CommandState) -> bool {
+    s.dark_pages
+}
+
+fn is_dark_keep_images(s: &CommandState) -> bool {
+    s.dark_keep_images
+}
+
+fn has_dark_pages(s: &CommandState) -> bool {
+    s.has_document && s.dark_pages
 }
 
 fn is_side_pane_visible(s: &CommandState) -> bool {
@@ -412,6 +430,28 @@ pub const COMMANDS: &[Command] = &[
         has_document,
         Some(is_continuous),
         Action::ContinuousScroll,
+    ),
+    cmd(
+        "view.dark_pages",
+        "menu.view.dark_pages",
+        "dark_pages",
+        Tab::View,
+        "group.page_display",
+        key(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::D),
+        has_document,
+        Some(is_dark_pages),
+        Action::DarkPages,
+    ),
+    cmd(
+        "view.dark_keep_images",
+        "menu.view.dark_keep_images",
+        "keep_images",
+        Tab::View,
+        "group.page_display",
+        None,
+        has_dark_pages,
+        Some(is_dark_keep_images),
+        Action::DarkKeepImages,
     ),
     cmd(
         "view.side_pane",

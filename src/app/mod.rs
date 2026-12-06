@@ -28,6 +28,7 @@ use eframe::egui;
 use crate::commands::{self, Action, CommandState};
 use crate::config::Config;
 use crate::pdf::PdfError;
+use crate::pdf::dark::Dark;
 use crate::pdf::pdfium::PdfiumBackend;
 use crate::pdf::service::{PdfService, Response};
 use crate::session::Session;

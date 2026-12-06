@@ -182,6 +182,7 @@ mod tests {
                 w: 4,
                 h: 6,
             },
+            dark: Default::default(),
         }
     }
 

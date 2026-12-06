@@ -287,3 +287,21 @@ HDC printing and page handles).
 - **Not yet:** selection across pages and Select All (#33), whole-word search and a results list (#34), the
   tools routed through the `Tool` trait (#32). A search keeps 4 page jobs with the worker (`FIND_WINDOW`) so its
   speed is not tied to the frame rate; the text of pages in view is never evicted from the cache.
+
+## Dark pages (issue #8)
+- **Where:** a post-process of the rendered tile **on the worker thread**: `RenderSpec::dark` (`pdf::dark::Dark`: Off /
+  Invert / KeepImages) is part of the tile key, so a toggle needs no special invalidation (`DocTab::release_tiles`
+  just drops the old ones at once). `PdfiumBackend::render` renders as before and then calls
+  `dark::invert_lightness`. Thumbnails stay as the paper looks (`dark` Off).
+- **The maths:** HSL `L -> 1 - L` with hue and saturation kept is `c' = 255 + c - max - min` per channel (white <->
+  black, a pure colour stays, applying it twice gives the original); alpha is untouched.
+- **Keep pictures:** the image objects of the page (`FPDFPage` objects of type image) are turned into pixel
+  rectangles of the tile with PDFium's own page -> device conversion (rotation, page box right, like the text boxes),
+  clipped to the tile (`dark::clip_to_tile`); their original pixels are copied before the inversion and put back.
+  Known limits: only top-level page objects are looked at (an image inside a Form XObject is inverted), and the
+  rectangles are collected for every tile (could be cached per page).
+- **State:** `DocTab::dark` (per document), saved in `session.json` (`SessionEntry::dark`); `Config::dark_start` (on / off as
+  the last document was left) and `Config::dark_keep_images` (the last picture choice) give the start value of newly
+  opened documents (like the zoom); the combine / toggle rules are the pure `Dark::new` / `toggled` / `toggled_images`. Commands `view.dark_pages`
+  (toggle) and `view.dark_keep_images` (enabled while dark pages are on) in the View tab, page display group.
+  A page whose tiles are not there yet is drawn black instead of white while dark.

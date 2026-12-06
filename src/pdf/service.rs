@@ -408,6 +408,7 @@ mod tests {
             width: w,
             height: h,
             tile: Tile { x: 0, y: 0, w, h },
+            dark: Default::default(),
         }
     }
 

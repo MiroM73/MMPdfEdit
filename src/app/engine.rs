@@ -15,6 +15,11 @@ impl App {
             tab_count: self.tabs.len(),
             side_pane_visible: self.cfg.side_pane_visible,
             select_text: self.select_tool_active(),
+            dark_pages: self.tabs.get(self.active).is_some_and(|t| t.dark.is_on()),
+            dark_keep_images: self
+                .tabs
+                .get(self.active)
+                .is_some_and(|t| t.dark == Dark::KeepImages),
         }
     }
 
@@ -35,6 +40,8 @@ impl App {
             Action::FitWidth => self.set_zoom_mode(ZoomMode::FitWidth),
             Action::SinglePage => self.set_continuous(false),
             Action::ContinuousScroll => self.set_continuous(true),
+            Action::DarkPages => self.toggle_dark_pages(),
+            Action::DarkKeepImages => self.toggle_dark_keep_images(),
             Action::NextPage => self.go_relative(1),
             Action::PrevPage => self.go_relative(-1),
             Action::FirstPage => self.go_to_page(0),

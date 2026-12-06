@@ -259,6 +259,7 @@ impl App {
                         page: t.page(),
                         zoom_mode: zoom_mode.to_owned(),
                         zoom_percent,
+                        dark: t.dark.to_config().to_owned(),
                     }
                 })
                 .collect(),
@@ -283,7 +284,9 @@ impl App {
                 continue;
             }
             let zoom = ZoomMode::from_config(&e.zoom_mode, e.zoom_percent);
-            self.tabs.push(DocTab::new(path, zoom, e.page));
+            let mut tab = DocTab::new(path, zoom, e.page);
+            tab.dark = Dark::from_config(&e.dark);
+            self.tabs.push(tab);
         }
         // The active tab of the session (counted before files that no longer exist were dropped).
         let wanted = last

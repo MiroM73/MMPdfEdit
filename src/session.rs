@@ -22,6 +22,8 @@ pub struct SessionEntry {
     /// Zoom of the document, as `ZoomMode::to_config`.
     pub zoom_mode: String,
     pub zoom_percent: f32,
+    /// Dark pages of the document, as `Dark::to_config`.
+    pub dark: String,
 }
 
 impl Default for SessionEntry {
@@ -31,6 +33,7 @@ impl Default for SessionEntry {
             page: 0,
             zoom_mode: "fit_width".into(),
             zoom_percent: 100.0,
+            dark: "off".into(),
         }
     }
 }
@@ -105,6 +108,7 @@ mod tests {
         std::fs::write(&file, r#"{ "tabs": [ { "path": "b.pdf" } ] }"#).unwrap();
         let loaded = Session::load_from(&file);
         assert_eq!(loaded.tabs[0].zoom_mode, "fit_width");
+        assert_eq!(loaded.tabs[0].dark, "off");
         assert!(!loaded.running);
         std::fs::write(&file, "{ not json").unwrap();
         assert_eq!(Session::load_from(&file), Session::default());

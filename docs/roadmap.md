@@ -21,7 +21,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #5 | Ribbon (custom panel) with embedded SVG icons, status bar with page navigation and zoom | done |
 | #6 | Side panes: Thumbnails and Bookmarks (plan: `docs/issues/05-thumbnails-and-bookmarks.md`) | done |
 | #7 | Search, select and copy text (Select Text / Hand tools, Find bar, background search) | done |
-| #8 | Dark pages (render-time inversion) + UI theme check | open |
+| #8 | Dark pages (render-time inversion) + UI theme check | done |
 | #9 | Password-protected PDFs (open) | open |
 | #10 | Printing (Win32) | open |
 | #11 | Command line `--page`, `--print`; `.pdf` file association | open |

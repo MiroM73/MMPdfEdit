@@ -69,6 +69,13 @@ impl App {
 
         let view_mode = self.view_mode();
         let zoom_mode = self.zoom_mode();
+        let dark = self.tabs.get(self.active).map_or(Dark::Off, |t| t.dark);
+        // What a blank page looks like until its tiles arrive (the inverted white).
+        let paper = if dark.is_on() {
+            egui::Color32::BLACK
+        } else {
+            egui::Color32::WHITE
+        };
         let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
             return;
         };
@@ -242,8 +249,7 @@ impl App {
                     prect.size(),
                 );
                 on_screen_pages.push(search::PageOnScreen::new(page, on_screen, doc.pages[page]));
-                ui.painter()
-                    .rect_filled(on_screen, 0.0, egui::Color32::WHITE);
+                ui.painter().rect_filled(on_screen, 0.0, paper);
                 ui.painter().rect_stroke(
                     on_screen,
                     0.0,
@@ -264,6 +270,7 @@ impl App {
                         width: pw,
                         height: ph,
                         tile,
+                        dark,
                     };
                     wanted.insert(spec);
                     if let Some(texture) = doc.tiles.get(&spec) {

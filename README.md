@@ -22,6 +22,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - several documents in tabs (reorder, middle click closes, Ctrl+W / Ctrl+Tab), recent files, the last session is
   restored at start, and opening a PDF while the program runs adds a tab to the running window; a bad file
   only affects its own tab
+- dark pages (View → Dark Pages, Ctrl+Shift+D): lightness inverted with the hue kept, pictures optionally untouched; per document, remembered
 - text: Select Text tool (drag, double click = word, Ctrl+C, right-click menu), Find bar (Ctrl+F, Enter / F3, hits highlighted, "n of m"), Hand tool
 - side panes (F4): Thumbnails (rendered lazily, click to go to the page) and Bookmarks (outline tree, expand /
   collapse all, find box)

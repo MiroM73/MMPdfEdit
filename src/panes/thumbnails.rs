@@ -86,6 +86,8 @@ fn thumb_spec(doc: DocId, page: usize, width_px: u32, height_px: u32) -> RenderS
             w: width_px,
             h: height_px,
         },
+        // The thumbnails stay as the paper looks.
+        dark: Default::default(),
     }
 }
 

@@ -35,6 +35,10 @@ pub struct Config {
     /// "fit_page", "fit_width" or "percent" (then `zoom_percent` is used).
     pub zoom_mode: String,
     pub zoom_percent: f32,
+    /// A newly opened document starts with dark pages as the last one was left (on / off) ...
+    pub dark_start: bool,
+    /// ... and the pictures keep their colours (the last choice, also while dark pages are off).
+    pub dark_keep_images: bool,
     /// Memory of the cache of rendered page tiles (textures), in MB.
     pub tile_cache_mb: u32,
     /// Memory of the cache of the thumbnails (textures) of one document, in MB.
@@ -73,6 +77,8 @@ impl Default for Config {
             view_continuous: true,
             zoom_mode: "fit_width".into(),
             zoom_percent: 100.0,
+            dark_start: false,
+            dark_keep_images: false,
             tile_cache_mb: 128,
             thumb_cache_mb: 32,
             ribbon_tab: "home".into(),

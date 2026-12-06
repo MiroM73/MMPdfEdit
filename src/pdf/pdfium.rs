@@ -12,6 +12,7 @@ use pdfium_render::prelude::*;
 use super::{
     Bitmap, DocId, DocInfo, MAX_OUTLINE_DEPTH, MAX_OUTLINE_ITEMS, OutlineItem, PageSize,
     PdfBackend, PdfError, RenderSpec,
+    dark::{self, Dark, PixelRect},
     text::{MAX_PAGE_CHARS, PageText, TextChar, TextRect},
 };
 
@@ -136,6 +137,38 @@ fn read_outline_level(
     items
 }
 
+/// The pictures of a page as rectangles of the tile `spec` asks for (tile pixels), for the dark
+/// rendering that keeps their colours. The bounds are converted by PDFium itself, so the page
+/// rotation and box are right.
+fn image_rects(page: &PdfPage, spec: &RenderSpec) -> Vec<PixelRect> {
+    let config = PdfRenderConfig::new().set_target_size(
+        i32::try_from(spec.width).unwrap_or(i32::MAX),
+        i32::try_from(spec.height).unwrap_or(i32::MAX),
+    );
+    let t = spec.tile;
+    let mut rects = Vec::new();
+    for object in page.objects().iter() {
+        if object.as_image_object().is_none() {
+            continue;
+        }
+        let Ok(b) = object.bounds() else { continue };
+        let (Ok((ax, ay)), Ok((bx, by))) = (
+            page.points_to_pixels(b.left(), b.bottom(), &config),
+            page.points_to_pixels(b.right(), b.top(), &config),
+        ) else {
+            continue;
+        };
+        let rect = (
+            ax.min(bx) as f32,
+            ay.min(by) as f32,
+            ax.max(bx) as f32,
+            ay.max(by) as f32,
+        );
+        rects.extend(dark::clip_to_tile(rect, t.x, t.y, t.w, t.h));
+    }
+    rects
+}
+
 impl PdfBackend for PdfiumBackend {
     fn name(&self) -> String {
         "PDFium".into()
@@ -190,10 +223,19 @@ impl PdfBackend for PdfiumBackend {
             .render_form_data(true);
         page.render_into_bitmap_with_config(&mut bitmap, &config)
             .map_err(|e| PdfError::Failed(e.to_string()))?;
+        let mut rgba = bitmap.as_rgba_bytes();
+        if spec.dark.is_on() {
+            let keep = if spec.dark == Dark::KeepImages {
+                image_rects(&page, spec)
+            } else {
+                Vec::new()
+            };
+            dark::invert_lightness(&mut rgba, t.w, &keep);
+        }
         Ok(Bitmap {
             width: t.w,
             height: t.h,
-            rgba: bitmap.as_rgba_bytes(),
+            rgba,
         })
     }
 
@@ -300,6 +342,7 @@ trailer<</Root 1 0 R/Size 6>>
             width: w,
             height: h,
             tile: Tile { x: 0, y: 0, w, h },
+            dark: Default::default(),
         };
         let bmp = backend.render(&whole(1, 0, 200, 100)).unwrap();
         assert_eq!((bmp.width, bmp.height), (200, 100));
@@ -310,6 +353,15 @@ trailer<</Root 1 0 R/Size 6>>
             "left half is red (RGBA order)"
         );
         assert_eq!(px(150, 50), [255, 255, 255, 255], "right half is white");
+        // Night reading: white paper turns black, the red stays red.
+        let night = backend
+            .render(&RenderSpec {
+                dark: Dark::Invert,
+                ..whole(1, 0, 200, 100)
+            })
+            .unwrap();
+        assert_eq!(&night.rgba[(50 * 200 + 50) * 4..][..4], [255, 0, 0, 255]);
+        assert_eq!(&night.rgba[(50 * 200 + 150) * 4..][..4], [0, 0, 0, 255]);
         // The size is exactly what was asked for (the aspect ratio is not kept) ...
         let squashed = backend.render(&whole(1, 0, 200, 200)).unwrap();
         assert_eq!((squashed.width, squashed.height), (200, 200));
@@ -396,6 +448,103 @@ trailer<</Root 1 0 R/Size 10>>
             std::env::temp_dir().join(format!("mmpdfedit-{name}-{}.pdf", std::process::id()));
         std::fs::write(&path, text).unwrap();
         path
+    }
+
+    /// A light pink picture on the left half of a 200 x 100 page; page 2 is the same rotated.
+    const IMAGE_PDF: &str = "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 5 0 R]/Count 2>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 4 0 R/Resources<</XObject<</Im0 6 0 R>>>>>>endobj
+4 0 obj<</Length 33>>stream
+q 100 0 0 100 0 0 cm /Im0 Do Q
+endstream
+endobj
+5 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Rotate 90/Contents 4 0 R/Resources<</XObject<</Im0 6 0 R>>>>>>endobj
+6 0 obj<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/ASCIIHexDecode/Length 7>>stream
+FFC8C8>
+endstream
+endobj
+trailer<</Root 1 0 R/Size 7>>
+%%EOF
+";
+
+    /// Needs `pdfium.dll` (skipped without it): with `KeepImages` the picture keeps its colour while
+    /// the paper around it is inverted, also on a rotated page and in a tile that cuts the picture.
+    #[test]
+    fn dark_pages_keep_the_pictures() {
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            eprintln!("skipped, no PDFium");
+            return;
+        };
+        let path = write_temp("image", IMAGE_PDF);
+        backend.open(1, &path, None).unwrap();
+        let render = |backend: &mut PdfiumBackend, page, (w, h), tile: Tile, dark| {
+            backend
+                .render(&RenderSpec {
+                    doc: 1,
+                    page,
+                    width: w,
+                    height: h,
+                    tile,
+                    dark,
+                })
+                .unwrap()
+        };
+        let px =
+            |b: &Bitmap, x: usize, y: usize| b.rgba[(y * b.width as usize + x) * 4..][..4].to_vec();
+        let whole = |w, h| Tile { x: 0, y: 0, w, h };
+        // Upright page: the picture is the left half.
+        let kept = render(
+            &mut backend,
+            0,
+            (200, 100),
+            whole(200, 100),
+            Dark::KeepImages,
+        );
+        assert_eq!(px(&kept, 50, 50), [255, 200, 200, 255], "picture kept");
+        assert_eq!(px(&kept, 150, 50), [0, 0, 0, 255], "paper inverted");
+        let all = render(&mut backend, 0, (200, 100), whole(200, 100), Dark::Invert);
+        assert_ne!(
+            px(&all, 50, 50),
+            [255, 200, 200, 255],
+            "Invert touches the picture"
+        );
+        // A tile that starts inside the picture and ends outside of it.
+        let cut = Tile {
+            x: 80,
+            y: 10,
+            w: 50,
+            h: 40,
+        };
+        let part = render(&mut backend, 0, (200, 100), cut, Dark::KeepImages);
+        assert_eq!(
+            px(&part, 5, 5),
+            [255, 200, 200, 255],
+            "inside the picture (x 85)"
+        );
+        assert_eq!(
+            px(&part, 40, 5),
+            [0, 0, 0, 255],
+            "outside the picture (x 120)"
+        );
+        // Rotated page (100 x 200): the picture is the upper half.
+        let turned = render(
+            &mut backend,
+            1,
+            (100, 200),
+            whole(100, 200),
+            Dark::KeepImages,
+        );
+        assert_eq!(
+            px(&turned, 50, 50),
+            [255, 200, 200, 255],
+            "picture kept, rotated"
+        );
+        assert_eq!(
+            px(&turned, 50, 150),
+            [0, 0, 0, 255],
+            "paper inverted, rotated"
+        );
     }
 
     /// Needs `pdfium.dll` (skipped without it): the outline tree with pages, a document without an

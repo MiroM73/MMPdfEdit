@@ -12,6 +12,7 @@ The files of `src/` and the conventions of the code.
 | `src/app/dialogs/` | one file per window (`about.rs`) |
 | `src/pdf/` | PDF engine: `mod.rs` (`PdfBackend` trait, types), `pdfium.rs` (PDFium), `service.rs` (worker thread, jobs), `mock.rs` (tests) |
 | `src/view.rs` | zoom, page layout, visible tiles (pure, tested) |
+| `src/pdf/dark.rs` | night reading: lightness inversion of a rendered tile (pure, tested), picture rectangles kept |
 | `src/tilecache.rs` | LRU cache with a byte budget for the rendered tiles |
 | `src/app/document.rs`, `src/app/viewer.rs` | opening, polling the PDF worker, navigation / zoom; the scrolling page view |
 | `src/app/ribbon.rs`, `src/app/statusbar.rs` | the ribbon (from the command registry), the status bar |

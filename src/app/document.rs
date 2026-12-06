@@ -66,6 +66,8 @@ pub(in crate::app) struct DocTab {
     pub zoom: ZoomMode,
     /// Page to show once the document is open (restored session), 0-based.
     pub page: usize,
+    /// Night reading of this document.
+    pub dark: Dark,
 }
 
 impl DocTab {
@@ -77,6 +79,7 @@ impl DocTab {
             error: None,
             zoom,
             page,
+            dark: Dark::Off,
         }
     }
 
@@ -196,7 +199,9 @@ impl App {
         self.cfg.push_recent(&path.to_string_lossy());
         self.cfg_dirty = true;
         let zoom = ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent);
-        self.tabs.push(DocTab::new(path, zoom, 0));
+        let mut tab = DocTab::new(path, zoom, 0);
+        tab.dark = Dark::new(self.cfg.dark_start, self.cfg.dark_keep_images);
+        self.tabs.push(tab);
         let index = self.tabs.len() - 1;
         if activate {
             self.activate_tab(index);
@@ -456,6 +461,35 @@ impl App {
         if let Some(doc) = self.doc_mut() {
             // Stay on the page that is shown.
             doc.goto = Some(doc.current);
+        }
+    }
+
+    /// View -> Dark Pages: night reading of the active document on / off.
+    pub(in crate::app) fn toggle_dark_pages(&mut self) {
+        if let Some(tab) = self.tabs.get(self.active) {
+            self.set_dark(tab.dark.toggled(self.cfg.dark_keep_images));
+        }
+    }
+
+    /// View -> Keep Pictures: with night reading on, the pictures keep their colours.
+    pub(in crate::app) fn toggle_dark_keep_images(&mut self) {
+        if let Some(tab) = self.tabs.get(self.active) {
+            self.set_dark(tab.dark.toggled_images());
+        }
+    }
+
+    /// Sets the night reading of the active document and remembers it (on / off and the picture
+    /// choice) for the next ones. The tiles are rendered again (they are cached per mode, so the
+    /// old ones would only wait for the cache to drop them).
+    fn set_dark(&mut self, dark: Dark) {
+        self.cfg.dark_start = dark.is_on();
+        if dark.is_on() {
+            self.cfg.dark_keep_images = dark == Dark::KeepImages;
+        }
+        self.cfg_dirty = true;
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.dark = dark;
+            tab.release_tiles();
         }
     }
 

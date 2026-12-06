@@ -6,6 +6,7 @@
 //! calls; [`pdfium::PdfiumBackend`] is the real implementation, `mock::MockBackend` (tests only)
 //! lets everything above it be tested without `pdfium.dll`.
 
+pub mod dark;
 pub mod pdfium;
 pub mod service;
 pub mod text;
@@ -62,6 +63,8 @@ pub struct RenderSpec {
     pub width: u32,
     pub height: u32,
     pub tile: Tile,
+    /// Night reading: the rendered tile gets its lightness inverted (see [`dark`]).
+    pub dark: dark::Dark,
 }
 
 /// A rendered page or tile: tightly packed RGBA, row after row, straight alpha.
