@@ -5,9 +5,13 @@
 )]
 
 mod app;
+mod cli;
+mod cliprint;
 mod commands;
 mod config;
+mod console;
 mod elevation;
+mod fileassoc;
 mod i18n;
 mod icon;
 mod icons;
@@ -70,7 +74,7 @@ fn block_on<F: std::future::Future>(f: F) -> F::Output {
 }
 
 /// Opens the window with the given renderer; `created` is set once the app exists.
-fn run(renderer: eframe::Renderer, created: &Cell<bool>) -> eframe::Result {
+fn run(renderer: eframe::Renderer, created: &Cell<bool>, startup: &Startup) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1000.0, 650.0])
@@ -93,37 +97,121 @@ fn run(renderer: eframe::Renderer, created: &Cell<bool>) -> eframe::Result {
         },
         ..Default::default()
     };
+    let startup = startup.clone();
     eframe::run_native(
         "MMPdfEdit",
         options,
         Box::new(move |cc| {
             created.set(true);
-            Ok(Box::new(app::App::new(cc)))
+            Ok(Box::new(app::App::new(cc, startup)))
         }),
     )
 }
 
+/// What the command line asks the window to do.
+#[derive(Clone, Default)]
+pub struct Startup {
+    /// The files to open (existing ones only).
+    pub files: Vec<std::path::PathBuf>,
+    /// `--page N` (1-based) for the first file.
+    pub page: Option<usize>,
+    /// `--lang`: the UI language for this run only (not saved).
+    pub lang: Option<String>,
+}
+
+/// Reads the command line (#11). `--help`, `--version` and invalid options show a message and end
+/// the program; `--print` prints without a window and ends it too.
+fn command_line(cfg: &config::Config) -> Startup {
+    let fail = |e: cli::CliError| -> ! {
+        let msg = e.message();
+        cli::show_message(&t!("cli.title.error"), &msg, &msg, true);
+        std::process::exit(2)
+    };
+    let opts = cli::parse(std::env::args_os().skip(1)).unwrap_or_else(|e| fail(e));
+    let languages: Vec<String> = i18n::available().into_iter().map(|l| l.code).collect();
+    // The language first, so the help and the messages are already in it.
+    let lang = match opts.lang.as_deref().map(|l| cli::check_lang(l, &languages)) {
+        Some(Ok(code)) => Some(code),
+        Some(Err(e)) if !opts.help && !opts.version => fail(e),
+        _ => None,
+    };
+    i18n::set_language(lang.as_deref().unwrap_or(&cfg.language));
+    if opts.help || opts.version {
+        if opts.help {
+            let langs = languages.join(", ");
+            // Aligned with spaces on the console, with tabs in the message box.
+            cli::show_message(
+                &t!("cli.title.help"),
+                &cli::help_text(&langs, false),
+                &cli::help_text(&langs, true),
+                false,
+            );
+        } else {
+            let text = app::base_title();
+            cli::show_message(&t!("cli.title.version"), &text, &text, false);
+        }
+        std::process::exit(0)
+    }
+    // A missing file is told at once (the exit code matters for scripts); a file that is there
+    // but is no PDF is told by the window / the print job.
+    if let Some(missing) = opts.files.iter().find(|p| !p.is_file()) {
+        let msg = format!(
+            "{}
+
+{}",
+            t!("cli.error.no_file", file = missing.display()),
+            t!("cli.error.hint")
+        );
+        if opts.print {
+            console::attach_console();
+            console::err(&msg);
+        } else {
+            cli::show_message(&t!("cli.title.error"), &msg, &msg, true);
+        }
+        std::process::exit(2)
+    }
+    if opts.print {
+        // Unattended: messages go to the console it was started from, never to a message box.
+        // No `instance::claim`: a printing process must not become the owner of the window.
+        console::attach_console();
+        let job = cliprint::Job {
+            files: opts.files,
+            printer: opts.printer,
+            output: opts.output,
+        };
+        match cliprint::run(&job, cfg) {
+            Ok(report) => {
+                console::out(&report);
+                std::process::exit(0)
+            }
+            Err(e) => {
+                console::err(&e);
+                std::process::exit(1)
+            }
+        }
+    }
+    Startup {
+        files: opts.files,
+        page: opts.page,
+        lang,
+    }
+}
+
 fn main() -> eframe::Result {
     let (cfg, _) = config::Config::load();
+    let startup = command_line(&cfg);
     // Only one window: the first process owns it, the others hand their files over and end.
     if cfg.single_instance
         && let Some(dir) = config::Config::dir()
+        && instance::claim(&dir, &startup.files, startup.page) == instance::Role::Forwarded
     {
-        let files: Vec<std::path::PathBuf> = std::env::args_os()
-            .skip(1)
-            .map(std::path::PathBuf::from)
-            .filter(|p| p.is_file())
-            .collect();
-        if instance::claim(&dir, &files) == instance::Role::Forwarded {
-            return Ok(());
-        }
+        return Ok(());
     }
-    i18n::set_language(&cfg.language);
-    start()
+    start(&startup)
 }
 
 /// Opens the main window with OpenGL, or with wgpu when OpenGL fails.
-fn start() -> eframe::Result {
+fn start(startup: &Startup) -> eframe::Result {
     // OpenGL (glow) by default: with wgpu the AMD driver kept one CPU core fully busy while the
     // window was idle (seen in RusTrace, issue #6), and OpenGL also needs less memory. When
     // OpenGL cannot start (a remote desktop or VM with only the software OpenGL 1.1), wgpu is
@@ -135,20 +223,20 @@ fn start() -> eframe::Result {
     };
     let fallback = renderer == eframe::Renderer::Glow && forced.is_none();
     if !fallback {
-        return run(renderer, &Cell::new(false));
+        return run(renderer, &Cell::new(false), startup);
     }
     // eframe's OpenGL start-up can also panic (e.g. no matching pixel format), so a panic before
     // the app exists falls back too; later panics and errors are passed on.
     let created = Cell::new(false);
-    let res = std::panic::catch_unwind(AssertUnwindSafe(|| run(renderer, &created)));
+    let res = std::panic::catch_unwind(AssertUnwindSafe(|| run(renderer, &created, startup)));
     match res {
         Ok(Err(e)) if !created.get() => {
             eprintln!("OpenGL renderer failed ({e}), using wgpu");
-            run(eframe::Renderer::Wgpu, &created)
+            run(eframe::Renderer::Wgpu, &created, startup)
         }
         Err(_) if !created.get() => {
             eprintln!("OpenGL renderer failed, using wgpu");
-            run(eframe::Renderer::Wgpu, &created)
+            run(eframe::Renderer::Wgpu, &created, startup)
         }
         Ok(res) => res,
         Err(panic) => std::panic::resume_unwind(panic),

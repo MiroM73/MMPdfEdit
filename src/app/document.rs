@@ -219,10 +219,24 @@ impl App {
 
     /// Opens a file in a tab (or shows the tab it is already open in). `activate`: show it.
     pub(in crate::app) fn open_file(&mut self, path: PathBuf, activate: bool) {
+        self.open_file_at(path, activate, None);
+    }
+
+    /// Like `open_file`, showing the page `page` (0-based, clamped once the document is open) –
+    /// also when the file is already open in a tab.
+    pub(in crate::app) fn open_file_at(
+        &mut self,
+        path: PathBuf,
+        activate: bool,
+        page: Option<usize>,
+    ) {
         let key = path_key(&path);
         if let Some(i) = self.tabs.iter().position(|t| path_key(&t.path) == key) {
             if activate {
                 self.activate_tab(i);
+            }
+            if let Some(page) = page {
+                self.show_page_of_tab(i, page);
             }
             return;
         }
@@ -233,7 +247,7 @@ impl App {
         self.cfg.push_recent(&path.to_string_lossy());
         self.cfg_dirty = true;
         let zoom = ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent);
-        let mut tab = DocTab::new(path, zoom, 0);
+        let mut tab = DocTab::new(path, zoom, page.unwrap_or(0));
         tab.dark = Dark::new(self.cfg.dark_start, self.cfg.dark_keep_images);
         self.tabs.push(tab);
         let index = self.tabs.len() - 1;
@@ -241,6 +255,18 @@ impl App {
             self.activate_tab(index);
         }
         self.start_opening(index);
+    }
+
+    /// Shows the page `page` (0-based) of the tab `index`: at once when its document is open,
+    /// otherwise as soon as it is (`document_opened`).
+    fn show_page_of_tab(&mut self, index: usize, page: usize) {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        tab.page = page;
+        if let Some(doc) = tab.doc.as_mut() {
+            doc.goto = Some(page.min(doc.pages.len().saturating_sub(1)));
+        }
     }
 
     /// Asks the worker to open the file of a tab; the document appears when the answer arrives.
@@ -272,9 +298,14 @@ impl App {
 
     /// Opens the files in tabs; the last one is shown.
     pub(in crate::app) fn open_files(&mut self, paths: Vec<PathBuf>) {
+        self.open_files_at(paths, None);
+    }
+
+    /// Like `open_files`; `page` (0-based) is the page to show of the first file.
+    pub(in crate::app) fn open_files_at(&mut self, paths: Vec<PathBuf>, page: Option<usize>) {
         let last = paths.len().saturating_sub(1);
         for (i, path) in paths.into_iter().enumerate() {
-            self.open_file(path, i == last);
+            self.open_file_at(path, i == last, if i == 0 { page } else { None });
         }
     }
 

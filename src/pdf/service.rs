@@ -290,6 +290,12 @@ impl PdfService {
         );
     }
 
+    /// The next answer of the worker, waiting for it (the command line `--print`); `None` when
+    /// the worker is gone (it panicked or never started).
+    pub fn recv(&self) -> Option<Response> {
+        self.rx.recv().ok()
+    }
+
     /// The next answer of the worker, if there is one.
     pub fn poll(&self) -> Option<Response> {
         self.rx.try_recv().ok()

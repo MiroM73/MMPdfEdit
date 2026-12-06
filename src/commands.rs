@@ -96,6 +96,7 @@ pub enum Action {
     Preferences,
     Exit,
     About,
+    DefaultApp,
     ZoomIn,
     ZoomOut,
     ActualSize,
@@ -161,6 +162,11 @@ pub struct Command {
 
 fn always(_: &CommandState) -> bool {
     true
+}
+
+/// The file association is a Windows registry matter.
+fn windows_only(_: &CommandState) -> bool {
+    cfg!(windows)
 }
 
 fn has_document(s: &CommandState) -> bool {
@@ -557,6 +563,17 @@ pub const COMMANDS: &[Command] = &[
         always,
         None,
         Action::About,
+    ),
+    cmd(
+        "help.default_app",
+        "menu.help.default_app",
+        "settings",
+        Tab::Help,
+        "group.help",
+        None,
+        windows_only,
+        None,
+        Action::DefaultApp,
     ),
 ];
 

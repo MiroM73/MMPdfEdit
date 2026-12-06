@@ -1,6 +1,7 @@
 //! One file per window (`impl App`).
 
 mod about;
+mod assoc;
 mod preferences;
 mod print;
 

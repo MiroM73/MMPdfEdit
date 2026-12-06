@@ -60,6 +60,9 @@ pub struct App {
     pref_search: String,
     /// The Print window, what it edits, the running print job and the next job id.
     print_win: native_window::ToolWindow,
+    /// The Default app window: the state of the registration while it is open.
+    assoc: Option<crate::fileassoc::Info>,
+    assoc_win: native_window::ToolWindow,
     print_dlg: printing::PrintDialog,
     print_job: Option<printing::PrintJob>,
     next_print: crate::pdf::PrintId,
@@ -98,12 +101,12 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, startup: crate::Startup) -> Self {
         let (cfg, _first_run) = Config::load();
         let repaint = cc.egui_ctx.clone();
         let pdf = PdfService::start(PdfiumBackend::load, move || repaint.request_repaint());
         let mut app = Self {
-            lang_code: i18n::set_language(&cfg.language),
+            lang_code: i18n::set_language(startup.lang.as_deref().unwrap_or(&cfg.language)),
             cfg,
             cfg_dirty: false,
             last_save: Instant::now(),
@@ -112,6 +115,8 @@ impl App {
             pref_category: dialogs::PrefCategory::General,
             pref_search: String::new(),
             print_win: native_window::ToolWindow::new("print"),
+            assoc: None,
+            assoc_win: native_window::ToolWindow::new("assoc"),
             print_dlg: printing::PrintDialog::default(),
             print_job: None,
             next_print: 1,
@@ -151,13 +156,8 @@ impl App {
         if app.owns_session && app.cfg.restore_session && app.restore_session() {
             app.info(t!("status.restored_after_crash"));
         }
-        // `mmpdfedit a.pdf b.pdf` opens the files (more command line options come with #11).
-        let files: Vec<PathBuf> = std::env::args_os()
-            .skip(1)
-            .map(PathBuf::from)
-            .filter(|p| p.is_file())
-            .collect();
-        app.open_files(files);
+        // `mmpdfedit a.pdf b.pdf --page 3`: the files (`--page` counts from 1, for the first file).
+        app.open_files_at(startup.files, startup.page.map(|p| p.saturating_sub(1)));
         let session = app.current_session(true);
         app.write_session(session);
         app
@@ -210,9 +210,9 @@ impl App {
     fn handle_other_instances(&mut self, ctx: &egui::Context) {
         let Some(server) = &self.instance else { return };
         let batches = server.poll();
-        for paths in batches {
-            let files: Vec<PathBuf> = paths.into_iter().filter(|p| p.is_file()).collect();
-            self.open_files(files);
+        for handover in batches {
+            let files: Vec<PathBuf> = handover.paths.into_iter().filter(|p| p.is_file()).collect();
+            self.open_files_at(files, handover.page.map(|p| p.saturating_sub(1)));
             ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
@@ -259,6 +259,7 @@ impl eframe::App for App {
         self.about_window(&ctx);
         self.preferences_window(&ctx);
         self.print_window(&ctx);
+        self.assoc_window(&ctx);
         self.save_config(false);
         let session_pending = self.sync_session();
         // Keep the status message timeout and the delayed settings write running while idle.

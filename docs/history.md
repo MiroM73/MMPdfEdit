@@ -44,6 +44,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
   scaling (fit / shrink / actual size), annotations on / off; PDFium draws straight into the printer's device
   context (vector, no huge bitmaps), page by page from the worker with progress and cancel in the status bar.
   `pdfium-render` is vendored with `page_handle()` made public (`vendor/pdfium-render/PATCHES.md`).
+- 2026-12-06: command line and file association (#11): `mmpdfedit file.pdf --page N`, `--print` (silent printing on the
+  default / `--printer` printer, exit codes, no window), `--lang`, `--help`, `--version`; Help → Default app for PDF files
+  (registers `.pdf` and the Explorer Print verb per user). `--page` also works through the single-instance handover.
 
 ## Open ideas
 

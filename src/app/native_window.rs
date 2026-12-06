@@ -39,6 +39,10 @@ impl ToolWindow {
         }
     }
 
+    pub(in crate::app) fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// Opens the window, or brings the open one to the front.
     pub(in crate::app) fn open(&mut self) {
         self.open = true;

@@ -338,3 +338,26 @@ HDC printing and page handles).
 - **Not done / not verified:** the live form-fill layer (`FPDF_FFLDraw`) is not drawn on paper (saved widget
   appearances print with `FPDF_ANNOT`); a driver's own dialogs (`StartDocW` Save box on the worker, Properties on the UI thread) block their thread; `--print` without a dialog is #11 (it reuses
   `PrintSettings`).
+
+## Command line and file association (issue #11)
+
+- **`src/cli.rs`** – hand-written parser (`parse` → `Options`, errors `CliError` with translated messages, tests),
+  `help_text`, `show_message` (message box on Windows + console). `src/console.rs` (from RusTrace) attaches the GUI
+  exe to the parent console and writes in the right code page.
+- **`main()` order:** `command_line()` (parse → `--lang` check → `i18n::set_language(--lang or cfg.language)` →
+  help / version → missing file → `--print`) **before** `instance::claim`, then `claim(files, page)`, then
+  `start(&Startup)`. `Startup` (files, page, lang) is cloned into the `run_native` closure (the glow → wgpu fallback
+  calls `run` twice). `--lang` only goes to `App::new` (`lang_code`); it is never written into `Config`.
+- **`--page`:** 1-based on the command line, 0-based inside. `App::open_file_at(path, activate, page)` sets `DocTab::page`
+  (applied in `document_opened` like a restored session page) or, for a file that is already open, `show_page_of_tab`
+  (`doc.goto`). `instance::Request` carries `page` (`#[serde(default)]`, so older versions still talk to us);
+  `Server::poll` returns `Handover { paths, page }`.
+- **`--print` (`src/cliprint.rs`):** no `eframe`, no `instance::claim` (a printing process must not own the window lock
+  nor the session). It starts its own `PdfService`, and drives the same worker protocol as the Print dialog
+  (`open` → `print_start` → `print_page`… → `print_end`) with blocking waits on `poll()`. All PDFium work stays on the
+  worker. A password-protected file is an error (no prompt). Not Windows: a clean error.
+- **`src/fileassoc.rs`** (from RusTrace): pure registry-value builder + `classify` / `decide` (tested everywhere) and
+  the `unsafe extern "system"` advapi32 / shell32 calls (`os` module, Windows); a stub `other` module keeps the UI
+  code free of `cfg`. `src/app/dialogs/assoc.rs` is the tool window (`Config::assoc_window`); the command is
+  `help.default_app` (enabled on Windows only). The registry test works in `HKCU\Software\MMPdfEditTest-<pid>` and
+  removes it.

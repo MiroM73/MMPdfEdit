@@ -1,0 +1,351 @@
+//! Command-line arguments (#11): `mmpdfedit [OPTIONS] [FILE]...`.
+//!
+//! [`parse`] is a small hand-written parser (no dependency) that only turns the arguments into
+//! [`Options`]; [`check_lang`] checks the language code against the language files. Messages go
+//! through `t!()`; the help and the errors are shown with [`show_message`] (a message box on
+//! Windows, where the program has no console, and stdout / stderr).
+//!
+//! Compatibility: a plain `mmpdfedit.exe "C:\path\file.pdf"` (file association, drag and drop on
+//! the exe, `mmpdfedit a.pdf b.pdf`) is just a list of FILEs.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use crate::t;
+
+/// The parsed command line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Options {
+    pub files: Vec<PathBuf>,
+    /// `--page N`: the page (1-based) of the first FILE to show.
+    pub page: Option<usize>,
+    /// `--print`: print the FILEs on the default printer without a window and exit.
+    pub print: bool,
+    /// `--printer NAME`: the printer for `--print` (default: the system default printer).
+    pub printer: Option<String>,
+    /// `--output FILE`: print into this file instead of to a printer (needs `--print`).
+    pub output: Option<PathBuf>,
+    /// UI language for this run only (not saved).
+    pub lang: Option<String>,
+    pub help: bool,
+    pub version: bool,
+}
+
+/// An invalid command line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CliError {
+    UnknownOption(String),
+    MissingValue(String),
+    UnexpectedValue(String),
+    InvalidPage(String),
+    InvalidLanguage {
+        value: String,
+        available: String,
+    },
+    NeedsFile(String),
+    NeedsPrint(String),
+    /// `--page` with `--print`: the whole document would be printed.
+    PageWithPrint,
+    /// `--output` with more than one FILE: every file would overwrite the previous one.
+    OutputNeedsOneFile,
+}
+
+impl CliError {
+    /// The translated message, with a hint to `--help`.
+    pub fn message(&self) -> String {
+        let msg = match self {
+            CliError::UnknownOption(o) => t!("cli.error.unknown", option = o),
+            CliError::MissingValue(o) => t!("cli.error.missing_value", option = o),
+            CliError::UnexpectedValue(o) => t!("cli.error.unexpected_value", option = o),
+            CliError::InvalidPage(v) => t!("cli.error.page", value = v),
+            CliError::InvalidLanguage { value, available } => {
+                t!("cli.error.lang", value = value, languages = available)
+            }
+            CliError::NeedsFile(o) => t!("cli.error.needs_file", option = o),
+            CliError::NeedsPrint(o) => t!("cli.error.needs_print", option = o),
+            CliError::PageWithPrint => t!("cli.error.page_print"),
+            CliError::OutputNeedsOneFile => t!("cli.error.output_one_file"),
+        };
+        format!("{msg}\n\n{}", t!("cli.error.hint"))
+    }
+}
+
+/// Parses the arguments (without the program name). Options may come before or after the
+/// FILEs, values as `--page 5` or `--page=5`, `--` ends the options. A repeated option: the
+/// last one counts.
+pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliError> {
+    let mut o = Options::default();
+    let mut args = args.into_iter();
+    let mut only_files = false;
+    while let Some(arg) = args.next() {
+        if only_files {
+            o.files.push(PathBuf::from(arg));
+            continue;
+        }
+        let text = arg.to_string_lossy();
+        let is_option = (text.len() > 1 && text.starts_with('-')) || text == "/?";
+        if !is_option {
+            o.files.push(PathBuf::from(arg));
+            continue;
+        }
+        if text == "--" {
+            only_files = true;
+            continue;
+        }
+        let (name, inline) = match text.split_once('=') {
+            Some((n, v)) if n.starts_with("--") => (n.to_owned(), Some(v.to_owned())),
+            _ => (text.into_owned(), None),
+        };
+        let takes_value = matches!(
+            name.as_str(),
+            "--page" | "--printer" | "--output" | "--lang"
+        );
+        let value = if takes_value {
+            match inline {
+                Some(v) => v,
+                None => args
+                    .next()
+                    .map(|v| v.to_string_lossy().into_owned())
+                    .ok_or_else(|| CliError::MissingValue(name.clone()))?,
+            }
+        } else if inline.is_some() {
+            return Err(CliError::UnexpectedValue(name));
+        } else {
+            String::new()
+        };
+        match name.as_str() {
+            "--page" => {
+                o.page = Some(
+                    value
+                        .trim()
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|&n| n >= 1)
+                        .ok_or(CliError::InvalidPage(value))?,
+                );
+            }
+            "--print" => o.print = true,
+            "--printer" => o.printer = Some(value),
+            "--output" => o.output = Some(PathBuf::from(value)),
+            "--lang" => o.lang = Some(value),
+            "--help" | "-h" | "-?" | "/?" => o.help = true,
+            "--version" | "-V" => o.version = true,
+            _ => return Err(CliError::UnknownOption(name)),
+        }
+    }
+    if !o.print {
+        for (set, name) in [
+            (o.printer.is_some(), "--printer"),
+            (o.output.is_some(), "--output"),
+        ] {
+            if set {
+                return Err(CliError::NeedsPrint(name.into()));
+            }
+        }
+    }
+    if o.files.is_empty() && !o.help && !o.version {
+        for (set, name) in [(o.page.is_some(), "--page"), (o.print, "--print")] {
+            if set {
+                return Err(CliError::NeedsFile(name.into()));
+            }
+        }
+    }
+    if o.print && o.page.is_some() {
+        return Err(CliError::PageWithPrint);
+    }
+    if o.output.is_some() && o.files.len() > 1 {
+        return Err(CliError::OutputNeedsOneFile);
+    }
+    Ok(o)
+}
+
+/// The language code of `--lang` as the language files name it (case-insensitive match).
+pub fn check_lang(value: &str, available: &[String]) -> Result<String, CliError> {
+    available
+        .iter()
+        .find(|c| c.eq_ignore_ascii_case(value.trim()))
+        .cloned()
+        .ok_or_else(|| CliError::InvalidLanguage {
+            value: value.to_owned(),
+            available: available.join(", "),
+        })
+}
+
+/// The help text (`--help`); `languages` = the codes `--lang` accepts. `tabs`: the option and
+/// its description are separated by a tab (message box) instead of padding (console).
+pub fn help_text(languages: &str, tabs: bool) -> String {
+    let meta = |key: &str| format!("<{}>", t!(key));
+    let opts: [(String, String); 8] = [
+        ("--page <N>".into(), t!("cli.opt.page")),
+        ("--print".into(), t!("cli.opt.print")),
+        (
+            format!("--printer {}", meta("cli.meta.name")),
+            t!("cli.opt.printer"),
+        ),
+        (
+            format!("--output {}", meta("cli.meta.file")),
+            t!("cli.opt.output"),
+        ),
+        (
+            format!("--lang {}", meta("cli.meta.code")),
+            t!("cli.opt.lang", languages = languages),
+        ),
+        ("--help".into(), t!("cli.opt.help")),
+        ("--version".into(), t!("cli.opt.version")),
+        ("--".into(), t!("cli.opt.end")),
+    ];
+    let width = opts
+        .iter()
+        .map(|(o, _)| o.chars().count())
+        .max()
+        .unwrap_or(0);
+    let mut s = format!("{}\n\n{}\n\n", t!("cli.usage"), t!("cli.files"));
+    for (opt, desc) in opts {
+        if tabs {
+            s.push_str(&format!("{opt}\t{desc}\n"));
+        } else {
+            s.push_str(&format!("  {opt:width$}  {desc}\n"));
+        }
+    }
+    s.push('\n');
+    s.push_str(&t!("cli.example"));
+    s.push_str("\nmmpdfedit report.pdf --page 12");
+    s.push_str("\nmmpdfedit invoice.pdf --print");
+    s
+}
+
+/// Shows a message: `console` on stdout / stderr (`error`) and, on Windows (the release build
+/// has no console), `boxed` in a message box.
+pub fn show_message(title: &str, console: &str, boxed: &str, error: bool) {
+    if error {
+        crate::console::err(console);
+    } else {
+        crate::console::out(console);
+    }
+    #[cfg(windows)]
+    message_box(title, boxed, error);
+    #[cfg(not(windows))]
+    let _ = (title, boxed);
+}
+
+#[cfg(windows)]
+fn message_box(title: &str, text: &str, error: bool) {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn MessageBoxW(hwnd: isize, text: *const u16, caption: *const u16, kind: u32) -> i32;
+    }
+    const MB_ICONERROR: u32 = 0x10;
+    const MB_ICONINFORMATION: u32 = 0x40;
+    let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let (text, title) = (wide(text), wide(title));
+    let icon = if error {
+        MB_ICONERROR
+    } else {
+        MB_ICONINFORMATION
+    };
+    // SAFETY: both strings are NUL-terminated UTF-16 and live until the call returns.
+    unsafe {
+        MessageBoxW(0, text.as_ptr(), title.as_ptr(), icon);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn p(args: &[&str]) -> Result<Options, CliError> {
+        parse(args.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn file_association_and_no_arguments() {
+        assert_eq!(p(&[]).unwrap(), Options::default());
+        let o = p(&[r"C:\Docs\My Report.pdf"]).unwrap();
+        assert_eq!(o.files, vec![PathBuf::from(r"C:\Docs\My Report.pdf")]);
+        assert!(!o.print && o.page.is_none());
+        // A lone "-" and paths with "=" are files, not options.
+        let o = p(&["-", r"C:\a=b.pdf"]).unwrap();
+        assert_eq!(o.files.len(), 2);
+    }
+
+    #[test]
+    fn page_and_print() {
+        let o = p(&["a.pdf", "--page", "12"]).unwrap();
+        assert_eq!(o.page, Some(12));
+        let o = p(&["--page=3", "a.pdf", "b.pdf"]).unwrap();
+        assert_eq!((o.page, o.files.len()), (Some(3), 2));
+        let o = p(&["a.pdf", "--print", "--printer", "HP LaserJet"]).unwrap();
+        assert!(o.print);
+        assert_eq!(o.printer.as_deref(), Some("HP LaserJet"));
+        let o = p(&["a.pdf", "--print", "--output=out.pdf"]).unwrap();
+        assert_eq!(o.output, Some(PathBuf::from("out.pdf")));
+        // The last repetition counts.
+        assert_eq!(
+            p(&["a.pdf", "--page", "2", "--page", "4"]).unwrap().page,
+            Some(4)
+        );
+    }
+
+    #[test]
+    fn language_help_version_and_end_of_options() {
+        let o = p(&["--lang", "sk", "-h", "-V"]).unwrap();
+        assert_eq!(o.lang.as_deref(), Some("sk"));
+        assert!(o.help && o.version);
+        assert!(p(&["/?"]).unwrap().help);
+        // After `--` everything is a file, even a name that looks like an option.
+        let o = p(&["--", "--print", "a.pdf"]).unwrap();
+        assert!(!o.print);
+        assert_eq!(o.files.len(), 2);
+        // Help and version need no FILE even next to the other options.
+        assert!(p(&["--page", "2", "--help"]).unwrap().help);
+    }
+
+    #[test]
+    fn invalid_command_lines() {
+        assert_eq!(
+            p(&["--bogus"]),
+            Err(CliError::UnknownOption("--bogus".into()))
+        );
+        assert_eq!(
+            p(&["a.pdf", "--page"]),
+            Err(CliError::MissingValue("--page".into()))
+        );
+        assert_eq!(
+            p(&["a.pdf", "--print=yes"]),
+            Err(CliError::UnexpectedValue("--print".into()))
+        );
+        for bad in ["0", "-1", "x", ""] {
+            assert_eq!(
+                p(&["a.pdf", "--page", bad]),
+                Err(CliError::InvalidPage(bad.into()))
+            );
+        }
+        assert_eq!(
+            p(&["--page", "2"]),
+            Err(CliError::NeedsFile("--page".into()))
+        );
+        assert_eq!(p(&["--print"]), Err(CliError::NeedsFile("--print".into())));
+        assert_eq!(
+            p(&["a.pdf", "--printer", "X"]),
+            Err(CliError::NeedsPrint("--printer".into()))
+        );
+        assert_eq!(
+            p(&["a.pdf", "--print", "--page", "3"]),
+            Err(CliError::PageWithPrint)
+        );
+        assert_eq!(
+            p(&["a.pdf", "b.pdf", "--print", "--output", "o.pdf"]),
+            Err(CliError::OutputNeedsOneFile)
+        );
+    }
+
+    #[test]
+    fn language_codes_match_ignoring_case() {
+        let langs = vec!["en".to_owned(), "sk".to_owned()];
+        assert_eq!(check_lang(" SK ", &langs), Ok("sk".to_owned()));
+        assert!(matches!(
+            check_lang("de", &langs),
+            Err(CliError::InvalidLanguage { .. })
+        ));
+    }
+}

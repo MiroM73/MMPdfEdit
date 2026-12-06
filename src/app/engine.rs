@@ -31,6 +31,7 @@ impl App {
             Action::CloseTab => self.close_tab(self.active),
             Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::About => self.about.open(),
+            Action::DefaultApp => self.open_assoc_dialog(),
             Action::Preferences => self.preferences.open(),
             // A drop-down list of the ribbon (`ribbon.rs`), nothing to run.
             Action::RecentFiles => {}

@@ -43,6 +43,16 @@ struct InstanceFile {
 struct Request {
     token: String,
     paths: Vec<PathBuf>,
+    /// `--page N` (1-based) for the first path; old versions send none.
+    #[serde(default)]
+    page: Option<usize>,
+}
+
+/// What another process handed over: the files and the page of the first one to show.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Handover {
+    pub paths: Vec<PathBuf>,
+    pub page: Option<usize>,
 }
 
 /// What this process is.
@@ -59,11 +69,11 @@ pub enum Role {
 
 /// Takes the lock of the owner, or hands the files to the owner. Several processes starting at the
 /// same moment cannot all become owners: only one gets the lock, the others wait for its listener.
-pub fn claim(dir: &Path, files: &[PathBuf]) -> Role {
-    claim_within(dir, files, OWNER_WAIT)
+pub fn claim(dir: &Path, files: &[PathBuf], page: Option<usize>) -> Role {
+    claim_within(dir, files, page, OWNER_WAIT)
 }
 
-fn claim_within(dir: &Path, files: &[PathBuf], wait: Duration) -> Role {
+fn claim_within(dir: &Path, files: &[PathBuf], page: Option<usize>, wait: Duration) -> Role {
     match try_lock(dir) {
         Ok(Some(lock)) => {
             let _ = LOCK.set(lock);
@@ -72,7 +82,7 @@ fn claim_within(dir: &Path, files: &[PathBuf], wait: Duration) -> Role {
         Ok(None) => {}
         // No locking on this file system: the old way, a live instance answers or we are first.
         Err(_) => {
-            return if forward(dir, files) {
+            return if forward(dir, files, page) {
                 Role::Forwarded
             } else {
                 Role::Owner
@@ -81,7 +91,7 @@ fn claim_within(dir: &Path, files: &[PathBuf], wait: Duration) -> Role {
     }
     let start = Instant::now();
     loop {
-        if forward(dir, files) {
+        if forward(dir, files, page) {
             return Role::Forwarded;
         }
         if start.elapsed() >= wait {
@@ -128,7 +138,7 @@ fn random_token() -> String {
 
 /// The listening side, owned by the running window.
 pub struct Server {
-    received: Receiver<Vec<PathBuf>>,
+    received: Receiver<Handover>,
     file: PathBuf,
     token: String,
 }
@@ -163,7 +173,7 @@ impl Server {
 
     /// The paths other processes handed over since the last call (an empty list inside means
     /// "just bring the window to the front").
-    pub fn poll(&self) -> Vec<Vec<PathBuf>> {
+    pub fn poll(&self) -> Vec<Handover> {
         self.received.try_iter().collect()
     }
 }
@@ -184,7 +194,7 @@ impl Drop for Server {
 fn serve(
     listener: TcpListener,
     token: String,
-    tx: Sender<Vec<PathBuf>>,
+    tx: Sender<Handover>,
     wake: impl Fn() + Send + 'static,
 ) {
     for stream in listener.incoming() {
@@ -198,7 +208,11 @@ fn serve(
         if read.is_err() || request.token != token {
             continue;
         }
-        if tx.send(request.paths).is_err() {
+        let handover = Handover {
+            paths: request.paths,
+            page: request.page,
+        };
+        if tx.send(handover).is_err() {
             return; // the window is gone
         }
         wake();
@@ -208,7 +222,7 @@ fn serve(
 
 /// Hands the paths to the running instance. `true` = it answered "ok" (the caller ends);
 /// `false` = nobody answered, start normally.
-pub fn forward(dir: &Path, paths: &[PathBuf]) -> bool {
+pub fn forward(dir: &Path, paths: &[PathBuf], page: Option<usize>) -> bool {
     let Some(info) = std::fs::read_to_string(dir.join(FILE_NAME))
         .ok()
         .and_then(|t| serde_json::from_str::<InstanceFile>(&t).ok())
@@ -229,6 +243,7 @@ pub fn forward(dir: &Path, paths: &[PathBuf]) -> bool {
             .iter()
             .map(|p| std::path::absolute(p).unwrap_or_else(|_| p.clone()))
             .collect(),
+        page,
     };
     let Ok(mut text) = serde_json::to_string(&request) else {
         return false;
@@ -267,7 +282,7 @@ mod tests {
         d
     }
 
-    fn wait_for(server: &Server) -> Vec<Vec<PathBuf>> {
+    fn wait_for(server: &Server) -> Vec<Handover> {
         for _ in 0..100 {
             let got = server.poll();
             if !got.is_empty() {
@@ -284,21 +299,29 @@ mod tests {
         let server = Server::start(&dir, || {}).unwrap();
         assert!(forward(
             &dir,
-            &[PathBuf::from("a.pdf"), PathBuf::from("b.pdf")]
+            &[PathBuf::from("a.pdf"), PathBuf::from("b.pdf")],
+            Some(7)
         ));
         let got = wait_for(&server);
         assert_eq!(got.len(), 1);
-        assert_eq!(got[0].len(), 2);
-        assert!(got[0][0].is_absolute() && got[0][0].ends_with("a.pdf"));
+        assert_eq!(got[0].paths.len(), 2);
+        assert!(got[0].paths[0].is_absolute() && got[0].paths[0].ends_with("a.pdf"));
+        assert_eq!(got[0].page, Some(7), "--page travels with the files");
         // Nothing but "bring to front".
-        assert!(forward(&dir, &[]));
-        assert_eq!(wait_for(&server), vec![Vec::<PathBuf>::new()]);
+        assert!(forward(&dir, &[], None));
+        assert_eq!(
+            wait_for(&server),
+            vec![Handover {
+                paths: Vec::new(),
+                page: None
+            }]
+        );
         drop(server);
         assert!(
             !dir.join(FILE_NAME).exists(),
             "the file goes with the server"
         );
-        assert!(!forward(&dir, &[]), "nobody listens any more");
+        assert!(!forward(&dir, &[], None), "nobody listens any more");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -318,7 +341,7 @@ mod tests {
         );
         // A process that is not the owner and finds nobody answering ends up standalone.
         let held = try_lock(&dir).unwrap();
-        let role = claim_within(&dir, &[], Duration::from_millis(300));
+        let role = claim_within(&dir, &[], None, Duration::from_millis(300));
         assert_eq!(role, Role::Standalone);
         drop(held);
         let _ = std::fs::remove_dir_all(dir);
@@ -327,7 +350,7 @@ mod tests {
     #[test]
     fn stale_file_and_wrong_token_are_not_an_answer() {
         let dir = temp_dir("inst-stale");
-        assert!(!forward(&dir, &[]), "no file");
+        assert!(!forward(&dir, &[], None), "no file");
         // A file that names a port nobody listens on.
         let free = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = free.local_addr().unwrap().port();
@@ -338,14 +361,14 @@ mod tests {
             pid: 1,
         };
         std::fs::write(dir.join(FILE_NAME), serde_json::to_string(&stale).unwrap()).unwrap();
-        assert!(!forward(&dir, &[]), "stale port");
+        assert!(!forward(&dir, &[], None), "stale port");
         // A live server but a file with another token: refused, no "ok".
         let server = Server::start(&dir, || {}).unwrap();
         let mut info: InstanceFile =
             serde_json::from_str(&std::fs::read_to_string(dir.join(FILE_NAME)).unwrap()).unwrap();
         info.token = "wrong".into();
         std::fs::write(dir.join(FILE_NAME), serde_json::to_string(&info).unwrap()).unwrap();
-        assert!(!forward(&dir, &[PathBuf::from("a.pdf")]));
+        assert!(!forward(&dir, &[PathBuf::from("a.pdf")], None));
         assert!(wait_for(&server).is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }
