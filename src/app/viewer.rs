@@ -216,6 +216,7 @@ impl App {
         let mut wanted: HashSet<RenderSpec> = HashSet::new();
         let mut shown_page = doc.current;
         let pdf = &self.pdf;
+        let mut copied = None;
         let out = area.show_viewport(ui, |ui, viewport| {
             let sense = if select_tool {
                 egui::Sense::click_and_drag()
@@ -287,7 +288,7 @@ impl App {
                 }
             }
             // Hits and the selection over the pages (the tiles are drawn already).
-            search::text_layer(
+            copied = search::text_layer(
                 doc,
                 ui,
                 &content_response,
@@ -325,5 +326,8 @@ impl App {
             }
             keep
         });
+        if let Some(count) = copied {
+            self.info(t!("status.copied", count = count));
+        }
     }
 }

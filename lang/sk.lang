@@ -131,3 +131,4 @@ find.count_running = {current} z {total}+
 find.none = Žiadny výskyt
 find.close = Zavrieť lištu hľadania
 status.copied = Skopírovaných znakov: {count}
+menu.copy = Kopírovať

@@ -131,3 +131,4 @@ find.count_running = {current} of {total}+
 find.none = No hits
 find.close = Close the find bar
 status.copied = Copied {count} characters
+menu.copy = Copy

@@ -282,6 +282,8 @@ HDC printing and page handles).
   with `Sense::click_and_drag`); double click selects a word; Ctrl+C (`Event::Copy`, not while a text box has the
   focus) copies. Find: Ctrl+F (bar under the tabs, focus in the box), Enter / Shift+Enter, F3 / Shift+F3, Esc closes
   (and clears the hits), "n of m" count (`m+` while running), match-case option (`Config::find_match_case`).
+- **Context menu** (`selection_menu`): right click on the selected text opens a menu (now: Copy; more actions
+  for the selection are added there).
 - **Not yet:** selection across pages and Select All (#33), whole-word search and a results list (#34), the
   tools routed through the `Tool` trait (#32). A search keeps 4 page jobs with the worker (`FIND_WINDOW`) so its
   speed is not tied to the frame rate; the text of pages in view is never evicted from the cache.

@@ -179,7 +179,7 @@ pub(in crate::app) fn text_layer(
     pages: &[PageOnScreen],
     select_tool: bool,
     pdf: &crate::pdf::service::PdfService,
-) {
+) -> Option<usize> {
     doc.text.shown = pages.iter().map(|p| p.page).collect();
     for p in pages {
         let hits = doc.find.hits.contains_key(&p.page);
@@ -187,8 +187,10 @@ pub(in crate::app) fn text_layer(
             want_text(doc, pdf, p.page);
         }
     }
+    let mut copied = None;
     if select_tool {
         pointer(doc, ui, response, pages);
+        copied = selection_menu(doc, ui, response, pages);
     }
     let painter = ui.painter();
     for p in pages {
@@ -213,6 +215,48 @@ pub(in crate::app) fn text_layer(
             }
         }
     }
+    copied
+}
+
+/// The right-click menu of the selected text (more actions can be added here later). Opens only
+/// when the click was on the selection. Returns the number of characters copied, if Copy was used.
+fn selection_menu(
+    doc: &DocView,
+    ui: &egui::Ui,
+    response: &egui::Response,
+    pages: &[PageOnScreen],
+) -> Option<usize> {
+    let flag = response.id.with("menu_on_selection");
+    if response.secondary_clicked() {
+        let over = response.interact_pointer_pos().is_some_and(|pos| {
+            let Some(sel) = doc.selection else {
+                return false;
+            };
+            let (Some(p), Some(text)) = (
+                pages.iter().find(|p| p.page == sel.page),
+                doc.text.pages.get(&sel.page),
+            ) else {
+                return false;
+            };
+            text.line_rects(sel.anchor, sel.head)
+                .iter()
+                .any(|r| p.to_screen(r).contains(pos))
+        });
+        ui.data_mut(|d| d.insert_temp(flag, over));
+    }
+    let mut copied = None;
+    if ui.data(|d| d.get_temp::<bool>(flag)).unwrap_or(false)
+        && let Some(text) = doc.selected_text()
+    {
+        response.context_menu(|ui| {
+            if ui.button(t!("menu.copy")).clicked() {
+                copied = Some(text.chars().count());
+                ui.ctx().copy_text(text);
+                ui.close();
+            }
+        });
+    }
+    copied
 }
 
 fn pointer(doc: &mut DocView, ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) {
