@@ -4,7 +4,7 @@ Built-in languages and how to add or fix a translation without recompiling.
 
 [← Back to README](../README.md)
 
-Built in: **English, Slovenčina, Čeština, Deutsch**. Choose under View → Language. "Automatic" follows
+Built in: **English, Slovenčina** (the template's Czech and German were dropped; add them back as `cs.lang` / `de.lang` files when wanted). Choose under View → Language. "Automatic" follows
 the operating system language (falls back to English).
 
 ## Adding or fixing a translation – no recompiling
@@ -28,7 +28,7 @@ Files are loaded from:
 
 Rules:
 - missing keys fall back to English, so a partial translation works too,
-- a file named like a built-in language (`sk.lang`, `de.lang` …) overrides only the keys it contains –
+- a file named like a built-in language (`sk.lang` …) overrides only the keys it contains –
   handy for fixing a single text,
 - `\n` in a value is a line break.
 

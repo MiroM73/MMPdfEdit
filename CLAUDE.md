@@ -68,7 +68,7 @@ it again – `docs/reuse.md` says where each feature lives.
 
 ## Conventions
 - **Every user-visible string goes through `t!("key")`** (placeholders `t!("key", name = value)`).
-  A new key must be added to **all four** `lang/*.lang` files with the same placeholders –
+  A new key must be added to **both** `lang/*.lang` (en, sk) files with the same placeholders –
   the test `i18n::tests::builtin_languages_are_complete` enforces this.
 - Keep heavy work (file reading, network, export writing) off the UI thread.
 - New settings: add to `Config` with a default (`#[serde(default)]` keeps old config files loading).

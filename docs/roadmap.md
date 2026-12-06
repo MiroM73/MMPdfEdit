@@ -7,7 +7,7 @@ add "(done)" to the phase heading, and once a release ships it, name that releas
 ("(done, released in vX.Y.Z)"; "(done, not released yet)" until then).
 
 Every issue follows the procedure of `CLAUDE.md`: take the code from the sibling projects where it
-exists (`docs/reuse.md`), `t!` strings in all four languages, `Config` defaults, fmt + clippy +
+exists (`docs/reuse.md`), `t!` strings in both languages (en, sk), `Config` defaults, fmt + clippy +
 tests, check in the running program, README / `docs/architecture.md` / `docs/history.md`, detailed
 commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without asking.
 
@@ -27,18 +27,18 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | 10 | Command line `--page`, `--print`; `.pdf` file association | open |
 | 22 | Ship `pdfium.dll`, third-party notices, updater handles the DLL | open |
 
-## Phase 2 – writing
+## Phase 2 – writing and page order
 | Issue | What | Status |
 |-------|------|--------|
 | 11 | Typewriter / Text Box annotation (the main use case) | open |
 | 12 | Highlight, Underline, Strikeout, Sticky Note + Comments pane | open |
 | 13 | Incremental save of standard annotations, Save / Save As | open |
 | 14 | Fill existing forms | open |
+| 15 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate | open |
 
-## Phase 3 – pages and scans
+## Phase 3 – scans and security
 | Issue | What | Status |
 |-------|------|--------|
-| 15 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate | open |
 | 16 | Scanner acquisition (WIA) into a PDF | open |
 | 17 | Enhance scans: deskew, edge crop, contrast, threshold | open |
 | 18 | Password: change / remove security | open |

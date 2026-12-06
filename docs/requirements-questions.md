@@ -220,3 +220,9 @@ Applied to the drafts:
 
 Decisions asked from the owner (see the chat): languages (EN + SK only vs. the template's four),
 moving page organisation to phase 2, and how to handle the case that set / change password cannot be proven.
+
+### Owner's decisions after the review
+- **Languages:** only English and Slovenčina are built in; `cs.lang` / `de.lang`, their embed entries and docs were removed
+  (they can be re-added later as files).
+- **Page organisation (issue 15)** moved to phase 2.
+- **Password:** if setting / changing cannot be proven in the spike, only removal is delivered (owner informed).

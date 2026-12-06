@@ -14,7 +14,7 @@
 //! * `\n` inside a value is a line break, `\\` is a backslash,
 //! * `{name}` is a placeholder filled in by the program.
 //!
-//! English, Slovak, Czech and German are built into the executable. More languages can be
+//! English and Slovak are built into the executable. More languages can be
 //! added **without recompiling** by dropping a `<code>.lang` file into one of these folders:
 //!
 //! 1. `lang/` next to the executable,
@@ -32,8 +32,6 @@ use std::sync::{OnceLock, RwLock};
 const BUILTIN: &[(&str, &str)] = &[
     ("en", include_str!("../lang/en.lang")),
     ("sk", include_str!("../lang/sk.lang")),
-    ("cs", include_str!("../lang/cs.lang")),
-    ("de", include_str!("../lang/de.lang")),
 ];
 
 /// Translates a key, optionally filling `{name}` placeholders:

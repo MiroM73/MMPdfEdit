@@ -15,7 +15,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor modelled on
 ## At a glance
 
 - light / dark / system theme, UI zoom (Ctrl + plus / minus)
-- [translatable user interface](docs/languages.md) (English, Slovenčina, Čeština, Deutsch) – no recompiling
+- [translatable user interface](docs/languages.md) (English, Slovenčina) – no recompiling
 - settings in `%APPDATA%\MMPdfEdit\config.json`
 
 ## Documentation

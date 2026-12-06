@@ -3,7 +3,7 @@
 The template contains only what every project needs. Everything below already exists in
 **RusTrace** (`D:\Rust\RusTrace`, `MiroM73/Rustrace`) or **MM PortLens** (`D:\Rust\MMPortLens`,
 `MiroM73/MMPortLens`) – copy the files, rename `RusTrace` / `MMPortLens` to this project, add the
-`t!` keys to all four `lang/*.lang`, and read the feature's section in the sibling's
+`t!` keys to both `lang/*.lang`, and read the feature's section in the sibling's
 `docs/architecture.md` first (the feature index is in the sibling's `CLAUDE.md`).
 
 [← Back to README](../README.md)

@@ -24,7 +24,7 @@ The files of `src/` and the conventions of the code.
   `pub(in crate::app)` and glob-imported in `mod.rs` (`use table::*;`). Keep files under ~800 lines.
 - A new window → `src/app/dialogs/<name>.rs` and `mod <name>;` in `dialogs/mod.rs`.
 - Pure logic goes into its own module with unit tests; UI code stays thin.
-- Every user-visible string goes through `t!("key")`, and the key goes into all four `lang/*.lang`.
+- Every user-visible string goes through `t!("key")`, and the key goes into both `lang/*.lang` (en, sk).
 - Heavy work runs off the UI thread (a worker thread + a channel polled in the frame loop).
 - New settings are fields of `Config` with a default.
 - Code is `rustfmt`-clean and `clippy -D warnings`-clean; `#[allow(dead_code)]` only with a reason.
