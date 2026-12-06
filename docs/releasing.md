@@ -22,5 +22,11 @@ How the Windows release archives are built and published (maintainer information
   *What's fixed*, *Removed*, then the *Full Changelog* link) from `docs/history.md` and
   `git log v<prev>..v<new>`: `gh release edit v<version> --notes-file <file>`.
 
+The archives contain `mmpdfedit.exe`, `pdfium.dll`, `lang\`, `licenses\` (PDFium and the libraries inside
+it, the icon set), `LICENSE` and `THIRD-PARTY-NOTICES.txt`. `package.ps1` downloads PDFium on its first run (network needed, cached in `target\pdfium`). `pdfium.dll` comes from
+`scripts\get-pdfium.ps1`: a **pinned** `bblanchon/pdfium-binaries` release verified by SHA-256 (the build must
+match the `pdfium_latest` API feature of the vendored `pdfium-render`). To upgrade PDFium change `$Tag` and
+`$Sha256` there, run the tests and update `docs/development.md`.
+
 When the program ships more files than the exe (language files, data files), add them to
-`scripts\package.ps1`.
+`scripts\package.ps1` (and, until the updater #42 exists, remember that it must replace them too).

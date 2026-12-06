@@ -52,10 +52,27 @@ pub fn library_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// The process-wide PDFium handle (see [`PdfiumBackend::load`]).
+static SHARED: std::sync::OnceLock<&'static Pdfium> = std::sync::OnceLock::new();
+
 impl PdfiumBackend {
+    fn with(pdfium: &'static Pdfium) -> Self {
+        Self {
+            pdfium,
+            docs: HashMap::new(),
+            #[cfg(windows)]
+            prints: HashMap::new(),
+        }
+    }
+
     /// Loads the library; an error (no library found) is reported to the user, the program keeps
     /// running without a PDF engine.
     pub fn load() -> Result<Self, PdfError> {
+        // pdfium-render binds the library once per process (a second bind fails), so the first
+        // handle is kept and reused: the tests create several backends.
+        if let Some(&pdfium) = SHARED.get() {
+            return Ok(Self::with(pdfium));
+        }
         let mut last = String::from("not found");
         for dir in library_dirs() {
             let path = Pdfium::pdfium_platform_library_name_at_path(&dir);
@@ -65,12 +82,8 @@ impl PdfiumBackend {
             match Pdfium::bind_to_library(&path) {
                 Ok(bindings) => {
                     let pdfium: &'static Pdfium = Box::leak(Box::new(Pdfium::new(bindings)));
-                    return Ok(Self {
-                        pdfium,
-                        docs: HashMap::new(),
-                        #[cfg(windows)]
-                        prints: HashMap::new(),
-                    });
+                    let _ = SHARED.set(pdfium);
+                    return Ok(Self::with(pdfium));
                 }
                 Err(e) => last = format!("{}: {e}", path.display()),
             }

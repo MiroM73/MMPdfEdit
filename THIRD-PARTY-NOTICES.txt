@@ -1,0 +1,35 @@
+MM PdfEdit – third-party notices
+================================
+
+MM PdfEdit's own code is released into the public domain under the Unlicense (see LICENSE).
+The Unlicense covers only that code. The release archive also contains the following third-party
+components, which keep their own licenses.
+
+PDFium (pdfium.dll)
+-------------------
+The PDF engine. Prebuilt binaries by bblanchon/pdfium-binaries
+(https://github.com/bblanchon/pdfium-binaries), PDFium by the PDFium Authors
+(https://pdfium.googlesource.com/pdfium/). Licensed under the BSD 3-Clause license (Apache 2.0 for
+parts of the code). The full texts of PDFium's license and of the libraries built into pdfium.dll
+are in the "licenses" folder next to this file (the original "LICENSE" of the binary package is
+licenses\PDFium-binaries-LICENSE):
+
+  - PDFium                              licenses\pdfium.txt
+  - FreeType                            licenses\freetype.txt  (FreeType License / GPLv2 – used under the FreeType License)
+  - libjpeg-turbo                       licenses\libjpeg_turbo.md, licenses\libjpeg_turbo.ijg
+  - OpenJPEG                            licenses\libopenjpeg.txt
+  - Little CMS (lcms2)                  licenses\lcms.txt
+  - zlib                                licenses\zlib.txt
+  - libpng, HarfBuzz, ICU, Abseil, AGG, Highway, fast_float, dragonbox, simdutf, llvm-libc
+                                        the other files in licenses\
+
+Rust libraries
+--------------
+The program is statically linked with Rust crates (egui / eframe, pdfium-render, serde, and others);
+they are licensed under MIT, Apache 2.0 or similar permissive licenses. The list with the versions is
+in Cargo.lock, the license of each crate is in its own repository / package.
+
+Icons
+-----
+The SVG icons in the ribbon are from Tabler Icons (https://tabler.io/icons), MIT License,
+Copyright (c) 2020-2026 Paweł Kuna. The license text is licenses\icons-LICENSE.txt.

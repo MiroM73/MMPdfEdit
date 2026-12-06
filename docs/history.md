@@ -47,6 +47,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-06: command line and file association (#11): `mmpdfedit file.pdf --page N`, `--print` (silent printing on the
   default / `--printer` printer, exit codes, no window), `--lang`, `--help`, `--version`; Help → Default app for PDF files
   (registers `.pdf` and the Explorer Print verb per user). `--page` also works through the single-instance handover.
+- 2026-12-06: distribution (#23): the release archives ship `pdfium.dll` (pinned `chromium/8193`, SHA-256 checked by
+  `scripts/get-pdfium.ps1`), `licenses/` and `THIRD-PARTY-NOTICES.txt`; Windows CI and the release workflow fetch
+  the DLL so the real-engine tests run. `PdfiumBackend::load` now reuses the process-wide handle (a second bind failed, so real-engine tests had been skipping). The updater half is split out as #42 (no updater exists yet).
 
 ## Open ideas
 

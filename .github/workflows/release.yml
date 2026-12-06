@@ -20,6 +20,10 @@ jobs:
       - name: Update Rust toolchain
         run: rustup update stable && rustup default stable
 
+      - name: PDFium (for the tests that render; package.ps1 ships the same pinned build)
+        shell: pwsh
+        run: ./scripts/get-pdfium.ps1 -Dest target/spike
+
       - name: Test
         run: cargo test --locked
 

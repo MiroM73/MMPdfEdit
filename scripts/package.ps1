@@ -11,7 +11,10 @@
         MMPdfEdit\
             mmpdfedit.exe
             lang\*.lang
+            pdfium.dll
+            licenses\*          (PDFium and the libraries inside it, the icon set)
             LICENSE
+            THIRD-PARTY-NOTICES.txt
 
     The language files are also compiled into the exe; the copies in lang\ are there to be edited
     or used as a template for a new translation (the program reads lang\ next to the exe).
@@ -56,6 +59,15 @@ New-Item -ItemType Directory -Force (Join-Path $appDir 'lang') | Out-Null
 Copy-Item $exe $appDir
 Copy-Item (Join-Path $root 'lang\*.lang') (Join-Path $appDir 'lang')
 Copy-Item (Join-Path $root 'LICENSE') $appDir
+Copy-Item (Join-Path $root 'THIRD-PARTY-NOTICES.txt') $appDir
+
+# PDFium: the pinned, checksum-verified build (scripts\get-pdfium.ps1) and its license files.
+$pdfiumDir = Join-Path $root 'target\pdfium'
+& (Join-Path $PSScriptRoot 'get-pdfium.ps1') -Out $pdfiumDir
+Copy-Item (Join-Path $pdfiumDir 'bin\pdfium.dll') $appDir
+Copy-Item (Join-Path $pdfiumDir 'licenses') (Join-Path $appDir 'licenses') -Recurse
+Copy-Item (Join-Path $pdfiumDir 'LICENSE') (Join-Path $appDir 'licenses\PDFium-binaries-LICENSE')
+Copy-Item (Join-Path $root 'assets\icons\LICENSE.txt') (Join-Path $appDir 'licenses\icons-LICENSE.txt')
 
 # Archive the MMPdfEdit folder itself, so everything extracts into <destination>\MMPdfEdit.
 $archive = Join-Path $dist 'MMPdfEdit.7z'

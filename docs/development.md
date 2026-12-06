@@ -27,6 +27,9 @@ Renderer: OpenGL (glow) by default, wgpu (DX12 preferred) when OpenGL cannot sta
 
 ## PDFium for development
 
+Quickest: `scripts\get-pdfium.ps1 -Dest target\spike` downloads the pinned build (checksum verified, the same
+one the release archive and CI use) and copies `pdfium.dll` to `target\spike`. Manually:
+
 The program loads `pdfium.dll` at run time (`src/pdf/pdfium.rs`). For development download
 `pdfium-win-x64.tgz` from a release of <https://github.com/bblanchon/pdfium-binaries> (the spike used
 `chromium/8193`), unpack it and copy `bin/pdfium.dll` to **`target/spike/`** (searched in debug builds,
@@ -35,7 +38,8 @@ builds). `target/` is ignored by git.
 
 Without the DLL the program still starts (the status bar says the PDF engine is not available) and the one
 test that uses the real engine (`pdf::pdfium::tests::open_and_render_a_minimal_file`) skips itself, which
-is what happens on CI. Everything else is tested with the mock engine (`src/pdf/mock.rs`).
+is what happens on Linux CI (the Windows CI job and the release workflow run `get-pdfium.ps1 -Dest target/spike`,
+so the real-engine tests run there). Everything else is tested with the mock engine (`src/pdf/mock.rs`).
 
 ## Drag and drop
 

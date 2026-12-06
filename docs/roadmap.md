@@ -25,7 +25,8 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #9 | Password-protected PDFs (open) | done |
 | #10 | Printing (Win32) | done |
 | #11 | Command line `--page`, `--print`; `.pdf` file association | open |
-| #23 | Ship `pdfium.dll`, third-party notices, updater handles the DLL | open |
+| #23 | Ship `pdfium.dll`, third-party notices, updater handles the DLL | done (updater part → #42) |
+| #42 | Update check and in-place updater that also replaces `pdfium.dll` | open |
 | #24 | Viewer: keep old tiles as a placeholder while new ones render (no white flash on zoom) | open |
 | #25 | Viewer: keyboard scrolling (arrow keys, Home / End, Space) | partly (arrows, Space, wheel in single page) |
 | #26 | PDFium per-document cache grows with the pages touched (~0.5 MB per page) | open |

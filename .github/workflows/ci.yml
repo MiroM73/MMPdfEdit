@@ -28,6 +28,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: PDFium (for the tests that render)
+        shell: pwsh
+        run: ./scripts/get-pdfium.ps1 -Dest target/spike
+
       - name: Format
         run: cargo fmt --check
 
