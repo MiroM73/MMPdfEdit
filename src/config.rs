@@ -16,6 +16,19 @@ pub struct ToolWindowState {
     pub size: Option<[f32; 2]>,
 }
 
+/// Where Find looks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FindScope {
+    /// The active document.
+    #[default]
+    Document,
+    /// All open documents (tabs).
+    AllOpen,
+    /// The PDF files of a folder.
+    Folder,
+}
+
 /// How many recently opened files are remembered by default, and the most a setting may ask for.
 pub const DEFAULT_MAX_RECENT_FILES: usize = 15;
 pub const MAX_RECENT_FILES_LIMIT: usize = 100;
@@ -55,8 +68,11 @@ pub struct Config {
     pub tool: String,
     /// Find: match the case.
     pub find_match_case: bool,
-    /// Find: search all open documents (not only the active one).
-    pub find_all_documents: bool,
+    /// Find: where to search (the document, all open documents, the PDF files of a folder).
+    pub find_scope: FindScope,
+    /// Find in a folder: the folder (last used) and whether its subfolders are searched too.
+    pub find_folder: String,
+    pub find_subfolders: bool,
     /// Recently opened files, newest first.
     pub recent_files: Vec<String>,
     /// How many recent files are remembered (0 = none); Preferences → Documents.
@@ -103,7 +119,9 @@ impl Default for Config {
             side_pane_width: 190.0,
             tool: "hand".into(),
             find_match_case: false,
-            find_all_documents: false,
+            find_scope: FindScope::Document,
+            find_folder: String::new(),
+            find_subfolders: true,
             recent_files: Vec::new(),
             max_recent_files: DEFAULT_MAX_RECENT_FILES,
             restore_session: true,

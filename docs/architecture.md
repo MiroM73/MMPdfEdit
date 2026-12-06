@@ -332,7 +332,7 @@ HDC printing and page handles).
   (and clears the hits), "n of m" count (`m+` while running), match-case option (`Config::find_match_case`).
 - **Context menu** (`selection_menu`): right click on the selected text opens a menu (now: Copy; more actions
   for the selection are added there).
-- **Find in all open documents (#38, `app/findall.rs`):** `Config::find_all_documents` (combo in the find bar). The
+- **Find in all open documents (#38, `app/findall.rs`):** `Config::find_scope` (`FindScope`: Document / AllOpen / Folder, combo in the find bar). The
   search runs over the open tabs **one document after another**, the shown tab first (`FindAll`: queue, `current`,
   `done` / `total` for "document n of m"). Every document keeps its own `FindState` (per-page jobs as above), so its hits
   are highlighted when its tab is shown; only the shown document jumps to its first hit (`found_received`), a background
@@ -341,6 +341,22 @@ HDC printing and page handles).
   scope or closing the bar cancels every document (`stop_find_everywhere`). Tabs whose document is not open (restored
   session, failed, password) are not searched and are listed as such. F3 / Shift+F3 and the "n of m" step through the
   hits of the shown document; the bar shows "N hits in M documents (document n of m)".
+- **Find in a folder (#39, `app/folderfind.rs`, `folderscan.rs`):** scope *PDF files of a folder* adds a second bar line
+  (folder, *Browse…*, *Include subfolders*; `Config::find_folder` / `find_subfolders`). It starts on Enter / *Search*
+  (not on every key: it would reopen every file). `folderscan::scan` walks the folder on a thread (sorted names, files
+  before subfolders; a directory is entered once by its **canonical path**, so symlinks / junctions back to a parent
+  cannot loop; capped at 5000 files / 50 000 directories, `truncated` is reported) and sends the list back over a
+  channel (the thread wakes the UI with `request_repaint`; `poll_folder_find` runs every frame). The files are then
+  searched **one at a time**: `PdfService::open` without a password, the per-page jobs of `FindState`
+  (`new` / `fill_window` / `answer`, shared with the tab search) and `close` right away, so only one file of the search
+  is open. Routing: `poll_pdf` offers `Response::Opened` / `Found` to `folder_opened` / `folder_found` first (by the
+  `DocId` of the current file), everything else goes to the tabs. A file that cannot be opened (not a PDF, damaged,
+  password) becomes a "not searched: reason" row and never stops the search. `Response::Found` carries the characters of
+  the page, so a file without any text (a scan; OCR is #20) is counted ("n without text"). Stop ends the search and
+  keeps the results; a new search, a scope change or closing the bar resets them (`stop_find_everywhere`).
+  A click on a hit (`open_folder_hit`) opens the file in a tab (`open_file_at`) or shows its tab, then
+  `apply_pending_hit` runs a normal search of that document and `FindState::want` makes `found_received` reveal exactly
+  the clicked hit (no other first-hit jump meanwhile).
 - **Snippets and the results window:** the worker answers `Response::Found` with `Vec<Found { hit, snippet }>`
   (`text::find_with_snippets`: 40 chars on each side, whitespace collapsed, cuts marked with `…`, so the UI does not
   need the page text). `FindState::snippets` mirrors `hits`. `dialogs/find_results.rs` is a `ToolWindow` (`Config::

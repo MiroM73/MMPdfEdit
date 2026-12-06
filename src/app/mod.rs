@@ -12,6 +12,8 @@ mod dialogs;
 mod document;
 mod engine;
 mod findall;
+mod findbar;
+mod folderfind;
 mod native_window;
 mod printing;
 mod ribbon;
@@ -28,7 +30,7 @@ use std::time::{Duration, Instant};
 use eframe::egui;
 
 use crate::commands::{self, Action, CommandState};
-use crate::config::Config;
+use crate::config::{Config, FindScope};
 use crate::pdf::dark::Dark;
 use crate::pdf::pdfium::PdfiumBackend;
 use crate::pdf::service::{PdfService, Response};
@@ -99,6 +101,7 @@ pub struct App {
     next_search: u64,
     /// Find in all open documents: the documents still to search (see `findall.rs`).
     find_all: findall::FindAll,
+    folder_find: folderfind::FolderFind,
     find_results: native_window::ToolWindow,
     /// The window title last sent.
     title: String,
@@ -145,6 +148,7 @@ impl App {
             find_input: String::new(),
             next_search: 0,
             find_all: findall::FindAll::default(),
+            folder_find: folderfind::FolderFind::default(),
             find_results: native_window::ToolWindow::new("find_results"),
             title: String::new(),
             elevated: crate::elevation::is_elevated(),
@@ -270,6 +274,7 @@ impl eframe::App for App {
         self.print_window(&ctx);
         self.assoc_window(&ctx);
         self.find_results_window(&ctx);
+        self.poll_folder_find();
         self.save_config(false);
         let session_pending = self.sync_session();
         // Keep the status message timeout and the delayed settings write running while idle.

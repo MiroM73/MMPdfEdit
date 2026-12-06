@@ -68,6 +68,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-07: Find in all open documents (#38) – scope "All open documents" in the find bar, documents searched one
   after another (shown tab first), results window grouped by document with page + snippet, click = tab + page + hit.
   The results list asked for in #34 now exists (Whole words is still open there).
+- 2026-12-07: Find in the PDF files of a folder (#39) – scope "PDF files of a folder" (folder picker, subfolders option),
+  files walked on a thread and searched one at a time (opened, searched, closed), results per file in the same window,
+  damaged / protected files listed as skipped, files without text counted, a click opens the file at the hit.
 
 ## Open ideas
 

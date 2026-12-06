@@ -16,12 +16,39 @@ enum Row {
     NotSearched(usize),
     /// The number of tabs whose document is not open yet (restored session).
     NotOpened(usize),
+    /// Folder search: a file with hits (index in the results, number of hits).
+    File(usize, usize),
+    /// Folder search: a hit (file, page, index in the page's list).
+    FileHit(usize, usize, usize),
+    /// Folder search: a file that was not searched, with the reason.
+    FileSkipped(usize),
+}
+
+/// What a click in the list asks for.
+enum Clicked {
+    /// A hit in an open tab: tab, (page, index).
+    Tab(usize, (usize, usize)),
+    /// A hit in a file of the folder search: file, page, index.
+    File(usize, usize, usize),
 }
 
 impl App {
     /// The lines of the list: documents with hits (in tab order), then the tabs not searched.
     fn result_rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
+        if self.cfg.find_scope == FindScope::Folder {
+            for (i, r) in self.folder_find.results.iter().enumerate() {
+                if r.skipped.is_some() {
+                    rows.push(Row::FileSkipped(i));
+                    continue;
+                }
+                rows.push(Row::File(i, r.total()));
+                for (page, hits) in &r.hits {
+                    rows.extend((0..hits.len()).map(|n| Row::FileHit(i, *page, n)));
+                }
+            }
+            return rows;
+        }
         for (tab, t) in self.tabs.iter().enumerate() {
             let Some(doc) = &t.doc else { continue };
             if doc.find.total() == 0 {
@@ -32,7 +59,7 @@ impl App {
                 rows.extend((0..hits.len()).map(|i| Row::Hit(tab, *page, i)));
             }
         }
-        if self.cfg.find_all_documents && self.find_all.started {
+        if self.cfg.find_scope == FindScope::AllOpen && self.find_all.started {
             let closed = || (0..self.tabs.len()).filter(|i| self.tabs[*i].doc.is_none());
             let failed = |i: &usize| self.tabs[*i].error.is_some();
             rows.extend(closed().filter(failed).map(Row::NotSearched));
@@ -54,13 +81,19 @@ impl App {
         let mut window = std::mem::replace(&mut self.find_results, ToolWindow::new("find_results"));
         let mut state = std::mem::take(&mut self.cfg.find_results_window);
         let before = state.clone();
-        let mut clicked = None;
+        let mut clicked: Option<Clicked> = None;
         if window.is_open() {
             let rows = self.result_rows();
             let summary = if self.find_input.trim().is_empty() {
                 t!("results.empty")
-            } else if self.cfg.find_all_documents && self.find_all.started {
+            } else if self.cfg.find_scope == FindScope::AllOpen && self.find_all.started {
                 self.find_all_summary()
+            } else if self.cfg.find_scope == FindScope::Folder {
+                if self.folder_find.phase == crate::app::folderfind::Phase::Idle {
+                    t!("results.folder_idle")
+                } else {
+                    self.folder_summary()
+                }
             } else if let Some(doc) = self.doc() {
                 if doc.find.total() == 0 && !doc.find.running {
                     t!("find.none")
@@ -82,13 +115,15 @@ impl App {
             self.cfg_dirty = true;
         }
         self.cfg.find_results_window = state;
-        if let Some((tab, at)) = clicked {
-            self.show_result(tab, at);
+        match clicked {
+            Some(Clicked::Tab(tab, at)) => self.show_result(tab, at),
+            Some(Clicked::File(file, page, i)) => self.open_folder_hit(file, page, i),
+            None => {}
         }
     }
 
     /// The scrolling list (only the visible lines are built); returns the clicked hit.
-    fn results_list(&self, ui: &mut egui::Ui, rows: &[Row]) -> Option<(usize, (usize, usize))> {
+    fn results_list(&self, ui: &mut egui::Ui, rows: &[Row]) -> Option<Clicked> {
         let mut clicked = None;
         let font = egui::TextStyle::Body.resolve(ui.style());
         let height = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
@@ -135,7 +170,33 @@ impl App {
                             let current = tab == self.active && doc.find.current == Some((page, i));
                             let button = egui::Button::selectable(current, job);
                             if ui.add(button).clicked() {
-                                clicked = Some((tab, (page, i)));
+                                clicked = Some(Clicked::Tab(tab, (page, i)));
+                            }
+                        }
+                        Row::File(file, count) => {
+                            let path = self.folder_find.results[file].path.as_path();
+                            let name = self.folder_find.relative(path).display().to_string();
+                            let text = t!("results.file", path = name, count = count);
+                            ui.add(egui::Label::new(egui::RichText::new(text).strong()).truncate());
+                        }
+                        Row::FileSkipped(file) => {
+                            let r = &self.folder_find.results[file];
+                            let name = self.folder_find.relative(&r.path).display().to_string();
+                            let text = t!(
+                                "results.skipped",
+                                path = name,
+                                reason = r.skipped.clone().unwrap_or_default()
+                            );
+                            ui.add(egui::Label::new(egui::RichText::new(text).weak()).truncate());
+                        }
+                        Row::FileHit(file, page, i) => {
+                            let r = &self.folder_find.results[file];
+                            let Some(snippet) = r.snippets.get(&page).and_then(|v| v.get(i)) else {
+                                continue;
+                            };
+                            let job = snippet_job(ui, &font, page, snippet);
+                            if ui.add(egui::Button::selectable(false, job)).clicked() {
+                                clicked = Some(Clicked::File(file, page, i));
                             }
                         }
                     }

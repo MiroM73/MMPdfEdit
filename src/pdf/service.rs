@@ -134,6 +134,8 @@ pub enum Response {
         doc: DocId,
         page: usize,
         search: u64,
+        /// Characters on the page (0 for a page without text, or one that could not be read).
+        chars: usize,
         result: Result<Vec<Found>, PdfError>,
     },
     PrintStarted {
@@ -393,6 +395,7 @@ fn failure(request: &Request, error: PdfError) -> Option<Response> {
             doc: *doc,
             page: *page,
             search: *search,
+            chars: 0,
             result: Err(error),
         }),
         Request::PrintStart { id, .. } => Some(Response::PrintStarted {
@@ -450,14 +453,22 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             search,
             query,
             options,
-        } => Some(Response::Found {
-            doc: *doc,
-            page: *page,
-            search: *search,
-            result: b
-                .page_text(*doc, *page)
-                .map(|t| text::find_with_snippets(&t, query, *options)),
-        }),
+        } => {
+            let (chars, result) = match b.page_text(*doc, *page) {
+                Ok(t) => (
+                    t.chars.len(),
+                    Ok(text::find_with_snippets(&t, query, *options)),
+                ),
+                Err(e) => (0, Err(e)),
+            };
+            Some(Response::Found {
+                doc: *doc,
+                page: *page,
+                search: *search,
+                chars,
+                result,
+            })
+        }
         Request::PrintStart { id, doc, settings } => Some(Response::PrintStarted {
             id: *id,
             result: b.print_start(*id, *doc, settings),

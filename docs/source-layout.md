@@ -23,7 +23,7 @@ The files of `src/` and the conventions of the code.
 | `src/elevation.rs` | is the program running as administrator (warning in the status bar) |
 | `src/commands.rs` | command registry (ribbon, shortcuts) |
 | `src/tools.rs` | the `Tool` trait with its stubs |
-| `src/app/findall.rs`, `src/app/dialogs/find_results.rs` | Find in all open documents (queue of documents) and the results window |
+| `src/app/findbar.rs`, `src/app/findall.rs`, `src/app/folderfind.rs`, `src/folderscan.rs`, `src/app/dialogs/find_results.rs` | the find bar, Find in all open documents (queue of documents), Find in a folder (walk + one file at a time), the pure folder walk, the results window |
 | `src/pdf/text.rs`, `src/app/search.rs` | page text with boxes and the pure find / selection helpers; the Select Text tool, copy, the find bar and the search state |
 | `src/panes/`, `src/app/sidepane.rs` | `SidePane` trait and `PaneState` (`mod.rs`), the Thumbnails and Bookmarks panes (pure layout / row functions + thin UI); the side area (pane strip, requests, F4) |
 | `src/undo.rs` | undo / redo stack with a byte budget |

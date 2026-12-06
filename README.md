@@ -23,7 +23,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   restored at start, and opening a PDF while the program runs adds a tab to the running window; a bad file
   only affects its own tab
 - dark pages (View → Dark Pages, Ctrl+Shift+D): lightness inverted with the hue kept, pictures optionally untouched; per document, remembered
-- text: Select Text tool (drag, double click = word, Ctrl+C, right-click menu), Find bar (Ctrl+F, Enter / F3, hits highlighted, "n of m"), Hand tool
+- text: Select Text tool (drag, double click = word, Ctrl+C, right-click menu), Find bar (Ctrl+F, Enter / F3, hits highlighted, "n of m"; scope: this document, all open documents or the PDF files of a folder, with a results list), Hand tool
 - printing (Home → Print…, Ctrl+P, Windows): printer and its driver properties, page range, copies, fit / shrink / actual size, annotations; see [printing](docs/printing.md)
 - [command line](docs/command-line.md): `mmpdfedit file.pdf --page N`, `--print` (silent printing), `--lang`; Help → Default app for PDF files (Windows)
 - password-protected PDFs: the tab asks for the password (asks again when it is wrong); it is never stored

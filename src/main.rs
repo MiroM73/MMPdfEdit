@@ -12,6 +12,7 @@ mod config;
 mod console;
 mod elevation;
 mod fileassoc;
+mod folderscan;
 mod i18n;
 mod icon;
 mod icons;

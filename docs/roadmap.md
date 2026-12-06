@@ -37,7 +37,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #44 | Viewer: low-resolution page previews as a placeholder for fast scrolling | open |
 | #45 | Recent files: show the full path, hide entries of missing files (options) | open |
 | #38 | Find in all open documents (results grouped by document) | done (list of #34 exists; Whole words still open there) |
-| #39 | Find in the PDF files of a folder and its subfolders | open |
+| #39 | Find in the PDF files of a folder and its subfolders | done |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |

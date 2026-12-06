@@ -333,7 +333,12 @@ impl App {
                 Response::Unavailable(e) => {
                     self.info(t!("error.pdf_engine", error = e));
                 }
-                Response::Opened { doc, path, result } => self.document_opened(doc, path, result),
+                Response::Opened { doc, path, result } => {
+                    if !self.folder_opened(doc, &result) {
+                        self.document_opened(doc, path, result);
+                        self.apply_pending_hit();
+                    }
+                }
                 Response::Rendered { spec, result } => self.tile_rendered(ctx, spec, result),
                 Response::Thumbnail { spec, result } => self.thumb_rendered(ctx, spec, result),
                 Response::Outline { doc, result } => self.outline_received(doc, result),
@@ -342,8 +347,13 @@ impl App {
                     doc,
                     page,
                     search,
+                    chars,
                     result,
-                } => self.found_received(doc, page, search, result),
+                } => {
+                    if !self.folder_found(doc, page, search, chars, &result) {
+                        self.found_received(doc, page, search, result);
+                    }
+                }
                 Response::PrintStarted { id, result } => self.print_started(id, result),
                 Response::PrintedPage { id, result } => self.print_page_done(id, result),
                 Response::PrintFinished { id, result } => self.print_finished(id, result),
