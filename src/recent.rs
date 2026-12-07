@@ -25,6 +25,24 @@ pub fn root_of(path: &str) -> String {
     }
 }
 
+/// Which of `paths` (all of one `root`) are gone, asking `exists`. Windows answers "not found" for
+/// a file of an unreachable server or of a drive that is not there, so the drive / share is asked
+/// first: when it does not answer, nothing on it counts as gone. An error also keeps the entry.
+fn find_gone(
+    root: &str,
+    paths: Vec<String>,
+    exists: impl Fn(&str) -> std::io::Result<bool>,
+) -> Vec<(String, bool)> {
+    let reachable = root.is_empty() || matches!(exists(&format!(r"{root}\")), Ok(true));
+    paths
+        .into_iter()
+        .map(|p| {
+            let gone = reachable && matches!(exists(&p), Ok(false));
+            (p, gone)
+        })
+        .collect()
+}
+
 /// A path of at most about `max` characters: the beginning, `…` and the whole file name.
 /// `None` = it is short enough already.
 pub fn elide_middle(path: &str, max: usize) -> Option<String> {
@@ -91,15 +109,7 @@ impl ExistCheck {
             let spawned = std::thread::Builder::new()
                 .name("recent-files".into())
                 .spawn(move || {
-                    // Only a definite "there is no such file": an error (no access, share not
-                    // answering) keeps the entry in the list.
-                    let found = paths
-                        .into_iter()
-                        .map(|p| {
-                            let gone = matches!(Path::new(&p).try_exists(), Ok(false));
-                            (p, gone)
-                        })
-                        .collect();
+                    let found = find_gone(&name, paths, |p| Path::new(p).try_exists());
                     // The receiver is gone when the program ends.
                     let _ = tx.send((name, found));
                     repaint();
@@ -183,6 +193,22 @@ mod tests {
         let (text, tip) = label(&long, name(), true);
         assert!(text.chars().count() <= MAX_PATH_CHARS && text.ends_with(r"\b.pdf"));
         assert_eq!(tip, long);
+    }
+
+    #[test]
+    fn nothing_is_gone_on_a_drive_or_share_that_does_not_answer() {
+        let paths = || vec![r"x:\a.pdf".to_owned(), r"x:\b.pdf".to_owned()];
+        let gone = |found: Vec<(String, bool)>| found.into_iter().filter(|(_, g)| *g).count();
+        // The drive is there, one file is not.
+        let found = find_gone("x:", paths(), |p| Ok(p != r"x:\b.pdf"));
+        assert_eq!(found[1], (r"x:\b.pdf".to_owned(), true));
+        assert_eq!(gone(found), 1);
+        // "Not found" for everything, the drive included: it is not there, keep the entries.
+        assert_eq!(gone(find_gone("x:", paths(), |_| Ok(false))), 0);
+        let denied = || std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(gone(find_gone("x:", paths(), |_| Err(denied()))), 0);
+        // No drive or share to ask (other systems, relative paths).
+        assert_eq!(gone(find_gone("", paths(), |_| Ok(false))), 2);
     }
 
     #[test]

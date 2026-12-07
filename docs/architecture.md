@@ -184,9 +184,10 @@ HDC printing and page handles).
   form; a path over 80 characters keeps its beginning and the whole file name, then the tooltip has the
   whole path), `recent_hide_missing` leaves out files that are gone. They are asked about on background
   threads when the list opens (`recent::ExistCheck`, one thread per drive / share so a dead share holds back
-  only its own entries, none started while one still runs; the last answers are kept). Only a definite
-  `try_exists() == Ok(false)` hides an entry, until then it is shown, and nothing is removed from
-  `Config::recent_files` - an offline share comes back.
+  only its own entries, none started while one still runs; the last answers are kept). Windows reports a file on
+  an unreachable server or a missing drive as "not found", so the drive / share itself is asked first
+  (`find_gone`): when it does not answer, its entries stay. Only a definite `try_exists() == Ok(false)` hides
+  an entry, until then it is shown, and nothing is removed from `Config::recent_files`.
 - **Session** (`src/session.rs`): `%APPDATA%\MMPdfEdit\session.json` = tabs (path, page, zoom), the active
   tab and `running`. Written at once when tabs are opened / closed / moved and at most every 2 s for page
   and zoom changes (`App::sync_session`), so a crash loses nothing. Not part of `config.json` (changes with
