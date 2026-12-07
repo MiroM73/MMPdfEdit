@@ -390,6 +390,15 @@ fn worker<B: PdfBackend>(
                 break;
             };
             let job = queue.remove(i);
+            if let Request::PrintAbort { id } = job.request {
+                // The abort overtakes the queued steps of its job (#56): a start that has not run
+                // yet must not open a spooler job (or a driver's Save dialog) after the cancel.
+                for dropped in take_print_steps(&mut queue, id) {
+                    if let Some(a) = failure(&dropped, PdfError::Cancelled) {
+                        let _ = answers.send(a);
+                    }
+                }
+            }
             let answer = run(backend.as_mut(), job.request);
             if let Some(a) = answer {
                 let _ = answers.send(a);
@@ -403,6 +412,20 @@ fn worker<B: PdfBackend>(
         }
         wake();
     }
+}
+
+/// Removes the queued start, page and end requests of the print job `id` and returns them.
+fn take_print_steps(queue: &mut Vec<Job>, id: PrintId) -> Vec<Request> {
+    let (steps, rest): (Vec<Job>, Vec<Job>) = std::mem::take(queue).into_iter().partition(|j| {
+        matches!(
+            j.request,
+            Request::PrintStart { id: i, .. }
+                | Request::PrintPage { id: i, .. }
+                | Request::PrintEnd { id: i } if i == id
+        )
+    });
+    *queue = rest;
+    steps.into_iter().map(|j| j.request).collect()
 }
 
 /// The answer that reports `error` for a job (`None` for jobs that have no answer).
@@ -763,6 +786,46 @@ mod tests {
         ));
         let log = prints.lock().unwrap().clone();
         assert_eq!(log, ["start", "page 2", "page 0", "end", "start", "abort"]);
+    }
+
+    /// An abort that overtakes the still queued start of its job drops the start, which is answered
+    /// as cancelled and never reaches the engine (#56); other jobs stay.
+    #[test]
+    fn an_abort_drops_the_queued_start_of_its_job() {
+        let (gate_tx, gate_rx) = channel::<()>();
+        let backend = MockBackend {
+            gate: Some(Mutex::new(gate_rx)),
+            ..Default::default()
+        };
+        let prints = backend.prints.clone();
+        let mut svc = PdfService::start(move || Ok(backend), || {});
+        let doc = svc.open("a.pdf".into(), None);
+        wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
+        // The worker is busy with this render while the print requests arrive.
+        svc.render(spec(doc, 0, 1, 1), Priority::Low);
+        thread::sleep(Duration::from_millis(100));
+        svc.print_start(8, doc, print_settings("p"));
+        svc.print_start(9, doc, print_settings("p"));
+        svc.print_abort(8);
+        gate_tx.send(()).unwrap();
+        let r = wait_for(&svc, |r| matches!(r, Response::PrintStarted { id: 8, .. }));
+        assert!(matches!(
+            r,
+            Response::PrintStarted {
+                id: 8,
+                result: Err(PdfError::Cancelled)
+            }
+        ));
+        let r = wait_for(&svc, |r| matches!(r, Response::PrintStarted { id: 9, .. }));
+        assert!(matches!(
+            r,
+            Response::PrintStarted {
+                id: 9,
+                result: Ok(())
+            }
+        ));
+        // Job 8 never started; the engine only saw the (harmless) abort of an unknown id.
+        assert_eq!(*prints.lock().unwrap(), ["abort", "start"]);
     }
 
     /// Without an engine the new jobs are answered with the error too (the UI never waits for ever).

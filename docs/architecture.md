@@ -484,7 +484,10 @@ HDC printing and page handles).
   the print session** (`pdf::winprint::PrintSession`, kept in `PdfiumBackend::prints`); the UI sends only plain data
   (`print::PrintSettings`: printer name, `DEVMODE` bytes, scaling, flags, optional output file). The job is not one
   blocking request: `PrintStart` -> one `PrintPage` per page (the UI sends the next when the answer arrives) ->
-  `PrintEnd`; `PrintAbort` (High priority) drops the session, whose `Drop` calls `AbortDoc`. A page that fails (e.g.
+  `PrintEnd`; `PrintAbort` (High priority) drops the session, whose `Drop` calls `AbortDoc`. When the worker picks an abort, it
+  first takes the still queued `PrintStart` / `PrintPage` / `PrintEnd` of that job out of the queue and answers them
+  `Cancelled` (#56) – otherwise an abort that overtook the start would find no session, and the start would then open
+  a spooler job (or a driver's Save dialog) that nobody ends. A page that fails (e.g.
   the tab was closed) aborts the job. The trait methods default to "not supported" (Linux); the mock records the calls.
 - **Drawing:** `FPDF_RenderPage` (resolved with `GetProcAddress` per job) into the printer DC with
   `FPDF_PRINTING` (+ `FPDF_ANNOT`): text and vectors stay vector, images go at their own resolution, so no band

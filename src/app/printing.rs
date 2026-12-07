@@ -135,7 +135,8 @@ impl App {
 
     pub(in crate::app) fn print_started(&mut self, id: PrintId, result: Result<(), PdfError>) {
         if self.print_job.as_ref().is_none_or(|j| j.id != id) {
-            // Cancelled meanwhile: the worker drops the session on the abort request.
+            // Cancelled meanwhile: the abort request ends the session, or – when it overtook a
+            // start that was still queued – drops that start, which then answers "cancelled".
             return;
         }
         match result {

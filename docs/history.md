@@ -102,6 +102,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-07: **release v0.1.0**, the first one: reading, text search and printing; editing is not there yet.
 - 2026-12-07: implementation plans for #12 (Typewriter) and #14 (Save); #14 now comes before #13. Edits will be
   written by lopdf as an incremental update, PDFium only displays them (`docs/spike/spike_incremental.rs`).
+- 2026-12-07: cancelling a print right after starting it no longer leaves a print job behind in the printer queue
+  (nor shows the Save dialog of *Microsoft Print to PDF* after the cancel) (#56).
 
 ## Open ideas
 
