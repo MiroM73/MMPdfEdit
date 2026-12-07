@@ -238,6 +238,15 @@ impl App {
             ui.add_enabled(false, egui::Button::new(t!("menu.file.recent_empty")));
             return;
         }
+        // Ask which files are gone when the list opens (not in every frame, never on this thread).
+        let frame = ui.ctx().cumulative_frame_nr();
+        if self.cfg.recent_hide_missing && frame > self.recent_shown + 1 {
+            let ctx = ui.ctx().clone();
+            self.recent_check
+                .start(&self.cfg.recent_files, move || ctx.request_repaint());
+        }
+        self.recent_shown = frame;
+        self.recent_check.poll();
         ui.set_min_width(320.0);
         let edit = ui.add(
             egui::TextEdit::singleline(&mut self.recent_filter)
@@ -249,19 +258,27 @@ impl App {
         }
         // Enter opens the first match.
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        let shown: Vec<&String> = self
+        let hide = self.cfg.recent_hide_missing;
+        let existing: Vec<&String> = self
             .cfg
             .recent_files
             .iter()
+            .filter(|p| !(hide && self.recent_check.is_missing(p)))
+            .collect();
+        let shown: Vec<&String> = existing
+            .iter()
+            .copied()
             .filter(|p| text_matches(p, &self.recent_filter))
             .collect();
-        if shown.is_empty() {
+        if existing.is_empty() {
+            ui.weak(t!("menu.file.recent_all_missing"));
+        } else if shown.is_empty() {
             ui.weak(t!("menu.file.recent_none"));
         }
         // The height comes from the whole list: a popup that shrank for a short result would stay
         // small when the filter is cleared.
         let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
-        let height = (self.cfg.recent_files.len() as f32 * row).min(400.0);
+        let height = (existing.len() as f32 * row).min(400.0);
         let mut open = None;
         egui::ScrollArea::vertical()
             .min_scrolled_height(height)
@@ -270,7 +287,9 @@ impl App {
             .show(ui, |ui| {
                 for (n, path) in shown.iter().enumerate() {
                     let name = document::file_name(std::path::Path::new(path.as_str()));
-                    let clicked = ui.button(name).on_hover_text(path.as_str()).clicked();
+                    let (text, tip) = crate::recent::label(path, name, self.cfg.recent_full_path);
+                    let button = egui::Button::new(text).wrap_mode(egui::TextWrapMode::Extend);
+                    let clicked = ui.add(button).on_hover_text(tip).clicked();
                     if clicked || (enter && n == 0) {
                         open = Some(PathBuf::from(path.as_str()));
                         ui.close();

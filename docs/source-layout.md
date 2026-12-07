@@ -18,6 +18,7 @@ The files of `src/` and the conventions of the code.
 | `src/app/ribbon.rs`, `src/app/statusbar.rs` | the ribbon (from the command registry), the status bar |
 | `src/icons.rs`, `assets/icons/` | embedded Tabler SVG icons tinted by the theme |
 | `src/app/tabs.rs` | tab strip, closing / moving tabs, recent files list, session sync / restore |
+| `src/recent.rs` | labels of the Recent Files list, background check for missing files |
 | `src/session.rs`, `src/instance.rs` | `session.json` (open tabs, crash flag); single instance (loopback TCP + token) |
 | `src/cli.rs`, `src/cliprint.rs`, `src/console.rs`, `src/fileassoc.rs`, `src/app/dialogs/assoc.rs` | command line parser (tested), silent `--print`, console output, `.pdf` file association (registry) and its window |
 | `src/elevation.rs` | is the program running as administrator (warning in the status bar) |

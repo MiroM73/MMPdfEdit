@@ -19,7 +19,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   scrolling, zoom (fit page / width, 10–800 %, Ctrl + mouse wheel), pages rendered in the background
   in tiles, so even a 120 MB scan opens at once (the release archive ships `pdfium.dll`;
   for development see [development](docs/development.md))
-- several documents in tabs (reorder, middle click closes, Ctrl+W / Ctrl+Tab), recent files, the last session is
+- several documents in tabs (reorder, middle click closes, Ctrl+W / Ctrl+Tab), recent files (filter, optional full path, hiding of missing files), the last session is
   restored at start, and opening a PDF while the program runs adds a tab to the running window; a bad file
   only affects its own tab
 - dark pages (View → Dark Pages, Ctrl+Shift+D): lightness inverted with the hue kept, pictures optionally untouched; per document, remembered

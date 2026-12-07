@@ -74,6 +74,7 @@ menu.file.recent = Posledné súbory
 menu.file.recent_empty = Žiadne posledné súbory
 menu.file.recent_clear = Vymazať zoznam
 menu.file.recent_none = Žiadny posledný súbor nevyhovuje.
+menu.file.recent_all_missing = Žiadny z posledných súborov už neexistuje.
 menu.view.next_tab = Ďalšia karta
 menu.view.prev_tab = Predchádzajúca karta
 tab.close = Zavrieť kartu (stredné tlačidlo)
@@ -107,6 +108,8 @@ prefs.sec.open = Otváranie dokumentov a pohyb v nich
 prefs.sec.view = Zobrazenie
 prefs.sec.recent = Posledné súbory
 prefs.recent_max = Počet pamätaných súborov (0 = žiadne):
+prefs.recent_full_path = Zobrazovať celú cestu k súborom
+prefs.recent_hide_missing = Skryť súbory, ktoré už neexistujú
 prefs.language = Jazyk:
 prefs.theme = Téma:
 prefs.separate_windows = Otvárať okná samostatne (môžu opustiť hlavné okno)

@@ -35,7 +35,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #37 | Bookmarks pane follows the current page: highlight (and scroll to) the current bookmark | done |
 | #43 | Shortcut registry steals keys from focused text fields (Ctrl+End, PageUp ...) | done |
 | #44 | Viewer: low-resolution page previews as a placeholder for fast scrolling | open |
-| #45 | Recent files: show the full path, hide entries of missing files (options) | open |
+| #45 | Recent files: show the full path, hide entries of missing files (options) | done |
 | #38 | Find in all open documents (results grouped by document) | done (list of #34 exists; Whole words still open there) |
 | #39 | Find in the PDF files of a folder and its subfolders | done |
 | #32 | Route the mouse tools (Hand, Select Text) through the `Tool` trait | open |

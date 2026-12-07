@@ -89,6 +89,9 @@ pub struct App {
     tab_filter: String,
     /// Text typed into the filter of the Recent Files list (cleared when the list closes).
     recent_filter: String,
+    /// Which recent files are gone, and the last frame the list was shown in.
+    recent_check: crate::recent::ExistCheck,
+    recent_shown: u64,
     /// Text of the page number box in the status bar.
     page_input: String,
     instance: Option<crate::instance::Server>,
@@ -140,6 +143,8 @@ impl App {
             scroll_to_active_tab: true,
             tab_filter: String::new(),
             recent_filter: String::new(),
+            recent_check: crate::recent::ExistCheck::default(),
+            recent_shown: 0,
             page_input: String::new(),
             instance: None,
             panes: crate::panes::all(),

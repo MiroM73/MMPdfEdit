@@ -74,6 +74,7 @@ menu.file.recent = Recent Files
 menu.file.recent_empty = No recent files
 menu.file.recent_clear = Clear the list
 menu.file.recent_none = No recent file matches.
+menu.file.recent_all_missing = None of the recent files exists any more.
 menu.view.next_tab = Next Tab
 menu.view.prev_tab = Previous Tab
 tab.close = Close tab (middle click)
@@ -107,6 +108,8 @@ prefs.sec.open = Open and Navigate Documents
 prefs.sec.view = Viewing
 prefs.sec.recent = Recent files
 prefs.recent_max = Number of remembered files (0 = none):
+prefs.recent_full_path = Show the full path of the files
+prefs.recent_hide_missing = Hide files that no longer exist
 prefs.language = Language:
 prefs.theme = Theme:
 prefs.separate_windows = Open windows separately (they can leave the main window)

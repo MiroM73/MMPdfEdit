@@ -20,6 +20,7 @@ mod instance;
 mod panes;
 mod pdf;
 mod print;
+mod recent;
 mod session;
 mod tilecache;
 mod tools;

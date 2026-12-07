@@ -71,6 +71,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-07: Find in the PDF files of a folder (#39) – scope "PDF files of a folder" (folder picker, subfolders option),
   files walked on a thread and searched one at a time (opened, searched, closed), results per file in the same window,
   damaged / protected files listed as skipped, files without text counted, a click opens the file at the hit.
+- 2026-12-07: Recent Files options (#45) – show the full path instead of the file name, hide files that no longer
+  exist (checked in the background, kept in the settings).
 
 ## Open ideas
 

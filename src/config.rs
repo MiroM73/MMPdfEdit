@@ -77,6 +77,10 @@ pub struct Config {
     pub recent_files: Vec<String>,
     /// How many recent files are remembered (0 = none); Preferences → Documents.
     pub max_recent_files: usize,
+    /// Recent Files shows the full path instead of the file name.
+    pub recent_full_path: bool,
+    /// Recent Files leaves out files that no longer exist (they stay remembered).
+    pub recent_hide_missing: bool,
     /// Open the documents of the last session at start.
     pub restore_session: bool,
     /// Opening a PDF while the program runs hands it to the running window as a new tab.
@@ -124,6 +128,8 @@ impl Default for Config {
             find_subfolders: true,
             recent_files: Vec::new(),
             max_recent_files: DEFAULT_MAX_RECENT_FILES,
+            recent_full_path: false,
+            recent_hide_missing: false,
             restore_session: true,
             single_instance: true,
             separate_windows: true,
@@ -229,6 +235,7 @@ mod tests {
         let mut c = Config::parse(r#"{ "recent_files": ["a.pdf", "b.pdf", "c.pdf"] }"#).unwrap();
         assert_eq!(c.max_recent_files, DEFAULT_MAX_RECENT_FILES);
         assert_eq!(c.recent_files.len(), 3);
+        assert!(!c.recent_full_path && !c.recent_hide_missing);
         c.max_recent_files = 2;
         c.trim_recent();
         assert_eq!(c.recent_files, ["a.pdf", "b.pdf"]);

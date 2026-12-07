@@ -39,6 +39,8 @@ impl PrefCategory {
                 "prefs.restore_session",
                 "prefs.single_instance",
                 "prefs.recent_max",
+                "prefs.recent_full_path",
+                "prefs.recent_hide_missing",
                 "prefs.clear_recent",
             ],
             Self::PageDisplay => &["prefs.view_mode", "prefs.tile_cache"],
@@ -223,6 +225,16 @@ impl App {
                     self.cfg_dirty = true;
                 }
             });
+            let mut changed = ui
+                .checkbox(&mut self.cfg.recent_full_path, t!("prefs.recent_full_path"))
+                .changed();
+            changed |= ui
+                .checkbox(
+                    &mut self.cfg.recent_hide_missing,
+                    t!("prefs.recent_hide_missing"),
+                )
+                .changed();
+            self.cfg_dirty |= changed;
             ui.add_space(4.0);
             let has_recent = !self.cfg.recent_files.is_empty();
             if ui
