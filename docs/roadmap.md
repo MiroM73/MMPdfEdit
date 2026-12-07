@@ -38,6 +38,13 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #45 | Recent files: show the full path, hide entries of missing files (options) | open |
 | #38 | Find in all open documents (results grouped by document) | done (list of #34 exists; Whole words still open there) |
 | #39 | Find in the PDF files of a folder and its subfolders | done |
+| #32 | Route the mouse tools (Hand, Select Text) through the `Tool` trait | open |
+| #33 | Select text across pages and Select All | open |
+| #34 | Find: whole word option (the results list exists since #38) | open |
+| #35 | Dark pages: cache the picture rectangles per page | open |
+| #36 | Dark pages: keep pictures that are inside Form XObjects | open |
+| #40 | Printing: driver dialogs block the UI thread / the PDF worker | open |
+| #41 | Printing: draw the live form-fill layer (`FPDF_FFLDraw`) on paper | open |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |
