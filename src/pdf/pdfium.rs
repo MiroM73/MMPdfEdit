@@ -1398,6 +1398,10 @@ trailer<</Root 1 0 R/Size 5>>
         let page = backend.page_text(1, 0).unwrap();
         let text: String = page.chars.iter().map(|c| c.ch).collect();
         assert_eq!(text, "We concate\u{2}nate a well\u{2}known fact.");
+        assert_eq!(
+            page.text_between(0, usize::MAX),
+            "We concate-\r\nnate a well-\r\nknown fact."
+        );
         for query in ["concatenate", "well-known"] {
             let hits = crate::pdf::text::find(&page, query, Default::default());
             assert_eq!(hits.len(), 1, "{query}");

@@ -95,6 +95,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   highlighted on both lines (#48).
 - 2026-12-07: Find has a *Regular expression* option (for example `\d{4}-\d{2}-\d{2}`), in all three scopes and in
   the results list; an invalid pattern is reported in the find bar (#49).
+- 2026-12-07: copied text no longer contains an invisible control character where a line ends with a hyphen:
+  the hyphen and the line break are copied, as the page shows them (#53).
 
 ## Open ideas
 

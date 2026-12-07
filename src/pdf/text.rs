@@ -67,13 +67,31 @@ pub struct Hit {
 }
 
 impl PageText {
-    /// The text of chars `from..=to` (indices are clamped; reversed ones are swapped).
+    /// The text of chars `from..=to` as it is copied (indices are clamped; reversed ones are
+    /// swapped). A [`LINE_HYPHEN`] is written as the page shows it: `-` and the line break the
+    /// engine dropped.
     pub fn text_between(&self, a: usize, b: usize) -> String {
         if self.chars.is_empty() {
             return String::new();
         }
         let (from, to) = (a.min(b), a.max(b).min(self.chars.len() - 1));
-        self.chars[from.min(to)..=to].iter().map(|c| c.ch).collect()
+        let mut out = String::new();
+        let mut chars = self.chars[from.min(to)..=to]
+            .iter()
+            .map(|c| c.ch)
+            .peekable();
+        while let Some(c) = chars.next() {
+            if c != LINE_HYPHEN {
+                out.push(c);
+                continue;
+            }
+            out.push('-');
+            // No break after the last character, and no second one.
+            if chars.peek().is_some_and(|n| !matches!(n, '\r' | '\n')) {
+                out.push_str("\r\n");
+            }
+        }
+        out
     }
 
     /// The index of the character nearest to the point (a character with a box only), if any is
@@ -611,7 +629,12 @@ mod tests {
         let page = sample(text);
         find(&page, query, options)
             .iter()
-            .map(|h| page.text_between(h.start, h.start + h.len - 1))
+            .map(|h| {
+                page.chars[h.start..h.start + h.len]
+                    .iter()
+                    .map(|c| c.ch)
+                    .collect()
+            })
             .collect()
     }
 
@@ -741,6 +764,18 @@ mod tests {
         assert_eq!(t.text_between(3, 1), "bcd");
         assert_eq!(t.text_between(4, 99), "ef");
         assert_eq!(PageText::default().text_between(0, 3), "");
+    }
+
+    #[test]
+    fn a_copied_line_end_hyphen_is_a_hyphen_and_a_line_break() {
+        let t = sample("concate\u{2}nate");
+        assert_eq!(t.text_between(0, 11), "concate-\r\nnate");
+        // Up to the hyphen: no line break at the end. From it: the break stays.
+        assert_eq!(t.text_between(0, 7), "concate-");
+        assert_eq!(t.text_between(7, 11), "-\r\nnate");
+        // A break that is there already is not doubled.
+        let t = sample("well\u{2}\r\nknown");
+        assert_eq!(t.text_between(0, 11), "well-\r\nknown");
     }
 
     #[test]

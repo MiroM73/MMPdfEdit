@@ -413,6 +413,9 @@ HDC printing and page handles).
   hyphen that may be there or not: `concatenate`, `well-known` and also `wellknown` match, the hit is highlighted on
   both lines, the halves are not whole words and a snippet shows a `-`. After a digit or a space PDFium keeps the `-`
   and the line break, and those are not joined (`10-` / `20` is found as `10- 20`).
+  A **copy** gives what the page shows (#53): `PageText::text_between` writes the marker as `-` plus `\r\n`
+  (no break when the range ends at the marker or one already follows). It is the only way page text leaves the
+  application (cached copy and `Request::CopyText`); a future text export must go through it too.
 - **Regular expressions** (#49, `regex` crate, linear-time matching): a search is a `text::Matcher`, built once from
   the query and the options and sent to the worker with every page job as an `Arc` (`FindState`, `FindAll` and
   `FolderFind` keep it). `App::find_matcher` caches the last one, so the bar can show an invalid pattern ("Invalid

@@ -49,7 +49,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #49 | Find: search with regular expressions | done |
 | #50 | Find: search speed is limited by the frame rate | done |
 | #51 | Dark pages: cropped (clipped) pictures keep their whole box un-inverted | open |
-| #53 | Copy: a hyphen at a line end is copied as the control character U+0002 | open |
+| #53 | Copy: a hyphen at a line end is copied as the control character U+0002 | done |
 | #54 | Find: regular expressions with Whole words or very many hits can be slow | open |
 
 ## Phase 2 – writing and page order
