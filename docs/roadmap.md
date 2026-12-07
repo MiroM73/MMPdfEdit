@@ -48,6 +48,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #48 | Find: join words divided by a hyphen at a line end | open |
 | #49 | Find: search with regular expressions | open |
 | #50 | Find: search speed is limited by the frame rate | open |
+| #51 | Dark pages: cropped (clipped) pictures keep their whole box un-inverted | open |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |
