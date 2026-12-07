@@ -8,8 +8,10 @@ use std::collections::HashSet;
 
 use crate::app::document::MAX_PENDING_TILES;
 use crate::app::*;
+use crate::panes::PaneState;
 use crate::pdf::service::Priority;
 use crate::pdf::{RenderSpec, Tile};
+use crate::previews;
 use crate::view::{self, Layout, PAGE_GAP, ZOOM_MAX, ZOOM_MIN, ZoomMode};
 
 /// How far an arrow key scrolls (points) and how much pushing against the end of a page in single
@@ -274,6 +276,7 @@ impl App {
 
         let mut wanted: HashSet<RenderSpec> = HashSet::new();
         let mut shown_page = doc.current;
+        let mut in_view = 0..0;
         let pdf = &self.pdf;
         let mut copied = None;
         let out = area.show_viewport(ui, |ui, viewport| {
@@ -324,8 +327,18 @@ impl App {
                     dark,
                 };
                 // Tiles of the page are still missing (after a zoom step, or scrolled to): the
-                // cached tiles of other zooms stand in, scaled, so there is no blank page.
+                // preview of the page and over it the cached tiles of other zooms stand in,
+                // scaled, so there is no blank page.
                 if visible.iter().any(|t| !doc.tiles.contains(&spec_of(*t))) {
+                    let preview = previews::spec(doc.id, page, doc.pages[page], dark);
+                    let thumb = thumbnail_of(&doc.pane, page, dark);
+                    let texture = match doc.previews.get(&preview) {
+                        Some(texture) => Some(texture),
+                        None => thumb.and_then(|s| doc.pane.thumbs.get(&s)),
+                    };
+                    if let Some(texture) = texture {
+                        paint_texture(ui, texture, on_screen);
+                    }
                     let stand_ins =
                         view::placeholders(doc.tiles.keys(), doc.id, page, dark, (pw, ph));
                     for old in stand_ins {
@@ -339,15 +352,7 @@ impl App {
                             continue;
                         }
                         if let Some(texture) = doc.tiles.get(&old) {
-                            ui.painter().image(
-                                texture.id(),
-                                dest,
-                                egui::Rect::from_min_max(
-                                    egui::pos2(0.0, 0.0),
-                                    egui::pos2(1.0, 1.0),
-                                ),
-                                egui::Color32::WHITE,
-                            );
+                            paint_texture(ui, texture, dest);
                         }
                     }
                 }
@@ -357,12 +362,7 @@ impl App {
                     if let Some(texture) = doc.tiles.get(&spec) {
                         let min = on_screen.min + egui::vec2(tile.x as f32, tile.y as f32) / ppp;
                         let size = egui::vec2(tile.w as f32, tile.h as f32) / ppp;
-                        ui.painter().image(
-                            texture.id(),
-                            egui::Rect::from_min_size(min, size),
-                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                            egui::Color32::WHITE,
-                        );
+                        paint_texture(ui, texture, egui::Rect::from_min_size(min, size));
                     } else if !doc.pending.contains_key(&spec)
                         && doc.pending.len() < MAX_PENDING_TILES
                     {
@@ -385,6 +385,7 @@ impl App {
                 pdf,
             );
             shown_page = layout.most_visible(viewport.min.y, viewport.max.y);
+            in_view = layout.visible(viewport.min.y, viewport.max.y);
         });
         doc.scroll = out.state.clamped_offset();
         if let Some(target) = jumped_to {
@@ -414,8 +415,40 @@ impl App {
             }
             keep
         });
+        // With no tile waiting, prepare the previews of the pages around the view.
+        let around = previews::order(in_view, doc.pages.len());
+        doc.previews.cancel_unwanted(&around, dark);
+        if doc.pending.is_empty() {
+            let (id, pages, pane) = (doc.id, &doc.pages, &doc.pane);
+            let next = doc.previews.next(
+                &around,
+                |page| previews::spec(id, page, pages[page], dark),
+                |page| thumbnail_of(pane, page, dark).is_some(),
+            );
+            if let Some(spec) = next {
+                doc.previews.asked(spec, pdf.thumbnail(spec));
+            }
+        }
         if let Some(count) = copied {
             self.info(t!("status.copied", count = count));
         }
     }
+}
+
+/// The thumbnail the pane has of a page, usable as its preview. The thumbnails show the paper as
+/// it is, so not with night reading.
+fn thumbnail_of(pane: &PaneState, page: usize, dark: Dark) -> Option<RenderSpec> {
+    if dark.is_on() {
+        return None;
+    }
+    pane.thumbs
+        .keys()
+        .find(|s| s.page == page && s.width == pane.thumb_width_px)
+        .copied()
+}
+
+fn paint_texture(ui: &egui::Ui, texture: &egui::TextureHandle, dest: egui::Rect) {
+    let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+    ui.painter()
+        .image(texture.id(), dest, uv, egui::Color32::WHITE);
 }

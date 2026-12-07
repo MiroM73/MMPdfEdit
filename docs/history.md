@@ -73,6 +73,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   damaged / protected files listed as skipped, files without text counted, a click opens the file at the hit.
 - 2026-12-07: Recent Files options (#45) – show the full path instead of the file name, hide files that no longer
   exist (checked in the background, kept in the settings; entries of an unreachable drive or share stay visible).
+- 2026-12-07: page previews for fast scrolling (#44) – small pictures of the pages around the view are prepared while
+  the viewer is idle and shown until the tiles arrive.
 
 ## Open ideas
 

@@ -71,6 +71,7 @@ impl App {
             for token in doc.pending.values() {
                 token.cancel();
             }
+            doc.previews.release();
             doc.pane.release_thumbs();
             doc.clear_find();
             self.pdf.close(doc.id);

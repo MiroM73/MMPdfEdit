@@ -124,8 +124,13 @@ HDC printing and page handles).
   zooms of the same shape (furthest zoom first), each is drawn scaled into the same fractions of the page
   (`view::tile_fractions`, texture filter LINEAR) under the new tiles, so a zoom step shows the old picture scaled
   instead of a blank page; the stand-ins are touched while used, so the arriving tiles do not evict them. A page
-  that was never rendered (scrolled to quickly) is still blank until its tiles arrive - a low-resolution page
-  preview for that is #44. Budget: a tile is 512 x 512 x 4 = 1 MiB, so the default 128 MB holds 128 tiles; a view
+  that was never rendered has no old tiles; under them lies its **page preview** (#44, `previews.rs`): the whole
+  page within 128 x 192 px, same dark mode, or the Thumbnails pane's thumbnail of it when dark pages are off.
+  A preview of a page in view would arrive after its tiles, so they are prepared ahead: up to 10 pages on each
+  side of the view (nearest first, then the pages in view, at most 48), one request at a time and only while no
+  tile is waiting - a tile is held back by one preview at most. They use the thumbnail job (low priority, a
+  failure only marks the page), their own pending slot and an 8 MiB cache per document (`DocView::previews`,
+  freed with the tiles). A jump further than the prepared pages still shows blank paper until the tiles. Budget: a tile is 512 x 512 x 4 = 1 MiB, so the default 128 MB holds 128 tiles; a view
   needs about 6-20 per zoom at 100 % scaling (more on high-DPI screens, then the old zoom is partly evicted and only
   part of the placeholder survives). Ctrl + mouse wheel / pinch zoom the document (`zoom_delta`), the View tab of the ribbon has
   Zoom In / Out, Actual Size (Ctrl+1), Fit Page (Ctrl+2), Fit Width (Ctrl+3), Single / Continuous, page
@@ -154,8 +159,7 @@ HDC printing and page handles).
   user scrolls away from the offset the jump ended at (`DocView::sticky`), so PageUp / PageDown / First /
   Last behave even for pages shorter than the view and at the end of the document. Pages and tiles start
   on whole physical pixels (sharp text, no seams).
-- **Not yet:** placeholders while a tile renders (#24), keyboard scrolling (#25), the PDFium cache (#26),
-  facing / split / rotated views.
+- **Not yet:** facing / split / rotated views.
 
 ## Document tabs, session, single instance (issue #4)
 

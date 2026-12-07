@@ -19,6 +19,7 @@ mod icons;
 mod instance;
 mod panes;
 mod pdf;
+mod previews;
 mod print;
 mod recent;
 mod session;

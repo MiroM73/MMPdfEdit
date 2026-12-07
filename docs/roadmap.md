@@ -27,14 +27,14 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #11 | Command line `--page`, `--print`; `.pdf` file association | done |
 | #23 | Ship `pdfium.dll`, third-party notices, updater handles the DLL | done (updater part → #42) |
 | #42 | Update check and in-place updater that also replaces `pdfium.dll` | open |
-| #24 | Viewer: keep old tiles as a placeholder while new ones render (no white flash on zoom) | done (previews for fast scrolling → #44) |
+| #24 | Viewer: keep old tiles as a placeholder while new ones render (no white flash on zoom) | done (previews for fast scrolling: #44) |
 | #25 | Viewer: keyboard scrolling (arrow keys, Home / End, Space) | done (text-field key conflict → #43) |
 | #26 | PDFium per-document cache grows with the pages touched (~0.5 MB per page) | done |
 | #28 | Recent Files: filter the list by typed text (like Show Sorted Tabs) | done |
 | #29 | Preferences: configurable number of recent files (and related options) | done (file name / missing files → #45) |
 | #37 | Bookmarks pane follows the current page: highlight (and scroll to) the current bookmark | done |
 | #43 | Shortcut registry steals keys from focused text fields (Ctrl+End, PageUp ...) | done |
-| #44 | Viewer: low-resolution page previews as a placeholder for fast scrolling | open |
+| #44 | Viewer: low-resolution page previews as a placeholder for fast scrolling | done |
 | #45 | Recent files: show the full path, hide entries of missing files (options) | done |
 | #38 | Find in all open documents (results grouped by document) | done (list of #34 exists; Whole words still open there) |
 | #39 | Find in the PDF files of a folder and its subfolders | done |

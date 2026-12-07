@@ -10,6 +10,7 @@ use crate::app::*;
 use crate::panes::{OutlineState, PaneState};
 use crate::pdf::service::CancelToken;
 use crate::pdf::{DocId, OutlineItem, PageSize, RenderSpec};
+use crate::previews::Previews;
 use crate::tilecache::TileCache;
 use crate::view::{self, ViewMode, ZoomMode};
 
@@ -26,6 +27,8 @@ pub(in crate::app) struct DocView {
     pub tiles: TileCache<RenderSpec, egui::TextureHandle>,
     /// Tiles asked for and not delivered yet.
     pub pending: HashMap<RenderSpec, CancelToken>,
+    /// Small pictures of the pages around the view, shown until their tiles arrive.
+    pub previews: Previews<egui::TextureHandle>,
     /// Scroll position and content size of the last frame (to keep the place when zooming).
     pub scroll: egui::Vec2,
     pub content: egui::Vec2,
@@ -135,6 +138,7 @@ impl DocTab {
             }
             doc.pending.clear();
             doc.tiles.retain(|_| false);
+            doc.previews.release();
             doc.pane.release_thumbs();
         }
     }
@@ -195,6 +199,7 @@ impl DocView {
             current: 0,
             tiles: TileCache::new(cache_bytes),
             pending: HashMap::new(),
+            previews: Previews::default(),
             scroll: egui::Vec2::ZERO,
             content: egui::Vec2::ZERO,
             percent: 0.0,
@@ -455,8 +460,8 @@ impl App {
         doc.tiles.insert(spec, texture, bmp.rgba.len());
     }
 
-    /// A thumbnail arrived. It is routed apart from the tiles of the view (its own request and
-    /// answer type), and whatever happens to it, the document is never failed because of it.
+    /// A thumbnail or a page preview arrived. It is routed apart
+    /// from the tiles of the view (its own request and answer type), and whatever happens to it, the document is never failed because of it.
     fn thumb_rendered(
         &mut self,
         ctx: &egui::Context,
@@ -471,17 +476,27 @@ impl App {
         else {
             return;
         };
-        if !doc.pane.accept_thumb(&spec, &result) {
-            return;
-        }
-        let Ok(bmp) = result else { return };
+        // The preview of the view and the pane use the same job; each gets the answer it waits for.
+        let preview = doc.previews.is_waiting_for(&spec);
+        let bmp = if preview {
+            doc.previews.accept(&spec, result)
+        } else if doc.pane.accept_thumb(&spec, &result) {
+            result.ok()
+        } else {
+            None
+        };
+        let Some(bmp) = bmp else { return };
         let image = egui::ColorImage::from_rgba_unmultiplied(
             [bmp.width as usize, bmp.height as usize],
             &bmp.rgba,
         );
         let name = format!("thumb {} {} {}", spec.doc, spec.page, spec.width);
         let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
-        doc.pane.thumbs.insert(spec, texture, bmp.rgba.len());
+        if preview {
+            doc.previews.insert(spec, texture, bmp.rgba.len());
+        } else {
+            doc.pane.thumbs.insert(spec, texture, bmp.rgba.len());
+        }
     }
 
     /// The outline of a document arrived (an answer for a document that is gone is ignored). A
@@ -512,6 +527,7 @@ impl App {
             for token in doc.pending.values() {
                 token.cancel();
             }
+            doc.previews.release();
             doc.pane.release_thumbs();
             self.pdf.close(doc.id);
         }
