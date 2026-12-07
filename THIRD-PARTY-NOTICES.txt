@@ -25,7 +25,8 @@ licenses\PDFium-binaries-LICENSE):
 
 Rust libraries
 --------------
-The program is statically linked with Rust crates (egui / eframe, pdfium-render, serde, and others);
+The program is statically linked with Rust crates (egui / eframe, pdfium-render, serde, lopdf,
+ttf-parser, subsetter and others);
 they are licensed under MIT, Apache 2.0 or similar permissive licenses. The list with the versions is
 in Cargo.lock, the license of each crate is in its own repository / package.
 

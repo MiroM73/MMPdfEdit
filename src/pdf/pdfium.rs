@@ -501,18 +501,18 @@ impl PdfiumBackend {
     }
 }
 
+/// The tests that load the real library run one at a time: PDFium is single-threaded (the program
+/// calls it from one worker), `cargo test` runs tests on several threads.
+#[cfg(test)]
+pub(crate) fn lock_engine() -> std::sync::MutexGuard<'static, ()> {
+    static ENGINE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ENGINE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pdf::Tile;
-    use std::sync::{Mutex, MutexGuard};
-
-    /// The tests that load the real library run one at a time: PDFium is single-threaded (the
-    /// program calls it from one worker), `cargo test` runs tests on several threads.
-    fn lock_engine() -> MutexGuard<'static, ()> {
-        static ENGINE: Mutex<()> = Mutex::new(());
-        ENGINE.lock().unwrap_or_else(|e| e.into_inner())
-    }
 
     /// Page 1: 200 x 100, left half red. Page 2: the same page rotated by 90 degrees.
     const MINIMAL_PDF: &str = "%PDF-1.4

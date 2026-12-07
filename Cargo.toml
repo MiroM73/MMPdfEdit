@@ -27,6 +27,11 @@ crc32fast = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Regular expressions in Find (#49).
 regex = "1"
+# Text annotations (#12): PDF objects and the incremental update, font metrics, font subsets.
+# No default features: no parallel loading, no clock, no variable fonts.
+lopdf = { version = "0.48", default-features = false }
+ttf-parser = "0.25"
+subsetter = { version = "0.2", default-features = false }
 # Add when needed (versions as used in RusTrace / MM PortLens):
 #   egui_extras = "0.37"   rfd = "0.17"   open = "5"   chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 #   sha2 = "0.11"   flate2 = "1"   crc32fast = "1"   egui_plot = "0.38"   memmap2 = "0.9"   encoding_rs = "0.8"

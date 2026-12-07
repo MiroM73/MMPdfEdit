@@ -6,6 +6,8 @@
 //! calls; [`pdfium::PdfiumBackend`] is the real implementation, `mock::MockBackend` (tests only)
 //! lets everything above it be tested without `pdfium.dll`.
 
+pub mod annot;
+pub mod appearance;
 pub mod dark;
 pub mod pdfium;
 mod pictures;

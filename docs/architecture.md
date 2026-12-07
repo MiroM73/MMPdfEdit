@@ -555,3 +555,23 @@ Taken from RusTrace (`update.rs`, `http.rs`) with the window of MM PortLens (`ap
   whole update can be tried with a locally packaged archive. `cargo test packaged_archive -- --ignored`
   installs the archive of `scripts\package.ps1` into a temporary folder,
   `cargo test fetch_latest_release -- --ignored --nocapture` asks GitHub.
+
+## Typewriter (issue #12, in work)
+
+The plan and the write path are in `docs/issues/11-typewriter.md`. Done so far: step 1, the pure parts
+(nothing in the program calls them yet).
+
+- **Coordinates** (`pdf/annot.rs`): annotations are kept in *view* coordinates (as the viewer shows the page);
+  `PageGeometry` converts to PDF user space with the visible box (crop box cut to the media box) and
+  `/Rotate`. The appearance stream is laid out upright and turned with its `/Matrix` (not with the NoRotate
+  flag). A test compares both with what PDFium renders, for all four rotations on a cropped page.
+- **Line breaks** (`annot::layout`) return byte ranges of the source, so the editor can break where the file
+  will. `Font::layout` measures with the same rounded 1/1000 widths that go into `/W`.
+- **Fonts** (`pdf/appearance.rs`): TrueType outlines only, no variable fonts. Embedding is refused for
+  `fsType` *Restricted* (`permissions()`; `is_outline_embedding_allowed` alone only checks "bitmaps only") and
+  the whole font is embedded when subsetting is not allowed. One font object is shared by the annotations of an
+  update: `FontUse::add` the texts, `FontUse::embed`, then `appearance` per annotation. The subset tag is a
+  hash of name, font file size and glyphs, so the same texts give the same bytes. A missing character is drawn as `.notdef`
+  and reported by `Font::missing`.
+- Tests use the Ubuntu font that egui carries, so they run without installed fonts (Linux CI too).
+

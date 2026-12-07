@@ -70,7 +70,7 @@ MIT / Apache-2.0. Add them and their dependencies to `THIRD-PARTY-NOTICES.txt`.
 
 ### Steps
 
-1. **Annotation geometry and appearance** (`annot.rs`, `appearance.rs`), unit tests only. Text with line
+1. **Done.** **Annotation geometry and appearance** (`annot.rs`, `appearance.rs`), unit tests only. Text with line
    breaks and word wrap to the box width; the box grows downwards. Font metrics (bbox, ascent, descent,
    cap height, italic angle) come from the font, not the constants of the spike. One subset per font per
    tail, shared by all annotations that use it; subset name with a six-letter prefix.
@@ -85,6 +85,18 @@ MIT / Apache-2.0. Add them and their dependencies to `THIRD-PARTY-NOTICES.txt`.
    (`/Helv size Tf r g b rg`, not our resource name), `/DS` with family, size and colour, `/RC` matching the
    text (or removed – never left stale), private key `/MMFont` (PostScript name) to read our own style back.
    `/NM` unique, `/M` set.
+   Decided after step 1:
+   - **Page geometry:** `/MediaBox`, `/CropBox`, `/Rotate` may be inherited from the `/Pages` tree (scanners
+     often set `/Rotate` there): walk `/Parent`. `PageGeometry::view_size()` must equal PDFium's size of the
+     page (`DocInfo`), otherwise the page is not editable. Test with rotation and crop box on the Pages node,
+     rendered by PDFium.
+   - **No operations = no tail:** `save_to` is expected to write an xref and trailer even without objects
+     (check), so an empty change set gives zero bytes without calling it.
+   - **Object numbers:** a changed existing annotation is rewritten under its own number (`/Popup`, `/IRT`
+     keep pointing at it, `/Annots` is untouched). New ones get numbers at every build, so building the tail
+     returns the map key -> `ObjectId`; after a save (#14) it ties the keys to the new base.
+   - **Grown box:** `appearance` clips what does not fit, so apply `FreeText::grown_to` and keep the grown
+     rectangle in the model, so file, model and undo agree.
 3. **Documents that must not be edited** (tool disabled, message in the status bar): lopdf cannot load the
    file; its page count or the page's annotation count differ from PDFium's; the xref was recovered by
    scanning (`xref_start == 0`, an update would have no `/Prev`); the permissions of an encrypted file
@@ -105,9 +117,8 @@ MIT / Apache-2.0. Add them and their dependencies to `THIRD-PARTY-NOTICES.txt`.
 7. **Fonts** (`fonts.rs`), scanned once on a background thread: `%WINDIR%\Fonts` and
    `%LOCALAPPDATA%\Microsoft\Windows\Fonts` (Linux: the usual font folders, must compile and run). TTC
    files give several faces (keep the face index). First version offers **TrueType (`glyf`) static fonts
-   only**: leave out CFF `.otf` (needs CIDFontType0 / FontFile3), variable fonts (`is_variable`) and fonts
-   whose `fsType` forbids embedding (`is_outline_embedding_allowed`); embed the whole font when subsetting
-   is forbidden (`is_subsetting_allowed`). Default: Calibri, then Arial, then the first one.
+   only**: leave out CFF `.otf` (needs CIDFontType0 / FontFile3), variable fonts and fonts whose `fsType`
+   forbids embedding; `appearance::Font::new` (step 1) has these rules, use it as the filter. Default: Calibri, then Arial, then the first one.
 8. **Tool and UI** (`tools.rs`, `canvas.rs`, `typewriter.rs`), command in the Comment tab.
    - Click on empty page = new box; click on a FreeText = select (move, resize by handles, Delete);
      double click = edit the text; Esc or click outside = finish; an empty new box is dropped.
@@ -148,5 +159,8 @@ MIT / Apache-2.0. Add them and their dependencies to `THIRD-PARTY-NOTICES.txt`.
   only).
 - In the program: type, move, resize, delete, undo, zoom, thumbnails, dark pages, print preview to PDF.
 - **Owner check:** the saved file in PDF-XChange Editor and Edge – display **and editing the text there**.
+- **Before step 8**, look into a two-line text box that PDF-XChange made on a rotated page: does it write
+  `/Rotate` in the annotation (a reader that rebuilds the appearance may need it), CR or LF in `/Contents`
+  and `/RC`? And does it edit our `/DA /Helv` without an AcroForm `/DR` with a sensible font?
 
 *Advisor checkpoints:* before step 4, after step 8, before the final commit.

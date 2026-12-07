@@ -11,6 +11,8 @@ The files of `src/` and the conventions of the code.
 | `src/app/native_window.rs`, `src/app/dialogs/preferences.rs` | tool windows (OS window or inside the main window); the Preferences window |
 | `src/app/dialogs/` | one file per window (`about.rs`) |
 | `src/pdf/` | PDF engine: `mod.rs` (`PdfBackend` trait, types), `pdfium.rs` (PDFium), `service.rs` (worker thread, jobs), `mock.rs` (tests) |
+| `src/pdf/annot.rs` | text annotations: their data, view <-> PDF user space (page box, rotation), line breaks (pure, tested) |
+| `src/pdf/appearance.rs` (tests: `appearance_tests.rs`) | the embedded font subset and the appearance stream of a text annotation (`lopdf` objects) |
 | `src/view.rs` | zoom, page layout, visible tiles (pure, tested) |
 | `src/pdf/dark.rs` | night reading: lightness inversion of a rendered tile (pure, tested), picture rectangles kept |
 | `src/pdf/pictures.rs` | where the pictures of a page are (also inside Form XObjects), as rectangles of a tile |

@@ -1,0 +1,420 @@
+//! The annotations the program writes (#12): their data, the geometry of a page and the line breaks
+//! of a text. Pure: no PDF library.
+//!
+//! Two coordinate spaces meet here. The viewer works in **view** coordinates: points with the origin
+//! at the top left of the page as it is shown (after `/Rotate`), y down ([`TextRect`]). A PDF file
+//! uses **user space**: y up, before the rotation, with the visible part given by the page boxes
+//! ([`UserRect`]). [`PageGeometry`] converts between them.
+#![allow(dead_code)] // first used by the edit session (#12 step 2)
+
+use crate::pdf::text::TextRect;
+
+/// Space between the edge of a text box (inside its border) and the text, in points.
+pub const PADDING: f32 = 2.0;
+
+/// A rectangle in the user space of a page.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UserRect {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+}
+
+impl UserRect {
+    /// From the four numbers of a PDF rectangle: any two opposite corners.
+    pub fn new(a: f32, b: f32, c: f32, d: f32) -> Self {
+        Self {
+            x0: a.min(c),
+            y0: b.min(d),
+            x1: a.max(c),
+            y1: b.max(d),
+        }
+    }
+
+    pub fn width(&self) -> f32 {
+        self.x1 - self.x0
+    }
+
+    pub fn height(&self) -> f32 {
+        self.y1 - self.y0
+    }
+}
+
+/// `/Rotate` of a page: how far it is turned clockwise for showing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rotation {
+    #[default]
+    None,
+    Quarter,
+    Half,
+    ThreeQuarters,
+}
+
+impl Rotation {
+    /// Anything that is not a multiple of 90 counts as no rotation.
+    pub fn from_degrees(degrees: i64) -> Self {
+        match degrees.rem_euclid(360) {
+            90 => Self::Quarter,
+            180 => Self::Half,
+            270 => Self::ThreeQuarters,
+            _ => Self::None,
+        }
+    }
+
+    /// The `/Matrix` of an appearance stream that keeps its content upright on a page turned this
+    /// way: the content is turned the other way round in user space. The translation is left to the
+    /// reader, which fits the turned bounding box into the annotation rectangle.
+    pub fn matrix(self) -> [i64; 6] {
+        match self {
+            Self::None => [1, 0, 0, 1, 0, 0],
+            Self::Quarter => [0, 1, -1, 0, 0, 0],
+            Self::Half => [-1, 0, 0, -1, 0, 0],
+            Self::ThreeQuarters => [0, -1, 1, 0, 0, 0],
+        }
+    }
+}
+
+/// The visible part of a page and its rotation.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PageGeometry {
+    pub visible: UserRect,
+    pub rotate: Rotation,
+}
+
+impl PageGeometry {
+    /// The visible part is the crop box cut to the media box; a crop box outside of it is ignored.
+    pub fn new(media: UserRect, crop: Option<UserRect>, rotate: Rotation) -> Self {
+        let visible = crop
+            .map(|c| UserRect {
+                x0: c.x0.max(media.x0),
+                y0: c.y0.max(media.y0),
+                x1: c.x1.min(media.x1),
+                y1: c.y1.min(media.y1),
+            })
+            .filter(|c| c.width() > 0.0 && c.height() > 0.0)
+            .unwrap_or(media);
+        Self { visible, rotate }
+    }
+
+    /// Width and height of the page as it is shown.
+    pub fn view_size(&self) -> (f32, f32) {
+        let (w, h) = (self.visible.width(), self.visible.height());
+        match self.rotate {
+            Rotation::None | Rotation::Half => (w, h),
+            Rotation::Quarter | Rotation::ThreeQuarters => (h, w),
+        }
+    }
+
+    /// A point of user space in view coordinates.
+    pub fn to_view(self, x: f32, y: f32) -> (f32, f32) {
+        let b = self.visible;
+        match self.rotate {
+            Rotation::None => (x - b.x0, b.y1 - y),
+            Rotation::Quarter => (y - b.y0, x - b.x0),
+            Rotation::Half => (b.x1 - x, y - b.y0),
+            Rotation::ThreeQuarters => (b.y1 - y, b.x1 - x),
+        }
+    }
+
+    /// The opposite of [`to_view`](Self::to_view).
+    pub fn to_user(self, x: f32, y: f32) -> (f32, f32) {
+        let b = self.visible;
+        match self.rotate {
+            Rotation::None => (b.x0 + x, b.y1 - y),
+            Rotation::Quarter => (b.x0 + y, b.y0 + x),
+            Rotation::Half => (b.x1 - x, b.y0 + y),
+            Rotation::ThreeQuarters => (b.x1 - y, b.y1 - x),
+        }
+    }
+
+    pub fn rect_to_view(&self, r: UserRect) -> TextRect {
+        let (ax, ay) = self.to_view(r.x0, r.y0);
+        let (bx, by) = self.to_view(r.x1, r.y1);
+        TextRect {
+            x0: ax.min(bx),
+            y0: ay.min(by),
+            x1: ax.max(bx),
+            y1: ay.max(by),
+        }
+    }
+
+    pub fn rect_to_user(&self, r: TextRect) -> UserRect {
+        let (ax, ay) = self.to_user(r.x0, r.y0);
+        let (bx, by) = self.to_user(r.x1, r.y1);
+        UserRect::new(ax, ay, bx, by)
+    }
+}
+
+/// A border around a text box.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Border {
+    pub width: f32,
+    pub color: [u8; 3],
+}
+
+/// A text written on a page (a FreeText annotation).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FreeText {
+    /// 0-based.
+    pub page: usize,
+    /// In view coordinates.
+    pub rect: TextRect,
+    /// Lines are separated by `\n`.
+    pub text: String,
+    /// PostScript name of the font.
+    pub font: String,
+    /// In points.
+    pub size: f32,
+    pub color: [u8; 3],
+    pub fill: Option<[u8; 3]>,
+    pub border: Option<Border>,
+}
+
+impl FreeText {
+    /// Distance from the edge of the box to the text.
+    pub fn inset(&self) -> f32 {
+        PADDING + self.border.map_or(0.0, |b| b.width.max(0.0))
+    }
+
+    /// The width a line of text may take.
+    pub fn text_width(&self) -> f32 {
+        (self.rect.x1 - self.rect.x0 - 2.0 * self.inset()).max(0.0)
+    }
+
+    /// The box made tall enough for `lines` lines (it grows downwards and never shrinks).
+    pub fn grown_to(&self, lines: usize, line_height: f32) -> TextRect {
+        let needed = lines.max(1) as f32 * line_height + 2.0 * self.inset();
+        TextRect {
+            y1: self.rect.y1.max(self.rect.y0 + needed),
+            ..self.rect
+        }
+    }
+}
+
+/// One line of a laid out text: the bytes `start..end` of the source. The line break and the spaces
+/// where a line was wrapped belong to no line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Line {
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Rounding in the sums of widths must not wrap a line that fits exactly.
+const TOLERANCE: f32 = 0.01;
+
+/// Breaks `text` into lines at most `max_width` wide: at `\n`, then between words, and inside a word
+/// only when the word alone is too wide (every line takes at least one character). `width_of` gives
+/// the advance of a character in the unit of `max_width`.
+pub fn layout(text: &str, max_width: f32, width_of: impl Fn(char) -> f32) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let mut offset = 0;
+    for paragraph in text.split('\n') {
+        let next = offset + paragraph.len() + 1;
+        let paragraph = paragraph.strip_suffix('\r').unwrap_or(paragraph);
+        wrap(paragraph, offset, max_width, &width_of, &mut lines);
+        offset = next;
+    }
+    lines
+}
+
+fn wrap(
+    text: &str,
+    offset: usize,
+    max_width: f32,
+    width_of: &impl Fn(char) -> f32,
+    lines: &mut Vec<Line>,
+) {
+    let mut push = |start: usize, end: usize| {
+        lines.push(Line {
+            start: offset + start,
+            end: offset + end,
+        });
+    };
+    let mut start = 0;
+    // Width of `text[start..i]`.
+    let mut width = 0.0;
+    // Where the current run of spaces began.
+    let mut spaces: Option<usize> = None;
+    // The last place to wrap at: end of the line, start of the next one.
+    let mut word_break: Option<(usize, usize)> = None;
+    for (i, c) in text.char_indices() {
+        let w = width_of(c);
+        if c == ' ' || c == '\t' {
+            // Spaces never wrap by themselves: they may hang over the edge.
+            spaces.get_or_insert(i);
+            width += w;
+            continue;
+        }
+        if let Some(from) = spaces.take()
+            && from > start
+        {
+            word_break = Some((from, i));
+        }
+        if width + w > max_width + TOLERANCE && i > start {
+            if let Some((end, next)) = word_break.take() {
+                push(start, end);
+                start = next;
+                width = text[start..i].chars().map(width_of).sum();
+            }
+            if width + w > max_width + TOLERANCE && i > start {
+                push(start, i);
+                start = i;
+                width = 0.0;
+            }
+        }
+        width += w;
+    }
+    push(start, text.len());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ROTATIONS: [Rotation; 4] = [
+        Rotation::None,
+        Rotation::Quarter,
+        Rotation::Half,
+        Rotation::ThreeQuarters,
+    ];
+
+    fn geometry(rotate: Rotation) -> PageGeometry {
+        PageGeometry::new(
+            UserRect::new(0.0, 0.0, 300.0, 200.0),
+            Some(UserRect::new(20.0, 10.0, 220.0, 110.0)),
+            rotate,
+        )
+    }
+
+    #[test]
+    fn the_corners_of_the_visible_box_follow_the_rotation() {
+        // The corner of user space (left, bottom) that is shown at the top left.
+        let top_left = [(20.0, 110.0), (20.0, 10.0), (220.0, 10.0), (220.0, 110.0)];
+        for (rotate, (x, y)) in ROTATIONS.into_iter().zip(top_left) {
+            assert_eq!(geometry(rotate).to_view(x, y), (0.0, 0.0), "{rotate:?}");
+        }
+        assert_eq!(geometry(Rotation::None).view_size(), (200.0, 100.0));
+        assert_eq!(geometry(Rotation::Quarter).view_size(), (100.0, 200.0));
+    }
+
+    #[test]
+    fn view_and_user_coordinates_are_opposites() {
+        let view = TextRect {
+            x0: 5.0,
+            y0: 7.0,
+            x1: 65.0,
+            y1: 27.0,
+        };
+        for rotate in ROTATIONS {
+            let g = geometry(rotate);
+            assert_eq!(g.rect_to_view(g.rect_to_user(view)), view, "{rotate:?}");
+        }
+    }
+
+    /// The reader maps the bounding box through `/Matrix` and fits the result into `/Rect`: its
+    /// top left (as shown) must land on the top left of the box in view coordinates.
+    #[test]
+    fn the_appearance_matrix_keeps_the_content_upright() {
+        let view = TextRect {
+            x0: 5.0,
+            y0: 7.0,
+            x1: 65.0,
+            y1: 27.0,
+        };
+        let (w, h) = (view.x1 - view.x0, view.y1 - view.y0);
+        for rotate in ROTATIONS {
+            let g = geometry(rotate);
+            let rect = g.rect_to_user(view);
+            let [a, b, c, d, ..] = rotate.matrix().map(|v| v as f32);
+            let turn = |x: f32, y: f32| (a * x + c * y, b * x + d * y);
+            let corners = [turn(0.0, 0.0), turn(w, 0.0), turn(0.0, h), turn(w, h)];
+            let min_x = corners.iter().map(|p| p.0).fold(f32::MAX, f32::min);
+            let min_y = corners.iter().map(|p| p.1).fold(f32::MAX, f32::min);
+            let max_x = corners.iter().map(|p| p.0).fold(f32::MIN, f32::max);
+            let max_y = corners.iter().map(|p| p.1).fold(f32::MIN, f32::max);
+            assert_eq!(
+                (max_x - min_x, max_y - min_y),
+                (rect.width(), rect.height()),
+                "{rotate:?}"
+            );
+            let place = |x: f32, y: f32| {
+                let (tx, ty) = turn(x, y);
+                g.to_view(rect.x0 + tx - min_x, rect.y0 + ty - min_y)
+            };
+            // Form space is y up: (0, h) is the top left of the content.
+            assert_eq!(place(0.0, h), (view.x0, view.y0), "{rotate:?}");
+            assert_eq!(place(w, 0.0), (view.x1, view.y1), "{rotate:?}");
+        }
+    }
+
+    #[test]
+    fn a_crop_box_outside_the_page_is_ignored() {
+        let media = UserRect::new(0.0, 0.0, 100.0, 100.0);
+        let outside = Some(UserRect::new(200.0, 200.0, 300.0, 300.0));
+        assert_eq!(
+            PageGeometry::new(media, outside, Rotation::None).visible,
+            media
+        );
+        assert_eq!(Rotation::from_degrees(-90), Rotation::ThreeQuarters);
+        assert_eq!(Rotation::from_degrees(450), Rotation::Quarter);
+        assert_eq!(Rotation::from_degrees(45), Rotation::None);
+    }
+
+    /// Every character is 1 wide.
+    fn lines(text: &str, width: f32) -> Vec<&str> {
+        layout(text, width, |_| 1.0)
+            .into_iter()
+            .map(|l| &text[l.start..l.end])
+            .collect()
+    }
+
+    #[test]
+    fn text_wraps_between_words() {
+        assert_eq!(lines("one two three", 7.0), ["one two", "three"]);
+        assert_eq!(lines("one   two", 3.0), ["one", "two"]);
+        assert_eq!(lines("ab cd ef", 5.0), ["ab cd", "ef"]);
+    }
+
+    #[test]
+    fn explicit_breaks_and_empty_lines_stay() {
+        assert_eq!(lines("a\r\n\nb\n", 10.0), ["a", "", "b", ""]);
+        assert_eq!(lines("", 10.0), [""]);
+        assert_eq!(lines("  indented", 20.0), ["  indented"]);
+    }
+
+    #[test]
+    fn a_word_wider_than_the_box_is_cut() {
+        assert_eq!(lines("abcdefg", 3.0), ["abc", "def", "g"]);
+        assert_eq!(lines("x abcdefg", 3.0), ["x", "abc", "def", "g"]);
+        // Even a box narrower than a character makes progress.
+        assert_eq!(lines("ab", 0.5), ["a", "b"]);
+        // Multi-byte characters are never split.
+        assert_eq!(lines("žťčď", 2.0), ["žť", "čď"]);
+    }
+
+    #[test]
+    fn the_box_grows_downwards_only() {
+        let note = FreeText {
+            page: 0,
+            rect: TextRect {
+                x0: 10.0,
+                y0: 10.0,
+                x1: 114.0,
+                y1: 30.0,
+            },
+            text: String::new(),
+            font: String::new(),
+            size: 12.0,
+            color: [0; 3],
+            fill: None,
+            border: Some(Border {
+                width: 1.0,
+                color: [0; 3],
+            }),
+        };
+        assert_eq!(note.text_width(), 98.0);
+        assert_eq!(note.grown_to(1, 14.0).y1, 30.0);
+        assert_eq!(note.grown_to(3, 14.0).y1, 58.0);
+    }
+}
