@@ -34,6 +34,7 @@ impl PrefCategory {
                 "prefs.theme",
                 "prefs.separate_windows",
                 "lang.reload",
+                "update.when",
             ],
             Self::Documents => &[
                 "prefs.restore_session",
@@ -197,6 +198,7 @@ impl App {
             }
             ui.weak(t!("prefs.separate_windows.hint"));
         });
+        section(ui, "prefs.sec.updates", |ui| self.update_when_ui(ui));
     }
 
     fn prefs_documents(&mut self, ui: &mut egui::Ui) {

@@ -29,6 +29,8 @@ pub struct Options {
     pub lang: Option<String>,
     pub help: bool,
     pub version: bool,
+    /// `--after-update PID` (not in the help): started by the updater of the process `PID`.
+    pub after_update: Option<u32>,
 }
 
 /// An invalid command line.
@@ -98,7 +100,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
         };
         let takes_value = matches!(
             name.as_str(),
-            "--page" | "--printer" | "--output" | "--lang"
+            "--page" | "--printer" | "--output" | "--lang" | crate::update::AFTER_UPDATE_ARG
         );
         let value = if takes_value {
             match inline {
@@ -130,6 +132,8 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
             "--lang" => o.lang = Some(value),
             "--help" | "-h" | "-?" | "/?" => o.help = true,
             "--version" | "-V" => o.version = true,
+            // 0 = no process to wait for.
+            crate::update::AFTER_UPDATE_ARG => o.after_update = Some(value.parse().unwrap_or(0)),
             _ => return Err(CliError::UnknownOption(name)),
         }
     }
@@ -255,6 +259,17 @@ mod tests {
 
     fn p(args: &[&str]) -> Result<Options, CliError> {
         parse(args.iter().map(OsString::from))
+    }
+
+    /// Guards an interface: older installed versions start newer ones like this.
+    #[test]
+    fn the_restart_of_the_updater() {
+        let args = ["--after-update", "1234", "--", "a.pdf"].map(OsString::from);
+        let o = parse(args).unwrap();
+        assert_eq!(o.after_update, Some(1234));
+        assert_eq!(o.files, vec![PathBuf::from("a.pdf")]);
+        // Not an option for people: the help does not list it.
+        assert!(!help_text("en", false).contains("after-update"));
     }
 
     #[test]

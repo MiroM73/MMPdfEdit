@@ -75,6 +75,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   exist (checked in the background, kept in the settings; entries of an unreachable drive or share stay visible).
 - 2026-12-07: page previews for fast scrolling (#44) – small pictures of the pages around the view are prepared while
   the viewer is idle and shown until the tiles arrive.
+- 2026-12-07: update check and in-place update (#42) – Help → Check for Updates, replaces the program and
+  `pdfium.dll` together and restarts with the open documents.
 
 ## Open ideas
 

@@ -19,6 +19,7 @@ The files of `src/` and the conventions of the code.
 | `src/icons.rs`, `assets/icons/` | embedded Tabler SVG icons tinted by the theme |
 | `src/app/tabs.rs` | tab strip, closing / moving tabs, recent files list, session sync / restore |
 | `src/previews.rs` | low-resolution previews of the pages around the view (order, cache, one request at a time) |
+| `src/update.rs`, `src/http.rs`, `src/app/dialogs/update.rs` | update check over WinHTTP, download, in-place installation of exe + `pdfium.dll`, restart; the Updates window |
 | `src/recent.rs` | labels of the Recent Files list, background check for missing files |
 | `src/session.rs`, `src/instance.rs` | `session.json` (open tabs, crash flag); single instance (loopback TCP + token) |
 | `src/cli.rs`, `src/cliprint.rs`, `src/console.rs`, `src/fileassoc.rs`, `src/app/dialogs/assoc.rs` | command line parser (tested), silent `--print`, console output, `.pdf` file association (registry) and its window |

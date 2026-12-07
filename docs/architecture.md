@@ -455,3 +455,32 @@ HDC printing and page handles).
   code free of `cfg`. `src/app/dialogs/assoc.rs` is the tool window (`Config::assoc_window`); the command is
   `help.default_app` (enabled on Windows only). The registry test works in `HKCU\Software\MMPdfEditTest-<pid>` and
   removes it.
+
+## Updates (issue #42)
+
+Taken from RusTrace (`update.rs`, `http.rs`) with the window of MM PortLens (`app/dialogs/update.rs`).
+
+- **Check:** `update::fetch_updates` (background thread) reads the releases of the GitHub repository over
+  WinHTTP (system proxy and certificates, no TLS crate), drops drafts, pre-releases and tags that are no
+  version, and returns the latest release plus the missed ones; `None` = nothing released yet. Transient
+  failures are retried and explained (`http::retry`, `CheckError`) and do not count as a check.
+  `Config::update_when` = `start` (default) / `daily` / `never` (Preferences -> General, and in the window),
+  `update_last_check`, `update_skipped`. The check at start is silent: the window opens only for a newer
+  version that was not skipped, and the status bar shows a button with it. Help -> Check for Updates asks now.
+- **Install:** the release needs `MMPdfEdit-v<version>-windows-x64.zip` and its `.zip.sha256`. Download with
+  progress (cancellable, at most 200 MB), SHA-256 compared, unpacked by the built-in reader (CRC checked, no
+  absolute paths or `..`). The running exe and the loaded `pdfium.dll` cannot be overwritten, only renamed,
+  and they must match each other: both are written as `.new`, then the old ones are renamed to `.old-<pid>`
+  and the new ones moved in; any failure restores both (`update::swap`). Then `lang/`, `licenses/`,
+  `LICENSE` and the notices are written (a failure there is only a warning). `cleanup_old` removes the
+  `.old-<pid>` files at the next start; one still used by another window stays for later. The button is
+  disabled while a print job runs.
+- **Restart:** the settings are saved and the new exe is started with `--after-update <pid>` (not in the
+  help). It first waits for that process to end (`wait_for_exit`), otherwise it would hand over to the
+  closing single instance window and end. It restores the session even when *restore session* is off and
+  does not check again. A window that does not own the session passes its files on the command line.
+- **Testing:** `MMPDFEDIT_UPDATE_AS_VERSION=0.0.1` pretends an older version, `MMPDFEDIT_UPDATE_URL` replaces
+  the releases URL. A **debug** build also accepts `file:<path>` URLs (for the list and the assets), so the
+  whole update can be tried with a locally packaged archive. `cargo test packaged_archive -- --ignored`
+  installs the archive of `scripts\package.ps1` into a temporary folder,
+  `cargo test fetch_latest_release -- --ignored --nocapture` asks GitHub.

@@ -24,6 +24,14 @@ impl App {
                 }
                 ui.separator();
             }
+            if let Some(version) = &self.update_available
+                && ui
+                    .small_button(format!("⬆ {version}"))
+                    .on_hover_text(t!("update.available", version = version))
+                    .clicked()
+            {
+                self.update_win.open();
+            }
             ui.label(self.status_info.as_ref().map_or("", |(s, _)| s.as_str()));
             if self.elevated {
                 ui.colored_label(ui.visuals().warn_fg_color, t!("warn.elevated"))

@@ -69,6 +69,10 @@ pub struct App {
     print_dlg: printing::PrintDialog,
     print_job: Option<printing::PrintJob>,
     next_print: crate::pdf::PrintId,
+    /// Updates: the check / installation, the window and the newer version found.
+    update: dialogs::UpdateState,
+    update_win: native_window::ToolWindow,
+    update_available: Option<String>,
     /// A message for the status bar (text, since when); cleared after a few seconds.
     status_info: Option<(String, Instant)>,
     /// The PDF engine on its worker thread (documents are opened through it, see `engine.rs`).
@@ -132,6 +136,9 @@ impl App {
             print_dlg: printing::PrintDialog::default(),
             print_job: None,
             next_print: 1,
+            update: dialogs::UpdateState::default(),
+            update_win: native_window::ToolWindow::new("update"),
+            update_available: None,
             status_info: None,
             pdf,
             tabs: Vec::new(),
@@ -171,13 +178,17 @@ impl App {
             app.instance = crate::instance::Server::start(&dir, move || repaint.request_repaint());
             app.owns_session = app.instance.is_some();
         }
-        if app.owns_session && app.cfg.restore_session && app.restore_session() {
+        let restore = app.cfg.restore_session || startup.after_update;
+        if app.owns_session && restore && app.restore_session() {
             app.info(t!("status.restored_after_crash"));
         }
         // `mmpdfedit a.pdf b.pdf --page 3`: the files (`--page` counts from 1, for the first file).
         app.open_files_at(startup.files, startup.page.map(|p| p.saturating_sub(1)));
         let session = app.current_session(true);
         app.write_session(session);
+        if !startup.after_update {
+            app.auto_update_check(&cc.egui_ctx);
+        }
         app
     }
 
@@ -279,6 +290,8 @@ impl eframe::App for App {
         self.print_window(&ctx);
         self.assoc_window(&ctx);
         self.find_results_window(&ctx);
+        self.update_window(&ctx);
+        self.poll_update(&ctx);
         self.poll_folder_find();
         self.save_config(false);
         let session_pending = self.sync_session();

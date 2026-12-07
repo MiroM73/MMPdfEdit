@@ -29,4 +29,9 @@ match the `pdfium_latest` API feature of the vendored `pdfium-render`). To upgra
 `$Sha256` there, run the tests and update `docs/development.md`.
 
 When the program ships more files than the exe (language files, data files), add them to
-`scripts\package.ps1` (and, until the updater #42 exists, remember that it must replace them too).
+`scripts\package.ps1`; the updater writes every file of the ZIP.
+
+**Installed copies rely on the package layout** (updater, #42): the names
+`MMPdfEdit-v<version>-windows-x64.zip` and `.zip.sha256`, the top folder `MMPdfEdit\` in the ZIP and
+`mmpdfedit.exe` + `pdfium.dll` in it. Renaming any of them breaks the update of older versions. The same goes for the restart: an installed
+version starts the new one with `--after-update <pid> -- [files]`, which every later version must accept.

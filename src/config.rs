@@ -89,6 +89,12 @@ pub struct Config {
     /// stay inside it.
     pub separate_windows: bool,
     pub preferences_window: ToolWindowState,
+    /// When to look for a new version, the time of the last check (Unix seconds) and the version
+    /// the user does not want to be told about.
+    pub update_when: UpdateCheck,
+    pub update_last_check: i64,
+    pub update_skipped: String,
+    pub update_window: ToolWindowState,
     pub about_window: ToolWindowState,
     pub print_window: ToolWindowState,
     pub assoc_window: ToolWindowState,
@@ -100,6 +106,39 @@ pub struct Config {
     pub print_annotations: bool,
     pub print_auto_rotate: bool,
     pub print_collate: bool,
+}
+
+/// When the program looks for a new version by itself.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Debug, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateCheck {
+    /// At every start.
+    #[default]
+    Start,
+    /// At most once a day.
+    Daily,
+    Never,
+}
+
+impl UpdateCheck {
+    pub const ALL: [UpdateCheck; 3] = [UpdateCheck::Start, UpdateCheck::Daily, UpdateCheck::Never];
+
+    /// The automatic check runs now (`last` / `now` in Unix seconds).
+    pub fn due(self, last: i64, now: i64) -> bool {
+        match self {
+            UpdateCheck::Start => true,
+            UpdateCheck::Daily => now - last >= 24 * 3600,
+            UpdateCheck::Never => false,
+        }
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            UpdateCheck::Start => "update.when.start",
+            UpdateCheck::Daily => "update.when.daily",
+            UpdateCheck::Never => "update.when.never",
+        }
+    }
 }
 
 impl Default for Config {
@@ -134,6 +173,10 @@ impl Default for Config {
             single_instance: true,
             separate_windows: true,
             preferences_window: ToolWindowState::default(),
+            update_when: UpdateCheck::Start,
+            update_last_check: 0,
+            update_skipped: String::new(),
+            update_window: ToolWindowState::default(),
             about_window: ToolWindowState::default(),
             print_window: ToolWindowState::default(),
             assoc_window: ToolWindowState::default(),
@@ -226,6 +269,16 @@ mod tests {
         assert_eq!(c.recent_files[0], "f10.pdf");
         assert_eq!(c.recent_files.iter().filter(|p| *p == "f10.pdf").count(), 1);
         assert_eq!(c.recent_files[1], "f19.pdf");
+    }
+
+    #[test]
+    fn the_automatic_update_check() {
+        let c = Config::parse("{}").unwrap();
+        assert_eq!(c.update_when, UpdateCheck::Start);
+        assert!(UpdateCheck::Start.due(100, 101));
+        assert!(!UpdateCheck::Daily.due(100, 100 + 3600));
+        assert!(UpdateCheck::Daily.due(100, 100 + 24 * 3600));
+        assert!(!UpdateCheck::Never.due(0, i64::MAX));
     }
 
     #[test]

@@ -13,6 +13,7 @@ mod console;
 mod elevation;
 mod fileassoc;
 mod folderscan;
+mod http;
 mod i18n;
 mod icon;
 mod icons;
@@ -26,6 +27,7 @@ mod session;
 mod tilecache;
 mod tools;
 mod undo;
+mod update;
 mod view;
 
 use std::cell::Cell;
@@ -120,6 +122,8 @@ pub struct Startup {
     pub page: Option<usize>,
     /// `--lang`: the UI language for this run only (not saved).
     pub lang: Option<String>,
+    /// Started by the updater: the tabs come back whatever the settings say.
+    pub after_update: bool,
 }
 
 /// Reads the command line (#11). `--help`, `--version` and invalid options show a message and end
@@ -197,10 +201,18 @@ fn command_line(cfg: &config::Config) -> Startup {
         files: opts.files,
         page: opts.page,
         lang,
+        after_update: opts.after_update.is_some(),
     }
 }
 
 fn main() -> eframe::Result {
+    // Restarted by the updater: first the old process has to be gone (it still writes the settings
+    // and the session, and holds the single instance lock).
+    if let Ok(opts) = cli::parse(std::env::args_os().skip(1))
+        && let Some(pid) = opts.after_update
+    {
+        update::wait_for_exit(pid);
+    }
     let (cfg, _) = config::Config::load();
     let startup = command_line(&cfg);
     // Only one window: the first process owns it, the others hand their files over and end.
@@ -210,6 +222,7 @@ fn main() -> eframe::Result {
     {
         return Ok(());
     }
+    update::cleanup_old();
     start(&startup)
 }
 

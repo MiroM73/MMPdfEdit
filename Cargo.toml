@@ -20,6 +20,11 @@ egui_extras = { version = "0.37", default-features = false, features = ["svg"] }
 pdfium-render = { version = "0.9", default-features = false, features = ["pdfium_latest", "thread_safe"] }
 # Opens the Windows default-apps settings page (file association).
 open = "5"
+# Update check and in-place update (#42): checksum, ZIP reading, local time of the rate limit.
+sha2 = "0.11"
+flate2 = "1"
+crc32fast = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Add when needed (versions as used in RusTrace / MM PortLens):
 #   egui_extras = "0.37"   regex = "1"   rfd = "0.17"   open = "5"   chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 #   sha2 = "0.11"   flate2 = "1"   crc32fast = "1"   egui_plot = "0.38"   memmap2 = "0.9"   encoding_rs = "0.8"
