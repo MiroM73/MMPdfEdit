@@ -15,4 +15,5 @@ of `pdfium-render` 0.9.7 (`PdfDocument::handle()` and `PdfPage::page_handle()` m
   `lopdf::IncrementalDocument`, opened and rendered by PDFium; encrypted files; the edit flow with a
   *original + update* reader. Dependencies: `lopdf = "0.48"`, `ttf-parser = "0.25"`, `subsetter = "0.2"`,
   `png = "0.17"`, the vendored `pdfium-render`. Arguments: `<pdfium.dll> <output folder> [list of PDF files]`.
-  On a synthetic 155 MB file: setup 34 ms, +297 MB private bytes; 2.5 ms per edit to the rendered page.
+  On a synthetic 155 MB file: setup 34 ms, +297 MB private bytes on top of the file
+  already held in memory (about 3x the file in all); 2.5 ms per edit to the rendered page.

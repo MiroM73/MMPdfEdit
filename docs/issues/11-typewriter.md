@@ -31,8 +31,20 @@ It only displays it:
   so what is on screen is what gets saved;
 - no `pdfium-render` patch for saving is needed.
 
-Measured (release, synthetic 155 MB / 470 pages): session setup 34 ms and +297 MB private bytes (the base
-twice and the parsed objects), each edit 2.5 ms including the PDFium reopen and the page render. Proven:
+Measured (release, synthetic 155 MB / 470 pages): session setup 34 ms, each edit 2.5 ms including the
+PDFium reopen and the page render. **Memory: an edited document holds about three times its size** (about
+450 MB here): the base for PDFium's reader, the copy inside `IncrementalDocument` (+297 MB together with
+the parsed objects) – today PDFium reads from disk. Accepted for the first version and to be stated in the
+docs; if the real 126 MB scan shows it matters, the reader can take the base from the file on disk (open
+with `FILE_SHARE_DELETE`, or #14 cannot replace it). lopdf's setup cost grows with the number of objects
+and the synthetic file has few: **measure setup time and memory on a real large book** in step 2.
+
+**When the session is created:** when the Typewriter tool is used on a document for the first time (it
+needs the annotations to hit-test), not at opening. It runs on the worker, so tiles of all tabs wait: show
+"preparing for editing" in the status bar. If a real book takes more than about a second, parse on a
+separate thread (lopdf needs no PDFium).
+
+Proven:
 the base stays an exact prefix; classic xref and xref / object streams; AES-128, AES-256, user and owner
 password (lopdf encrypts the appended objects); a second update on top of a saved one; 19 PDF files of
 installed programs; subset of Calibri 1.6 MB -> 33 KB with correct diacritics.
@@ -79,7 +91,8 @@ MIT / Apache-2.0. Add them and their dependencies to `THIRD-PARTY-NOTICES.txt`.
    forbid annotations. After each edit compare the annotation count of the page through PDFium; if wrong,
    drop the edit and report it.
 4. **Worker protocol** – *advisor checkpoint before writing it.* Requests: annotations of a page, apply an
-   operation, save a copy to a new path. Answer to an edit: page, new page revision, dirty flag. Never
+   operation, hide / show one annotation (a tail rebuild without a change, used while its text is edited),
+   save a copy to a new path. Answer to an edit: page, new page revision, dirty flag. Never
    cancelled. The password stays on the worker (`Source`), as now.
    `PdfBackend` gets these methods; extend `mock.rs`.
 5. **Showing the change.** `RenderSpec` gets the page revision, so tiles, previews and thumbnails are
@@ -128,7 +141,11 @@ MIT / Apache-2.0. Add them and their dependencies to `THIRD-PARTY-NOTICES.txt`.
 - Tests: geometry on rotated and cropped pages (cross-checked with PDFium), appearance with
   `Čťľňĺŕôžšď ČŤĽŇĹŔÔŽŠĎ`, base is a prefix, classic and object-stream files, encrypted files (one made by
   another program, RC4 if possible), hybrid-reference file, second page, undo back to the base gives an empty
-  tail, damaged file is refused.
+  tail, damaged file is refused; a file with free entries at the end of the xref (new objects must not reuse
+  their numbers – lopdf counts them into `max_id`, read in the source, not yet tested).
+- For every test file: the edited page rendered **without** annotations is pixel-identical before and after
+  the update (a damaged page dictionary or lost inherited resources would show; the spike compared counts
+  only).
 - In the program: type, move, resize, delete, undo, zoom, thumbnails, dark pages, print preview to PDF.
 - **Owner check:** the saved file in PDF-XChange Editor and Edge – display **and editing the text there**.
 
