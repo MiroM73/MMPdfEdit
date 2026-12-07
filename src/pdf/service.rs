@@ -51,6 +51,13 @@ pub enum Request {
         path: PathBuf,
         password: Option<String>,
     },
+    /// The check of [`PdfService::check_before_open`] found the file unreachable: the worker only
+    /// answers `Opened` with [`PdfError::Unreachable`], the engine is not asked. (The worker stays
+    /// the only sender of answers, so `recv` still ends when it is gone.)
+    Unreachable {
+        doc: DocId,
+        path: PathBuf,
+    },
     Render(RenderSpec),
     /// A thumbnail of a page: rendered like a tile, but answered with [`Response::Thumbnail`], so
     /// the UI can never mistake it for a tile of the view (and a failed thumbnail never fails the
@@ -181,14 +188,11 @@ pub struct PdfService {
     tx: Sender<Job>,
     rx: Receiver<Response>,
     next_doc: DocId,
-    /// A clone of the worker's answer channel and its wake function: the check threads of
-    /// [`PdfService::check_before_open`] answer a file that cannot be reached themselves.
-    answers: Sender<Response>,
-    wake: Arc<dyn Fn() + Send + Sync>,
     open_check: Option<OpenCheck>,
     /// Documents whose open waits for its check (#58). The check thread sends the `Open` only when
     /// it still finds its id here; `close` of such a document just removes it. Both send under the
-    /// lock, so a `Close` never reaches the worker before the `Open` of its document.
+    /// lock, so a `Close` never reaches the worker before the `Open` (or `Unreachable`) of its
+    /// document.
     checking: Arc<Mutex<HashSet<DocId>>>,
 }
 
@@ -197,15 +201,13 @@ impl PdfService {
     /// be `Send`); `wake` is called after answers were queued, to repaint the UI.
     pub fn start<B: PdfBackend + 'static>(
         make: impl FnOnce() -> Result<B, PdfError> + Send + 'static,
-        wake: impl Fn() + Send + Sync + 'static,
+        wake: impl Fn() + Send + 'static,
     ) -> Self {
         let (tx, jobs) = channel::<Job>();
         let (answers, rx) = channel::<Response>();
-        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
-        let (worker_answers, worker_wake) = (answers.clone(), wake.clone());
         let spawned = thread::Builder::new()
             .name("pdf-worker".into())
-            .spawn(move || worker(make, &jobs, &worker_answers, &*worker_wake));
+            .spawn(move || worker(make, &jobs, &answers, &wake));
         if let Err(e) = spawned {
             // No thread, no engine: the channels are dropped, every send will fail quietly.
             eprintln!("cannot start the PDF worker thread: {e}");
@@ -214,8 +216,6 @@ impl PdfService {
             tx,
             rx,
             next_doc: 1,
-            answers,
-            wake,
             open_check: None,
             checking: Arc::default(),
         }
@@ -224,7 +224,7 @@ impl PdfService {
     /// From now on every file is checked with `check` on a short-lived thread before its open goes
     /// to the worker (#58): opening a file on a server that does not answer takes ~20 s, and the
     /// single worker would serve no other document meanwhile. A file found unreachable is answered
-    /// with [`PdfError::Unreachable`] without the worker. (A share that goes down between the check
+    /// with [`PdfError::Unreachable`] without the engine. (A share that goes down between the check
     /// and the open still holds up the worker.)
     pub fn check_before_open(&mut self, check: OpenCheck) {
         self.open_check = Some(check);
@@ -243,34 +243,31 @@ impl PdfService {
             return doc;
         };
         lock(&self.checking).insert(doc);
-        let (tx, answers) = (self.tx.clone(), self.answers.clone());
-        let (wake, checking) = (self.wake.clone(), self.checking.clone());
+        let (tx, checking) = (self.tx.clone(), self.checking.clone());
         let (job_path, job_password) = (path.clone(), password.clone());
         let spawned = thread::Builder::new()
             .name("pdf-open-check".into())
             .spawn(move || {
                 // An error (e.g. no access) is not "unreachable": the engine tells the reason.
                 let reachable = !matches!(check(&job_path), Ok(false));
-                // The answer is sent while the lock is held: see `checking`.
+                // Sent while the lock is held: see `checking`.
                 let mut pending = lock(&checking);
                 if !pending.remove(&doc) {
                     return; // closed meanwhile: nothing to open
                 }
-                if reachable {
-                    let _ = tx.send(Job {
-                        request: open_job(doc, job_path, job_password),
-                        priority: Priority::High,
-                        cancel: CancelToken::default(),
-                    });
-                    return;
-                }
-                let _ = answers.send(Response::Opened {
-                    doc,
-                    path: job_path,
-                    result: Err(PdfError::Unreachable),
+                let request = if reachable {
+                    open_job(doc, job_path, job_password)
+                } else {
+                    Request::Unreachable {
+                        doc,
+                        path: job_path,
+                    }
+                };
+                let _ = tx.send(Job {
+                    request,
+                    priority: Priority::High,
+                    cancel: CancelToken::default(),
                 });
-                drop(pending);
-                wake();
             });
         if spawned.is_err() {
             lock(&self.checking).remove(&doc);
@@ -430,7 +427,7 @@ fn worker<B: PdfBackend>(
     make: impl FnOnce() -> Result<B, PdfError>,
     jobs: &Receiver<Job>,
     answers: &Sender<Response>,
-    wake: &dyn Fn(),
+    wake: &impl Fn(),
 ) {
     let mut backend = match make() {
         Ok(b) => {
@@ -518,11 +515,13 @@ fn take_print_steps(queue: &mut Vec<Job>, id: PrintId) -> Vec<Request> {
 /// The answer that reports `error` for a job (`None` for jobs that have no answer).
 fn failure(request: &Request, error: PdfError) -> Option<Response> {
     match request {
-        Request::Open { doc, path, .. } => Some(Response::Opened {
-            doc: *doc,
-            path: path.clone(),
-            result: Err(error),
-        }),
+        Request::Open { doc, path, .. } | Request::Unreachable { doc, path } => {
+            Some(Response::Opened {
+                doc: *doc,
+                path: path.clone(),
+                result: Err(error),
+            })
+        }
         Request::Render(spec) => Some(Response::Rendered {
             spec: *spec,
             result: Err(error),
@@ -588,6 +587,12 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             doc: *doc,
             path: path.clone(),
             result: b.open(*doc, path, password.as_deref()),
+        }),
+        // Found by the check: the engine is not asked.
+        Request::Unreachable { doc, path } => Some(Response::Opened {
+            doc: *doc,
+            path: path.clone(),
+            result: Err(PdfError::Unreachable),
         }),
         Request::Render(spec) => Some(Response::Rendered {
             spec: *spec,
@@ -873,6 +878,28 @@ mod tests {
         ));
         let log = prints.lock().unwrap().clone();
         assert_eq!(log, ["start", "page 2", "page 0", "end", "start", "abort"]);
+    }
+
+    /// When the worker is gone, `recv` ends with `None` (the `--print` loop must not hang), also
+    /// with the file check turned on: nothing but the worker holds the answer channel (#58).
+    #[test]
+    fn recv_ends_when_the_worker_is_gone() {
+        let mut svc = PdfService::start(
+            || -> Result<MockBackend, PdfError> { panic!("engine start failed") },
+            || {},
+        );
+        svc.check_before_open(fake_check);
+        svc.open("gone.pdf".into(), None);
+        let (tx, rx) = channel();
+        thread::spawn(move || {
+            let mut answers = 0;
+            while svc.recv().is_some() {
+                answers += 1;
+            }
+            let _ = tx.send(answers);
+        });
+        let answers = rx.recv_timeout(Duration::from_secs(2));
+        assert_eq!(answers, Ok(0), "recv did not end");
     }
 
     /// The fake file check of the tests: "gone" files are unreachable, "slow" ones take 300 ms.
