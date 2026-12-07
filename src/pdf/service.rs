@@ -37,8 +37,10 @@ pub enum Priority {
     High,
     /// Pages next to the visible ones.
     Normal,
-    /// Background work (thumbnails, search).
+    /// Thumbnails and page previews.
     Low,
+    /// Search: many jobs are queued at once and all of them can wait.
+    Background,
 }
 
 #[derive(Debug)]
@@ -269,7 +271,8 @@ impl PdfService {
         cancel
     }
 
-    /// Asks for the hits of `query` on one page (see [`Request::Find`]); background work.
+    /// Asks for the hits of `query` on one page (see [`Request::Find`]); background work that
+    /// everything else overtakes.
     pub fn find(
         &self,
         doc: DocId,
@@ -286,7 +289,7 @@ impl PdfService {
             query,
             options,
         };
-        self.send(request, Priority::Low, cancel.clone());
+        self.send(request, Priority::Background, cancel.clone());
         cancel
     }
 
@@ -832,5 +835,30 @@ mod tests {
         }
         thread::sleep(Duration::from_millis(100));
         assert_eq!(*log.lock().unwrap(), vec![0, 3, 1]);
+    }
+
+    /// A thumbnail asked for after the pages of a search does not wait for them (#50).
+    #[test]
+    fn a_search_lets_thumbnails_go_first() {
+        let (gate_tx, gate_rx) = channel::<()>();
+        let backend = MockBackend {
+            gate: Some(Mutex::new(gate_rx)),
+            ..Default::default()
+        };
+        let mut svc = PdfService::start(move || Ok(backend), || {});
+        let doc = svc.open("a.pdf".into(), None);
+        wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
+        // The worker is busy with this one while the others arrive.
+        svc.render(spec(doc, 0, 1, 1), Priority::High);
+        thread::sleep(Duration::from_millis(100));
+        for page in 0..2 {
+            svc.find(doc, page, 1, "hello".into(), SearchOptions::default());
+        }
+        svc.thumbnail(spec(doc, 1, 1, 1));
+        gate_tx.send(()).unwrap();
+        wait_for(&svc, |r| matches!(r, Response::Rendered { .. }));
+        let next = wait_for(&svc, |_| true);
+        assert!(matches!(next, Response::Thumbnail { .. }), "{next:?}");
+        wait_for(&svc, |r| matches!(r, Response::Found { page: 1, .. }));
     }
 }

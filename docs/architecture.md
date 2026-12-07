@@ -73,7 +73,7 @@ HDC printing and page handles).
   creates the backend itself (it need not be `Send`) and owns all documents. The UI sends `Request`s
   (`open`, `render`, `close`) and polls `Response`s once per frame (`App::poll_pdf`); `wake` repaints the
   UI after answers were queued. The worker collects the queue, runs the most urgent job (`Priority`
-  High / Normal / Low, FIFO inside one level) and skips render jobs whose `CancelToken` was cancelled.
+  High / Normal / Low / Background, FIFO inside one level) and skips jobs whose `CancelToken` was cancelled.
   A panic inside the engine becomes an error answer for that job instead of killing the thread.
   Tests use `pdf/mock.rs` (no DLL); `pdfium.rs` has one real-engine test that skips itself without the DLL.
 - **Commands** (`src/commands.rs`): `COMMANDS` is the single list (id, label key, icon, ribbon tab + group,
@@ -408,8 +408,12 @@ HDC printing and page handles).
   part of `text::find`: a match with a letter or a digit (Unicode) right before or after it is not a hit; punctuation,
   `_`, whitespace and the ends of the page are boundaries. Words divided by a hyphen at a line end are not joined
   (#48).
-- A search keeps 4 page jobs with the worker (`FIND_WINDOW`) so its
-  speed is not tied to the frame rate; the text of pages in view is never evicted from the cache.
+- **Speed** (#50): a search keeps 64 page jobs with the worker (`FIND_WINDOW`). The UI asks for the next ones when it
+  handles the answers, once per frame, so this is also the most pages per frame (3 840 pages/s at 60 Hz). The jobs have
+  the lowest priority (`Priority::Background`), so tiles, text, thumbnails and previews overtake them, and cancelled
+  ones are dropped from the queue. Measured at 60 Hz: 1500 pages of one line took 6.2 s with a window of 4 and 0.39 s
+  with 64; an 801-page book took 3.4 s and 2.2 s, which is as fast as the worker reads it.
+- The text of pages in view is never evicted from the cache.
 
 ## Dark pages (issue #8)
 - **Where:** a post-process of the rendered tile **on the worker thread**: `RenderSpec::dark` (`pdf::dark::Dark`: Off /

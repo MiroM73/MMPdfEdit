@@ -89,6 +89,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-07: dark pages with *Keep Pictures in Colour* also keep the pictures that sit inside Form XObjects,
   nested ones included (#36).
 - 2026-12-07: the picture positions of a page are found once per page instead of for every tile in dark view (#35).
+- 2026-12-07: Find is no longer held back by the frame rate (also in all open documents and in a folder): up to
+  16 times faster on simple pages, about a third less time on a real book (#50).
 
 ## Open ideas
 

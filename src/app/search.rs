@@ -19,9 +19,10 @@ use crate::tools::{Selection, TextPos};
 
 /// How many pages of text are kept per document (the ones nearest to the current page).
 const KEEP_TEXT_PAGES: usize = 24;
-/// How many pages of a search are with the worker at once: the answers go through the UI, so
-/// one at a time would limit the speed to a page per frame.
-const FIND_WINDOW: usize = 4;
+/// How many pages of a search are with the worker at once. The answers go through the UI, which
+/// asks for the next pages once per frame, so the window is also the most pages searched per frame
+/// (#50). It can be large: search jobs have the lowest priority.
+const FIND_WINDOW: usize = 64;
 /// The pages whose text is known, and the ones it was asked for.
 #[derive(Default)]
 pub(in crate::app) struct TextState {
