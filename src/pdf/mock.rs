@@ -15,6 +15,8 @@ pub struct MockBackend {
     pub log: Arc<Mutex<Vec<usize>>>,
     /// The print calls in order: "start", "page N", "end", "abort".
     pub prints: Arc<Mutex<Vec<String>>>,
+    /// The opens and closes that reached the engine: "open <file name>", "close <id>".
+    pub docs: Arc<Mutex<Vec<String>>>,
 }
 
 impl PdfBackend for MockBackend {
@@ -29,6 +31,8 @@ impl PdfBackend for MockBackend {
         path: &Path,
         password: Option<&str>,
     ) -> Result<DocInfo, PdfError> {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        self.docs.lock().unwrap().push(format!("open {name}"));
         let locked = path.to_string_lossy().contains("locked");
         if locked && password != Some("secret") {
             return Err(PdfError::Password);
@@ -114,5 +118,7 @@ impl PdfBackend for MockBackend {
         self.prints.lock().unwrap().push("abort".into());
     }
 
-    fn close(&mut self, _doc: DocId) {}
+    fn close(&mut self, doc: DocId) {
+        self.docs.lock().unwrap().push(format!("close {doc}"));
+    }
 }

@@ -133,7 +133,9 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, startup: crate::Startup) -> Self {
         let (cfg, _first_run) = Config::load();
         let repaint = cc.egui_ctx.clone();
-        let pdf = PdfService::start(PdfiumBackend::load, move || repaint.request_repaint());
+        let mut pdf = PdfService::start(PdfiumBackend::load, move || repaint.request_repaint());
+        // A file on a server that does not answer must not hold up the worker for ~20 s (#58).
+        pdf.check_before_open(std::path::Path::try_exists);
         let mut app = Self {
             lang_code: i18n::set_language(startup.lang.as_deref().unwrap_or(&cfg.language)),
             cfg,

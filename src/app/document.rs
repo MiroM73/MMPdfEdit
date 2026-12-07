@@ -478,6 +478,7 @@ impl App {
                 return;
             }
             Err(PdfError::NotPdf) => t!("error.not_pdf", file = name),
+            Err(PdfError::Unreachable) => t!("error.file_unreachable", file = name),
             Err(e) => t!("error.open_pdf", file = name, error = e),
         };
         tab.password = None;

@@ -116,6 +116,9 @@ pub enum PdfError {
     NoSuchTarget,
     /// The user cancelled (e.g. the Save dialog of a "print to file" driver).
     Cancelled,
+    /// The file is missing, or its drive / share does not answer (Windows cannot tell them apart);
+    /// found before the worker was asked (#58).
+    Unreachable,
     /// Rendering or another operation failed.
     Failed(String),
 }
@@ -129,6 +132,9 @@ impl fmt::Display for PdfError {
             Self::Open(e) => write!(f, "cannot open the file: {e}"),
             Self::NoSuchTarget => f.write_str("no such document or page"),
             Self::Cancelled => f.write_str("cancelled"),
+            Self::Unreachable => {
+                f.write_str("the file is missing, or its drive or share does not answer")
+            }
             Self::Failed(e) => f.write_str(e),
         }
     }

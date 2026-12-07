@@ -107,6 +107,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-07: opening a file and starting the program no longer freeze for ~20 s when a Recent Files entry or a
   session tab is on a server that does not answer; tabs of session files that are gone still disappear, those
   on an unreachable share stay (#57).
+- 2026-12-07: a file on a server that does not answer no longer stops the loading of all other tabs for ~20 s:
+  it is checked on its own thread first, and its tab says the file is missing or its share does not answer (#58).
 
 ## Open ideas
 

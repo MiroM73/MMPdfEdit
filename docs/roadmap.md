@@ -59,7 +59,7 @@ Released in v0.1.0; the open issues below are left for when they fit or start to
 | #54 | Find: regular expressions with Whole words or very many hits can be slow | done |
 | #56 | Printing: cancelling before the job started leaves an orphaned print session | done |
 | #57 | Opening a file canonicalizes every tab and Recent Files entry on the UI thread (freeze on an unreachable share) | done |
-| #58 | Opening a file on an unreachable share blocks the PDF worker for ~20 s (all tabs stop loading) | open |
+| #58 | Opening a file on an unreachable share blocks the PDF worker for ~20 s (all tabs stop loading) | done |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |

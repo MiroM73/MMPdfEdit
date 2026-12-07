@@ -119,6 +119,7 @@ fn skip_reason(e: &PdfError) -> String {
     match e {
         PdfError::NotPdf => t!("results.reason_not_pdf"),
         PdfError::Password => t!("results.reason_password"),
+        PdfError::Unreachable => t!("results.reason_unreachable"),
         other => t!("results.reason_other", error = other),
     }
 }

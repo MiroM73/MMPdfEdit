@@ -77,6 +77,18 @@ HDC printing and page handles).
   UI after answers were queued. The worker collects the queue, runs the most urgent job (`Priority`
   High / Normal / Low / Background, FIFO inside one level) and skips jobs whose `CancelToken` was cancelled.
   A panic inside the engine becomes an error answer for that job instead of killing the thread.
+- **File check before an open** (#58): opening a file on a server that does not answer takes ~20 s, and the
+  single worker would serve no other document meanwhile. App turns on `PdfService::check_before_open(
+  Path::try_exists)`: `open` reserves the `DocId` at once (the tab's `opening` keeps its meaning), a
+  `pdf-open-check` thread runs the check and then queues the `Open` job – or, for `Ok(false)` (missing, or the
+  drive / share does not answer; Windows cannot tell them apart), answers `Opened { Err(PdfError::Unreachable) }`
+  itself, so the worker never touches that file. An `Err` of the check (e.g. no access) still goes to the
+  engine, which tells the reason. Ordering: the ids still being checked are in `PdfService::checking`
+  (`Arc<Mutex<HashSet>>`); the check thread sends only when it can remove its id, `close` of such an id just
+  removes it and sends nothing, and both send while holding the lock – so a `Close` (High, like `Open`) never
+  reaches the worker before the `Open` of its document (Find in a folder closes the current file when it is
+  stopped). The `wake` function is shared (`Arc<dyn Fn() + Send + Sync>`) for the check threads. Tests and
+  `--print` do not turn the check on. Left open: a share that goes down between the check and the open.
   Tests use `pdf/mock.rs` (no DLL); `pdfium.rs` has one real-engine test that skips itself without the DLL.
 - **Commands** (`src/commands.rs`): `COMMANDS` is the single list (id, label key, icon, ribbon tab + group,
   shortcut, enabled predicate, `Action`). The ribbon (`app/ribbon.rs`, #5) and the keyboard

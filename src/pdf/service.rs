@@ -5,11 +5,12 @@
 //! [`CancelToken`] was cancelled meanwhile (the user scrolled on), so a fast scroll never builds
 //! up a queue of pages nobody looks at any more.
 
+use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use super::text::{Matcher, PageFound, PageText};
@@ -171,11 +172,24 @@ pub enum Response {
     },
 }
 
+/// Whether a file can be read: `Ok(false)` = missing, or its drive / share does not answer
+/// (Windows says "not found" for both). `Path::try_exists` in the program, fakes in tests.
+pub type OpenCheck = fn(&Path) -> std::io::Result<bool>;
+
 /// The UI side: sends jobs to the worker thread and collects its answers.
 pub struct PdfService {
     tx: Sender<Job>,
     rx: Receiver<Response>,
     next_doc: DocId,
+    /// A clone of the worker's answer channel and its wake function: the check threads of
+    /// [`PdfService::check_before_open`] answer a file that cannot be reached themselves.
+    answers: Sender<Response>,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    open_check: Option<OpenCheck>,
+    /// Documents whose open waits for its check (#58). The check thread sends the `Open` only when
+    /// it still finds its id here; `close` of such a document just removes it. Both send under the
+    /// lock, so a `Close` never reaches the worker before the `Open` of its document.
+    checking: Arc<Mutex<HashSet<DocId>>>,
 }
 
 impl PdfService {
@@ -183,13 +197,15 @@ impl PdfService {
     /// be `Send`); `wake` is called after answers were queued, to repaint the UI.
     pub fn start<B: PdfBackend + 'static>(
         make: impl FnOnce() -> Result<B, PdfError> + Send + 'static,
-        wake: impl Fn() + Send + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
     ) -> Self {
         let (tx, jobs) = channel::<Job>();
         let (answers, rx) = channel::<Response>();
+        let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
+        let (worker_answers, worker_wake) = (answers.clone(), wake.clone());
         let spawned = thread::Builder::new()
             .name("pdf-worker".into())
-            .spawn(move || worker(make, &jobs, &answers, &wake));
+            .spawn(move || worker(make, &jobs, &worker_answers, &*worker_wake));
         if let Err(e) = spawned {
             // No thread, no engine: the channels are dropped, every send will fail quietly.
             eprintln!("cannot start the PDF worker thread: {e}");
@@ -198,22 +214,72 @@ impl PdfService {
             tx,
             rx,
             next_doc: 1,
+            answers,
+            wake,
+            open_check: None,
+            checking: Arc::default(),
         }
+    }
+
+    /// From now on every file is checked with `check` on a short-lived thread before its open goes
+    /// to the worker (#58): opening a file on a server that does not answer takes ~20 s, and the
+    /// single worker would serve no other document meanwhile. A file found unreachable is answered
+    /// with [`PdfError::Unreachable`] without the worker. (A share that goes down between the check
+    /// and the open still holds up the worker.)
+    pub fn check_before_open(&mut self, check: OpenCheck) {
+        self.open_check = Some(check);
     }
 
     /// Opens a document; the answer ([`Response::Opened`]) carries the returned id.
     pub fn open(&mut self, path: PathBuf, password: Option<String>) -> DocId {
         let doc = self.next_doc;
         self.next_doc += 1;
-        self.send(
-            Request::Open {
-                doc,
-                path,
-                password,
-            },
-            Priority::High,
-            CancelToken::default(),
-        );
+        let Some(check) = self.open_check else {
+            self.send(
+                open_job(doc, path, password),
+                Priority::High,
+                CancelToken::default(),
+            );
+            return doc;
+        };
+        lock(&self.checking).insert(doc);
+        let (tx, answers) = (self.tx.clone(), self.answers.clone());
+        let (wake, checking) = (self.wake.clone(), self.checking.clone());
+        let (job_path, job_password) = (path.clone(), password.clone());
+        let spawned = thread::Builder::new()
+            .name("pdf-open-check".into())
+            .spawn(move || {
+                // An error (e.g. no access) is not "unreachable": the engine tells the reason.
+                let reachable = !matches!(check(&job_path), Ok(false));
+                // The answer is sent while the lock is held: see `checking`.
+                let mut pending = lock(&checking);
+                if !pending.remove(&doc) {
+                    return; // closed meanwhile: nothing to open
+                }
+                if reachable {
+                    let _ = tx.send(Job {
+                        request: open_job(doc, job_path, job_password),
+                        priority: Priority::High,
+                        cancel: CancelToken::default(),
+                    });
+                    return;
+                }
+                let _ = answers.send(Response::Opened {
+                    doc,
+                    path: job_path,
+                    result: Err(PdfError::Unreachable),
+                });
+                drop(pending);
+                wake();
+            });
+        if spawned.is_err() {
+            lock(&self.checking).remove(&doc);
+            self.send(
+                open_job(doc, path, password),
+                Priority::High,
+                CancelToken::default(),
+            );
+        }
         doc
     }
 
@@ -325,7 +391,13 @@ impl PdfService {
         );
     }
 
+    /// Closes a document; one whose open still waits for its check is just never opened.
     pub fn close(&self, doc: DocId) {
+        let mut pending = lock(&self.checking);
+        if pending.remove(&doc) {
+            return;
+        }
+        // Sent under the lock, so it cannot overtake the `Open` a check thread is sending now.
         self.send(
             Request::Close { doc },
             Priority::High,
@@ -358,7 +430,7 @@ fn worker<B: PdfBackend>(
     make: impl FnOnce() -> Result<B, PdfError>,
     jobs: &Receiver<Job>,
     answers: &Sender<Response>,
-    wake: &impl Fn(),
+    wake: &dyn Fn(),
 ) {
     let mut backend = match make() {
         Ok(b) => {
@@ -412,6 +484,21 @@ fn worker<B: PdfBackend>(
         }
         wake();
     }
+}
+
+fn open_job(doc: DocId, path: PathBuf, password: Option<String>) -> Request {
+    Request::Open {
+        doc,
+        path,
+        password,
+    }
+}
+
+/// Locks the set of documents being checked; a panic of another holder does not poison it for
+/// good (the set stays consistent: every change is a single insert or remove).
+fn lock(set: &Mutex<HashSet<DocId>>) -> std::sync::MutexGuard<'_, HashSet<DocId>> {
+    set.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Removes the queued start, page and end requests of the print job `id` and returns them.
@@ -786,6 +873,74 @@ mod tests {
         ));
         let log = prints.lock().unwrap().clone();
         assert_eq!(log, ["start", "page 2", "page 0", "end", "start", "abort"]);
+    }
+
+    /// The fake file check of the tests: "gone" files are unreachable, "slow" ones take 300 ms.
+    fn fake_check(path: &std::path::Path) -> std::io::Result<bool> {
+        let name = path.to_string_lossy();
+        if name.contains("slow") {
+            thread::sleep(Duration::from_millis(300));
+        }
+        Ok(!name.contains("gone"))
+    }
+
+    /// A file that cannot be reached is answered without the engine (#58).
+    #[test]
+    fn an_unreachable_file_never_reaches_the_engine() {
+        let backend = MockBackend::default();
+        let docs = backend.docs.clone();
+        let mut svc = PdfService::start(move || Ok(backend), || {});
+        svc.check_before_open(fake_check);
+        let gone = svc.open("gone.pdf".into(), None);
+        let r = wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
+        assert!(matches!(
+            r,
+            Response::Opened { doc, result: Err(PdfError::Unreachable), .. } if doc == gone
+        ));
+        let ok = svc.open("a.pdf".into(), None);
+        let r = wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
+        assert!(matches!(r, Response::Opened { doc, result: Ok(_), .. } if doc == ok));
+        assert_eq!(*docs.lock().unwrap(), ["open a.pdf"]);
+    }
+
+    /// While a file is being checked the worker serves the other documents (#58).
+    #[test]
+    fn a_slow_check_does_not_hold_up_other_documents() {
+        let mut svc = PdfService::start(|| Ok(MockBackend::default()), || {});
+        svc.check_before_open(fake_check);
+        let a = svc.open("a.pdf".into(), None);
+        wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
+        let slow = svc.open("slow.pdf".into(), None);
+        svc.render(spec(a, 0, 2, 2), Priority::High);
+        let first = wait_for(&svc, |r| {
+            matches!(r, Response::Rendered { .. } | Response::Opened { .. })
+        });
+        assert!(matches!(first, Response::Rendered { .. }), "{first:?}");
+        let r = wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
+        assert!(matches!(r, Response::Opened { doc, result: Ok(_), .. } if doc == slow));
+    }
+
+    /// A document closed while its file is checked is never opened, and its close never reaches the
+    /// engine before an open (#58: the close of Find in a folder that is stopped).
+    #[test]
+    fn a_close_during_the_check_cancels_the_open() {
+        let backend = MockBackend::default();
+        let docs = backend.docs.clone();
+        let mut svc = PdfService::start(move || Ok(backend), || {});
+        svc.check_before_open(fake_check);
+        let slow = svc.open("slow.pdf".into(), None);
+        svc.close(slow);
+        let a = svc.open("a.pdf".into(), None);
+        wait_for(
+            &svc,
+            |r| matches!(r, Response::Opened { doc, .. } if *doc == a),
+        );
+        thread::sleep(Duration::from_millis(500));
+        assert!(
+            !std::iter::from_fn(|| svc.poll())
+                .any(|r| matches!(r, Response::Opened { doc, .. } if doc == slow))
+        );
+        assert_eq!(*docs.lock().unwrap(), ["open a.pdf"]);
     }
 
     /// An abort that overtakes the still queued start of its job drops the start, which is answered
