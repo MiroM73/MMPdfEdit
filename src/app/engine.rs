@@ -14,7 +14,7 @@ impl App {
             page_count: self.doc().map_or(0, |d| d.pages.len()),
             tab_count: self.tabs.len(),
             side_pane_visible: self.cfg.side_pane_visible,
-            select_text: self.select_tool_active(),
+            select_text: self.cfg.tool == "select_text",
             dark_pages: self.tabs.get(self.active).is_some_and(|t| t.dark.is_on()),
             dark_keep_images: self
                 .tabs

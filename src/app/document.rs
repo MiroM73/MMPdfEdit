@@ -12,6 +12,7 @@ use crate::pdf::service::CancelToken;
 use crate::pdf::{DocId, OutlineItem, PageSize, RenderSpec};
 use crate::previews::Previews;
 use crate::tilecache::TileCache;
+use crate::tools::Selection;
 use crate::view::{self, ViewMode, ZoomMode};
 
 /// How many tile requests may be waiting in the worker at once.
@@ -51,7 +52,7 @@ pub(in crate::app) struct DocView {
     pub pane: PaneState,
     /// The text of the pages (selection, hits), the selection, the search and the hit to show.
     pub text: search::TextState,
-    pub selection: Option<search::Selection>,
+    pub selection: Option<Selection>,
     pub find: search::FindState,
     pub reveal: Option<search::Reveal>,
 }

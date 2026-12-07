@@ -8,6 +8,7 @@
 //! - a new window goes into `dialogs/<name>.rs` (+ `mod <name>;` in `dialogs/mod.rs`),
 //! - keep files under ~800 lines.
 
+mod canvas;
 mod dialogs;
 mod document;
 mod engine;
@@ -99,6 +100,8 @@ pub struct App {
     /// Text of the page number box in the status bar.
     page_input: String,
     instance: Option<crate::instance::Server>,
+    /// The mouse tools of the page canvas; `Config::tool` names the active one.
+    tools: Vec<Box<dyn crate::tools::Tool>>,
     /// The side panes (Bookmarks, Thumbnails, ...); what they keep per document is in `DocView`.
     panes: Vec<Box<dyn crate::panes::SidePane>>,
     /// The find bar: shown, the focus goes to its box, its text, and the id of the last search.
@@ -154,6 +157,7 @@ impl App {
             recent_shown: 0,
             page_input: String::new(),
             instance: None,
+            tools: crate::tools::all(),
             panes: crate::panes::all(),
             find_open: false,
             find_focus: false,

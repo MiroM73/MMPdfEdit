@@ -12,6 +12,7 @@ use crate::panes::PaneState;
 use crate::pdf::service::Priority;
 use crate::pdf::{RenderSpec, Tile};
 use crate::previews;
+use crate::tools;
 use crate::view::{self, Layout, PAGE_GAP, ZOOM_MAX, ZOOM_MIN, ZoomMode};
 
 /// How far an arrow key scrolls (points) and how much pushing against the end of a page in single
@@ -256,12 +257,12 @@ impl App {
             ));
         }
 
-        // The Hand tool drags the page; the Select Text tool needs the drag for the selection.
-        let select_tool = self.cfg.tool == "select_text";
-        let drag = if select_tool {
-            egui::scroll_area::DragScroll::Never
-        } else {
+        // The mouse tool says whether a drag scrolls the pages or is its own.
+        let tool = tools::find(&mut self.tools, &self.cfg.tool);
+        let drag = if tool.drag_scrolls() {
             egui::scroll_area::DragScroll::Always
+        } else {
+            egui::scroll_area::DragScroll::Never
         };
         let mut area = egui::ScrollArea::both()
             .auto_shrink([false, false])
@@ -280,10 +281,10 @@ impl App {
         let pdf = &self.pdf;
         let mut copied = None;
         let out = area.show_viewport(ui, |ui, viewport| {
-            let sense = if select_tool {
-                egui::Sense::click_and_drag()
-            } else {
+            let sense = if tool.drag_scrolls() {
                 egui::Sense::hover()
+            } else {
+                egui::Sense::click_and_drag()
             };
             let (rect, content_response) = ui.allocate_exact_size(layout.content, sense);
             let mut on_screen_pages: Vec<search::PageOnScreen> = Vec::new();
@@ -375,15 +376,11 @@ impl App {
                     }
                 }
             }
-            // Hits and the selection over the pages (the tiles are drawn already).
-            copied = search::text_layer(
-                doc,
-                ui,
-                &content_response,
-                &on_screen_pages,
-                select_tool,
-                pdf,
-            );
+            // The tool handles the pointer, then the hits and the selection are drawn over the
+            // pages (the tiles are drawn already).
+            copied = canvas::tool_layer(tool, doc, ui, &content_response, &on_screen_pages);
+            search::text_layer(doc, ui, &on_screen_pages, tool.uses_text(), pdf);
+            canvas::tool_overlay(tool, ui, &on_screen_pages);
             shown_page = layout.most_visible(viewport.min.y, viewport.max.y);
             in_view = layout.visible(viewport.min.y, viewport.max.y);
         });

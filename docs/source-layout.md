@@ -25,9 +25,9 @@ The files of `src/` and the conventions of the code.
 | `src/cli.rs`, `src/cliprint.rs`, `src/console.rs`, `src/fileassoc.rs`, `src/app/dialogs/assoc.rs` | command line parser (tested), silent `--print`, console output, `.pdf` file association (registry) and its window |
 | `src/elevation.rs` | is the program running as administrator (warning in the status bar) |
 | `src/commands.rs` | command registry (ribbon, shortcuts) |
-| `src/tools.rs` | the `Tool` trait with its stubs |
+| `src/tools.rs`, `src/app/canvas.rs` | the `Tool` trait, Hand and Select Text; pointer events in page coordinates, menu and overlay of the active tool |
 | `src/app/findbar.rs`, `src/app/findall.rs`, `src/app/folderfind.rs`, `src/folderscan.rs`, `src/app/dialogs/find_results.rs` | the find bar, Find in all open documents (queue of documents), Find in a folder (walk + one file at a time), the pure folder walk, the results window |
-| `src/pdf/text.rs`, `src/app/search.rs` | page text with boxes and the pure find / selection helpers; the Select Text tool, copy, the find bar and the search state |
+| `src/pdf/text.rs`, `src/app/search.rs` | page text with boxes and the pure find / selection helpers; painting of selection and hits, Ctrl+C, the search state |
 | `src/panes/`, `src/app/sidepane.rs` | `SidePane` trait and `PaneState` (`mod.rs`), the Thumbnails and Bookmarks panes (pure layout / row functions + thin UI); the side area (pane strip, requests, F4) |
 | `src/undo.rs` | undo / redo stack with a byte budget |
 | `src/app/engine.rs` | running commands, shortcuts, the command state |

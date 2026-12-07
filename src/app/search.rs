@@ -1,5 +1,6 @@
-//! Text on the pages: the Select Text tool (selection, copy) and Find (the find bar, the search in
-//! the background, the highlighted hits, next / previous).
+//! Text on the pages: the text of the pages, the highlighted selection and hits, Ctrl+C and Find
+//! (the search in the background, next / previous). The mouse selects through the Select Text tool
+//! (`tools.rs`).
 //!
 //! The text of a page (characters with boxes) is asked from the worker only for pages that are
 //! shown and need it, and kept for a few pages around the current one. A search is one worker job
@@ -14,23 +15,13 @@ use crate::app::*;
 use crate::pdf::service::CancelToken;
 use crate::pdf::text::{Found, Hit, PageText, SearchOptions, Snippet};
 use crate::pdf::{DocId, PageSize};
+use crate::tools::{self, Selection};
 
 /// How many pages of text are kept per document (the ones nearest to the current page).
 const KEEP_TEXT_PAGES: usize = 24;
 /// How many pages of a search are with the worker at once: the answers go through the UI, so
 /// one at a time would limit the speed to a page per frame.
 const FIND_WINDOW: usize = 4;
-/// A press this close (points) to a character starts a selection.
-const PICK_DISTANCE: f32 = 20.0;
-
-/// A selection of text on one page: characters from `anchor` to `head` (either may be the first).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::app) struct Selection {
-    pub page: usize,
-    pub anchor: usize,
-    pub head: usize,
-}
-
 /// The pages whose text is known, and the ones it was asked for.
 #[derive(Default)]
 pub(in crate::app) struct TextState {
@@ -207,7 +198,7 @@ impl PageOnScreen {
         }
     }
 
-    fn to_page(&self, pos: egui::Pos2) -> (f32, f32) {
+    pub fn to_page(&self, pos: egui::Pos2) -> (f32, f32) {
         let v = (pos - self.rect.min) / self.scale;
         (v.x, v.y)
     }
@@ -225,27 +216,21 @@ const HIT_COLOR: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(255
 const CURRENT_HIT_COLOR: egui::Color32 =
     egui::Color32::from_rgba_unmultiplied_const(255, 120, 0, 170);
 
-/// What the select tool does with the pointer this frame, and what is painted over the pages
-/// (hits, selection). `pages` are the pages in view.
+/// What is painted over the pages for the document: the hits and the selection. `pages` are the
+/// pages in view; `uses_text` = the active tool needs their text.
 pub(in crate::app) fn text_layer(
     doc: &mut DocView,
     ui: &egui::Ui,
-    response: &egui::Response,
     pages: &[PageOnScreen],
-    select_tool: bool,
+    uses_text: bool,
     pdf: &crate::pdf::service::PdfService,
-) -> Option<usize> {
+) {
     doc.text.shown = pages.iter().map(|p| p.page).collect();
     for p in pages {
         let hits = doc.find.hits.contains_key(&p.page);
-        if hits || select_tool {
+        if hits || uses_text {
             want_text(doc, pdf, p.page);
         }
-    }
-    let mut copied = None;
-    if select_tool {
-        pointer(doc, ui, response, pages);
-        copied = selection_menu(doc, ui, response, pages);
     }
     let painter = ui.painter();
     for p in pages {
@@ -270,123 +255,17 @@ pub(in crate::app) fn text_layer(
             }
         }
     }
-    copied
-}
-
-/// The right-click menu of the selected text (more actions can be added here later). Opens only
-/// when the click was on the selection. Returns the number of characters copied, if Copy was used.
-fn selection_menu(
-    doc: &DocView,
-    ui: &egui::Ui,
-    response: &egui::Response,
-    pages: &[PageOnScreen],
-) -> Option<usize> {
-    let flag = response.id.with("menu_on_selection");
-    if response.secondary_clicked() {
-        let over = response.interact_pointer_pos().is_some_and(|pos| {
-            let Some(sel) = doc.selection else {
-                return false;
-            };
-            let (Some(p), Some(text)) = (
-                pages.iter().find(|p| p.page == sel.page),
-                doc.text.pages.get(&sel.page),
-            ) else {
-                return false;
-            };
-            text.line_rects(sel.anchor, sel.head)
-                .iter()
-                .any(|r| p.to_screen(r).contains(pos))
-        });
-        ui.data_mut(|d| d.insert_temp(flag, over));
-    }
-    let mut copied = None;
-    if ui.data(|d| d.get_temp::<bool>(flag)).unwrap_or(false)
-        && let Some(text) = doc.selected_text()
-    {
-        response.context_menu(|ui| {
-            if ui.button(t!("menu.copy")).clicked() {
-                copied = Some(text.chars().count());
-                ui.ctx().copy_text(text);
-                ui.close();
-            }
-        });
-    }
-    copied
-}
-
-fn pointer(doc: &mut DocView, ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) {
-    let hover = response.hover_pos();
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
-    }
-    let under = |pos: egui::Pos2| pages.iter().find(|p| p.rect.contains(pos));
-    let pressed = ui.input(|i| i.pointer.primary_pressed());
-    if pressed && let Some(pos) = hover {
-        doc.selection = under(pos).and_then(|p| {
-            let (x, y) = p.to_page(pos);
-            let at = doc.text.pages.get(&p.page)?.char_at(x, y, PICK_DISTANCE)?;
-            Some(Selection {
-                page: p.page,
-                anchor: at,
-                head: at,
-            })
-        });
-    }
-    if response.double_clicked()
-        && let Some(sel) = doc.selection
-        && let Some(text) = doc.text.pages.get(&sel.page)
-    {
-        let (a, b) = word_around(text, sel.anchor);
-        doc.selection = Some(Selection {
-            anchor: a,
-            head: b,
-            ..sel
-        });
-        return;
-    }
-    if response.clicked() {
-        // A click without a drag only places the cursor: nothing stays selected.
-        doc.selection = None;
-    } else if response.dragged()
-        && let Some(sel) = doc.selection
-        && let Some(pos) = ui.input(|i| i.pointer.interact_pos())
-        && let Some(p) = pages.iter().find(|p| p.page == sel.page)
-    {
-        let (x, y) = p.to_page(pos);
-        if let Some(head) = doc
-            .text
-            .pages
-            .get(&sel.page)
-            .and_then(|t| t.char_at(x, y, f32::INFINITY))
-        {
-            doc.selection = Some(Selection { head, ..sel });
-        }
-    }
-}
-
-/// The first and the last character of the word the character `at` is in.
-fn word_around(text: &PageText, at: usize) -> (usize, usize) {
-    let is_word = |i: usize| text.chars.get(i).is_some_and(|c| !c.ch.is_whitespace());
-    let (mut a, mut b) = (at, at);
-    while a > 0 && is_word(a - 1) {
-        a -= 1;
-    }
-    while is_word(b + 1) {
-        b += 1;
-    }
-    (a, b)
 }
 
 impl DocView {
     /// The selected text, if any.
     pub fn selected_text(&self) -> Option<String> {
-        let sel = self.selection?;
-        let text = self
-            .text
-            .pages
-            .get(&sel.page)?
-            .text_between(sel.anchor, sel.head);
-        (!text.is_empty()).then_some(text)
+        tools::selected_text(&self.text.pages, self.selection)
+    }
+
+    /// What the mouse tool works with: the known page texts and the selection.
+    pub fn tool_state(&mut self) -> (&HashMap<usize, PageText>, &mut Option<Selection>) {
+        (&self.text.pages, &mut self.selection)
     }
 
     /// The page text of the hit to reveal is known: the position to scroll to (points on the page).
@@ -404,10 +283,6 @@ impl DocView {
 }
 
 impl App {
-    pub(in crate::app) fn select_tool_active(&self) -> bool {
-        self.cfg.tool == "select_text"
-    }
-
     pub(in crate::app) fn set_tool(&mut self, id: &str) {
         if self.cfg.tool != id {
             self.cfg.tool = id.to_owned();
@@ -580,9 +455,10 @@ impl App {
         }
     }
 
-    /// Ctrl+C with the Select Text tool: the selected text goes to the clipboard.
+    /// Ctrl+C with a tool that works with text (Select Text): the selection goes to the clipboard.
     pub(in crate::app) fn copy_selection(&mut self, ctx: &egui::Context) {
-        if !self.select_tool_active() || ctx.text_edit_focused() {
+        let uses_text = tools::find(&mut self.tools, &self.cfg.tool).uses_text();
+        if !uses_text || ctx.text_edit_focused() {
             return;
         }
         let copy = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
@@ -654,14 +530,6 @@ mod tests {
         assert!(f.is_for("a", SearchOptions::default()));
         assert!(!f.is_for("b", SearchOptions::default()));
         assert!(!f.is_for("a", SearchOptions { match_case: true }));
-    }
-
-    #[test]
-    fn word_selection_stops_at_spaces() {
-        let t = sample("ab cde f");
-        assert_eq!(word_around(&t, 4), (3, 5));
-        assert_eq!(word_around(&t, 0), (0, 1));
-        assert_eq!(word_around(&t, 7), (7, 7));
     }
 
     #[test]

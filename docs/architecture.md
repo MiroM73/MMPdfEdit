@@ -85,8 +85,15 @@ HDC printing and page handles).
   always work, `Viewer` ones (keys a text field uses itself: PageUp / PageDown, Ctrl+Home / End; set with
   `.viewer()` on the table row) are skipped without being consumed while `ctx.text_edit_focused()`. The test
   `text_field_shortcuts_are_viewer_scoped` (`text_field_uses`) fails when a new command takes such a key as `Global`.
-- **Tools** (`src/tools.rs`): `Tool` receives `PointerEvent`s in page coordinates (points, origin top left)
-  and may paint an overlay; Hand and Select Text are done in the viewer (#7, see "Text: select, copy, find"; routing through the trait: #32). **Panes** (`src/panes/`): `SidePane` with a
+- **Tools** (`src/tools.rs`, routed since #32): the active `Tool` (`Config::tool`, kept in `App::tools`, an
+  unknown id = Hand) says whether a drag scrolls the pages (`drag_scrolls`: the canvas then only senses hover
+  and the tool gets no events), its cursor, whether it works with the text (`uses_text`: page text is fetched
+  and Ctrl+C copies the selection), its right-click menu (`menu_at` / `menu`) and an overlay. `app/canvas.rs`
+  turns the egui pointer into `PointerEvent`s in page coordinates (points, origin top left): `Press`, then one
+  of `DoubleClick` / `Click` / `Drag`; a drag is measured on the page it started on, also outside of it. The
+  tool changes the document through `ToolContext` (page texts, `Selection`). The selection belongs to the
+  `DocView` and is painted by `search::text_layer` whatever the tool. A new tool is a `Tool` in
+  `tools::all` plus a command; the viewer does not change. **Panes** (`src/panes/`): `SidePane` with a
   `PaneContext`; Thumbnails and Bookmarks are real since #6 (see "Side panes"), Comments is a placeholder (#13).
 - **Undo / redo** (`src/undo.rs`): documents live on the worker, so the stack (UI side) holds plain data, not
   closures; each undo / redo is a job. Small edits store the inverse operation, edits that cannot be
@@ -336,14 +343,14 @@ HDC printing and page handles).
   Matching runs on the worker over `page_text`, not with PDFium's own search (one coordinate path).
 - **UI** (`app/search.rs`): `DocView` keeps `text` (pages near the current one, `KEEP_TEXT_PAGES`), `selection`
   (one page: anchor / head char index), `find` (`FindState`: hits by page, current hit) and `reveal`. The viewer
-  asks for the text of shown pages that have hits or when the Select Text tool is active, draws hits (the current
+  asks for the text of shown pages that have hits or when the active tool uses text, draws hits (the current
   one stronger) and the selection over the tiles (`text_layer`), and scrolls to a hit (`DocView::take_reveal`, waits
-  for the page text, puts the hit in the upper third). The tool (`Config::tool`, "hand" / "select_text", ids of
-  `tools::Tool`) decides the drag: Hand scrolls the page, Select Text selects (`ScrollSource::drag` Never, content
+  for the page text, puts the hit in the upper third). The mouse tool (see "Tools"
+  above) decides the drag: Hand scrolls the page, Select Text selects (`ScrollSource::drag` Never, content
   with `Sense::click_and_drag`); double click selects a word; Ctrl+C (`Event::Copy`, not while a text box has the
   focus) copies. Find: Ctrl+F (bar under the tabs, focus in the box), Enter / Shift+Enter, F3 / Shift+F3, Esc closes
   (and clears the hits), "n of m" count (`m+` while running), match-case option (`Config::find_match_case`).
-- **Context menu** (`selection_menu`): right click on the selected text opens a menu (now: Copy; more actions
+- **Context menu** (`SelectTextTool::menu`): right click on the selected text opens a menu (now: Copy; more actions
   for the selection are added there).
 - **Find in all open documents (#38, `app/findall.rs`):** `Config::find_scope` (`FindScope`: Document / AllOpen / Folder, combo in the find bar). The
   search runs over the open tabs **one document after another**, the shown tab first (`FindAll`: queue, `current`,
@@ -382,8 +389,8 @@ HDC printing and page handles).
   find_results_window`, button *Results* in the bar) with one flat list (`Row`: document header, hit, not searched)
   drawn with `ScrollArea::show_rows`; a click calls `show_result` (activate the tab, `show_hit`). It lists the hits
   of the "This document" scope too.
-- **Not yet:** selection across pages and Select All (#33), whole-word search (#34; the results list exists since #38), the
-  tools routed through the `Tool` trait (#32). A search keeps 4 page jobs with the worker (`FIND_WINDOW`) so its
+- **Not yet:** selection across pages and Select All (#33), whole-word search (#34; the results list exists since #38).
+  A search keeps 4 page jobs with the worker (`FIND_WINDOW`) so its
   speed is not tied to the frame rate; the text of pages in view is never evicted from the cache.
 
 ## Dark pages (issue #8)

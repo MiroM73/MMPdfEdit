@@ -77,6 +77,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   the viewer is idle and shown until the tiles arrive.
 - 2026-12-07: update check and in-place update (#42) – Help → Check for Updates, replaces the program and
   `pdfium.dll` together and restarts with the open documents.
+- 2026-12-07: the mouse tools go through the `Tool` trait (#32) – Hand and Select Text behave as before; the
+  annotation tools can be added without changing the viewer.
 
 ## Open ideas
 
