@@ -44,7 +44,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #35 | Dark pages: cache the picture rectangles per page | open |
 | #36 | Dark pages: keep pictures that are inside Form XObjects | open |
 | #40 | Printing: driver dialogs block the UI thread / the PDF worker | open |
-| #46 | Tests leave temporary PDF files behind in `%TEMP%` | open |
+| #46 | Tests leave temporary PDF files behind in `%TEMP%` | done |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |

@@ -80,6 +80,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-07: the mouse tools go through the `Tool` trait (#32) – Hand and Select Text behave as before; the
   annotation tools can be added without changing the viewer.
 - 2026-12-07: CI fixed (#47) – the Windows job unpacks PDFium outside the cached `target` folder.
+- 2026-12-07: tests remove their temporary PDF files even when they fail (#46).
 
 ## Open ideas
 

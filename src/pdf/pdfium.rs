@@ -570,6 +570,7 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
     #[test]
     fn encrypted_file_needs_its_password() {
         let _engine = lock_engine();
+        let path = write_temp("enc", ENCRYPTED_PDF);
         let mut backend = match PdfiumBackend::load() {
             Ok(b) => b,
             Err(e) => {
@@ -577,8 +578,6 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
                 return;
             }
         };
-        let path = std::env::temp_dir().join(format!("mmpdfedit-enc-{}.pdf", std::process::id()));
-        std::fs::write(&path, ENCRYPTED_PDF).unwrap();
         assert_eq!(
             backend.open(1, &path, None).unwrap_err(),
             PdfError::Password
@@ -595,7 +594,6 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
             backend.open(4, &path, Some("owner")).unwrap().pages.len(),
             1
         );
-        let _ = std::fs::remove_file(&path);
     }
 
     /// The whole print path into a file through the "Microsoft Print to PDF" driver: two pages in,
@@ -607,6 +605,9 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
         use crate::print::{PrintSettings, Scaling};
         const DRIVER: &str = "Microsoft Print to PDF";
         let _engine = lock_engine();
+        let path = write_temp("print-in", MINIMAL_PDF);
+        let out = TempPdf::new("print-out");
+        let aborted = TempPdf::new("print-abort");
         let mut backend = match PdfiumBackend::load() {
             Ok(b) => b,
             Err(e) => {
@@ -621,10 +622,6 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
             eprintln!("skipped, no {DRIVER}");
             return;
         }
-        let path = write_temp("print-in", MINIMAL_PDF);
-        let out =
-            std::env::temp_dir().join(format!("mmpdfedit-print-out-{}.pdf", std::process::id()));
-        let _ = std::fs::remove_file(&out);
         backend.open(1, &path, None).unwrap();
         let settings = PrintSettings {
             printer: DRIVER.into(),
@@ -633,7 +630,7 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
             annotations: true,
             auto_rotate: true,
             job_name: "MM PdfEdit test".into(),
-            output: Some(out.clone()),
+            output: Some(out.to_path_buf()),
         };
         backend.print_start(7, 1, &settings).unwrap();
         backend.print_page(7, 0).unwrap();
@@ -665,20 +662,14 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
             "the red half of the page was not printed ({red} red pixels)"
         );
         // An aborted job leaves nothing behind and no file.
-        let aborted =
-            std::env::temp_dir().join(format!("mmpdfedit-print-abort-{}.pdf", std::process::id()));
-        let _ = std::fs::remove_file(&aborted);
         let settings = PrintSettings {
-            output: Some(aborted.clone()),
+            output: Some(aborted.to_path_buf()),
             ..settings
         };
         backend.print_start(8, 1, &settings).unwrap();
         backend.print_page(8, 0).unwrap();
         backend.print_abort(8);
         assert!(backend.prints.is_empty());
-        for f in [path, out, aborted] {
-            let _ = std::fs::remove_file(f);
-        }
     }
 
     /// The `DEVMODE` path: the driver's defaults are changed to landscape (`dmOrientation`), sent
@@ -691,6 +682,8 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
         use crate::print::{PrintSettings, Scaling};
         const DRIVER: &str = "Microsoft Print to PDF";
         let _engine = lock_engine();
+        let path = write_temp("print-devmode-in", MINIMAL_PDF);
+        let out = TempPdf::new("print-devmode");
         let Ok(mut backend) = PdfiumBackend::load() else {
             return;
         };
@@ -709,12 +702,6 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
         let devmode = crate::pdf::winprint::printer_properties(DRIVER, &devmode, false)
             .expect("the driver accepts the changed DEVMODE");
         assert_eq!(i16::from_le_bytes([devmode[76], devmode[77]]), 2);
-        let path = write_temp("print-devmode-in", MINIMAL_PDF);
-        let out = std::env::temp_dir().join(format!(
-            "mmpdfedit-print-devmode-{}.pdf",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_file(&out);
         backend.open(1, &path, None).unwrap();
         let settings = PrintSettings {
             printer: DRIVER.into(),
@@ -723,7 +710,7 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
             annotations: true,
             auto_rotate: false,
             job_name: "MM PdfEdit devmode test".into(),
-            output: Some(out.clone()),
+            output: Some(out.to_path_buf()),
         };
         backend.print_start(9, 1, &settings).unwrap();
         // Page 2 of the sample file is the landscape page turned by 90 degrees: portrait.
@@ -735,9 +722,6 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
             page.width > page.height,
             "landscape was not applied: {page:?}"
         );
-        for f in [path, out] {
-            let _ = std::fs::remove_file(f);
-        }
     }
 
     /// Needs `pdfium.dll`: skipped (with a note) where the library is not available, e.g. on CI.
@@ -818,6 +802,7 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
     #[ignore]
     fn probe_cache_growth() {
         let _engine = lock_engine();
+        let path = TempPdf::new("probe-scan");
         let mut backend = PdfiumBackend::load().expect("PDFium");
         let limit_mb: u64 = std::env::var("PROBE_LIMIT_MB")
             .ok()
@@ -829,7 +814,6 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
             limit_mb << 20
         };
         let pages = 400;
-        let path = std::env::temp_dir().join("mmpdfedit-probe-scan.pdf");
         std::fs::write(&path, scan_pdf(pages)).unwrap();
         let mb = |b: u64| b as f64 / 1048576.0;
         println!(
@@ -876,24 +860,22 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
         let t = std::time::Instant::now();
         let _ = backend.pdfium.load_pdf_from_file(&path, None).unwrap();
         println!("one load_pdf_from_file: {:?}", t.elapsed());
-        backend.close(1);
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn keeps_the_document_when_the_file_changed_on_disk() {
         let _engine = lock_engine();
+        let path = TempPdf::new("swap");
+        let other = TempPdf::new("swap-new");
         let Ok(mut backend) = PdfiumBackend::load() else {
             eprintln!("skipped, no PDFium");
             return;
         };
-        let path = std::env::temp_dir().join(format!("mmpdfedit-swap-{}.pdf", std::process::id()));
         std::fs::write(&path, scan_pdf(2)).unwrap();
         backend.open(1, &path, None).unwrap();
         backend.cache_limit = 0;
         backend.min_pages = 1;
         // Another program replaces the file by one with a different page count.
-        let other = path.with_extension("new");
         std::fs::write(&other, scan_pdf(3)).unwrap();
         std::fs::rename(&other, &path).unwrap();
         let spec = RenderSpec {
@@ -911,19 +893,16 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
         };
         backend.render(&spec).unwrap();
         assert_eq!(backend.reopens, 0, "the old document is kept");
-        backend.close(1);
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn reopens_the_document_when_the_caches_grew() {
         let _engine = lock_engine();
+        let path = write_temp("cache", MINIMAL_PDF);
         let Ok(mut backend) = PdfiumBackend::load() else {
             eprintln!("skipped, no PDFium");
             return;
         };
-        let path = std::env::temp_dir().join(format!("mmpdfedit-cache-{}.pdf", std::process::id()));
-        std::fs::write(&path, MINIMAL_PDF).unwrap();
         backend.open(1, &path, None).unwrap();
         let spec = RenderSpec {
             doc: 1,
@@ -952,13 +931,12 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
         if process_memory().is_some() {
             assert_eq!(backend.reopens, 3);
         }
-        backend.close(1);
-        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
     fn open_and_render_a_minimal_file() {
         let _engine = lock_engine();
+        let path = write_temp("test", MINIMAL_PDF);
         let mut backend = match PdfiumBackend::load() {
             Ok(b) => b,
             Err(e) => {
@@ -966,8 +944,6 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
                 return;
             }
         };
-        let path = std::env::temp_dir().join(format!("mmpdfedit-test-{}.pdf", std::process::id()));
-        std::fs::write(&path, MINIMAL_PDF).unwrap();
         let info = backend.open(1, &path, None).unwrap();
         assert_eq!(info.pages.len(), 2);
         assert_eq!(
@@ -1061,7 +1037,6 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
             backend.render(&whole(1, 0, 10, 10)),
             Err(PdfError::NoSuchTarget)
         );
-        let _ = std::fs::remove_file(path);
     }
 
     /// Two pages; "Chapter 1" (page 1, with the section "Section" on page 2) and "Chapter 2"
@@ -1084,9 +1059,43 @@ trailer<</Root 1 0 R/Size 10>>
         OUTLINE_PDF.replace("/Next 8 0 R/First", "/Next 7 0 R/First")
     }
 
-    fn write_temp(name: &str, text: &str) -> PathBuf {
-        let path =
-            std::env::temp_dir().join(format!("mmpdfedit-{name}-{}.pdf", std::process::id()));
+    /// A file of a test in the temporary folder, removed when it goes out of scope, so a failing
+    /// test leaves nothing behind either. Declare it **before** the backend: locals are dropped
+    /// in reverse order, so the documents are closed by then.
+    struct TempPdf(PathBuf);
+
+    impl TempPdf {
+        /// The path only; the test (or the code under test) creates the file.
+        fn new(name: &str) -> Self {
+            let file = format!("mmpdfedit-{name}-{}.pdf", std::process::id());
+            let path = std::env::temp_dir().join(file);
+            let _ = std::fs::remove_file(&path);
+            Self(path)
+        }
+    }
+
+    impl std::ops::Deref for TempPdf {
+        type Target = std::path::Path;
+
+        fn deref(&self) -> &Self::Target {
+            &self.0
+        }
+    }
+
+    impl AsRef<std::path::Path> for TempPdf {
+        fn as_ref(&self) -> &std::path::Path {
+            &self.0
+        }
+    }
+
+    impl Drop for TempPdf {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn write_temp(name: &str, text: &str) -> TempPdf {
+        let path = TempPdf::new(name);
         std::fs::write(&path, text).unwrap();
         path
     }
@@ -1114,11 +1123,11 @@ trailer<</Root 1 0 R/Size 7>>
     #[test]
     fn dark_pages_keep_the_pictures() {
         let _engine = lock_engine();
+        let path = write_temp("image", IMAGE_PDF);
         let Ok(mut backend) = PdfiumBackend::load() else {
             eprintln!("skipped, no PDFium");
             return;
         };
-        let path = write_temp("image", IMAGE_PDF);
         backend.open(1, &path, None).unwrap();
         let render = |backend: &mut PdfiumBackend, page, (w, h), tile: Tile, dark| {
             backend
@@ -1187,7 +1196,6 @@ trailer<</Root 1 0 R/Size 7>>
             [0, 0, 0, 255],
             "paper inverted, rotated"
         );
-        let _ = std::fs::remove_file(&path);
     }
 
     /// Needs `pdfium.dll` (skipped without it): the outline tree with pages, a document without an
@@ -1195,11 +1203,13 @@ trailer<</Root 1 0 R/Size 7>>
     #[test]
     fn reads_the_outline() {
         let _engine = lock_engine();
+        let path = write_temp("outline", OUTLINE_PDF);
+        let plain = write_temp("plain", MINIMAL_PDF);
+        let cyclic = write_temp("cyclic", &cyclic_outline_pdf());
         let Ok(mut backend) = PdfiumBackend::load() else {
             eprintln!("skipped, no PDFium");
             return;
         };
-        let path = write_temp("outline", OUTLINE_PDF);
         backend.open(1, &path, None).unwrap();
         let outline = backend.outline(1).unwrap();
         let shape: Vec<(&str, Option<usize>, usize)> = outline
@@ -1214,16 +1224,11 @@ trailer<</Root 1 0 R/Size 7>>
         assert_eq!(outline[0].children[0].page, Some(1));
         assert_eq!(backend.outline(77), Err(PdfError::NoSuchTarget));
 
-        let plain = write_temp("plain", MINIMAL_PDF);
         backend.open(2, &plain, None).unwrap();
         assert_eq!(backend.outline(2).unwrap(), vec![]);
 
-        let cyclic = write_temp("cyclic", &cyclic_outline_pdf());
         backend.open(3, &cyclic, None).unwrap();
         assert!(backend.outline(3).unwrap().len() <= crate::pdf::MAX_OUTLINE_ITEMS);
-        for p in [path, plain, cyclic] {
-            let _ = std::fs::remove_file(p);
-        }
     }
     /// Two pages with "Hello world" at (60, 100) on a MediaBox that does not start at 0, 0; the
     /// second one rotated by 90 degrees.
@@ -1252,11 +1257,11 @@ trailer<</Root 1 0 R/Size 6>>
     #[test]
     fn page_text_boxes_follow_rotation_and_page_box() {
         let _engine = lock_engine();
+        let path = write_temp("text", &text_pdf());
         let Ok(mut backend) = PdfiumBackend::load() else {
             eprintln!("skipped, no PDFium");
             return;
         };
-        let path = write_temp("text", &text_pdf());
         backend.open(1, &path, None).unwrap();
         let upright = backend.page_text(1, 0).unwrap();
         let text: String = upright.chars.iter().map(|c| c.ch).collect();
@@ -1281,6 +1286,5 @@ trailer<</Root 1 0 R/Size 6>>
             "{r:?}"
         );
         assert_eq!(backend.page_text(1, 9), Err(PdfError::NoSuchTarget));
-        let _ = std::fs::remove_file(path);
     }
 }
