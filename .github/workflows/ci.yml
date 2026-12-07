@@ -30,7 +30,8 @@ jobs:
 
       - name: PDFium (for the tests that render)
         shell: pwsh
-        run: ./scripts/get-pdfium.ps1 -Dest target/spike
+        # Not into target/: rust-cache saves that folder without the script's marker file.
+        run: ./scripts/get-pdfium.ps1 -Out "$env:RUNNER_TEMP/pdfium" -Dest target/spike
 
       - name: Format
         run: cargo fmt --check

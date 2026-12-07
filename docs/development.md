@@ -39,7 +39,8 @@ builds). `target/` is ignored by git.
 Without the DLL the program still starts (the status bar says the PDF engine is not available) and the one
 test that uses the real engine (`pdf::pdfium::tests::open_and_render_a_minimal_file`) skips itself, which
 is what happens on Linux CI (the Windows CI job and the release workflow run `get-pdfium.ps1 -Dest target/spike`,
-so the real-engine tests run there). Everything else is tested with the mock engine (`src/pdf/mock.rs`).
+so the real-engine tests run there;
+CI unpacks outside `target/`, because `rust-cache` would keep the folder without the script's marker). Everything else is tested with the mock engine (`src/pdf/mock.rs`).
 
 ## Drag and drop
 
