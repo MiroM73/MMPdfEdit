@@ -15,7 +15,8 @@ use super::PrintId;
 use super::{
     Bitmap, DocId, DocInfo, MAX_OUTLINE_DEPTH, MAX_OUTLINE_ITEMS, OutlineItem, PageSize,
     PdfBackend, PdfError, RenderSpec,
-    dark::{self, Dark, PixelRect},
+    dark::{self, Dark},
+    pictures,
     text::{MAX_PAGE_CHARS, PageText, TextChar, TextRect},
 };
 
@@ -244,38 +245,6 @@ fn read_outline_level(
     items
 }
 
-/// The pictures of a page as rectangles of the tile `spec` asks for (tile pixels), for the dark
-/// rendering that keeps their colours. The bounds are converted by PDFium itself, so the page
-/// rotation and box are right.
-fn image_rects(page: &PdfPage, spec: &RenderSpec) -> Vec<PixelRect> {
-    let config = PdfRenderConfig::new().set_target_size(
-        i32::try_from(spec.width).unwrap_or(i32::MAX),
-        i32::try_from(spec.height).unwrap_or(i32::MAX),
-    );
-    let t = spec.tile;
-    let mut rects = Vec::new();
-    for object in page.objects().iter() {
-        if object.as_image_object().is_none() {
-            continue;
-        }
-        let Ok(b) = object.bounds() else { continue };
-        let (Ok((ax, ay)), Ok((bx, by))) = (
-            page.points_to_pixels(b.left(), b.bottom(), &config),
-            page.points_to_pixels(b.right(), b.top(), &config),
-        ) else {
-            continue;
-        };
-        let rect = (
-            ax.min(bx) as f32,
-            ay.min(by) as f32,
-            ax.max(bx) as f32,
-            ay.max(by) as f32,
-        );
-        rects.extend(dark::clip_to_tile(rect, t.x, t.y, t.w, t.h));
-    }
-    rects
-}
-
 impl PdfBackend for PdfiumBackend {
     fn name(&self) -> String {
         "PDFium".into()
@@ -344,7 +313,7 @@ impl PdfBackend for PdfiumBackend {
         let mut rgba = bitmap.as_rgba_bytes();
         if spec.dark.is_on() {
             let keep = if spec.dark == Dark::KeepImages {
-                image_rects(&page, spec)
+                pictures::tile_rects(&page, spec, &pictures::picture_boxes(&page))
             } else {
                 Vec::new()
             };
@@ -1196,6 +1165,84 @@ trailer<</Root 1 0 R/Size 7>>
             [0, 0, 0, 255],
             "paper inverted, rotated"
         );
+    }
+
+    /// The picture of `IMAGE_PDF` (left half of a 200 x 100 page) inside two nested forms. Each of
+    /// the five transforms on the way (the `cm` and the `/Matrix` at both levels, the `cm` of the
+    /// picture) is needed to arrive there. Page 2 is rotated, page 3 turns the outer form by 90
+    /// degrees (and still covers the left half).
+    const FORM_IMAGE_PDF: &str = "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 5 0 R 10 0 R]/Count 3>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 4 0 R/Resources<</XObject<</A 7 0 R>>>>>>endobj
+4 0 obj<</Length 24>>stream
+q 5 0 0 5 0 0 cm /A Do Q
+endstream
+endobj
+5 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Rotate 90/Contents 4 0 R/Resources<</XObject<</A 7 0 R>>>>>>endobj
+6 0 obj<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/ASCIIHexDecode/Length 7>>stream
+FFC8C8>
+endstream
+endobj
+7 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 40 40]/Matrix[1 0 0 1 -10 -10]/Resources<</XObject<</B 8 0 R>>>>/Length 23>>stream
+q 2 0 0 2 0 0 cm /B Do Q
+endstream
+endobj
+8 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 10 10]/Matrix[1 0 0 1 5 5]/Resources<</XObject<</Im0 6 0 R>>>>/Length 29>>stream
+q 10 0 0 10 0 0 cm /Im0 Do Q
+endstream
+endobj
+9 0 obj<</Length 28>>stream
+q 0 5 -5 0 100 0 cm /A Do Q
+endstream
+endobj
+10 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 9 0 R/Resources<</XObject<</A 7 0 R>>>>>>endobj
+trailer<</Root 1 0 R/Size 11>>
+%%EOF
+";
+
+    /// Needs `pdfium.dll` (skipped without it): a picture inside Form XObjects is kept too (#36).
+    #[test]
+    fn dark_pages_keep_the_pictures_inside_forms() {
+        let _engine = lock_engine();
+        let path = write_temp("form-image", FORM_IMAGE_PDF);
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            eprintln!("skipped, no PDFium");
+            return;
+        };
+        backend.open(1, &path, None).unwrap();
+        let mut render = |page, width, height| {
+            backend
+                .render(&RenderSpec {
+                    doc: 1,
+                    page,
+                    width,
+                    height,
+                    tile: Tile {
+                        x: 0,
+                        y: 0,
+                        w: width,
+                        h: height,
+                    },
+                    dark: Dark::KeepImages,
+                })
+                .unwrap()
+        };
+        let px =
+            |b: &Bitmap, x: usize, y: usize| b.rgba[(y * b.width as usize + x) * 4..][..4].to_vec();
+        let pink = [255, 200, 200, 255];
+        let black = [0, 0, 0, 255];
+        for (page, what) in [(0, "nested forms"), (2, "turned form")] {
+            let b = render(page, 200, 100);
+            // All four corners of the picture and the paper right next to it.
+            for (x, y) in [(2, 2), (97, 2), (2, 97), (97, 97)] {
+                assert_eq!(px(&b, x, y), pink, "{what}: picture at {x},{y}");
+            }
+            assert_eq!(px(&b, 103, 50), black, "{what}: paper");
+        }
+        let turned = render(1, 100, 200);
+        assert_eq!(px(&turned, 50, 50), pink, "rotated page: picture");
+        assert_eq!(px(&turned, 50, 150), black, "rotated page: paper");
     }
 
     /// Needs `pdfium.dll` (skipped without it): the outline tree with pages, a document without an

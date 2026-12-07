@@ -418,11 +418,15 @@ HDC printing and page handles).
   `dark::invert_lightness`. Thumbnails stay as the paper looks (`dark` Off).
 - **The maths:** HSL `L -> 1 - L` with hue and saturation kept is `c' = 255 + c - max - min` per channel (white <->
   black, a pure colour stays, applying it twice gives the original); alpha is untouched.
-- **Keep pictures:** the image objects of the page (`FPDFPage` objects of type image) are turned into pixel
-  rectangles of the tile with PDFium's own page -> device conversion (rotation, page box right, like the text boxes),
-  clipped to the tile (`dark::clip_to_tile`); their original pixels are copied before the inversion and put back.
-  Known limits: only top-level page objects are looked at (an image inside a Form XObject is inverted), and the
-  rectangles are collected for every tile (could be cached per page).
+- **Keep pictures** (`pdf/pictures.rs`): every image object of the page gets a box in page space; the boxes are
+  turned into pixel rectangles of the tile with PDFium's own page -> device conversion (rotation, page box right, like
+  the text boxes) and clipped to the tile (`dark::clip_to_tile`); their original pixels are copied before the inversion
+  and put back.
+- **Pictures inside Form XObjects** (#36): the walk descends into form objects (at most 16 levels and 100 000 objects
+  inside forms per page). PDFium gives the bounds of a child in the space of its form (the form's `/Matrix` already
+  applied), so the four corners go through the matrices of the surrounding form objects, innermost first.
+  Known limits: clipping (a clip path or the `/BBox` of a form) is not looked at, so the whole box of a cropped
+  picture stays un-inverted (#51); the rectangles are collected for every tile (could be cached per page).
 - **State:** `DocTab::dark` (per document), saved in `session.json` (`SessionEntry::dark`); `Config::dark_start` (on / off as
   the last document was left) and `Config::dark_keep_images` (the last picture choice) give the start value of newly
   opened documents (like the zoom); the combine / toggle rules are the pure `Dark::new` / `toggled` / `toggled_images`. Commands `view.dark_pages`

@@ -86,6 +86,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-07: text can be selected across pages (drag, with scrolling at the edge of the view, or Shift+click), and
   there are *Select All* (Ctrl+A) and *Select Page* (Ctrl+Shift+A); copying a long range reads the pages in the
   background (#33).
+- 2026-12-07: dark pages with *Keep Pictures in Colour* also keep the pictures that sit inside Form XObjects,
+  nested ones included (#36).
 
 ## Open ideas
 

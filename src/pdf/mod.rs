@@ -8,6 +8,7 @@
 
 pub mod dark;
 pub mod pdfium;
+mod pictures;
 pub mod service;
 pub mod text;
 #[cfg(windows)]
