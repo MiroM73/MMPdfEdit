@@ -60,6 +60,7 @@ Released in v0.1.0; the open issues below are left for when they fit or start to
 | #56 | Printing: cancelling before the job started leaves an orphaned print session | done |
 | #57 | Opening a file canonicalizes every tab and Recent Files entry on the UI thread (freeze on an unreachable share) | done |
 | #58 | Opening a file on an unreachable share blocks the PDF worker for ~20 s (all tabs stop loading) | done |
+| #59 | Status bar: long messages run under the page navigation and zoom controls | open |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |
