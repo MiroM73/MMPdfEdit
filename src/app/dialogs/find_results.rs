@@ -97,11 +97,12 @@ impl App {
                     self.folder_summary()
                 }
             } else if let Some(doc) = self.doc() {
-                if doc.find.total() == 0 && !doc.find.running {
+                let count = if doc.find.total() == 0 && !doc.find.running {
                     t!("find.none")
                 } else {
                     t!("find.all_count", total = doc.find.total(), docs = 1)
-                }
+                };
+                count + &limit_notes(doc.find.limited, doc.find.cut_pages)
             } else {
                 String::new()
             };

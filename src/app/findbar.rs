@@ -2,6 +2,20 @@
 //! documents / the PDF files of a folder), next / previous hit, the results button and the count.
 
 use crate::app::*;
+use crate::pdf::text::MAX_HITS;
+
+/// What a count of hits does not cover: the hit limit and pages searched only in part. Appended
+/// to the count; empty when there is nothing to say.
+pub(in crate::app) fn limit_notes(limited: bool, cut_pages: usize) -> String {
+    let mut text = String::new();
+    if limited {
+        text += &format!(" – {}", t!("find.limit", max = MAX_HITS));
+    }
+    if cut_pages > 0 {
+        text += &format!(" – {}", t!("find.cut_pages", pages = cut_pages));
+    }
+    text
+}
 
 impl App {
     pub(in crate::app) fn find_bar(&mut self, ui: &mut egui::Ui) {
@@ -204,7 +218,7 @@ impl App {
                 total = find.total()
             )
         };
-        ui.label(text);
+        ui.label(text + &limit_notes(find.limited, find.cut_pages));
         if find.running {
             ui.add(egui::Spinner::new().size(14.0));
         }

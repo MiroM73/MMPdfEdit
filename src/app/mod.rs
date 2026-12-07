@@ -41,6 +41,7 @@ use crate::pdf::{DocId, PdfError};
 use crate::session::Session;
 use crate::{i18n, t};
 use document::DocTab;
+use findbar::limit_notes;
 
 /// How often changed settings are written to disk at most.
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);

@@ -9,11 +9,12 @@
 //! compared with.
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::atomic::AtomicUsize;
 
 use crate::app::document::DocView;
 use crate::app::*;
 use crate::pdf::service::CancelToken;
-use crate::pdf::text::{Found, Hit, Matcher, PageText, SearchOptions, Snippet};
+use crate::pdf::text::{Hit, MAX_HITS, Matcher, PageFound, PageText, SearchOptions, Snippet};
 use crate::pdf::{DocId, PageSize};
 use crate::tools::{Selection, TextPos};
 
@@ -63,6 +64,14 @@ pub(in crate::app) struct FindState {
     pub want: Option<(usize, usize)>,
     /// The jobs sent (the oldest ones are long done); all are cancelled with the search.
     tokens: VecDeque<CancelToken>,
+    /// The hits the worker has built for the search, shared with its jobs.
+    claimed: Arc<AtomicUsize>,
+    /// How many more hits fit under [`MAX_HITS`].
+    room: usize,
+    /// There are more hits than the limit: the search stopped there.
+    pub limited: bool,
+    /// Pages that were searched only in part.
+    pub cut_pages: usize,
 }
 
 impl FindState {
@@ -115,13 +124,16 @@ impl FindState {
 }
 
 impl FindState {
-    /// A search that starts at page `started_at`.
-    pub fn new(search: u64, matcher: Arc<Matcher>, started_at: usize) -> Self {
+    /// A search that starts at page `started_at`. `kept` are the hits the same search already
+    /// has in other documents (they count against [`MAX_HITS`]).
+    pub fn new(search: u64, matcher: Arc<Matcher>, started_at: usize, kept: usize) -> Self {
         Self {
             search,
             matcher: Some(matcher),
             started_at,
             running: true,
+            claimed: Arc::new(AtomicUsize::new(kept)),
+            room: MAX_HITS.saturating_sub(kept),
             ..Self::default()
         }
     }
@@ -131,8 +143,9 @@ impl FindState {
         let Some(matcher) = &self.matcher else { return };
         let page = (self.started_at + self.sent) % pages;
         self.sent += 1;
+        let (matcher, claimed) = (matcher.clone(), self.claimed.clone());
         self.tokens
-            .push_back(pdf.find(doc, page, self.search, matcher.clone()));
+            .push_back(pdf.find(doc, page, self.search, matcher, claimed));
         if self.tokens.len() > 4 * FIND_WINDOW {
             self.tokens.pop_front();
         }
@@ -151,13 +164,18 @@ impl FindState {
         doc: DocId,
         pages: usize,
         page: usize,
-        found: Vec<Found>,
+        found: PageFound,
         pdf: &crate::pdf::service::PdfService,
     ) {
-        if !found.is_empty() {
-            let (hits, snippets) = found.into_iter().map(|f| (f.hit, f.snippet)).unzip();
-            self.hits.insert(page, hits);
-            self.snippets.insert(page, snippets);
+        if self.limited {
+            return; // it was already on its way when the search stopped
+        }
+        self.keep(page, found);
+        if self.limited {
+            self.cancel();
+            self.running = false;
+            self.want = None;
+            return;
         }
         self.answered += 1;
         if self.sent < pages {
@@ -166,6 +184,22 @@ impl FindState {
         self.running = self.answered < pages;
         if !self.running {
             self.want = None;
+        }
+    }
+
+    /// Keeps the hits of a page, as many as there is room for.
+    fn keep(&mut self, page: usize, found: PageFound) {
+        let PageFound { mut found, cut } = found;
+        self.cut_pages += usize::from(cut);
+        if found.len() > self.room {
+            found.truncate(self.room);
+            self.limited = true;
+        }
+        self.room -= found.len();
+        if !found.is_empty() {
+            let (hits, snippets) = found.into_iter().map(|f| (f.hit, f.snippet)).unzip();
+            self.hits.insert(page, hits);
+            self.snippets.insert(page, snippets);
         }
     }
 
@@ -356,7 +390,7 @@ impl App {
         };
         match self.cfg.find_scope {
             FindScope::Document => {
-                self.begin_find(self.active, matcher);
+                self.begin_find(self.active, matcher, None, 0);
             }
             FindScope::AllOpen => self.start_find_all(matcher),
             // A folder is searched on Enter / the Search button (`start_folder_find`), not on
@@ -374,9 +408,16 @@ impl App {
         self.reset_folder_find();
     }
 
-    /// Starts the search of the document of tab `index` at its current page (the answers are
-    /// chained in `found_received`). Returns false when there is nothing to search.
-    pub(in crate::app) fn begin_find(&mut self, index: usize, matcher: Arc<Matcher>) -> bool {
+    /// Starts the search of the document of tab `index` at page `from` (else its current page);
+    /// the answers are chained in `found_received`. `kept` as in `FindState::new`. Returns false
+    /// when there is nothing to search.
+    pub(in crate::app) fn begin_find(
+        &mut self,
+        index: usize,
+        matcher: Arc<Matcher>,
+        from: Option<usize>,
+        kept: usize,
+    ) -> bool {
         self.next_search += 1;
         let id = self.next_search;
         let Some(doc) = self.tabs.get_mut(index).and_then(|t| t.doc.as_mut()) else {
@@ -386,7 +427,7 @@ impl App {
         if doc.pages.is_empty() {
             return false;
         }
-        doc.find = FindState::new(id, matcher, doc.current);
+        doc.find = FindState::new(id, matcher, from.unwrap_or(doc.current), kept);
         doc.find.fill_window(doc.id, doc.pages.len(), &self.pdf);
         true
     }
@@ -420,7 +461,7 @@ impl App {
         doc_id: DocId,
         page: usize,
         search: u64,
-        result: Result<Vec<Found>, PdfError>,
+        result: Result<PageFound, PdfError>,
     ) {
         // Only the shown document jumps to its first hit; the others of a search in all
         // documents just collect theirs (the view would move behind the user's back).
@@ -542,6 +583,30 @@ mod tests {
         f.current = Some((1, 0));
         assert_eq!(f.step(false), Some((4, 0)), "wraps to the end");
         assert_eq!(FindState::default().step(true), None);
+    }
+
+    #[test]
+    fn a_search_keeps_hits_up_to_the_limit() {
+        let page = |n: usize, cut| PageFound {
+            found: (0..n)
+                .map(|i| crate::pdf::text::Found {
+                    hit: Hit { start: i, len: 1 },
+                    snippet: Snippet::default(),
+                })
+                .collect(),
+            cut,
+        };
+        let matcher = Arc::new(Matcher::new("a", SearchOptions::default()).unwrap());
+        // Another document of the search has all but three hits of the limit.
+        let mut f = FindState::new(1, matcher, 0, MAX_HITS - 3);
+        f.keep(0, page(2, true));
+        f.keep(1, page(1, false));
+        assert!(!f.limited, "exactly the limit is not over it");
+        assert_eq!((f.total(), f.cut_pages), (3, 1));
+        f.keep(2, page(1, false));
+        assert!(f.limited);
+        assert_eq!(f.total(), 3);
+        assert!(!f.hits.contains_key(&2) && !f.snippets.contains_key(&2));
     }
 
     #[test]

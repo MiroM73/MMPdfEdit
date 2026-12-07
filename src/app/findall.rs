@@ -23,6 +23,8 @@ pub(in crate::app) struct FindAll {
     /// Documents in this search and the ones finished (for "document n of m").
     pub total: usize,
     pub done: usize,
+    /// The hit limit was reached: the remaining documents were not searched.
+    limited: bool,
 }
 
 impl FindAll {
@@ -76,7 +78,8 @@ impl App {
                 self.find_all.total -= 1;
                 continue;
             };
-            if self.begin_find(index, matcher.clone()) {
+            let kept = self.open_hits();
+            if self.begin_find(index, matcher.clone(), None, kept) {
                 self.find_all.current = Some(id);
                 return;
             }
@@ -84,9 +87,31 @@ impl App {
         }
     }
 
-    /// The search of a document ended: go on with the next one.
+    /// The hits of all open documents.
+    fn open_hits(&self) -> usize {
+        self.tabs
+            .iter()
+            .filter_map(|t| t.doc.as_ref())
+            .map(|d| d.find.total())
+            .sum()
+    }
+
+    /// The search of a document ended: go on with the next one, unless it reached the limit.
     pub(in crate::app) fn find_all_finished(&mut self, doc: DocId) {
-        if self.find_all.current == Some(doc) {
+        if self.find_all.current != Some(doc) {
+            return;
+        }
+        let limited = self
+            .tabs
+            .iter()
+            .filter_map(|t| t.doc.as_ref())
+            .any(|d| d.id == doc && d.find.limited);
+        if limited {
+            self.find_all.limited = true;
+            self.find_all.queue.clear();
+            self.find_all.current = None;
+            self.find_all.done = self.find_all.total;
+        } else {
             self.find_all.done += 1;
             self.find_all_next();
         }
@@ -108,17 +133,19 @@ impl App {
             .filter_map(|t| t.doc.as_ref())
             .filter(|d| d.find.total() > 0)
             .count();
-        let total: usize = self
+        let total = self.open_hits();
+        let cut_pages = self
             .tabs
             .iter()
             .filter_map(|t| t.doc.as_ref())
-            .map(|d| d.find.total())
+            .map(|d| d.find.cut_pages)
             .sum();
         let mut text = if total == 0 && !self.find_all.running() {
             t!("find.none")
         } else {
             t!("find.all_count", total = total, docs = docs)
         };
+        text += &limit_notes(self.find_all.limited, cut_pages);
         if self.find_all.running() {
             text += &format!(
                 " ({})",

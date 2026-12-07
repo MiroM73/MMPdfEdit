@@ -422,13 +422,25 @@ HDC printing and page handles).
   regular expression", the message of the crate on hover) without compiling every frame; such a pattern starts no
   search. The pattern is taken as typed (`App::find_query` does not trim it, nothing is folded; *Match case* off is the
   case-insensitive flag) and runs on the same collapsed page text as a plain query, so a line break is **one space**
-  (`
-` never matches, `^` / `$` are the ends of the page). Byte offsets are mapped back to page characters. Matches of
-  nothing or of spaces only are not hits. *Whole words* uses the rule of the plain search, not `` (which counts `_`
+  (`\n` never matches, `^` / `$` are the ends of the page). Byte offsets are mapped back to page characters. Matches of
+  nothing or of spaces only are not hits. *Whole words* uses the rule of the plain search, not `\b` (which counts `_`
   as a letter); a rejected match restarts one character later, but another length at the same start is not tried
   (`cat|category` as whole words misses `category`; write `category|cat`).
-  Because of these restarts *Whole words* with a pattern that matches almost everywhere is not linear (#54). A page with a `LINE_HYPHEN` is searched
+  With *Whole words* the restart is at the next place a word can start (a match right after a letter is never a
+  hit). A page with a `LINE_HYPHEN` is searched
   twice, with the halves joined and with a `-` between them (only matches over the hyphen are taken from the second).
+- **Limits of a search** (#54). *Time:* a restart inside the text can make a regular expression quadratic in the
+  page length (rejected matches, with or without *Whole words*: `[a-z].*m`, `[a-z].*q|x*`), so `regex_ranges` stops
+  at `REGEX_PAGE_TIME` (200 ms per page, both passes of a hyphenated page together; checked between matches). The
+  hits found so far are kept and the page is counted in `FindState::cut_pages`. Measured on one page of 200 000
+  characters: `[a-z].*m` as whole words 66 s before, 0.2 s now. *Hits:* a search keeps at most `MAX_HITS` (10 000)
+  over everything it covers (the document, all open documents, the files of the folder), plain queries too.
+  `FindState::new` gets the hits the search already has elsewhere; its jobs share an `AtomicUsize`, so the worker
+  builds snippets for one hit over the limit at most (`.` on one such page would be 170 000 snippets, 38 MB).
+  That one extra hit makes `FindState::keep` set `limited`: the jobs are cancelled, late answers ignored and the
+  remaining documents / files are not searched. A document search starts at the current page, so the kept hits are
+  the first ones from there; a click on a folder result starts at its page so the limit cannot lose it. Both limits
+  are written after the count (`limit_notes`) in the find bar and the results window.
 - **Speed** (#50): a search keeps 64 page jobs with the worker (`FIND_WINDOW`). The UI asks for the next ones when it
   handles the answers, once per frame, so this is also the most pages per frame (3 840 pages/s at 60 Hz). The jobs have
   the lowest priority (`Priority::Background`), so tiles, text, thumbnails and previews overtake them, and cancelled

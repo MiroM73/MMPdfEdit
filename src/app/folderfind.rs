@@ -15,7 +15,7 @@ use crate::app::document::path_key;
 use crate::app::search::FindState;
 use crate::app::*;
 use crate::folderscan::{self, Scan};
-use crate::pdf::text::{Found, Hit, Matcher, Snippet};
+use crate::pdf::text::{Hit, Matcher, PageFound, Snippet};
 use crate::pdf::{DocId, DocInfo};
 
 /// The hits of one file.
@@ -79,6 +79,10 @@ pub(in crate::app) struct FolderFind {
     pub results: Vec<FileResult>,
     /// Searched files without any text (scans).
     pub no_text: usize,
+    /// The hit limit was reached: the remaining files were not searched.
+    limited: bool,
+    /// Pages that were searched only in part.
+    cut_pages: usize,
     current: Option<Current>,
     pending: Option<PendingHit>,
 }
@@ -218,11 +222,12 @@ impl App {
                 self.next_search += 1;
                 let id = self.next_search;
                 let f = &mut self.folder_find;
+                let kept = f.hits();
                 if let Some(cur) = f.current.as_mut()
                     && let Some(matcher) = f.matcher.clone()
                 {
                     cur.pages = info.pages.len();
-                    cur.find = FindState::new(id, matcher, 0);
+                    cur.find = FindState::new(id, matcher, 0, kept);
                     cur.find.fill_window(doc, cur.pages, &self.pdf);
                 }
             }
@@ -239,7 +244,7 @@ impl App {
         page: usize,
         search: u64,
         chars: usize,
-        result: &Result<Vec<Found>, PdfError>,
+        result: &Result<PageFound, PdfError>,
     ) -> bool {
         let Some(cur) = self.folder_find.current.as_mut() else {
             return false;
@@ -267,6 +272,11 @@ impl App {
             self.pdf.close(cur.doc);
         }
         f.searched += 1;
+        f.cut_pages += cur.find.cut_pages;
+        if cur.find.limited {
+            f.limited = true;
+            f.todo.clear();
+        }
         if skipped.is_some() || cur.find.total() > 0 {
             f.results.push(FileResult {
                 path: cur.path,
@@ -291,6 +301,8 @@ impl App {
             hits = f.hits(),
             files = f.results.len() - f.skipped()
         );
+        // Right after the count: the end of this long line may not fit into the find bar.
+        text += &limit_notes(f.limited, f.cut_pages);
         if f.phase == Phase::Searching {
             text += &format!(
                 " ({})",
@@ -352,7 +364,8 @@ impl App {
         let Some(matcher) = self.folder_find.matcher.clone() else {
             return;
         };
-        if self.begin_find(index, matcher)
+        // From the page of the hit, so that the hit limit cannot end the search before it.
+        if self.begin_find(index, matcher, Some(page), 0)
             && let Some(doc) = self.tabs[index].doc.as_mut()
         {
             doc.find.want = Some((page, start));

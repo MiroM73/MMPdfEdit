@@ -8,11 +8,11 @@
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
-use super::text::{Found, Matcher, PageText};
+use super::text::{Matcher, PageFound, PageText};
 use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfBackend, PdfError, PrintId, RenderSpec};
 use crate::print::PrintSettings;
 
@@ -81,6 +81,8 @@ pub enum Request {
         search: u64,
         /// Compiled once for the whole search.
         matcher: Arc<Matcher>,
+        /// The hits of the search so far (see [`Matcher::find_with_snippets`]).
+        claimed: Arc<AtomicUsize>,
     },
     /// Opens the printer and the document of a print job (see `PdfBackend::print_start`). The UI
     /// sends one [`Request::PrintPage`] at a time, so a long job never blocks the view and can be
@@ -153,7 +155,7 @@ pub enum Response {
         search: u64,
         /// Characters on the page (0 for a page without text, or one that could not be read).
         chars: usize,
-        result: Result<Vec<Found>, PdfError>,
+        result: Result<PageFound, PdfError>,
     },
     PrintStarted {
         id: PrintId,
@@ -273,13 +275,21 @@ impl PdfService {
 
     /// Asks for the hits of `matcher` on one page (see [`Request::Find`]); background work that
     /// everything else overtakes.
-    pub fn find(&self, doc: DocId, page: usize, search: u64, matcher: Arc<Matcher>) -> CancelToken {
+    pub fn find(
+        &self,
+        doc: DocId,
+        page: usize,
+        search: u64,
+        matcher: Arc<Matcher>,
+        claimed: Arc<AtomicUsize>,
+    ) -> CancelToken {
         let cancel = CancelToken::default();
         let request = Request::Find {
             doc,
             page,
             search,
             matcher,
+            claimed,
         };
         self.send(request, Priority::Background, cancel.clone());
         cancel
@@ -503,9 +513,10 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             page,
             search,
             matcher,
+            claimed,
         } => {
             let (chars, result) = match b.page_text(*doc, *page) {
-                Ok(t) => (t.chars.len(), Ok(matcher.find_with_snippets(&t))),
+                Ok(t) => (t.chars.len(), Ok(matcher.find_with_snippets(&t, claimed))),
                 Err(e) => (0, Err(e)),
             };
             Some(Response::Found {
@@ -551,7 +562,6 @@ mod tests {
     use crate::pdf::Tile;
     use crate::pdf::mock::MockBackend;
     use std::sync::Mutex;
-    use std::sync::atomic::AtomicUsize;
     use std::time::Duration;
 
     fn matcher(query: &str) -> Arc<Matcher> {
@@ -659,7 +669,7 @@ mod tests {
         let mut svc = PdfService::start(|| Ok(MockBackend::default()), || {});
         let doc = svc.open("a.pdf".into(), None);
         wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-        svc.find(doc, 1, 7, matcher("HELLO"));
+        svc.find(doc, 1, 7, matcher("HELLO"), Default::default());
         match wait_for(&svc, |r| matches!(r, Response::Found { .. })) {
             Response::Found {
                 page,
@@ -668,7 +678,7 @@ mod tests {
                 ..
             } => {
                 assert_eq!((page, search), (1, 7));
-                let found = result.unwrap();
+                let found = result.unwrap().found;
                 assert_eq!(found.len(), 1);
                 assert_eq!(found[0].hit, crate::pdf::text::Hit { start: 7, len: 5 });
             }
@@ -844,7 +854,7 @@ mod tests {
         svc.render(spec(doc, 0, 1, 1), Priority::High);
         thread::sleep(Duration::from_millis(100));
         for page in 0..2 {
-            svc.find(doc, page, 1, matcher("hello"));
+            svc.find(doc, page, 1, matcher("hello"), Default::default());
         }
         svc.thumbnail(spec(doc, 1, 1, 1));
         gate_tx.send(()).unwrap();

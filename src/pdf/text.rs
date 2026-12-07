@@ -3,6 +3,9 @@
 //! All coordinates are PDF points with the origin at the **top left of the page after its rotation**
 //! (the same space the viewer uses), so the UI never deals with rotation or page boxes.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
 /// A rectangle in points, `x0 <= x1`, `y0 <= y1`, y down.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TextRect {
@@ -49,6 +52,12 @@ pub struct PageText {
 
 /// A page with more characters than this is cut (a damaged file must not eat the memory).
 pub const MAX_PAGE_CHARS: usize = 200_000;
+/// A search keeps at most this many hits, over all its pages and documents (`.` would otherwise
+/// give one for every character).
+pub const MAX_HITS: usize = 10_000;
+/// The longest a regular expression may work on one page. Restarting inside the text can make a
+/// pattern quadratic in the length of the page, and the worker must stay free for the view.
+const REGEX_PAGE_TIME: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SearchOptions {
@@ -222,6 +231,8 @@ pub struct Matcher {
     query: String,
     options: SearchOptions,
     pattern: Pattern,
+    /// See [`REGEX_PAGE_TIME`].
+    page_time: Duration,
 }
 
 #[derive(Debug)]
@@ -259,6 +270,7 @@ impl Matcher {
             query: query.to_owned(),
             options,
             pattern,
+            page_time: REGEX_PAGE_TIME,
         })
     }
 
@@ -273,29 +285,38 @@ impl Matcher {
     /// Finds the query in the text of a page. Whitespace and line breaks of the page (and of a
     /// plain query) count as one space, so a phrase is found across a line break. A word divided
     /// at a line end ([`LINE_HYPHEN`]) is found whole and with its hyphen. Hits do not overlap.
-    /// With `whole_words` a match inside a longer word or number is not a hit.
-    pub fn find(&self, text: &PageText) -> Vec<Hit> {
+    /// With `whole_words` a match inside a longer word or number is not a hit. The flag says
+    /// that the page was searched only in part ([`REGEX_PAGE_TIME`]).
+    pub fn find(&self, text: &PageText) -> (Vec<Hit>, bool) {
         match &self.pattern {
             Pattern::Plain(needle) => {
                 let match_case = self.options.match_case;
                 let hay = haystack(text, |c| if match_case { c } else { fold(c) });
-                plain_hits(&hay, needle, self.options.whole_words)
+                (plain_hits(&hay, needle, self.options.whole_words), false)
             }
             Pattern::Regex(regex) => {
-                regex_hits(&haystack(text, |c| c), regex, self.options.whole_words)
+                let deadline = Instant::now() + self.page_time;
+                let hay = haystack(text, |c| c);
+                regex_hits(&hay, regex, self.options.whole_words, deadline)
             }
         }
     }
 
-    /// [`Matcher::find`] with the snippet of every hit.
-    pub fn find_with_snippets(&self, text: &PageText) -> Vec<Found> {
-        self.find(text)
+    /// [`Matcher::find`] with the snippet of every hit. `claimed` counts the hits of the whole
+    /// search: no more than one over [`MAX_HITS`] are built (that one tells the UI that there
+    /// are more).
+    pub fn find_with_snippets(&self, text: &PageText, claimed: &AtomicUsize) -> PageFound {
+        let (hits, cut) = self.find(text);
+        let before = claimed.fetch_add(hits.len(), Ordering::Relaxed);
+        let found = hits
             .into_iter()
+            .take((MAX_HITS + 1).saturating_sub(before))
             .map(|hit| Found {
                 hit,
                 snippet: snippet(text, hit, SNIPPET_CONTEXT),
             })
-            .collect()
+            .collect();
+        PageFound { found, cut }
     }
 }
 
@@ -326,13 +347,24 @@ fn plain_hits(hay: &[(char, usize)], needle: &[char], whole_words: bool) -> Vec<
 /// A regular expression cannot take a [`LINE_HYPHEN`] as "there or not", so a page with one is
 /// searched twice: with the halves joined, and with a `-` between them for the matches that need
 /// it (`well-known`).
-fn regex_hits(hay: &[(char, usize)], regex: &regex::Regex, whole_words: bool) -> Vec<Hit> {
-    let ranges = |hay: &[(char, usize)]| regex_ranges(hay, regex, whole_words);
+fn regex_hits(
+    hay: &[(char, usize)],
+    regex: &regex::Regex,
+    whole_words: bool,
+    deadline: Instant,
+) -> (Vec<Hit>, bool) {
+    let mut cut = false;
+    let mut ranges = |hay: &[(char, usize)]| {
+        let (found, stopped) = regex_ranges(hay, regex, whole_words, deadline);
+        cut |= stopped;
+        found
+    };
     if !hay.iter().any(|(c, _)| *c == LINE_HYPHEN) {
-        return ranges(hay)
+        let hits = ranges(hay)
             .into_iter()
             .map(|(a, b)| hit_of(hay, a, b))
             .collect();
+        return (hits, cut);
     }
     let joined: Vec<(char, usize)> = hay
         .iter()
@@ -359,15 +391,17 @@ fn regex_hits(hay: &[(char, usize)], regex: &regex::Regex, whole_words: bool) ->
         }
         keep
     });
-    hits
+    (hits, cut)
 }
 
 /// The matches of `regex` as ranges of `hay`. Matches of nothing or of spaces only are not hits.
+/// Stops at `deadline`, keeping what was found; the flag says that it did.
 fn regex_ranges(
     hay: &[(char, usize)],
     regex: &regex::Regex,
     whole_words: bool,
-) -> Vec<(usize, usize)> {
+    deadline: Instant,
+) -> (Vec<(usize, usize)>, bool) {
     let mut text = String::with_capacity(hay.len());
     // The byte where every element of `hay` starts (letters such as `č` take more than one).
     let mut starts = Vec::with_capacity(hay.len());
@@ -383,17 +417,22 @@ fn regex_ranges(
         let rejected = hay[from..to].iter().all(|(c, _)| *c == ' ')
             || (whole_words && inside_word(hay, from, to));
         if rejected {
-            // Go on one character after the start of the rejected match.
-            let Some(c) = text[m.start()..].chars().next() else {
+            // Go on one character after the start of the rejected match; for whole words at
+            // the next place a word can start (a match right after a letter is never a hit).
+            let next = (from + 1..hay.len()).find(|&i| !whole_words || !in_word(hay, i - 1));
+            let Some(next) = next else {
                 break;
             };
-            at = m.start() + c.len_utf8();
+            at = starts[next];
         } else {
             out.push((from, to));
             at = m.end();
         }
+        if Instant::now() >= deadline {
+            return (out, true);
+        }
     }
-    out
+    (out, false)
 }
 
 /// A plain or regular expression search of one page (tests).
@@ -402,6 +441,7 @@ pub fn find(text: &PageText, query: &str, options: SearchOptions) -> Vec<Hit> {
     Matcher::new(query, options)
         .expect("valid query")
         .find(text)
+        .0
 }
 
 /// Characters of context kept on each side of a hit in a snippet.
@@ -423,6 +463,14 @@ pub struct Snippet {
 pub struct Found {
     pub hit: Hit,
     pub snippet: Snippet,
+}
+
+/// The answer to a find job: the hits of one page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PageFound {
+    pub found: Vec<Found>,
+    /// The page was searched only in part (a regular expression ran out of time).
+    pub cut: bool,
 }
 
 /// Collapses runs of whitespace / control characters into one space; a [`LINE_HYPHEN`] is shown
@@ -731,6 +779,46 @@ mod tests {
         assert!(matched(page, "concate|nate|well|known", whole).is_empty());
         // Two markers: the second one is not an end of a word.
         assert!(matched("a\u{2}b\u{2}c", "a-b", whole).is_empty());
+    }
+
+    #[test]
+    fn a_regular_expression_stops_at_its_time_limit() {
+        let t = sample("cat cat cat");
+        let mut m = Matcher::new("cat", regex()).unwrap();
+        assert_eq!(m.find(&t).0.len(), 3);
+        assert!(!m.find(&t).1);
+        // No time at all: the first match is kept and the page is reported as cut.
+        m.page_time = Duration::ZERO;
+        assert_eq!(m.find(&t), (vec![Hit { start: 0, len: 3 }], true));
+        // The same for a page that is searched twice, and not for a plain query.
+        assert!(m.find(&sample("a cat con\u{2}cat")).1);
+        let plain = Matcher::new("cat", SearchOptions::default()).unwrap();
+        assert!(!plain.find(&t).1);
+    }
+
+    #[test]
+    fn whole_words_restart_at_the_next_word() {
+        let whole = SearchOptions {
+            whole_words: true,
+            ..regex()
+        };
+        // Rejected inside a word, then found after the following boundary.
+        assert_eq!(matched("scat, cat", "cat", whole), ["cat"]);
+        assert_eq!(matched("ab_cd", "[a-z]+", whole), ["ab", "cd"]);
+        assert_eq!(matched("xa čč a", "a|čč", whole), ["čč", "a"]);
+        // A match may start with something that is not a letter, right after a rejected one.
+        assert_eq!(matched("a1 -2", r"-?\d", whole), ["-2"]);
+    }
+
+    #[test]
+    fn a_search_builds_one_hit_over_the_limit_at_most() {
+        let t = sample(&"a ".repeat(MAX_HITS - 1));
+        let m = Matcher::new("a", SearchOptions::default()).unwrap();
+        let claimed = AtomicUsize::new(0);
+        assert_eq!(m.find_with_snippets(&t, &claimed).found.len(), MAX_HITS - 1);
+        // The next page gets the room that is left, plus the one that tells there are more.
+        assert_eq!(m.find_with_snippets(&t, &claimed).found.len(), 2);
+        assert!(m.find_with_snippets(&t, &claimed).found.is_empty());
     }
 
     #[test]
