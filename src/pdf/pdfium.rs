@@ -1366,4 +1366,43 @@ trailer<</Root 1 0 R/Size 6>>
         );
         assert_eq!(backend.page_text(1, 9), Err(PdfError::NoSuchTarget));
     }
+
+    /// Needs `pdfium.dll` (skipped without it): what the search relies on for a word divided at
+    /// a line end.
+    #[test]
+    fn a_hyphen_at_a_line_end_is_reported_as_a_marker() {
+        let _engine = lock_engine();
+        let content = "BT /F1 20 Tf 60 150 Td (We concate-) Tj 0 -24 Td (nate a well-) Tj \
+                       0 -24 Td (known fact.) Tj ET";
+        let pdf = format!(
+            "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 200]/Resources<</Font<</F1 \
+<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>/Contents 4 0 R>>endobj
+4 0 obj<</Length {}>>stream
+{content}
+endstream
+endobj
+trailer<</Root 1 0 R/Size 5>>
+%%EOF
+",
+            content.len()
+        );
+        let path = write_temp("hyphen", &pdf);
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            eprintln!("skipped, no PDFium");
+            return;
+        };
+        backend.open(1, &path, None).unwrap();
+        let page = backend.page_text(1, 0).unwrap();
+        let text: String = page.chars.iter().map(|c| c.ch).collect();
+        assert_eq!(text, "We concate\u{2}nate a well\u{2}known fact.");
+        for query in ["concatenate", "well-known"] {
+            let hits = crate::pdf::text::find(&page, query, Default::default());
+            assert_eq!(hits.len(), 1, "{query}");
+            let bars = page.line_rects(hits[0].start, hits[0].start + hits[0].len - 1);
+            assert_eq!(bars.len(), 2, "{query}: highlighted on both lines");
+        }
+    }
 }

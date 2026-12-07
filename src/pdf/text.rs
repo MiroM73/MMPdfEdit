@@ -139,22 +139,70 @@ fn fold(c: char) -> char {
     }
 }
 
-/// Finds `query` in the text of a page. Whitespace and line breaks of the page (and of the query)
-/// count as one space, so a phrase is found across a line break. Hits do not overlap.
-/// With `whole_words` a match inside a longer word or number is not a hit.
-pub fn find(text: &PageText, query: &str, options: SearchOptions) -> Vec<Hit> {
-    let key = |c: char| if options.match_case { c } else { fold(c) };
-    // (char, index in the page); a run of whitespace is one space, at the index of its first char.
+/// What PDFium reports in place of the hyphen that ends a line after a letter (the line break is
+/// dropped). It stands for a word divided in two as well as for a real hyphen (`well-` / `known`),
+/// so a search takes it as a hyphen that may be there or not.
+pub const LINE_HYPHEN: char = '\u{2}';
+
+/// The searched form of a page: (char, index in the page). A run of whitespace is one space at the
+/// index of its first char; nothing separates a [`LINE_HYPHEN`] from the second half of the word.
+fn haystack(text: &PageText, key: impl Fn(char) -> char) -> Vec<(char, usize)> {
     let mut hay: Vec<(char, usize)> = Vec::with_capacity(text.chars.len());
     for (i, c) in text.chars.iter().enumerate() {
-        if c.ch.is_whitespace() || c.ch.is_control() {
-            if hay.last().is_none_or(|(l, _)| *l != ' ') {
+        if c.ch == LINE_HYPHEN {
+            hay.push((LINE_HYPHEN, i));
+        } else if c.ch.is_whitespace() || c.ch.is_control() {
+            if hay
+                .last()
+                .is_none_or(|(l, _)| !matches!(*l, ' ' | LINE_HYPHEN))
+            {
                 hay.push((' ', i));
             }
         } else {
             hay.push((key(c.ch), i));
         }
     }
+    hay
+}
+
+/// Where the match of `needle` that starts at `hay[from]` ends (exclusive), if there is one. A
+/// [`LINE_HYPHEN`] matches a `-` of the needle and is otherwise stepped over.
+fn match_at(hay: &[(char, usize)], from: usize, needle: &[char]) -> Option<usize> {
+    let (mut at, mut matched) = (from, 0);
+    while matched < needle.len() {
+        let (c, _) = *hay.get(at)?;
+        if c == needle[matched] || (c == LINE_HYPHEN && needle[matched] == '-') {
+            matched += 1;
+        } else if c != LINE_HYPHEN || at == from {
+            return None;
+        }
+        at += 1;
+    }
+    Some(at)
+}
+
+/// A hit may not touch these when only whole words are searched.
+fn in_word(hay: &[(char, usize)], at: usize) -> bool {
+    hay.get(at)
+        .is_some_and(|(c, _)| c.is_alphanumeric() || *c == LINE_HYPHEN)
+}
+
+/// The hit of `hay[from..to]` (not empty).
+fn hit_of(hay: &[(char, usize)], from: usize, to: usize) -> Hit {
+    let start = hay[from].1;
+    Hit {
+        start,
+        len: hay[to - 1].1 - start + 1,
+    }
+}
+
+/// Finds `query` in the text of a page. Whitespace and line breaks of the page (and of the query)
+/// count as one space, so a phrase is found across a line break. A word divided at a line end
+/// ([`LINE_HYPHEN`]) is found whole and with its hyphen. Hits do not overlap.
+/// With `whole_words` a match inside a longer word or number is not a hit.
+pub fn find(text: &PageText, query: &str, options: SearchOptions) -> Vec<Hit> {
+    let key = |c: char| if options.match_case { c } else { fold(c) };
+    let hay = haystack(text, key);
     let mut needle: Vec<char> = Vec::new();
     for c in query.trim().chars() {
         if c.is_whitespace() || c.is_control() {
@@ -166,28 +214,20 @@ pub fn find(text: &PageText, query: &str, options: SearchOptions) -> Vec<Hit> {
         }
     }
     let mut hits = Vec::new();
-    if needle.is_empty() || needle.len() > hay.len() {
+    if needle.is_empty() {
         return hits;
     }
     let mut i = 0;
-    let in_word = |at: usize| hay.get(at).is_some_and(|(c, _)| c.is_alphanumeric());
-    while i + needle.len() <= hay.len() {
-        let matches = hay[i..i + needle.len()]
-            .iter()
-            .zip(&needle)
-            .all(|((h, _), n)| h == n);
-        let inside_word =
-            options.whole_words && ((i > 0 && in_word(i - 1)) || in_word(i + needle.len()));
-        if matches && !inside_word {
-            let start = hay[i].1;
-            let last = hay[i + needle.len() - 1].1;
-            hits.push(Hit {
-                start,
-                len: last - start + 1,
-            });
-            i += needle.len();
-        } else {
-            i += 1;
+    while i < hay.len() {
+        let end = match_at(&hay, i, &needle).filter(|&end| {
+            !options.whole_words || !((i > 0 && in_word(&hay, i - 1)) || in_word(&hay, end))
+        });
+        match end {
+            Some(end) => {
+                hits.push(hit_of(&hay, i, end));
+                i = end;
+            }
+            None => i += 1,
         }
     }
     hits
@@ -214,11 +254,14 @@ pub struct Found {
     pub snippet: Snippet,
 }
 
-/// Collapses runs of whitespace / control characters into one space.
+/// Collapses runs of whitespace / control characters into one space; a [`LINE_HYPHEN`] is shown
+/// as the hyphen it stands for.
 fn collapse(chars: impl Iterator<Item = char>) -> String {
     let mut out = String::new();
     for c in chars {
-        if c.is_whitespace() || c.is_control() {
+        if c == LINE_HYPHEN {
+            out.push('-');
+        } else if c.is_whitespace() || c.is_control() {
             if !out.ends_with(' ') {
                 out.push(' ');
             }
@@ -362,6 +405,56 @@ mod tests {
             ..whole
         };
         assert_eq!(starts("Cat cat Cats", "Cat", both), [0]);
+    }
+
+    #[test]
+    fn words_divided_at_a_line_end_are_joined() {
+        // As PDFium reports `concate-` / `nate`: the marker, no line break.
+        let mut t = sample("We concate\u{2}nate it");
+        for c in &mut t.chars[11..] {
+            c.rect.y0 += 20.0;
+            c.rect.y1 += 20.0;
+        }
+        let whole = SearchOptions {
+            whole_words: true,
+            ..SearchOptions::default()
+        };
+        for options in [SearchOptions::default(), whole] {
+            let hits = find(&t, "concatenate", options);
+            assert_eq!(hits, [Hit { start: 3, len: 12 }]);
+            // Highlighted on both lines.
+            assert_eq!(t.line_rects(3, 14).len(), 2);
+            assert_eq!(find(&t, "concate-nate", options), hits);
+        }
+        // Neither half is a word of its own; without the option they are found as parts.
+        assert!(find(&t, "concate", whole).is_empty());
+        assert!(find(&t, "nate", whole).is_empty());
+        assert_eq!(
+            find(&t, "concate", SearchOptions::default()),
+            [Hit { start: 3, len: 7 }]
+        );
+        assert_eq!(
+            find(&t, "concate-", SearchOptions::default()),
+            [Hit { start: 3, len: 8 }]
+        );
+        assert_eq!(
+            find(&t, "-nate", SearchOptions::default()),
+            [Hit { start: 10, len: 5 }]
+        );
+        // The halves are not two words any more.
+        assert!(find(&t, "concate nate", SearchOptions::default()).is_empty());
+        // A real hyphen at a line end stays findable; a line break after the marker is not a
+        // space.
+        let t = sample("a well\u{2}\r\nknown fact");
+        assert_eq!(find(&t, "well-known fact", whole).len(), 1);
+        assert_eq!(find(&t, "wellknown", whole).len(), 1);
+        let t = sample("a well\u{2}known fact");
+        let hit = find(&t, "known", SearchOptions::default())[0];
+        assert_eq!(snippet(&t, hit, 100).before, "a well-");
+        // After a digit or a space PDFium keeps `-` and the line break: not joined.
+        let t = sample("10-\r\n20");
+        assert!(find(&t, "10-20", SearchOptions::default()).is_empty());
+        assert_eq!(find(&t, "10- 20", SearchOptions::default()).len(), 1);
     }
 
     #[test]

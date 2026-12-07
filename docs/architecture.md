@@ -406,8 +406,13 @@ HDC printing and page handles).
 - **Options:** `SearchOptions { match_case, whole_words }`, always built by `App::find_options` from the settings (a
   place that builds its own would silently drop an option; `FindState::is_for` compares them). *Whole words* (#34) is
   part of `text::find`: a match with a letter or a digit (Unicode) right before or after it is not a hit; punctuation,
-  `_`, whitespace and the ends of the page are boundaries. Words divided by a hyphen at a line end are not joined
-  (#48).
+  `_`, whitespace and the ends of the page are boundaries. A word divided at a line end counts as one word (see the next point).
+- **Words divided at a line end** (#48): for a hyphen that ends a line after a letter PDFium reports one `U+0002`
+  (`text::LINE_HYPHEN`, with the box of the hyphen) and drops the line break; it does the same for `concate-` / `nate`
+  and for a real hyphen (`well-` / `known`), which therefore cannot be told apart. The search takes the marker as a
+  hyphen that may be there or not: `concatenate`, `well-known` and also `wellknown` match, the hit is highlighted on
+  both lines, the halves are not whole words and a snippet shows a `-`. After a digit or a space PDFium keeps the `-`
+  and the line break, and those are not joined (`10-` / `20` is found as `10- 20`).
 - **Speed** (#50): a search keeps 64 page jobs with the worker (`FIND_WINDOW`). The UI asks for the next ones when it
   handles the answers, once per frame, so this is also the most pages per frame (3 840 pages/s at 60 Hz). The jobs have
   the lowest priority (`Priority::Background`), so tiles, text, thumbnails and previews overtake them, and cancelled

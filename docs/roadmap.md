@@ -45,10 +45,11 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #36 | Dark pages: keep pictures that are inside Form XObjects | done |
 | #40 | Printing: driver dialogs block the UI thread / the PDF worker | open |
 | #46 | Tests leave temporary PDF files behind in `%TEMP%` | done |
-| #48 | Find: join words divided by a hyphen at a line end | open |
+| #48 | Find: join words divided by a hyphen at a line end | done |
 | #49 | Find: search with regular expressions | open |
 | #50 | Find: search speed is limited by the frame rate | done |
 | #51 | Dark pages: cropped (clipped) pictures keep their whole box un-inverted | open |
+| #53 | Copy: a hyphen at a line end is copied as the control character U+0002 | open |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |
