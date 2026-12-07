@@ -3,10 +3,12 @@
 //! Pictures may sit directly on the page or inside Form XObjects (nested to any depth, e.g. a
 //! stamped letterhead or an imported page). Runs on the worker thread, like all PDFium calls.
 
+use std::collections::HashMap;
+
 use pdfium_render::prelude::*;
 
 use super::{
-    RenderSpec,
+    DocId, RenderSpec,
     dark::{self, PixelRect},
 };
 
@@ -17,6 +19,9 @@ const MAX_FORM_DEPTH: usize = 16;
 /// multiply quickly. The objects of the page itself are not counted.
 const MAX_FORM_OBJECTS: usize = 100_000;
 
+/// How much the cache holds before it starts again: every page costs one plus its pictures.
+const CACHE_BUDGET: usize = 50_000;
+
 /// The box around one picture, in the (unrotated) user space of the page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PictureBox {
@@ -24,6 +29,50 @@ pub(super) struct PictureBox {
     bottom: f32,
     right: f32,
     top: f32,
+}
+
+/// The picture boxes of the pages rendered so far, so the objects of a page are walked once and
+/// not for every tile. The boxes are in page space: one entry serves every zoom.
+#[derive(Default)]
+pub(super) struct PictureCache {
+    pages: HashMap<(DocId, usize), Vec<PictureBox>>,
+    cost: usize,
+    /// How often a page had to be walked.
+    #[cfg(test)]
+    pub(super) walks: usize,
+}
+
+impl PictureCache {
+    /// The boxes of `page` of `doc`; `walk` finds them when they are not known yet.
+    pub(super) fn get_or_walk(
+        &mut self,
+        doc: DocId,
+        page: usize,
+        walk: impl FnOnce() -> Vec<PictureBox>,
+    ) -> &[PictureBox] {
+        if !self.pages.contains_key(&(doc, page)) {
+            let boxes = walk();
+            #[cfg(test)]
+            {
+                self.walks += 1;
+            }
+            // Starting again is enough: filling the budget takes thousands of pages, and a page
+            // that is dropped costs one more walk.
+            if self.cost + boxes.len() + 1 > CACHE_BUDGET {
+                self.pages.clear();
+                self.cost = 0;
+            }
+            self.cost += boxes.len() + 1;
+            self.pages.insert((doc, page), boxes);
+        }
+        &self.pages[&(doc, page)]
+    }
+
+    /// Drops the pages of a document.
+    pub(super) fn forget(&mut self, doc: DocId) {
+        self.pages.retain(|&(d, _), _| d != doc);
+        self.cost = self.pages.values().map(|b| b.len() + 1).sum();
+    }
 }
 
 /// The pictures of a page.
@@ -125,4 +174,47 @@ pub(super) fn tile_rects(
             dark::clip_to_tile(rect, t.x, t.y, t.w, t.h)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn boxes(n: usize) -> Vec<PictureBox> {
+        let one = PictureBox {
+            left: 0.0,
+            bottom: 0.0,
+            right: 1.0,
+            top: 1.0,
+        };
+        vec![one; n]
+    }
+
+    #[test]
+    fn a_page_is_walked_once_until_it_is_forgotten() {
+        let mut cache = PictureCache::default();
+        assert_eq!(cache.get_or_walk(1, 0, || boxes(2)).len(), 2);
+        assert_eq!(cache.get_or_walk(1, 0, || boxes(9)).len(), 2, "cached");
+        cache.get_or_walk(1, 1, || boxes(0));
+        cache.get_or_walk(2, 0, || boxes(1));
+        cache.get_or_walk(1, 1, || boxes(9));
+        assert_eq!(cache.walks, 3, "a page without pictures is cached too");
+        cache.forget(1);
+        assert_eq!(cache.cost, 2, "only document 2 is left");
+        assert_eq!(cache.get_or_walk(1, 0, || boxes(3)).len(), 3);
+        assert_eq!(cache.get_or_walk(2, 0, || boxes(9)).len(), 1);
+    }
+
+    #[test]
+    fn the_cache_stays_within_its_budget() {
+        let mut cache = PictureCache::default();
+        for page in 0..10 {
+            cache.get_or_walk(1, page, || boxes(CACHE_BUDGET / 4));
+            assert!(cache.cost <= CACHE_BUDGET, "{}", cache.cost);
+        }
+        // A page that is larger than the whole budget is still served.
+        let huge = cache.get_or_walk(1, 100, || boxes(CACHE_BUDGET * 2)).len();
+        assert_eq!(huge, CACHE_BUDGET * 2);
+        assert_eq!(cache.pages.len(), 1);
+    }
 }

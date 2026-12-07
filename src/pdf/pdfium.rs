@@ -16,7 +16,7 @@ use super::{
     Bitmap, DocId, DocInfo, MAX_OUTLINE_DEPTH, MAX_OUTLINE_ITEMS, OutlineItem, PageSize,
     PdfBackend, PdfError, RenderSpec,
     dark::{self, Dark},
-    pictures,
+    pictures::{self, PictureCache},
     text::{MAX_PAGE_CHARS, PageText, TextChar, TextRect},
 };
 
@@ -31,6 +31,8 @@ pub struct PdfiumBackend {
     sources: HashMap<DocId, Source>,
     cache_limit: u64,
     min_pages: usize,
+    /// Where the pictures are on the pages rendered dark with the pictures kept.
+    pictures: PictureCache,
     #[cfg(test)]
     reopens: u32,
     /// The running print jobs (Windows only, see `winprint.rs`).
@@ -145,6 +147,7 @@ impl PdfiumBackend {
             sources: HashMap::new(),
             cache_limit: CACHE_LIMIT,
             min_pages: MIN_PAGES_TOUCHED,
+            pictures: PictureCache::default(),
             #[cfg(test)]
             reopens: 0,
             #[cfg(windows)]
@@ -272,6 +275,7 @@ impl PdfBackend for PdfiumBackend {
                     .map_err(|e| PdfError::Open(e.to_string()))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        self.pictures.forget(doc);
         self.docs.insert(doc, document);
         self.sources.insert(
             doc,
@@ -313,7 +317,10 @@ impl PdfBackend for PdfiumBackend {
         let mut rgba = bitmap.as_rgba_bytes();
         if spec.dark.is_on() {
             let keep = if spec.dark == Dark::KeepImages {
-                pictures::tile_rects(&page, spec, &pictures::picture_boxes(&page))
+                let boxes = self
+                    .pictures
+                    .get_or_walk(spec.doc, spec.page, || pictures::picture_boxes(&page));
+                pictures::tile_rects(&page, spec, boxes)
             } else {
                 Vec::new()
             };
@@ -402,6 +409,7 @@ impl PdfBackend for PdfiumBackend {
         self.prints.retain(|_, p| p.doc != doc);
         self.docs.remove(&doc);
         self.sources.remove(&doc);
+        self.pictures.forget(doc);
     }
 }
 
@@ -1165,6 +1173,30 @@ trailer<</Root 1 0 R/Size 7>>
             [0, 0, 0, 255],
             "paper inverted, rotated"
         );
+        // Two pages, rendered several times with the pictures kept: each was walked once (#35).
+        assert_eq!(backend.pictures.walks, 2);
+        // Another zoom uses the same boxes.
+        let double = render(
+            &mut backend,
+            0,
+            (400, 200),
+            whole(400, 200),
+            Dark::KeepImages,
+        );
+        assert_eq!(px(&double, 190, 100), [255, 200, 200, 255], "zoomed");
+        assert_eq!(px(&double, 210, 100), [0, 0, 0, 255], "zoomed paper");
+        assert_eq!(backend.pictures.walks, 2);
+        // A closed document is forgotten.
+        backend.close(1);
+        backend.open(1, &path, None).unwrap();
+        render(
+            &mut backend,
+            0,
+            (200, 100),
+            whole(200, 100),
+            Dark::KeepImages,
+        );
+        assert_eq!(backend.pictures.walks, 3);
     }
 
     /// The picture of `IMAGE_PDF` (left half of a 200 x 100 page) inside two nested forms. Each of

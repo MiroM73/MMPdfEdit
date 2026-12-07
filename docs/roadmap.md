@@ -41,7 +41,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #32 | Route the mouse tools (Hand, Select Text) through the `Tool` trait | done |
 | #33 | Select text across pages and Select All | done |
 | #34 | Find: whole word option (the results list exists since #38) | done |
-| #35 | Dark pages: cache the picture rectangles per page | open |
+| #35 | Dark pages: cache the picture rectangles per page | done |
 | #36 | Dark pages: keep pictures that are inside Form XObjects | done |
 | #40 | Printing: driver dialogs block the UI thread / the PDF worker | open |
 | #46 | Tests leave temporary PDF files behind in `%TEMP%` | done |

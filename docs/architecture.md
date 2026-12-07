@@ -426,7 +426,11 @@ HDC printing and page handles).
   inside forms per page). PDFium gives the bounds of a child in the space of its form (the form's `/Matrix` already
   applied), so the four corners go through the matrices of the surrounding form objects, innermost first.
   Known limits: clipping (a clip path or the `/BBox` of a form) is not looked at, so the whole box of a cropped
-  picture stays un-inverted (#51); the rectangles are collected for every tile (could be cached per page).
+  picture stays un-inverted (#51).
+- **Cache** (#35): the walk runs once per page, not once per tile: `PictureCache` in the backend keeps the boxes per
+  (document, page). They are in page space, so one entry serves every zoom; only the conversion to tile pixels is done
+  per tile. A document's entries go with `close` (a reopen by `trim_caches` keeps them: same file), and the whole
+  cache starts again when the cached pages and picture boxes together pass 50 000.
 - **State:** `DocTab::dark` (per document), saved in `session.json` (`SessionEntry::dark`); `Config::dark_start` (on / off as
   the last document was left) and `Config::dark_keep_images` (the last picture choice) give the start value of newly
   opened documents (like the zoom); the combine / toggle rules are the pure `Dark::new` / `toggled` / `toggled_images`. Commands `view.dark_pages`

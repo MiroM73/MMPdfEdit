@@ -88,6 +88,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
   background (#33).
 - 2026-12-07: dark pages with *Keep Pictures in Colour* also keep the pictures that sit inside Form XObjects,
   nested ones included (#36).
+- 2026-12-07: the picture positions of a page are found once per page instead of for every tile in dark view (#35).
 
 ## Open ideas
 
