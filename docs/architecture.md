@@ -389,7 +389,12 @@ HDC printing and page handles).
   find_results_window`, button *Results* in the bar) with one flat list (`Row`: document header, hit, not searched)
   drawn with `ScrollArea::show_rows`; a click calls `show_result` (activate the tab, `show_hit`). It lists the hits
   of the "This document" scope too.
-- **Not yet:** selection across pages and Select All (#33), whole-word search (#34; the results list exists since #38).
+- **Options:** `SearchOptions { match_case, whole_words }`, always built by `App::find_options` from the settings (a
+  place that builds its own would silently drop an option; `FindState::is_for` compares them). *Whole words* (#34) is
+  part of `text::find`: a match with a letter or a digit (Unicode) right before or after it is not a hit; punctuation,
+  `_`, whitespace and the ends of the page are boundaries. Words divided by a hyphen at a line end are not joined
+  (#48).
+- **Not yet:** selection across pages and Select All (#33).
   A search keeps 4 page jobs with the worker (`FIND_WINDOW`) so its
   speed is not tied to the frame rate; the text of pages in view is never evicted from the cache.
 

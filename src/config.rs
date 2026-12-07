@@ -68,6 +68,8 @@ pub struct Config {
     pub tool: String,
     /// Find: match the case.
     pub find_match_case: bool,
+    /// Find: whole words only.
+    pub find_whole_words: bool,
     /// Find: where to search (the document, all open documents, the PDF files of a folder).
     pub find_scope: FindScope,
     /// Find in a folder: the folder (last used) and whether its subfolders are searched too.
@@ -162,6 +164,7 @@ impl Default for Config {
             side_pane_width: 190.0,
             tool: "hand".into(),
             find_match_case: false,
+            find_whole_words: false,
             find_scope: FindScope::Document,
             find_folder: String::new(),
             find_subfolders: true,

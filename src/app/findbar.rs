@@ -2,7 +2,6 @@
 //! documents / the PDF files of a folder), next / previous hit, the results button and the count.
 
 use crate::app::*;
-use crate::pdf::text::SearchOptions;
 
 impl App {
     pub(in crate::app) fn find_bar(&mut self, ui: &mut egui::Ui) {
@@ -40,12 +39,14 @@ impl App {
                 }
                 close |= escape;
             }
-            if ui
-                .checkbox(&mut self.cfg.find_match_case, t!("find.match_case"))
-                .changed()
-            {
-                self.cfg_dirty = true;
-                restart = !folder;
+            for (value, key) in [
+                (&mut self.cfg.find_match_case, "find.match_case"),
+                (&mut self.cfg.find_whole_words, "find.whole_words"),
+            ] {
+                if ui.checkbox(value, t!(key)).changed() {
+                    self.cfg_dirty = true;
+                    restart = !folder;
+                }
             }
             self.scope_combo(ui, &mut restart);
             for (forward, icon, key) in [
@@ -172,10 +173,7 @@ impl App {
         }
         let Some(doc) = self.doc() else { return };
         let find = &doc.find;
-        let options = SearchOptions {
-            match_case: self.cfg.find_match_case,
-        };
-        if !find.is_for(self.find_input.trim(), options) {
+        if !find.is_for(self.find_input.trim(), self.find_options()) {
             return;
         }
         let text = if find.total() == 0 {

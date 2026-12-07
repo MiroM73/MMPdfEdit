@@ -53,6 +53,8 @@ pub const MAX_PAGE_CHARS: usize = 200_000;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SearchOptions {
     pub match_case: bool,
+    /// A hit must not touch a letter or a digit on either side.
+    pub whole_words: bool,
 }
 
 /// A found piece of text: `len` characters from char index `start`.
@@ -126,6 +128,7 @@ fn fold(c: char) -> char {
 
 /// Finds `query` in the text of a page. Whitespace and line breaks of the page (and of the query)
 /// count as one space, so a phrase is found across a line break. Hits do not overlap.
+/// With `whole_words` a match inside a longer word or number is not a hit.
 pub fn find(text: &PageText, query: &str, options: SearchOptions) -> Vec<Hit> {
     let key = |c: char| if options.match_case { c } else { fold(c) };
     // (char, index in the page); a run of whitespace is one space, at the index of its first char.
@@ -154,12 +157,15 @@ pub fn find(text: &PageText, query: &str, options: SearchOptions) -> Vec<Hit> {
         return hits;
     }
     let mut i = 0;
+    let in_word = |at: usize| hay.get(at).is_some_and(|(c, _)| c.is_alphanumeric());
     while i + needle.len() <= hay.len() {
-        if hay[i..i + needle.len()]
+        let matches = hay[i..i + needle.len()]
             .iter()
             .zip(&needle)
-            .all(|((h, _), n)| h == n)
-        {
+            .all(|((h, _), n)| h == n);
+        let inside_word =
+            options.whole_words && ((i > 0 && in_word(i - 1)) || in_word(i + needle.len()));
+        if matches && !inside_word {
             let start = hay[i].1;
             let last = hay[i + needle.len() - 1].1;
             hits.push(Hit {
@@ -282,7 +288,11 @@ mod tests {
         let hits = find(&t, "hello", SearchOptions::default());
         assert_eq!(hits.len(), 3);
         assert_eq!(hits[1], Hit { start: 6, len: 5 });
-        let exact = find(&t, "hello", SearchOptions { match_case: true });
+        let options = SearchOptions {
+            match_case: true,
+            ..SearchOptions::default()
+        };
+        let exact = find(&t, "hello", options);
         assert_eq!(exact, vec![Hit { start: 6, len: 5 }]);
     }
 
@@ -295,6 +305,41 @@ mod tests {
         );
         assert!(find(&t, "  ", SearchOptions::default()).is_empty());
         assert!(find(&t, "", SearchOptions::default()).is_empty());
+    }
+
+    #[test]
+    fn whole_words_do_not_match_inside_a_word() {
+        let whole = SearchOptions {
+            whole_words: true,
+            ..SearchOptions::default()
+        };
+        let starts = |text: &str, query: &str, options| -> Vec<usize> {
+            find(&sample(text), query, options)
+                .iter()
+                .map(|h| h.start)
+                .collect()
+        };
+        assert!(starts("concatenate", "cat", whole).is_empty());
+        assert_eq!(starts("concatenate", "cat", SearchOptions::default()), [3]);
+        // Punctuation, spaces, line breaks and the ends of the page are word boundaries.
+        assert_eq!(
+            starts("cat (cat)\r\ncat. cat", "cat", whole),
+            [0, 5, 11, 16]
+        );
+        // A rejected match does not hide the next one; digits belong to the word.
+        assert_eq!(starts("cats cat cat2 2cat", "cat", whole), [5]);
+        assert_eq!(starts("aaa aa", "aa", whole), [4]);
+        // Letters with diacritics are letters.
+        assert_eq!(starts("čajník čaj", "čaj", whole), [7]);
+        assert!(starts("račaj", "čaj", whole).is_empty());
+        // A phrase is checked at its two ends only, and the case option still applies.
+        assert_eq!(starts("big cat sat", "cat sat", whole), [4]);
+        assert!(starts("bobcat sat", "cat sat", whole).is_empty());
+        let both = SearchOptions {
+            match_case: true,
+            ..whole
+        };
+        assert_eq!(starts("Cat cat Cats", "Cat", both), [0]);
     }
 
     #[test]

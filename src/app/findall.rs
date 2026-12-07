@@ -83,10 +83,7 @@ impl App {
     pub(in crate::app) fn find_all_finished(&mut self, doc: DocId) {
         if self.find_all.current == Some(doc) {
             self.find_all.done += 1;
-            let options = SearchOptions {
-                match_case: self.cfg.find_match_case,
-            };
-            self.find_all_next(options);
+            self.find_all_next(self.find_options());
         }
     }
 
@@ -94,10 +91,7 @@ impl App {
     pub(in crate::app) fn find_all_closed(&mut self, doc: DocId) {
         if self.find_all.current == Some(doc) {
             self.find_all.total -= 1;
-            let options = SearchOptions {
-                match_case: self.cfg.find_match_case,
-            };
-            self.find_all_next(options);
+            self.find_all_next(self.find_options());
         }
     }
 

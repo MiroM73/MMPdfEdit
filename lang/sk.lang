@@ -139,6 +139,7 @@ find.prev = Predchádzajúci výskyt
 find.next = Ďalší výskyt
 find.placeholder = Hľadaný text…
 find.match_case = Rozlišovať veľkosť
+find.whole_words = Celé slová
 find.count = {current} z {total}
 find.count_running = {current} z {total}+
 find.none = Žiadny výskyt

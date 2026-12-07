@@ -36,15 +36,16 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #43 | Shortcut registry steals keys from focused text fields (Ctrl+End, PageUp ...) | done |
 | #44 | Viewer: low-resolution page previews as a placeholder for fast scrolling | done |
 | #45 | Recent files: show the full path, hide entries of missing files (options) | done |
-| #38 | Find in all open documents (results grouped by document) | done (list of #34 exists; Whole words still open there) |
+| #38 | Find in all open documents (results grouped by document) | done |
 | #39 | Find in the PDF files of a folder and its subfolders | done |
 | #32 | Route the mouse tools (Hand, Select Text) through the `Tool` trait | done |
 | #33 | Select text across pages and Select All | open |
-| #34 | Find: whole word option (the results list exists since #38) | open |
+| #34 | Find: whole word option (the results list exists since #38) | done |
 | #35 | Dark pages: cache the picture rectangles per page | open |
 | #36 | Dark pages: keep pictures that are inside Form XObjects | open |
 | #40 | Printing: driver dialogs block the UI thread / the PDF worker | open |
 | #46 | Tests leave temporary PDF files behind in `%TEMP%` | done |
+| #48 | Find: join words divided by a hyphen at a line end | open |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |

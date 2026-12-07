@@ -138,9 +138,7 @@ impl App {
             phase: Phase::Walking,
             root,
             query,
-            options: SearchOptions {
-                match_case: self.cfg.find_match_case,
-            },
+            options: self.find_options(),
             walk: Some(rx),
             cancel,
             ..FolderFind::default()

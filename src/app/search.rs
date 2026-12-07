@@ -301,12 +301,18 @@ impl App {
         self.stop_find_everywhere();
     }
 
+    /// The options of the find bar.
+    pub(in crate::app) fn find_options(&self) -> SearchOptions {
+        SearchOptions {
+            match_case: self.cfg.find_match_case,
+            whole_words: self.cfg.find_whole_words,
+        }
+    }
+
     /// Starts a search for the text of the find box in the active document (at its current page).
     pub(in crate::app) fn start_find(&mut self) {
         self.stop_find_everywhere();
-        let options = SearchOptions {
-            match_case: self.cfg.find_match_case,
-        };
+        let options = self.find_options();
         let query = self.find_input.trim().to_owned();
         if query.is_empty() || self.doc().is_none() {
             return;
@@ -360,8 +366,7 @@ impl App {
             self.open_find();
             return;
         }
-        let (query, case) = (self.find_input.trim().to_owned(), self.cfg.find_match_case);
-        let options = SearchOptions { match_case: case };
+        let (query, options) = (self.find_input.trim().to_owned(), self.find_options());
         let stale = self.cfg.find_scope != FindScope::Folder
             && self
                 .doc()
@@ -529,7 +534,13 @@ mod tests {
         f.query = "a".into();
         assert!(f.is_for("a", SearchOptions::default()));
         assert!(!f.is_for("b", SearchOptions::default()));
-        assert!(!f.is_for("a", SearchOptions { match_case: true }));
+        for (match_case, whole_words) in [(true, false), (false, true)] {
+            let options = SearchOptions {
+                match_case,
+                whole_words,
+            };
+            assert!(!f.is_for("a", options));
+        }
     }
 
     #[test]

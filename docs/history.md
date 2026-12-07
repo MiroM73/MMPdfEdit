@@ -81,6 +81,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   annotation tools can be added without changing the viewer.
 - 2026-12-07: CI fixed (#47) – the Windows job unpacks PDFium outside the cached `target` folder.
 - 2026-12-07: tests remove their temporary PDF files even when they fail (#46).
+- 2026-12-07: Find has a *Whole words* option (#34) – "cat" no longer matches inside "concatenate"; it applies to all
+  three scopes.
 
 ## Open ideas
 

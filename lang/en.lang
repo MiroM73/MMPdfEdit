@@ -139,6 +139,7 @@ find.prev = Previous Hit
 find.next = Next Hit
 find.placeholder = Find text…
 find.match_case = Match case
+find.whole_words = Whole words
 find.count = {current} of {total}
 find.count_running = {current} of {total}+
 find.none = No hits
