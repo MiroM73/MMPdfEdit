@@ -83,6 +83,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-07: tests remove their temporary PDF files even when they fail (#46).
 - 2026-12-07: Find has a *Whole words* option (#34) – "cat" no longer matches inside "concatenate"; it applies to all
   three scopes.
+- 2026-12-07: text can be selected across pages (drag, with scrolling at the edge of the view, or Shift+click), and
+  there are *Select All* (Ctrl+A) and *Select Page* (Ctrl+Shift+A); copying a long range reads the pages in the
+  background (#33).
 
 ## Open ideas
 

@@ -90,8 +90,10 @@ HDC printing and page handles).
   and the tool gets no events), its cursor, whether it works with the text (`uses_text`: page text is fetched
   and Ctrl+C copies the selection), its right-click menu (`menu_at` / `menu`) and an overlay. `app/canvas.rs`
   turns the egui pointer into `PointerEvent`s in page coordinates (points, origin top left): `Press`, then one
-  of `DoubleClick` / `Click` / `Drag`; a drag is measured on the page it started on, also outside of it. The
-  tool changes the document through `ToolContext` (page texts, `Selection`). The selection belongs to the
+  of `DoubleClick` / `Click` / `Drag`, each with the Shift state; a drag is measured on the page in view nearest
+  to the pointer (also in the gap between pages), and a drag at the edge of the view scrolls the pages
+  (`scroll_at_edge`). A menu entry the application has to carry out is returned as a `ToolAction`. The
+  tool changes the document through `ToolContext` (page texts, `Selection`, caret). The selection belongs to the
   `DocView` and is painted by `search::text_layer` whatever the tool. A new tool is a `Tool` in
   `tools::all` plus a command; the viewer does not change. **Panes** (`src/panes/`): `SidePane` with a
   `PaneContext`; Thumbnails and Bookmarks are real since #6 (see "Side panes"), Comments is a placeholder (#13).
@@ -342,14 +344,26 @@ HDC printing and page handles).
   page and a new search only changes the id (answers of an older id are dropped; the queued job is cancelled).
   Matching runs on the worker over `page_text`, not with PDFium's own search (one coordinate path).
 - **UI** (`app/search.rs`): `DocView` keeps `text` (pages near the current one, `KEEP_TEXT_PAGES`), `selection`
-  (one page: anchor / head char index), `find` (`FindState`: hits by page, current hit) and `reveal`. The viewer
+  (see "Selection and copy" below), `find` (`FindState`: hits by page, current hit) and `reveal`. The viewer
   asks for the text of shown pages that have hits or when the active tool uses text, draws hits (the current
   one stronger) and the selection over the tiles (`text_layer`), and scrolls to a hit (`DocView::take_reveal`, waits
   for the page text, puts the hit in the upper third). The mouse tool (see "Tools"
   above) decides the drag: Hand scrolls the page, Select Text selects (`ScrollSource::drag` Never, content
-  with `Sense::click_and_drag`); double click selects a word; Ctrl+C (`Event::Copy`, not while a text box has the
-  focus) copies. Find: Ctrl+F (bar under the tabs, focus in the box), Enter / Shift+Enter, F3 / Shift+F3, Esc closes
+  with `Sense::click_and_drag`). Find: Ctrl+F (bar under the tabs, focus in the box), Enter / Shift+Enter, F3 / Shift+F3, Esc closes
   (and clears the hits), "n of m" count (`m+` while running), match-case option (`Config::find_match_case`).
+- **Selection and copy (#33, `tools.rs`, `app/selection.rs`):** `Selection { anchor, head }` of `TextPos { page,
+  index }`, both ends included, in either order; `range_on(page)` is the one place that says which characters of
+  a page are selected (painting, menu, copy). `PAGE_END` (`usize::MAX`) stands for the last character, so
+  *Select All* (Ctrl+A) and *Select Page* (Ctrl+Shift+A, listed first in the registry because a shortcut without
+  Shift also matches with it) need no page text; both switch to the Select Text tool. Double click selects a
+  word; Shift+click selects from the start of the selection, or from the last click (`DocView::caret`).
+  Ctrl+C (`Event::Copy`, not while a text box has the focus) and the menu call `App::start_copy`: when the text
+  of every selected page is cached it is copied at once, else a `CopyJob` sends one `Request::CopyText` per page
+  (`COPY_WINDOW` = 16 at a time; the answers go through the UI, so that is also the pages per frame), shows the
+  progress in the status bar and fills the clipboard with the last answer. Pages are joined with `\r\n`
+  (`text::join_pages`), as the lines inside a page are. A new copy replaces the running one, closing the tab
+  drops it, an unreadable page is reported, an empty result leaves the clipboard alone. Measured: 1500 pages in
+  about 1.5 s.
 - **Context menu** (`SelectTextTool::menu`): right click on the selected text opens a menu (now: Copy; more actions
   for the selection are added there).
 - **Find in all open documents (#38, `app/findall.rs`):** `Config::find_scope` (`FindScope`: Document / AllOpen / Folder, combo in the find bar). The
@@ -394,8 +408,7 @@ HDC printing and page handles).
   part of `text::find`: a match with a letter or a digit (Unicode) right before or after it is not a hit; punctuation,
   `_`, whitespace and the ends of the page are boundaries. Words divided by a hyphen at a line end are not joined
   (#48).
-- **Not yet:** selection across pages and Select All (#33).
-  A search keeps 4 page jobs with the worker (`FIND_WINDOW`) so its
+- A search keeps 4 page jobs with the worker (`FIND_WINDOW`) so its
   speed is not tied to the frame rate; the text of pages in view is never evicted from the cache.
 
 ## Dark pages (issue #8)

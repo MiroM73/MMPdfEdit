@@ -53,6 +53,8 @@ impl App {
             Action::PrevTab => self.switch_tab(false),
             Action::HandTool => self.set_tool("hand"),
             Action::SelectTextTool => self.set_tool("select_text"),
+            Action::SelectAll => self.select_all(),
+            Action::SelectPage => self.select_page(),
             Action::Find => self.open_find(),
             Action::FindNext => self.find_step(true),
             Action::FindPrev => self.find_step(false),

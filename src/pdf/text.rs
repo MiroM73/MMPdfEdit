@@ -111,6 +111,19 @@ impl PageText {
     }
 }
 
+/// Joins the texts of the pages of a selection, a line break between pages (the same `\r\n` the
+/// engine puts between lines); pages without text add nothing.
+pub fn join_pages<'a>(pages: impl IntoIterator<Item = &'a str>) -> String {
+    let mut out = String::new();
+    for page in pages.into_iter().filter(|p| !p.is_empty()) {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push_str("\r\n");
+        }
+        out.push_str(page);
+    }
+    out
+}
+
 /// Two boxes belong to one line when they overlap vertically by more than half of the smaller one.
 fn same_line(a: &TextRect, b: &TextRect) -> bool {
     let overlap = a.y1.min(b.y1) - a.y0.max(b.y0);
@@ -281,6 +294,15 @@ pub fn sample(text: &str) -> PageText {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_are_joined_by_a_line_break() {
+        assert_eq!(
+            join_pages(["one", "", "two\r\n", "three"]),
+            "one\r\ntwo\r\nthree"
+        );
+        assert_eq!(join_pages(["", ""]), "");
+    }
 
     #[test]
     fn finds_case_insensitive_by_default() {

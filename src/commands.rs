@@ -114,6 +114,8 @@ pub enum Action {
     ToggleSidePane,
     HandTool,
     SelectTextTool,
+    SelectAll,
+    SelectPage,
     Find,
     FindNext,
     FindPrev,
@@ -374,6 +376,31 @@ pub const COMMANDS: &[Command] = &[
         Some(is_select_text),
         Action::SelectTextTool,
     ),
+    // Before Ctrl+A: a shortcut without Shift also matches the key with Shift.
+    cmd(
+        "edit.select_page",
+        "edit.select_page",
+        "select_page",
+        Tab::Home,
+        "group.tools",
+        key(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::A),
+        has_document,
+        None,
+        Action::SelectPage,
+    )
+    .viewer(),
+    cmd(
+        "edit.select_all",
+        "edit.select_all",
+        "select_all",
+        Tab::Home,
+        "group.tools",
+        key(Modifiers::COMMAND, Key::A),
+        has_document,
+        None,
+        Action::SelectAll,
+    )
+    .viewer(),
     cmd(
         "find.find",
         "find.find",

@@ -1,6 +1,6 @@
-//! Text on the pages: the text of the pages, the highlighted selection and hits, Ctrl+C and Find
-//! (the search in the background, next / previous). The mouse selects through the Select Text tool
-//! (`tools.rs`).
+//! Text on the pages: the text of the pages, the highlighted selection and hits and Find (the
+//! search in the background, next / previous). The mouse selects through the Select Text tool
+//! (`tools.rs`); copying the selection is `selection.rs`.
 //!
 //! The text of a page (characters with boxes) is asked from the worker only for pages that are
 //! shown and need it, and kept for a few pages around the current one. A search is one worker job
@@ -15,7 +15,7 @@ use crate::app::*;
 use crate::pdf::service::CancelToken;
 use crate::pdf::text::{Found, Hit, PageText, SearchOptions, Snippet};
 use crate::pdf::{DocId, PageSize};
-use crate::tools::{self, Selection};
+use crate::tools::{Selection, TextPos};
 
 /// How many pages of text are kept per document (the ones nearest to the current page).
 const KEEP_TEXT_PAGES: usize = 24;
@@ -25,7 +25,7 @@ const FIND_WINDOW: usize = 4;
 /// The pages whose text is known, and the ones it was asked for.
 #[derive(Default)]
 pub(in crate::app) struct TextState {
-    pages: HashMap<usize, PageText>,
+    pub(in crate::app) pages: HashMap<usize, PageText>,
     pending: HashSet<usize>,
     /// The pages in view in the last frame: their text is never dropped (else it would be asked
     /// for again and again).
@@ -249,8 +249,8 @@ pub(in crate::app) fn text_layer(
                 }
             }
         }
-        if let Some(sel) = doc.selection.filter(|s| s.page == p.page) {
-            for r in text.line_rects(sel.anchor, sel.head) {
+        if let Some((from, to)) = doc.selection.and_then(|s| s.range_on(p.page)) {
+            for r in text.line_rects(from, to) {
                 painter.rect_filled(p.to_screen(&r), 0.0, SELECTION_COLOR);
             }
         }
@@ -258,14 +258,15 @@ pub(in crate::app) fn text_layer(
 }
 
 impl DocView {
-    /// The selected text, if any.
-    pub fn selected_text(&self) -> Option<String> {
-        tools::selected_text(&self.text.pages, self.selection)
-    }
-
-    /// What the mouse tool works with: the known page texts and the selection.
-    pub fn tool_state(&mut self) -> (&HashMap<usize, PageText>, &mut Option<Selection>) {
-        (&self.text.pages, &mut self.selection)
+    /// What the mouse tool works with: the known page texts, the selection and the caret.
+    pub fn tool_state(
+        &mut self,
+    ) -> (
+        &HashMap<usize, PageText>,
+        &mut Option<Selection>,
+        &mut Option<TextPos>,
+    ) {
+        (&self.text.pages, &mut self.selection, &mut self.caret)
     }
 
     /// The page text of the hit to reveal is known: the position to scroll to (points on the page).
@@ -459,20 +460,6 @@ impl App {
                 .retain(|p, _| keep.contains(p) || shown.contains(p) || *p == page);
         }
     }
-
-    /// Ctrl+C with a tool that works with text (Select Text): the selection goes to the clipboard.
-    pub(in crate::app) fn copy_selection(&mut self, ctx: &egui::Context) {
-        let uses_text = tools::find(&mut self.tools, &self.cfg.tool).uses_text();
-        if !uses_text || ctx.text_edit_focused() {
-            return;
-        }
-        let copy = ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy)));
-        if copy && let Some(text) = self.doc().and_then(DocView::selected_text) {
-            let count = text.chars().count();
-            ctx.copy_text(text);
-            self.info(t!("status.copied", count = count));
-        }
-    }
 }
 
 impl DocView {
@@ -552,24 +539,5 @@ mod tests {
         doc.text.pages.insert(2, sample("abcdef"));
         assert_eq!(doc.take_reveal(), Some((2, 30.0, 0.0)));
         assert!(doc.reveal.is_none());
-    }
-
-    #[test]
-    fn copied_text_is_the_selection() {
-        let mut doc = DocView::for_test();
-        doc.text.pages.insert(0, sample("Hello world"));
-        assert_eq!(doc.selected_text(), None);
-        doc.selection = Some(Selection {
-            page: 0,
-            anchor: 6,
-            head: 10,
-        });
-        assert_eq!(doc.selected_text().as_deref(), Some("world"));
-        doc.selection = Some(Selection {
-            page: 0,
-            anchor: 4,
-            head: 0,
-        });
-        assert_eq!(doc.selected_text().as_deref(), Some("Hello"));
     }
 }

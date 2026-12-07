@@ -39,7 +39,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #38 | Find in all open documents (results grouped by document) | done |
 | #39 | Find in the PDF files of a folder and its subfolders | done |
 | #32 | Route the mouse tools (Hand, Select Text) through the `Tool` trait | done |
-| #33 | Select text across pages and Select All | open |
+| #33 | Select text across pages and Select All | done |
 | #34 | Find: whole word option (the results list exists since #38) | done |
 | #35 | Dark pages: cache the picture rectangles per page | open |
 | #36 | Dark pages: keep pictures that are inside Form XObjects | open |

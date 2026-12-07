@@ -70,6 +70,8 @@ const ICONS: &[(&str, &str)] = &[
         include_str!("../assets/icons/cursor-text.svg"),
     ),
     ("hand", include_str!("../assets/icons/hand.svg")),
+    ("select_all", include_str!("../assets/icons/select-all.svg")),
+    ("select_page", include_str!("../assets/icons/file-text.svg")),
     ("dark_pages", include_str!("../assets/icons/moon.svg")),
     ("keep_images", include_str!("../assets/icons/photo.svg")),
 ];

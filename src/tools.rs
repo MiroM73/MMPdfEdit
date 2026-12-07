@@ -42,19 +42,65 @@ pub enum PointerKind {
 #[derive(Clone, Copy, Debug)]
 pub struct PointerEvent {
     pub kind: PointerKind,
-    /// Where: for `Drag` on the page the button was pressed on, also outside of it; otherwise the
-    /// page under the pointer. `None` = no page there (the gap between pages), or the page of the
-    /// press is not in view any more.
+    /// Where: for `Drag` the page in view nearest to the pointer (the position may lie outside of
+    /// it); otherwise the page under the pointer, `None` = no page there (the gap between pages).
     pub at: Option<PagePos>,
+    /// Shift is held (extend the selection).
+    pub shift: bool,
 }
 
-/// A selection of text on one page: characters from `anchor` to `head` (either may be the first).
-/// It belongs to the document, not to the tool: it stays when the tool or the tab changes.
+/// The index that stands for the last character of a page (the length need not be known).
+pub const PAGE_END: usize = usize::MAX;
+
+/// A character of the document; ordered by page, then by index.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TextPos {
+    pub page: usize,
+    pub index: usize,
+}
+
+/// A selection of text: characters from `anchor` to `head` (either may be the first), both
+/// included, possibly on different pages. It belongs to the document, not to the tool: it stays
+/// when the tool or the tab changes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Selection {
-    pub page: usize,
-    pub anchor: usize,
-    pub head: usize,
+    pub anchor: TextPos,
+    pub head: TextPos,
+}
+
+impl Selection {
+    /// Everything on the pages `first..=last`.
+    pub fn pages(first: usize, last: usize) -> Self {
+        Self {
+            anchor: TextPos {
+                page: first,
+                index: 0,
+            },
+            head: TextPos {
+                page: last,
+                index: PAGE_END,
+            },
+        }
+    }
+
+    /// The first and the last selected character.
+    pub fn ordered(&self) -> (TextPos, TextPos) {
+        (self.anchor.min(self.head), self.anchor.max(self.head))
+    }
+
+    /// The selected characters of `page` (first and last index), `None` if it has none.
+    pub fn range_on(&self, page: usize) -> Option<(usize, usize)> {
+        let (start, end) = self.ordered();
+        (start.page..=end.page).contains(&page).then(|| {
+            let from = if page == start.page { start.index } else { 0 };
+            let to = if page == end.page {
+                end.index
+            } else {
+                PAGE_END
+            };
+            (from, to)
+        })
+    }
 }
 
 /// What a tool may read and change of the document.
@@ -62,22 +108,15 @@ pub struct ToolContext<'a> {
     /// The text of the pages that is known (asked for while a tool [uses text](Tool::uses_text)).
     pub text: &'a HashMap<usize, PageText>,
     pub selection: &'a mut Option<Selection>,
+    /// Where the last plain press was: Shift+click selects from there.
+    pub caret: &'a mut Option<TextPos>,
 }
 
-impl ToolContext<'_> {
-    /// The selected text, if any.
-    pub fn selected_text(&self) -> Option<String> {
-        selected_text(self.text, *self.selection)
-    }
-}
-
-pub fn selected_text(
-    text: &HashMap<usize, PageText>,
-    selection: Option<Selection>,
-) -> Option<String> {
-    let sel = selection?;
-    let found = text.get(&sel.page)?.text_between(sel.anchor, sel.head);
-    (!found.is_empty()).then_some(found)
+/// What a tool asks the application to do (chosen in its menu).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolAction {
+    /// Copy the selection, as Ctrl+C does.
+    Copy,
 }
 
 /// Converts a position on a page to the screen (`None` = the page is not in view); supplied by the
@@ -116,8 +155,8 @@ pub trait Tool {
         false
     }
 
-    /// The entries of that menu. Returns the number of characters copied, if any.
-    fn menu(&mut self, _ui: &mut egui::Ui, _ctx: &mut ToolContext) -> Option<usize> {
+    /// The entries of that menu. Returns what was chosen, if the application has to do it.
+    fn menu(&mut self, _ui: &mut egui::Ui, _ctx: &mut ToolContext) -> Option<ToolAction> {
         None
     }
 
@@ -138,7 +177,8 @@ impl Tool for HandTool {
     }
 }
 
-/// Selects text: drag over it, double click = the word, right click on the selection = Copy.
+/// Selects text: drag over it (also across pages), double click = the word, Shift+click = up to
+/// there, right click on the selection = Copy.
 #[derive(Default)]
 pub struct SelectTextTool;
 
@@ -154,37 +194,49 @@ impl Tool for SelectTextTool {
     }
 
     fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
+        // The character of `at` within `distance` points of it.
+        let pick = |distance: f32| {
+            let p = event.at?;
+            let index = ctx.text.get(&p.page)?.char_at(p.x, p.y, distance)?;
+            Some(TextPos {
+                page: p.page,
+                index,
+            })
+        };
         match event.kind {
             PointerKind::Press => {
-                *ctx.selection = event.at.and_then(|p| {
-                    let at = ctx.text.get(&p.page)?.char_at(p.x, p.y, PICK_DISTANCE)?;
-                    Some(Selection {
-                        page: p.page,
-                        anchor: at,
-                        head: at,
-                    })
-                });
+                let at = pick(PICK_DISTANCE);
+                let from = ctx.selection.map(|s| s.anchor).or(*ctx.caret);
+                match from {
+                    // Shift: from where the selection (or the last click) began to here; a miss
+                    // changes nothing.
+                    Some(anchor) if event.shift => {
+                        if let Some(head) = at {
+                            *ctx.selection = Some(Selection { anchor, head });
+                        }
+                    }
+                    _ => {
+                        *ctx.selection = at.map(|p| Selection { anchor: p, head: p });
+                        *ctx.caret = at;
+                    }
+                }
             }
-            PointerKind::DoubleClick => {
+            PointerKind::DoubleClick if !event.shift => {
                 *ctx.selection = ctx.selection.and_then(|sel| {
-                    let (anchor, head) = word_around(ctx.text.get(&sel.page)?, sel.anchor);
+                    let page = sel.anchor.page;
+                    let (a, b) = word_around(ctx.text.get(&page)?, sel.anchor.index);
                     Some(Selection {
-                        anchor,
-                        head,
-                        ..sel
+                        anchor: TextPos { page, index: a },
+                        head: TextPos { page, index: b },
                     })
                 });
             }
             // A click without a drag only places the cursor: nothing stays selected.
-            PointerKind::Click => *ctx.selection = None,
+            PointerKind::Click if !event.shift => *ctx.selection = None,
+            PointerKind::DoubleClick | PointerKind::Click => {}
             PointerKind::Drag => {
-                if let Some(p) = event.at
-                    && let Some(sel) = *ctx.selection
-                    && sel.page == p.page
-                    && let Some(head) = ctx
-                        .text
-                        .get(&p.page)
-                        .and_then(|t| t.char_at(p.x, p.y, f32::INFINITY))
+                if let Some(sel) = *ctx.selection
+                    && let Some(head) = pick(f32::INFINITY)
                 {
                     *ctx.selection = Some(Selection { head, ..sel });
                 }
@@ -193,29 +245,26 @@ impl Tool for SelectTextTool {
     }
 
     fn has_menu(&self, ctx: &ToolContext) -> bool {
-        ctx.selected_text().is_some()
+        ctx.selection.is_some()
     }
 
     fn menu_at(&self, at: PagePos, ctx: &ToolContext) -> bool {
-        let Some(sel) = ctx.selection.filter(|s| s.page == at.page) else {
+        let Some((from, to)) = ctx.selection.and_then(|s| s.range_on(at.page)) else {
             return false;
         };
-        ctx.text.get(&sel.page).is_some_and(|text| {
-            text.line_rects(sel.anchor, sel.head)
+        ctx.text.get(&at.page).is_some_and(|text| {
+            text.line_rects(from, to)
                 .iter()
                 .any(|r| (r.x0..=r.x1).contains(&at.x) && (r.y0..=r.y1).contains(&at.y))
         })
     }
 
-    fn menu(&mut self, ui: &mut egui::Ui, ctx: &mut ToolContext) -> Option<usize> {
-        let text = ctx.selected_text()?;
+    fn menu(&mut self, ui: &mut egui::Ui, _ctx: &mut ToolContext) -> Option<ToolAction> {
         if !ui.button(t!("menu.copy")).clicked() {
             return None;
         }
-        let count = text.chars().count();
-        ui.ctx().copy_text(text);
         ui.close();
-        Some(count)
+        Some(ToolAction::Copy)
     }
 }
 
@@ -263,27 +312,37 @@ mod tests {
     /// Page and position of an event.
     type At = Option<(usize, f32, f32)>;
 
-    /// "Hello world" on page 0: the characters are 10 points wide, one line at the top.
-    fn run(events: &[(PointerKind, At)]) -> Option<Selection> {
-        let text = HashMap::from([(0, sample("Hello world"))]);
-        let mut selection = None;
+    /// "Hello world" on page 0, "second" on page 1: the characters are 10 points wide, one line
+    /// at the top. An event is (kind, where, Shift held).
+    fn run_shift(events: &[(PointerKind, At, bool)]) -> Option<Selection> {
+        let text = HashMap::from([(0, sample("Hello world")), (1, sample("second"))]);
+        let (mut selection, mut caret) = (None, None);
         let mut tool = SelectTextTool;
-        for &(kind, at) in events {
+        for &(kind, at, shift) in events {
             let at = at.map(|(page, x, y)| PagePos { page, x, y });
             let mut ctx = ToolContext {
                 text: &text,
                 selection: &mut selection,
+                caret: &mut caret,
             };
-            tool.pointer(&PointerEvent { kind, at }, &mut ctx);
+            tool.pointer(&PointerEvent { kind, at, shift }, &mut ctx);
         }
         selection
     }
 
+    fn run(events: &[(PointerKind, At)]) -> Option<Selection> {
+        let events: Vec<_> = events.iter().map(|&(k, at)| (k, at, false)).collect();
+        run_shift(&events)
+    }
+
+    fn pos(page: usize, index: usize) -> TextPos {
+        TextPos { page, index }
+    }
+
     fn sel(anchor: usize, head: usize) -> Option<Selection> {
         Some(Selection {
-            page: 0,
-            anchor,
-            head,
+            anchor: pos(0, anchor),
+            head: pos(0, head),
         })
     }
 
@@ -304,10 +363,58 @@ mod tests {
         let press = (Press, Some((0, 65.0, 5.0)));
         assert_eq!(run(&[press, (Drag, Some((0, 85.0, 5.0)))]), sel(6, 8));
         assert_eq!(run(&[press, (Drag, Some((0, 5000.0, 900.0)))]), sel(6, 10));
-        // The page of the press left the view: the selection stays as it was.
         assert_eq!(run(&[press, (Drag, None)]), sel(6, 6));
         // A drag that did not start on a character selects nothing.
         assert_eq!(run(&[(Press, None), (Drag, Some((0, 85.0, 5.0)))]), None);
+    }
+
+    #[test]
+    fn a_drag_crosses_pages() {
+        use PointerKind::*;
+        let press = (Press, Some((0, 65.0, 5.0)));
+        let to_next = run(&[press, (Drag, Some((1, 25.0, 5.0)))]).unwrap();
+        assert_eq!((to_next.anchor, to_next.head), (pos(0, 6), pos(1, 2)));
+        // A page whose text is not known (yet) leaves the end where it was.
+        let unknown = run(&[
+            press,
+            (Drag, Some((1, 25.0, 5.0))),
+            (Drag, Some((2, 0.0, 0.0))),
+        ]);
+        assert_eq!(unknown, Some(to_next));
+        // Backwards: from the second page up to the first.
+        let back = run(&[(Press, Some((1, 25.0, 5.0))), (Drag, Some((0, 65.0, 5.0)))]).unwrap();
+        assert_eq!(back.ordered(), (pos(0, 6), pos(1, 2)));
+    }
+
+    #[test]
+    fn a_shift_click_extends_the_selection() {
+        use PointerKind::*;
+        let first = Some((0, 65.0, 5.0));
+        let other = Some((1, 25.0, 5.0));
+        let expected = Some(Selection {
+            anchor: pos(0, 6),
+            head: pos(1, 2),
+        });
+        // From the place of a plain click ...
+        let events = [
+            (Press, first, false),
+            (Click, first, false),
+            (Press, other, true),
+            (Click, other, true),
+        ];
+        assert_eq!(run_shift(&events), expected);
+        // ... or from the start of the selection; a miss and a double click change nothing.
+        let events = [
+            (Press, first, false),
+            (Drag, Some((0, 85.0, 5.0)), false),
+            (Press, other, true),
+            (Press, None, true),
+            (Click, None, true),
+            (DoubleClick, other, true),
+        ];
+        assert_eq!(run_shift(&events), expected);
+        // With nothing to start from it is an ordinary press.
+        assert_eq!(run_shift(&[(Press, first, true)]), sel(6, 6));
     }
 
     #[test]
@@ -324,18 +431,33 @@ mod tests {
     }
 
     #[test]
+    fn the_range_of_a_page() {
+        let s = Selection {
+            anchor: pos(3, 4),
+            head: pos(1, 7),
+        };
+        assert_eq!(s.range_on(0), None);
+        assert_eq!(s.range_on(1), Some((7, PAGE_END)));
+        assert_eq!(s.range_on(2), Some((0, PAGE_END)));
+        assert_eq!(s.range_on(3), Some((0, 4)));
+        assert_eq!(s.range_on(4), None);
+        assert_eq!(Selection::pages(2, 2).range_on(2), Some((0, PAGE_END)));
+    }
+
+    #[test]
     fn the_menu_opens_only_on_the_selection() {
         let text = HashMap::from([(0, sample("Hello world"))]);
-        let mut selection = sel(6, 10);
+        let (mut selection, mut caret) = (sel(6, 10), None);
         let ctx = ToolContext {
             text: &text,
             selection: &mut selection,
+            caret: &mut caret,
         };
         let at = |page, x| PagePos { page, x, y: 5.0 };
         assert!(SelectTextTool.menu_at(at(0, 75.0), &ctx));
         assert!(!SelectTextTool.menu_at(at(0, 15.0), &ctx));
         assert!(!SelectTextTool.menu_at(at(1, 75.0), &ctx));
-        assert_eq!(ctx.selected_text().as_deref(), Some("world"));
+        assert!(SelectTextTool.has_menu(&ctx));
     }
 
     #[test]

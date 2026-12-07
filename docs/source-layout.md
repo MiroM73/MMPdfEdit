@@ -27,7 +27,8 @@ The files of `src/` and the conventions of the code.
 | `src/commands.rs` | command registry (ribbon, shortcuts) |
 | `src/tools.rs`, `src/app/canvas.rs` | the `Tool` trait, Hand and Select Text; pointer events in page coordinates, menu and overlay of the active tool |
 | `src/app/findbar.rs`, `src/app/findall.rs`, `src/app/folderfind.rs`, `src/folderscan.rs`, `src/app/dialogs/find_results.rs` | the find bar, Find in all open documents (queue of documents), Find in a folder (walk + one file at a time), the pure folder walk, the results window |
-| `src/pdf/text.rs`, `src/app/search.rs` | page text with boxes and the pure find / selection helpers; painting of selection and hits, Ctrl+C, the search state |
+| `src/pdf/text.rs`, `src/app/search.rs` | page text with boxes and the pure find / selection helpers; painting of selection and hits, the search state |
+| `src/app/selection.rs` | Select All / Select Page, copying the selection (page by page when its text is not cached) |
 | `src/panes/`, `src/app/sidepane.rs` | `SidePane` trait and `PaneState` (`mod.rs`), the Thumbnails and Bookmarks panes (pure layout / row functions + thin UI); the side area (pane strip, requests, F4) |
 | `src/undo.rs` | undo / redo stack with a byte budget |
 | `src/app/engine.rs` | running commands, shortcuts, the command state |

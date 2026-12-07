@@ -12,7 +12,7 @@ use crate::pdf::service::CancelToken;
 use crate::pdf::{DocId, OutlineItem, PageSize, RenderSpec};
 use crate::previews::Previews;
 use crate::tilecache::TileCache;
-use crate::tools::Selection;
+use crate::tools::{Selection, TextPos};
 use crate::view::{self, ViewMode, ZoomMode};
 
 /// How many tile requests may be waiting in the worker at once.
@@ -53,6 +53,8 @@ pub(in crate::app) struct DocView {
     /// The text of the pages (selection, hits), the selection, the search and the hit to show.
     pub text: search::TextState,
     pub selection: Option<Selection>,
+    /// Where the last click on the text was (Shift+click selects from there).
+    pub caret: Option<TextPos>,
     pub find: search::FindState,
     pub reveal: Option<search::Reveal>,
 }
@@ -212,6 +214,7 @@ impl DocView {
             pane: PaneState::new(thumb_bytes),
             text: search::TextState::default(),
             selection: None,
+            caret: None,
             find: search::FindState::default(),
             reveal: None,
         }
@@ -361,6 +364,12 @@ impl App {
                 Response::Thumbnail { spec, result } => self.thumb_rendered(ctx, spec, result),
                 Response::Outline { doc, result } => self.outline_received(doc, result),
                 Response::PageText { doc, page, result } => self.text_received(doc, page, result),
+                Response::CopiedText {
+                    doc,
+                    copy,
+                    page,
+                    result,
+                } => self.copied_received(ctx, doc, copy, page, result),
                 Response::Found {
                     doc,
                     page,

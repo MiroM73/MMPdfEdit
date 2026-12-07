@@ -5,13 +5,38 @@
 use crate::app::document::DocView;
 use crate::app::search::PageOnScreen;
 use crate::app::*;
-use crate::tools::{PagePos, PointerEvent, PointerKind, Tool, ToolContext};
+use crate::tools::{PagePos, PointerEvent, PointerKind, Tool, ToolAction, ToolContext};
+
+/// A drag this close (points) to an edge of the view, or beyond it, scrolls the pages.
+const EDGE: f32 = 24.0;
+/// Scrolling speed (points per second) per point past that line, and its limit.
+const EDGE_SPEED: f32 = 15.0;
+const EDGE_MAX: f32 = 2500.0;
+
+/// How fast (points per second) a drag at `pos` scrolls a view that spans `min..max` on one axis:
+/// negative towards `min`, positive towards `max`, 0 in the middle.
+fn edge_speed(pos: f32, min: f32, max: f32) -> f32 {
+    let past = (pos - (max - EDGE)).max(0.0) - ((min + EDGE) - pos).max(0.0);
+    (past * EDGE_SPEED).clamp(-EDGE_MAX, EDGE_MAX)
+}
 
 /// The page under `pos` and the position on it.
 fn under(pages: &[PageOnScreen], pos: egui::Pos2) -> Option<PagePos> {
     pages
         .iter()
         .find(|p| p.rect.contains(pos))
+        .map(|p| on_page(p, pos))
+}
+
+/// The page nearest to `pos` and the position on it.
+fn nearest(pages: &[PageOnScreen], pos: egui::Pos2) -> Option<PagePos> {
+    pages
+        .iter()
+        .min_by(|a, b| {
+            a.rect
+                .distance_sq_to_pos(pos)
+                .total_cmp(&b.rect.distance_sq_to_pos(pos))
+        })
         .map(|p| on_page(p, pos))
 }
 
@@ -22,19 +47,26 @@ fn on_page(p: &PageOnScreen, pos: egui::Pos2) -> PagePos {
 }
 
 /// Feeds the tool with what the pointer did on the canvas this frame and shows its menu and cursor.
-/// `pages` are the pages in view. Returns the number of characters copied.
+/// `pages` are the pages in view. Returns what the application has to do for the tool.
 pub(in crate::app) fn tool_layer(
     tool: &mut dyn Tool,
     doc: &mut DocView,
     ui: &egui::Ui,
     response: &egui::Response,
     pages: &[PageOnScreen],
-) -> Option<usize> {
-    let (text, selection) = doc.tool_state();
-    let mut ctx = ToolContext { text, selection };
+) -> Option<ToolAction> {
+    let (text, selection, caret) = doc.tool_state();
+    let mut ctx = ToolContext {
+        text,
+        selection,
+        caret,
+    };
     if !tool.drag_scrolls() {
         for event in events(ui, response, pages) {
             tool.pointer(&event, &mut ctx);
+        }
+        if response.dragged_by(egui::PointerButton::Primary) {
+            scroll_at_edge(ui);
         }
     }
     if response.hovered()
@@ -52,11 +84,30 @@ pub(in crate::app) fn tool_layer(
             .is_some_and(|at| tool.menu_at(at, &ctx));
         ui.data_mut(|d| d.insert_temp(flag, on));
     }
-    let mut copied = None;
+    let mut action = None;
     if ui.data(|d| d.get_temp::<bool>(flag)).unwrap_or(false) && tool.has_menu(&ctx) {
-        response.context_menu(|ui| copied = tool.menu(ui, &mut ctx));
+        response.context_menu(|ui| action = tool.menu(ui, &mut ctx));
     }
-    copied
+    action
+}
+
+/// Scrolls the pages while a drag of the tool is at the edge of the view, so a selection can go on
+/// to the pages that are not shown. Repaints only while it scrolls.
+fn scroll_at_edge(ui: &egui::Ui) {
+    let Some(pos) = ui.input(|i| i.pointer.interact_pos()) else {
+        return;
+    };
+    let view = ui.clip_rect();
+    let speed = egui::vec2(
+        edge_speed(pos.x, view.min.x, view.max.x),
+        edge_speed(pos.y, view.min.y, view.max.y),
+    );
+    if speed != egui::Vec2::ZERO {
+        let dt = ui.input(|i| i.stable_dt).min(0.05);
+        // The delta moves the content, so it points against the direction of the scrolling.
+        ui.scroll_with_delta_animation(-speed * dt, egui::style::ScrollAnimation::none());
+        ui.ctx().request_repaint();
+    }
 }
 
 /// What the tool paints itself; called after the highlights, so it lies on top of them.
@@ -72,16 +123,14 @@ pub(in crate::app) fn tool_overlay(tool: &dyn Tool, ui: &egui::Ui, pages: &[Page
 /// The pointer events of this frame, in the order of [`PointerKind`].
 fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> Vec<PointerEvent> {
     let mut events = Vec::new();
-    // The page a drag is measured on.
-    let origin = response.id.with("press_page");
+    let shift = ui.input(|i| i.modifiers.shift);
     if ui.input(|i| i.pointer.primary_pressed())
         && let Some(pos) = response.hover_pos()
     {
-        let at = under(pages, pos);
-        ui.data_mut(|d| d.insert_temp(origin, at.map(|a| a.page)));
         events.push(PointerEvent {
             kind: PointerKind::Press,
-            at,
+            at: under(pages, pos),
+            shift,
         });
     }
     let here = response
@@ -91,22 +140,55 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
         events.push(PointerEvent {
             kind: PointerKind::DoubleClick,
             at: here,
+            shift,
         });
     } else if response.clicked() {
         events.push(PointerEvent {
             kind: PointerKind::Click,
             at: here,
+            shift,
         });
     } else if response.dragged() {
-        let page = ui.data(|d| d.get_temp::<Option<usize>>(origin)).flatten();
+        // The pointer may be in the gap between pages or outside of the view.
         let at = ui.input(|i| i.pointer.interact_pos()).and_then(|pos| {
-            let p = pages.iter().find(|p| Some(p.page) == page)?;
-            Some(on_page(p, pos))
+            let pos = ui.clip_rect().clamp(pos);
+            nearest(pages, pos)
         });
         events.push(PointerEvent {
             kind: PointerKind::Drag,
             at,
+            shift,
         });
     }
     events
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drag_scrolls_only_at_the_edges() {
+        assert_eq!(edge_speed(300.0, 100.0, 500.0), 0.0);
+        assert!(edge_speed(490.0, 100.0, 500.0) > 0.0);
+        assert!(edge_speed(110.0, 100.0, 500.0) < 0.0);
+        assert_eq!(edge_speed(5000.0, 100.0, 500.0), EDGE_MAX);
+        assert_eq!(edge_speed(-5000.0, 100.0, 500.0), -EDGE_MAX);
+    }
+
+    #[test]
+    fn the_nearest_page_takes_the_drag() {
+        let page = |page, top: f32| PageOnScreen {
+            page,
+            rect: egui::Rect::from_min_size(egui::pos2(0.0, top), egui::vec2(100.0, 200.0)),
+            scale: 1.0,
+        };
+        let pages = [page(0, 0.0), page(1, 220.0)];
+        let at = |y| nearest(&pages, egui::pos2(50.0, y)).map(|p| p.page);
+        assert_eq!(at(100.0), Some(0));
+        assert_eq!(at(205.0), Some(0));
+        assert_eq!(at(215.0), Some(1));
+        assert_eq!(at(900.0), Some(1));
+        assert_eq!(nearest(&[], egui::pos2(0.0, 0.0)), None);
+    }
 }

@@ -19,6 +19,7 @@ mod native_window;
 mod printing;
 mod ribbon;
 mod search;
+mod selection;
 mod sidepane;
 mod statusbar;
 mod tabs;
@@ -109,6 +110,9 @@ pub struct App {
     find_focus: bool,
     find_input: String,
     next_search: u64,
+    /// The copy of a selection whose pages are still being read, and the id of the last one.
+    copy_job: Option<selection::CopyJob>,
+    next_copy: u64,
     /// Find in all open documents: the documents still to search (see `findall.rs`).
     find_all: findall::FindAll,
     folder_find: folderfind::FolderFind,
@@ -163,6 +167,8 @@ impl App {
             find_focus: false,
             find_input: String::new(),
             next_search: 0,
+            copy_job: None,
+            next_copy: 0,
             find_all: findall::FindAll::default(),
             folder_find: folderfind::FolderFind::default(),
             find_results: native_window::ToolWindow::new("find_results"),

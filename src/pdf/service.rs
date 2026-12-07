@@ -61,6 +61,15 @@ pub enum Request {
         doc: DocId,
         page: usize,
     },
+    /// The text of the characters `from..=to` of a page, for copying a selection that spans more
+    /// pages than the UI keeps; one job per page, `copy` is the id of the copy.
+    CopyText {
+        doc: DocId,
+        page: usize,
+        copy: u64,
+        from: usize,
+        to: usize,
+    },
     /// Searches one page. The UI sends one such job per page and the next one when the answer
     /// came, so a long search never blocks the view for more than one page; `search` is the id
     /// of the search (answers of an older one are ignored).
@@ -129,6 +138,12 @@ pub enum Response {
         doc: DocId,
         page: usize,
         result: Result<PageText, PdfError>,
+    },
+    CopiedText {
+        doc: DocId,
+        copy: u64,
+        page: usize,
+        result: Result<String, PdfError>,
     },
     Found {
         doc: DocId,
@@ -230,6 +245,27 @@ impl PdfService {
             Priority::Normal,
             cancel.clone(),
         );
+        cancel
+    }
+
+    /// Asks for a piece of the text of a page (see [`Request::CopyText`]).
+    pub fn copy_text(
+        &self,
+        doc: DocId,
+        page: usize,
+        copy: u64,
+        from: usize,
+        to: usize,
+    ) -> CancelToken {
+        let cancel = CancelToken::default();
+        let request = Request::CopyText {
+            doc,
+            page,
+            copy,
+            from,
+            to,
+        };
+        self.send(request, Priority::Normal, cancel.clone());
         cancel
     }
 
@@ -389,6 +425,14 @@ fn failure(request: &Request, error: PdfError) -> Option<Response> {
             page: *page,
             result: Err(error),
         }),
+        Request::CopyText {
+            doc, page, copy, ..
+        } => Some(Response::CopiedText {
+            doc: *doc,
+            copy: *copy,
+            page: *page,
+            result: Err(error),
+        }),
         Request::Find {
             doc, page, search, ..
         } => Some(Response::Found {
@@ -446,6 +490,18 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             doc: *doc,
             page: *page,
             result: b.page_text(*doc, *page),
+        }),
+        Request::CopyText {
+            doc,
+            page,
+            copy,
+            from,
+            to,
+        } => Some(Response::CopiedText {
+            doc: *doc,
+            copy: *copy,
+            page: *page,
+            result: b.page_text(*doc, *page).map(|t| t.text_between(*from, *to)),
         }),
         Request::Find {
             doc,
@@ -626,6 +682,14 @@ mod tests {
         svc.page_text(doc, 0);
         match wait_for(&svc, |r| matches!(r, Response::PageText { .. })) {
             Response::PageText { result, .. } => assert_eq!(result.unwrap().chars.len(), 11),
+            _ => unreachable!(),
+        }
+        svc.copy_text(doc, 0, 7, 6, usize::MAX);
+        match wait_for(&svc, |r| matches!(r, Response::CopiedText { .. })) {
+            Response::CopiedText { copy, result, .. } => {
+                assert_eq!(copy, 7);
+                assert_eq!(result.unwrap().chars().count(), 5);
+            }
             _ => unreachable!(),
         }
     }

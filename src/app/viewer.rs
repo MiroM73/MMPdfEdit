@@ -279,7 +279,7 @@ impl App {
         let mut shown_page = doc.current;
         let mut in_view = 0..0;
         let pdf = &self.pdf;
-        let mut copied = None;
+        let mut action = None;
         let out = area.show_viewport(ui, |ui, viewport| {
             let sense = if tool.drag_scrolls() {
                 egui::Sense::hover()
@@ -378,7 +378,7 @@ impl App {
             }
             // The tool handles the pointer, then the hits and the selection are drawn over the
             // pages (the tiles are drawn already).
-            copied = canvas::tool_layer(tool, doc, ui, &content_response, &on_screen_pages);
+            action = canvas::tool_layer(tool, doc, ui, &content_response, &on_screen_pages);
             search::text_layer(doc, ui, &on_screen_pages, tool.uses_text(), pdf);
             canvas::tool_overlay(tool, ui, &on_screen_pages);
             shown_page = layout.most_visible(viewport.min.y, viewport.max.y);
@@ -426,8 +426,8 @@ impl App {
                 doc.previews.asked(spec, pdf.thumbnail(spec));
             }
         }
-        if let Some(count) = copied {
-            self.info(t!("status.copied", count = count));
+        if action == Some(tools::ToolAction::Copy) {
+            self.start_copy(ui.ctx());
         }
     }
 }
