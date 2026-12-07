@@ -44,7 +44,6 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #35 | Dark pages: cache the picture rectangles per page | open |
 | #36 | Dark pages: keep pictures that are inside Form XObjects | open |
 | #40 | Printing: driver dialogs block the UI thread / the PDF worker | open |
-| #41 | Printing: draw the live form-fill layer (`FPDF_FFLDraw`) on paper | open |
 | #46 | Tests leave temporary PDF files behind in `%TEMP%` | open |
 
 ## Phase 2 – writing and page order
@@ -54,6 +53,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #13 | Highlight, Underline, Strikeout, Sticky Note + Comments pane | open |
 | #14 | Incremental save of standard annotations, Save / Save As | open |
 | #15 | Fill existing forms | open |
+| #41 | Printing: draw the live form-fill layer (`FPDF_FFLDraw`) on paper (moved from phase 1: needs #15) | open |
 | #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate | open |
 
 ## Phase 3 – scans and security
