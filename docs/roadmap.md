@@ -47,6 +47,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #46 | Tests leave temporary PDF files behind in `%TEMP%` | done |
 | #48 | Find: join words divided by a hyphen at a line end | open |
 | #49 | Find: search with regular expressions | open |
+| #50 | Find: search speed is limited by the frame rate | open |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |
