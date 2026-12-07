@@ -448,7 +448,7 @@ mod os {
         unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, 0, std::ptr::null(), std::ptr::null()) };
     }
 
-    /// Registers `exe` for the log extensions under `HKEY_CURRENT_USER\<root>`.
+    /// Registers `exe` for the `.pdf` extension under `HKEY_CURRENT_USER\<root>`.
     pub fn register_under(root: &str, exe: &str, type_name: &str) -> io::Result<()> {
         for v in registration_values(root, exe, type_name) {
             set_value(&v)?;

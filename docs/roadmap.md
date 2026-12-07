@@ -45,6 +45,9 @@ Released in v0.1.0; the open issues below are left for when they fit or start to
 | #34 | Find: whole word option (the results list exists since #38) | done |
 | #35 | Dark pages: cache the picture rectangles per page | done |
 | #36 | Dark pages: keep pictures that are inside Form XObjects | done |
+| #30 | `path_key` never strips the Windows verbatim prefix (`\\?\`) | done |
+| #31 | Viewer: a tile finished after its tab was left is cached in the inactive tab | done |
+| #47 | CI: Windows job fails once the cache holds `target\pdfium` | done |
 | #40 | Printing: driver dialogs block the UI thread / the PDF worker | open |
 | #46 | Tests leave temporary PDF files behind in `%TEMP%` | done |
 | #48 | Find: join words divided by a hyphen at a line end | done |
@@ -54,6 +57,8 @@ Released in v0.1.0; the open issues below are left for when they fit or start to
 | #52 | Copy of a long selection is limited by the frame rate | open |
 | #53 | Copy: a hyphen at a line end is copied as the control character U+0002 | done |
 | #54 | Find: regular expressions with Whole words or very many hits can be slow | done |
+| #56 | Printing: cancelling before the job started leaves an orphaned print session | open |
+| #57 | Opening a file canonicalizes every tab and Recent Files entry on the UI thread (freeze on an unreachable share) | open |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |
