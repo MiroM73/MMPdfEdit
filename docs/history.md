@@ -104,6 +104,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
   written by lopdf as an incremental update, PDFium only displays them (`docs/spike/spike_incremental.rs`).
 - 2026-12-07: cancelling a print right after starting it no longer leaves a print job behind in the printer queue
   (nor shows the Save dialog of *Microsoft Print to PDF* after the cancel) (#56).
+- 2026-12-07: opening a file and starting the program no longer freeze for ~20 s when a Recent Files entry or a
+  session tab is on a server that does not answer; tabs of session files that are gone still disappear, those
+  on an unreachable share stay (#57).
 
 ## Open ideas
 

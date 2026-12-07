@@ -63,6 +63,11 @@ pub(in crate::app) struct DocView {
 /// activation (restored session) or failed (`error`).
 pub(in crate::app) struct DocTab {
     pub path: PathBuf,
+    /// `lexical_key` of `path`: found without touching the file system (#57).
+    pub lexical: String,
+    /// `path_key` of `path` (canonical), known once the worker opened the file – the file system is
+    /// asked only then, when the drive or share has just answered.
+    pub canonical: Option<String>,
     pub doc: Option<DocView>,
     /// The worker is opening the file.
     pub opening: Option<DocId>,
@@ -93,6 +98,8 @@ pub(in crate::app) struct PasswordPrompt {
 impl DocTab {
     pub fn new(path: PathBuf, zoom: ZoomMode, page: usize) -> Self {
         Self {
+            lexical: lexical_key(&path),
+            canonical: None,
             path,
             doc: None,
             opening: None,
@@ -102,6 +109,11 @@ impl DocTab {
             dark: Dark::Off,
             password: None,
         }
+    }
+
+    /// Whether `key` (a `lexical_key` or a `path_key`) names the file of this tab.
+    pub fn matches(&self, key: &str) -> bool {
+        self.lexical == key || self.canonical.as_deref() == Some(key)
     }
 
     /// The worker says the file needs a password (none was sent, or a wrong one): shows the form,
@@ -147,10 +159,38 @@ impl DocTab {
     }
 }
 
+/// Another tab than `index` that shows the file with the canonical key `canonical`.
+pub(in crate::app) fn duplicate_tab(
+    tabs: &[DocTab],
+    index: usize,
+    canonical: &str,
+) -> Option<usize> {
+    tabs.iter()
+        .enumerate()
+        .position(|(i, t)| i != index && t.matches(canonical))
+}
+
+/// The key two spellings of a path share without asking the file system: absolute (`.` and `..`
+/// resolved as text), without the `\\?\` prefix, on Windows case-insensitive. Safe on the UI
+/// thread also for a path on an unreachable share (#57). Other names of the same file (8.3 short
+/// names, a mapped drive and its share, links) get other keys – `path_key` tells those apart.
+pub(in crate::app) fn lexical_key(path: &Path) -> String {
+    // The prefix first: `absolute` leaves a verbatim path as it is (`.` and `..` included).
+    let plain = PathBuf::from(strip_verbatim(&path.to_string_lossy()));
+    let abs = std::path::absolute(&plain).unwrap_or(plain);
+    let text = abs.to_string_lossy().into_owned();
+    if cfg!(windows) {
+        text.to_lowercase()
+    } else {
+        text
+    }
+}
+
 /// The key two paths of the same file share: absolute, without the `\\?\` prefix, on Windows
 /// case-insensitive. An existing file (canonicalized) and a missing one (its folder canonicalized,
 /// else only made absolute) get the same key – also when the folder is spelled with a short 8.3
-/// name (`RUNNER~1`).
+/// name (`RUNNER~1`). **Asks the file system** (about 20 s for a path on a server that does not
+/// answer): on the UI thread only for a file the worker has just opened (#57).
 pub(in crate::app) fn path_key(path: &Path) -> String {
     let full = canonical_or_absolute(path);
     let text = strip_verbatim(&full.to_string_lossy());
@@ -251,8 +291,10 @@ impl App {
         activate: bool,
         page: Option<usize>,
     ) {
-        let key = path_key(&path);
-        if let Some(i) = self.tabs.iter().position(|t| path_key(&t.path) == key) {
+        // Text only: the file system is not asked on this thread (#57); another name of a file
+        // that is open already is found once the worker opened it (`document_opened`).
+        let key = lexical_key(&path);
+        if let Some(i) = self.tabs.iter().position(|t| t.matches(&key)) {
             if activate {
                 self.activate_tab(i);
             }
@@ -264,7 +306,7 @@ impl App {
         // The same file in another spelling (case, ./) is one entry.
         self.cfg
             .recent_files
-            .retain(|p| path_key(Path::new(p)) != key);
+            .retain(|p| lexical_key(Path::new(p)) != key);
         self.cfg.push_recent(&path.to_string_lossy());
         self.cfg_dirty = true;
         let zoom = ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent);
@@ -394,14 +436,28 @@ impl App {
         path: PathBuf,
         result: Result<crate::pdf::DocInfo, PdfError>,
     ) {
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.opening == Some(id)) else {
+        let Some(index) = self.tabs.iter().position(|t| t.opening == Some(id)) else {
             // The tab was closed meanwhile: forget the document.
             if result.is_ok() {
                 self.pdf.close(id);
             }
             return;
         };
-        tab.opening = None;
+        self.tabs[index].opening = None;
+        if matches!(result, Ok(_) | Err(PdfError::Password)) {
+            // The worker has just read the file, so its drive or share answers: now the file
+            // system may be asked for the canonical name on this thread (#57).
+            let canonical = path_key(&self.tabs[index].path);
+            if let Some(other) = duplicate_tab(&self.tabs, index, &canonical) {
+                if result.is_ok() {
+                    self.pdf.close(id);
+                }
+                self.merge_into(index, other);
+                return;
+            }
+            self.tabs[index].canonical = Some(canonical);
+        }
+        let tab = &mut self.tabs[index];
         let name = file_name(&path);
         let error = match result {
             Ok(info) => {
@@ -428,6 +484,24 @@ impl App {
         // The file stays in its tab with the reason; the other tabs are not affected.
         tab.error = Some(error.clone());
         self.info(error);
+    }
+
+    /// The tab `index` turned out to show the same file as the tab `other` under another name
+    /// (8.3 short name, mapped drive and share, link): it is closed and `other` takes its place –
+    /// what `open_file_at` does for a name it recognises at once.
+    fn merge_into(&mut self, index: usize, other: usize) {
+        let (was_active, page) = (self.active == index, self.tabs[index].page);
+        let from = self.tabs[index].lexical.clone();
+        self.close_tab(index);
+        let other = if other > index { other - 1 } else { other };
+        if was_active {
+            self.activate_tab(other);
+        }
+        if page > 0 {
+            self.show_page_of_tab(other, page);
+        }
+        let to = self.tabs[other].lexical.clone();
+        self.folder_find.tab_merged(&from, &to);
     }
 
     fn tile_rendered(

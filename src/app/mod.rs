@@ -100,6 +100,8 @@ pub struct App {
     /// Which recent files are gone, and the last frame the list was shown in.
     recent_check: crate::recent::ExistCheck,
     recent_shown: u64,
+    /// Whether the files of the restored session still exist, while that is being found out.
+    session_check: Option<crate::recent::ExistCheck>,
     /// Text of the page number box in the status bar.
     page_input: String,
     instance: Option<crate::instance::Server>,
@@ -163,6 +165,7 @@ impl App {
             recent_filter: String::new(),
             recent_check: crate::recent::ExistCheck::default(),
             recent_shown: 0,
+            session_check: None,
             page_input: String::new(),
             instance: None,
             tools: crate::tools::all(),
@@ -194,7 +197,7 @@ impl App {
             app.owns_session = app.instance.is_some();
         }
         let restore = app.cfg.restore_session || startup.after_update;
-        if app.owns_session && restore && app.restore_session() {
+        if app.owns_session && restore && app.restore_session(&cc.egui_ctx) {
             app.info(t!("status.restored_after_crash"));
         }
         // `mmpdfedit a.pdf b.pdf --page 3`: the files (`--page` counts from 1, for the first file).
@@ -284,6 +287,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.track_zoom(&ctx);
         self.poll_pdf(&ctx);
+        self.close_missing_session_tabs();
         self.handle_dropped_files(&ctx);
         self.handle_other_instances(&ctx);
         self.handle_shortcuts(&ctx);

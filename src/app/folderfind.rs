@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 
-use crate::app::document::path_key;
+use crate::app::document::lexical_key;
 use crate::app::search::FindState;
 use crate::app::*;
 use crate::folderscan::{self, Scan};
@@ -88,6 +88,14 @@ pub(in crate::app) struct FolderFind {
 }
 
 impl FolderFind {
+    /// The tab with the key `from` was merged into the one with `to` (another name of one file):
+    /// a hit waiting for `from` is shown in `to`.
+    pub(in crate::app) fn tab_merged(&mut self, from: &str, to: &str) {
+        if let Some(p) = self.pending.as_mut().filter(|p| p.key == from) {
+            p.key = to.to_owned();
+        }
+    }
+
     pub fn active(&self) -> bool {
         matches!(self.phase, Phase::Walking | Phase::Searching)
     }
@@ -339,7 +347,7 @@ impl App {
         };
         let (path, start) = (r.path.clone(), hit.start);
         self.folder_find.pending = Some(PendingHit {
-            key: path_key(&path),
+            key: lexical_key(&path),
             page,
             start,
         });
@@ -355,7 +363,7 @@ impl App {
         let Some(index) = self
             .tabs
             .iter()
-            .position(|t| t.doc.is_some() && path_key(&t.path) == p.key)
+            .position(|t| t.doc.is_some() && t.matches(&p.key))
         else {
             return;
         };

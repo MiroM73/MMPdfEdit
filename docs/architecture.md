@@ -179,8 +179,15 @@ HDC printing and page handles).
   opened (`opening`), waits for its first activation (restored session) or has an `error` (the viewer then
   shows the message and an *Open again* button). The strip: click selects, middle click / x closes, drag
   reorders; the button at the start of the strip (Show Sorted Tabs) lists all tabs alphabetically, with a text box that narrows the list (case-insensitive, Enter picks the first match); with many tabs the strip scrolls (solid scroll bar in its own row) and the active tab is scrolled into view when it is opened, switched or moved. Ctrl+W closes, Ctrl+Tab / Ctrl+Shift+Tab switch (registry commands). Opening a file that is
-  already open shows its tab (`path_key`: canonical – only made absolute when the file is missing –, without the `\\?\`
-  prefix (`\\?\UNC\` → `\\`, `strip_verbatim`, #30), case-insensitive on Windows).
+  already open shows its tab. **No file system call on the UI thread before the worker has read the file** (#57: a
+  path on a server that does not answer costs ~20 s): `open_file_at`, the deduplication of Recent Files,
+  `restore_session` and the pending hit of Find in a folder compare `DocTab::lexical` (`lexical_key`: `\\?\`
+  prefix removed (`\\?\UNC\` → `\\`, `strip_verbatim`, #30), made absolute as text, case-insensitive on Windows)
+  via `DocTab::matches`. Only when the worker answers `Opened` with `Ok` or *password needed* – the drive or
+  share has just answered – `document_opened` computes `DocTab::canonical` (`path_key`: `canonicalize`, of the
+  folder when the file is gone). When another tab already has that key (another name of one file: 8.3 short
+  name, mapped drive and its share, link), the new tab is merged into it (`merge_into`: closed, the other one
+  activated and moved to the asked page, a pending folder hit retargeted).
   File → Open takes several files; `mmpdfedit a.pdf b.pdf` and dropping several files open all of them.
 - **A bad file does not take the others down:** an open error, or an engine error / caught panic while
   rendering (`Rendered { Err }`; cancelled jobs send no answer, so an error is always real) only marks that tab
@@ -206,7 +213,11 @@ HDC printing and page handles).
 - **Session** (`src/session.rs`): `%APPDATA%\MMPdfEdit\session.json` = tabs (path, page, zoom), the active
   tab and `running`. Written at once when tabs are opened / closed / moved and at most every 2 s for page
   and zoom changes (`App::sync_session`), so a crash loses nothing. Not part of `config.json` (changes with
-  every page turn; only the owning instance writes it).
+  every page turn; only the owning instance writes it). `restore_session` does not check the files (#57):
+  it starts a `recent::ExistCheck` over the tab paths (`App::session_check`), and
+  `close_missing_session_tabs` (every frame while it exists) closes the tabs whose file is definitely gone and
+  have no document; a tab still being opened waits for its error first. Tabs on a drive or share that does
+  not answer stay (they show the open error when activated).
 - **Crash handling:** `running` is set while the program runs and cleared at a normal exit. When it is still
   set at start, the last run ended abnormally: the tabs are restored, but the **active tab is not opened
   automatically** (it shows "ended unexpectedly" and *Open again*), so a document that crashes PDFium cannot

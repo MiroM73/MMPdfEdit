@@ -26,7 +26,10 @@ PDFium save API is not used.
 3. **After a save** the written bytes are the new base: new edit session, the annotation keys keep pointing
    to their (now existing) objects, the undo history stays, the stamp of #26 is updated.
 4. **Save As** over a file that is open in another tab is refused. Afterwards the tab has the new path:
-   title, recent files, session, `path_key` of the single instance. A document without changes is copied as
+   title, recent files, session, and **both keys of the tab** (`DocTab::lexical` and `DocTab::canonical`,
+   #57 – they are derived from `path` and are not refreshed by themselves; `canonical` may be computed on the
+   UI thread right after the write, the target folder has just answered). "Open in another tab" is decided
+   with `DocTab::matches`, never with a new `path_key` of every tab. A document without changes is copied as
    it is.
 5. **Unsaved-changes prompt** (Save / Discard / Cancel), built as a tool window (`native_window.rs`):
    - closing a tab (x, middle click, Ctrl+W);

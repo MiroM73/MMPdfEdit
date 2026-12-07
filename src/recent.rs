@@ -139,8 +139,8 @@ impl ExistCheck {
         self.missing.contains(path)
     }
 
-    #[cfg(test)]
-    fn is_busy(&self) -> bool {
+    /// A thread is still checking files.
+    pub fn is_busy(&self) -> bool {
         !self.busy.is_empty()
     }
 }

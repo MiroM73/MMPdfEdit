@@ -2,7 +2,7 @@
 //! switching, the recent files list and the session (written while the program runs, restored at
 //! start, see `session.rs`).
 
-use crate::app::document::{DocTab, path_key};
+use crate::app::document::{DocTab, lexical_key};
 use crate::app::*;
 use crate::session::{Session, SessionEntry};
 use crate::view::ZoomMode;
@@ -334,17 +334,17 @@ impl App {
 
     /// Builds the tabs of the last session (none of them is opened yet; the active one is opened
     /// by `open_active_tab`). Returns `true` when the last run ended abnormally.
-    pub(in crate::app) fn restore_session(&mut self) -> bool {
+    ///
+    /// The file system is not asked here (a tab on a share that does not answer would hold up the
+    /// start for about 20 s, #57): whether the files still exist is found out in the background
+    /// (`session_check`), and the tabs of files that are gone are closed when the answer arrives.
+    pub(in crate::app) fn restore_session(&mut self, ctx: &egui::Context) -> bool {
         let last = Session::load();
         let crashed = last.running;
         for e in &last.tabs {
             let path = PathBuf::from(&e.path);
-            if !path.is_file()
-                || self
-                    .tabs
-                    .iter()
-                    .any(|t| path_key(&t.path) == path_key(&path))
-            {
+            let key = lexical_key(&path);
+            if self.tabs.iter().any(|t| t.matches(&key)) {
                 continue;
             }
             let zoom = ZoomMode::from_config(&e.zoom_mode, e.zoom_percent);
@@ -352,19 +352,51 @@ impl App {
             tab.dark = Dark::from_config(&e.dark);
             self.tabs.push(tab);
         }
-        // The active tab of the session (counted before files that no longer exist were dropped).
         let wanted = last
             .tabs
             .get(last.active)
-            .map(|e| path_key(&PathBuf::from(&e.path)));
+            .map(|e| lexical_key(&PathBuf::from(&e.path)));
         self.active = wanted
-            .and_then(|k| self.tabs.iter().position(|t| path_key(&t.path) == k))
+            .and_then(|k| self.tabs.iter().position(|t| t.matches(&k)))
             .unwrap_or(0);
+        if !self.tabs.is_empty() {
+            let files: Vec<String> = self
+                .tabs
+                .iter()
+                .map(|t| t.path.to_string_lossy().into_owned())
+                .collect();
+            let mut check = crate::recent::ExistCheck::default();
+            let ctx = ctx.clone();
+            check.start(&files, move || ctx.request_repaint());
+            self.session_check = Some(check);
+        }
         if crashed && let Some(tab) = self.tabs.get_mut(self.active) {
             // A document that crashed the program is not opened again by itself (a crash loop).
             tab.error = Some(t!("tab.crashed"));
         }
         crashed
+    }
+
+    /// Closes the restored tabs whose files are gone, once the background check answered. A tab
+    /// that has its document (or is opening it) stays; a file on a drive or share that does not
+    /// answer is not "gone" (`recent::ExistCheck`), its tab stays too.
+    pub(in crate::app) fn close_missing_session_tabs(&mut self) {
+        let Some(check) = self.session_check.as_mut() else {
+            return;
+        };
+        check.poll();
+        let gone = |t: &DocTab| t.doc.is_none() && check.is_missing(&t.path.to_string_lossy());
+        // The tab of a missing file that is being opened (the active one) waits for its error.
+        let close: Vec<usize> = (0..self.tabs.len())
+            .filter(|&i| gone(&self.tabs[i]) && self.tabs[i].opening.is_none())
+            .collect();
+        let waiting = check.is_busy() || self.tabs.iter().any(|t| gone(t) && t.opening.is_some());
+        for &i in close.iter().rev() {
+            self.close_tab(i);
+        }
+        if !waiting {
+            self.session_check = None;
+        }
     }
 
     /// Writes the session when it changed: at once when tabs were opened, closed or moved,
@@ -412,6 +444,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn the_active_tab_follows_its_document_when_tabs_move() {
@@ -453,7 +486,46 @@ mod tests {
     }
 
     #[test]
+    fn lexical_key_needs_no_file_system() {
+        if cfg!(windows) {
+            let key = lexical_key(Path::new(r"C:\Docs\a\..\Invoice.pdf"));
+            assert_eq!(key, r"c:\docs\invoice.pdf");
+            assert_eq!(lexical_key(Path::new(r"\\?\c:\DOCS\.\Invoice.PDF")), key);
+            // A server that does not answer is not asked (#57): it would take ~20 s.
+            let start = std::time::Instant::now();
+            let unc = lexical_key(Path::new(r"\\10.255.255.9\Share\x\..\Doc.pdf"));
+            assert_eq!(unc, r"\\10.255.255.9\share\doc.pdf");
+            assert!(start.elapsed() < std::time::Duration::from_secs(1));
+        } else {
+            assert_eq!(lexical_key(Path::new("/docs/./a.pdf")), "/docs/a.pdf");
+        }
+    }
+
+    /// A tab whose canonical name is known is found under that name, also when it was opened under
+    /// another one (8.3 short name, mapped drive) – the merge after the worker opened a file.
+    #[test]
+    fn another_name_of_an_open_file_is_a_duplicate() {
+        use crate::app::document::duplicate_tab;
+        let short = PathBuf::from("/docs/LONGNA~1/a.pdf");
+        let long = PathBuf::from("/docs/Long name/a.pdf");
+        let mut first = DocTab::new(short, ZoomMode::FitWidth, 0);
+        first.canonical = Some(lexical_key(&long));
+        let second = DocTab::new(long.clone(), ZoomMode::FitWidth, 0);
+        let other = DocTab::new(PathBuf::from("/docs/b.pdf"), ZoomMode::FitWidth, 0);
+        let tabs = vec![first, other, second];
+        assert_eq!(duplicate_tab(&tabs, 2, &lexical_key(&long)), Some(0));
+        // A tab is not a duplicate of itself; an unknown file has none.
+        assert_eq!(duplicate_tab(&tabs[..1], 0, &lexical_key(&long)), None);
+        assert_eq!(
+            duplicate_tab(&tabs, 1, &lexical_key(Path::new("/c.pdf"))),
+            None
+        );
+        assert!(tabs[0].matches(&lexical_key(Path::new("/docs/LONGNA~1/./a.pdf"))));
+    }
+
+    #[test]
     fn one_file_has_one_key() {
+        use crate::app::document::path_key;
         let dir = std::env::temp_dir().join(format!("mmpdfedit-key-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("Doc.pdf");

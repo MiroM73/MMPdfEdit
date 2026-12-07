@@ -58,7 +58,7 @@ Released in v0.1.0; the open issues below are left for when they fit or start to
 | #53 | Copy: a hyphen at a line end is copied as the control character U+0002 | done |
 | #54 | Find: regular expressions with Whole words or very many hits can be slow | done |
 | #56 | Printing: cancelling before the job started leaves an orphaned print session | done |
-| #57 | Opening a file canonicalizes every tab and Recent Files entry on the UI thread (freeze on an unreachable share) | open |
+| #57 | Opening a file canonicalizes every tab and Recent Files entry on the UI thread (freeze on an unreachable share) | done |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |
