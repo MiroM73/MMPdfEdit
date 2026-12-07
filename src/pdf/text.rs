@@ -55,6 +55,8 @@ pub struct SearchOptions {
     pub match_case: bool,
     /// A hit must not touch a letter or a digit on either side.
     pub whole_words: bool,
+    /// The query is a regular expression (syntax of the `regex` crate).
+    pub regex: bool,
 }
 
 /// A found piece of text: `len` characters from char index `start`.
@@ -196,41 +198,192 @@ fn hit_of(hay: &[(char, usize)], from: usize, to: usize) -> Hit {
     }
 }
 
-/// Finds `query` in the text of a page. Whitespace and line breaks of the page (and of the query)
-/// count as one space, so a phrase is found across a line break. A word divided at a line end
-/// ([`LINE_HYPHEN`]) is found whole and with its hyphen. Hits do not overlap.
-/// With `whole_words` a match inside a longer word or number is not a hit.
-pub fn find(text: &PageText, query: &str, options: SearchOptions) -> Vec<Hit> {
-    let key = |c: char| if options.match_case { c } else { fold(c) };
-    let hay = haystack(text, key);
-    let mut needle: Vec<char> = Vec::new();
-    for c in query.trim().chars() {
-        if c.is_whitespace() || c.is_control() {
-            if needle.last() != Some(&' ') {
-                needle.push(' ');
-            }
+/// A query ready to be matched against pages, built once per search.
+#[derive(Debug)]
+pub struct Matcher {
+    query: String,
+    options: SearchOptions,
+    pattern: Pattern,
+}
+
+#[derive(Debug)]
+enum Pattern {
+    /// The characters to find, whitespace collapsed and folded like the page.
+    Plain(Vec<char>),
+    Regex(regex::Regex),
+}
+
+impl Matcher {
+    /// Fails only for an invalid regular expression.
+    pub fn new(query: &str, options: SearchOptions) -> Result<Self, regex::Error> {
+        let pattern = if options.regex {
+            // The pattern is taken as typed; the case option is a flag of the engine.
+            let regex = regex::RegexBuilder::new(query)
+                .case_insensitive(!options.match_case)
+                .build()?;
+            Pattern::Regex(regex)
         } else {
-            needle.push(key(c));
+            let mut needle: Vec<char> = Vec::new();
+            for c in query.trim().chars() {
+                if c.is_whitespace() || c.is_control() {
+                    if needle.last() != Some(&' ') {
+                        needle.push(' ');
+                    }
+                } else if options.match_case {
+                    needle.push(c);
+                } else {
+                    needle.push(fold(c));
+                }
+            }
+            Pattern::Plain(needle)
+        };
+        Ok(Self {
+            query: query.to_owned(),
+            options,
+            pattern,
+        })
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    pub fn options(&self) -> SearchOptions {
+        self.options
+    }
+
+    /// Finds the query in the text of a page. Whitespace and line breaks of the page (and of a
+    /// plain query) count as one space, so a phrase is found across a line break. A word divided
+    /// at a line end ([`LINE_HYPHEN`]) is found whole and with its hyphen. Hits do not overlap.
+    /// With `whole_words` a match inside a longer word or number is not a hit.
+    pub fn find(&self, text: &PageText) -> Vec<Hit> {
+        match &self.pattern {
+            Pattern::Plain(needle) => {
+                let match_case = self.options.match_case;
+                let hay = haystack(text, |c| if match_case { c } else { fold(c) });
+                plain_hits(&hay, needle, self.options.whole_words)
+            }
+            Pattern::Regex(regex) => {
+                regex_hits(&haystack(text, |c| c), regex, self.options.whole_words)
+            }
         }
     }
+
+    /// [`Matcher::find`] with the snippet of every hit.
+    pub fn find_with_snippets(&self, text: &PageText) -> Vec<Found> {
+        self.find(text)
+            .into_iter()
+            .map(|hit| Found {
+                hit,
+                snippet: snippet(text, hit, SNIPPET_CONTEXT),
+            })
+            .collect()
+    }
+}
+
+/// Is the match `hay[from..to]` a part of a longer word or number?
+fn inside_word(hay: &[(char, usize)], from: usize, to: usize) -> bool {
+    (from > 0 && in_word(hay, from - 1)) || in_word(hay, to)
+}
+
+fn plain_hits(hay: &[(char, usize)], needle: &[char], whole_words: bool) -> Vec<Hit> {
     let mut hits = Vec::new();
     if needle.is_empty() {
         return hits;
     }
     let mut i = 0;
     while i < hay.len() {
-        let end = match_at(&hay, i, &needle).filter(|&end| {
-            !options.whole_words || !((i > 0 && in_word(&hay, i - 1)) || in_word(&hay, end))
-        });
+        let end = match_at(hay, i, needle).filter(|&end| !whole_words || !inside_word(hay, i, end));
         match end {
             Some(end) => {
-                hits.push(hit_of(&hay, i, end));
+                hits.push(hit_of(hay, i, end));
                 i = end;
             }
             None => i += 1,
         }
     }
     hits
+}
+
+/// A regular expression cannot take a [`LINE_HYPHEN`] as "there or not", so a page with one is
+/// searched twice: with the halves joined, and with a `-` between them for the matches that need
+/// it (`well-known`).
+fn regex_hits(hay: &[(char, usize)], regex: &regex::Regex, whole_words: bool) -> Vec<Hit> {
+    let ranges = |hay: &[(char, usize)]| regex_ranges(hay, regex, whole_words);
+    if !hay.iter().any(|(c, _)| *c == LINE_HYPHEN) {
+        return ranges(hay)
+            .into_iter()
+            .map(|(a, b)| hit_of(hay, a, b))
+            .collect();
+    }
+    let joined: Vec<(char, usize)> = hay
+        .iter()
+        .copied()
+        .filter(|(c, _)| *c != LINE_HYPHEN)
+        .collect();
+    let mut hits: Vec<Hit> = ranges(&joined)
+        .into_iter()
+        .map(|(a, b)| hit_of(&joined, a, b))
+        .collect();
+    hits.extend(
+        ranges(hay)
+            .into_iter()
+            .filter(|&(a, b)| hay[a..b].iter().any(|(c, _)| *c == LINE_HYPHEN))
+            .map(|(a, b)| hit_of(hay, a, b)),
+    );
+    // Of two overlapping hits the one that starts first (then the longer one) stays.
+    hits.sort_by_key(|h| (h.start, std::cmp::Reverse(h.len)));
+    let mut end = 0;
+    hits.retain(|h| {
+        let keep = h.start >= end;
+        if keep {
+            end = h.start + h.len;
+        }
+        keep
+    });
+    hits
+}
+
+/// The matches of `regex` as ranges of `hay`. Matches of nothing or of spaces only are not hits.
+fn regex_ranges(
+    hay: &[(char, usize)],
+    regex: &regex::Regex,
+    whole_words: bool,
+) -> Vec<(usize, usize)> {
+    let mut text = String::with_capacity(hay.len());
+    // The byte where every element of `hay` starts (letters such as `č` take more than one).
+    let mut starts = Vec::with_capacity(hay.len());
+    for &(c, _) in hay {
+        starts.push(text.len());
+        text.push(if c == LINE_HYPHEN { '-' } else { c });
+    }
+    let element = |byte: usize| starts.partition_point(|&s| s < byte);
+    let mut out = Vec::new();
+    let mut at = 0;
+    while let Some(m) = regex.find_at(&text, at) {
+        let (from, to) = (element(m.start()), element(m.end()));
+        let rejected = hay[from..to].iter().all(|(c, _)| *c == ' ')
+            || (whole_words && inside_word(hay, from, to));
+        if rejected {
+            // Go on one character after the start of the rejected match.
+            let Some(c) = text[m.start()..].chars().next() else {
+                break;
+            };
+            at = m.start() + c.len_utf8();
+        } else {
+            out.push((from, to));
+            at = m.end();
+        }
+    }
+    out
+}
+
+/// A plain or regular expression search of one page (tests).
+#[cfg(test)]
+pub fn find(text: &PageText, query: &str, options: SearchOptions) -> Vec<Hit> {
+    Matcher::new(query, options)
+        .expect("valid query")
+        .find(text)
 }
 
 /// Characters of context kept on each side of a hit in a snippet.
@@ -301,17 +454,6 @@ pub fn snippet(text: &PageText, hit: Hit, context: usize) -> Snippet {
         hit: matched,
         after,
     }
-}
-
-/// [`find`] with the snippet of every hit.
-pub fn find_with_snippets(text: &PageText, query: &str, options: SearchOptions) -> Vec<Found> {
-    find(text, query, options)
-        .into_iter()
-        .map(|hit| Found {
-            hit,
-            snippet: snippet(text, hit, SNIPPET_CONTEXT),
-        })
-        .collect()
 }
 
 /// A page of the given text, one 10 x 10 box per char on a single line (tests).
@@ -455,6 +597,117 @@ mod tests {
         let t = sample("10-\r\n20");
         assert!(find(&t, "10-20", SearchOptions::default()).is_empty());
         assert_eq!(find(&t, "10- 20", SearchOptions::default()).len(), 1);
+    }
+
+    fn regex() -> SearchOptions {
+        SearchOptions {
+            regex: true,
+            ..SearchOptions::default()
+        }
+    }
+
+    /// The texts of the hits, as they are on the page.
+    fn matched(text: &str, query: &str, options: SearchOptions) -> Vec<String> {
+        let page = sample(text);
+        find(&page, query, options)
+            .iter()
+            .map(|h| page.text_between(h.start, h.start + h.len - 1))
+            .collect()
+    }
+
+    #[test]
+    fn regular_expressions_map_back_to_the_page() {
+        // Letters of more than one byte before and inside a match.
+        assert_eq!(
+            find(
+                &sample("žltý kôň 2026-12-07"),
+                r"\d{4}-\d{2}-\d{2}",
+                regex()
+            ),
+            [Hit { start: 9, len: 10 }]
+        );
+        assert_eq!(
+            matched("čaj čučoriedka", "č[a-z]č\\p{L}+", regex()),
+            ["čučoriedka"]
+        );
+        assert_eq!(
+            matched("color colour", "colou?r", regex()),
+            ["color", "colour"]
+        );
+        // A line break is one space of the searched text; the pattern is not normalized.
+        assert_eq!(
+            matched("foo \r\n bar", r"foo\s+bar", regex()),
+            ["foo \r\n bar"]
+        );
+        assert_eq!(matched("foo \r\n bar", "o b", regex()), ["o \r\n b"]);
+        assert!(matched("foo bar", "foo  bar", regex()).is_empty());
+        assert_eq!(matched("a1 b2", "[a-z] ", regex()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn matches_of_nothing_are_not_hits() {
+        for pattern in ["^", "$", "x*", r"\b", "|a", r"\s+"] {
+            assert!(matched("abc def", pattern, regex()).is_empty(), "{pattern}");
+        }
+        assert_eq!(matched("baaab a", "a*", regex()), ["aaa", "a"]);
+    }
+
+    #[test]
+    fn invalid_patterns_are_errors() {
+        assert!(Matcher::new("(", regex()).is_err());
+        assert!(Matcher::new("[a-", regex()).is_err());
+        // The same text is an ordinary query without the option.
+        assert_eq!(matched("f(x)", "(", SearchOptions::default()), ["("]);
+    }
+
+    #[test]
+    fn regular_expressions_follow_match_case_and_whole_words() {
+        let case = SearchOptions {
+            match_case: true,
+            ..regex()
+        };
+        assert_eq!(matched("Čaj čaj", "čaj", regex()), ["Čaj", "čaj"]);
+        assert_eq!(matched("Čaj čaj", "čaj", case), ["čaj"]);
+        let whole = SearchOptions {
+            whole_words: true,
+            ..regex()
+        };
+        assert_eq!(matched("cats cat 2cat cat_", "cat", whole), ["cat", "cat"]);
+        assert_eq!(matched("12345 12", r"\d{2}", whole), ["12"]);
+        assert_eq!(matched("račaj čaje čaj", "ča.", whole), ["čaj"]);
+        let both = SearchOptions {
+            match_case: true,
+            ..whole
+        };
+        assert_eq!(matched("Cat cat Cats", "C\\w+", both), ["Cat", "Cats"]);
+    }
+
+    #[test]
+    fn regular_expressions_join_words_divided_at_a_line_end() {
+        let page = "We concate\u{2}nate a well\u{2}known fact";
+        for pattern in ["concatenate", r"concat\w+", "concate-nate"] {
+            assert_eq!(
+                matched(page, pattern, regex()),
+                ["concate\u{2}nate"],
+                "{pattern}"
+            );
+        }
+        assert_eq!(
+            matched(page, "well-known|fact", regex()),
+            ["well\u{2}known", "fact"]
+        );
+        assert_eq!(matched(page, "wellkn", regex()), ["well\u{2}kn"]);
+        let whole = SearchOptions {
+            whole_words: true,
+            ..regex()
+        };
+        assert_eq!(
+            matched(page, r"\p{L}{4,}", whole),
+            ["concate\u{2}nate", "well\u{2}known", "fact"]
+        );
+        assert!(matched(page, "concate|nate|well|known", whole).is_empty());
+        // Two markers: the second one is not an end of a word.
+        assert!(matched("a\u{2}b\u{2}c", "a-b", whole).is_empty());
     }
 
     #[test]

@@ -93,6 +93,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   16 times faster on simple pages, about a third less time on a real book (#50).
 - 2026-12-07: Find joins words divided by a hyphen at a line end: `concatenate` finds `concate-` / `nate`,
   highlighted on both lines (#48).
+- 2026-12-07: Find has a *Regular expression* option (for example `\d{4}-\d{2}-\d{2}`), in all three scopes and in
+  the results list; an invalid pattern is reported in the find bar (#49).
 
 ## Open ideas
 

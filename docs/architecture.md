@@ -336,7 +336,7 @@ HDC printing and page handles).
   space (points, top left of the **rotated** page, y down). `PdfiumBackend::page_text` takes PDFium's loose
   character boxes (user space) and converts them with `FPDF_PageToDevice` at 1/64 pt precision, so rotation and a
   MediaBox not starting at 0,0 are handled in this one place (real-PDFium test with both). Capped at 200 000
-  chars per page. Pure helpers (unit-tested): `find` (case option; whitespace / line breaks count as one space;
+  chars per page. Pure helpers (unit-tested): `Matcher::find` (case option; whitespace / line breaks count as one space;
   hits do not overlap), `char_at`, `text_between`, `line_rects` (one bar per line for a hit / selection).
 - **Worker protocol:** `Request::PageText` (Normal) and `Request::Find` (Low, **one job per page** with the
   search id in request and answer). The UI chains the jobs: the answer for a page sends the job for the next
@@ -398,14 +398,14 @@ HDC printing and page handles).
   thousands of hits the list scrolls to the very end without drift (checked with 7200 hits). Counts are written
   without plural forms ("hits: 3") because the translation files have no plural support.
 - **Snippets and the results window:** the worker answers `Response::Found` with `Vec<Found { hit, snippet }>`
-  (`text::find_with_snippets`: 40 chars on each side, whitespace collapsed, cuts marked with `…`, so the UI does not
+  (`text::Matcher::find_with_snippets`: 40 chars on each side, whitespace collapsed, cuts marked with `…`, so the UI does not
   need the page text). `FindState::snippets` mirrors `hits`. `dialogs/find_results.rs` is a `ToolWindow` (`Config::
   find_results_window`, button *Results* in the bar) with one flat list (`Row`: document header, hit, not searched)
   drawn with `ScrollArea::show_rows`; a click calls `show_result` (activate the tab, `show_hit`). It lists the hits
   of the "This document" scope too.
-- **Options:** `SearchOptions { match_case, whole_words }`, always built by `App::find_options` from the settings (a
+- **Options:** `SearchOptions { match_case, whole_words, regex }`, always built by `App::find_options` from the settings (a
   place that builds its own would silently drop an option; `FindState::is_for` compares them). *Whole words* (#34) is
-  part of `text::find`: a match with a letter or a digit (Unicode) right before or after it is not a hit; punctuation,
+  part of `text::Matcher::find`: a match with a letter or a digit (Unicode) right before or after it is not a hit; punctuation,
   `_`, whitespace and the ends of the page are boundaries. A word divided at a line end counts as one word (see the next point).
 - **Words divided at a line end** (#48): for a hyphen that ends a line after a letter PDFium reports one `U+0002`
   (`text::LINE_HYPHEN`, with the box of the hyphen) and drops the line break; it does the same for `concate-` / `nate`
@@ -413,6 +413,19 @@ HDC printing and page handles).
   hyphen that may be there or not: `concatenate`, `well-known` and also `wellknown` match, the hit is highlighted on
   both lines, the halves are not whole words and a snippet shows a `-`. After a digit or a space PDFium keeps the `-`
   and the line break, and those are not joined (`10-` / `20` is found as `10- 20`).
+- **Regular expressions** (#49, `regex` crate, linear-time matching): a search is a `text::Matcher`, built once from
+  the query and the options and sent to the worker with every page job as an `Arc` (`FindState`, `FindAll` and
+  `FolderFind` keep it). `App::find_matcher` caches the last one, so the bar can show an invalid pattern ("Invalid
+  regular expression", the message of the crate on hover) without compiling every frame; such a pattern starts no
+  search. The pattern is taken as typed (`App::find_query` does not trim it, nothing is folded; *Match case* off is the
+  case-insensitive flag) and runs on the same collapsed page text as a plain query, so a line break is **one space**
+  (`
+` never matches, `^` / `$` are the ends of the page). Byte offsets are mapped back to page characters. Matches of
+  nothing or of spaces only are not hits. *Whole words* uses the rule of the plain search, not `` (which counts `_`
+  as a letter); a rejected match restarts one character later, but another length at the same start is not tried
+  (`cat|category` as whole words misses `category`; write `category|cat`).
+  Because of these restarts *Whole words* with a pattern that matches almost everywhere is not linear (#54). A page with a `LINE_HYPHEN` is searched
+  twice, with the halves joined and with a `-` between them (only matches over the hyphen are taken from the second).
 - **Speed** (#50): a search keeps 64 page jobs with the worker (`FIND_WINDOW`). The UI asks for the next ones when it
   handles the answers, once per frame, so this is also the most pages per frame (3 840 pages/s at 60 Hz). The jobs have
   the lowest priority (`Priority::Background`), so tiles, text, thumbnails and previews overtake them, and cancelled

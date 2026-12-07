@@ -36,6 +36,7 @@ use crate::config::{Config, FindScope};
 use crate::pdf::dark::Dark;
 use crate::pdf::pdfium::PdfiumBackend;
 use crate::pdf::service::{PdfService, Response};
+use crate::pdf::text::{Matcher, SearchOptions};
 use crate::pdf::{DocId, PdfError};
 use crate::session::Session;
 use crate::{i18n, t};
@@ -109,6 +110,8 @@ pub struct App {
     find_open: bool,
     find_focus: bool,
     find_input: String,
+    /// The last compiled find query: text, options and the matcher or the error of a pattern.
+    find_compiled: Option<(String, SearchOptions, Result<Arc<Matcher>, String>)>,
     next_search: u64,
     /// The copy of a selection whose pages are still being read, and the id of the last one.
     copy_job: Option<selection::CopyJob>,
@@ -166,6 +169,7 @@ impl App {
             find_open: false,
             find_focus: false,
             find_input: String::new(),
+            find_compiled: None,
             next_search: 0,
             copy_job: None,
             next_copy: 0,

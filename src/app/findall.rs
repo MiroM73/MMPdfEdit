@@ -7,13 +7,15 @@ use std::collections::VecDeque;
 
 use crate::app::*;
 use crate::pdf::DocId;
-use crate::pdf::text::SearchOptions;
+use crate::pdf::text::Matcher;
 
 /// The state of a search over all open documents.
 #[derive(Default)]
 pub(in crate::app) struct FindAll {
     /// Documents still to search, in order.
     queue: VecDeque<DocId>,
+    /// What is searched for.
+    matcher: Option<Arc<Matcher>>,
     /// The document being searched now.
     current: Option<DocId>,
     /// A search over all documents was started (and not ended by closing the find bar).
@@ -41,7 +43,7 @@ impl FindAll {
 impl App {
     /// Searches the documents of all tabs that are open, the shown one first. Tabs whose document
     /// is not open (restored session, failed, password) are listed as not searched.
-    pub(in crate::app) fn start_find_all(&mut self, options: SearchOptions) {
+    pub(in crate::app) fn start_find_all(&mut self, matcher: Arc<Matcher>) {
         let active = self.active;
         let mut order: Vec<usize> = (0..self.tabs.len()).filter(|i| *i != active).collect();
         order.insert(0, active);
@@ -53,15 +55,18 @@ impl App {
             started: true,
             total: ids.len(),
             queue: ids,
+            matcher: Some(matcher),
             ..FindAll::default()
         };
-        self.find_all_next(options);
+        self.find_all_next();
     }
 
     /// Starts the next document of the queue (documents that were closed meanwhile are skipped).
-    fn find_all_next(&mut self, options: SearchOptions) {
+    fn find_all_next(&mut self) {
         self.find_all.current = None;
-        let query = self.find_input.trim().to_owned();
+        let Some(matcher) = self.find_all.matcher.clone() else {
+            return;
+        };
         while let Some(id) = self.find_all.queue.pop_front() {
             let Some(index) = self
                 .tabs
@@ -71,7 +76,7 @@ impl App {
                 self.find_all.total -= 1;
                 continue;
             };
-            if self.begin_find(index, query.clone(), options) {
+            if self.begin_find(index, matcher.clone()) {
                 self.find_all.current = Some(id);
                 return;
             }
@@ -83,7 +88,7 @@ impl App {
     pub(in crate::app) fn find_all_finished(&mut self, doc: DocId) {
         if self.find_all.current == Some(doc) {
             self.find_all.done += 1;
-            self.find_all_next(self.find_options());
+            self.find_all_next();
         }
     }
 
@@ -91,7 +96,7 @@ impl App {
     pub(in crate::app) fn find_all_closed(&mut self, doc: DocId) {
         if self.find_all.current == Some(doc) {
             self.find_all.total -= 1;
-            self.find_all_next(self.find_options());
+            self.find_all_next();
         }
     }
 

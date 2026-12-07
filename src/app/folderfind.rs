@@ -15,7 +15,7 @@ use crate::app::document::path_key;
 use crate::app::search::FindState;
 use crate::app::*;
 use crate::folderscan::{self, Scan};
-use crate::pdf::text::{Found, Hit, SearchOptions, Snippet};
+use crate::pdf::text::{Found, Hit, Matcher, Snippet};
 use crate::pdf::{DocId, DocInfo};
 
 /// The hits of one file.
@@ -65,8 +65,8 @@ struct PendingHit {
 pub(in crate::app) struct FolderFind {
     pub phase: Phase,
     pub root: PathBuf,
-    query: String,
-    options: SearchOptions,
+    /// What is searched for.
+    matcher: Option<Arc<Matcher>>,
     walk: Option<Receiver<Scan>>,
     cancel: Arc<AtomicBool>,
     todo: VecDeque<PathBuf>,
@@ -116,10 +116,12 @@ impl App {
     /// context so the walking thread can wake the UI.
     pub(in crate::app) fn start_folder_find(&mut self, ctx: &egui::Context) {
         self.stop_find_everywhere();
-        let query = self.find_input.trim().to_owned();
-        if query.is_empty() {
+        if self.find_query().is_empty() {
             return;
         }
+        let Ok(matcher) = self.find_matcher() else {
+            return;
+        };
         let root = PathBuf::from(self.cfg.find_folder.trim());
         if !root.is_dir() {
             self.info(t!("find.folder_missing"));
@@ -137,8 +139,7 @@ impl App {
         self.folder_find = FolderFind {
             phase: Phase::Walking,
             root,
-            query,
-            options: self.find_options(),
+            matcher: Some(matcher),
             walk: Some(rx),
             cancel,
             ..FolderFind::default()
@@ -217,11 +218,11 @@ impl App {
                 self.next_search += 1;
                 let id = self.next_search;
                 let f = &mut self.folder_find;
-                let query = f.query.clone();
-                let options = f.options;
-                if let Some(cur) = f.current.as_mut() {
+                if let Some(cur) = f.current.as_mut()
+                    && let Some(matcher) = f.matcher.clone()
+                {
                     cur.pages = info.pages.len();
-                    cur.find = FindState::new(id, query, options, 0);
+                    cur.find = FindState::new(id, matcher, 0);
                     cur.find.fill_window(doc, cur.pages, &self.pdf);
                 }
             }
@@ -348,8 +349,10 @@ impl App {
         };
         let (page, start) = (p.page, p.start);
         self.folder_find.pending = None;
-        let (query, options) = (self.folder_find.query.clone(), self.folder_find.options);
-        if self.begin_find(index, query, options)
+        let Some(matcher) = self.folder_find.matcher.clone() else {
+            return;
+        };
+        if self.begin_find(index, matcher)
             && let Some(doc) = self.tabs[index].doc.as_mut()
         {
             doc.find.want = Some((page, start));

@@ -84,8 +84,10 @@ impl App {
         let mut clicked: Option<Clicked> = None;
         if window.is_open() {
             let rows = self.result_rows();
-            let summary = if self.find_input.trim().is_empty() {
+            let summary = if self.find_query().is_empty() {
                 t!("results.empty")
+            } else if self.find_matcher().is_err() {
+                t!("find.bad_regex")
             } else if self.cfg.find_scope == FindScope::AllOpen && self.find_all.started {
                 self.find_all_summary()
             } else if self.cfg.find_scope == FindScope::Folder {

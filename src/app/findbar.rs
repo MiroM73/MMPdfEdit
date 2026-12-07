@@ -42,6 +42,7 @@ impl App {
             for (value, key) in [
                 (&mut self.cfg.find_match_case, "find.match_case"),
                 (&mut self.cfg.find_whole_words, "find.whole_words"),
+                (&mut self.cfg.find_regex, "find.regex"),
             ] {
                 if ui.checkbox(value, t!(key)).changed() {
                     self.cfg_dirty = true;
@@ -153,7 +154,15 @@ impl App {
     }
 
     /// "n of m" for the shown document, or the summary of the search over several documents.
-    fn find_count_label(&self, ui: &mut egui::Ui) {
+    fn find_count_label(&mut self, ui: &mut egui::Ui) {
+        if !self.find_query().is_empty()
+            && let Err(error) = self.find_matcher()
+        {
+            let color = ui.visuals().error_fg_color;
+            ui.colored_label(color, t!("find.bad_regex"))
+                .on_hover_text(error);
+            return;
+        }
         match self.cfg.find_scope {
             FindScope::AllOpen if self.find_all.started => {
                 ui.label(self.find_all_summary());
@@ -173,7 +182,7 @@ impl App {
         }
         let Some(doc) = self.doc() else { return };
         let find = &doc.find;
-        if !find.is_for(self.find_input.trim(), self.find_options()) {
+        if !find.is_for(self.find_query(), self.find_options()) {
             return;
         }
         let text = if find.total() == 0 {

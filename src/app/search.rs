@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use crate::app::document::DocView;
 use crate::app::*;
 use crate::pdf::service::CancelToken;
-use crate::pdf::text::{Found, Hit, PageText, SearchOptions, Snippet};
+use crate::pdf::text::{Found, Hit, Matcher, PageText, SearchOptions, Snippet};
 use crate::pdf::{DocId, PageSize};
 use crate::tools::{Selection, TextPos};
 
@@ -45,8 +45,8 @@ pub(in crate::app) struct Reveal {
 pub(in crate::app) struct FindState {
     /// Id of the search the answers belong to (0 = none yet).
     pub search: u64,
-    pub query: String,
-    pub options: SearchOptions,
+    /// What is searched for (`None` = no search yet).
+    pub matcher: Option<Arc<Matcher>>,
     /// The search starts at the current page; `sent` pages were asked for so far.
     started_at: usize,
     sent: usize,
@@ -106,17 +106,20 @@ impl FindState {
 
     /// A search that has the query, the options and the hits of `query` for these hits.
     pub fn is_for(&self, query: &str, options: SearchOptions) -> bool {
-        self.search != 0 && self.query == query && self.options == options
+        self.search != 0
+            && self
+                .matcher
+                .as_ref()
+                .is_some_and(|m| m.query() == query && m.options() == options)
     }
 }
 
 impl FindState {
     /// A search that starts at page `started_at`.
-    pub fn new(search: u64, query: String, options: SearchOptions, started_at: usize) -> Self {
+    pub fn new(search: u64, matcher: Arc<Matcher>, started_at: usize) -> Self {
         Self {
             search,
-            query,
-            options,
+            matcher: Some(matcher),
             started_at,
             running: true,
             ..Self::default()
@@ -125,10 +128,11 @@ impl FindState {
 
     /// Sends the job for the next page of the search (pages in order from where it started).
     fn send_next(&mut self, doc: DocId, pages: usize, pdf: &crate::pdf::service::PdfService) {
+        let Some(matcher) = &self.matcher else { return };
         let page = (self.started_at + self.sent) % pages;
         self.sent += 1;
         self.tokens
-            .push_back(pdf.find(doc, page, self.search, self.query.clone(), self.options));
+            .push_back(pdf.find(doc, page, self.search, matcher.clone()));
         if self.tokens.len() > 4 * FIND_WINDOW {
             self.tokens.pop_front();
         }
@@ -308,22 +312,53 @@ impl App {
         SearchOptions {
             match_case: self.cfg.find_match_case,
             whole_words: self.cfg.find_whole_words,
+            regex: self.cfg.find_regex,
         }
+    }
+
+    /// The text of the find box as it is searched for: a regular expression is taken as typed.
+    pub(in crate::app) fn find_query(&self) -> &str {
+        if self.cfg.find_regex {
+            &self.find_input
+        } else {
+            self.find_input.trim()
+        }
+    }
+
+    /// The matcher of the find box and its options, compiled again only when they changed. The
+    /// error is the message of an invalid regular expression.
+    pub(in crate::app) fn find_matcher(&mut self) -> Result<Arc<Matcher>, String> {
+        let options = self.find_options();
+        let query = self.find_query();
+        if let Some((q, o, result)) = &self.find_compiled
+            && q == query
+            && *o == options
+        {
+            return result.clone();
+        }
+        let query = query.to_owned();
+        let result = Matcher::new(&query, options)
+            .map(Arc::new)
+            .map_err(|e| e.to_string());
+        self.find_compiled = Some((query, options, result.clone()));
+        result
     }
 
     /// Starts a search for the text of the find box in the active document (at its current page).
     pub(in crate::app) fn start_find(&mut self) {
         self.stop_find_everywhere();
-        let options = self.find_options();
-        let query = self.find_input.trim().to_owned();
-        if query.is_empty() || self.doc().is_none() {
+        if self.find_query().is_empty() || self.doc().is_none() {
             return;
         }
+        // An invalid pattern starts nothing; the find bar says what is wrong.
+        let Ok(matcher) = self.find_matcher() else {
+            return;
+        };
         match self.cfg.find_scope {
             FindScope::Document => {
-                self.begin_find(self.active, query, options);
+                self.begin_find(self.active, matcher);
             }
-            FindScope::AllOpen => self.start_find_all(options),
+            FindScope::AllOpen => self.start_find_all(matcher),
             // A folder is searched on Enter / the Search button (`start_folder_find`), not on
             // every key.
             FindScope::Folder => {}
@@ -341,12 +376,7 @@ impl App {
 
     /// Starts the search of the document of tab `index` at its current page (the answers are
     /// chained in `found_received`). Returns false when there is nothing to search.
-    pub(in crate::app) fn begin_find(
-        &mut self,
-        index: usize,
-        query: String,
-        options: SearchOptions,
-    ) -> bool {
+    pub(in crate::app) fn begin_find(&mut self, index: usize, matcher: Arc<Matcher>) -> bool {
         self.next_search += 1;
         let id = self.next_search;
         let Some(doc) = self.tabs.get_mut(index).and_then(|t| t.doc.as_mut()) else {
@@ -356,7 +386,7 @@ impl App {
         if doc.pages.is_empty() {
             return false;
         }
-        doc.find = FindState::new(id, query, options, doc.current);
+        doc.find = FindState::new(id, matcher, doc.current);
         doc.find.fill_window(doc.id, doc.pages.len(), &self.pdf);
         true
     }
@@ -368,7 +398,7 @@ impl App {
             self.open_find();
             return;
         }
-        let (query, options) = (self.find_input.trim().to_owned(), self.find_options());
+        let (query, options) = (self.find_query().to_owned(), self.find_options());
         let stale = self.cfg.find_scope != FindScope::Folder
             && self
                 .doc()
@@ -519,13 +549,20 @@ mod tests {
         let mut f = FindState::default();
         assert!(!f.is_for("a", SearchOptions::default()), "no search yet");
         f.search = 3;
-        f.query = "a".into();
+        f.matcher = Matcher::new("a", SearchOptions::default())
+            .ok()
+            .map(Arc::new);
         assert!(f.is_for("a", SearchOptions::default()));
         assert!(!f.is_for("b", SearchOptions::default()));
-        for (match_case, whole_words) in [(true, false), (false, true)] {
+        for (match_case, whole_words, regex) in [
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ] {
             let options = SearchOptions {
                 match_case,
                 whole_words,
+                regex,
             };
             assert!(!f.is_for("a", options));
         }
