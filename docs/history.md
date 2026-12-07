@@ -99,6 +99,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
   the hyphen and the line break are copied, as the page shows them (#53).
 - 2026-12-07: a search stops at 10 000 hits, and a regular expression gets at most 200 ms per page (the worst
   case measured took 66 s on one very long page); the find bar says when either limit applied (#54).
+- 2026-12-07: **release v0.1.0**, the first one: reading, text search and printing; editing is not there yet.
 
 ## Open ideas
 
