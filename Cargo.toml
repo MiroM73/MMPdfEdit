@@ -40,6 +40,6 @@ strip = true
 winresource = "0.1"
 
 # Patched copy of pdfium-render 0.9.7: `PdfPage::page_handle()` is public (HDC printing, issue #10;
-# see `vendor/pdfium-render/PATCHES.md`). Later patches (incremental save, #14) go there too.
+# see `vendor/pdfium-render/PATCHES.md`).
 [patch.crates-io]
 pdfium-render = { path = "vendor/pdfium-render" }

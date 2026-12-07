@@ -11,3 +11,8 @@ of `pdfium-render` 0.9.7 (`PdfDocument::handle()` and `PdfPage::page_handle()` m
   open + render timing of a big file.
 - `spike_font.rs` – FreeText appearance stream with an embedded TrueType font.
 - `spike_print.rs` – vector rendering of a page into a GDI device context.
+- `spike_incremental.rs` – planning of #12 / #14 (2026-12-07): FreeText with a subset font appended with
+  `lopdf::IncrementalDocument`, opened and rendered by PDFium; encrypted files; the edit flow with a
+  *original + update* reader. Dependencies: `lopdf = "0.48"`, `ttf-parser = "0.25"`, `subsetter = "0.2"`,
+  `png = "0.17"`, the vendored `pdfium-render`. Arguments: `<pdfium.dll> <output folder> [list of PDF files]`.
+  On a synthetic 155 MB file: setup 34 ms, +297 MB private bytes; 2.5 ms per edit to the rendered page.

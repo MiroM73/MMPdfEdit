@@ -100,6 +100,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-07: a search stops at 10 000 hits, and a regular expression gets at most 200 ms per page (the worst
   case measured took 66 s on one very long page); the find bar says when either limit applied (#54).
 - 2026-12-07: **release v0.1.0**, the first one: reading, text search and printing; editing is not there yet.
+- 2026-12-07: implementation plans for #12 (Typewriter) and #14 (Save); #14 now comes before #13. Edits will be
+  written by lopdf as an incremental update, PDFium only displays them (`docs/spike/spike_incremental.rs`).
 
 ## Open ideas
 

@@ -5,3 +5,6 @@ extract to a new PDF, move (drag in Thumbnails), rotate. Everything through PDFi
 Undoable until saved.
 
 > **Trap (#26):** `PdfiumBackend::trim_caches` reopens a document from its file to free the PDFium caches; it must skip documents with unsaved changes (add that check when the document becomes editable).
+
+> **Plan first:** edited documents are written as an incremental update on the base bytes (#12, `11-typewriter.md`);
+> page operations have to fit that write path (or save before / after them) – decide it in this issue's plan.

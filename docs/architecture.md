@@ -42,10 +42,12 @@ Sources: `docs/spike/`. PDFium binaries: bblanchon/pdfium-binaries (`pdfium.dll`
    widths via `ttf-parser`). Checked by the owner in PDF-XChange Editor: correct text, still
    editable. Any installed font can be used (the user picks it, it is remembered). Real code: subset
    the font, honour the `fsType` embedding flag.
-3. **Incremental save:** `pdfium-render` hard-codes save flags 0 and `handle()` is `pub(crate)`.
-   Working route: a vendored patch exposing `handle()` / `bindings` and a raw
-   `FPDF_SaveAsCopy(doc, writer, FPDF_INCREMENTAL)` with a `FPDF_FILEWRITE` callback – the original
-   bytes stay as a prefix, annotations survive. Saving over the open file: temp file, replace, reload.
+3. **Incremental save:** a raw `FPDF_SaveAsCopy(doc, writer, FPDF_INCREMENTAL)` through a patched
+   `pdfium-render` works, but is **not the chosen route** (2026-12-07, planning of #12): PDFium cannot put
+   our font into a FreeText appearance (`FPDFAnnot_AppendObject` takes ink and stamp only, `FPDFAnnot_SetAP`
+   a bare content string). Instead lopdf's `IncrementalDocument` writes the update on the original bytes
+   and PDFium reads *original + update* through a reader (`docs/spike/spike_incremental.rs`; details and
+   measurements in `docs/issues/11-typewriter.md`).
 4. **Pages:** delete (`PdfPage::delete`) and import (`copy_pages_from_document`) work.
 5. **Printing:** `FPDF_RenderPage` (HDC) is not compiled in `pdfium-render` (`cfg(doc)` only). Call it
    straight from `pdfium.dll` (`GetProcAddress`), flags `FPDF_PRINTING | FPDF_ANNOT`: works into a GDI
@@ -102,8 +104,8 @@ HDC printing and page handles).
   inverted (page delete / insert / reorder) store a snapshot of the saved document. The stack has a
   **byte budget** (`Config::undo_budget_mb`, default 256 MB): the oldest entries are dropped first, the
   newest is always kept. The entry enum arrives with the first edits (#12).
-- Not yet: the shortcuts window generated from the registry, the incremental save patch of `pdfium-render`
-  (#14; the printing patch exists since #10), see the spike section. (Tile rendering came with #3, the ribbon with #5.)
+- Not yet: the shortcuts window generated from the registry; editing and saving (#12, #14, see point 3 of
+  the spike section). (Tile rendering came with #3, the ribbon with #5.)
 
 ## Document view (issue #3)
 
@@ -477,8 +479,7 @@ HDC printing and page handles).
 ## Printing (issue #10)
 
 - **Vendored `pdfium-render`:** `vendor/pdfium-render` (0.9.7, `[patch.crates-io]`) with `PdfPage::page_handle()` made
-  `pub` – the only way to hand the `FPDF_PAGE` to `FPDF_RenderPage`. Changes are listed in its `PATCHES.md`; the
-  incremental-save patch (#14) goes there too.
+  `pub` – the only way to hand the `FPDF_PAGE` to `FPDF_RenderPage`. Changes are listed in its `PATCHES.md`.
 - **Threads:** a device context is a raw handle and PDFium is single-threaded, so the **worker creates and owns
   the print session** (`pdf::winprint::PrintSession`, kept in `PdfiumBackend::prints`); the UI sends only plain data
   (`print::PrintSettings`: printer name, `DEVMODE` bytes, scaling, flags, optional output file). The job is not one

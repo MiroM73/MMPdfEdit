@@ -12,6 +12,8 @@ tests, check in the running program, README / `docs/architecture.md` / `docs/his
 commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without asking.
 
 ## Phase 1 – foundation and reading (viewer + printing)
+Released in v0.1.0; the open issues below are left for when they fit or start to matter.
+
 | Issue | What | Status |
 |-------|------|--------|
 | #1 | **Spike**: prove PDFium on Typewriter (Slovak diacritics), incremental save, 150 MB scan, page ops, print, encryption | done |
@@ -49,16 +51,16 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | #49 | Find: search with regular expressions | done |
 | #50 | Find: search speed is limited by the frame rate | done |
 | #51 | Dark pages: cropped (clipped) pictures keep their whole box un-inverted | open |
+| #52 | Copy of a long selection is limited by the frame rate | open |
 | #53 | Copy: a hyphen at a line end is copied as the control character U+0002 | done |
 | #54 | Find: regular expressions with Whole words or very many hits can be slow | done |
-| #55 | Find: some regular expressions are still quadratic, long pages searched only in part | open |
 
 ## Phase 2 – writing and page order
 | Issue | What | Status |
 |-------|------|--------|
-| #12 | Typewriter / Text Box annotation (the main use case) | open |
+| #12 | Typewriter / Text Box annotation (the main use case; plan: `docs/issues/11-typewriter.md`) | open |
+| #14 | Incremental save of standard annotations, Save / Save As (plan: `docs/issues/13-save.md`; release after it) | open |
 | #13 | Highlight, Underline, Strikeout, Sticky Note + Comments pane | open |
-| #14 | Incremental save of standard annotations, Save / Save As | open |
 | #15 | Fill existing forms | open |
 | #41 | Printing: draw the live form-fill layer (`FPDF_FFLDraw`) on paper (moved from phase 1: needs #15) | open |
 | #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate | open |
@@ -81,6 +83,7 @@ commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without
 | Issue | What | Status |
 |-------|------|--------|
 | #27 | Run PDFium in a separate process (a crash or hang affects only one document) | open |
+| #55 | Find: some regular expressions are still quadratic, long pages searched only in part (bounded since #54) | open |
 
 Facing and split views, rotate view, Word / Excel export, more annotation types, signatures,
 Linux / macOS builds.
