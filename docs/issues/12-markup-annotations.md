@@ -97,7 +97,7 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
    change; all tests of #12 / #14 pass. **Checkpoint: advisor on the types and the protocol before the code,
    and on the diff after it.**
 2. Parsing of all kinds and the listing job (**checkpoint before it: new worker protocol**). Tests with
-   hand-written dictionaries and a file made by PDF-XChange Editor that has every kind, including a
+   dictionaries written by hand after a local file of PDF-XChange Editor that has every kind, including a
    highlight on a page turned by 90°: read its `/QuadPoints` and settle decision 9 with it.
 3. Writing markup and notes (`pdf/markup.rs`). Test as in #12: render with PDFium and compare pixels, all
    four rotations on a cropped page; check that `annot_count` of PDFium matches the session.
@@ -138,9 +138,9 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
   `EditSession::load` both call it.
 - Until a kind can be written (step 3) or commented (step 4), `apply` refuses everything but deleting it,
   with a real error – no `unreachable!()` in `tail()`.
-- **The PDF-XChange fixture goes into a public repository:** set a neutral author there before creating
-  the annotations, and search the bytes for user names and paths (`/T`, `/Info`, XMP) before committing.
-  Keep it to one upright and one rotated page.
+- **No file made by another program goes into the repository** (agreed with the owner). The PDF-XChange
+  Editor file stays local: read how it writes the annotations, check the parser against it once, and write
+  those structures into the tests by hand, as small synthetic files without names, paths or metadata.
 
 ### Decided by the owner (2026-12-08)
 - The author field is **empty** by default: no personal data is written into files unless a name is
