@@ -9,6 +9,8 @@
 pub mod annot;
 pub mod appearance;
 pub mod dark;
+pub mod edit;
+mod edit_parse;
 pub mod pdfium;
 mod pictures;
 pub mod service;

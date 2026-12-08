@@ -590,8 +590,8 @@ Taken from RusTrace (`update.rs`, `http.rs`) with the window of MM PortLens (`ap
 
 ## Typewriter (issue #12, in work)
 
-The plan and the write path are in `docs/issues/11-typewriter.md`. Done so far: step 1, the pure parts
-(nothing in the program calls them yet).
+The plan and the write path are in `docs/issues/11-typewriter.md`. Done so far: steps 1-3, the engine side
+without the worker (nothing in the program calls it yet).
 
 - **Coordinates** (`pdf/annot.rs`): annotations are kept in *view* coordinates (as the viewer shows the page);
   `PageGeometry` converts to PDF user space with the visible box (crop box cut to the media box) and
@@ -606,4 +606,21 @@ The plan and the write path are in `docs/issues/11-typewriter.md`. Done so far: 
   hash of name, font file size and glyphs, so the same texts give the same bytes. A missing character is drawn as `.notdef`
   and reported by `Font::missing`.
 - Tests use the Ubuntu font that egui carries, so they run without installed fonts (Linux CI too).
-
+- **Edit session** (`pdf/edit.rs`, `pdf/edit_parse.rs`): the file as it was read, a `lopdf::IncrementalDocument`
+  and one entry per text annotation (`AnnotKey`). `apply(key, new value)` returns the old value, so undo is
+  applying that; a new annotation gets its key from the session and keeps it through undo / redo. `tail()`
+  rebuilds **one** update from scratch against the base: an annotation equal to its value in the base is not
+  written, so undoing everything gives an empty tail. `hide()` leaves one annotation out (its text is being
+  edited on screen) without marking the document changed.
+- **Foreign annotations:** all unknown keys of a dictionary survive a rewrite; a dictionary written directly
+  into `/Annots` becomes an object of its own when it is changed; deleting removes the `/Popup` entry too. Boxes
+  with something our appearance cannot draw (callout, cloudy or dashed border, centred / right text, mixed rich
+  text, opacity, text turned against the page, locked contents) can only be deleted. Hidden, read-only and
+  locked ones are not offered at all.
+- **What is written:** `/Contents` (UTF-16, CR line breaks), `/DA` with `/Helv`, `/DS`, the private `/MMFont`
+  (PostScript name, to read our style back), `/BS` and `/Border` always (otherwise a reader may draw its
+  default 1 pt border), `/IT /FreeTextTypeWriter` for a box without fill and border, `/Rotate` on turned pages,
+  `/NM`, `/M`; `/RC` is removed (never stale).
+- **Refused files** (`EditSession::load`): no `%PDF` at offset 0, unreadable, cross-reference table rebuilt by
+  scanning, still encrypted. A DocMDP certification that forbids annotations is only reported (`certified()`).
+- An update keeps the old bytes: deleted or replaced text stays recoverable in the saved file.

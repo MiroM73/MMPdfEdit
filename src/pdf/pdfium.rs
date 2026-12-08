@@ -139,6 +139,12 @@ pub fn library_dirs() -> Vec<PathBuf> {
 /// The process-wide PDFium handle (see [`PdfiumBackend::load`]).
 static SHARED: std::sync::OnceLock<&'static Pdfium> = std::sync::OnceLock::new();
 
+/// The handle of the loaded library (tests that need PDFium's own calls).
+#[cfg(test)]
+pub(crate) fn shared() -> &'static Pdfium {
+    SHARED.get().expect("PdfiumBackend::load succeeded")
+}
+
 impl PdfiumBackend {
     fn with(pdfium: &'static Pdfium) -> Self {
         Self {

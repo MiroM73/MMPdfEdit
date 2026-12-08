@@ -1,0 +1,547 @@
+//! Tests of `edit.rs` and `edit_parse.rs`. The tests that compare with PDFium are skipped without
+//! `pdfium.dll`.
+
+use eframe::egui::FontDefinitions;
+use lopdf::encryption::crypt_filters::{Aes128CryptFilter, Aes256CryptFilter, CryptFilter};
+use lopdf::{EncryptionState, EncryptionVersion, Permissions, SaveOptions, Stream};
+use pdfium_render::prelude::*;
+
+use super::*;
+use crate::pdf::pdfium::{PdfiumBackend, lock_engine};
+use crate::pdf::text::TextRect;
+
+const SLOVAK: &str = "Čťľňĺŕôžšď ČŤĽŇĹŔÔŽŠĎ";
+
+fn font() -> Font {
+    let fonts = FontDefinitions::default();
+    let bytes = fonts.font_data["Ubuntu-Light"]
+        .font
+        .as_ref()
+        .as_ref()
+        .to_vec();
+    Font::new(Arc::new(bytes), 0).unwrap()
+}
+
+fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> TextRect {
+    TextRect { x0, y0, x1, y1 }
+}
+
+fn note(page: usize, text: &str) -> FreeText {
+    FreeText {
+        page,
+        rect: rect(30.0, 40.0, 190.0, 60.0),
+        text: text.into(),
+        font: font().name().into(),
+        size: 12.0,
+        color: [200, 0, 40],
+        fill: None,
+        border: None,
+    }
+}
+
+/// `pages` pages of 300 x 200 with a black square. Rotation and crop box sit on the `/Pages` node,
+/// as scanners write them.
+fn document(pages: usize, rotate: i64) -> Document {
+    let mut doc = Document::with_version("1.7");
+    let root = doc.new_object_id();
+    let mut kids = Vec::new();
+    for _ in 0..pages {
+        let content = doc.add_object(Stream::new(Dictionary::new(), b"40 30 60 40 re f".to_vec()));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => root,
+            "Contents" => content,
+        });
+        kids.push(Object::Reference(page));
+    }
+    let boxed = |a: i64, b: i64, c: i64, d: i64| -> Vec<Object> {
+        vec![a.into(), b.into(), c.into(), d.into()]
+    };
+    doc.objects.insert(
+        root,
+        dictionary! {
+            "Type" => "Pages",
+            "Count" => pages as i64,
+            "Kids" => kids,
+            "MediaBox" => boxed(0, 0, 300, 200),
+            "CropBox" => boxed(10, 10, 290, 190),
+            "Rotate" => rotate,
+        }
+        .into(),
+    );
+    let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => root });
+    doc.trailer.set("Root", catalog);
+    let id = Object::String(vec![7; 16], StringFormat::Hexadecimal);
+    doc.trailer.set("ID", vec![id.clone(), id]);
+    doc
+}
+
+fn saved(mut doc: Document) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+fn modern(mut doc: Document) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    let options = SaveOptions::builder()
+        .use_object_streams(true)
+        .use_xref_streams(true)
+        .build();
+    doc.save_with_options(&mut bytes, options).unwrap();
+    bytes
+}
+
+fn encrypted(aes256: bool, user: &str, permissions: Permissions) -> Vec<u8> {
+    let mut doc = document(2, 0);
+    let key = [9u8; 32];
+    let filter: Arc<dyn CryptFilter> = if aes256 {
+        Arc::new(Aes256CryptFilter)
+    } else {
+        Arc::new(Aes128CryptFilter)
+    };
+    let crypt_filters = BTreeMap::from([(b"StdCF".to_vec(), filter)]);
+    let state = if aes256 {
+        EncryptionState::try_from(EncryptionVersion::V5 {
+            encrypt_metadata: true,
+            crypt_filters,
+            file_encryption_key: &key,
+            stream_filter: b"StdCF".to_vec(),
+            string_filter: b"StdCF".to_vec(),
+            owner_password: "owner",
+            user_password: user,
+            permissions,
+        })
+    } else {
+        EncryptionState::try_from(EncryptionVersion::V4 {
+            document: &doc,
+            encrypt_metadata: true,
+            crypt_filters,
+            stream_filter: b"StdCF".to_vec(),
+            string_filter: b"StdCF".to_vec(),
+            owner_password: "owner",
+            user_password: user,
+            permissions,
+        })
+    }
+    .unwrap();
+    doc.encrypt(&state).unwrap();
+    saved(doc)
+}
+
+/// A file written by hand: a classic table, optionally with free entries at its end, and the
+/// annotations of page 1 given as the source of the `/Annots` value.
+fn by_hand(annots: &str, objects: &[&str], free: usize) -> Vec<u8> {
+    let page = format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]{annots}>>");
+    let mut bodies = vec![
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        &page,
+    ];
+    bodies.extend_from_slice(objects);
+    let mut out = b"%PDF-1.6\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in bodies.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let size = offsets.len() + 1 + free;
+    let xref = out.len();
+    out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for o in &offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    for _ in 0..free {
+        out.extend_from_slice(b"0000000000 00001 f \n");
+    }
+    let trailer = format!("trailer\n<</Size {size}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n");
+    out.extend_from_slice(trailer.as_bytes());
+    out
+}
+
+fn session(base: &[u8], password: Option<&str>) -> EditSession {
+    let mut session = EditSession::load(base.to_vec(), password).unwrap();
+    session.add_font(font());
+    session
+}
+
+fn whole(session: &mut EditSession) -> Vec<u8> {
+    let mut bytes = session.base().to_vec();
+    bytes.extend(session.tail().unwrap().bytes);
+    bytes
+}
+
+/// What PDFium says about a file: the page count, and for `page` its size, the number of
+/// annotations and the pixels without and with them.
+struct Seen {
+    pages: usize,
+    size: (f32, f32),
+    annots: usize,
+    bare: Vec<u8>,
+    drawn: Vec<u8>,
+}
+
+fn look(bytes: &[u8], password: Option<&str>, page: usize) -> Option<Seen> {
+    let _engine = lock_engine();
+    if let Err(e) = PdfiumBackend::load() {
+        eprintln!("skipped, no PDFium: {e}");
+        return None;
+    }
+    let pdfium = crate::pdf::pdfium::shared();
+    let doc = pdfium
+        .load_pdf_from_byte_slice(bytes, password)
+        .expect("PDFium opens the file");
+    let pages = doc.pages().len() as usize;
+    let page = doc.pages().get(page as i32).unwrap();
+    let render = |annotations: bool| {
+        let config = PdfRenderConfig::new()
+            .set_target_width(600)
+            .render_annotations(annotations);
+        page.render_with_config(&config).unwrap().as_rgba_bytes()
+    };
+    Some(Seen {
+        pages,
+        size: (page.width().value, page.height().value),
+        annots: page.annotations().len(),
+        bare: render(false),
+        drawn: render(true),
+    })
+}
+
+fn dark(pixels: &[u8]) -> usize {
+    pixels.chunks(4).filter(|p| p[1] < 100).count()
+}
+
+/// Adds a note to `page` and checks the update: the base stays a prefix, PDFium opens the result,
+/// the page itself looks the same and the text shows. A second session on the result finds the note
+/// again with its style.
+fn add_and_check(base: &[u8], password: Option<&str>, page: usize) {
+    let mut first = session(base, password);
+    let applied = first.apply(None, Some(note(page, SLOVAK))).unwrap();
+    assert_eq!(applied.before, None);
+    let count = first.annot_count(page);
+    let bytes = whole(&mut first);
+    assert!(bytes.starts_with(base) && bytes.len() > base.len());
+
+    let mut again = session(&bytes, password);
+    let listed = again.annotations();
+    let found = listed.last().expect("the note is read back");
+    assert!(found.editable);
+    let wanted = applied.after.unwrap();
+    assert_eq!(found.note.text, SLOVAK);
+    assert_eq!(found.note.font, wanted.font);
+    assert_eq!((found.note.size, found.note.color), (12.0, [200, 0, 40]));
+    assert_eq!((found.note.fill, found.note.border), (None, None));
+    let off = (found.note.rect.x0 - wanted.rect.x0)
+        .abs()
+        .max((found.note.rect.y1 - wanted.rect.y1).abs());
+    assert!(off < 0.01, "{:?} != {:?}", found.note.rect, wanted.rect);
+    assert!(!again.is_dirty() && again.tail().unwrap().bytes.is_empty());
+
+    let (Some(before), Some(after)) = (look(base, password, page), look(&bytes, password, page))
+    else {
+        return;
+    };
+    assert_eq!(after.pages, before.pages);
+    assert_eq!(after.annots, before.annots + 1);
+    assert_eq!(after.annots, count);
+    assert!(after.bare == before.bare, "the page itself changed");
+    assert!(dark(&after.drawn) > dark(&before.drawn) + 100, "no text");
+    let size = first.view_size(page).unwrap();
+    assert!((size.0 - after.size.0).abs() < 0.5 && (size.1 - after.size.1).abs() < 0.5);
+}
+
+#[test]
+fn a_note_is_added_to_a_classic_file_and_to_object_streams() {
+    add_and_check(&saved(document(1, 0)), None, 0);
+    add_and_check(&modern(document(2, 0)), None, 1);
+}
+
+#[test]
+fn inherited_rotation_and_crop_box_are_used() {
+    for rotate in [0, 90, 180, 270] {
+        add_and_check(&saved(document(2, rotate)), None, 1);
+    }
+}
+
+#[test]
+fn encrypted_files_stay_encrypted() {
+    for aes256 in [false, true] {
+        let base = encrypted(aes256, "heslo", Permissions::all());
+        add_and_check(&base, Some("heslo"), 1);
+        add_and_check(&base, Some("owner"), 0);
+        let mut changed = session(&base, Some("heslo"));
+        changed.apply(None, Some(note(0, "tajné"))).unwrap();
+        let tail = changed.tail().unwrap().bytes;
+        let plain = utf16("tajné");
+        let plain = plain.as_str().unwrap();
+        let hex: String = plain.iter().map(|b| format!("{b:02X}")).collect();
+        assert!(!String::from_utf8_lossy(&tail).contains(&hex));
+    }
+    assert!(EditSession::load(encrypted(true, "heslo", Permissions::all()), None).is_err());
+}
+
+/// A file that only restricts what may be done opens without a password.
+#[test]
+fn an_empty_user_password_needs_none() {
+    add_and_check(&encrypted(false, "", Permissions::all()), None, 0);
+}
+
+#[test]
+fn new_objects_do_not_reuse_free_numbers() {
+    let base = by_hand("", &[], 5);
+    let mut s = session(&base, None);
+    s.apply(None, Some(note(0, "a"))).unwrap();
+    let tail = s.tail().unwrap();
+    let id = tail.ids.values().next().unwrap();
+    // The file claims the numbers up to 8.
+    assert!(id.0 > 8, "{id:?}");
+    add_and_check(&base, None, 0);
+}
+
+#[test]
+fn a_hybrid_reference_file_can_be_updated() {
+    // Object 5 lives in an object stream (4) that only the table at /XRefStm (6) knows.
+    let mut out = b"%PDF-1.5\n".to_vec();
+    let mut offsets = BTreeMap::new();
+    let mut add = |out: &mut Vec<u8>, n: usize, body: &[u8]| {
+        offsets.insert(n, out.len());
+        out.extend_from_slice(format!("{n} 0 obj\n").as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    };
+    add(&mut out, 1, b"<</Type/Catalog/Pages 2 0 R>>");
+    add(&mut out, 2, b"<</Type/Pages/Kids[3 0 R]/Count 1>>");
+    add(
+        &mut out,
+        3,
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Annots 5 0 R>>",
+    );
+    add(
+        &mut out,
+        4,
+        b"<</Type/ObjStm/N 1/First 4/Length 6>>stream\n5 0 []\nendstream",
+    );
+    let stream_at = out.len();
+    // One entry for object 5: type 2, in stream 4, index 0.
+    out.extend_from_slice(
+        b"6 0 obj\n<</Type/XRef/Size 7/W[1 2 1]/Index[5 1]/Root 1 0 R/Length 4>>stream\n",
+    );
+    out.extend_from_slice(&[2, 0, 4, 0]);
+    out.extend_from_slice(b"\nendstream\nendobj\n");
+    let xref = out.len();
+    out.extend_from_slice(b"xref\n0 7\n0000000000 65535 f \n");
+    for n in 1..=4 {
+        out.extend_from_slice(format!("{:010} 00000 n \n", offsets[&n]).as_bytes());
+    }
+    out.extend_from_slice(b"0000000000 00000 f \n");
+    out.extend_from_slice(format!("{stream_at:010} 00000 n \n").as_bytes());
+    out.extend_from_slice(
+        format!("trailer\n<</Size 7/Root 1 0 R/XRefStm {stream_at}>>\nstartxref\n{xref}\n%%EOF\n")
+            .as_bytes(),
+    );
+    add_and_check(&out, None, 0);
+}
+
+#[test]
+fn undo_goes_back_to_the_base() {
+    let base = saved(document(1, 0));
+    let mut s = session(&base, None);
+    let added = s.apply(None, Some(note(0, "one"))).unwrap();
+    assert!(s.is_dirty());
+    let edited = s.apply(Some(added.key), Some(note(0, "two"))).unwrap();
+    assert_eq!(edited.before.as_ref().unwrap().text, "one");
+    let first = s.tail().unwrap().bytes;
+    // Undo, undo.
+    s.apply(Some(added.key), edited.before).unwrap();
+    s.apply(Some(added.key), added.before).unwrap();
+    assert!(!s.is_dirty() && s.tail().unwrap().bytes.is_empty());
+    assert!(s.annotations().is_empty());
+    // Redo: the same key, and the same state gives an update of the same size.
+    s.apply(Some(added.key), added.after).unwrap();
+    s.apply(Some(added.key), edited.after).unwrap();
+    assert_eq!(s.tail().unwrap().bytes.len(), first.len());
+}
+
+#[test]
+fn the_box_grows_with_the_text() {
+    let mut s = session(&saved(document(1, 0)), None);
+    let applied = s.apply(None, Some(note(0, "a\nb\nc\nd"))).unwrap();
+    assert!(applied.after.unwrap().rect.y1 > 60.0 + 3.0 * 12.0);
+}
+
+const FOREIGN: &str = "<</Type/Annot/Subtype/FreeText/Rect[20 100 200 130]/Contents(Hello\\rthere)\
+     /DA(/Helv 14 Tf 0 0 1 rg)/Popup 5 0 R/T(Somebody)/Custom 42>>";
+const POPUP: &str = "<</Type/Annot/Subtype/Popup/Rect[0 0 10 10]/Parent 4 0 R>>";
+
+/// The annotations of another program in every shape `/Annots` may have.
+#[test]
+fn foreign_annotations_are_changed_and_deleted() {
+    let direct = format!("/Annots[{FOREIGN} 5 0 R]");
+    let files = [
+        // A direct array of references.
+        by_hand("/Annots[4 0 R 5 0 R]", &[FOREIGN, POPUP], 0),
+        // An indirect array.
+        by_hand("/Annots 6 0 R", &[FOREIGN, POPUP, "[4 0 R 5 0 R]"], 0),
+        // A dictionary written into the array.
+        by_hand(&direct, &["null", POPUP], 0),
+    ];
+    for base in files {
+        let mut s = session(&base, None);
+        let listed = s.annotations();
+        assert_eq!(listed.len(), 1);
+        let old = listed[0].clone();
+        assert!(old.editable);
+        assert_eq!(old.note.text, "Hello\nthere");
+        assert_eq!((old.note.size, old.note.color), (14.0, [0, 0, 255]));
+
+        // Deleted: the popup goes too.
+        s.apply(Some(old.key), None).unwrap();
+        assert_eq!(s.annot_count(0), 0);
+        if let Some(seen) = look(&whole(&mut s), None, 0) {
+            assert_eq!(seen.annots, 0);
+        }
+        // Undone: the file is untouched again.
+        s.apply(Some(old.key), Some(old.note.clone())).unwrap();
+        assert!(s.tail().unwrap().bytes.is_empty());
+
+        // Edited: unknown keys stay, the popup stays.
+        let mut new = old.note.clone();
+        new.font = font().name().into();
+        new.text = SLOVAK.into();
+        s.apply(Some(old.key), Some(new)).unwrap();
+        let bytes = whole(&mut s);
+        let doc = Document::load_mem(&bytes).unwrap();
+        let page = doc.get_pages()[&1];
+        let annots = doc.get_page_annotations(page).unwrap();
+        assert_eq!(annots.len(), 2);
+        assert_eq!(annots[0].get(b"Custom").unwrap().as_i64().unwrap(), 42);
+        assert!(
+            annots[0].has(b"Popup") && annots[0].has(b"AP"),
+            "{annots:?}"
+        );
+        if let Some(seen) = look(&bytes, None, 0) {
+            assert_eq!(seen.annots, 2);
+        }
+        let again = session(&bytes, None);
+        assert_eq!(again.annotations()[0].note.text, SLOVAK);
+    }
+}
+
+/// A text with something our appearance cannot draw is not rewritten.
+#[test]
+fn special_boxes_can_only_be_deleted() {
+    let callout = "<</Type/Annot/Subtype/FreeText/Rect[20 100 200 130]/Contents(x)\
+                   /IT/FreeTextCallout/CL[0 0 10 10]>>";
+    let base = by_hand("/Annots[4 0 R]", &[callout], 0);
+    let mut s = session(&base, None);
+    let old = s.annotations()[0].clone();
+    assert!(!old.editable);
+    let mut new = old.note.clone();
+    new.font = font().name().into();
+    assert_eq!(
+        s.apply(Some(old.key), Some(new)),
+        Err(EditError::NotEditable)
+    );
+    s.apply(Some(old.key), None).unwrap();
+    assert!(!s.tail().unwrap().bytes.is_empty());
+}
+
+#[test]
+fn a_hidden_annotation_is_left_out_without_a_change() {
+    let base = by_hand("/Annots[4 0 R]", &[FOREIGN], 0);
+    let mut s = session(&base, None);
+    let key = s.annotations()[0].key;
+    s.hide(Some(key));
+    assert!(!s.is_dirty());
+    assert_eq!(s.annot_count(0), 0);
+    assert!(!s.tail().unwrap().bytes.is_empty());
+    s.hide(None);
+    assert!(s.tail().unwrap().bytes.is_empty());
+}
+
+#[test]
+fn damaged_files_are_refused() {
+    let mut bytes = saved(document(1, 0));
+    let at = bytes.windows(9).rposition(|w| w == b"startxref").unwrap();
+    bytes.truncate(at - 40);
+    let result = EditSession::load(bytes, None);
+    assert!(matches!(
+        result.map(|_| ()),
+        Err(EditError::Damaged | EditError::Unreadable(_))
+    ));
+    assert!(EditSession::load(b"junk".to_vec(), None).is_err());
+}
+
+#[test]
+fn a_certified_document_is_reported() {
+    let certified = |p: i64| {
+        let mut doc = document(1, 0);
+        let signature = doc.add_object(dictionary! {
+            "Reference" => vec![dictionary! {
+                "TransformMethod" => "DocMDP",
+                "TransformParams" => dictionary! { "P" => p },
+            }.into()],
+        });
+        let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+        doc.get_dictionary_mut(root)
+            .unwrap()
+            .set("Perms", dictionary! { "DocMDP" => signature });
+        session(&saved(doc), None).certified()
+    };
+    assert!(certified(1) && certified(2) && !certified(3));
+}
+
+#[test]
+fn styles_are_read_from_strings() {
+    let da = parse::default_appearance("/Helv 11 Tf 0.5 g 1 0 0 RG");
+    assert_eq!((da.size, da.color), (Some(11.0), Some([128; 3])));
+    assert_eq!(da.stroke, Some([255, 0, 0]));
+    let ds = parse::default_style("font: 'Arial' 9.5pt; color:#00FF00; text-align:center");
+    assert_eq!((ds.size, ds.color), (Some(9.5), Some([0, 255, 0])));
+    assert!(ds.aligned);
+    let plain = r#"<?xml version="1.0"?><body style="a:b"><p><span style="c:d">x</span></p>
+                   <p><span style="c:d">y</span></p></body>"#;
+    assert!(!parse::mixed_styles(plain));
+    assert!(parse::mixed_styles(
+        "<body><p>a <b>bold</b> word</p></body>"
+    ));
+    assert!(parse::mixed_styles(
+        r#"<body><span style="a">x</span><span style="b">y</span></body>"#
+    ));
+}
+
+#[test]
+fn dates_are_written_in_universal_time() {
+    let at = |s| pdf_date(UNIX_EPOCH + std::time::Duration::from_secs(s));
+    assert_eq!(at(0), "D:19700101000000Z");
+    assert_eq!(at(951_827_696), "D:20000229123456Z");
+}
+
+/// Measures the session of a real file (run by hand, release build): set `PROBE_PDF` and run
+/// `cargo test --release probe_session -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn probe_session() {
+    let Ok(path) = std::env::var("PROBE_PDF") else {
+        return;
+    };
+    let memory = || crate::pdf::pdfium::process_memory().unwrap_or(0) / 1_048_576;
+    let before = memory();
+    let start = std::time::Instant::now();
+    let bytes = std::fs::read(path).unwrap();
+    println!("read {} bytes in {:?}", bytes.len(), start.elapsed());
+    let start = std::time::Instant::now();
+    let mut s = session(&bytes, None);
+    drop(bytes);
+    println!(
+        "session: {:?}, +{} MB, {} pages",
+        start.elapsed(),
+        memory() - before,
+        s.page_count()
+    );
+    s.apply(None, Some(note(0, SLOVAK))).unwrap();
+    let start = std::time::Instant::now();
+    let tail = s.tail().unwrap();
+    println!("update: {:?}, {} bytes", start.elapsed(), tail.bytes.len());
+}

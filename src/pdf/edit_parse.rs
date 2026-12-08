@@ -1,0 +1,364 @@
+//! Reading what a file already holds (#12): inherited page boxes and the FreeText annotations of
+//! other programs (and our own, written earlier). Pure: `lopdf` objects in, plain data out.
+
+use lopdf::{Dictionary, Document, Object};
+
+use crate::pdf::annot::{Border, FreeText, PageGeometry, Rotation, UserRect};
+
+/// How far the `/Parent` chain of a page is followed; a damaged file may contain a cycle.
+const MAX_TREE_DEPTH: usize = 64;
+/// The size of text for which a foreign annotation names none (0 = "automatic" in forms).
+const DEFAULT_SIZE: f32 = 12.0;
+/// A page without a usable `/MediaBox` is US Letter, as PDFium assumes.
+const DEFAULT_MEDIA: UserRect = UserRect {
+    x0: 0.0,
+    y0: 0.0,
+    x1: 612.0,
+    y1: 792.0,
+};
+
+// Annotation flags (ISO 32000-1, table 165).
+const HIDDEN: i64 = 2;
+const NO_VIEW: i64 = 32;
+const READ_ONLY: i64 = 64;
+const LOCKED: i64 = 128;
+const LOCKED_CONTENTS: i64 = 512;
+
+/// The object itself, following references. `None` for a dangling one.
+pub fn resolve<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a Object> {
+    doc.dereference(object).ok().map(|(_, o)| o)
+}
+
+fn get<'a>(doc: &'a Document, dict: &'a Dictionary, key: &[u8]) -> Option<&'a Object> {
+    resolve(doc, dict.get(key).ok()?).filter(|o| !matches!(o, Object::Null))
+}
+
+fn number(doc: &Document, object: &Object) -> Option<f32> {
+    match resolve(doc, object)? {
+        Object::Integer(v) => Some(*v as f32),
+        Object::Real(v) => Some(*v as f32),
+        _ => None,
+    }
+}
+
+fn numbers(doc: &Document, object: &Object) -> Option<Vec<f32>> {
+    let array = resolve(doc, object)?.as_array().ok()?;
+    array.iter().map(|o| number(doc, o)).collect()
+}
+
+fn rectangle(doc: &Document, object: &Object) -> Option<UserRect> {
+    match numbers(doc, object)?[..] {
+        [a, b, c, d] => Some(UserRect::new(a, b, c, d)),
+        _ => None,
+    }
+}
+
+/// A value a page may inherit from the nodes of the page tree above it.
+fn inherited<'a>(doc: &'a Document, page: &'a Dictionary, key: &[u8]) -> Option<&'a Object> {
+    let mut node = page;
+    for _ in 0..MAX_TREE_DEPTH {
+        if let Some(value) = get(doc, node, key) {
+            return Some(value);
+        }
+        node = get(doc, node, b"Parent")?.as_dict().ok()?;
+    }
+    None
+}
+
+/// The visible part and the rotation of a page.
+pub fn page_geometry(doc: &Document, page: &Dictionary) -> PageGeometry {
+    let media = inherited(doc, page, b"MediaBox")
+        .and_then(|o| rectangle(doc, o))
+        .filter(|r| r.width() > 0.0 && r.height() > 0.0)
+        .unwrap_or(DEFAULT_MEDIA);
+    let crop = inherited(doc, page, b"CropBox").and_then(|o| rectangle(doc, o));
+    let rotate = inherited(doc, page, b"Rotate")
+        .and_then(|o| number(doc, o))
+        .map_or(Rotation::None, |d| Rotation::from_degrees(d as i64));
+    PageGeometry::new(media, crop, rotate)
+}
+
+fn text(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<String> {
+    lopdf::decode_text_string(get(doc, dict, key)?).ok()
+}
+
+/// A line break of a PDF string may be CR, LF or both.
+fn unix_lines(text: &str) -> String {
+    text.replace("\r\n", "\n").replace('\r', "\n")
+}
+
+fn byte(v: f32) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
+/// A colour array: grey, RGB or CMYK. An empty one means "no colour".
+fn colour(values: &[f32]) -> Option<[u8; 3]> {
+    match *values {
+        [g] => Some([byte(g); 3]),
+        [r, g, b] => Some([byte(r), byte(g), byte(b)]),
+        [c, m, y, k] => Some([c, m, y].map(|v| byte((1.0 - v) * (1.0 - k)))),
+        _ => None,
+    }
+}
+
+/// What a `/DA` (default appearance) or `/DS` (default style) string says.
+#[derive(Debug, Default, PartialEq)]
+pub struct Style {
+    pub size: Option<f32>,
+    pub color: Option<[u8; 3]>,
+    /// The stroking colour (`RG`, `G`, `K`), used for borders.
+    pub stroke: Option<[u8; 3]>,
+    /// Centred or right aligned text: our appearance cannot draw that.
+    pub aligned: bool,
+}
+
+/// Reads the operators of a `/DA` string such as `/Helv 12 Tf 1 0 0 rg`.
+pub fn default_appearance(da: &str) -> Style {
+    let mut style = Style::default();
+    let mut operands: Vec<f32> = Vec::new();
+    for token in da.split_ascii_whitespace() {
+        if let Ok(v) = token.parse::<f32>() {
+            operands.push(v);
+            continue;
+        }
+        let last = |n: usize| operands.len().checked_sub(n).map(|at| &operands[at..]);
+        match token {
+            "Tf" => style.size = operands.last().copied().filter(|s| *s > 0.0),
+            "g" => style.color = last(1).and_then(colour),
+            "rg" => style.color = last(3).and_then(colour),
+            "k" => style.color = last(4).and_then(colour),
+            "G" => style.stroke = last(1).and_then(colour),
+            "RG" => style.stroke = last(3).and_then(colour),
+            "K" => style.stroke = last(4).and_then(colour),
+            _ => {}
+        }
+        // A font name is not an operand we need; operators consume theirs.
+        if !token.starts_with('/') {
+            operands.clear();
+        }
+    }
+    style
+}
+
+fn hex_colour(value: &str) -> Option<[u8; 3]> {
+    let hex = value.trim().strip_prefix('#')?;
+    if hex.len() != 6 || !hex.is_ascii() {
+        return None;
+    }
+    let part = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
+    Some([part(0)?, part(2)?, part(4)?])
+}
+
+/// Reads a `/DS` string, a list of CSS declarations.
+pub fn default_style(ds: &str) -> Style {
+    let mut style = Style::default();
+    for declaration in ds.split(';') {
+        let Some((key, value)) = declaration.split_once(':') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim() {
+            "color" => style.color = hex_colour(value),
+            "font-size" => style.size = value.trim_end_matches("pt").trim().parse().ok(),
+            "font" => {
+                if let Some(size) = value
+                    .split_ascii_whitespace()
+                    .find_map(|word| word.strip_suffix("pt")?.parse().ok())
+                {
+                    style.size = Some(size);
+                }
+            }
+            "text-align" => style.aligned = !matches!(value, "left" | "start" | "justify"),
+            _ => {}
+        }
+    }
+    style.size = style.size.filter(|s| *s > 0.0);
+    style
+}
+
+/// Whether the rich text (`/RC`, a small XHTML document) shows its parts in different styles, which
+/// writing it again with one style would lose. The attributes of `body` and `p` apply to everything.
+pub fn mixed_styles(rich: &str) -> bool {
+    // The inline elements around the current position, each with its attributes.
+    let mut open: Vec<&str> = Vec::new();
+    let mut first: Option<Vec<&str>> = None;
+    let mut rest = rich;
+    while !rest.is_empty() {
+        let (words, tag) = match rest.find('<') {
+            Some(at) => (&rest[..at], Some(&rest[at + 1..])),
+            None => (rest, None),
+        };
+        if !words.trim().is_empty() {
+            match &first {
+                None => first = Some(open.clone()),
+                Some(style) if *style != open => return true,
+                Some(_) => {}
+            }
+        }
+        let Some(tag) = tag else {
+            break;
+        };
+        let Some(end) = tag.find('>') else {
+            break;
+        };
+        let (inside, after) = (&tag[..end], &tag[end + 1..]);
+        rest = after;
+        if inside.starts_with('?') || inside.starts_with('!') || inside.ends_with('/') {
+            continue;
+        }
+        let name = inside
+            .trim_start_matches('/')
+            .split_ascii_whitespace()
+            .next()
+            .unwrap_or_default();
+        if matches!(name, "body" | "p") {
+            continue;
+        }
+        if inside.starts_with('/') {
+            open.pop();
+        } else {
+            open.push(inside);
+        }
+    }
+    false
+}
+
+/// A FreeText annotation as the program understands it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Parsed {
+    pub note: FreeText,
+    /// `false`: it has something our appearance cannot draw, so it can only be deleted.
+    pub editable: bool,
+}
+
+/// Width of the border and whether it is a plain solid line. Without `/BS` and `/Border` there is
+/// none (the standard says 1, but programs that want a border write it).
+fn border(doc: &Document, dict: &Dictionary) -> (f32, bool) {
+    if let Some(bs) = get(doc, dict, b"BS").and_then(|o| o.as_dict().ok()) {
+        let width = get(doc, bs, b"W").and_then(|o| number(doc, o));
+        let solid = get(doc, bs, b"S")
+            .and_then(|o| o.as_name().ok())
+            .is_none_or(|s| s == b"S");
+        return (width.unwrap_or(1.0), solid);
+    }
+    match dict.get(b"Border").ok().and_then(|o| numbers(doc, o)) {
+        Some(values) => (
+            values.get(2).copied().unwrap_or(0.0),
+            // A fourth entry is a dash pattern.
+            dict.get(b"Border")
+                .ok()
+                .and_then(|o| resolve(doc, o))
+                .and_then(|o| o.as_array().ok())
+                .is_none_or(|a| a.len() < 4),
+        ),
+        None => (0.0, true),
+    }
+}
+
+/// Reads an annotation of the page `page`. `None` when it is not a FreeText the user can see and
+/// change (another kind, hidden, read-only, locked, without a rectangle).
+pub fn free_text(
+    doc: &Document,
+    dict: &Dictionary,
+    page: usize,
+    geometry: PageGeometry,
+) -> Option<Parsed> {
+    let subtype = get(doc, dict, b"Subtype")?.as_name().ok()?;
+    if subtype != b"FreeText" {
+        return None;
+    }
+    let flags = get(doc, dict, b"F")
+        .and_then(|o| o.as_i64().ok())
+        .unwrap_or(0);
+    if flags & (HIDDEN | NO_VIEW | READ_ONLY | LOCKED) != 0 {
+        return None;
+    }
+    let rect = rectangle(doc, dict.get(b"Rect").ok()?)?;
+    let da = text(doc, dict, b"DA").map(|s| default_appearance(&s));
+    let ds = text(doc, dict, b"DS").map(|s| default_style(&s));
+    let (da, ds) = (da.unwrap_or_default(), ds.unwrap_or_default());
+    let size = ds.size.or(da.size).unwrap_or(DEFAULT_SIZE);
+    // Acrobat keeps the colour of the text in `/DS`; `/DA` may hold that of the border.
+    let color = ds.color.or(da.color).unwrap_or_default();
+    let fill = dict
+        .get(b"C")
+        .ok()
+        .and_then(|o| numbers(doc, o))
+        .and_then(|v| colour(&v));
+    let (width, solid) = border(doc, dict);
+    let outline = (width > 0.0).then_some(Border {
+        width,
+        color: da.stroke.or(da.color).unwrap_or(color),
+    });
+    let own_font = get(doc, dict, b"MMFont")
+        .and_then(|o| o.as_name().ok())
+        .map(|n| String::from_utf8_lossy(n).into_owned());
+
+    let callout = dict.has(b"CL")
+        || get(doc, dict, b"IT")
+            .and_then(|o| o.as_name().ok())
+            .is_some_and(|n| n == b"FreeTextCallout");
+    let cloudy = get(doc, dict, b"BE")
+        .and_then(|o| o.as_dict().ok())
+        .and_then(|be| get(doc, be, b"S"))
+        .and_then(|o| o.as_name().ok())
+        .is_some_and(|s| s != b"S");
+    let aligned = ds.aligned
+        || get(doc, dict, b"Q")
+            .and_then(|o| o.as_i64().ok())
+            .is_some_and(|q| q != 0);
+    let faded = get(doc, dict, b"CA")
+        .and_then(|o| number(doc, o))
+        .is_some_and(|a| a < 1.0);
+    // A text turned against the page.
+    let turned = get(doc, dict, b"Rotate")
+        .and_then(|o| number(doc, o))
+        .is_some_and(|d| Rotation::from_degrees(d as i64) != geometry.rotate);
+    let rich = text(doc, dict, b"RC").is_some_and(|rc| mixed_styles(&rc));
+    let contents = unix_lines(&text(doc, dict, b"Contents").unwrap_or_default());
+
+    let editable = !(callout
+        || cloudy
+        || aligned
+        || faded
+        || turned
+        || rich
+        || (outline.is_some() && !solid)
+        || flags & LOCKED_CONTENTS != 0);
+    Some(Parsed {
+        note: FreeText {
+            page,
+            rect: geometry.rect_to_view(rect),
+            text: contents,
+            font: own_font.unwrap_or_default(),
+            size,
+            color,
+            fill,
+            border: outline,
+        },
+        editable,
+    })
+}
+
+/// Whether the document is certified in a way that does not allow new annotations (`/DocMDP` with
+/// a permission below 3).
+pub fn certified_against_annotations(doc: &Document) -> bool {
+    let permission = || -> Option<i64> {
+        let catalog = get(doc, &doc.trailer, b"Root")?.as_dict().ok()?;
+        let perms = get(doc, catalog, b"Perms")?.as_dict().ok()?;
+        let signature = get(doc, perms, b"DocMDP")?.as_dict().ok()?;
+        let references = get(doc, signature, b"Reference")?.as_array().ok()?;
+        references.iter().find_map(|r| {
+            let reference = resolve(doc, r)?.as_dict().ok()?;
+            let method = get(doc, reference, b"TransformMethod")?.as_name().ok()?;
+            (method == b"DocMDP").then(|| {
+                get(doc, reference, b"TransformParams")
+                    .and_then(|o| o.as_dict().ok())
+                    .and_then(|p| get(doc, p, b"P"))
+                    .and_then(|o| o.as_i64().ok())
+                    .unwrap_or(2)
+            })
+        })
+    };
+    permission().is_some_and(|p| p < 3)
+}
