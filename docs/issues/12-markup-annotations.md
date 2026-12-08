@@ -133,6 +133,15 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
 - Check how PDFium treats NoZoom / NoRotate when rendering tiles; if it ignores them, the note simply
   scales with the page – do not draw a second layer for it.
 
+### Notes for step 2 (from the review of step 1)
+- One function decides which annotations get a key and in what order; the listing job and
+  `EditSession::load` both call it.
+- Until a kind can be written (step 3) or commented (step 4), `apply` refuses everything but deleting it,
+  with a real error – no `unreachable!()` in `tail()`.
+- **The PDF-XChange fixture goes into a public repository:** set a neutral author there before creating
+  the annotations, and search the bytes for user names and paths (`/T`, `/Info`, XMP) before committing.
+  Keep it to one upright and one rotated page.
+
 ### Decided by the owner (2026-12-08)
 - The author field is **empty** by default: no personal data is written into files unless a name is
   entered.
