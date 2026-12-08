@@ -97,6 +97,7 @@ impl App {
             doc: doc.id,
             pages: &doc.pages,
             current_page: doc.current,
+            revisions: &doc.revisions,
             state: &mut doc.pane,
             thumbs_wanted: Vec::new(),
         };

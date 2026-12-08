@@ -9,11 +9,12 @@
 //! An annotation is identified by an [`AnnotKey`] that stays the same for the life of the session.
 //! A change sets the new value of one key ([`EditSession::apply`]) and returns the old one, so undo
 //! is applying that. Nothing here needs PDFium; the session is built on its own thread.
-#![allow(dead_code)] // first used by the worker protocol (#12 step 4)
+#![allow(dead_code)] // the UI of the typewriter (#12 step 8) is the first user
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::io::Write;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -74,6 +75,16 @@ pub enum EditError {
     NotEditable,
     /// The update could not be written.
     Write(String),
+    /// The permissions of the encrypted file do not allow annotations.
+    Forbidden,
+    /// The file was changed on disk after the document was opened.
+    Changed,
+    /// The engine sees other pages or annotations than the session.
+    Mismatch,
+    /// A print job is using the document.
+    Printing,
+    /// The PDF engine failed.
+    Engine(String),
 }
 
 impl fmt::Display for EditError {
@@ -87,11 +98,79 @@ impl fmt::Display for EditError {
             Self::NoSuchTarget => f.write_str("no such annotation or page"),
             Self::NotEditable => f.write_str("this annotation can only be deleted"),
             Self::Write(e) => write!(f, "the change cannot be written: {e}"),
+            Self::Forbidden => f.write_str("the document does not allow annotations"),
+            Self::Changed => f.write_str("the file was changed on disk"),
+            Self::Mismatch => f.write_str("the page cannot be edited safely"),
+            Self::Printing => f.write_str("the document is being printed"),
+            Self::Engine(e) => f.write_str(e),
         }
     }
 }
 
 impl std::error::Error for EditError {}
+
+/// Size and time of a file: whether it is still the one that was opened.
+pub type Stamp = Option<(u64, SystemTime)>;
+
+pub fn file_stamp(path: &Path) -> Stamp {
+    let meta = std::fs::metadata(path).ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
+
+/// A session read from a file, on its way to the worker.
+#[derive(Debug)]
+pub struct Loaded {
+    pub stamp: Stamp,
+    pub session: Box<EditSession>,
+}
+
+/// Reads a file for editing. Slow for a large file or a slow drive: not for the UI thread, and not
+/// for the worker (it needs no engine).
+pub fn load_file(path: &Path, password: Option<&str>) -> Result<Loaded, EditError> {
+    let stamp = file_stamp(path);
+    let bytes = std::fs::read(path).map_err(|e| EditError::Unreadable(e.to_string()))?;
+    let session = Box::new(EditSession::load(bytes, password)?);
+    Ok(Loaded { stamp, session })
+}
+
+/// What the UI learns when a document is ready for editing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct EditInfo {
+    pub annots: Vec<Listed>,
+    pub certified: bool,
+}
+
+/// One change asked of the worker.
+#[derive(Clone, Debug)]
+pub enum EditOp {
+    /// See [`EditSession::apply`]. `font` is the font of `after` (it may be the first use of it).
+    /// An annotation hidden before is shown again.
+    Apply {
+        key: Option<AnnotKey>,
+        after: Option<FreeText>,
+        font: Option<Font>,
+    },
+    /// See [`EditSession::hide`].
+    Hide(Option<AnnotKey>),
+}
+
+/// What a change did.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Edited {
+    /// `None` for [`EditOp::Hide`].
+    pub applied: Option<Applied>,
+    /// The pages that look different now.
+    pub pages: Vec<usize>,
+    /// The document differs from the file it was read from.
+    pub dirty: bool,
+}
+
+/// The document with its changes: `base` followed by `tail` is the file to save.
+#[derive(Clone, Debug, Default)]
+pub struct Snapshot {
+    pub base: Arc<Vec<u8>>,
+    pub tail: Arc<Vec<u8>>,
+}
 
 struct Page {
     id: ObjectId,
@@ -147,6 +226,12 @@ pub struct EditSession {
     hidden: Option<AnnotKey>,
     next_key: AnnotKey,
     certified: bool,
+}
+
+impl fmt::Debug for EditSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "EditSession({} pages)", self.pages.len())
+    }
 }
 
 /// The session is built on one thread and used on the worker.
@@ -282,8 +367,14 @@ impl EditSession {
     }
 
     /// Leaves one annotation out of the updates (its text is being edited on screen), or none.
-    pub fn hide(&mut self, key: Option<AnnotKey>) {
-        self.hidden = key;
+    /// Returns the one that was left out before.
+    pub fn hide(&mut self, key: Option<AnnotKey>) -> Option<AnnotKey> {
+        std::mem::replace(&mut self.hidden, key)
+    }
+
+    /// The page of an annotation.
+    pub fn page_of(&self, key: AnnotKey) -> Option<usize> {
+        self.entries.get(&key).map(|e| e.page)
     }
 
     /// How many entries `/Annots` of a page has with the current changes.

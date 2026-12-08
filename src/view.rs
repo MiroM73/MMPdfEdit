@@ -251,28 +251,34 @@ pub fn same_shape(width: u32, height: u32, now: (u32, u32)) -> bool {
     (ratio - 1.0).abs() < 0.03
 }
 
-/// The cached tiles of the page (`doc`, `page`, `dark`) at other zooms that can stand in for the
-/// tiles of `now` while those render, the ones furthest from the current zoom first so that the
-/// closest are drawn last (on top).
+/// The cached tiles of the page (`doc`, `page`, `dark`) at other zooms, or of the page before its
+/// last change (another `revision`), that can stand in for the tiles of `now` while those render:
+/// the ones furthest from the current zoom first so that the closest are drawn last (on top), and
+/// of the same zoom the newest revision on top.
 pub fn placeholders<'a>(
     cached: impl Iterator<Item = &'a RenderSpec>,
     doc: DocId,
     page: usize,
     dark: Dark,
     now: (u32, u32),
+    revision: u32,
 ) -> Vec<RenderSpec> {
     let mut found: Vec<RenderSpec> = cached
         .filter(|k| {
             k.doc == doc
                 && k.page == page
                 && k.dark == dark
-                && (k.width, k.height) != now
+                && ((k.width, k.height) != now || k.revision != revision)
                 && same_shape(k.width, k.height, now)
         })
         .copied()
         .collect();
     let distance = |k: &RenderSpec| (k.width as f32 / now.0.max(1) as f32).ln().abs();
-    found.sort_by(|a, b| distance(b).total_cmp(&distance(a)));
+    found.sort_by(|a, b| {
+        distance(b)
+            .total_cmp(&distance(a))
+            .then(a.revision.cmp(&b.revision))
+    });
     found
 }
 
@@ -514,6 +520,7 @@ mod tests {
                 h: 1,
             },
             dark,
+            revision: 0,
         }
     }
 
@@ -555,10 +562,22 @@ mod tests {
             spec(doc, 4, 1000, Dark::Off),   // another page
             spec(other, 3, 1000, Dark::Off), // another document
         ];
-        let found = placeholders(cached.iter(), doc, 3, Dark::Off, (800, 1600));
+        let found = placeholders(cached.iter(), doc, 3, Dark::Off, (800, 1600), 0);
         let widths: Vec<u32> = found.iter().map(|k| k.width).collect();
         assert_eq!(widths, vec![400, 1500, 1000]);
         let dark = [spec(doc, 3, 1000, Dark::Invert)];
-        assert!(placeholders(dark.iter(), doc, 3, Dark::Off, (800, 1600)).is_empty());
+        assert!(placeholders(dark.iter(), doc, 3, Dark::Off, (800, 1600), 0).is_empty());
+    }
+
+    #[test]
+    fn a_changed_page_shows_its_old_tiles_until_the_new_ones() {
+        let old = |revision| RenderSpec {
+            revision,
+            ..spec(1, 0, 800, Dark::Off)
+        };
+        let cached = [old(2), old(1), spec(1, 0, 400, Dark::Off)];
+        let found = placeholders(cached.iter(), 1, 0, Dark::Off, (800, 1600), 3);
+        let drawn: Vec<(u32, u32)> = found.iter().map(|k| (k.width, k.revision)).collect();
+        assert_eq!(drawn, [(400, 0), (800, 1), (800, 2)]);
     }
 }

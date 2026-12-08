@@ -13,6 +13,7 @@ pub mod edit;
 mod edit_parse;
 pub mod pdfium;
 mod pictures;
+mod protocol;
 pub mod service;
 pub mod text;
 #[cfg(windows)]
@@ -94,6 +95,9 @@ pub struct RenderSpec {
     pub tile: Tile,
     /// Night reading: the rendered tile gets its lightness inverted (see [`dark`]).
     pub dark: dark::Dark,
+    /// Counts the changes of the page (editing, #12): a tile of an older revision shows the page
+    /// as it was. The engine ignores it; it keeps the caches of the UI apart.
+    pub revision: u32,
 }
 
 /// A rendered page or tile: tightly packed RGBA, row after row, straight alpha.
@@ -196,6 +200,26 @@ pub trait PdfBackend {
 
     /// Cancels the job; nothing stays in the print queue. Unknown ids are ignored.
     fn print_abort(&mut self, _id: PrintId) {}
+
+    /// Takes the edit session of an open document (#12). From now on the document is shown as the
+    /// file with the changes of the session.
+    fn edit_install(
+        &mut self,
+        _doc: DocId,
+        _loaded: edit::Loaded,
+    ) -> Result<edit::EditInfo, edit::EditError> {
+        Err(edit::EditError::NoSuchTarget)
+    }
+
+    /// Makes one change of a document with an edit session.
+    fn edit(&mut self, _doc: DocId, _op: &edit::EditOp) -> Result<edit::Edited, edit::EditError> {
+        Err(edit::EditError::NoSuchTarget)
+    }
+
+    /// The bytes of a document with its changes.
+    fn snapshot(&mut self, _doc: DocId) -> Result<edit::Snapshot, edit::EditError> {
+        Err(edit::EditError::NoSuchTarget)
+    }
 
     /// Forgets the document and frees its memory.
     fn close(&mut self, doc: DocId);

@@ -25,7 +25,7 @@ const MAX_WANTED: usize = 48;
 const BUDGET: usize = 8 * 1024 * 1024;
 
 /// The request for the preview of a page of `size`.
-pub fn spec(doc: DocId, page: usize, size: PageSize, dark: Dark) -> RenderSpec {
+pub fn spec(doc: DocId, page: usize, size: PageSize, dark: Dark, revision: u32) -> RenderSpec {
     let (w, h) = (size.width.max(1.0), size.height.max(1.0));
     let scale = (MAX_WIDTH / w).min(MAX_HEIGHT / h);
     let width = (w * scale).round().max(1.0) as u32;
@@ -42,6 +42,7 @@ pub fn spec(doc: DocId, page: usize, size: PageSize, dark: Dark) -> RenderSpec {
             h: height,
         },
         dark,
+        revision,
     }
 }
 
@@ -172,7 +173,7 @@ mod tests {
             width: 595.0,
             height: 842.0,
         };
-        spec(1, page, size, Dark::Off)
+        spec(1, page, size, Dark::Off, 0)
     }
 
     fn bitmap() -> Result<Bitmap, PdfError> {
@@ -186,13 +187,13 @@ mod tests {
     #[test]
     fn a_preview_fits_the_box_and_keeps_the_shape() {
         let size = |width, height| PageSize { width, height };
-        let s = spec(1, 0, size(595.0, 842.0), Dark::Off);
+        let s = spec(1, 0, size(595.0, 842.0), Dark::Off, 0);
         assert_eq!((s.width, s.height), (128, 181));
         assert_eq!((s.tile.w, s.tile.h), (128, 181));
         // A very tall page is limited by the height, a degenerate one still has a pixel.
-        let tall = spec(1, 0, size(100.0, 5000.0), Dark::Off);
+        let tall = spec(1, 0, size(100.0, 5000.0), Dark::Off, 0);
         assert_eq!((tall.width, tall.height), (4, 192));
-        let none = spec(1, 0, size(0.0, 0.0), Dark::Off);
+        let none = spec(1, 0, size(0.0, 0.0), Dark::Off, 0);
         assert!(none.width >= 1 && none.height >= 1);
     }
 

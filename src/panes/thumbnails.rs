@@ -74,7 +74,7 @@ pub fn layout(pages: &[PageSize], width: f32) -> ThumbLayout {
 }
 
 /// The request for the thumbnail of `page`: the whole page `width_px` x `height_px` big.
-fn thumb_spec(doc: DocId, page: usize, width_px: u32, height_px: u32) -> RenderSpec {
+fn thumb_spec(doc: DocId, page: usize, width_px: u32, height_px: u32, revision: u32) -> RenderSpec {
     RenderSpec {
         doc,
         page,
@@ -88,6 +88,7 @@ fn thumb_spec(doc: DocId, page: usize, width_px: u32, height_px: u32) -> RenderS
         },
         // The thumbnails stay as the paper looks.
         dark: Default::default(),
+        revision,
     }
 }
 
@@ -105,6 +106,7 @@ impl SidePane for Thumbnails {
             doc,
             pages,
             current_page,
+            revisions,
             state,
             thumbs_wanted,
         } = ctx;
@@ -144,7 +146,8 @@ impl SidePane for Thumbnails {
                 for (page, row) in layout.rows.iter().enumerate().take(last).skip(first) {
                     let row = *row;
                     let height_px = (row.thumb_height * ppp).round().max(1.0) as u32;
-                    let spec = thumb_spec(doc, page, width_px, height_px);
+                    let revision = revisions.get(&page).copied().unwrap_or(0);
+                    let spec = thumb_spec(doc, page, width_px, height_px, revision);
                     thumbs_wanted.push(spec);
                     if !shown.contains(&page) {
                         continue; // only asked for, so it is there when scrolled to
@@ -204,7 +207,17 @@ fn paint_thumb(
 ) {
     let painter = ui.painter();
     painter.rect_filled(picture, 0.0, egui::Color32::WHITE);
-    if let Some(texture) = state.thumbs.get(spec) {
+    // A changed page shows its old thumbnail until the new one arrives.
+    let cached = match state.thumbs.contains(spec) {
+        true => Some(*spec),
+        false => state
+            .thumbs
+            .keys()
+            .filter(|k| k.page == page && k.width == spec.width)
+            .max_by_key(|k| k.revision)
+            .copied(),
+    };
+    if let Some(texture) = cached.and_then(|s| state.thumbs.get(&s)) {
         painter.image(
             texture.id(),
             picture,
@@ -305,7 +318,7 @@ mod tests {
 
     #[test]
     fn a_thumbnail_is_the_whole_page_at_its_size() {
-        let s = thumb_spec(3, 7, 160, 226);
+        let s = thumb_spec(3, 7, 160, 226, 0);
         assert_eq!((s.doc, s.page, s.width, s.height), (3, 7, 160, 226));
         assert_eq!(
             s.tile,

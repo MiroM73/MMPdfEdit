@@ -5,179 +5,23 @@
 //! [`CancelToken`] was cancelled meanwhile (the user scrolled on), so a fast scroll never builds
 //! up a queue of pages nobody looks at any more.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use super::text::{Matcher, PageFound, PageText};
-use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfBackend, PdfError, PrintId, RenderSpec};
+use super::edit::{self, EditError, EditOp};
+pub use super::protocol::{CancelToken, Priority, Request, Response};
+use super::protocol::{Job, failure};
+use super::text::Matcher;
+use super::{DocId, PdfBackend, PdfError, PrintId, RenderSpec};
 use crate::print::PrintSettings;
 
-/// Cancels a queued job: the worker skips it when it is cancelled before it started.
-#[derive(Clone, Debug, Default)]
-pub struct CancelToken(Arc<AtomicBool>);
-
-impl CancelToken {
-    pub fn cancel(&self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
-    }
-}
-
-/// How urgent a job is; the worker always runs the most urgent queued job next.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Priority {
-    /// What is on the screen now (visible pages).
-    High,
-    /// Pages next to the visible ones.
-    Normal,
-    /// Thumbnails and page previews.
-    Low,
-    /// Search: many jobs are queued at once and all of them can wait.
-    Background,
-}
-
-#[derive(Debug)]
-pub enum Request {
-    Open {
-        doc: DocId,
-        path: PathBuf,
-        password: Option<String>,
-    },
-    /// The check of [`PdfService::check_before_open`] found the file unreachable: the worker only
-    /// answers `Opened` with [`PdfError::Unreachable`], the engine is not asked. (The worker stays
-    /// the only sender of answers, so `recv` still ends when it is gone.)
-    Unreachable {
-        doc: DocId,
-        path: PathBuf,
-    },
-    Render(RenderSpec),
-    /// A thumbnail of a page: rendered like a tile, but answered with [`Response::Thumbnail`], so
-    /// the UI can never mistake it for a tile of the view (and a failed thumbnail never fails the
-    /// document).
-    Thumbnail(RenderSpec),
-    Outline {
-        doc: DocId,
-    },
-    /// The characters of a page with their boxes (selection, copy, highlighting the hits).
-    PageText {
-        doc: DocId,
-        page: usize,
-    },
-    /// The text of the characters `from..=to` of a page, for copying a selection that spans more
-    /// pages than the UI keeps; one job per page, `copy` is the id of the copy.
-    CopyText {
-        doc: DocId,
-        page: usize,
-        copy: u64,
-        from: usize,
-        to: usize,
-    },
-    /// Searches one page. The UI sends one such job per page and the next one when the answer
-    /// came, so a long search never blocks the view for more than one page; `search` is the id
-    /// of the search (answers of an older one are ignored).
-    Find {
-        doc: DocId,
-        page: usize,
-        search: u64,
-        /// Compiled once for the whole search.
-        matcher: Arc<Matcher>,
-        /// The hits of the search so far (see [`Matcher::find_with_snippets`]).
-        claimed: Arc<AtomicUsize>,
-    },
-    /// Opens the printer and the document of a print job (see `PdfBackend::print_start`). The UI
-    /// sends one [`Request::PrintPage`] at a time, so a long job never blocks the view and can be
-    /// cancelled between pages.
-    PrintStart {
-        id: PrintId,
-        doc: DocId,
-        settings: PrintSettings,
-    },
-    PrintPage {
-        id: PrintId,
-        page: usize,
-    },
-    PrintEnd {
-        id: PrintId,
-    },
-    /// Cancels a job; has no answer.
-    PrintAbort {
-        id: PrintId,
-    },
-    Close {
-        doc: DocId,
-    },
-}
-
-#[derive(Debug)]
-struct Job {
-    request: Request,
-    priority: Priority,
-    cancel: CancelToken,
-}
-
-#[derive(Debug)]
-pub enum Response {
-    /// The engine started; `engine` is its name.
-    Ready { engine: String },
-    /// The engine could not start (e.g. `pdfium.dll` is missing); every job will fail with this.
-    Unavailable(PdfError),
-    Opened {
-        doc: DocId,
-        path: PathBuf,
-        result: Result<DocInfo, PdfError>,
-    },
-    Rendered {
-        spec: RenderSpec,
-        result: Result<Bitmap, PdfError>,
-    },
-    Thumbnail {
-        spec: RenderSpec,
-        result: Result<Bitmap, PdfError>,
-    },
-    Outline {
-        doc: DocId,
-        result: Result<Vec<OutlineItem>, PdfError>,
-    },
-    PageText {
-        doc: DocId,
-        page: usize,
-        result: Result<PageText, PdfError>,
-    },
-    CopiedText {
-        doc: DocId,
-        copy: u64,
-        page: usize,
-        result: Result<String, PdfError>,
-    },
-    Found {
-        doc: DocId,
-        page: usize,
-        search: u64,
-        /// Characters on the page (0 for a page without text, or one that could not be read).
-        chars: usize,
-        result: Result<PageFound, PdfError>,
-    },
-    PrintStarted {
-        id: PrintId,
-        result: Result<(), PdfError>,
-    },
-    PrintedPage {
-        id: PrintId,
-        result: Result<(), PdfError>,
-    },
-    PrintFinished {
-        id: PrintId,
-        result: Result<(), PdfError>,
-    },
-}
+const INTERNAL_ERROR: &str = "internal error in the PDF engine";
 
 /// Whether a file can be read: `Ok(false)` = missing, or its drive / share does not answer
 /// (Windows says "not found" for both). `Path::try_exists` in the program, fakes in tests.
@@ -194,6 +38,9 @@ pub struct PdfService {
     /// lock, so a `Close` never reaches the worker before the `Open` (or `Unreachable`) of its
     /// document.
     checking: Arc<Mutex<HashSet<DocId>>>,
+    /// File and password of every document that is open or being opened: a session for editing
+    /// reads the file again ([`prepare_edit`](Self::prepare_edit)). In memory only.
+    sources: RefCell<HashMap<DocId, (PathBuf, Option<String>)>>,
 }
 
 impl PdfService {
@@ -218,6 +65,7 @@ impl PdfService {
             next_doc: 1,
             open_check: None,
             checking: Arc::default(),
+            sources: RefCell::default(),
         }
     }
 
@@ -234,6 +82,9 @@ impl PdfService {
     pub fn open(&mut self, path: PathBuf, password: Option<String>) -> DocId {
         let doc = self.next_doc;
         self.next_doc += 1;
+        self.sources
+            .borrow_mut()
+            .insert(doc, (path.clone(), password.clone()));
         let Some(check) = self.open_check else {
             self.send(
                 open_job(doc, path, password),
@@ -390,6 +241,7 @@ impl PdfService {
 
     /// Closes a document; one whose open still waits for its check is just never opened.
     pub fn close(&self, doc: DocId) {
+        self.sources.borrow_mut().remove(&doc);
         let mut pending = lock(&self.checking);
         if pending.remove(&doc) {
             return;
@@ -400,6 +252,53 @@ impl PdfService {
             Priority::High,
             CancelToken::default(),
         );
+    }
+
+    /// Makes a document ready for editing (answer: [`Response::EditReady`]). The file is read and
+    /// parsed on a thread of its own: it needs no engine, and a large file or a share that stopped
+    /// answering must not hold up the worker (as in #58).
+    #[allow(dead_code)] // until the typewriter UI (#12 step 8)
+    pub fn prepare_edit(&self, doc: DocId) {
+        let failed = |error| {
+            let result = Err(error);
+            let request = Request::EditLoaded { doc, result };
+            self.send(request, Priority::High, CancelToken::default());
+        };
+        let Some((path, password)) = self.sources.borrow().get(&doc).cloned() else {
+            return failed(EditError::NoSuchTarget);
+        };
+        let tx = self.tx.clone();
+        let spawned = thread::Builder::new()
+            .name("pdf-edit-load".into())
+            .spawn(move || {
+                let load = || edit::load_file(&path, password.as_deref());
+                let result = catch_unwind(AssertUnwindSafe(load)).unwrap_or_else(|_| {
+                    Err(EditError::Unreadable("internal error while reading".into()))
+                });
+                let _ = tx.send(Job {
+                    request: Request::EditLoaded { doc, result },
+                    priority: Priority::High,
+                    cancel: CancelToken::default(),
+                });
+            });
+        if let Err(e) = spawned {
+            failed(EditError::Engine(e.to_string()));
+        }
+    }
+
+    /// One change of a document that is ready for editing (answer: [`Response::Edited`]).
+    #[allow(dead_code)] // until the typewriter UI (#12 step 8)
+    pub fn edit(&self, doc: DocId, op: EditOp) {
+        let op = Box::new(op);
+        let request = Request::Edit { doc, op };
+        self.send(request, Priority::High, CancelToken::default());
+    }
+
+    /// Asks for the bytes of a changed document (answer: [`Response::Snapshot`]).
+    #[allow(dead_code)] // until the typewriter UI (#12 step 8)
+    pub fn snapshot(&self, doc: DocId) {
+        let request = Request::Snapshot { doc };
+        self.send(request, Priority::Normal, CancelToken::default());
     }
 
     /// The next answer of the worker, waiting for it (the command line `--print`); `None` when
@@ -512,71 +411,21 @@ fn take_print_steps(queue: &mut Vec<Job>, id: PrintId) -> Vec<Request> {
     steps.into_iter().map(|j| j.request).collect()
 }
 
-/// The answer that reports `error` for a job (`None` for jobs that have no answer).
-fn failure(request: &Request, error: PdfError) -> Option<Response> {
-    match request {
-        Request::Open { doc, path, .. } | Request::Unreachable { doc, path } => {
-            Some(Response::Opened {
-                doc: *doc,
-                path: path.clone(),
-                result: Err(error),
-            })
-        }
-        Request::Render(spec) => Some(Response::Rendered {
-            spec: *spec,
-            result: Err(error),
-        }),
-        Request::Thumbnail(spec) => Some(Response::Thumbnail {
-            spec: *spec,
-            result: Err(error),
-        }),
-        Request::Outline { doc } => Some(Response::Outline {
-            doc: *doc,
-            result: Err(error),
-        }),
-        Request::PageText { doc, page } => Some(Response::PageText {
-            doc: *doc,
-            page: *page,
-            result: Err(error),
-        }),
-        Request::CopyText {
-            doc, page, copy, ..
-        } => Some(Response::CopiedText {
-            doc: *doc,
-            copy: *copy,
-            page: *page,
-            result: Err(error),
-        }),
-        Request::Find {
-            doc, page, search, ..
-        } => Some(Response::Found {
-            doc: *doc,
-            page: *page,
-            search: *search,
-            chars: 0,
-            result: Err(error),
-        }),
-        Request::PrintStart { id, .. } => Some(Response::PrintStarted {
-            id: *id,
-            result: Err(error),
-        }),
-        Request::PrintPage { id, .. } => Some(Response::PrintedPage {
-            id: *id,
-            result: Err(error),
-        }),
-        Request::PrintEnd { id } => Some(Response::PrintFinished {
-            id: *id,
-            result: Err(error),
-        }),
-        Request::PrintAbort { .. } | Request::Close { .. } => None,
-    }
-}
-
 /// Runs one job; a panic inside the engine becomes an error answer instead of killing the worker.
 fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Response> {
     let Some(b) = backend else {
         let e = PdfError::Library("the PDF engine did not start".into());
         return failure(&request, e);
+    };
+    // The loaded session moves into the engine, so this job cannot be borrowed like the others.
+    let request = match request {
+        Request::EditLoaded { doc, result } => {
+            let install = || result.and_then(|loaded| b.edit_install(doc, loaded));
+            let result = catch_unwind(AssertUnwindSafe(install))
+                .unwrap_or_else(|_| Err(EditError::Engine(INTERNAL_ERROR.into())));
+            return Some(Response::EditReady { doc, result });
+        }
+        other => other,
     };
     let result = catch_unwind(AssertUnwindSafe(|| match &request {
         Request::Open {
@@ -662,450 +511,20 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             b.close(*doc);
             None
         }
+        Request::Edit { doc, op } => Some(Response::Edited {
+            doc: *doc,
+            result: b.edit(*doc, op),
+        }),
+        Request::Snapshot { doc } => Some(Response::Snapshot {
+            doc: *doc,
+            result: b.snapshot(*doc),
+        }),
+        // Taken out above.
+        Request::EditLoaded { .. } => None,
     }));
-    result.unwrap_or_else(|_| {
-        failure(
-            &request,
-            PdfError::Failed("internal error in the PDF engine".into()),
-        )
-    })
+    result.unwrap_or_else(|_| failure(&request, PdfError::Failed(INTERNAL_ERROR.into())))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::pdf::Tile;
-    use crate::pdf::mock::MockBackend;
-    use std::sync::Mutex;
-    use std::time::Duration;
-
-    fn matcher(query: &str) -> Arc<Matcher> {
-        Arc::new(Matcher::new(query, Default::default()).unwrap())
-    }
-
-    /// A render job for a whole page of `w` x `h` pixels.
-    fn spec(doc: DocId, page: usize, w: u32, h: u32) -> RenderSpec {
-        RenderSpec {
-            doc,
-            page,
-            width: w,
-            height: h,
-            tile: Tile { x: 0, y: 0, w, h },
-            dark: Default::default(),
-        }
-    }
-
-    fn wait_for(svc: &PdfService, mut want: impl FnMut(&Response) -> bool) -> Response {
-        for _ in 0..500 {
-            while let Some(r) = svc.poll() {
-                if want(&r) {
-                    return r;
-                }
-            }
-            thread::sleep(Duration::from_millis(10));
-        }
-        panic!("no matching answer from the worker");
-    }
-
-    #[test]
-    fn open_and_render_roundtrip() {
-        let wakes = Arc::new(AtomicUsize::new(0));
-        let w = wakes.clone();
-        let mut svc = PdfService::start(
-            || Ok(MockBackend::default()),
-            move || {
-                w.fetch_add(1, Ordering::Relaxed);
-            },
-        );
-        let doc = svc.open("a.pdf".into(), None);
-        let Response::Opened { result, .. } =
-            wait_for(&svc, |r| matches!(r, Response::Opened { .. }))
-        else {
-            unreachable!()
-        };
-        assert_eq!(result.unwrap().pages.len(), 3);
-        svc.render(spec(doc, 1, 4, 2), Priority::High);
-        let Response::Rendered { result, .. } =
-            wait_for(&svc, |r| matches!(r, Response::Rendered { .. }))
-        else {
-            unreachable!()
-        };
-        let bmp = result.unwrap();
-        assert_eq!((bmp.width, bmp.height, bmp.rgba.len()), (4, 2, 32));
-        assert!(wakes.load(Ordering::Relaxed) >= 1);
-    }
-
-    /// Waits for the answer to a thumbnail job and to an outline job (they may come in any order).
-    fn thumbnail_and_outline_answers(
-        svc: &PdfService,
-    ) -> (
-        Result<crate::pdf::Bitmap, PdfError>,
-        Result<Vec<crate::pdf::OutlineItem>, PdfError>,
-    ) {
-        let (mut thumbnail, mut outline) = (None, None);
-        while thumbnail.is_none() || outline.is_none() {
-            match wait_for(svc, |r| {
-                matches!(r, Response::Thumbnail { .. } | Response::Outline { .. })
-            }) {
-                Response::Thumbnail { result, .. } => thumbnail = Some(result),
-                Response::Outline { result, .. } => outline = Some(result),
-                _ => unreachable!(),
-            }
-        }
-        (thumbnail.unwrap(), outline.unwrap())
-    }
-
-    /// A thumbnail is answered as a `Thumbnail` (never as a `Rendered` tile) and the outline
-    /// comes back from the engine.
-    #[test]
-    fn thumbnail_and_outline_have_their_own_answers() {
-        let mut svc = PdfService::start(|| Ok(MockBackend::default()), || {});
-        let doc = svc.open("a.pdf".into(), None);
-        wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-        svc.thumbnail(spec(doc, 2, 3, 4));
-        svc.outline(doc);
-        let (thumbnail, outline) = thumbnail_and_outline_answers(&svc);
-        assert_eq!(thumbnail.unwrap().rgba.len(), 48);
-        let outline = outline.unwrap();
-        assert_eq!(outline.len(), 3);
-        assert_eq!(outline[0].children[0].page, Some(1));
-        assert_eq!(outline[2].page, None);
-        // Nothing was answered as a tile.
-        thread::sleep(Duration::from_millis(50));
-        while let Some(r) = svc.poll() {
-            assert!(!matches!(r, Response::Rendered { .. }));
-        }
-    }
-
-    /// A page is searched by its own job, the answer carries the id of the search, and the text of
-    /// a page can be asked for too.
-    #[test]
-    fn find_and_page_text_answers() {
-        let mut svc = PdfService::start(|| Ok(MockBackend::default()), || {});
-        let doc = svc.open("a.pdf".into(), None);
-        wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-        svc.find(doc, 1, 7, matcher("HELLO"), Default::default());
-        match wait_for(&svc, |r| matches!(r, Response::Found { .. })) {
-            Response::Found {
-                page,
-                search,
-                result,
-                ..
-            } => {
-                assert_eq!((page, search), (1, 7));
-                let found = result.unwrap().found;
-                assert_eq!(found.len(), 1);
-                assert_eq!(found[0].hit, crate::pdf::text::Hit { start: 7, len: 5 });
-            }
-            _ => unreachable!(),
-        }
-        svc.page_text(doc, 0);
-        match wait_for(&svc, |r| matches!(r, Response::PageText { .. })) {
-            Response::PageText { result, .. } => assert_eq!(result.unwrap().chars.len(), 11),
-            _ => unreachable!(),
-        }
-        svc.copy_text(doc, 0, 7, 6, usize::MAX);
-        match wait_for(&svc, |r| matches!(r, Response::CopiedText { .. })) {
-            Response::CopiedText { copy, result, .. } => {
-                assert_eq!(copy, 7);
-                assert_eq!(result.unwrap().chars().count(), 5);
-            }
-            _ => unreachable!(),
-        }
-    }
-
-    fn print_settings(printer: &str) -> PrintSettings {
-        PrintSettings {
-            printer: printer.into(),
-            devmode: Vec::new(),
-            scaling: crate::print::Scaling::Fit,
-            annotations: true,
-            auto_rotate: true,
-            job_name: "test".into(),
-            output: None,
-        }
-    }
-
-    /// A print job runs as start, one job per page, end; each step has its own answer, and an
-    /// abort has none but reaches the engine.
-    #[test]
-    fn print_job_runs_page_by_page() {
-        let backend = MockBackend::default();
-        let prints = backend.prints.clone();
-        let mut svc = PdfService::start(move || Ok(backend), || {});
-        let doc = svc.open("a.pdf".into(), None);
-        wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-        svc.print_start(5, doc, print_settings("p"));
-        let r = wait_for(&svc, |r| matches!(r, Response::PrintStarted { .. }));
-        assert!(matches!(
-            r,
-            Response::PrintStarted {
-                id: 5,
-                result: Ok(())
-            }
-        ));
-        for page in [2, 0] {
-            svc.print_page(5, page);
-            let r = wait_for(&svc, |r| matches!(r, Response::PrintedPage { .. }));
-            assert!(matches!(
-                r,
-                Response::PrintedPage {
-                    id: 5,
-                    result: Ok(())
-                }
-            ));
-        }
-        svc.print_end(5);
-        let r = wait_for(&svc, |r| matches!(r, Response::PrintFinished { .. }));
-        assert!(matches!(
-            r,
-            Response::PrintFinished {
-                id: 5,
-                result: Ok(())
-            }
-        ));
-        svc.print_start(6, doc, print_settings("p"));
-        wait_for(&svc, |r| matches!(r, Response::PrintStarted { .. }));
-        svc.print_abort(6);
-        svc.print_start(7, doc, print_settings("broken"));
-        let r = wait_for(&svc, |r| matches!(r, Response::PrintStarted { .. }));
-        assert!(matches!(
-            r,
-            Response::PrintStarted {
-                id: 7,
-                result: Err(_)
-            }
-        ));
-        let log = prints.lock().unwrap().clone();
-        assert_eq!(log, ["start", "page 2", "page 0", "end", "start", "abort"]);
-    }
-
-    /// When the worker is gone, `recv` ends with `None` (the `--print` loop must not hang), also
-    /// with the file check turned on: nothing but the worker holds the answer channel (#58).
-    #[test]
-    fn recv_ends_when_the_worker_is_gone() {
-        let mut svc = PdfService::start(
-            || -> Result<MockBackend, PdfError> { panic!("engine start failed") },
-            || {},
-        );
-        svc.check_before_open(fake_check);
-        svc.open("gone.pdf".into(), None);
-        let (tx, rx) = channel();
-        thread::spawn(move || {
-            let mut answers = 0;
-            while svc.recv().is_some() {
-                answers += 1;
-            }
-            let _ = tx.send(answers);
-        });
-        let answers = rx.recv_timeout(Duration::from_secs(2));
-        assert_eq!(answers, Ok(0), "recv did not end");
-    }
-
-    /// The fake file check of the tests: "gone" files are unreachable, "slow" ones take 300 ms.
-    fn fake_check(path: &std::path::Path) -> std::io::Result<bool> {
-        let name = path.to_string_lossy();
-        if name.contains("slow") {
-            thread::sleep(Duration::from_millis(300));
-        }
-        Ok(!name.contains("gone"))
-    }
-
-    /// A file that cannot be reached is answered without the engine (#58).
-    #[test]
-    fn an_unreachable_file_never_reaches_the_engine() {
-        let backend = MockBackend::default();
-        let docs = backend.docs.clone();
-        let mut svc = PdfService::start(move || Ok(backend), || {});
-        svc.check_before_open(fake_check);
-        let gone = svc.open("gone.pdf".into(), None);
-        let r = wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-        assert!(matches!(
-            r,
-            Response::Opened { doc, result: Err(PdfError::Unreachable), .. } if doc == gone
-        ));
-        let ok = svc.open("a.pdf".into(), None);
-        let r = wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-        assert!(matches!(r, Response::Opened { doc, result: Ok(_), .. } if doc == ok));
-        assert_eq!(*docs.lock().unwrap(), ["open a.pdf"]);
-    }
-
-    /// While a file is being checked the worker serves the other documents (#58).
-    #[test]
-    fn a_slow_check_does_not_hold_up_other_documents() {
-        let mut svc = PdfService::start(|| Ok(MockBackend::default()), || {});
-        svc.check_before_open(fake_check);
-        let a = svc.open("a.pdf".into(), None);
-        wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-        let slow = svc.open("slow.pdf".into(), None);
-        svc.render(spec(a, 0, 2, 2), Priority::High);
-        let first = wait_for(&svc, |r| {
-            matches!(r, Response::Rendered { .. } | Response::Opened { .. })
-        });
-        assert!(matches!(first, Response::Rendered { .. }), "{first:?}");
-        let r = wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-        assert!(matches!(r, Response::Opened { doc, result: Ok(_), .. } if doc == slow));
-    }
-
-    /// A document closed while its file is checked is never opened, and its close never reaches the
-    /// engine before an open (#58: the close of Find in a folder that is stopped).
-    #[test]
-    fn a_close_during_the_check_cancels_the_open() {
-        let backend = MockBackend::default();
-        let docs = backend.docs.clone();
-        let mut svc = PdfService::start(move || Ok(backend), || {});
-        svc.check_before_open(fake_check);
-        let slow = svc.open("slow.pdf".into(), None);
-        svc.close(slow);
-        let a = svc.open("a.pdf".into(), None);
-        wait_for(
-            &svc,
-            |r| matches!(r, Response::Opened { doc, .. } if *doc == a),
-        );
-        thread::sleep(Duration::from_millis(500));
-        assert!(
-            !std::iter::from_fn(|| svc.poll())
-                .any(|r| matches!(r, Response::Opened { doc, .. } if doc == slow))
-        );
-        assert_eq!(*docs.lock().unwrap(), ["open a.pdf"]);
-    }
-
-    /// An abort that overtakes the still queued start of its job drops the start, which is answered
-    /// as cancelled and never reaches the engine (#56); other jobs stay.
-    #[test]
-    fn an_abort_drops_the_queued_start_of_its_job() {
-        let (gate_tx, gate_rx) = channel::<()>();
-        let backend = MockBackend {
-            gate: Some(Mutex::new(gate_rx)),
-            ..Default::default()
-        };
-        let prints = backend.prints.clone();
-        let mut svc = PdfService::start(move || Ok(backend), || {});
-        let doc = svc.open("a.pdf".into(), None);
-        wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-        // The worker is busy with this render while the print requests arrive.
-        svc.render(spec(doc, 0, 1, 1), Priority::Low);
-        thread::sleep(Duration::from_millis(100));
-        svc.print_start(8, doc, print_settings("p"));
-        svc.print_start(9, doc, print_settings("p"));
-        svc.print_abort(8);
-        gate_tx.send(()).unwrap();
-        let r = wait_for(&svc, |r| matches!(r, Response::PrintStarted { id: 8, .. }));
-        assert!(matches!(
-            r,
-            Response::PrintStarted {
-                id: 8,
-                result: Err(PdfError::Cancelled)
-            }
-        ));
-        let r = wait_for(&svc, |r| matches!(r, Response::PrintStarted { id: 9, .. }));
-        assert!(matches!(
-            r,
-            Response::PrintStarted {
-                id: 9,
-                result: Ok(())
-            }
-        ));
-        // Job 8 never started; the engine only saw the (harmless) abort of an unknown id.
-        assert_eq!(*prints.lock().unwrap(), ["abort", "start"]);
-    }
-
-    /// Without an engine the new jobs are answered with the error too (the UI never waits for ever).
-    #[test]
-    fn thumbnail_and_outline_fail_without_an_engine() {
-        let svc = PdfService::start(
-            || -> Result<MockBackend, PdfError> { Err(PdfError::Library("no dll".into())) },
-            || {},
-        );
-        svc.thumbnail(spec(1, 0, 2, 2));
-        svc.outline(1);
-        let (thumbnail, outline) = thumbnail_and_outline_answers(&svc);
-        assert!(matches!(thumbnail, Err(PdfError::Library(_))));
-        assert!(matches!(outline, Err(PdfError::Library(_))));
-    }
-
-    #[test]
-    fn password_error_is_reported() {
-        let mut svc = PdfService::start(|| Ok(MockBackend::default()), || {});
-        svc.open("locked.pdf".into(), None);
-        let Response::Opened { result, .. } =
-            wait_for(&svc, |r| matches!(r, Response::Opened { .. }))
-        else {
-            unreachable!()
-        };
-        assert_eq!(result.unwrap_err(), PdfError::Password);
-    }
-
-    #[test]
-    fn missing_library_fails_every_job_but_keeps_running() {
-        let mut svc = PdfService::start(
-            || -> Result<MockBackend, PdfError> { Err(PdfError::Library("no dll".into())) },
-            || {},
-        );
-        assert!(matches!(
-            wait_for(&svc, |r| matches!(r, Response::Unavailable(_))),
-            Response::Unavailable(PdfError::Library(_))
-        ));
-        svc.open("a.pdf".into(), None);
-        let Response::Opened { result, .. } =
-            wait_for(&svc, |r| matches!(r, Response::Opened { .. }))
-        else {
-            unreachable!()
-        };
-        assert!(matches!(result, Err(PdfError::Library(_))));
-    }
-
-    /// While the worker is busy, an urgent job overtakes older low priority ones and a cancelled
-    /// job is never run.
-    #[test]
-    fn priority_order_and_cancellation() {
-        let (gate_tx, gate_rx) = channel::<()>();
-        let log = Arc::new(Mutex::new(Vec::new()));
-        let backend = MockBackend {
-            gate: Some(Mutex::new(gate_rx)),
-            log: log.clone(),
-            ..Default::default()
-        };
-        let mut svc = PdfService::start(move || Ok(backend), || {});
-        let doc = svc.open("a.pdf".into(), None);
-        wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-        // The first render blocks in the mock until the gate opens.
-        svc.render(spec(doc, 0, 1, 1), Priority::Low);
-        thread::sleep(Duration::from_millis(100));
-        svc.render(spec(doc, 1, 1, 1), Priority::Low);
-        let dropped = svc.render(spec(doc, 2, 1, 1), Priority::Normal);
-        svc.render(spec(doc, 3, 1, 1), Priority::High);
-        dropped.cancel();
-        gate_tx.send(()).unwrap();
-        for _ in 0..3 {
-            wait_for(&svc, |r| matches!(r, Response::Rendered { .. }));
-        }
-        thread::sleep(Duration::from_millis(100));
-        assert_eq!(*log.lock().unwrap(), vec![0, 3, 1]);
-    }
-
-    /// A thumbnail asked for after the pages of a search does not wait for them (#50).
-    #[test]
-    fn a_search_lets_thumbnails_go_first() {
-        let (gate_tx, gate_rx) = channel::<()>();
-        let backend = MockBackend {
-            gate: Some(Mutex::new(gate_rx)),
-            ..Default::default()
-        };
-        let mut svc = PdfService::start(move || Ok(backend), || {});
-        let doc = svc.open("a.pdf".into(), None);
-        wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-        // The worker is busy with this one while the others arrive.
-        svc.render(spec(doc, 0, 1, 1), Priority::High);
-        thread::sleep(Duration::from_millis(100));
-        for page in 0..2 {
-            svc.find(doc, page, 1, matcher("hello"), Default::default());
-        }
-        svc.thumbnail(spec(doc, 1, 1, 1));
-        gate_tx.send(()).unwrap();
-        wait_for(&svc, |r| matches!(r, Response::Rendered { .. }));
-        let next = wait_for(&svc, |_| true);
-        assert!(matches!(next, Response::Thumbnail { .. }), "{next:?}");
-        wait_for(&svc, |r| matches!(r, Response::Found { page: 1, .. }));
-    }
-}
+#[path = "service_tests.rs"]
+mod tests;

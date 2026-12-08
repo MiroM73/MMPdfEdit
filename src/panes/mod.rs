@@ -116,6 +116,8 @@ pub struct PaneContext<'a> {
     pub doc: DocId,
     pub pages: &'a [PageSize],
     pub current_page: usize,
+    /// How often each page was changed: a thumbnail of an older revision is outdated.
+    pub revisions: &'a HashMap<usize, u32>,
     pub state: &'a mut PaneState,
     /// Output: the thumbnails the pane shows now (the shell requests the missing ones and cancels
     /// the requests that are not listed any more).
@@ -186,6 +188,7 @@ mod tests {
                 h: 6,
             },
             dark: Default::default(),
+            revision: 0,
         }
     }
 

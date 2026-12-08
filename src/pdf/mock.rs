@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
+use super::edit::{EditError, EditInfo, EditOp, Edited, Loaded};
 use super::text::PageText;
 use super::{Bitmap, DocId, DocInfo, OutlineItem, PageSize, PdfBackend, PdfError, RenderSpec};
 
@@ -116,6 +117,23 @@ impl PdfBackend for MockBackend {
 
     fn print_abort(&mut self, _id: super::PrintId) {
         self.prints.lock().unwrap().push("abort".into());
+    }
+
+    fn edit_install(&mut self, doc: DocId, loaded: Loaded) -> Result<EditInfo, EditError> {
+        self.docs.lock().unwrap().push(format!("editing {doc}"));
+        Ok(EditInfo {
+            annots: loaded.session.annotations(),
+            certified: loaded.session.certified(),
+        })
+    }
+
+    fn edit(&mut self, doc: DocId, _op: &EditOp) -> Result<Edited, EditError> {
+        self.docs.lock().unwrap().push(format!("edit {doc}"));
+        Ok(Edited {
+            applied: None,
+            pages: vec![0],
+            dirty: true,
+        })
     }
 
     fn close(&mut self, doc: DocId) {

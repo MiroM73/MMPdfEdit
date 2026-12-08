@@ -319,6 +319,7 @@ impl App {
                     view::tiles_in(pw, ph, min.x, min.y, max.x, max.y)
                 };
                 let visible: Vec<Tile> = area_px(viewport);
+                let revision = doc.revision(page);
                 let spec_of = |tile: Tile| RenderSpec {
                     doc: doc.id,
                     page,
@@ -326,12 +327,13 @@ impl App {
                     height: ph,
                     tile,
                     dark,
+                    revision,
                 };
                 // Tiles of the page are still missing (after a zoom step, or scrolled to): the
                 // preview of the page and over it the cached tiles of other zooms stand in,
                 // scaled, so there is no blank page.
                 if visible.iter().any(|t| !doc.tiles.contains(&spec_of(*t))) {
-                    let preview = previews::spec(doc.id, page, doc.pages[page], dark);
+                    let preview = previews::spec(doc.id, page, doc.pages[page], dark, revision);
                     let thumb = thumbnail_of(&doc.pane, page, dark);
                     let texture = match doc.previews.get(&preview) {
                         Some(texture) => Some(texture),
@@ -340,8 +342,14 @@ impl App {
                     if let Some(texture) = texture {
                         paint_texture(ui, texture, on_screen);
                     }
-                    let stand_ins =
-                        view::placeholders(doc.tiles.keys(), doc.id, page, dark, (pw, ph));
+                    let stand_ins = view::placeholders(
+                        doc.tiles.keys(),
+                        doc.id,
+                        page,
+                        dark,
+                        (pw, ph),
+                        revision,
+                    );
                     for old in stand_ins {
                         let frac = view::tile_fractions(old.tile, old.width, old.height);
                         let size = on_screen.size();
@@ -417,10 +425,13 @@ impl App {
         doc.previews.cancel_unwanted(&around, dark);
         if doc.pending.is_empty() {
             let (id, pages, pane) = (doc.id, &doc.pages, &doc.pane);
+            let revisions = &doc.revisions;
+            let revision = |page| revisions.get(&page).copied().unwrap_or(0);
             let next = doc.previews.next(
                 &around,
-                |page| previews::spec(id, page, pages[page], dark),
-                |page| thumbnail_of(pane, page, dark).is_some(),
+                |page| previews::spec(id, page, pages[page], dark, revision(page)),
+                // A thumbnail from before a change does not count.
+                |page| thumbnail_of(pane, page, dark).is_some_and(|s| s.revision == revision(page)),
             );
             if let Some(spec) = next {
                 doc.previews.asked(spec, pdf.thumbnail(spec));
@@ -440,7 +451,8 @@ fn thumbnail_of(pane: &PaneState, page: usize, dark: Dark) -> Option<RenderSpec>
     }
     pane.thumbs
         .keys()
-        .find(|s| s.page == page && s.width == pane.thumb_width_px)
+        .filter(|s| s.page == page && s.width == pane.thumb_width_px)
+        .max_by_key(|s| s.revision)
         .copied()
 }
 

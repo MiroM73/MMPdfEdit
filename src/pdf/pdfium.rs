@@ -16,9 +16,13 @@ use super::{
     Bitmap, DocId, DocInfo, MAX_OUTLINE_DEPTH, MAX_OUTLINE_ITEMS, OutlineItem, PageSize,
     PdfBackend, PdfError, RenderSpec,
     dark::{self, Dark},
+    edit::{self, EditError, EditInfo, EditOp, Edited, Snapshot, Stamp, file_stamp},
     pictures::{self, PictureCache},
     text::{MAX_PAGE_CHARS, PageText, TextChar, TextRect},
 };
+
+#[path = "pdfium_edit.rs"]
+mod editing;
 
 /// Page points are converted to device units of 1/64 point to keep the precision of PDFium's
 /// integer coordinate conversion.
@@ -29,6 +33,8 @@ pub struct PdfiumBackend {
     docs: HashMap<DocId, PdfDocument<'static>>,
     /// How to reopen each document (see [`CACHE_LIMIT`]).
     sources: HashMap<DocId, Source>,
+    /// The documents with an edit session (#12); they are shown from memory.
+    edits: HashMap<DocId, editing::Editing>,
     cache_limit: u64,
     min_pages: usize,
     /// Where the pictures are on the pages rendered dark with the pictures kept.
@@ -52,7 +58,7 @@ struct Source {
     password: Option<String>,
     /// The page count and the file stamp at open: a reopen must find the same document.
     pages: usize,
-    stamp: Option<(u64, std::time::SystemTime)>,
+    stamp: Stamp,
     /// The process memory at the last (re)open.
     baseline: u64,
     /// The pages touched since then; only a document that touched many is worth reopening (the
@@ -62,11 +68,6 @@ struct Source {
 
 /// A document that touched fewer distinct pages than this since its last open is never reopened.
 const MIN_PAGES_TOUCHED: usize = 64;
-
-fn file_stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
-    let meta = std::fs::metadata(path).ok()?;
-    Some((meta.len(), meta.modified().ok()?))
-}
 
 /// The memory the process has committed for itself (private bytes), `None` when it is unknown.
 pub fn process_memory() -> Option<u64> {
@@ -151,6 +152,7 @@ impl PdfiumBackend {
             pdfium,
             docs: HashMap::new(),
             sources: HashMap::new(),
+            edits: HashMap::new(),
             cache_limit: CACHE_LIMIT,
             min_pages: MIN_PAGES_TOUCHED,
             pictures: PictureCache::default(),
@@ -410,11 +412,24 @@ impl PdfBackend for PdfiumBackend {
         self.prints.remove(&id);
     }
 
+    fn edit_install(&mut self, doc: DocId, loaded: edit::Loaded) -> Result<EditInfo, EditError> {
+        self.install_session(doc, loaded)
+    }
+
+    fn edit(&mut self, doc: DocId, op: &EditOp) -> Result<Edited, EditError> {
+        self.apply_edit(doc, op)
+    }
+
+    fn snapshot(&mut self, doc: DocId) -> Result<Snapshot, EditError> {
+        self.edit_snapshot(doc)
+    }
+
     fn close(&mut self, doc: DocId) {
         #[cfg(windows)]
         self.prints.retain(|_, p| p.doc != doc);
         self.docs.remove(&doc);
         self.sources.remove(&doc);
+        self.edits.remove(&doc);
         self.pictures.forget(doc);
     }
 }
@@ -465,8 +480,8 @@ impl PdfiumBackend {
     /// a print job uses the document. A reopen that finds a different file (replaced on disk
     /// meanwhile) or fails keeps the old document; the baseline is reset either way, so a failing
     /// reopen is not retried on every page.
-    ///
-    /// NOTE: documents with unsaved changes (editing issues) must be skipped here.
+    /// A document being edited is reopened from memory (the file with the changes of its
+    /// session), whatever happened to the file on disk.
     fn trim_caches(&mut self, doc: DocId, page: usize) {
         let Some(source) = self.sources.get_mut(&doc) else {
             return;
@@ -485,6 +500,13 @@ impl PdfiumBackend {
         }
         source.touched.clear();
         source.baseline = now;
+        if self.edits.contains_key(&doc) {
+            self.reopen_edited(doc);
+            return;
+        }
+        let Some(source) = self.sources.get(&doc) else {
+            return;
+        };
         let Ok(document) = self
             .pdfium
             .load_pdf_from_file(&source.path, source.password.as_deref())
@@ -633,6 +655,7 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
             height: h,
             tile: Tile { x: 0, y: 0, w, h },
             dark: Default::default(),
+            revision: 0,
         };
         let bitmap = backend.render(&spec).unwrap();
         let red = bitmap
@@ -824,6 +847,7 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
                     h: 1560,
                 },
                 dark: Default::default(),
+                revision: 0,
             };
             let t = std::time::Instant::now();
             let bmp = backend.render(&spec).unwrap();
@@ -873,6 +897,7 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
                 h: 130,
             },
             dark: Default::default(),
+            revision: 0,
         };
         backend.render(&spec).unwrap();
         assert_eq!(backend.reopens, 0, "the old document is kept");
@@ -899,6 +924,7 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
                 h: 100,
             },
             dark: Default::default(),
+            revision: 0,
         };
         // The normal limit is far away: nothing is reopened.
         backend.render(&spec).unwrap();
@@ -943,6 +969,7 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
             height: h,
             tile: Tile { x: 0, y: 0, w, h },
             dark: Default::default(),
+            revision: 0,
         };
         let bmp = backend.render(&whole(1, 0, 200, 100)).unwrap();
         assert_eq!((bmp.width, bmp.height), (200, 100));
@@ -1121,6 +1148,7 @@ trailer<</Root 1 0 R/Size 7>>
                     height: h,
                     tile,
                     dark,
+                    revision: 0,
                 })
                 .unwrap()
         };
@@ -1263,6 +1291,7 @@ trailer<</Root 1 0 R/Size 11>>
                         h: height,
                     },
                     dark: Dark::KeepImages,
+                    revision: 0,
                 })
                 .unwrap()
         };

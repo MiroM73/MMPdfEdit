@@ -590,8 +590,8 @@ Taken from RusTrace (`update.rs`, `http.rs`) with the window of MM PortLens (`ap
 
 ## Typewriter (issue #12, in work)
 
-The plan and the write path are in `docs/issues/11-typewriter.md`. Done so far: steps 1 and 2 and the part
-of step 3 that needs no PDFium (nothing in the program calls them yet).
+The plan and the write path are in `docs/issues/11-typewriter.md`. Done so far: steps 1-5, the engine side
+and the worker (the UI does not call it yet).
 
 - **Coordinates** (`pdf/annot.rs`): annotations are kept in *view* coordinates (as the viewer shows the page);
   `PageGeometry` converts to PDF user space with the visible box (crop box cut to the media box) and
@@ -624,3 +624,18 @@ of step 3 that needs no PDFium (nothing in the program calls them yet).
 - **Refused files** (`EditSession::load`): no `%PDF` at offset 0, unreadable, cross-reference table rebuilt by
   scanning, still encrypted. A DocMDP certification that forbids annotations is only reported (`certified()`).
 - An update keeps the old bytes: deleted or replaced text stays recoverable in the saved file.
+- **Worker** (`pdf/protocol.rs`, `pdf/pdfium_edit.rs`): `PdfService::prepare_edit` reads and parses the file on
+  a thread of its own (as #58: it needs no PDFium) and hands the session to the worker, so the service keeps
+  path and password of every open document in memory. The worker refuses a file changed on disk since it was
+  opened, a document whose permissions forbid annotations or whose page count differs, and then shows it **from
+  memory** (`Composite`: base + tail, read without copying). Every change rebuilds the tail and reopens the
+  document; page size and annotation count are compared with the session on the first change of a page, the
+  count after every change – a mismatch takes the change back. Edits are not allowed while the document is
+  printed; the cache trim of #26 reopens an edited document from memory.
+- **Reading base + tail:** `pdfium-render`'s read callback calls `read` once per block, so `Composite::read`
+  must fill the whole buffer across the boundary (the planning spike did not).
+- **Showing changes:** `RenderSpec::revision` counts the changes of a page (`DocView::revisions`); tiles and
+  thumbnails of the older revision stand in until the new ones arrive.
+- **Memory:** an edited document holds the file twice (PDFium's reader and `lopdf`) plus the parsed objects,
+  about three times its size.
+

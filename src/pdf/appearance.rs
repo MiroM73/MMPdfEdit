@@ -52,6 +52,12 @@ pub struct Font {
     subset: bool,
 }
 
+impl std::fmt::Debug for Font {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Font({})", self.name)
+    }
+}
+
 impl Font {
     /// `index` picks the face of a font collection (`.ttc`), 0 otherwise.
     pub fn new(data: Arc<Vec<u8>>, index: u32) -> Result<Self, FontError> {

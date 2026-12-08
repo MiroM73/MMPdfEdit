@@ -1,0 +1,273 @@
+//! What the UI and the PDF worker say to each other: the jobs, their answers, and the answer
+//! that reports a job as failed.
+
+#![allow(dead_code)] // edit jobs: until the typewriter UI (#12 step 8)
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+use super::edit::{EditError, EditInfo, EditOp, Edited, Loaded, Snapshot};
+use super::text::{Matcher, PageFound, PageText};
+use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfError, PrintId, RenderSpec};
+use crate::print::PrintSettings;
+
+/// Cancels a queued job: the worker skips it when it is cancelled before it started.
+#[derive(Clone, Debug, Default)]
+pub struct CancelToken(Arc<AtomicBool>);
+
+impl CancelToken {
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+/// How urgent a job is; the worker always runs the most urgent queued job next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Priority {
+    /// What is on the screen now (visible pages).
+    High,
+    /// Pages next to the visible ones.
+    Normal,
+    /// Thumbnails and page previews.
+    Low,
+    /// Search: many jobs are queued at once and all of them can wait.
+    Background,
+}
+
+#[derive(Debug)]
+pub enum Request {
+    Open {
+        doc: DocId,
+        path: PathBuf,
+        password: Option<String>,
+    },
+    /// The check of [`PdfService::check_before_open`] found the file unreachable: the worker only
+    /// answers `Opened` with [`PdfError::Unreachable`], the engine is not asked. (The worker stays
+    /// the only sender of answers, so `recv` still ends when it is gone.)
+    Unreachable {
+        doc: DocId,
+        path: PathBuf,
+    },
+    Render(RenderSpec),
+    /// A thumbnail of a page: rendered like a tile, but answered with [`Response::Thumbnail`], so
+    /// the UI can never mistake it for a tile of the view (and a failed thumbnail never fails the
+    /// document).
+    Thumbnail(RenderSpec),
+    Outline {
+        doc: DocId,
+    },
+    /// The characters of a page with their boxes (selection, copy, highlighting the hits).
+    PageText {
+        doc: DocId,
+        page: usize,
+    },
+    /// The text of the characters `from..=to` of a page, for copying a selection that spans more
+    /// pages than the UI keeps; one job per page, `copy` is the id of the copy.
+    CopyText {
+        doc: DocId,
+        page: usize,
+        copy: u64,
+        from: usize,
+        to: usize,
+    },
+    /// Searches one page. The UI sends one such job per page and the next one when the answer
+    /// came, so a long search never blocks the view for more than one page; `search` is the id
+    /// of the search (answers of an older one are ignored).
+    Find {
+        doc: DocId,
+        page: usize,
+        search: u64,
+        /// Compiled once for the whole search.
+        matcher: Arc<Matcher>,
+        /// The hits of the search so far (see [`Matcher::find_with_snippets`]).
+        claimed: Arc<AtomicUsize>,
+    },
+    /// Opens the printer and the document of a print job (see `PdfBackend::print_start`). The UI
+    /// sends one [`Request::PrintPage`] at a time, so a long job never blocks the view and can be
+    /// cancelled between pages.
+    PrintStart {
+        id: PrintId,
+        doc: DocId,
+        settings: PrintSettings,
+    },
+    PrintPage {
+        id: PrintId,
+        page: usize,
+    },
+    PrintEnd {
+        id: PrintId,
+    },
+    /// Cancels a job; has no answer.
+    PrintAbort {
+        id: PrintId,
+    },
+    /// A document was read for editing (by the thread of `PdfService::prepare_edit`, #12).
+    EditLoaded {
+        doc: DocId,
+        result: Result<Loaded, EditError>,
+    },
+    /// One change of an annotation. Edits are never cancelled and run in the order they were sent.
+    Edit {
+        doc: DocId,
+        op: Box<EditOp>,
+    },
+    /// The bytes of a document with its changes, to be written to a file.
+    Snapshot {
+        doc: DocId,
+    },
+    Close {
+        doc: DocId,
+    },
+}
+
+#[derive(Debug)]
+pub(super) struct Job {
+    pub(super) request: Request,
+    pub(super) priority: Priority,
+    pub(super) cancel: CancelToken,
+}
+
+#[derive(Debug)]
+pub enum Response {
+    /// The engine started; `engine` is its name.
+    Ready { engine: String },
+    /// The engine could not start (e.g. `pdfium.dll` is missing); every job will fail with this.
+    Unavailable(PdfError),
+    Opened {
+        doc: DocId,
+        path: PathBuf,
+        result: Result<DocInfo, PdfError>,
+    },
+    Rendered {
+        spec: RenderSpec,
+        result: Result<Bitmap, PdfError>,
+    },
+    Thumbnail {
+        spec: RenderSpec,
+        result: Result<Bitmap, PdfError>,
+    },
+    Outline {
+        doc: DocId,
+        result: Result<Vec<OutlineItem>, PdfError>,
+    },
+    PageText {
+        doc: DocId,
+        page: usize,
+        result: Result<PageText, PdfError>,
+    },
+    CopiedText {
+        doc: DocId,
+        copy: u64,
+        page: usize,
+        result: Result<String, PdfError>,
+    },
+    Found {
+        doc: DocId,
+        page: usize,
+        search: u64,
+        /// Characters on the page (0 for a page without text, or one that could not be read).
+        chars: usize,
+        result: Result<PageFound, PdfError>,
+    },
+    PrintStarted {
+        id: PrintId,
+        result: Result<(), PdfError>,
+    },
+    PrintedPage {
+        id: PrintId,
+        result: Result<(), PdfError>,
+    },
+    PrintFinished {
+        id: PrintId,
+        result: Result<(), PdfError>,
+    },
+    EditReady {
+        doc: DocId,
+        result: Result<EditInfo, EditError>,
+    },
+    Edited {
+        doc: DocId,
+        result: Result<Edited, EditError>,
+    },
+    Snapshot {
+        doc: DocId,
+        result: Result<Snapshot, EditError>,
+    },
+}
+
+/// The answer that reports `error` for a job (`None` for jobs that have no answer).
+pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
+    match request {
+        Request::Open { doc, path, .. } | Request::Unreachable { doc, path } => {
+            Some(Response::Opened {
+                doc: *doc,
+                path: path.clone(),
+                result: Err(error),
+            })
+        }
+        Request::Render(spec) => Some(Response::Rendered {
+            spec: *spec,
+            result: Err(error),
+        }),
+        Request::Thumbnail(spec) => Some(Response::Thumbnail {
+            spec: *spec,
+            result: Err(error),
+        }),
+        Request::Outline { doc } => Some(Response::Outline {
+            doc: *doc,
+            result: Err(error),
+        }),
+        Request::PageText { doc, page } => Some(Response::PageText {
+            doc: *doc,
+            page: *page,
+            result: Err(error),
+        }),
+        Request::CopyText {
+            doc, page, copy, ..
+        } => Some(Response::CopiedText {
+            doc: *doc,
+            copy: *copy,
+            page: *page,
+            result: Err(error),
+        }),
+        Request::Find {
+            doc, page, search, ..
+        } => Some(Response::Found {
+            doc: *doc,
+            page: *page,
+            search: *search,
+            chars: 0,
+            result: Err(error),
+        }),
+        Request::PrintStart { id, .. } => Some(Response::PrintStarted {
+            id: *id,
+            result: Err(error),
+        }),
+        Request::PrintPage { id, .. } => Some(Response::PrintedPage {
+            id: *id,
+            result: Err(error),
+        }),
+        Request::PrintEnd { id } => Some(Response::PrintFinished {
+            id: *id,
+            result: Err(error),
+        }),
+        Request::EditLoaded { doc, .. } => Some(Response::EditReady {
+            doc: *doc,
+            result: Err(EditError::Engine(error.to_string())),
+        }),
+        Request::Edit { doc, .. } => Some(Response::Edited {
+            doc: *doc,
+            result: Err(EditError::Engine(error.to_string())),
+        }),
+        Request::Snapshot { doc } => Some(Response::Snapshot {
+            doc: *doc,
+            result: Err(EditError::Engine(error.to_string())),
+        }),
+        Request::PrintAbort { .. } | Request::Close { .. } => None,
+    }
+}

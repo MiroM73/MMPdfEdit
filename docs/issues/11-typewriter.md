@@ -98,19 +98,17 @@ MIT / Apache-2.0. Add them and their dependencies to `THIRD-PARTY-NOTICES.txt`.
      returns the map key -> `ObjectId`; after a save (#14) it ties the keys to the new base.
    - **Grown box:** `appearance` clips what does not fit, so apply `FreeText::grown_to` and keep the grown
      rectangle in the model, so file, model and undo agree.
-3. **Partly done:** unreadable, damaged and certified files are handled by the session; the checks against
-   PDFium (page count, page size, annotation count, permissions) come with step 4.
-   **Documents that must not be edited** (tool disabled, message in the status bar): lopdf cannot load the
+3. **Done.** **Documents that must not be edited** (tool disabled, message in the status bar): lopdf cannot load the
    file; its page count or the page's annotation count differ from PDFium's; the xref was recovered by
    scanning (`xref_start == 0`, an update would have no `/Prev`); the permissions of an encrypted file
    forbid annotations. After each edit compare the annotation count of the page through PDFium; if wrong,
    drop the edit and report it.
-4. **Worker protocol** – *advisor checkpoint before writing it.* Requests: annotations of a page, apply an
+4. **Done.** **Worker protocol** – *advisor checkpoint before writing it.* Requests: annotations of a page, apply an
    operation, hide / show one annotation (a tail rebuild without a change, used while its text is edited),
    save a copy to a new path. Answer to an edit: page, new page revision, dirty flag. Never
    cancelled. The password stays on the worker (`Source`), as now.
    `PdfBackend` gets these methods; extend `mock.rs`.
-5. **Showing the change.** `RenderSpec` gets the page revision, so tiles, previews and thumbnails are
+5. **Done.** **Showing the change.** `RenderSpec` gets the page revision, so tiles, previews and thumbnails are
    rendered again; the old ones stay as placeholders (#24) until the new ones arrive – no white flash.
    Check every place that builds or compares a `RenderSpec` (`viewer.rs`, `previews.rs`, `thumbnails.rs`,
    `view.rs`, `panes/mod.rs`). Annotations are rendered by default (`render_annotations`), add a backend

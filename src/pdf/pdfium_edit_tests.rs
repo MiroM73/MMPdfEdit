@@ -1,0 +1,233 @@
+//! Editing through the whole engine and the worker. Skipped without `pdfium.dll`.
+
+use std::io::{Read, Seek, SeekFrom};
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use eframe::egui::FontDefinitions;
+
+use super::*;
+use crate::pdf::annot::FreeText;
+use crate::pdf::appearance::Font;
+use crate::pdf::dark::Dark;
+use crate::pdf::edit::load_file;
+use crate::pdf::pdfium::lock_engine;
+use crate::pdf::service::{PdfService, Response};
+use crate::pdf::text::TextRect;
+use crate::pdf::{PdfBackend, RenderSpec, Tile};
+
+const PAGE: &str = "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj
+";
+
+/// A one-page file with a correct cross-reference table (a session refuses a rebuilt one).
+fn file() -> Vec<u8> {
+    let mut out = PAGE.as_bytes().to_vec();
+    let at = |needle: &str| PAGE.find(needle).unwrap();
+    let offsets = [at("1 0 obj"), at("2 0 obj"), at("3 0 obj")];
+    let xref = out.len();
+    out.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+    for offset in offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    let trailer = format!("trailer\n<</Size 4/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n");
+    out.extend_from_slice(trailer.as_bytes());
+    out
+}
+
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new(name: &str) -> Self {
+        let name = format!("mmpdfedit-edit-{name}-{}.pdf", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, file()).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn font() -> Font {
+    let fonts = FontDefinitions::default();
+    let bytes = fonts.font_data["Ubuntu-Light"]
+        .font
+        .as_ref()
+        .as_ref()
+        .to_vec();
+    Font::new(Arc::new(bytes), 0).unwrap()
+}
+
+fn add(text: &str) -> EditOp {
+    EditOp::Apply {
+        key: None,
+        after: Some(FreeText {
+            page: 0,
+            rect: TextRect {
+                x0: 10.0,
+                y0: 10.0,
+                x1: 190.0,
+                y1: 40.0,
+            },
+            text: text.into(),
+            font: font().name().into(),
+            size: 16.0,
+            color: [0; 3],
+            fill: None,
+            border: None,
+        }),
+        font: Some(font()),
+    }
+}
+
+/// Dark pixels of the page, rendered like a tile of the view.
+fn ink(backend: &mut PdfiumBackend, doc: u64) -> usize {
+    let spec = RenderSpec {
+        doc,
+        page: 0,
+        width: 200,
+        height: 100,
+        tile: Tile {
+            x: 0,
+            y: 0,
+            w: 200,
+            h: 100,
+        },
+        dark: Dark::Off,
+        revision: 0,
+    };
+    let bitmap = backend.render(&spec).unwrap();
+    bitmap.rgba.chunks(4).filter(|p| p[0] < 128).count()
+}
+
+fn backend() -> Option<PdfiumBackend> {
+    PdfiumBackend::load()
+        .inspect_err(|e| eprintln!("skipped, no PDFium: {e}"))
+        .ok()
+}
+
+#[test]
+fn an_added_text_appears_in_a_tile_and_can_be_hidden() {
+    let _engine = lock_engine();
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    let temp = Temp::new("tile");
+    backend.open(1, &temp.0, None).unwrap();
+    assert_eq!(ink(&mut backend, 1), 0);
+    // Not before the session is there.
+    assert_eq!(
+        backend.edit(1, &add("x")).unwrap_err(),
+        EditError::NoSuchTarget
+    );
+    backend
+        .edit_install(1, load_file(&temp.0, None).unwrap())
+        .unwrap();
+    let edited = backend.edit(1, &add("Ahoj žaba")).unwrap();
+    assert!(edited.dirty);
+    assert_eq!(edited.pages, [0]);
+    let key = edited.applied.unwrap().key;
+    let with_text = ink(&mut backend, 1);
+    assert!(with_text > 50, "{with_text}");
+
+    backend.edit(1, &EditOp::Hide(Some(key))).unwrap();
+    assert_eq!(ink(&mut backend, 1), 0);
+    // The saved bytes hold the hidden text.
+    let snapshot = backend.snapshot(1).unwrap();
+    assert!(!snapshot.tail.is_empty());
+    assert_eq!(ink(&mut backend, 1), 0);
+    backend.edit(1, &EditOp::Hide(None)).unwrap();
+    assert_eq!(ink(&mut backend, 1), with_text);
+
+    // The caches are dropped: the changes stay, though the file on disk is gone.
+    std::fs::remove_file(&temp.0).unwrap();
+    backend.min_pages = 1;
+    backend.cache_limit = 0;
+    assert_eq!(ink(&mut backend, 1), with_text);
+    assert!(backend.reopens > 0);
+    assert_eq!(ink(&mut backend, 1), with_text);
+    backend.close(1);
+    assert!(backend.edits.is_empty());
+}
+
+#[test]
+fn a_file_changed_on_disk_is_not_edited() {
+    let _engine = lock_engine();
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    let temp = Temp::new("changed");
+    backend.open(2, &temp.0, None).unwrap();
+    let mut longer = file();
+    longer.extend_from_slice(b"% more\n");
+    std::fs::write(&temp.0, longer).unwrap();
+    let loaded = load_file(&temp.0, None).unwrap();
+    assert_eq!(
+        backend.edit_install(2, loaded).unwrap_err(),
+        EditError::Changed
+    );
+}
+
+/// The way the program does it: the session is read on its own thread, edits are answered in order.
+#[test]
+fn the_worker_prepares_and_edits() {
+    let _engine = lock_engine();
+    if backend().is_none() {
+        return;
+    }
+    let temp = Temp::new("worker");
+    let mut service = PdfService::start(PdfiumBackend::load, || {});
+    let doc = service.open(temp.0.clone(), None);
+    service.prepare_edit(doc);
+    let wait = |wanted: fn(&Response) -> bool| {
+        let end = Instant::now() + Duration::from_secs(10);
+        loop {
+            while let Some(answer) = service.poll() {
+                if wanted(&answer) {
+                    return answer;
+                }
+            }
+            assert!(Instant::now() < end, "no answer");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let ready = wait(|r| matches!(r, Response::EditReady { .. }));
+    assert!(matches!(ready, Response::EditReady { result: Ok(_), .. }));
+    service.edit(doc, add("one"));
+    service.edit(doc, add("two"));
+    service.snapshot(doc);
+    let first = wait(|r| matches!(r, Response::Edited { .. }));
+    let second = wait(|r| matches!(r, Response::Edited { .. }));
+    let key = |r: &Response| match r {
+        Response::Edited { result, .. } => result.as_ref().unwrap().applied.as_ref().unwrap().key,
+        _ => unreachable!(),
+    };
+    assert!(key(&first) < key(&second));
+    let Response::Snapshot { result, .. } = wait(|r| matches!(r, Response::Snapshot { .. })) else {
+        unreachable!()
+    };
+    assert!(!result.unwrap().tail.is_empty());
+}
+
+#[test]
+fn a_read_goes_on_from_the_base_into_the_update() {
+    let mut both = Composite {
+        base: Arc::new(b"abc".to_vec()),
+        tail: Arc::new(b"defg".to_vec()),
+        position: 0,
+    };
+    let mut buffer = [0; 5];
+    assert_eq!(both.read(&mut buffer).unwrap(), 5);
+    assert_eq!(&buffer, b"abcde");
+    assert_eq!(both.read(&mut buffer).unwrap(), 2);
+    assert_eq!(&buffer[..2], b"fg");
+    both.seek(SeekFrom::End(-2)).unwrap();
+    assert_eq!(both.read(&mut buffer).unwrap(), 2);
+    assert_eq!(both.read(&mut buffer).unwrap(), 0);
+}

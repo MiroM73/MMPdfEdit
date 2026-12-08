@@ -299,6 +299,7 @@ fn render(backend: &mut PdfiumBackend, doc: u64, bytes: &[u8]) -> Bitmap {
                 h: height,
             },
             dark: Dark::Off,
+            revision: 0,
         })
         .unwrap();
     backend.close(doc);

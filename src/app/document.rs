@@ -57,6 +57,22 @@ pub(in crate::app) struct DocView {
     pub caret: Option<TextPos>,
     pub find: search::FindState,
     pub reveal: Option<search::Reveal>,
+    /// How often each page was changed (editing, #12); pages that were not are not listed.
+    pub revisions: HashMap<usize, u32>,
+}
+
+impl DocView {
+    /// The `revision` of the render jobs of a page.
+    pub fn revision(&self, page: usize) -> u32 {
+        self.revisions.get(&page).copied().unwrap_or(0)
+    }
+
+    /// A page looks different now: it is rendered again (the old pictures stand in meanwhile).
+    #[allow(dead_code)] // until the typewriter UI (#12 step 8)
+    pub fn page_changed(&mut self, page: usize) {
+        *self.revisions.entry(page).or_insert(0) += 1;
+        self.pane.thumb_failed.remove(&page);
+    }
 }
 
 /// A document tab. Without `doc` the tab is not shown yet: it is being opened, waits for its first
@@ -257,6 +273,7 @@ impl DocView {
             caret: None,
             find: search::FindState::default(),
             reveal: None,
+            revisions: HashMap::new(),
         }
     }
 }
@@ -396,6 +413,10 @@ impl App {
                 Response::Unavailable(e) => {
                     self.info(t!("error.pdf_engine", error = e));
                 }
+                // Asked for by the typewriter (#12 step 8).
+                Response::EditReady { .. }
+                | Response::Edited { .. }
+                | Response::Snapshot { .. } => {}
                 Response::Opened { doc, path, result } => {
                     if !self.folder_opened(doc, &result) {
                         self.document_opened(doc, path, result);
@@ -580,6 +601,10 @@ impl App {
         if preview {
             doc.previews.insert(spec, texture, bmp.rgba.len());
         } else {
+            // The pictures from before a change of the page are not needed any more.
+            doc.pane
+                .thumbs
+                .retain(|k| k.page != spec.page || k.revision >= spec.revision);
             doc.pane.thumbs.insert(spec, texture, bmp.rgba.len());
         }
     }
