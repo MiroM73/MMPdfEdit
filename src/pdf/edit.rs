@@ -23,11 +23,24 @@ use crate::pdf::annot::{Access, Annot, PageGeometry};
 use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance};
 use crate::pdf::edit_parse as parse;
 
+mod scan;
 mod write;
+use scan::scan;
 use write::{SkipWriter, dictionary_of, pdf_date};
 
 /// Identifies one annotation for the life of a session.
 pub type AnnotKey = u64;
+
+/// What a file says about an annotation besides its value.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[allow(dead_code)] // for the Comments pane (#13 step 4)
+pub struct Meta {
+    pub author: String,
+    /// `/M` as written: a PDF date.
+    pub modified: String,
+    /// The annotation this one replies to.
+    pub parent: Option<AnnotKey>,
+}
 
 /// An annotation of the document, as the UI needs it.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +48,7 @@ pub struct Listed {
     pub key: AnnotKey,
     pub annot: Annot,
     pub access: Access,
+    pub meta: Meta,
 }
 
 /// The result of [`EditSession::apply`].
@@ -205,6 +219,7 @@ struct Entry {
     original: Option<Annot>,
     current: Option<Annot>,
     access: Access,
+    meta: Meta,
     /// `/NM`, set when the annotation is made.
     name: String,
     /// `/M`, set by every change (building the update again keeps it).
@@ -268,54 +283,9 @@ impl EditSession {
             return Err(EditError::Encrypted);
         }
         let certified = parse::certified_against_annotations(&doc);
-        let mut pages = Vec::new();
-        let mut entries = BTreeMap::new();
-        let mut next_key = 1;
-        for (index, id) in doc.get_pages().into_values().enumerate() {
-            let dict = doc
-                .get_dictionary(id)
-                .map_err(|e| EditError::Unreadable(e.to_string()))?;
-            let geometry = parse::page_geometry(&doc, dict);
-            let array = dict.get(b"Annots").ok().and_then(|o| o.as_reference().ok());
-            let annots = dict
-                .get(b"Annots")
-                .ok()
-                .and_then(|o| parse::resolve(&doc, o))
-                .and_then(|o| o.as_array().ok())
-                .cloned()
-                .unwrap_or_default();
-            for (at, object) in annots.iter().enumerate() {
-                let Some(dict) = parse::resolve(&doc, object).and_then(|o| o.as_dict().ok()) else {
-                    continue;
-                };
-                let Some(parsed) = parse::free_text(&doc, dict, index, geometry) else {
-                    continue;
-                };
-                entries.insert(
-                    next_key,
-                    Entry {
-                        page: index,
-                        slot: Some(Slot {
-                            index: at,
-                            id: object.as_reference().ok(),
-                            dict: dict.clone(),
-                        }),
-                        original: Some(parsed.note.clone().into()),
-                        current: Some(parsed.note.into()),
-                        access: parsed.access,
-                        name: String::new(),
-                        modified: String::new(),
-                    },
-                );
-                next_key += 1;
-            }
-            pages.push(Page {
-                id,
-                geometry,
-                annots,
-                array,
-            });
-        }
+        let (pages, entries) = scan(&doc)?;
+        // New annotations are numbered after those of the file.
+        let next_key = entries.keys().next_back().map_or(1, |key| key + 1);
         let base = Arc::new(bytes);
         let inc = IncrementalDocument::create_from(base.to_vec(), doc);
         Ok(Self {
@@ -358,6 +328,7 @@ impl EditSession {
                     key,
                     annot: e.current.clone()?,
                     access: e.access,
+                    meta: e.meta.clone(),
                 })
             })
             .collect()
@@ -407,6 +378,10 @@ impl EditSession {
         };
         let original = entry.and_then(|e| e.original.clone());
         let mut after = after;
+        // Not even deleted. (Asking for what it is already changes nothing.)
+        if entry.is_some_and(|e| e.access == Access::View) && after != original {
+            return Err(EditError::NotEditable);
+        }
         // Going back to the base needs no font and changes nothing.
         if let Some(annot) = after.as_mut().filter(|a| original.as_ref() != Some(*a)) {
             let page = annot.page();
@@ -424,6 +399,10 @@ impl EditSession {
                         .ok_or_else(|| EditError::UnknownFont(note.font.clone()))?;
                     let lines = font.layout(&note.text, note.size, note.text_width()).len();
                     note.rect = note.grown_to(lines, font.line_height(note.size));
+                }
+                // Cannot be written yet (#13 steps 3 and 4).
+                Annot::Markup(_) | Annot::Note(_) | Annot::Other(_) => {
+                    return Err(EditError::NotEditable);
                 }
             }
         }
@@ -447,6 +426,7 @@ impl EditSession {
                         original: None,
                         current: after.clone(),
                         access: Access::Full,
+                        meta: Meta::default(),
                         name: format!("mm-{nanos:x}-{key}"),
                         modified: pdf_date(now),
                     },
@@ -586,6 +566,10 @@ impl EditSession {
                     let rotate = page.geometry.rotate;
                     let ap = appearance(&mut update, note, font, &fonts[&note.font], rotate);
                     dictionary_of(entry, note, page, ap)
+                }
+                // `apply` lets none of them differ from the file.
+                Annot::Markup(_) | Annot::Note(_) | Annot::Other(_) => {
+                    return Err(EditError::NotEditable);
                 }
             };
             update.set_object(ids[&key], dict);

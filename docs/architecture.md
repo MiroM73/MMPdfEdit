@@ -605,9 +605,18 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
   hash of name, font file size and glyphs, so the same texts give the same bytes. A missing character is drawn as `.notdef`
   and reported by `Font::missing`.
 - Tests use the Ubuntu font that egui carries, so they run without installed fonts (Linux CI too).
-- **Types** (`pdf/annot.rs`): session, worker protocol and UI carry `Annot` (so far only `Text(FreeText)`;
-  more kinds come with #13) and `Access`, what may be done with it (`Full`, or `Delete` only). Code about text
-  boxes alone (appearance, editor on the page, style bar) is typed to `FreeText`.
+- **Types** (`pdf/annot.rs`): session, worker protocol and UI carry `Annot` – `Text(FreeText)`, `Markup`
+  (highlight, underline, strikeout), `Note` (`/Text`) or `Other` (listed, never drawn: squiggly, shapes, ink,
+  stamps ...) – and `Access`, what may be done with it: `Full`, `Comment`, `Delete`, `View`. A value holds only
+  what the user can change; author, date and reply parent are in `Listed::meta`. Code about text boxes alone
+  (appearance, editor on the page, style bar) is typed to `FreeText`.
+- **Writing is still FreeText only:** `apply` refuses any other value that differs from the file (it can be
+  deleted) and refuses everything, deleting too, for `View`.
+- **Scan** (`pdf/edit/scan.rs`): the only place that numbers the annotations of a file. Links, form fields,
+  popups, hidden and NoView annotations get no key. `/IRT` becomes the key of the parent; a circle of replies
+  has none. Read-only and locked annotations are `View`, locked contents `Delete`, marked text that runs at an
+  angle `Comment` (its corners could not be written back). `/QuadPoints` come in different orders: the bounds
+  of each four corners are taken.
 - **Groups:** the worker gets a list of `Change`s (`EditSession::apply_group`): all of them or none, one
   rebuild of the document and one undo step. Every page of a group is checked before anything is changed; a
   mismatch afterwards takes the whole group back (`revert`) and answers with one error.
@@ -620,8 +629,8 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
 - **Foreign annotations:** all unknown keys of a dictionary survive a rewrite; a dictionary written directly
   into `/Annots` becomes an object of its own when it is changed; deleting removes the `/Popup` entry too. Boxes
   with something our appearance cannot draw (callout, cloudy or dashed border, centred / right text, mixed rich
-  text, opacity, text turned against the page, locked contents) can only be deleted. Hidden, read-only and
-  locked ones are not offered at all.
+  text, opacity, text turned against the page, locked contents) can only be deleted. Read-only and
+  locked ones are left alone (the typewriter does not select them), hidden ones are not read.
 - **What is written:** `/Contents` (UTF-16, CR line breaks), `/DA` with `/Helv`, `/DS`, the private `/MMFont`
   (PostScript name, to read our style back), `/BS` and `/Border` always (otherwise a reader may draw its
   default 1 pt border), `/IT /FreeTextTypeWriter` for a box without fill and border, `/Rotate` on turned pages,

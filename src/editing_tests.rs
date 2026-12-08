@@ -280,6 +280,7 @@ fn a_box_that_can_only_be_deleted_is_not_moved_or_typed_in() {
             key: 1,
             annot: note.into(),
             access: Access::Delete,
+            meta: Default::default(),
         }],
         certified: false,
         stamp: None,
@@ -353,6 +354,33 @@ fn the_fonts_of_the_outbox_are_known_before_it_is_sent() {
     edit.answered(&Err(EditError::Printing));
     edit.delete_selected();
     assert!(edit.outbox_fonts(replace).is_empty(), "nothing to draw");
+}
+
+#[test]
+fn a_read_only_box_is_left_alone() {
+    let (mut edit, _) = ready();
+    let Some(Annot::Text(fixed)) = word("fixed", 20.0).after else {
+        panic!("not a text box");
+    };
+    edit.ready(EditInfo {
+        annots: vec![Listed {
+            key: 1,
+            annot: fixed.into(),
+            access: Access::View,
+            meta: Default::default(),
+        }],
+        certified: false,
+        stamp: None,
+    });
+    assert_eq!(edit.hit(0, 20.0, 30.0), None);
+    // Even if it got selected, it is not deleted.
+    edit.active = Active::Selected(1);
+    edit.delete_selected();
+    assert!(edit.take_outbox(|_| None).is_empty());
+    // A click on it starts a new box.
+    edit.active = Active::Idle;
+    click(&mut edit, 20.0, 30.0);
+    assert!(matches!(edit.active, Active::Typing(_)));
 }
 
 /// The one change of the one request in an outbox.

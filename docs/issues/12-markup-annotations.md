@@ -96,13 +96,17 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
 1. Refactoring only: the splits above, `Annot` with the single variant `Text`, change groups. No visible
    change; all tests of #12 / #14 pass. **Checkpoint: advisor on the types and the protocol before the code,
    and on the diff after it.**
-2. Parsing of all kinds and the listing job (**checkpoint before it: new worker protocol**). Tests with
+2. Parsing of all kinds and the one function that numbers them (`pdf/edit/scan.rs`). Tests with
    dictionaries written by hand after a local file of PDF-XChange Editor that has every kind, including a
    highlight on a page turned by 90°: read its `/QuadPoints` and settle decision 9 with it.
 3. Writing markup and notes (`pdf/markup.rs`). Test as in #12: render with PDFium and compare pixels, all
    four rotations on a cropped page; check that `annot_count` of PDFium matches the session.
    **Checkpoint: advisor, before the UI is built on it.**
-4. Comments pane: list, jump to, delete, edit comment, colour.
+4. Comments pane: list, jump to, delete, edit comment, colour. It starts with the **listing job** of
+   decision 4 (**checkpoint before it: new worker protocol**; moved from step 2, nothing used it there):
+   a thread as `prepare_edit` runs `scan`, the worker checks stamp and page count and answers (with the
+   session's list when there is one; the UI ignores a listing once the session is ready). Ask only for the
+   active tab while the pane is shown, one at a time.
 5. Highlight / Underline / Strikeout: rectangles of the selection (**checkpoint before it: the copy walk
    and its protocol**), commands, tools, ribbon, icons.
 6. Sticky Note tool, selecting on the page, Preferences (author).
@@ -133,14 +137,15 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
 - Check how PDFium treats NoZoom / NoRotate when rendering tiles; if it ignores them, the note simply
   scales with the page – do not draw a second layer for it.
 
-### Notes for step 2 (from the review of step 1)
-- One function decides which annotations get a key and in what order; the listing job and
-  `EditSession::load` both call it.
-- Until a kind can be written (step 3) or commented (step 4), `apply` refuses everything but deleting it,
-  with a real error – no `unreachable!()` in `tail()`.
+### Notes
 - **No file made by another program goes into the repository** (agreed with the owner). The PDF-XChange
   Editor file stays local: read how it writes the annotations, check the parser against it once, and write
   those structures into the tests by hand, as small synthetic files without names, paths or metadata.
+- **Still open before step 3:** the check against a file of PDF-XChange Editor (two-line highlight,
+  underline, strikeout, note with a reply; highlight and note on a turned page): `/QuadPoints` order,
+  `/CA` and blend mode of its highlights, where the `/Rect` of a note is; record the answers at decision 9.
+- Step 4: a `/Text` with `/IRT` and `/RT /Group` is part of its parent, one with `/State` is a review
+  state (Accepted ...). Both are listed as replies now; decide whether the pane shows them differently.
 
 ### Decided by the owner (2026-12-08)
 - The author field is **empty** by default: no personal data is written into files unless a name is

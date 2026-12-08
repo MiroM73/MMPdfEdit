@@ -151,10 +151,54 @@ pub struct Border {
     pub color: [u8; 3],
 }
 
-/// An annotation of a page, as the program understands it. Comments of other kinds join with #13.
+/// An annotation of a page, as the program understands it (the comments of #13). It holds what the
+/// user can change; who made it and when is not part of the value.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Annot {
     Text(FreeText),
+    Markup(Markup),
+    Note(StickyNote),
+    Other(Other),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MarkupKind {
+    Highlight,
+    Underline,
+    StrikeOut,
+}
+
+/// Marked text.
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)] // for drawing and the Comments pane (#13 steps 3 and 4)
+pub struct Markup {
+    pub page: usize,
+    pub kind: MarkupKind,
+    /// One per line of marked text, in view coordinates.
+    pub quads: Vec<TextRect>,
+    pub color: [u8; 3],
+    pub comment: String,
+}
+
+/// A note shown as a small icon (`/Text`). A reply to another annotation is one too.
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)] // for drawing and the Comments pane (#13 steps 3 and 4)
+pub struct StickyNote {
+    pub page: usize,
+    pub rect: TextRect,
+    pub color: [u8; 3],
+    pub comment: String,
+}
+
+/// A comment of a kind the program does not draw: shapes, ink, stamps ...
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)] // for the Comments pane (#13 step 4)
+pub struct Other {
+    pub page: usize,
+    pub rect: TextRect,
+    /// `/Subtype`, e.g. "Ink".
+    pub subtype: String,
+    pub comment: String,
 }
 
 impl Annot {
@@ -162,6 +206,9 @@ impl Annot {
     pub fn page(&self) -> usize {
         match self {
             Self::Text(text) => text.page,
+            Self::Markup(markup) => markup.page,
+            Self::Note(note) => note.page,
+            Self::Other(other) => other.page,
         }
     }
 
@@ -169,6 +216,7 @@ impl Annot {
     pub fn as_text(&self) -> Option<&FreeText> {
         match self {
             Self::Text(text) => Some(text),
+            Self::Markup(_) | Self::Note(_) | Self::Other(_) => None,
         }
     }
 }
@@ -184,8 +232,13 @@ impl From<FreeText> for Annot {
 pub enum Access {
     /// Everything: it is drawn by us when it changes.
     Full,
-    /// It can only be deleted: it has something we cannot draw, or its contents are locked.
+    /// Its comment can be changed and it can be deleted, but we do not draw it.
+    Comment,
+    /// It can only be deleted: a text box with something we cannot draw (its comment is the drawn
+    /// text), or locked contents.
     Delete,
+    /// It is only shown: read-only or locked.
+    View,
 }
 
 /// A text written on a page (a FreeText annotation).

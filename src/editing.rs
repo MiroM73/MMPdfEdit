@@ -4,7 +4,7 @@
 //!
 //! All positions are view coordinates of a page (points, origin top left, y down).
 
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use crate::pdf::annot::{Access, Annot, FreeText};
 use crate::pdf::edit::{AnnotKey, Applied, Change, EditError, EditInfo, Edited, Stamp};
@@ -33,6 +33,9 @@ impl Cost for Step {
     fn bytes(&self) -> usize {
         let heap = |a: &Option<Annot>| match a {
             Some(Annot::Text(note)) => note.text.len() + note.font.len(),
+            Some(Annot::Markup(m)) => m.comment.len() + std::mem::size_of_val(&m.quads[..]),
+            Some(Annot::Note(note)) => note.comment.len(),
+            Some(Annot::Other(other)) => other.comment.len() + other.subtype.len(),
             None => 0,
         };
         let changes: usize = self
@@ -75,8 +78,9 @@ pub struct DocEdit {
     /// Why the file could not be prepared for editing.
     pub failure: Option<EditError>,
     notes: BTreeMap<AnnotKey, Note>,
-    /// Annotations that can only be deleted (also after the deletion was undone).
-    locked: HashSet<AnnotKey>,
+    /// What may be done with the annotations that do not allow everything (kept while one is
+    /// deleted, for undo).
+    restricted: HashMap<AnnotKey, Access>,
     pub active: Active,
     history: UndoStack<Step>,
     waiting: VecDeque<Waiting>,
@@ -103,7 +107,7 @@ impl Default for DocEdit {
             phase: Phase::Off,
             failure: None,
             notes: BTreeMap::new(),
-            locked: HashSet::new(),
+            restricted: HashMap::new(),
             active: Active::Idle,
             history: UndoStack::new(HISTORY_BYTES),
             waiting: VecDeque::new(),
@@ -194,11 +198,11 @@ impl DocEdit {
     pub fn ready(&mut self, info: EditInfo) {
         self.phase = Phase::Ready;
         self.stamp = info.stamp;
-        self.locked = info
+        self.restricted = info
             .annots
             .iter()
             .filter(|a| a.access != Access::Full)
-            .map(|a| a.key)
+            .map(|a| (a.key, a.access))
             .collect();
         self.notes = info
             .annots
@@ -390,11 +394,8 @@ impl DocEdit {
     fn take(&mut self, applied: &Applied) {
         match &applied.after {
             Some(annot) => {
-                let access = if self.locked.contains(&applied.key) {
-                    Access::Delete
-                } else {
-                    Access::Full
-                };
+                let access = self.restricted.get(&applied.key).copied();
+                let access = access.unwrap_or(Access::Full);
                 let note = Note {
                     annot: annot.clone(),
                     access,

@@ -13,7 +13,7 @@ The files of `src/` and the conventions of the code.
 | `src/pdf/` | PDF engine: `mod.rs` (`PdfBackend` trait, types), `pdfium.rs` (PDFium), `service.rs` (worker thread, jobs), `mock.rs` (tests) |
 | `src/pdf/annot.rs` | text annotations: their data, view <-> PDF user space (page box, rotation), line breaks (pure, tested) |
 | `src/pdf/appearance.rs` (tests: `appearance_tests.rs`) | the embedded font subset and the appearance stream of a text annotation (`lopdf` objects) |
-| `src/pdf/edit.rs`, `edit/write.rs`, `edit_parse.rs` (tests: `edit_tests.rs`) | the edit session: text annotations of a file, changes written as one incremental update (`lopdf`) |
+| `src/pdf/edit.rs`, `edit/scan.rs`, `edit/write.rs`, `edit_parse.rs` (tests: `edit_tests.rs`) | the edit session: comment annotations of a file, changes written as one incremental update (`lopdf`) |
 | `src/pdf/protocol.rs`, `src/pdf/pdfium_edit.rs` | requests / answers of the PDF worker; showing an edited document from memory |
 | `src/view.rs` | zoom, page layout, visible tiles (pure, tested) |
 | `src/pdf/dark.rs` | night reading: lightness inversion of a rendered tile (pure, tested), picture rectangles kept |

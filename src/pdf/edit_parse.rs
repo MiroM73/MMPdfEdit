@@ -1,9 +1,12 @@
-//! Reading what a file already holds (#12): inherited page boxes and the FreeText annotations of
+//! Reading what a file already holds (#12, #13): inherited page boxes and the comment annotations of
 //! other programs (and our own, written earlier). Pure: `lopdf` objects in, plain data out.
 
 use lopdf::{Dictionary, Document, Object};
 
-use crate::pdf::annot::{Access, Border, FreeText, PADDING, PageGeometry, Rotation, UserRect};
+use crate::pdf::annot::{
+    Access, Annot, Border, FreeText, Markup, MarkupKind, Other, PADDING, PageGeometry, Rotation,
+    StickyNote, UserRect,
+};
 use crate::pdf::text::TextRect;
 
 /// How far the `/Parent` chain of a page is followed; a damaged file may contain a cycle.
@@ -251,11 +254,153 @@ pub fn mixed_styles(rich: &str) -> bool {
     false
 }
 
-/// A FreeText annotation as the program understands it.
+/// An annotation as the program understands it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parsed {
-    pub note: FreeText,
+    pub annot: Annot,
     pub access: Access,
+}
+
+/// The kinds that are listed but never drawn. Links, form fields and popups are no comments.
+const OTHER_KINDS: [&[u8]; 12] = [
+    b"Line",
+    b"Square",
+    b"Circle",
+    b"Polygon",
+    b"PolyLine",
+    b"Squiggly",
+    b"Ink",
+    b"Stamp",
+    b"Caret",
+    b"FileAttachment",
+    b"Sound",
+    b"Redact",
+];
+
+/// How far two coordinates of a quad may differ and still be on one straight line.
+const STRAIGHT: f32 = 0.5;
+const YELLOW: [u8; 3] = [255, 255, 0];
+const RED: [u8; 3] = [255, 0, 0];
+
+/// The rectangles of `/QuadPoints` and whether all of them are upright. Programs write the four
+/// corners in different orders, so the bounds are taken.
+fn quads(
+    doc: &Document,
+    dict: &Dictionary,
+    geometry: PageGeometry,
+) -> Option<(Vec<TextRect>, bool)> {
+    let values = dict.get(b"QuadPoints").ok().and_then(|o| numbers(doc, o))?;
+    let (corners, rest) = values.as_chunks::<8>();
+    if corners.is_empty() || !rest.is_empty() {
+        return None;
+    }
+    let mut upright = true;
+    let list = corners
+        .iter()
+        .map(|q| {
+            let xs = [q[0], q[2], q[4], q[6]];
+            let ys = [q[1], q[3], q[5], q[7]];
+            let low = |v: [f32; 4]| v.into_iter().fold(f32::MAX, f32::min);
+            let high = |v: [f32; 4]| v.into_iter().fold(f32::MIN, f32::max);
+            let on_edge = |v: [f32; 4]| {
+                let (a, b) = (low(v), high(v));
+                v.iter()
+                    .all(|n| (n - a).abs() <= STRAIGHT || (n - b).abs() <= STRAIGHT)
+            };
+            upright &= on_edge(xs) && on_edge(ys);
+            geometry.rect_to_view(UserRect::new(low(xs), low(ys), high(xs), high(ys)))
+        })
+        .collect();
+    Some((list, upright))
+}
+
+/// Reads an annotation of the page `page`. `None` when it is not a comment the user can see.
+pub fn annotation(
+    doc: &Document,
+    dict: &Dictionary,
+    page: usize,
+    geometry: PageGeometry,
+) -> Option<Parsed> {
+    let subtype = get(doc, dict, b"Subtype")?.as_name().ok()?;
+    let flags = get(doc, dict, b"F")
+        .and_then(|o| o.as_i64().ok())
+        .unwrap_or(0);
+    if flags & (HIDDEN | NO_VIEW) != 0 {
+        return None;
+    }
+    let rect = rectangle(doc, dict.get(b"Rect").ok()?)?;
+    let comment = || unix_lines(&text(doc, dict, b"Contents").unwrap_or_default());
+    let color = |default| {
+        dict.get(b"C")
+            .ok()
+            .and_then(|o| numbers(doc, o))
+            .and_then(|v| colour(&v))
+            .unwrap_or(default)
+    };
+    let markup = |kind, default| {
+        let view = geometry.rect_to_view(rect);
+        let (quads, upright) = quads(doc, dict, geometry).unwrap_or((vec![view], true));
+        let access = if upright {
+            Access::Full
+        } else {
+            Access::Comment
+        };
+        let markup = Markup {
+            page,
+            kind,
+            quads,
+            color: color(default),
+            comment: comment(),
+        };
+        (Annot::Markup(markup), access)
+    };
+    let (annot, access) = match subtype {
+        b"FreeText" => {
+            let (note, drawable) = free_text(doc, dict, page, geometry, rect);
+            let access = if drawable {
+                Access::Full
+            } else {
+                Access::Delete
+            };
+            (Annot::Text(note), access)
+        }
+        b"Highlight" => markup(MarkupKind::Highlight, YELLOW),
+        b"Underline" => markup(MarkupKind::Underline, RED),
+        b"StrikeOut" => markup(MarkupKind::StrikeOut, RED),
+        b"Text" => {
+            let note = StickyNote {
+                page,
+                rect: geometry.rect_to_view(rect),
+                color: color(YELLOW),
+                comment: comment(),
+            };
+            (Annot::Note(note), Access::Full)
+        }
+        kind if OTHER_KINDS.contains(&kind) => {
+            let other = Other {
+                page,
+                rect: geometry.rect_to_view(rect),
+                subtype: String::from_utf8_lossy(kind).into_owned(),
+                comment: comment(),
+            };
+            (Annot::Other(other), Access::Comment)
+        }
+        _ => return None,
+    };
+    let access = if flags & (READ_ONLY | LOCKED) != 0 {
+        Access::View
+    } else if flags & LOCKED_CONTENTS != 0 {
+        Access::Delete
+    } else {
+        access
+    };
+    Some(Parsed { annot, access })
+}
+
+/// Who made an annotation and when (`/T`, `/M`), both empty when the file does not say.
+pub fn author_and_date(doc: &Document, dict: &Dictionary) -> (String, String) {
+    let read = |key| text(doc, dict, key).unwrap_or_default();
+    (read(b"T"), read(b"M"))
 }
 
 /// Width of the border and whether it is a plain solid line. Without `/BS` and `/Border` there is
@@ -282,25 +427,14 @@ fn border(doc: &Document, dict: &Dictionary) -> (f32, bool) {
     }
 }
 
-/// Reads an annotation of the page `page`. `None` when it is not a FreeText the user can see and
-/// change (another kind, hidden, read-only, locked, without a rectangle).
-pub fn free_text(
+/// A FreeText annotation and whether our appearance can draw all it has.
+fn free_text(
     doc: &Document,
     dict: &Dictionary,
     page: usize,
     geometry: PageGeometry,
-) -> Option<Parsed> {
-    let subtype = get(doc, dict, b"Subtype")?.as_name().ok()?;
-    if subtype != b"FreeText" {
-        return None;
-    }
-    let flags = get(doc, dict, b"F")
-        .and_then(|o| o.as_i64().ok())
-        .unwrap_or(0);
-    if flags & (HIDDEN | NO_VIEW | READ_ONLY | LOCKED) != 0 {
-        return None;
-    }
-    let rect = rectangle(doc, dict.get(b"Rect").ok()?)?;
+    rect: UserRect,
+) -> (FreeText, bool) {
     let da = text(doc, dict, b"DA").map(|s| default_appearance(&s));
     let ds = text(doc, dict, b"DS").map(|s| default_style(&s));
     let (da, ds) = (da.unwrap_or_default(), ds.unwrap_or_default());
@@ -344,20 +478,8 @@ pub fn free_text(
     let rich = text(doc, dict, b"RC").is_some_and(|rc| mixed_styles(&rc));
     let contents = unix_lines(&text(doc, dict, b"Contents").unwrap_or_default());
 
-    // Something our appearance cannot draw, or locked contents.
-    let delete_only = callout
-        || cloudy
-        || aligned
-        || faded
-        || turned
-        || rich
-        || (outline.is_some() && !solid)
-        || flags & LOCKED_CONTENTS != 0;
-    let access = if delete_only {
-        Access::Delete
-    } else {
-        Access::Full
-    };
+    let special =
+        callout || cloudy || aligned || faded || turned || rich || (outline.is_some() && !solid);
     let mut rect = geometry.rect_to_view(rect);
     // Typewriter boxes of other programs (PDF-XChange Editor) have no padding: ours is added around
     // them, so that their text stays where it is and wraps as before.
@@ -373,19 +495,17 @@ pub fn free_text(
             y1: rect.y1 + PADDING,
         };
     }
-    Some(Parsed {
-        note: FreeText {
-            page,
-            rect,
-            text: contents,
-            font: own_font.or(ds.font).unwrap_or_default(),
-            size,
-            color,
-            fill,
-            border: outline,
-        },
-        access,
-    })
+    let note = FreeText {
+        page,
+        rect,
+        text: contents,
+        font: own_font.or(ds.font).unwrap_or_default(),
+        size,
+        color,
+        fill,
+        border: outline,
+    };
+    (note, !special)
 }
 
 /// Whether the document is certified in a way that does not allow new annotations (`/DocMDP` with

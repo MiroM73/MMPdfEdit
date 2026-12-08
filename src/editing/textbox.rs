@@ -2,7 +2,7 @@
 
 use super::DocEdit;
 use crate::pdf::PageSize;
-use crate::pdf::annot::{FreeText, PADDING};
+use crate::pdf::annot::{Access, FreeText, PADDING};
 use crate::pdf::appearance::Font;
 use crate::pdf::edit::AnnotKey;
 use crate::pdf::text::TextRect;
@@ -140,9 +140,11 @@ impl DocEdit {
             .iter()
             .rev()
             .find(|(_, n)| {
-                n.annot
-                    .as_text()
-                    .is_some_and(|t| t.page == page && contains(t.rect, x, y))
+                // A read-only box is part of the page: a click there starts a new one.
+                n.access != Access::View
+                    && n.annot
+                        .as_text()
+                        .is_some_and(|t| t.page == page && contains(t.rect, x, y))
             })
             .map(|(&key, _)| key)
     }
@@ -215,7 +217,7 @@ impl DocEdit {
             return;
         };
         let same_page = self.notes.get(key).is_some_and(|n| n.annot.page() == page);
-        if same_page && !self.locked.contains(key) {
+        if same_page && !self.restricted.contains_key(key) {
             *now = handle.drag(*start, x - from.0, y - from.1, size);
         }
     }
@@ -342,7 +344,12 @@ impl DocEdit {
     }
 
     pub fn delete_selected(&mut self) {
-        if let Active::Selected(key) = self.active {
+        if let Active::Selected(key) = self.active
+            && self
+                .notes
+                .get(&key)
+                .is_some_and(|n| n.access != Access::View)
+        {
             self.active = Active::Idle;
             self.change(Some(key), None);
         }

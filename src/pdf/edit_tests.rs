@@ -8,7 +8,7 @@ use pdfium_render::prelude::*;
 
 use super::write::utf16;
 use super::*;
-use crate::pdf::annot::FreeText;
+use crate::pdf::annot::{FreeText, MarkupKind};
 use crate::pdf::pdfium::{PdfiumBackend, lock_engine};
 use crate::pdf::text::TextRect;
 use lopdf::{StringFormat, dictionary};
@@ -660,10 +660,143 @@ fn a_foreign_typewriter_box_gets_our_padding_around_it() {
             dict.set("MMFont", lopdf::Object::Name(b"Calibri".to_vec()));
         }
         let doc = lopdf::Document::new();
-        let parsed = crate::pdf::edit_parse::free_text(&doc, &dict, 0, geometry).unwrap();
-        parsed.note.rect.x1 - parsed.note.rect.x0
+        let parsed = crate::pdf::edit_parse::annotation(&doc, &dict, 0, geometry).unwrap();
+        let rect = text(&parsed.annot).rect;
+        rect.x1 - rect.x0
     };
     assert_eq!(width("FreeTextTypewriter", false), 154.5);
     assert_eq!(width("FreeTextTypeWriter", true), 150.0);
     assert_eq!(width("FreeText", false), 150.0);
+}
+
+/// One comment of every sort, as other programs write them (made up, not taken from a file).
+fn comments() -> Vec<u8> {
+    let objects = [
+        // 4: two lines marked, the corners in the order readers use.
+        "<</Type/Annot/Subtype/Highlight/Rect[10 150 110 180]/C[1 1 0]/T(Reviewer)\
+         /M(D:20260102030405Z)/Contents(Look\\rhere)\
+         /QuadPoints[10 180 110 180 10 168 110 168 10 162 60 162 10 150 60 150]>>",
+        // 5: the corners in the order of the specification.
+        "<</Type/Annot/Subtype/Underline/Rect[10 100 110 112]\
+         /QuadPoints[10 100 110 100 110 112 10 112]>>",
+        // 6: marked text that runs at an angle.
+        "<</Type/Annot/Subtype/StrikeOut/Rect[10 60 110 100]\
+         /QuadPoints[10 60 100 80 95 95 5 75]>>",
+        // 7, 8: a note and its popup.
+        "<</Type/Annot/Subtype/Text/Rect[200 160 220 180]/Contents(Note)/Popup 8 0 R>>",
+        "<</Type/Annot/Subtype/Popup/Rect[0 0 10 10]/Parent 7 0 R>>",
+        // 9: a reply to it.
+        "<</Type/Annot/Subtype/Text/Rect[200 160 220 180]/Contents(Reply)/IRT 7 0 R>>",
+        // 10: a drawing.
+        "<</Type/Annot/Subtype/Ink/Rect[200 20 260 60]/InkList[[200 20 260 60]]>>",
+        // 11: locked, 12: its contents locked.
+        "<</Type/Annot/Subtype/FreeText/Rect[10 20 100 40]/Contents(fixed)/F 132>>",
+        "<</Type/Annot/Subtype/Square/Rect[10 20 100 40]/F 512>>",
+        // 13 to 15: no comments, or not shown.
+        "<</Type/Annot/Subtype/Link/Rect[0 0 10 10]>>",
+        "<</Type/Annot/Subtype/Widget/Rect[0 0 10 10]>>",
+        "<</Type/Annot/Subtype/Highlight/Rect[0 0 10 10]/F 2>>",
+        // 16, 17: replies to each other.
+        "<</Type/Annot/Subtype/Text/Rect[0 0 20 20]/IRT 17 0 R>>",
+        "<</Type/Annot/Subtype/Text/Rect[0 0 20 20]/IRT 16 0 R>>",
+    ];
+    let list: String = (4..4 + objects.len())
+        .map(|n| format!("{n} 0 R "))
+        .collect();
+    by_hand(&format!("/Annots[{list}]"), &objects, 0)
+}
+
+#[test]
+fn every_kind_of_comment_is_listed() {
+    let s = session(&comments(), None);
+    let listed = s.annotations();
+    let seen: Vec<(&str, Access)> = listed
+        .iter()
+        .map(|l| {
+            let kind = match &l.annot {
+                Annot::Text(_) => "text",
+                Annot::Markup(m) => match m.kind {
+                    MarkupKind::Highlight => "highlight",
+                    MarkupKind::Underline => "underline",
+                    MarkupKind::StrikeOut => "strikeout",
+                },
+                Annot::Note(_) => "note",
+                Annot::Other(o) => &o.subtype,
+            };
+            (kind, l.access)
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("highlight", Access::Full),
+            ("underline", Access::Full),
+            ("strikeout", Access::Comment),
+            ("note", Access::Full),
+            ("note", Access::Full),
+            ("Ink", Access::Comment),
+            ("text", Access::View),
+            ("Square", Access::Delete),
+            ("note", Access::Full),
+            ("note", Access::Full),
+        ]
+    );
+    let first = &listed[0];
+    assert_eq!(first.meta.author, "Reviewer");
+    assert_eq!(first.meta.modified, "D:20260102030405Z");
+    let Annot::Markup(highlight) = &first.annot else {
+        panic!("{first:?}");
+    };
+    assert_eq!(highlight.comment, "Look\nhere");
+    assert_eq!(highlight.color, [255, 255, 0]);
+    // The page is 200 high: view coordinates run downwards.
+    assert_eq!(
+        highlight.quads,
+        [rect(10.0, 20.0, 110.0, 32.0), rect(10.0, 38.0, 60.0, 50.0)]
+    );
+    let Annot::Markup(underline) = &listed[1].annot else {
+        panic!("{:?}", listed[1]);
+    };
+    assert_eq!(underline.quads, [rect(10.0, 88.0, 110.0, 100.0)]);
+    // The reply knows its parent; a circle of replies has none.
+    let parents: Vec<Option<AnnotKey>> = listed.iter().map(|l| l.meta.parent).collect();
+    assert_eq!(parents[4], Some(listed[3].key));
+    assert!(
+        parents
+            .iter()
+            .enumerate()
+            .all(|(i, p)| i == 4 || p.is_none())
+    );
+}
+
+#[test]
+fn comments_that_cannot_be_written_yet_can_only_be_deleted() {
+    let base = comments();
+    let mut s = session(&base, None);
+    let listed = s.annotations();
+    let (highlight, locked) = (&listed[0], &listed[6]);
+    let Annot::Markup(mut changed) = highlight.annot.clone() else {
+        panic!("{highlight:?}");
+    };
+    changed.comment = "new".into();
+    assert_eq!(
+        s.apply(Some(highlight.key), Some(Annot::Markup(changed.clone()))),
+        Err(EditError::NotEditable)
+    );
+    assert_eq!(
+        s.apply(None, Some(Annot::Markup(changed))),
+        Err(EditError::NotEditable)
+    );
+    // A read-only one is not even deleted.
+    assert_eq!(s.apply(Some(locked.key), None), Err(EditError::NotEditable));
+    assert!(s.tail().unwrap().bytes.is_empty());
+
+    let deleted = s.apply(Some(highlight.key), None).unwrap();
+    assert!(!s.tail().unwrap().bytes.is_empty());
+    s.revert(&[deleted]);
+    assert!(s.tail().unwrap().bytes.is_empty());
+
+    // New annotations are numbered after those of the file.
+    let added = s.apply(None, Some(note(0, "mine"))).unwrap();
+    assert!(listed.iter().all(|l| l.key < added.key));
 }
