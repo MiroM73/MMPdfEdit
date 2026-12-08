@@ -119,8 +119,9 @@ struct Entry {
     original: Option<FreeText>,
     current: Option<FreeText>,
     editable: bool,
-    /// `/NM`, `/M`: set once, so the same state gives the same bytes.
+    /// `/NM`, set when the annotation is made.
     name: String,
+    /// `/M`, set by every change (building the update again keeps it).
     modified: String,
 }
 

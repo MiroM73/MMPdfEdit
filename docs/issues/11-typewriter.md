@@ -76,7 +76,8 @@ MIT / Apache-2.0. Add them and their dependencies to `THIRD-PARTY-NOTICES.txt`.
    tail, shared by all annotations that use it; subset name with a six-letter prefix.
    A character the font does not have: `/Contents` keeps it, the appearance shows `.notdef`, the editor
    says which characters are missing.
-2. **Edit session** (`edit.rs`). Operations are `before: Option<Annot>` / `after: Option<Annot>` under a
+2. **Done** (except the measurement on the real large book: the file is still needed, `probe_session` in
+   `edit_tests.rs` takes it). **Edit session** (`edit.rs`). Operations are `before: Option<Annot>` / `after: Option<Annot>` under a
    session-local key (so undo is the swap, and keys survive a save). Reading existing annotations: keep
    every unknown dictionary key; keep the original dictionary of a deleted one so undo restores it;
    `/Annots` may be direct, indirect or missing, and an entry may be a direct dictionary. Deleting removes
@@ -97,7 +98,9 @@ MIT / Apache-2.0. Add them and their dependencies to `THIRD-PARTY-NOTICES.txt`.
      returns the map key -> `ObjectId`; after a save (#14) it ties the keys to the new base.
    - **Grown box:** `appearance` clips what does not fit, so apply `FreeText::grown_to` and keep the grown
      rectangle in the model, so file, model and undo agree.
-3. **Documents that must not be edited** (tool disabled, message in the status bar): lopdf cannot load the
+3. **Partly done:** unreadable, damaged and certified files are handled by the session; the checks against
+   PDFium (page count, page size, annotation count, permissions) come with step 4.
+   **Documents that must not be edited** (tool disabled, message in the status bar): lopdf cannot load the
    file; its page count or the page's annotation count differ from PDFium's; the xref was recovered by
    scanning (`xref_start == 0`, an update would have no `/Prev`); the permissions of an encrypted file
    forbid annotations. After each edit compare the annotation count of the page through PDFium; if wrong,

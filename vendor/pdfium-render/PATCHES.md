@@ -5,4 +5,7 @@ Only `src/`, `Cargo.toml`, `build.rs` and the licence were copied (no `include/`
 
 - `src/pdf/document/page.rs`: `PdfPage::page_handle()` is `pub` instead of `pub(crate)`. Needed to hand
   the `FPDF_PAGE` to `FPDF_RenderPage` for printing into a device context (issue #10).
+- `src/pdf/document/permissions.rs`: `PdfPermissions::annotation_bit()` added. The existing
+  `can_add_or_modify_text_annotations()` returns an error for AES-256 files (security handler revision 5 / 6),
+  and the typewriter must know whether it may annotate them (issue #12).
 - `src/lib.rs`: `#![allow(warnings)]`, so the build output only shows our own warnings.

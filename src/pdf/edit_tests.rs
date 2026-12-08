@@ -537,11 +537,33 @@ fn probe_session() {
     println!(
         "session: {:?}, +{} MB, {} pages",
         start.elapsed(),
-        memory() - before,
+        memory().saturating_sub(before),
         s.page_count()
     );
     s.apply(None, Some(note(0, SLOVAK))).unwrap();
     let start = std::time::Instant::now();
     let tail = s.tail().unwrap();
     println!("update: {:?}, {} bytes", start.elapsed(), tail.bytes.len());
+}
+
+/// The rule the worker applies to encrypted files: the annotation bit as PDFium reports it, which
+/// is set for everybody who opened the file with the owner password.
+#[test]
+fn only_the_owner_may_annotate_a_restricted_file() {
+    let _engine = lock_engine();
+    if let Err(e) = PdfiumBackend::load() {
+        eprintln!("skipped, no PDFium: {e}");
+        return;
+    }
+    let pdfium = crate::pdf::pdfium::shared();
+    let may = |bytes: &[u8], password| {
+        let doc = pdfium.load_pdf_from_byte_slice(bytes, password).unwrap();
+        doc.permissions().annotation_bit()
+    };
+    for aes256 in [false, true] {
+        let bytes = encrypted(aes256, "heslo", Permissions::all() - Permissions::ANNOTABLE);
+        assert!(!may(&bytes, Some("heslo")), "aes256 {aes256}");
+        assert!(may(&bytes, Some("owner")), "aes256 {aes256}");
+    }
+    assert!(may(&saved(document(1, 0)), None));
 }

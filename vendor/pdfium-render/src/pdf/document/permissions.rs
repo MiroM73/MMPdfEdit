@@ -76,6 +76,13 @@ impl<'a> PdfPermissions<'a> {
         } as u32)
     }
 
+    /// MM PdfEdit patch: the "add or modify annotations" bit alone. The method below fails for
+    /// security handlers of revision 5 and 6 (AES-256), which this crate does not know.
+    pub fn annotation_bit(&self) -> bool {
+        self.get_permissions_bits()
+            .contains(FpdfPermissions::CAN_ANNOTATE_AND_FORM_FILL_BIT_6)
+    }
+
     /// Returns the revision of the standard security handler used by the containing [PdfDocument].
     /// As of PDF version 1.7, possible revision numbers are 2, 3, or 4.
     pub fn security_handler_revision(&self) -> Result<PdfSecurityHandlerRevision, PdfiumError> {

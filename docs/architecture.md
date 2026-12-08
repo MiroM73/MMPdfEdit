@@ -590,8 +590,8 @@ Taken from RusTrace (`update.rs`, `http.rs`) with the window of MM PortLens (`ap
 
 ## Typewriter (issue #12, in work)
 
-The plan and the write path are in `docs/issues/11-typewriter.md`. Done so far: steps 1-3, the engine side
-without the worker (nothing in the program calls it yet).
+The plan and the write path are in `docs/issues/11-typewriter.md`. Done so far: steps 1 and 2 and the part
+of step 3 that needs no PDFium (nothing in the program calls them yet).
 
 - **Coordinates** (`pdf/annot.rs`): annotations are kept in *view* coordinates (as the viewer shows the page);
   `PageGeometry` converts to PDF user space with the visible box (crop box cut to the media box) and
