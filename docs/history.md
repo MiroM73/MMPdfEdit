@@ -109,6 +109,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
   on an unreachable share stay (#57).
 - 2026-12-07: a file on a server that does not answer no longer stops the loading of all other tabs for ~20 s:
   it is checked on its own thread first, and its tab says the file is missing or its share does not answer (#58).
+- 2026-12-08: a long status bar message no longer runs under the page navigation and zoom controls: it ends
+  with "…" (the whole text is in its tooltip), and the administrator warning shrinks to a warning sign when
+  both do not fit (#59).
 
 ## Open ideas
 

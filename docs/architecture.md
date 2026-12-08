@@ -268,6 +268,11 @@ HDC printing and page handles).
 - **Status bar** (`app/statusbar.rs`): messages and warnings on the left; on the right first / previous /
   page number box (type a number + Enter) / "of N" / next / last, then zoom out, a logarithmic slider
   (10-800 %), zoom in and the percentage. Only shown for an open document.
+  The controls are laid out first (right to left) and the messages get the width that is left, in a clipped
+  child `Ui`, so they can never run under the controls (#59). Texts are `Label::truncate` (egui shows the
+  whole text in a tooltip when it was cut). When an info message and the elevation warning do not fit side by
+  side, the warning becomes a warning sign in front of the message, with the text in its tooltip. The Cancel
+  button of a print job comes before the progress text, so a narrow window cuts the text and not the button.
 
 ## No menu bar, Preferences, tool windows
 

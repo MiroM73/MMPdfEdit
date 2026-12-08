@@ -16,63 +16,97 @@ impl App {
         }
         let page_state = self.doc().map(|d| (d.current, d.pages.len(), d.percent));
         let print_progress = self.print_job.as_ref().map(|j| j.progress());
+        // The controls on the right are laid out first; the messages get the width that is left.
         ui.horizontal(|ui| {
-            if let Some((done, total)) = print_progress {
-                ui.label(t!("print.progress", done = done, total = total));
-                if ui.small_button(t!("print.cancel_job")).clicked() {
-                    self.cancel_print();
-                }
-                ui.separator();
-            }
-            if let Some(version) = &self.update_available
-                && ui
-                    .small_button(format!("⬆ {version}"))
-                    .on_hover_text(t!("update.available", version = version))
-                    .clicked()
-            {
-                self.update_win.open();
-            }
-            ui.label(self.status_info.as_ref().map_or("", |(s, _)| s.as_str()));
-            if self.elevated {
-                ui.colored_label(ui.visuals().warn_fg_color, t!("warn.elevated"))
-                    .on_hover_text(t!("warn.elevated.hint"));
-            }
-            let Some((page, pages, percent)) = page_state else {
-                return;
-            };
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                // Added from the right: shown as  first prev [n] of N next last | - slider + 100 %
-                ui.label(format!("{} %", percent.round() as i32));
-                if icon_button(ui, "zoom_in", true, "menu.view.zoom_in") {
-                    self.step_zoom(true);
+                if let Some((page, pages, percent)) = page_state {
+                    self.status_controls(ui, page, pages, percent);
                 }
-                let mut value = percent;
-                let slider = egui::Slider::new(&mut value, view::ZOOM_MIN..=view::ZOOM_MAX)
-                    .logarithmic(true)
-                    .show_value(false);
-                if ui.add_sized([110.0, 18.0], slider).changed() {
-                    self.set_zoom_mode(ZoomMode::Percent(value));
-                }
-                if icon_button(ui, "zoom_out", true, "menu.view.zoom_out") {
-                    self.step_zoom(false);
-                }
-                ui.separator();
-                if icon_button(ui, "last_page", page + 1 < pages, "menu.view.last_page") {
-                    self.go_to_page(usize::MAX);
-                }
-                if icon_button(ui, "next_page", page + 1 < pages, "menu.view.next_page") {
-                    self.go_relative(1);
-                }
-                ui.label(t!("status.page_of", pages = pages));
-                self.page_box(ui, page);
-                if icon_button(ui, "prev_page", page > 0, "menu.view.prev_page") {
-                    self.go_relative(-1);
-                }
-                if icon_button(ui, "first_page", page > 0, "menu.view.first_page") {
-                    self.go_to_page(0);
-                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    // In a very narrow window even the buttons must not reach into the controls.
+                    ui.shrink_clip_rect(ui.max_rect());
+                    self.status_messages(ui, print_progress);
+                });
             });
         });
+    }
+
+    /// Print progress, update button, info message and warnings. Long texts end with "…" and
+    /// show the whole text in a tooltip.
+    fn status_messages(&mut self, ui: &mut egui::Ui, print_progress: Option<(usize, usize)>) {
+        if let Some((done, total)) = print_progress {
+            // The button comes first, so a narrow window cuts the text and not the button.
+            if ui.small_button(t!("print.cancel_job")).clicked() {
+                self.cancel_print();
+            }
+            ui.add(egui::Label::new(t!("print.progress", done = done, total = total)).truncate());
+            ui.separator();
+        }
+        if let Some(version) = &self.update_available
+            && ui
+                .small_button(format!("⬆ {version}"))
+                .on_hover_text(t!("update.available", version = version))
+                .clicked()
+        {
+            self.update_win.open();
+        }
+        let message = self.status_info.as_ref().map(|(s, _)| s.as_str());
+        let warning = self.elevated.then(|| t!("warn.elevated"));
+        // A message and the warning that do not fit side by side: the warning becomes an icon.
+        let compact = match (message, &warning) {
+            (Some(message), Some(warning)) => {
+                text_width(ui, message) + ui.spacing().item_spacing.x + text_width(ui, warning)
+                    > ui.available_width()
+            }
+            _ => false,
+        };
+        let color = ui.visuals().warn_fg_color;
+        if compact && let Some(warning) = &warning {
+            ui.colored_label(color, "⚠")
+                .on_hover_text(format!("{warning}\n{}", t!("warn.elevated.hint")));
+        }
+        if let Some(message) = message {
+            ui.add(egui::Label::new(message).truncate());
+        }
+        if !compact && let Some(warning) = warning {
+            let text = egui::RichText::new(warning).color(color);
+            ui.add(egui::Label::new(text).truncate())
+                .on_hover_text(t!("warn.elevated.hint"));
+        }
+    }
+
+    /// The right part of the status bar, for a right-to-left `ui`.
+    fn status_controls(&mut self, ui: &mut egui::Ui, page: usize, pages: usize, percent: f32) {
+        // Added from the right: shown as  first prev [n] of N next last | - slider + 100 %
+        ui.label(format!("{} %", percent.round() as i32));
+        if icon_button(ui, "zoom_in", true, "menu.view.zoom_in") {
+            self.step_zoom(true);
+        }
+        let mut value = percent;
+        let slider = egui::Slider::new(&mut value, view::ZOOM_MIN..=view::ZOOM_MAX)
+            .logarithmic(true)
+            .show_value(false);
+        if ui.add_sized([110.0, 18.0], slider).changed() {
+            self.set_zoom_mode(ZoomMode::Percent(value));
+        }
+        if icon_button(ui, "zoom_out", true, "menu.view.zoom_out") {
+            self.step_zoom(false);
+        }
+        ui.separator();
+        if icon_button(ui, "last_page", page + 1 < pages, "menu.view.last_page") {
+            self.go_to_page(usize::MAX);
+        }
+        if icon_button(ui, "next_page", page + 1 < pages, "menu.view.next_page") {
+            self.go_relative(1);
+        }
+        ui.label(t!("status.page_of", pages = pages));
+        self.page_box(ui, page);
+        if icon_button(ui, "prev_page", page > 0, "menu.view.prev_page") {
+            self.go_relative(-1);
+        }
+        if icon_button(ui, "first_page", page > 0, "menu.view.first_page") {
+            self.go_to_page(0);
+        }
     }
 
     /// The box with the page number: type a number and press Enter to go there.
@@ -94,6 +128,15 @@ impl App {
             self.go_to_page(n.saturating_sub(1));
         }
     }
+}
+
+/// Width of `text` on one line in the body font (points).
+fn text_width(ui: &egui::Ui, text: &str) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    ui.painter()
+        .layout_no_wrap(text.to_owned(), font, egui::Color32::PLACEHOLDER)
+        .size()
+        .x
 }
 
 /// A small icon button without a frame; `true` when clicked (never when disabled).
