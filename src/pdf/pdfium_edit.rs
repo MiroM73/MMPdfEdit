@@ -11,6 +11,7 @@ use pdfium_render::prelude::*;
 
 use super::PdfiumBackend;
 use crate::pdf::DocId;
+use crate::pdf::annot::Annot;
 use crate::pdf::edit::{EditError, EditInfo, EditOp, EditSession, Edited, Loaded, Snapshot};
 
 /// The edit session of an open document.
@@ -160,7 +161,7 @@ impl PdfiumBackend {
         let target = match op {
             EditOp::Apply { key, after, .. } => after
                 .as_ref()
-                .map(|n| n.page)
+                .map(Annot::page)
                 .or_else(|| key.and_then(|k| session.page_of(k))),
             EditOp::Hide(key) => key.and_then(|k| session.page_of(k)),
         };

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use eframe::egui::FontDefinitions;
 
 use super::*;
-use crate::pdf::annot::FreeText;
+use crate::pdf::annot::{Annot, FreeText};
 use crate::pdf::appearance::Font;
 use crate::pdf::dark::Dark;
 use crate::pdf::edit::load_file;
@@ -67,7 +67,7 @@ fn font() -> Font {
 fn add(text: &str) -> EditOp {
     EditOp::Apply {
         key: None,
-        after: Some(FreeText {
+        after: Some(Annot::Text(FreeText {
             page: 0,
             rect: TextRect {
                 x0: 10.0,
@@ -81,7 +81,7 @@ fn add(text: &str) -> EditOp {
             color: [0; 3],
             fill: None,
             border: None,
-        }),
+        })),
         font: Some(font()),
     }
 }

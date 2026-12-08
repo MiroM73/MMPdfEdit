@@ -19,23 +19,22 @@ use lopdf::{
     Dictionary, Document, IncrementalDocument, LoadOptions, Object, ObjectId, xref::XrefRecovery,
 };
 
-use crate::pdf::annot::{FreeText, PageGeometry};
+use crate::pdf::annot::{Access, Annot, PageGeometry};
 use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance};
 use crate::pdf::edit_parse as parse;
 
 mod write;
 use write::{SkipWriter, dictionary_of, pdf_date};
 
-/// Identifies one text annotation for the life of a session.
+/// Identifies one annotation for the life of a session.
 pub type AnnotKey = u64;
 
-/// A text annotation of the document, as the UI needs it.
+/// An annotation of the document, as the UI needs it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Listed {
     pub key: AnnotKey,
-    pub note: FreeText,
-    /// `false`: made by another program with features we cannot draw; it can only be deleted.
-    pub editable: bool,
+    pub annot: Annot,
+    pub access: Access,
 }
 
 /// The result of [`EditSession::apply`].
@@ -43,9 +42,9 @@ pub struct Listed {
 pub struct Applied {
     pub key: AnnotKey,
     /// What the annotation was: `None` if there was none. Applying it undoes the change.
-    pub before: Option<FreeText>,
+    pub before: Option<Annot>,
     /// What it is now (the box may have grown to hold the text).
-    pub after: Option<FreeText>,
+    pub after: Option<Annot>,
 }
 
 /// One incremental update.
@@ -150,7 +149,7 @@ pub enum EditOp {
     /// An annotation hidden before is shown again.
     Apply {
         key: Option<AnnotKey>,
-        after: Option<FreeText>,
+        after: Option<Annot>,
         font: Option<Font>,
     },
     /// See [`EditSession::hide`].
@@ -196,9 +195,9 @@ struct Entry {
     /// `None` for an annotation made in this session.
     slot: Option<Slot>,
     /// The value in the base.
-    original: Option<FreeText>,
-    current: Option<FreeText>,
-    editable: bool,
+    original: Option<Annot>,
+    current: Option<Annot>,
+    access: Access,
     /// `/NM`, set when the annotation is made.
     name: String,
     /// `/M`, set by every change (building the update again keeps it).
@@ -207,7 +206,7 @@ struct Entry {
 
 impl Entry {
     /// What the update has to show: `None` = the annotation is not there.
-    fn shown(&self, hidden: bool) -> Option<&FreeText> {
+    fn shown(&self, hidden: bool) -> Option<&Annot> {
         self.current.as_ref().filter(|_| !hidden)
     }
 
@@ -294,9 +293,9 @@ impl EditSession {
                             id: object.as_reference().ok(),
                             dict: dict.clone(),
                         }),
-                        original: Some(parsed.note.clone()),
-                        current: Some(parsed.note),
-                        editable: parsed.editable,
+                        original: Some(parsed.note.clone().into()),
+                        current: Some(parsed.note.into()),
+                        access: parsed.access,
                         name: String::new(),
                         modified: String::new(),
                     },
@@ -343,15 +342,15 @@ impl EditSession {
         self.certified
     }
 
-    /// The text annotations the document has now.
+    /// The annotations the document has now.
     pub fn annotations(&self) -> Vec<Listed> {
         self.entries
             .iter()
             .filter_map(|(&key, e)| {
                 Some(Listed {
                     key,
-                    note: e.current.clone()?,
-                    editable: e.editable,
+                    annot: e.current.clone()?,
+                    access: e.access,
                 })
             })
             .collect()
@@ -390,7 +389,7 @@ impl EditSession {
     pub fn apply(
         &mut self,
         key: Option<AnnotKey>,
-        after: Option<FreeText>,
+        after: Option<Annot>,
     ) -> Result<Applied, EditError> {
         let (key, entry) = match key {
             Some(key) => (
@@ -402,19 +401,24 @@ impl EditSession {
         let original = entry.and_then(|e| e.original.clone());
         let mut after = after;
         // Going back to the base needs no font and changes nothing.
-        if let Some(note) = after.as_mut().filter(|n| original.as_ref() != Some(*n)) {
-            if note.page >= self.pages.len() || entry.is_some_and(|e| e.page != note.page) {
+        if let Some(annot) = after.as_mut().filter(|a| original.as_ref() != Some(*a)) {
+            let page = annot.page();
+            if page >= self.pages.len() || entry.is_some_and(|e| e.page != page) {
                 return Err(EditError::NoSuchTarget);
             }
-            if entry.is_some_and(|e| !e.editable) {
+            if entry.is_some_and(|e| e.access != Access::Full) {
                 return Err(EditError::NotEditable);
             }
-            let font = self
-                .fonts
-                .get(&note.font)
-                .ok_or_else(|| EditError::UnknownFont(note.font.clone()))?;
-            let lines = font.layout(&note.text, note.size, note.text_width()).len();
-            note.rect = note.grown_to(lines, font.line_height(note.size));
+            match annot {
+                Annot::Text(note) => {
+                    let font = self
+                        .fonts
+                        .get(&note.font)
+                        .ok_or_else(|| EditError::UnknownFont(note.font.clone()))?;
+                    let lines = font.layout(&note.text, note.size, note.text_width()).len();
+                    note.rect = note.grown_to(lines, font.line_height(note.size));
+                }
+            }
         }
         let now = SystemTime::now();
         let before = match self.entries.get_mut(&key) {
@@ -423,7 +427,7 @@ impl EditSession {
                 std::mem::replace(&mut entry.current, after.clone())
             }
             None => {
-                let page = after.as_ref().ok_or(EditError::NoSuchTarget)?.page;
+                let page = after.as_ref().ok_or(EditError::NoSuchTarget)?.page();
                 let nanos = now
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
@@ -435,7 +439,7 @@ impl EditSession {
                         slot: None,
                         original: None,
                         current: after.clone(),
-                        editable: true,
+                        access: Access::Full,
                         name: format!("mm-{nanos:x}-{key}"),
                         modified: pdf_date(now),
                     },
@@ -535,12 +539,16 @@ impl EditSession {
         }
         for &key in &written {
             let entry = &self.entries[&key];
-            let note = entry.current.as_ref().ok_or(EditError::NoSuchTarget)?;
+            let annot = entry.current.as_ref().ok_or(EditError::NoSuchTarget)?;
             let page = &self.pages[entry.page];
-            let font = &self.fonts[&note.font];
-            let rotate = page.geometry.rotate;
-            let ap = appearance(&mut update, note, font, &fonts[&note.font], rotate);
-            let dict = dictionary_of(entry, note, page, ap);
+            let dict = match annot {
+                Annot::Text(note) => {
+                    let font = &self.fonts[&note.font];
+                    let rotate = page.geometry.rotate;
+                    let ap = appearance(&mut update, note, font, &fonts[&note.font], rotate);
+                    dictionary_of(entry, note, page, ap)
+                }
+            };
             update.set_object(ids[&key], dict);
         }
 
@@ -584,7 +592,7 @@ impl EditSession {
     ) -> Result<HashMap<String, EmbeddedFont>, EditError> {
         let mut uses: BTreeMap<&str, FontUse> = BTreeMap::new();
         for key in written {
-            let Some(note) = &self.entries[key].current else {
+            let Some(Annot::Text(note)) = &self.entries[key].current else {
                 continue;
             };
             let font = self

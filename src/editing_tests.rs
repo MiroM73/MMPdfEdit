@@ -94,7 +94,7 @@ fn texts(session: &EditSession) -> Vec<String> {
     session
         .annotations()
         .into_iter()
-        .map(|a| a.note.text)
+        .map(|a| a.annot.as_text().unwrap().text.clone())
         .collect()
 }
 
@@ -127,7 +127,8 @@ fn click_type_and_click_elsewhere_adds_a_box_cut_to_its_text() {
     assert!(matches!(edit.active, Active::Idle));
     run(&mut edit, &mut session);
     assert_eq!(texts(&session), ["Ahoj"]);
-    let note = &session.annotations()[0].note;
+    let listed = session.annotations();
+    let note = listed[0].annot.as_text().unwrap();
     assert!(note.rect.x1 - note.rect.x0 < 60.0, "{:?}", note.rect);
     assert!(note.rect.y0 < 60.0 && note.rect.y1 > 60.0);
     assert!(edit.unsaved() && edit.can_undo());
@@ -277,8 +278,8 @@ fn a_box_that_can_only_be_deleted_is_not_moved_or_typed_in() {
     edit.ready(EditInfo {
         annots: vec![Listed {
             key: 1,
-            note,
-            editable: false,
+            annot: note.into(),
+            access: Access::Delete,
         }],
         certified: false,
         stamp: None,
@@ -318,7 +319,9 @@ fn a_missing_font_is_replaced_in_new_changes_only() {
     edit.restyle(&Restyle::Size(20.0));
     let replace = |_: &str| Some("Other".to_owned());
     let out = edit.take_outbox(replace);
-    assert!(matches!(&out[..], [Out::Apply { after: Some(n), .. }] if n.font == "Other"));
+    assert!(
+        matches!(&out[..], [Out::Apply { after: Some(n), .. }] if n.as_text().is_some_and(|t| t.font == "Other"))
+    );
     edit.answered(&Err(EditError::Printing));
     edit.undo();
     let out = edit.take_outbox(replace);
@@ -334,7 +337,15 @@ fn a_missing_font_is_replaced_in_new_changes_only() {
 #[test]
 fn the_fonts_of_the_outbox_are_known_before_it_is_sent() {
     let (mut edit, _, _) = one_box();
-    let own = edit.current().into_values().next().unwrap().font;
+    let boxes = edit.current();
+    let own = boxes
+        .values()
+        .next()
+        .unwrap()
+        .as_text()
+        .unwrap()
+        .font
+        .clone();
     edit.restyle(&Restyle::Size(20.0));
     assert_eq!(edit.outbox_fonts(|_| None), [own]);
     let replace = |_: &str| Some("Other".to_owned());

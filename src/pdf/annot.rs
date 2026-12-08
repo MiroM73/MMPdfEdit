@@ -151,6 +151,43 @@ pub struct Border {
     pub color: [u8; 3],
 }
 
+/// An annotation of a page, as the program understands it. Comments of other kinds join with #13.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Annot {
+    Text(FreeText),
+}
+
+impl Annot {
+    /// 0-based.
+    pub fn page(&self) -> usize {
+        match self {
+            Self::Text(text) => text.page,
+        }
+    }
+
+    /// The text box, if it is one.
+    pub fn as_text(&self) -> Option<&FreeText> {
+        match self {
+            Self::Text(text) => Some(text),
+        }
+    }
+}
+
+impl From<FreeText> for Annot {
+    fn from(text: FreeText) -> Self {
+        Self::Text(text)
+    }
+}
+
+/// What may be done with an annotation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// Everything: it is drawn by us when it changes.
+    Full,
+    /// It can only be deleted: it has something we cannot draw, or its contents are locked.
+    Delete,
+}
+
 /// A text written on a page (a FreeText annotation).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FreeText {

@@ -3,7 +3,7 @@
 
 use lopdf::{Dictionary, Document, Object};
 
-use crate::pdf::annot::{Border, FreeText, PADDING, PageGeometry, Rotation, UserRect};
+use crate::pdf::annot::{Access, Border, FreeText, PADDING, PageGeometry, Rotation, UserRect};
 use crate::pdf::text::TextRect;
 
 /// How far the `/Parent` chain of a page is followed; a damaged file may contain a cycle.
@@ -255,8 +255,7 @@ pub fn mixed_styles(rich: &str) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Parsed {
     pub note: FreeText,
-    /// `false`: it has something our appearance cannot draw, so it can only be deleted.
-    pub editable: bool,
+    pub access: Access,
 }
 
 /// Width of the border and whether it is a plain solid line. Without `/BS` and `/Border` there is
@@ -345,14 +344,20 @@ pub fn free_text(
     let rich = text(doc, dict, b"RC").is_some_and(|rc| mixed_styles(&rc));
     let contents = unix_lines(&text(doc, dict, b"Contents").unwrap_or_default());
 
-    let editable = !(callout
+    // Something our appearance cannot draw, or locked contents.
+    let delete_only = callout
         || cloudy
         || aligned
         || faded
         || turned
         || rich
         || (outline.is_some() && !solid)
-        || flags & LOCKED_CONTENTS != 0);
+        || flags & LOCKED_CONTENTS != 0;
+    let access = if delete_only {
+        Access::Delete
+    } else {
+        Access::Full
+    };
     let mut rect = geometry.rect_to_view(rect);
     // Typewriter boxes of other programs (PDF-XChange Editor) have no padding: ours is added around
     // them, so that their text stays where it is and wraps as before.
@@ -379,7 +384,7 @@ pub fn free_text(
             fill,
             border: outline,
         },
-        editable,
+        access,
     })
 }
 

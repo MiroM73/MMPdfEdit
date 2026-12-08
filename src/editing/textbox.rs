@@ -139,7 +139,11 @@ impl DocEdit {
         self.notes
             .iter()
             .rev()
-            .find(|(_, n)| n.note.page == page && contains(n.note.rect, x, y))
+            .find(|(_, n)| {
+                n.annot
+                    .as_text()
+                    .is_some_and(|t| t.page == page && contains(t.rect, x, y))
+            })
             .map(|(&key, _)| key)
     }
 
@@ -210,7 +214,7 @@ impl DocEdit {
         else {
             return;
         };
-        let same_page = self.notes.get(key).is_some_and(|n| n.note.page == page);
+        let same_page = self.notes.get(key).is_some_and(|n| n.annot.page() == page);
         if same_page && !self.locked.contains(key) {
             *now = handle.drag(*start, x - from.0, y - from.1, size);
         }
@@ -232,7 +236,7 @@ impl DocEdit {
                 rect: now,
                 ..note.clone()
             };
-            self.change(Some(key), Some(after));
+            self.change(Some(key), Some(after.into()));
         }
     }
 
@@ -321,7 +325,7 @@ impl DocEdit {
                     let width = widest + 2.0 * note.inset() + 1.0;
                     note.rect.x1 = note.rect.x1.min(note.rect.x0 + width.max(MIN_WIDTH));
                 }
-                self.change(None, Some(note));
+                self.change(None, Some(note.into()));
             }
             Some(key) if empty => {
                 self.change(Some(key), None);
@@ -330,7 +334,7 @@ impl DocEdit {
                 if note == before {
                     self.hide(None);
                 } else {
-                    self.change(Some(key), Some(note));
+                    self.change(Some(key), Some(note.into()));
                 }
                 self.active = Active::Selected(key);
             }
@@ -370,7 +374,7 @@ impl DocEdit {
                     let mut new = old.clone();
                     apply(&mut new);
                     if new != *old {
-                        self.change(Some(key), Some(new));
+                        self.change(Some(key), Some(new.into()));
                     }
                 }
             }

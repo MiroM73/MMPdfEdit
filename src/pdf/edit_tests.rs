@@ -8,6 +8,7 @@ use pdfium_render::prelude::*;
 
 use super::write::utf16;
 use super::*;
+use crate::pdf::annot::FreeText;
 use crate::pdf::pdfium::{PdfiumBackend, lock_engine};
 use crate::pdf::text::TextRect;
 use lopdf::{StringFormat, dictionary};
@@ -28,8 +29,8 @@ fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> TextRect {
     TextRect { x0, y0, x1, y1 }
 }
 
-fn note(page: usize, text: &str) -> FreeText {
-    FreeText {
+fn note(page: usize, text: &str) -> Annot {
+    Annot::Text(FreeText {
         page,
         rect: rect(30.0, 40.0, 190.0, 60.0),
         text: text.into(),
@@ -38,7 +39,11 @@ fn note(page: usize, text: &str) -> FreeText {
         color: [200, 0, 40],
         fill: None,
         border: None,
-    }
+    })
+}
+
+fn text(annot: &Annot) -> &FreeText {
+    annot.as_text().expect("a text box")
 }
 
 /// `pages` pages of 300 x 200 with a black square. Rotation and crop box sit on the `/Pages` node,
@@ -228,16 +233,18 @@ fn add_and_check(base: &[u8], password: Option<&str>, page: usize) {
     let mut again = session(&bytes, password);
     let listed = again.annotations();
     let found = listed.last().expect("the note is read back");
-    assert!(found.editable);
+    assert_eq!(found.access, Access::Full);
+    let seen = text(&found.annot);
     let wanted = applied.after.unwrap();
-    assert_eq!(found.note.text, SLOVAK);
-    assert_eq!(found.note.font, wanted.font);
-    assert_eq!((found.note.size, found.note.color), (12.0, [200, 0, 40]));
-    assert_eq!((found.note.fill, found.note.border), (None, None));
-    let off = (found.note.rect.x0 - wanted.rect.x0)
+    let wanted = text(&wanted);
+    assert_eq!(seen.text, SLOVAK);
+    assert_eq!(seen.font, wanted.font);
+    assert_eq!((seen.size, seen.color), (12.0, [200, 0, 40]));
+    assert_eq!((seen.fill, seen.border), (None, None));
+    let off = (seen.rect.x0 - wanted.rect.x0)
         .abs()
-        .max((found.note.rect.y1 - wanted.rect.y1).abs());
-    assert!(off < 0.01, "{:?} != {:?}", found.note.rect, wanted.rect);
+        .max((seen.rect.y1 - wanted.rect.y1).abs());
+    assert!(off < 0.01, "{:?} != {:?}", seen.rect, wanted.rect);
     assert!(!again.is_dirty() && again.tail().unwrap().bytes.is_empty());
 
     let (Some(before), Some(after)) = (look(base, password, page), look(&bytes, password, page))
@@ -352,7 +359,7 @@ fn undo_goes_back_to_the_base() {
     let added = s.apply(None, Some(note(0, "one"))).unwrap();
     assert!(s.is_dirty());
     let edited = s.apply(Some(added.key), Some(note(0, "two"))).unwrap();
-    assert_eq!(edited.before.as_ref().unwrap().text, "one");
+    assert_eq!(text(edited.before.as_ref().unwrap()).text, "one");
     let first = s.tail().unwrap().bytes;
     // Undo, undo.
     s.apply(Some(added.key), edited.before).unwrap();
@@ -369,7 +376,7 @@ fn undo_goes_back_to_the_base() {
 fn the_box_grows_with_the_text() {
     let mut s = session(&saved(document(1, 0)), None);
     let applied = s.apply(None, Some(note(0, "a\nb\nc\nd"))).unwrap();
-    assert!(applied.after.unwrap().rect.y1 > 60.0 + 3.0 * 12.0);
+    assert!(text(&applied.after.unwrap()).rect.y1 > 60.0 + 3.0 * 12.0);
 }
 
 const FOREIGN: &str = "<</Type/Annot/Subtype/FreeText/Rect[20 100 200 130]/Contents(Hello\\rthere)\
@@ -393,9 +400,10 @@ fn foreign_annotations_are_changed_and_deleted() {
         let listed = s.annotations();
         assert_eq!(listed.len(), 1);
         let old = listed[0].clone();
-        assert!(old.editable);
-        assert_eq!(old.note.text, "Hello\nthere");
-        assert_eq!((old.note.size, old.note.color), (14.0, [0, 0, 255]));
+        assert_eq!(old.access, Access::Full);
+        let note = text(&old.annot);
+        assert_eq!(note.text, "Hello\nthere");
+        assert_eq!((note.size, note.color), (14.0, [0, 0, 255]));
 
         // Deleted: the popup goes too.
         s.apply(Some(old.key), None).unwrap();
@@ -404,14 +412,14 @@ fn foreign_annotations_are_changed_and_deleted() {
             assert_eq!(seen.annots, 0);
         }
         // Undone: the file is untouched again.
-        s.apply(Some(old.key), Some(old.note.clone())).unwrap();
+        s.apply(Some(old.key), Some(old.annot.clone())).unwrap();
         assert!(s.tail().unwrap().bytes.is_empty());
 
         // Edited: unknown keys stay, the popup stays.
-        let mut new = old.note.clone();
+        let mut new = text(&old.annot).clone();
         new.font = font().name().into();
         new.text = SLOVAK.into();
-        s.apply(Some(old.key), Some(new)).unwrap();
+        s.apply(Some(old.key), Some(new.into())).unwrap();
         let bytes = whole(&mut s);
         let doc = Document::load_mem(&bytes).unwrap();
         let page = doc.get_pages()[&1];
@@ -426,7 +434,7 @@ fn foreign_annotations_are_changed_and_deleted() {
             assert_eq!(seen.annots, 2);
         }
         let again = session(&bytes, None);
-        assert_eq!(again.annotations()[0].note.text, SLOVAK);
+        assert_eq!(text(&again.annotations()[0].annot).text, SLOVAK);
     }
 }
 
@@ -438,11 +446,11 @@ fn special_boxes_can_only_be_deleted() {
     let base = by_hand("/Annots[4 0 R]", &[callout], 0);
     let mut s = session(&base, None);
     let old = s.annotations()[0].clone();
-    assert!(!old.editable);
-    let mut new = old.note.clone();
+    assert_eq!(old.access, Access::Delete);
+    let mut new = text(&old.annot).clone();
     new.font = font().name().into();
     assert_eq!(
-        s.apply(Some(old.key), Some(new)),
+        s.apply(Some(old.key), Some(new.into())),
         Err(EditError::NotEditable)
     );
     s.apply(Some(old.key), None).unwrap();

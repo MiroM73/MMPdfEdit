@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
-use crate::pdf::annot::FreeText;
+use crate::pdf::annot::{Access, Annot, FreeText};
 use crate::pdf::edit::{AnnotKey, EditError, EditInfo, Edited, Stamp};
 use crate::undo::{Cost, UndoStack};
 
@@ -18,7 +18,7 @@ pub use textbox::{Active, Handle, Restyle, Style};
 pub enum Out {
     Apply {
         key: Option<AnnotKey>,
-        after: Option<FreeText>,
+        after: Option<Annot>,
     },
     Hide(Option<AnnotKey>),
 }
@@ -27,14 +27,17 @@ pub enum Out {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub key: AnnotKey,
-    pub before: Option<FreeText>,
-    pub after: Option<FreeText>,
+    pub before: Option<Annot>,
+    pub after: Option<Annot>,
 }
 
 impl Cost for Step {
     fn bytes(&self) -> usize {
-        let note = |n: &Option<FreeText>| n.as_ref().map_or(0, |n| n.text.len() + n.font.len());
-        std::mem::size_of::<Step>() + note(&self.before) + note(&self.after)
+        let heap = |a: &Option<Annot>| match a {
+            Some(Annot::Text(note)) => note.text.len() + note.font.len(),
+            None => 0,
+        };
+        std::mem::size_of::<Step>() + heap(&self.before) + heap(&self.after)
     }
 }
 
@@ -60,8 +63,8 @@ pub enum Phase {
 
 #[derive(Debug)]
 struct Note {
-    note: FreeText,
-    editable: bool,
+    annot: Annot,
+    access: Access,
 }
 
 pub struct DocEdit {
@@ -85,8 +88,8 @@ pub struct DocEdit {
     swallow_click: bool,
 }
 
-/// The text boxes of a document, as they are written to its file.
-pub type Saved = BTreeMap<AnnotKey, FreeText>;
+/// The annotations of a document, as they are written to its file.
+pub type Saved = BTreeMap<AnnotKey, Annot>;
 
 /// How much memory the history of one document may take.
 const HISTORY_BYTES: usize = 4 * 1024 * 1024;
@@ -130,7 +133,8 @@ impl DocEdit {
         let mut sent = Vec::new();
         for (mut out, waiting) in std::mem::take(&mut self.outbox) {
             if let Out::Apply {
-                after: Some(note), ..
+                after: Some(Annot::Text(note)),
+                ..
             } = &mut out
                 && let Some(font) = replacement(&waiting, note, &replace)
             {
@@ -149,7 +153,8 @@ impl DocEdit {
             .iter()
             .filter_map(|(out, waiting)| match out {
                 Out::Apply {
-                    after: Some(note), ..
+                    after: Some(Annot::Text(note)),
+                    ..
                 } => Some(replacement(waiting, note, &replace).unwrap_or(note.font.clone())),
                 _ => None,
             })
@@ -171,11 +176,13 @@ impl DocEdit {
     }
 
     pub fn note(&self, key: AnnotKey) -> Option<&FreeText> {
-        self.notes.get(&key).map(|n| &n.note)
+        self.notes.get(&key).and_then(|n| n.annot.as_text())
     }
 
     pub fn editable(&self, key: AnnotKey) -> bool {
-        self.notes.get(&key).is_some_and(|n| n.editable)
+        self.notes
+            .get(&key)
+            .is_some_and(|n| n.access == Access::Full)
     }
 
     /// The session is there.
@@ -185,7 +192,7 @@ impl DocEdit {
         self.locked = info
             .annots
             .iter()
-            .filter(|a| !a.editable)
+            .filter(|a| a.access != Access::Full)
             .map(|a| a.key)
             .collect();
         self.notes = info
@@ -193,8 +200,8 @@ impl DocEdit {
             .into_iter()
             .map(|a| {
                 let note = Note {
-                    note: a.note,
-                    editable: a.editable,
+                    annot: a.annot,
+                    access: a.access,
                 };
                 (a.key, note)
             })
@@ -206,7 +213,7 @@ impl DocEdit {
     pub fn current(&self) -> Saved {
         self.notes
             .iter()
-            .map(|(&key, n)| (key, n.note.clone()))
+            .map(|(&key, n)| (key, n.annot.clone()))
             .collect()
     }
 
@@ -234,7 +241,7 @@ impl DocEdit {
             || self
                 .notes
                 .iter()
-                .any(|(key, n)| self.saved.get(key) != Some(&n.note));
+                .any(|(key, n)| self.saved.get(key) != Some(&n.annot));
         typed || on_its_way || differs
     }
 
@@ -252,8 +259,11 @@ impl DocEdit {
         self.queued = Some((page, x, y));
     }
 
-    fn change(&mut self, key: Option<AnnotKey>, after: Option<FreeText>) {
-        let text = after.as_ref().map(|n| n.text.clone());
+    fn change(&mut self, key: Option<AnnotKey>, after: Option<Annot>) {
+        let text = after
+            .as_ref()
+            .and_then(Annot::as_text)
+            .map(|n| n.text.clone());
         self.outbox
             .push((Out::Apply { key, after }, Waiting::Change(text)));
     }
@@ -325,11 +335,15 @@ impl DocEdit {
         };
         let applied = edited.applied.as_ref()?;
         match &applied.after {
-            Some(note) => {
-                let editable = !self.locked.contains(&applied.key);
+            Some(annot) => {
+                let access = if self.locked.contains(&applied.key) {
+                    Access::Delete
+                } else {
+                    Access::Full
+                };
                 let note = Note {
-                    note: note.clone(),
-                    editable,
+                    annot: annot.clone(),
+                    access,
                 };
                 self.notes.insert(applied.key, note);
             }
