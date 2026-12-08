@@ -13,7 +13,7 @@ The files of `src/` and the conventions of the code.
 | `src/pdf/` | PDF engine: `mod.rs` (`PdfBackend` trait, types), `pdfium.rs` (PDFium), `service.rs` (worker thread, jobs), `mock.rs` (tests) |
 | `src/pdf/annot.rs` | text annotations: their data, view <-> PDF user space (page box, rotation), line breaks (pure, tested) |
 | `src/pdf/appearance.rs` (tests: `appearance_tests.rs`) | the embedded font subset and the appearance stream of a text annotation (`lopdf` objects) |
-| `src/pdf/edit.rs`, `src/pdf/edit_parse.rs` (tests: `edit_tests.rs`) | the edit session: text annotations of a file, changes written as one incremental update (`lopdf`) |
+| `src/pdf/edit.rs`, `edit/write.rs`, `edit_parse.rs` (tests: `edit_tests.rs`) | the edit session: text annotations of a file, changes written as one incremental update (`lopdf`) |
 | `src/pdf/protocol.rs`, `src/pdf/pdfium_edit.rs` | requests / answers of the PDF worker; showing an edited document from memory |
 | `src/view.rs` | zoom, page layout, visible tiles (pure, tested) |
 | `src/pdf/dark.rs` | night reading: lightness inversion of a rendered tile (pure, tested), picture rectangles kept |
@@ -36,9 +36,10 @@ The files of `src/` and the conventions of the code.
 | `src/app/selection.rs` | Select All / Select Page, copying the selection (page by page when its text is not cached) |
 | `src/panes/`, `src/app/sidepane.rs` | `SidePane` trait and `PaneState` (`mod.rs`), the Thumbnails and Bookmarks panes (pure layout / row functions + thin UI); the side area (pane strip, requests, F4) |
 | `src/undo.rs` | undo / redo stack with a byte budget |
-| `src/editing.rs` (tests: `editing_tests.rs`) | typewriter state of a document: selection, dragging, typing, undo (pure, tested) |
+| `src/editing.rs`, `editing/textbox.rs` (tests: `editing_tests.rs`) | the changes of a document: annotations, saved state, undo, outbox; selecting, dragging and typing text boxes (pure, tested) |
 | `src/fonts.rs` | installed fonts usable in a PDF; the copy of a font egui can draw |
-| `src/app/typewriter.rs`, `texteditor.rs`, `typebar.rs` | typewriter in the program: fonts, worker answers, undo; the editor on the page; the style bar |
+| `src/app/edits.rs` | changes in the program: reading the file on first use, sending them to the worker, the answers, undo |
+| `src/app/typewriter.rs`, `texteditor.rs`, `typebar.rs` | typewriter in the program: fonts and style; the editor on the page; the style bar |
 | `src/save.rs` | writing a file safely: temporary file, stamp check, replace (tested) |
 | `src/app/saving.rs`, `dialogs/unsaved.rs` | Save, Save As, and asking before unsaved changes are closed |
 | `src/app/engine.rs` | running commands, shortcuts, the command state |

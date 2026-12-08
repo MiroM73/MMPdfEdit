@@ -73,23 +73,24 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
    - `/QuadPoints` in the order readers really use (top left, top right, bottom left, bottom right as
      seen); reading accepts any order and takes the bounds of each four points. Skewed quads of other
      programs are never redrawn (colour is then not offered).
-10. **Author** (`/T`): `Config::comment_author`, a field in Preferences (see *Open question*).
+10. **Author** (`/T`): `Config::comment_author`, a field in Preferences (empty by default, decided by the owner).
     Colours per tool are remembered in `Config`.
 11. **What may be done with an annotation** is one value, replacing `editable: bool`:
     `Full` (draw, comment, delete), `Comment` (comment, delete – kinds and shapes we do not draw),
     `Delete` (a FreeText we cannot draw: its `/Contents` *is* the drawn text), `View` (read only).
     Flags: `ReadOnly` and `Locked` → `View` (listed, no longer left out as today), `LockedContents` →
     comment not editable. `EditSession::apply` refuses what the value does not allow. Hidden and NoView
-    annotations stay unlisted. This is part of step 1, because `Listed` changes there.
+    annotations stay unlisted. Step 1 brings the type with `Full` and `Delete`; `Comment` and
+    `View` come with the parser in step 2 (listing read-only boxes earlier would let the typewriter hit them).
 
 ### Modules
 - `pdf/annot.rs` – the enum and the data. `pdf/markup.rs` – appearances of markup and notes.
-- `pdf/edit.rs` is at 727 lines: move writing of dictionaries to `pdf/edit_write.rs` first.
+- `pdf/edit.rs` – writing of dictionaries is in its child module `pdf/edit/write.rs`.
 - `pdf/edit_parse.rs` – parsing of all kinds, `/IRT`, `/T`.
-- `editing.rs` is at ~770 lines: split into `editing/mod.rs` (state, history, outbox) and
-  `editing/textbox.rs` (pointer and typing of FreeText).
-- `app/typewriter.rs` – the parts that are not about the typewriter (prepare, send, answers, undo) go to
-  `app/edits.rs`. New `app/markup.rs`. `panes/comments.rs` replaces the placeholder.
+- `editing.rs` keeps state, history and outbox; its child module `editing/textbox.rs` has the pointer and
+  typing of FreeText.
+- `app/edits.rs` – prepare, send, answers, undo (out of `app/typewriter.rs`). New `app/markup.rs`.
+  `panes/comments.rs` replaces the placeholder.
 
 ### Steps
 1. Refactoring only: the splits above, `Annot` with the single variant `Text`, change groups. No visible
@@ -132,10 +133,8 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
 - Check how PDFium treats NoZoom / NoRotate when rendering tiles; if it ignores them, the note simply
   scales with the page – do not draw a second layer for it.
 
-### Open questions for the owner
-1. Which author name goes into new comments? Proposal: the Preferences field is **empty** by default, so
-   no personal data is written into files unless a name is entered (PDF-XChange Editor fills in the
-   Windows user name by itself).
-2. May annotations be clickable only with the markup and Sticky Note tools and from the pane at first
-   (decision 7)? PDF-XChange Editor also lets the Hand tool click them; doing that here means reading the
-   list of every file that is opened (see the memory table in decision 4). It can be added later.
+### Decided by the owner (2026-12-08)
+- The author field is **empty** by default: no personal data is written into files unless a name is
+  entered.
+- At first annotations are clickable with the markup and Sticky Note tools and from the pane only, not
+  with the Hand tool (decision 7); it can be added later.

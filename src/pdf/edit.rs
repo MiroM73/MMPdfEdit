@@ -11,19 +11,20 @@
 //! is applying that. Nothing here needs PDFium; the session is built on its own thread.
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
-use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use lopdf::{
-    Dictionary, Document, IncrementalDocument, LoadOptions, Object, ObjectId, StringFormat,
-    dictionary, xref::XrefRecovery,
+    Dictionary, Document, IncrementalDocument, LoadOptions, Object, ObjectId, xref::XrefRecovery,
 };
 
-use crate::pdf::annot::{FreeText, PageGeometry, Rotation};
+use crate::pdf::annot::{FreeText, PageGeometry};
 use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance};
 use crate::pdf::edit_parse as parse;
+
+mod write;
+use write::{SkipWriter, dictionary_of, pdf_date};
 
 /// Identifies one text annotation for the life of a session.
 pub type AnnotKey = u64;
@@ -600,125 +601,6 @@ impl EditSession {
                 Ok((name.to_owned(), embedded))
             })
             .collect()
-    }
-}
-
-/// The dictionary of a written annotation. Keys of the original one that we do not set are kept.
-fn dictionary_of(entry: &Entry, note: &FreeText, page: &Page, ap: ObjectId) -> Dictionary {
-    let mut dict = match &entry.slot {
-        Some(slot) => slot.dict.clone(),
-        None => dictionary! {
-            "NM" => Object::string_literal(entry.name.as_str()),
-            "P" => page.id,
-        },
-    };
-    // Everything that would describe the old look.
-    for key in ["RC", "AS", "BE", "CL", "IT", "RD", "LE", "Rotate", "C", "Q"] {
-        dict.remove(key.as_bytes());
-    }
-    dict.set("Type", "Annot");
-    dict.set("Subtype", "FreeText");
-    let flags = dict.get(b"F").and_then(Object::as_i64).unwrap_or(0);
-    dict.set("F", flags | 4); // printed
-    let r = page.geometry.rect_to_user(note.rect);
-    dict.set("Rect", [r.x0, r.y0, r.x1, r.y1].map(Object::from).to_vec());
-    // A PDF line break is a carriage return.
-    dict.set("Contents", utf16(&note.text.replace('\n', "\r")));
-    let [red, green, blue] = note.color.map(|v| f32::from(v) / 255.0);
-    // A standard font name: readers that rebuild the appearance know it, ours is private.
-    let border = note
-        .border
-        .map(|b| {
-            let [r, g, b] = b.color.map(|v| f32::from(v) / 255.0);
-            format!(" {r:.3} {g:.3} {b:.3} RG")
-        })
-        .unwrap_or_default();
-    let da = format!(
-        "/Helv {} Tf {red:.3} {green:.3} {blue:.3} rg{border}",
-        note.size
-    );
-    dict.set("DA", Object::string_literal(da));
-    let [red, green, blue] = note.color;
-    let ds = format!(
-        "font: '{}' {}pt; color:#{red:02X}{green:02X}{blue:02X}",
-        note.font, note.size
-    );
-    dict.set("DS", utf16(&ds));
-    dict.set("MMFont", Object::Name(note.font.clone().into_bytes()));
-    dict.set("M", Object::string_literal(entry.modified.as_str()));
-    if let Some(fill) = note.fill {
-        let parts = fill.map(|v| Object::Real(f64::from(v) / 255.0));
-        dict.set("C", parts.to_vec());
-    }
-    let width = note.border.map_or(0.0, |b| b.width);
-    dict.set("BS", dictionary! { "W" => width, "S" => "S" });
-    dict.set("Border", vec![0.into(), 0.into(), width.into()]);
-    if note.border.is_none() && note.fill.is_none() {
-        dict.set("IT", "FreeTextTypeWriter");
-    }
-    if page.geometry.rotate != Rotation::None {
-        let degrees: i64 = match page.geometry.rotate {
-            Rotation::None => 0,
-            Rotation::Quarter => 90,
-            Rotation::Half => 180,
-            Rotation::ThreeQuarters => 270,
-        };
-        dict.set("Rotate", degrees);
-    }
-    dict.set("AP", dictionary! { "N" => ap });
-    dict
-}
-
-/// A text string as UTF-16 with a byte order mark.
-fn utf16(text: &str) -> Object {
-    let bytes = std::iter::once(0xFEFF)
-        .chain(text.encode_utf16())
-        .flat_map(u16::to_be_bytes)
-        .collect();
-    Object::String(bytes, StringFormat::Hexadecimal)
-}
-
-/// A PDF date string in universal time.
-fn pdf_date(time: SystemTime) -> String {
-    let seconds = time
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs() as i64;
-    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
-    // Days since 1970-01-01 to a civil date (H. Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = yoe + era * 400 + i64::from(month <= 2);
-    format!(
-        "D:{year:04}{month:02}{day:02}{:02}{:02}{:02}Z",
-        rest / 3600,
-        rest % 3600 / 60,
-        rest % 60
-    )
-}
-
-/// Keeps what is written after the first `skip` bytes: lopdf writes the whole base again.
-struct SkipWriter {
-    skip: usize,
-    out: Vec<u8>,
-}
-
-impl Write for SkipWriter {
-    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        let skipped = self.skip.min(bytes.len());
-        self.skip -= skipped;
-        self.out.extend_from_slice(&bytes[skipped..]);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
     }
 }
 

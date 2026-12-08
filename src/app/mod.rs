@@ -11,6 +11,7 @@
 mod canvas;
 mod dialogs;
 mod document;
+mod edits;
 mod engine;
 mod findall;
 mod findbar;

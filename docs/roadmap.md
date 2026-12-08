@@ -71,7 +71,7 @@ live in PDFium's form-fill layer, page operations were planned "through PDFium")
 |-------|------|--------|
 | #12 | Typewriter / Text Box annotation (the main use case; plan: `docs/issues/11-typewriter.md`) | done |
 | #14 | Incremental save of standard annotations, Save / Save As (plan: `docs/issues/13-save.md`; release after it) | done |
-| #13 | Highlight, Underline, Strikeout, Sticky Note + Comments pane | open – plan written (`docs/issues/12-markup-annotations.md`), two questions to the owner |
+| #13 | Highlight, Underline, Strikeout, Sticky Note + Comments pane | in progress – plan `docs/issues/12-markup-annotations.md` |
 | #15 | Fill existing forms | open – plan needed (write-path conflict) |
 | #41 | Printing: draw the live form-fill layer (`FPDF_FFLDraw`) on paper (moved from phase 1: needs #15) | open – after #15 |
 | #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate | open – plan needed (write-path conflict) |

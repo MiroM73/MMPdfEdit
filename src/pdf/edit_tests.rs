@@ -6,9 +6,11 @@ use lopdf::encryption::crypt_filters::{Aes128CryptFilter, Aes256CryptFilter, Cry
 use lopdf::{EncryptionState, EncryptionVersion, Permissions, SaveOptions, Stream};
 use pdfium_render::prelude::*;
 
+use super::write::utf16;
 use super::*;
 use crate::pdf::pdfium::{PdfiumBackend, lock_engine};
 use crate::pdf::text::TextRect;
+use lopdf::{StringFormat, dictionary};
 
 const SLOVAK: &str = "Čťľňĺŕôžšď ČŤĽŇĹŔÔŽŠĎ";
 

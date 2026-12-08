@@ -4,8 +4,12 @@ use std::sync::Arc;
 
 use eframe::egui::FontDefinitions;
 
+use super::textbox::MIN_WIDTH;
 use super::*;
+use crate::pdf::PageSize;
+use crate::pdf::appearance::Font;
 use crate::pdf::edit::{EditSession, Listed};
+use crate::pdf::text::TextRect;
 
 const PAGE: PageSize = PageSize {
     width: 300.0,
