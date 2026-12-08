@@ -142,25 +142,32 @@ pub struct EditInfo {
     pub stamp: Stamp,
 }
 
-/// One change asked of the worker.
+/// One annotation gets a new value, see [`EditSession::apply`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Change {
+    /// `None` adds an annotation.
+    pub key: Option<AnnotKey>,
+    pub after: Option<Annot>,
+}
+
+/// What is asked of the worker.
 #[derive(Clone, Debug)]
 pub enum EditOp {
-    /// See [`EditSession::apply`]. `font` is the font of `after` (it may be the first use of it).
-    /// An annotation hidden before is shown again.
+    /// See [`EditSession::apply_group`]. `fonts` are the fonts of the new values (it may be the
+    /// first use of one). An annotation hidden before is shown again.
     Apply {
-        key: Option<AnnotKey>,
-        after: Option<Annot>,
-        font: Option<Font>,
+        changes: Vec<Change>,
+        fonts: Vec<Font>,
     },
     /// See [`EditSession::hide`].
     Hide(Option<AnnotKey>),
 }
 
-/// What a change did.
+/// What a request did.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Edited {
-    /// `None` for [`EditOp::Hide`].
-    pub applied: Option<Applied>,
+    /// In the order of the changes; empty for [`EditOp::Hide`].
+    pub applied: Vec<Applied>,
     /// The pages that look different now.
     pub pages: Vec<usize>,
 }
@@ -449,6 +456,38 @@ impl EditSession {
             }
         };
         Ok(Applied { key, before, after })
+    }
+
+    /// Several changes as one: all of them, or none when one is refused. An annotation may be
+    /// named only once.
+    pub fn apply_group(&mut self, changes: &[Change]) -> Result<Vec<Applied>, EditError> {
+        let mut named = HashSet::new();
+        if !changes
+            .iter()
+            .filter_map(|c| c.key)
+            .all(|k| named.insert(k))
+        {
+            return Err(EditError::NoSuchTarget);
+        }
+        let mut applied = Vec::with_capacity(changes.len());
+        for change in changes {
+            match self.apply(change.key, change.after.clone()) {
+                Ok(done) => applied.push(done),
+                Err(error) => {
+                    self.revert(&applied);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(applied)
+    }
+
+    /// Takes changes back, the last one first.
+    pub fn revert(&mut self, applied: &[Applied]) {
+        for done in applied.iter().rev() {
+            // Going back to a value the session had cannot fail.
+            let _ = self.apply(Some(done.key), done.before.clone());
+        }
     }
 
     /// The new `/Annots` of a page and whether it differs from the base. `ids` are the objects of

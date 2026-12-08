@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use crate::pdf::annot::{Access, Annot, FreeText};
-use crate::pdf::edit::{AnnotKey, EditError, EditInfo, Edited, Stamp};
+use crate::pdf::edit::{AnnotKey, Applied, Change, EditError, EditInfo, Edited, Stamp};
 use crate::undo::{Cost, UndoStack};
 
 mod textbox;
@@ -16,19 +16,17 @@ pub use textbox::{Active, Handle, Restyle, Style};
 /// A change to ask of the worker.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Out {
+    /// Done all at once and undone as one step.
     Apply {
-        key: Option<AnnotKey>,
-        after: Option<Annot>,
+        changes: Vec<Change>,
     },
     Hide(Option<AnnotKey>),
 }
 
-/// One step of the history: the annotation `key` was `before` and became `after`.
+/// One step of the history: what a group of changes did.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
-    pub key: AnnotKey,
-    pub before: Option<Annot>,
-    pub after: Option<Annot>,
+    pub changes: Vec<Applied>,
 }
 
 impl Cost for Step {
@@ -37,7 +35,12 @@ impl Cost for Step {
             Some(Annot::Text(note)) => note.text.len() + note.font.len(),
             None => 0,
         };
-        std::mem::size_of::<Step>() + heap(&self.before) + heap(&self.after)
+        let changes: usize = self
+            .changes
+            .iter()
+            .map(|c| std::mem::size_of::<Applied>() + heap(&c.before) + heap(&c.after))
+            .sum();
+        std::mem::size_of::<Step>() + changes
     }
 }
 
@@ -132,13 +135,14 @@ impl DocEdit {
     pub fn take_outbox(&mut self, replace: impl Fn(&str) -> Option<String>) -> Vec<Out> {
         let mut sent = Vec::new();
         for (mut out, waiting) in std::mem::take(&mut self.outbox) {
-            if let Out::Apply {
-                after: Some(Annot::Text(note)),
-                ..
-            } = &mut out
-                && let Some(font) = replacement(&waiting, note, &replace)
-            {
-                note.font = font;
+            if let Out::Apply { changes } = &mut out {
+                for change in changes {
+                    if let Some(Annot::Text(note)) = &mut change.after
+                        && let Some(font) = replacement(&waiting, note, &replace)
+                    {
+                        note.font = font;
+                    }
+                }
             }
             self.waiting.push_back(waiting);
             sent.push(out);
@@ -149,16 +153,17 @@ impl DocEdit {
     /// The fonts [`take_outbox`](Self::take_outbox) would send changes with. They have to be
     /// read before the outbox is taken.
     pub fn outbox_fonts(&self, replace: impl Fn(&str) -> Option<String>) -> Vec<String> {
-        self.outbox
-            .iter()
-            .filter_map(|(out, waiting)| match out {
-                Out::Apply {
-                    after: Some(Annot::Text(note)),
-                    ..
-                } => Some(replacement(waiting, note, &replace).unwrap_or(note.font.clone())),
-                _ => None,
-            })
-            .collect()
+        let mut fonts = Vec::new();
+        for (out, waiting) in &self.outbox {
+            let Out::Apply { changes } = out else {
+                continue;
+            };
+            for note in changes.iter().filter_map(|c| c.after.as_ref()?.as_text()) {
+                let replaced = replacement(waiting, note, &replace);
+                fonts.push(replaced.unwrap_or_else(|| note.font.clone()));
+            }
+        }
+        fonts
     }
 
     /// The box that is being typed or is selected (`Some(None)`: a new one being typed).
@@ -260,12 +265,18 @@ impl DocEdit {
     }
 
     fn change(&mut self, key: Option<AnnotKey>, after: Option<Annot>) {
-        let text = after
-            .as_ref()
-            .and_then(Annot::as_text)
-            .map(|n| n.text.clone());
+        self.change_group(vec![Change { key, after }]);
+    }
+
+    /// Queues changes the user made as one.
+    fn change_group(&mut self, changes: Vec<Change>) {
+        let texts: Vec<&str> = changes
+            .iter()
+            .filter_map(|c| Some(c.after.as_ref()?.as_text()?.text.as_str()))
+            .collect();
+        let lost = (!texts.is_empty()).then(|| texts.join("\n"));
         self.outbox
-            .push((Out::Apply { key, after }, Waiting::Change(text)));
+            .push((Out::Apply { changes }, Waiting::Change(lost)));
     }
 
     fn hide(&mut self, key: Option<AnnotKey>) {
@@ -297,11 +308,15 @@ impl DocEdit {
         }
         if let Some(step) = self.history.pop_undo() {
             self.deselect();
-            let out = Out::Apply {
-                key: Some(step.key),
-                after: step.before.clone(),
-            };
-            self.outbox.push((out, Waiting::Undo(step)));
+            let changes = step.changes.iter().rev();
+            let changes = changes
+                .map(|c| Change {
+                    key: Some(c.key),
+                    after: c.before.clone(),
+                })
+                .collect();
+            self.outbox
+                .push((Out::Apply { changes }, Waiting::Undo(step)));
         }
     }
 
@@ -312,11 +327,16 @@ impl DocEdit {
         }
         if let Some(step) = self.history.pop_redo() {
             self.deselect();
-            let out = Out::Apply {
-                key: Some(step.key),
-                after: step.after.clone(),
-            };
-            self.outbox.push((out, Waiting::Redo(step)));
+            let changes = step
+                .changes
+                .iter()
+                .map(|c| Change {
+                    key: Some(c.key),
+                    after: c.after.clone(),
+                })
+                .collect();
+            self.outbox
+                .push((Out::Apply { changes }, Waiting::Redo(step)));
         }
     }
 
@@ -333,7 +353,41 @@ impl DocEdit {
             }
             return None;
         };
-        let applied = edited.applied.as_ref()?;
+        if edited.applied.is_empty() {
+            return None;
+        }
+        for applied in &edited.applied {
+            self.take(applied);
+        }
+        match waiting {
+            Some(Waiting::Undo(step)) => self.history.push_redo(step),
+            Some(Waiting::Redo(step)) => self.history.push_undo(step),
+            Some(Waiting::Change(_)) => {
+                let changes: Vec<Applied> = edited
+                    .applied
+                    .iter()
+                    .filter(|c| c.before != c.after)
+                    .cloned()
+                    .collect();
+                if !changes.is_empty() {
+                    self.history.push(Step { changes });
+                }
+                // A new box stays selected, to move or restyle it.
+                if let [one] = &edited.applied[..]
+                    && one.before.is_none()
+                    && one.after.as_ref().and_then(Annot::as_text).is_some()
+                    && matches!(self.active, Active::Idle)
+                {
+                    self.active = Active::Selected(one.key);
+                }
+            }
+            Some(Waiting::Hide) | None => {}
+        }
+        None
+    }
+
+    /// One annotation as the worker has it now.
+    fn take(&mut self, applied: &Applied) {
         match &applied.after {
             Some(annot) => {
                 let access = if self.locked.contains(&applied.key) {
@@ -354,26 +408,6 @@ impl DocEdit {
                 }
             }
         }
-        match waiting {
-            Some(Waiting::Undo(step)) => self.history.push_redo(step),
-            Some(Waiting::Redo(step)) => self.history.push_undo(step),
-            Some(Waiting::Change(_)) => {
-                let step = Step {
-                    key: applied.key,
-                    before: applied.before.clone(),
-                    after: applied.after.clone(),
-                };
-                if step.before != step.after {
-                    self.history.push(step);
-                }
-                // A new box stays selected, to move or restyle it.
-                if applied.before.is_none() && matches!(self.active, Active::Idle) {
-                    self.active = Active::Selected(applied.key);
-                }
-            }
-            Some(Waiting::Hide) | None => {}
-        }
-        None
     }
 }
 

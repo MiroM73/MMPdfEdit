@@ -76,8 +76,8 @@ fn annot_count(document: &PdfDocument, page: usize) -> Result<usize, EditError> 
 /// Whether PDFium shows `page` as the session reads it from the file.
 fn check_page(document: &PdfDocument, session: &EditSession, page: usize) -> Result<(), EditError> {
     let index = i32::try_from(page).map_err(|_| EditError::NoSuchTarget)?;
-    let size = document.pages().page_size(index).map_err(engine)?;
     let (width, height) = session.view_size(page).ok_or(EditError::NoSuchTarget)?;
+    let size = document.pages().page_size(index).map_err(engine)?;
     let same = (size.width().value - width).abs() < 0.5
         && (size.height().value - height).abs() < 0.5
         && annot_count(document, page)? == session.annot_count(page);
@@ -157,38 +157,43 @@ impl PdfiumBackend {
         let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
         let session = &mut editing.session;
 
-        // The page the operation is about.
-        let target = match op {
-            EditOp::Apply { key, after, .. } => after
-                .as_ref()
-                .map(Annot::page)
-                .or_else(|| key.and_then(|k| session.page_of(k))),
-            EditOp::Hide(key) => key.and_then(|k| session.page_of(k)),
+        // The pages the request is about.
+        let mut pages: Vec<usize> = match op {
+            EditOp::Apply { changes, .. } => changes
+                .iter()
+                .filter_map(|c| {
+                    let new = c.after.as_ref().map(Annot::page);
+                    new.or_else(|| c.key.and_then(|k| session.page_of(k)))
+                })
+                .collect(),
+            EditOp::Hide(key) => key.and_then(|k| session.page_of(k)).into_iter().collect(),
         };
-        if let Some(page) = target
-            && !editing.checked.contains(&page)
-        {
-            check_page(document, session, page)?;
-            editing.checked.insert(page);
+        pages.sort_unstable();
+        pages.dedup();
+        // All of them are checked before anything is changed.
+        for &page in &pages {
+            if !editing.checked.contains(&page) {
+                check_page(document, session, page)?;
+                editing.checked.insert(page);
+            }
         }
 
         let (applied, hidden_before) = match op {
-            EditOp::Apply { key, after, font } => {
-                if let Some(font) = font {
+            EditOp::Apply { changes, fonts } => {
+                for font in fonts {
                     session.add_font(font.clone());
                 }
                 let hidden = session.hide(None);
-                match session.apply(*key, after.clone()) {
-                    Ok(applied) => (Some(applied), hidden),
+                match session.apply_group(changes) {
+                    Ok(applied) => (applied, hidden),
                     Err(e) => {
                         session.hide(hidden);
                         return Err(e);
                     }
                 }
             }
-            EditOp::Hide(key) => (None, session.hide(*key)),
+            EditOp::Hide(key) => (Vec::new(), session.hide(*key)),
         };
-        let mut pages: Vec<usize> = target.into_iter().collect();
         if let Some(page) = hidden_before.and_then(|k| session.page_of(k))
             && !pages.contains(&page)
         {
@@ -196,14 +201,9 @@ impl PdfiumBackend {
         }
 
         if let Err(error) = self.rebuild(doc, &pages) {
-            // Take the change back: the document on screen was not replaced.
+            // Take it all back: the document on screen was not replaced.
             if let Some(editing) = self.edits.get_mut(&doc) {
-                if let Some(applied) = &applied {
-                    // Going back to a value the session had cannot fail.
-                    let _ = editing
-                        .session
-                        .apply(Some(applied.key), applied.before.clone());
-                }
+                editing.session.revert(&applied);
                 editing.session.hide(hidden_before);
             }
             return Err(error);

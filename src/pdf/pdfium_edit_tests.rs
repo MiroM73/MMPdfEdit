@@ -10,7 +10,7 @@ use super::*;
 use crate::pdf::annot::{Annot, FreeText};
 use crate::pdf::appearance::Font;
 use crate::pdf::dark::Dark;
-use crate::pdf::edit::load_file;
+use crate::pdf::edit::{Change, load_file};
 use crate::pdf::pdfium::lock_engine;
 use crate::pdf::service::{PdfService, Response};
 use crate::pdf::text::TextRect;
@@ -66,23 +66,25 @@ fn font() -> Font {
 
 fn add(text: &str) -> EditOp {
     EditOp::Apply {
-        key: None,
-        after: Some(Annot::Text(FreeText {
-            page: 0,
-            rect: TextRect {
-                x0: 10.0,
-                y0: 10.0,
-                x1: 190.0,
-                y1: 40.0,
-            },
-            text: text.into(),
-            font: font().name().into(),
-            size: 16.0,
-            color: [0; 3],
-            fill: None,
-            border: None,
-        })),
-        font: Some(font()),
+        changes: vec![Change {
+            key: None,
+            after: Some(Annot::Text(FreeText {
+                page: 0,
+                rect: TextRect {
+                    x0: 10.0,
+                    y0: 10.0,
+                    x1: 190.0,
+                    y1: 40.0,
+                },
+                text: text.into(),
+                font: font().name().into(),
+                size: 16.0,
+                color: [0; 3],
+                fill: None,
+                border: None,
+            })),
+        }],
+        fonts: vec![font()],
     }
 }
 
@@ -131,7 +133,7 @@ fn an_added_text_appears_in_a_tile_and_can_be_hidden() {
         .unwrap();
     let edited = backend.edit(1, &add("Ahoj žaba")).unwrap();
     assert_eq!(edited.pages, [0]);
-    let key = edited.applied.unwrap().key;
+    let key = edited.applied[0].key;
     let with_text = ink(&mut backend, 1);
     assert!(with_text > 50, "{with_text}");
 
@@ -204,7 +206,7 @@ fn the_worker_prepares_and_edits() {
     let first = wait(|r| matches!(r, Response::Edited { .. }));
     let second = wait(|r| matches!(r, Response::Edited { .. }));
     let key = |r: &Response| match r {
-        Response::Edited { result, .. } => result.as_ref().unwrap().applied.as_ref().unwrap().key,
+        Response::Edited { result, .. } => result.as_ref().unwrap().applied[0].key,
         _ => unreachable!(),
     };
     assert!(key(&first) < key(&second));
@@ -229,4 +231,33 @@ fn a_read_goes_on_from_the_base_into_the_update() {
     both.seek(SeekFrom::End(-2)).unwrap();
     assert_eq!(both.read(&mut buffer).unwrap(), 2);
     assert_eq!(both.read(&mut buffer).unwrap(), 0);
+}
+
+/// The pages of a group are all checked before anything is changed.
+#[test]
+fn a_group_with_a_missing_page_changes_nothing() {
+    let _engine = lock_engine();
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    let temp = Temp::new("group");
+    backend.open(3, &temp.0, None).unwrap();
+    backend
+        .edit_install(3, load_file(&temp.0, None).unwrap())
+        .unwrap();
+    let EditOp::Apply { mut changes, fonts } = add("one") else {
+        panic!("not a change");
+    };
+    let mut elsewhere = changes[0].clone();
+    if let Some(Annot::Text(note)) = &mut elsewhere.after {
+        note.page = 1;
+    }
+    changes.push(elsewhere);
+    let refused = backend.edit(3, &EditOp::Apply { changes, fonts });
+    assert_eq!(refused.unwrap_err(), EditError::NoSuchTarget);
+    assert_eq!(ink(&mut backend, 3), 0);
+    assert!(backend.snapshot(3).unwrap().tail.is_empty());
+
+    backend.edit(3, &add("Ahoj")).unwrap();
+    assert!(ink(&mut backend, 3) > 20);
 }

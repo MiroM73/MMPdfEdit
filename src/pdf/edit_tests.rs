@@ -373,6 +373,52 @@ fn undo_goes_back_to_the_base() {
 }
 
 #[test]
+fn a_group_with_a_refused_change_changes_nothing() {
+    let mut s = session(&saved(document(1, 0)), None);
+    let new = Change {
+        key: None,
+        after: Some(note(0, "one")),
+    };
+    let nowhere = Change {
+        key: Some(999),
+        after: None,
+    };
+    assert_eq!(
+        s.apply_group(&[new.clone(), nowhere]),
+        Err(EditError::NoSuchTarget)
+    );
+    assert!(s.annotations().is_empty() && !s.is_dirty());
+    assert!(s.tail().unwrap().bytes.is_empty());
+
+    // One annotation cannot be changed twice at once.
+    let key = s.apply_group(std::slice::from_ref(&new)).unwrap()[0].key;
+    let delete = Change {
+        key: Some(key),
+        after: None,
+    };
+    assert_eq!(
+        s.apply_group(&[delete.clone(), delete]),
+        Err(EditError::NoSuchTarget)
+    );
+    assert_eq!(s.annotations().len(), 1);
+}
+
+#[test]
+fn a_group_over_two_pages_is_taken_back_whole() {
+    let mut s = session(&saved(document(2, 0)), None);
+    let on = |page| Change {
+        key: None,
+        after: Some(note(page, "x")),
+    };
+    let applied = s.apply_group(&[on(0), on(1)]).unwrap();
+    assert_eq!((s.annot_count(0), s.annot_count(1)), (1, 1));
+    assert!(!s.tail().unwrap().bytes.is_empty());
+    s.revert(&applied);
+    assert!(s.annotations().is_empty());
+    assert!(s.tail().unwrap().bytes.is_empty());
+}
+
+#[test]
 fn the_box_grows_with_the_text() {
     let mut s = session(&saved(document(1, 0)), None);
     let applied = s.apply(None, Some(note(0, "a\nb\nc\nd"))).unwrap();

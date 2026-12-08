@@ -605,8 +605,14 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
   hash of name, font file size and glyphs, so the same texts give the same bytes. A missing character is drawn as `.notdef`
   and reported by `Font::missing`.
 - Tests use the Ubuntu font that egui carries, so they run without installed fonts (Linux CI too).
-- **Edit session** (`pdf/edit.rs`, `pdf/edit_parse.rs`): the file as it was read, a `lopdf::IncrementalDocument`
-  and one entry per text annotation (`AnnotKey`). `apply(key, new value)` returns the old value, so undo is
+- **Types** (`pdf/annot.rs`): session, worker protocol and UI carry `Annot` (so far only `Text(FreeText)`;
+  more kinds come with #13) and `Access`, what may be done with it (`Full`, or `Delete` only). Code about text
+  boxes alone (appearance, editor on the page, style bar) is typed to `FreeText`.
+- **Groups:** the worker gets a list of `Change`s (`EditSession::apply_group`): all of them or none, one
+  rebuild of the document and one undo step. Every page of a group is checked before anything is changed; a
+  mismatch afterwards takes the whole group back (`revert`) and answers with one error.
+- **Edit session** (`pdf/edit.rs`, `edit/write.rs`, `edit_parse.rs`): the file as it was read, a `lopdf::IncrementalDocument`
+  and one entry per annotation (`AnnotKey`). `apply(key, new value)` returns the old value, so undo is
   applying that; a new annotation gets its key from the session and keeps it through undo / redo. `tail()`
   rebuilds **one** update from scratch against the base: an annotation equal to its value in the base is not
   written, so undoing everything gives an empty tail. `hide()` leaves one annotation out (its text is being
@@ -633,7 +639,7 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
   opened, a document whose permissions forbid annotations or whose page count differs, and then shows it **from
   memory** (`Composite`: base + tail, read without copying). Every change rebuilds the tail and reopens the
   document; page size and annotation count are compared with the session on the first change of a page, the
-  count after every change – a mismatch takes the change back. Edits are not allowed while the document is
+  count after every change – a mismatch takes the group back. Edits are not allowed while the document is
   printed; the cache trim of #26 reopens an edited document from memory.
 - **Reading base + tail:** `pdfium-render`'s read callback calls `read` once per block, so `Composite::read`
   must fill the whole buffer across the boundary (the planning spike did not).
@@ -644,14 +650,14 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
 
 ### The user interface
 
-- **State** (`editing.rs`, pure, tested): `DocEdit` per document – the annotations as the UI knows them,
+- **State** (`editing.rs`, `editing/textbox.rs`, pure, tested): `DocEdit` per document – the annotations as the UI knows them,
   what is going on (`Active`: idle, selected, dragging, typing), the undo history and an outbox. The pointer
   only changes this state; `App::send_edits` sends the outbox after the central panel, and every request is
   answered in order (`answered`). Undo applies the previous value of one annotation; a refused change gives
   the typed text back (it is copied to the clipboard).
 - **Tool** (`tools::TypewriterTool`): `PointerKind::Release` makes a drag one change; handles are a fixed
   size on the screen. Nothing happens on a document that is being printed.
-- **Session on first use** (`app/typewriter.rs`): the first click asks `prepare_edit`; the click is queued
+- **Session on first use** (`app/edits.rs`): the first click asks `prepare_edit`; the click is queued
   and done when the answer and the font list are there. A failed preparation is remembered
   (`DocEdit::failure`), the file is not read again on every click.
 - **Editor on the page** (`app/texteditor.rs`): an egui `TextEdit` with a layouter that puts a line break

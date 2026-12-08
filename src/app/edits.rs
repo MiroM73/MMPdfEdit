@@ -5,7 +5,7 @@ use crate::app::typewriter::Fonts;
 use crate::app::*;
 use crate::editing::{Out, Phase, Style};
 use crate::fonts::{self, FontEntry, Loaded};
-use crate::pdf::annot::Annot;
+use crate::pdf::appearance::Font;
 use crate::pdf::edit::{EditError, EditInfo, EditOp, Edited};
 
 /// What the status bar says about an edit that was refused.
@@ -102,16 +102,17 @@ impl App {
         }
         for (doc, out) in requests {
             let op = match out {
-                Out::Apply { key, after } => {
-                    let loaded = after
-                        .as_ref()
-                        .and_then(Annot::as_text)
-                        .map(|n| self.typing.font(ctx, &n.font));
-                    let font = match loaded {
-                        Some(Loaded::Ready(font)) => Some(font),
-                        _ => None,
-                    };
-                    EditOp::Apply { key, after, font }
+                Out::Apply { changes } => {
+                    let mut fonts: Vec<Font> = Vec::new();
+                    let notes = changes.iter().filter_map(|c| c.after.as_ref()?.as_text());
+                    for note in notes {
+                        if let Loaded::Ready(font) = self.typing.font(ctx, &note.font)
+                            && !fonts.iter().any(|f| f.name() == font.name())
+                        {
+                            fonts.push(font);
+                        }
+                    }
+                    EditOp::Apply { changes, fonts }
                 }
                 Out::Hide(key) => EditOp::Hide(key),
             };

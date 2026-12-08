@@ -65,10 +65,10 @@ fn session() -> EditSession {
 fn run(edit: &mut DocEdit, session: &mut EditSession) {
     for one in edit.take_outbox(|_| None) {
         let result = match one {
-            Out::Apply { key, after } => session.apply(key, after).map(Some),
+            Out::Apply { changes } => session.apply_group(&changes),
             Out::Hide(key) => {
                 session.hide(key);
-                Ok(None)
+                Ok(Vec::new())
             }
         };
         edit.answered(&result.map(|applied| Edited {
@@ -83,7 +83,7 @@ fn hides(edit: &mut DocEdit) -> Vec<Out> {
     let out = edit.take_outbox(|_| None);
     for _ in &out {
         edit.answered(&Ok(Edited {
-            applied: None,
+            applied: Vec::new(),
             pages: vec![0],
         }));
     }
@@ -295,8 +295,10 @@ fn a_box_that_can_only_be_deleted_is_not_moved_or_typed_in() {
     assert_eq!(
         edit.take_outbox(|_| None),
         [Out::Apply {
-            key: Some(1),
-            after: None
+            changes: vec![Change {
+                key: Some(1),
+                after: None
+            }]
         }]
     );
 }
@@ -319,16 +321,12 @@ fn a_missing_font_is_replaced_in_new_changes_only() {
     edit.restyle(&Restyle::Size(20.0));
     let replace = |_: &str| Some("Other".to_owned());
     let out = edit.take_outbox(replace);
-    assert!(
-        matches!(&out[..], [Out::Apply { after: Some(n), .. }] if n.as_text().is_some_and(|t| t.font == "Other"))
-    );
+    let font = only(&out).after.as_ref().and_then(Annot::as_text);
+    assert_eq!(font.map(|t| t.font.as_str()), Some("Other"));
     edit.answered(&Err(EditError::Printing));
     edit.undo();
     let out = edit.take_outbox(replace);
-    assert!(
-        matches!(&out[..], [Out::Apply { after: None, .. }]),
-        "{out:?}"
-    );
+    assert_eq!(only(&out).after, None);
     assert!(session.apply(Some(key), None).is_ok());
 }
 
@@ -355,6 +353,66 @@ fn the_fonts_of_the_outbox_are_known_before_it_is_sent() {
     edit.answered(&Err(EditError::Printing));
     edit.delete_selected();
     assert!(edit.outbox_fonts(replace).is_empty(), "nothing to draw");
+}
+
+/// The one change of the one request in an outbox.
+fn only(out: &[Out]) -> &Change {
+    match out {
+        [Out::Apply { changes }] if changes.len() == 1 => &changes[0],
+        other => panic!("not one change: {other:?}"),
+    }
+}
+
+fn word(text: &str, y: f32) -> Change {
+    let note = FreeText {
+        page: 0,
+        rect: TextRect {
+            x0: 10.0,
+            y0: y,
+            x1: 100.0,
+            y1: y + 20.0,
+        },
+        text: text.into(),
+        font: font().name().into(),
+        size: 12.0,
+        color: [0; 3],
+        fill: None,
+        border: None,
+    };
+    Change {
+        key: None,
+        after: Some(note.into()),
+    }
+}
+
+#[test]
+fn a_group_of_changes_is_one_step() {
+    let (mut edit, mut session) = ready();
+    edit.change_group(vec![word("a", 20.0), word("b", 60.0)]);
+    run(&mut edit, &mut session);
+    assert_eq!(texts(&session), ["a", "b"]);
+    assert!(
+        matches!(edit.active, Active::Idle),
+        "nothing to select in a group"
+    );
+
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert!(texts(&session).is_empty() && !edit.unsaved() && !edit.can_undo());
+    edit.redo();
+    run(&mut edit, &mut session);
+    assert_eq!(texts(&session), ["a", "b"]);
+
+    edit.change_group(vec![word("c", 100.0), word("d", 140.0)]);
+    edit.take_outbox(|_| None);
+    let lost = edit.answered(&Err(EditError::Mismatch));
+    assert_eq!(
+        lost.as_deref(),
+        Some(
+            "c
+d"
+        )
+    );
 }
 
 /// The answer to Save: the file has what the session has now.

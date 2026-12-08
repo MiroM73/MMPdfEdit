@@ -131,7 +131,7 @@ impl PdfBackend for MockBackend {
     fn edit(&mut self, doc: DocId, _op: &EditOp) -> Result<Edited, EditError> {
         self.docs.lock().unwrap().push(format!("edit {doc}"));
         Ok(Edited {
-            applied: None,
+            applied: Vec::new(),
             pages: vec![0],
         })
     }
