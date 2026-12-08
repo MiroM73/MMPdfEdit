@@ -8,7 +8,7 @@ use pdfium_render::prelude::*;
 
 use super::write::utf16;
 use super::*;
-use crate::pdf::annot::{FreeText, MarkupKind};
+use crate::pdf::annot::{FreeText, MarkupKind, Rotation, UserRect};
 use crate::pdf::pdfium::{PdfiumBackend, lock_engine};
 use crate::pdf::text::TextRect;
 use lopdf::{StringFormat, dictionary};
@@ -799,4 +799,126 @@ fn comments_that_cannot_be_written_yet_can_only_be_deleted() {
     // New annotations are numbered after those of the file.
     let added = s.apply(None, Some(note(0, "mine"))).unwrap();
     assert!(listed.iter().all(|l| l.key < added.key));
+}
+
+/// Prints how the comments of a real file are written and read (run by hand): set `PROBE_PDF` and
+/// run `cargo test probe_comments -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn probe_comments() {
+    use lopdf::{Document, Object};
+    let Ok(path) = std::env::var("PROBE_PDF") else {
+        return;
+    };
+    let bytes = std::fs::read(path).unwrap();
+    for listed in session(&bytes, None).annotations() {
+        println!("{} {:?} {:?}", listed.key, listed.access, listed.annot);
+        println!("   reply to {:?}", listed.meta.parent);
+    }
+    let doc = Document::load_mem(&bytes).unwrap();
+    let get = |o: &Object| doc.dereference(o).map(|(_, o)| o.clone()).ok();
+    for (number, id) in doc.get_pages() {
+        let page = doc.get_dictionary(id).unwrap();
+        println!("page {number}: /Rotate {:?}", page.get(b"Rotate").ok());
+        let Some(Object::Array(annots)) = page.get(b"Annots").ok().and_then(get) else {
+            continue;
+        };
+        for object in &annots {
+            let Some(Object::Dictionary(dict)) = get(object) else {
+                continue;
+            };
+            print!("  {:?}", object.as_reference().ok());
+            // No author, name or date: this output may be quoted.
+            for key in [
+                "Subtype",
+                "F",
+                "Rect",
+                "QuadPoints",
+                "C",
+                "CA",
+                "ca",
+                "IT",
+                "IRT",
+                "RT",
+                "Popup",
+                "Parent",
+                "Name",
+                "State",
+                "StateModel",
+                "Open",
+                "BM",
+            ] {
+                if let Ok(value) = dict.get(key.as_bytes()) {
+                    print!(" /{key} {value:?}");
+                }
+            }
+            println!();
+            println!(
+                "    other keys: {:?}",
+                dict.iter()
+                    .map(|(k, _)| String::from_utf8_lossy(k).into_owned())
+                    .collect::<Vec<_>>()
+            );
+            let normal = match dict.get(b"AP").ok().and_then(get) {
+                Some(Object::Dictionary(ap)) => ap.get(b"N").ok().and_then(get),
+                _ => None,
+            };
+            let Some(Object::Stream(stream)) = normal else {
+                continue;
+            };
+            let content = stream
+                .decompressed_content()
+                .unwrap_or_else(|_| stream.content.clone());
+            println!(
+                "    AP BBox {:?} Matrix {:?}",
+                stream.dict.get(b"BBox").ok(),
+                stream.dict.get(b"Matrix").ok()
+            );
+            let states = match stream.dict.get(b"Resources").ok().and_then(get) {
+                Some(Object::Dictionary(res)) => res.get(b"ExtGState").ok().and_then(get),
+                _ => None,
+            };
+            if let Some(Object::Dictionary(states)) = states {
+                for (name, state) in states.iter() {
+                    let name = String::from_utf8_lossy(name);
+                    println!("    gs {name}: {:?}", get(state));
+                }
+            }
+            let text = String::from_utf8_lossy(&content);
+            println!(
+                "    AP: {}",
+                text.chars()
+                    .take(400)
+                    .collect::<String>()
+                    .replace('\n', " | ")
+            );
+        }
+    }
+}
+
+#[test]
+fn the_note_of_a_turned_page_hangs_upright() {
+    let dict = lopdf::dictionary! {
+        "Type" => "Annot",
+        "Subtype" => "Text",
+        "Rect" => vec![180.into(), 90.into(), 200.into(), 108.into()],
+    };
+    let page = UserRect::new(0.0, 0.0, 300.0, 400.0);
+    let doc = lopdf::Document::new();
+    let at = |rotate| {
+        let geometry = PageGeometry::new(page, None, rotate);
+        let parsed = crate::pdf::edit_parse::annotation(&doc, &dict, 0, geometry).unwrap();
+        let Annot::Note(note) = parsed.annot else {
+            panic!("not a note");
+        };
+        note.rect
+    };
+    // The corner (180, 108) in view coordinates, then 20 to the right and 18 down.
+    assert_eq!(at(Rotation::None), rect(180.0, 292.0, 200.0, 310.0));
+    assert_eq!(at(Rotation::Quarter), rect(108.0, 180.0, 128.0, 198.0));
+    assert_eq!(at(Rotation::Half), rect(120.0, 108.0, 140.0, 126.0));
+    assert_eq!(
+        at(Rotation::ThreeQuarters),
+        rect(292.0, 120.0, 312.0, 138.0)
+    );
 }

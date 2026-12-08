@@ -73,6 +73,13 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
    - `/QuadPoints` in the order readers really use (top left, top right, bottom left, bottom right as
      seen); reading accepts any order and takes the bounds of each four points. Skewed quads of other
      programs are never redrawn (colour is then not offered).
+   - Checked with PDF-XChange Editor 2026-12-08: `/QuadPoints` are in that order, also on a page turned
+     by 90° (corners as the reader sees them). Highlight: colour `1 0.933 0.345`, no `/CA`, `/BM /Multiply`.
+     Underline / strikeout: width 1/16 of the quad height, the line 0.14 / 0.43 of the height above its
+     bottom. Note: `/F 28`, `/Name /Comment`, `/Rect` 20 × 18, **the icon hangs upright from the top left
+     corner of `/Rect` in user space** (PDFium draws it there too) – write a new note so that this corner
+     is where the user clicked. PDFium scales the icon with the zoom (PDF-XChange does not).
+     It writes `/RC` for every comment, and a `/Popup` for notes (a reply is a `/Text` with `/IRT`).
 10. **Author** (`/T`): `Config::comment_author`, a field in Preferences (empty by default, decided by the owner).
     Colours per tool are remembered in `Config`.
 11. **What may be done with an annotation** is one value, replacing `editable: bool`:
@@ -141,9 +148,6 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
 - **No file made by another program goes into the repository** (agreed with the owner). The PDF-XChange
   Editor file stays local: read how it writes the annotations, check the parser against it once, and write
   those structures into the tests by hand, as small synthetic files without names, paths or metadata.
-- **Still open before step 3:** the check against a file of PDF-XChange Editor (two-line highlight,
-  underline, strikeout, note with a reply; highlight and note on a turned page): `/QuadPoints` order,
-  `/CA` and blend mode of its highlights, where the `/Rect` of a note is; record the answers at decision 9.
 - Step 4: a `/Text` with `/IRT` and `/RT /Group` is part of its parent, one with `/State` is a review
   state (Accepted ...). Both are listed as replies now; decide whether the pane shows them differently.
 

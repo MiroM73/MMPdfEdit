@@ -368,9 +368,17 @@ pub fn annotation(
         b"Underline" => markup(MarkupKind::Underline, RED),
         b"StrikeOut" => markup(MarkupKind::StrikeOut, RED),
         b"Text" => {
+            // The icon of a note does not turn with the page (as if NoRotate were set): it hangs
+            // upright from the top left corner of `/Rect`.
+            let (x, y) = geometry.to_view(rect.x0, rect.y1);
             let note = StickyNote {
                 page,
-                rect: geometry.rect_to_view(rect),
+                rect: TextRect {
+                    x0: x,
+                    y0: y,
+                    x1: x + rect.width(),
+                    y1: y + rect.height(),
+                },
                 color: color(YELLOW),
                 comment: comment(),
             };
