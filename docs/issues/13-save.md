@@ -41,6 +41,17 @@ PDFium save API is not used.
    covered: unsaved changes are lost after a crash or when Windows ends the session – create an issue for
    recovery.
 
+### Traps
+
+- **Unreachable files (#58):** checking the stamp, writing the temporary file, flushing and replacing the
+  target need no PDFium. Do them on their own thread, never on the worker: on a share that stopped answering
+  each call waits ~20 s and the worker would stop the tiles of every tab (the bug #58 fixed for opening).
+  The worker only hands over *base + tail* (or the thread already has the bytes) and takes the answer; a
+  save stays "pending" in the UI until it is answered (step 5 waits for it before closing).
+- The old file is still opened by PDFium (`load_pdf_from_file`) for a document without edits; an edited
+  document is read from memory. *Save As* of an unchanged document copies the file and needs no replace of
+  the open one.
+
 ### Checks
 
 - Tests: replace keeps the old file on failure; stamp mismatch refuses; save, edit, save gives two updates

@@ -9,7 +9,7 @@ add "(done)" to the phase heading, and once a release ships it, name that releas
 Every issue follows the procedure of `CLAUDE.md`: take the code from the sibling projects where it
 exists (`docs/reuse.md`), `t!` strings in both languages (en, sk), `Config` defaults, fmt + clippy +
 tests, check in the running program, README / `docs/architecture.md` / `docs/history.md`, detailed
-commit with `Closes #N` (or `Part of #N`). Nothing is pushed or released without asking.
+commit with `Closes #N` (or `Refs #N` for a part of it). Nothing is pushed or released without asking.
 
 ## Phase 1 – foundation and reading (viewer + printing)
 Released in v0.1.0; the open issues below are left for when they fit or start to matter.
@@ -63,14 +63,19 @@ Released in v0.1.0; the open issues below are left for when they fit or start to
 | #59 | Status bar: long messages run under the page navigation and zoom controls | open |
 
 ## Phase 2 – writing and page order
+#12 and #14 have implementation plans and are ready (#12 step 1 is done). No release between them; v0.2.0
+after #14. #13, #15 and #16 have **no plan yet**: write it with the advisor once #14 has landed and the edit
+session API exists – #15 and #16 conflict with the write path (PDFium never edits the document: form values
+live in PDFium's form-fill layer, page operations were planned "through PDFium").
+
 | Issue | What | Status |
 |-------|------|--------|
-| #12 | Typewriter / Text Box annotation (the main use case; plan: `docs/issues/11-typewriter.md`) | open |
+| #12 | Typewriter / Text Box annotation (the main use case; plan: `docs/issues/11-typewriter.md`) | open (step 1 done) |
 | #14 | Incremental save of standard annotations, Save / Save As (plan: `docs/issues/13-save.md`; release after it) | open |
-| #13 | Highlight, Underline, Strikeout, Sticky Note + Comments pane | open |
-| #15 | Fill existing forms | open |
-| #41 | Printing: draw the live form-fill layer (`FPDF_FFLDraw`) on paper (moved from phase 1: needs #15) | open |
-| #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate | open |
+| #13 | Highlight, Underline, Strikeout, Sticky Note + Comments pane | open – plan needed |
+| #15 | Fill existing forms | open – plan needed (write-path conflict) |
+| #41 | Printing: draw the live form-fill layer (`FPDF_FFLDraw`) on paper (moved from phase 1: needs #15) | open – after #15 |
+| #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate | open – plan needed (write-path conflict) |
 
 ## Phase 3 – scans and security
 | Issue | What | Status |

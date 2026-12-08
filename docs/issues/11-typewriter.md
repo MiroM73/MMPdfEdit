@@ -146,6 +146,17 @@ MIT / Apache-2.0. Add them and their dependencies to `THIRD-PARTY-NOTICES.txt`.
 - An update keeps the old bytes: **deleted or changed text stays recoverable in the saved file**. Say so in
   the docs and create an issue for a "save a cleaned copy" (full rewrite).
 - A certified document (DocMDP) may forbid annotations even though the original bytes are kept: warn.
+- **Unreachable files (#58):** creating the session reads the whole file again (the base bytes) and parses
+  it with lopdf. Neither needs PDFium, so do it on its own thread from the start (not "if it takes more than
+  a second"): on a share that stopped answering the read waits ~20 s, and on the worker it would stop the
+  tiles of every tab – the bug #58 just fixed. Follow the #58 pattern (`PdfService::check_before_open`,
+  `Request::Unreachable`): the thread answers with the session data or an error, only the PDFium reopen over
+  *base + tail* goes to the worker. Writing a copy (step 9) is the same: write on its own thread.
+- **File size:** `service.rs` is over 1100 lines and gets the new requests of step 4; split it (for
+  example the request / response types, or the open-check thread, into their own file) before adding to it,
+  like `pdfium.rs`.
+- **Owner files:** step 2 needs the real large book (126 MB scan), step 8 a two-line text box made by
+  PDF-XChange on a rotated page. Ask the owner for them at the start of the issue, not at the step.
 
 ### Checks
 
