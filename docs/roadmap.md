@@ -76,7 +76,7 @@ live in PDFium's form-fill layer, page operations were planned "through PDFium")
 | #41 | Printing: draw the live form-fill layer (`FPDF_FFLDraw`) on paper (moved from phase 1: needs #15) | open – after #15 |
 | #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate | open – plan needed (write-path conflict) |
 | #60 | Save a cleaned copy without deleted and replaced content | open |
-| #61 | Typewriter: font files are read on the UI thread | open |
+| #61 | Typewriter: font files are read on the UI thread | done |
 | #62 | Recover unsaved changes after a crash or when Windows ends the session | open |
 | #63 | Measure editing setup time and memory on a large scan | done (synthetic files) |
 | #64 | Reduce the memory an edited document takes | open |

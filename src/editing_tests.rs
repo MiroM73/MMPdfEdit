@@ -325,6 +325,23 @@ fn a_missing_font_is_replaced_in_new_changes_only() {
     assert!(session.apply(Some(key), None).is_ok());
 }
 
+/// The fonts asked about before sending are the ones the changes are sent with, and asking takes
+/// nothing out of the outbox.
+#[test]
+fn the_fonts_of_the_outbox_are_known_before_it_is_sent() {
+    let (mut edit, _, _) = one_box();
+    let own = edit.current().into_values().next().unwrap().font;
+    edit.restyle(&Restyle::Size(20.0));
+    assert_eq!(edit.outbox_fonts(|_| None), [own]);
+    let replace = |_: &str| Some("Other".to_owned());
+    assert_eq!(edit.outbox_fonts(replace), ["Other"]);
+    assert!(edit.has_outbox() && edit.unsaved());
+    edit.take_outbox(replace);
+    edit.answered(&Err(EditError::Printing));
+    edit.delete_selected();
+    assert!(edit.outbox_fonts(replace).is_empty(), "nothing to draw");
+}
+
 /// The answer to Save: the file has what the session has now.
 fn save(edit: &mut DocEdit) {
     edit.mark_saved(edit.current(), None);

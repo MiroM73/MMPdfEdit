@@ -203,10 +203,16 @@ impl App {
                 .any(|j| lexical_key(&j.target) == key)
     }
 
-    /// Asks for the bytes of the documents to save. Called after the changes were sent.
+    /// Asks for the bytes of the documents to save. Called after the changes were sent; a
+    /// document whose changes still wait for a font is asked later.
     pub(in crate::app) fn ask_snapshots(&mut self) {
         for job in &mut self.saving.jobs {
-            if matches!(job.stage, Stage::Ask) {
+            let held = self
+                .tabs
+                .iter()
+                .filter_map(|t| t.doc.as_ref())
+                .any(|d| d.id == job.doc && d.edit.has_outbox());
+            if matches!(job.stage, Stage::Ask) && !held {
                 self.pdf.snapshot(job.doc);
                 job.stage = Stage::Asked;
             }

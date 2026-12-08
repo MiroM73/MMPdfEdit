@@ -50,6 +50,13 @@ impl App {
             _ => String::new(),
         };
 
+        // A font still being read is shown as chosen already.
+        let font = self
+            .typing
+            .choosing
+            .as_ref()
+            .map_or(font, |c| c.name.clone());
+
         let mut change = None;
         ui.horizontal(|ui| {
             if matches!(self.typing.fonts, Fonts::Unknown | Fonts::Scanning(_)) {
@@ -58,10 +65,7 @@ impl App {
             }
             ui.label(t!("type.font"));
             if let Some(name) = self.font_list(ui, &font) {
-                match self.typing.font(&name) {
-                    Some(loaded) => change = Some(Restyle::Font(loaded)),
-                    None => self.info(t!("type.font_failed")),
-                }
+                self.choose_font(ui.ctx(), name);
             }
             ui.label(t!("type.size"));
             egui::ComboBox::from_id_salt("type_size")
@@ -109,16 +113,7 @@ impl App {
         });
 
         if let Some(change) = change {
-            match &change {
-                Restyle::Font(font) => self.cfg.type_font = font.name().to_owned(),
-                Restyle::Size(size) => self.cfg.type_size = *size,
-                Restyle::Color(color) => self.cfg.type_color = *color,
-            }
-            self.cfg_dirty = true;
-            self.refresh_style();
-            if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
-                doc.edit.restyle(&change);
-            }
+            self.restyle(ui.ctx(), &change, true);
         }
     }
 

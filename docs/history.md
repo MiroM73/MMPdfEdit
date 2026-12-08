@@ -120,6 +120,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   are marked with `*` and closing a tab, the window or restarting after an update asks first. A signed file keeps its signature
   (checked in PDF-XChange Editor: only "subsequent changes"). Follow-up: #62.
 - 2026-12-08: **release v0.2.0**: Typewriter and saving, fixes #56 - #59.
+- 2026-12-08: the typewriter reads font files off the UI thread, so choosing a large font collection no
+  longer stops the window for a moment; changes and Save wait for the font (#61).
 
 ## Open ideas
 

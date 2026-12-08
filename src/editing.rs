@@ -232,6 +232,17 @@ impl Default for DocEdit {
     }
 }
 
+/// The font a change gets instead of its own (see [`DocEdit::take_outbox`]).
+fn replacement(
+    waiting: &Waiting,
+    note: &FreeText,
+    replace: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    matches!(waiting, Waiting::Change(_))
+        .then(|| replace(&note.font))
+        .flatten()
+}
+
 fn contains(r: TextRect, x: f32, y: f32) -> bool {
     (r.x0..=r.x1).contains(&x) && (r.y0..=r.y1).contains(&y)
 }
@@ -244,13 +255,10 @@ impl DocEdit {
     pub fn take_outbox(&mut self, replace: impl Fn(&str) -> Option<String>) -> Vec<Out> {
         let mut sent = Vec::new();
         for (mut out, waiting) in std::mem::take(&mut self.outbox) {
-            if let (
-                Out::Apply {
-                    after: Some(note), ..
-                },
-                Waiting::Change(_),
-            ) = (&mut out, &waiting)
-                && let Some(font) = replace(&note.font)
+            if let Out::Apply {
+                after: Some(note), ..
+            } = &mut out
+                && let Some(font) = replacement(&waiting, note, &replace)
             {
                 note.font = font;
             }
@@ -258,6 +266,29 @@ impl DocEdit {
             sent.push(out);
         }
         sent
+    }
+
+    /// The fonts [`take_outbox`](Self::take_outbox) would send changes with. They have to be
+    /// read before the outbox is taken.
+    pub fn outbox_fonts(&self, replace: impl Fn(&str) -> Option<String>) -> Vec<String> {
+        self.outbox
+            .iter()
+            .filter_map(|(out, waiting)| match out {
+                Out::Apply {
+                    after: Some(note), ..
+                } => Some(replacement(waiting, note, &replace).unwrap_or(note.font.clone())),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The box that is being typed or is selected (`Some(None)`: a new one being typed).
+    pub fn target(&self) -> Option<Option<AnnotKey>> {
+        match &self.active {
+            Active::Typing(draft) => Some(draft.key),
+            Active::Selected(key) => Some(Some(*key)),
+            _ => None,
+        }
     }
 
     /// There are changes that were not sent yet.

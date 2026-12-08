@@ -2,9 +2,10 @@
 //! TrueType outlines, not variable, with licence flags that allow it ([`Font::new`] decides).
 //! [`scan`] reads every font file, so it runs on a background thread.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
 
 use ttf_parser::{Face, Language, name_id};
 
@@ -149,6 +150,77 @@ pub fn load(entry: &FontEntry) -> Result<Font, FontError> {
     Font::new(Arc::new(data), entry.index)
 }
 
+/// Where a font asked of the [`FontCache`] is.
+#[derive(Clone)]
+pub enum Loaded {
+    /// Its file is being read.
+    Pending,
+    Ready(Font),
+    /// It cannot be read.
+    Failed,
+}
+
+/// The fonts the program has read, by the name they were asked for. Each file is read on a thread
+/// of its own (a font collection can have tens of MB).
+pub struct FontCache {
+    fonts: HashMap<String, Loaded>,
+    send: Sender<(String, Option<Font>)>,
+    arrived: Receiver<(String, Option<Font>)>,
+}
+
+impl Default for FontCache {
+    fn default() -> Self {
+        let (send, arrived) = channel();
+        Self {
+            fonts: HashMap::new(),
+            send,
+            arrived,
+        }
+    }
+}
+
+impl FontCache {
+    /// The font of `name`, which the list has as `entry`. The first call starts reading it and
+    /// `wake` is called from that thread once [`receive`](Self::receive) has something to take.
+    pub fn get(
+        &mut self,
+        name: &str,
+        entry: Option<&FontEntry>,
+        wake: impl FnOnce() + Send + 'static,
+    ) -> Loaded {
+        if let Some(font) = self.fonts.get(name) {
+            return font.clone();
+        }
+        // Not remembered: the list may not be there yet.
+        let Some(entry) = entry.cloned() else {
+            return Loaded::Failed;
+        };
+        let (send, wanted) = (self.send.clone(), name.to_owned());
+        let spawned = std::thread::Builder::new()
+            .name("font-load".into())
+            .spawn(move || {
+                // A panic must not leave the font pending: changes wait for it.
+                let font = std::panic::catch_unwind(|| load(&entry).ok());
+                let _ = send.send((wanted, font.ok().flatten()));
+                wake();
+            });
+        let state = match spawned {
+            Ok(_) => Loaded::Pending,
+            Err(_) => Loaded::Failed,
+        };
+        self.fonts.insert(name.to_owned(), state.clone());
+        state
+    }
+
+    /// Takes the fonts read since the last call.
+    pub fn receive(&mut self) {
+        for (name, font) in self.arrived.try_iter() {
+            let state = font.map_or(Loaded::Failed, Loaded::Ready);
+            self.fonts.insert(name, state);
+        }
+    }
+}
+
 /// The installed font an annotation means: by PostScript name (ours), else by its label (other
 /// programs name the family, e.g. "Courier New").
 pub fn find<'a>(list: &'a [FontEntry], wanted: &str) -> Option<&'a FontEntry> {
@@ -220,6 +292,45 @@ mod tests {
         assert_eq!(one[0].name, "Ubuntu-Light");
         assert!(one[0].label.starts_with("Ubuntu"), "{}", one[0].label);
         assert!(loaded.unwrap().is_ok());
+    }
+
+    #[test]
+    fn a_font_is_read_on_a_thread_once() {
+        let path = std::env::temp_dir().join(format!("mmpdfedit-cache-{}.ttf", std::process::id()));
+        let fonts = FontDefinitions::default();
+        let bytes = fonts.font_data["Ubuntu-Light"].font.as_ref().as_ref();
+        std::fs::write(&path, bytes).unwrap();
+        let entry = |path: &Path| FontEntry {
+            name: "Ubuntu-Light".into(),
+            label: "Ubuntu".into(),
+            path: path.to_path_buf(),
+            index: 0,
+        };
+        let (here, there) = (entry(&path), entry(Path::new("no such file")));
+        let mut cache = FontCache::default();
+        // Without an entry nothing is remembered.
+        assert!(matches!(cache.get("good", None, || ()), Loaded::Failed));
+        let (woken, wake) = channel();
+        let (twice, second) = channel();
+        for (name, entry) in [("good", &here), ("bad", &there)] {
+            let woken = woken.clone();
+            let first = cache.get(name, Some(entry), move || woken.send(()).unwrap());
+            assert!(matches!(first, Loaded::Pending));
+            let twice = twice.clone();
+            let again = cache.get(name, Some(entry), move || twice.send(()).unwrap());
+            assert!(matches!(again, Loaded::Pending));
+        }
+        for _ in 0..2 {
+            wake.recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap();
+        }
+        // The second ask started no thread: its `wake` was dropped unused.
+        drop(twice);
+        assert!(second.recv().is_err());
+        cache.receive();
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(cache.get("good", None, || ()), Loaded::Ready(_)));
+        assert!(matches!(cache.get("bad", None, || ()), Loaded::Failed));
     }
 
     #[test]

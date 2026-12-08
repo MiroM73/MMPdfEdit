@@ -2,14 +2,12 @@
 //! worker and back, and undo / redo. Saving is in `saving.rs`. What the pointer does is in `editing.rs`, the
 //! editor on the page in `texteditor.rs`, the style bar in `typebar.rs`.
 
-use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, channel};
 
 use crate::app::*;
-use crate::editing::{Active, Out, Phase, Style};
-use crate::fonts::{self, FontEntry};
-use crate::pdf::appearance::Font;
-use crate::pdf::edit::{EditError, EditInfo, EditOp, Edited};
+use crate::editing::{Active, Out, Phase, Restyle, Style};
+use crate::fonts::{self, FontCache, FontEntry, Loaded};
+use crate::pdf::edit::{AnnotKey, EditError, EditInfo, EditOp, Edited};
 
 /// The installed fonts: read once, on a thread of their own.
 #[derive(Default)]
@@ -20,12 +18,20 @@ pub(in crate::app) enum Fonts {
     Known(Vec<FontEntry>),
 }
 
+/// A font picked in the style bar that is still being read.
+pub(in crate::app) struct Choice {
+    pub name: String,
+    /// The document and the box (see `DocEdit::target`) it was picked for.
+    on: (DocId, Option<Option<AnnotKey>>),
+}
+
 /// What the typewriter keeps for the whole program.
 #[derive(Default)]
 pub(in crate::app) struct TypeState {
     pub fonts: Fonts,
-    /// The fonts read so far, by their PostScript name (`None`: it cannot be read).
-    loaded: HashMap<String, Option<Font>>,
+    /// The font files read so far.
+    loaded: FontCache,
+    pub choosing: Option<Choice>,
     /// The style of new text boxes, once the fonts are known.
     pub style: Option<Style>,
     pub editor: texteditor::PageEditor,
@@ -43,15 +49,16 @@ impl TypeState {
         }
     }
 
-    /// The font of a PostScript name, read on first use (a local file, a few MB at most).
-    pub fn font(&mut self, name: &str) -> Option<Font> {
-        if let Some(font) = self.loaded.get(name) {
-            return font.clone();
-        }
-        let entry = fonts::find(self.list(), name)?;
-        let font = fonts::load(entry).ok();
-        self.loaded.insert(name.to_owned(), font.clone());
-        font
+    /// The font of a PostScript name; the first call starts reading it.
+    pub fn font(&mut self, ctx: &egui::Context, name: &str) -> Loaded {
+        let list = match &self.fonts {
+            Fonts::Known(list) => list.as_slice(),
+            _ => &[],
+        };
+        let repaint = ctx.clone();
+        self.loaded.get(name, fonts::find(list, name), move || {
+            repaint.request_repaint()
+        })
     }
 }
 
@@ -80,7 +87,9 @@ impl App {
     pub(in crate::app) fn typewriter_frame(&mut self, ctx: &egui::Context) {
         let active_tool = self.cfg.tool == "typewriter";
         self.read_fonts(ctx, active_tool);
-        self.refresh_style();
+        self.typing.loaded.receive();
+        self.refresh_style(ctx);
+        self.apply_choice(ctx);
 
         // Typing ends when its document or the tool is left.
         let active = self.active;
@@ -127,6 +136,14 @@ impl App {
             doc.edit.click(page, x, y, style, size);
         }
 
+        // The font of a box under the pointer is read at once: typing into it has to find it
+        // there, or the box would be gone from the page until it is.
+        if let Active::Selected(key) | Active::Dragging { key, .. } = doc.edit.active
+            && let Some(note) = doc.edit.note(key)
+        {
+            self.typing.font(ctx, &note.font);
+        }
+
         // The editor draws with the font of the box, or with the one of new boxes.
         if let Active::Typing(draft) = &mut doc.edit.active {
             let wanted = fonts::find(self.typing.list(), &draft.note.font)
@@ -134,8 +151,9 @@ impl App {
                 .or_else(|| style.map(|s| s.font.name().to_owned()));
             if let Some(wanted) = wanted
                 && draft.font.as_ref().is_none_or(|f| f.name() != wanted)
+                && let Loaded::Ready(font) = self.typing.font(ctx, &wanted)
             {
-                draft.font = self.typing.font(&wanted);
+                draft.font = Some(font);
             }
         }
 
@@ -188,7 +206,7 @@ impl App {
     }
 
     /// The style of new boxes follows the settings.
-    pub(in crate::app) fn refresh_style(&mut self) {
+    pub(in crate::app) fn refresh_style(&mut self, ctx: &egui::Context) {
         let Some(name) = fonts::choose(self.typing.list(), &self.cfg.type_font).map(|f| &f.name)
         else {
             self.typing.style = None;
@@ -202,28 +220,86 @@ impl App {
             .as_ref()
             .is_some_and(|s| s.font.name() == name && s.size == size && s.color == color);
         if !same {
-            self.typing.style = self
-                .typing
-                .font(&name)
-                .map(|font| Style { font, size, color });
+            match self.typing.font(ctx, &name) {
+                Loaded::Ready(font) => self.typing.style = Some(Style { font, size, color }),
+                Loaded::Failed => self.typing.style = None,
+                // The old style stays until the new font is there.
+                Loaded::Pending => {}
+            }
         }
     }
 
-    /// Sends the changes the pointer and the keys asked for.
+    /// A font was picked in the style bar: it is applied once its file is read.
+    pub(in crate::app) fn choose_font(&mut self, ctx: &egui::Context, name: String) {
+        if let Some(doc) = self.doc() {
+            let on = (doc.id, doc.edit.target());
+            self.typing.choosing = Some(Choice { name, on });
+            self.apply_choice(ctx);
+        }
+    }
+
+    fn apply_choice(&mut self, ctx: &egui::Context) {
+        let Some(choice) = self.typing.choosing.take() else {
+            return;
+        };
+        match self.typing.font(ctx, &choice.name) {
+            Loaded::Pending => self.typing.choosing = Some(choice),
+            Loaded::Failed => self.info(t!("type.font_failed")),
+            Loaded::Ready(font) => {
+                // The box it was picked for, if that is still the one; new boxes get it anyway.
+                let same = self
+                    .doc()
+                    .is_some_and(|d| (d.id, d.edit.target()) == choice.on);
+                self.restyle(ctx, &Restyle::Font(font), same);
+            }
+        }
+    }
+
+    /// A choice of the style bar: remembered for the new boxes, and for the current one.
+    pub(in crate::app) fn restyle(&mut self, ctx: &egui::Context, change: &Restyle, current: bool) {
+        match change {
+            Restyle::Font(font) => self.cfg.type_font = font.name().to_owned(),
+            Restyle::Size(size) => self.cfg.type_size = *size,
+            Restyle::Color(color) => self.cfg.type_color = *color,
+        }
+        self.cfg_dirty = true;
+        self.refresh_style(ctx);
+        if current && let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
+            doc.edit.restyle(change);
+        }
+        ctx.request_repaint();
+    }
+
+    /// Sends the changes the pointer and the keys asked for. The changes of a document wait,
+    /// all of them to keep their order, until the fonts they need are read.
     pub(in crate::app) fn send_edits(&mut self, ctx: &egui::Context) {
-        let fallback = self.typing.style.as_ref().map(|s| s.font.name().to_owned());
+        // The list of the fonts is needed to name them.
+        let scanning = matches!(self.typing.fonts, Fonts::Scanning(_));
+        let fallback =
+            fonts::choose(self.typing.list(), &self.cfg.type_font).map(|f| f.name.clone());
+        let replace = |list: &[FontEntry], name: &str| match fonts::find(list, name) {
+            Some(font) if font.name == name => None,
+            Some(font) => Some(font.name.clone()),
+            None => fallback.clone(),
+        };
         let mut requests = Vec::new();
         for doc in self.tabs.iter_mut().filter_map(|t| t.doc.as_mut()) {
             if !doc.edit.has_outbox() {
                 continue;
             }
+            let wanted = doc
+                .edit
+                .outbox_fonts(|name| replace(self.typing.list(), name));
+            let mut waits = scanning && !wanted.is_empty();
+            for name in &wanted {
+                // Every one is asked for, so they are read side by side.
+                waits |= matches!(self.typing.font(ctx, name), Loaded::Pending);
+            }
+            if waits {
+                continue;
+            }
             let list = self.typing.list();
-            let replace = |name: &str| match fonts::find(list, name) {
-                Some(font) if font.name == name => None,
-                Some(font) => Some(font.name.clone()),
-                None => fallback.clone(),
-            };
-            for out in doc.edit.take_outbox(replace) {
+            for out in doc.edit.take_outbox(|name| replace(list, name)) {
                 requests.push((doc.id, out));
             }
         }
@@ -233,7 +309,11 @@ impl App {
         for (doc, out) in requests {
             let op = match out {
                 Out::Apply { key, after } => {
-                    let font = after.as_ref().and_then(|n| self.typing.font(&n.font));
+                    let loaded = after.as_ref().map(|n| self.typing.font(ctx, &n.font));
+                    let font = match loaded {
+                        Some(Loaded::Ready(font)) => Some(font),
+                        _ => None,
+                    };
                     EditOp::Apply { key, after, font }
                 }
                 Out::Hide(key) => EditOp::Hide(key),

@@ -662,7 +662,12 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
   Calibri) as coloured pictures, white and not tinted – invisible on a white page. The copy given to egui
   has these tables removed from its table list (`fonts::drop_bitmap_strikes`); the PDF uses the original.
 - **Fonts** (`fonts.rs`): scanned once on a thread when the typewriter is first chosen; a font file is read
-  when first used and kept.
+  when first used, on a thread of its own, and kept (`FontCache`; a collection can have tens of MB, #61).
+  What needs a font that is still being read waits for it: the style of new boxes and the editor of a
+  new box keep the old font, the font of a selected box is read ahead (the editor of an existing box
+  appears only with its font), a font picked in the style bar is applied when it arrives (to the box it was picked for, if
+  that is still the current one), and `send_edits` holds back **all** changes of a document, so they keep
+  their order. Save therefore asks for the bytes only once the document's outbox is empty.
 
 ## Saving (issue #14)
 
