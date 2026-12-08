@@ -280,6 +280,9 @@ impl App {
         let mut in_view = 0..0;
         let pdf = &self.pdf;
         let mut action = None;
+        let style = self.typing.style.as_ref();
+        let locked = self.print_job.as_ref().is_some_and(|j| j.doc() == doc.id);
+        let editor = &mut self.typing.editor;
         let out = area.show_viewport(ui, |ui, viewport| {
             let sense = if tool.drag_scrolls() {
                 egui::Sense::hover()
@@ -386,9 +389,20 @@ impl App {
             }
             // The tool handles the pointer, then the hits and the selection are drawn over the
             // pages (the tiles are drawn already).
-            action = canvas::tool_layer(tool, doc, ui, &content_response, &on_screen_pages);
+            action = canvas::tool_layer(
+                tool,
+                doc,
+                ui,
+                &content_response,
+                &on_screen_pages,
+                style,
+                locked,
+            );
             search::text_layer(doc, ui, &on_screen_pages, tool.uses_text(), pdf);
-            canvas::tool_overlay(tool, ui, &on_screen_pages);
+            canvas::tool_overlay(tool, ui, &on_screen_pages, &doc.edit);
+            if tool.edits_text_boxes() {
+                editor.show(ui, &mut doc.edit, &on_screen_pages, dark);
+            }
             shown_page = layout.most_visible(viewport.min.y, viewport.max.y);
             in_view = layout.visible(viewport.min.y, viewport.max.y);
         });

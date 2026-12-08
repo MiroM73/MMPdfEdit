@@ -257,7 +257,6 @@ impl PdfService {
     /// Makes a document ready for editing (answer: [`Response::EditReady`]). The file is read and
     /// parsed on a thread of its own: it needs no engine, and a large file or a share that stopped
     /// answering must not hold up the worker (as in #58).
-    #[allow(dead_code)] // until the typewriter UI (#12 step 8)
     pub fn prepare_edit(&self, doc: DocId) {
         let failed = |error| {
             let result = Err(error);
@@ -287,7 +286,6 @@ impl PdfService {
     }
 
     /// One change of a document that is ready for editing (answer: [`Response::Edited`]).
-    #[allow(dead_code)] // until the typewriter UI (#12 step 8)
     pub fn edit(&self, doc: DocId, op: EditOp) {
         let op = Box::new(op);
         let request = Request::Edit { doc, op };
@@ -295,7 +293,6 @@ impl PdfService {
     }
 
     /// Asks for the bytes of a changed document (answer: [`Response::Snapshot`]).
-    #[allow(dead_code)] // until the typewriter UI (#12 step 8)
     pub fn snapshot(&self, doc: DocId) {
         let request = Request::Snapshot { doc };
         self.send(request, Priority::Normal, CancelToken::default());

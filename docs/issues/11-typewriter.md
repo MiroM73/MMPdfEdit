@@ -113,14 +113,14 @@ MIT / Apache-2.0. Add them and their dependencies to `THIRD-PARTY-NOTICES.txt`.
    Check every place that builds or compares a `RenderSpec` (`viewer.rs`, `previews.rs`, `thumbnails.rs`,
    `view.rs`, `panes/mod.rs`). Annotations are rendered by default (`render_annotations`), add a backend
    test that an added text appears in a tile.
-6. **Undo / redo** with `UndoStack` (remove the `allow(dead_code)`), commands in the registry. `Ctrl+Z` /
+6. **Done.** **Undo / redo** with `UndoStack` (remove the `allow(dead_code)`), commands in the registry. `Ctrl+Z` /
    `Ctrl+Y` must be `Viewer` scoped, a text field has its own (`text_field_uses`).
-7. **Fonts** (`fonts.rs`), scanned once on a background thread: `%WINDIR%\Fonts` and
+7. **Done.** **Fonts** (`fonts.rs`), scanned once on a background thread: `%WINDIR%\Fonts` and
    `%LOCALAPPDATA%\Microsoft\Windows\Fonts` (Linux: the usual font folders, must compile and run). TTC
    files give several faces (keep the face index). First version offers **TrueType (`glyf`) static fonts
    only**: leave out CFF `.otf` (needs CIDFontType0 / FontFile3), variable fonts and fonts whose `fsType`
    forbids embedding; `appearance::Font::new` (step 1) has these rules, use it as the filter. Default: Calibri, then Arial, then the first one.
-8. **Tool and UI** (`tools.rs`, `canvas.rs`, `typewriter.rs`), command in the Comment tab.
+8. **Done** (the UI is `typewriter.rs`, `texteditor.rs`, `typebar.rs` and `editing.rs`). **Tool and UI** (`tools.rs`, `canvas.rs`, `typewriter.rs`), command in the Comment tab.
    - Click on empty page = new box; click on a FreeText = select (move, resize by handles, Delete);
      double click = edit the text; Esc or click outside = finish; an empty new box is dropped.
    - `PointerKind` has no release event: add it, so a move / resize is one operation.
@@ -132,7 +132,7 @@ MIT / Apache-2.0. Add them and their dependencies to `THIRD-PARTY-NOTICES.txt`.
    - Callout FreeText (`/CL`) of other programs: delete only. Their boxes with a fill (`/C`) or a plain
      border (`/BS`, `/Border`): our appearance draws them again; any other effect (`/BE` cloudy border,
      rich text with mixed styles): delete only, never dropped silently.
-9. **Save As** to a new file (never over an open one), so the result can be checked outside the program and
+9. **Done.** **Save As** to a new file (never over an open one), so the result can be checked outside the program and
    typed text is not trapped. `Save`, the dirty marker and the prompts are #14. **Do not release between
    #12 and #14**: without the prompts closing a tab loses the text.
 

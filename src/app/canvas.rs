@@ -5,6 +5,7 @@
 use crate::app::document::DocView;
 use crate::app::search::PageOnScreen;
 use crate::app::*;
+use crate::editing::{DocEdit, Style};
 use crate::tools::{PagePos, PointerEvent, PointerKind, Tool, ToolAction, ToolContext};
 
 /// A drag this close (points) to an edge of the view, or beyond it, scrolls the pages.
@@ -54,14 +55,21 @@ pub(in crate::app) fn tool_layer(
     ui: &egui::Ui,
     response: &egui::Response,
     pages: &[PageOnScreen],
+    style: Option<&Style>,
+    locked: bool,
 ) -> Option<ToolAction> {
-    let (text, selection, caret) = doc.tool_state();
+    let (text, selection, caret, edit, sizes) = doc.tool_state();
     let mut ctx = ToolContext {
         text,
         selection,
         caret,
+        edit,
+        style,
+        pages: sizes,
     };
-    if !tool.drag_scrolls() {
+    // A document being printed must not change.
+    let blocked = locked && tool.edits_text_boxes();
+    if !tool.drag_scrolls() && !blocked {
         for event in events(ui, response, pages) {
             tool.pointer(&event, &mut ctx);
         }
@@ -69,8 +77,10 @@ pub(in crate::app) fn tool_layer(
             scroll_at_edge(ui);
         }
     }
+    let hover = response.hover_pos().and_then(|pos| under(pages, pos));
+    let scale = pages.first().map_or(1.0, |p| p.scale);
     if response.hovered()
-        && let Some(cursor) = tool.cursor()
+        && let Some(cursor) = tool.cursor_at(hover, scale, ctx.edit)
     {
         ui.ctx().set_cursor_icon(cursor);
     }
@@ -111,19 +121,26 @@ fn scroll_at_edge(ui: &egui::Ui) {
 }
 
 /// What the tool paints itself; called after the highlights, so it lies on top of them.
-pub(in crate::app) fn tool_overlay(tool: &dyn Tool, ui: &egui::Ui, pages: &[PageOnScreen]) {
-    tool.paint_overlay(ui.painter(), &|at| {
+pub(in crate::app) fn tool_overlay(
+    tool: &dyn Tool,
+    ui: &egui::Ui,
+    pages: &[PageOnScreen],
+    edit: &DocEdit,
+) {
+    let to_screen = |at: PagePos| {
         pages
             .iter()
             .find(|p| p.page == at.page)
             .map(|p| p.rect.min + egui::vec2(at.x, at.y) * p.scale)
-    });
+    };
+    tool.paint_overlay(ui.painter(), &to_screen, edit);
 }
 
 /// The pointer events of this frame, in the order of [`PointerKind`].
 fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> Vec<PointerEvent> {
     let mut events = Vec::new();
     let shift = ui.input(|i| i.modifiers.shift);
+    let scale = pages.first().map_or(1.0, |p| p.scale);
     if ui.input(|i| i.pointer.primary_pressed())
         && let Some(pos) = response.hover_pos()
     {
@@ -131,6 +148,7 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
             kind: PointerKind::Press,
             at: under(pages, pos),
             shift,
+            scale,
         });
     }
     let here = response
@@ -141,12 +159,14 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
             kind: PointerKind::DoubleClick,
             at: here,
             shift,
+            scale,
         });
     } else if response.clicked() {
         events.push(PointerEvent {
             kind: PointerKind::Click,
             at: here,
             shift,
+            scale,
         });
     } else if response.dragged() {
         // The pointer may be in the gap between pages or outside of the view.
@@ -158,6 +178,15 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
             kind: PointerKind::Drag,
             at,
             shift,
+            scale,
+        });
+    }
+    if response.drag_stopped() {
+        events.push(PointerEvent {
+            kind: PointerKind::Release,
+            at: here,
+            shift,
+            scale,
         });
     }
     events

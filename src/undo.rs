@@ -14,7 +14,6 @@
 //!
 //! The entry type is defined by the features (the enum of operations); this module only needs to
 //! know how much memory an entry holds ([`Cost`]).
-#![allow(dead_code)] // the first edits (#12) are the first users of this module
 
 use std::collections::VecDeque;
 
@@ -94,11 +93,13 @@ impl<T: Cost> UndoStack<T> {
     }
 
     /// Bytes held by the entries.
+    #[allow(dead_code)] // for Save and closing (#14)
     pub fn bytes(&self) -> usize {
         self.bytes
     }
 
     /// Forgets the entries `keep` rejects (e.g. those of a document that was closed).
+    #[allow(dead_code)] // for Save and closing (#14)
     pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
         let mut bytes = 0;
         self.undo.retain(|e| {
@@ -118,6 +119,7 @@ impl<T: Cost> UndoStack<T> {
         self.bytes = bytes;
     }
 
+    #[allow(dead_code)] // for Save and closing (#14)
     pub fn clear(&mut self) {
         self.undo.clear();
         self.redo.clear();

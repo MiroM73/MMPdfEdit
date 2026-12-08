@@ -9,8 +9,6 @@
 //! 1. [`FontUse::add`] the text of every annotation that uses the font,
 //! 2. [`FontUse::embed`] writes the font with just those glyphs (a *subset*),
 //! 3. [`appearance`] writes the stream of each annotation with that font.
-#![allow(dead_code)] // first used by the edit session (#12 step 2)
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::Arc;
@@ -91,6 +89,11 @@ impl Font {
         &self.name
     }
 
+    /// The font file and the face in it (the editor on the page draws with the same font).
+    pub fn file(&self) -> (&[u8], u32) {
+        (&self.data, self.index)
+    }
+
     fn face(&self) -> Face<'_> {
         // The same bytes and index were parsed in `new`.
         Face::parse(&self.data, self.index).expect("the font was checked when it was loaded")
@@ -113,6 +116,22 @@ impl Font {
                 .map(|c| thousandths(&face, glyph(&face, c)) as f32 * size / 1000.0)
                 .sum()
         })
+    }
+
+    /// The width of the longest line of `text` laid out in `width` points.
+    pub fn widest_line(&self, text: &str, size: f32, width: f32) -> f32 {
+        let face = self.face();
+        self.layout(text, size, width)
+            .iter()
+            .map(|line| {
+                let units: i64 = text[line.start..line.end]
+                    .chars()
+                    .flat_map(shown)
+                    .map(|c| thousandths(&face, glyph(&face, c)))
+                    .sum();
+                units as f32 * size / 1000.0
+            })
+            .fold(0.0, f32::max)
     }
 
     /// The characters of `text` the font has no glyph for (they show as an empty box).

@@ -59,6 +59,8 @@ pub(in crate::app) struct DocView {
     pub reveal: Option<search::Reveal>,
     /// How often each page was changed (editing, #12); pages that were not are not listed.
     pub revisions: HashMap<usize, u32>,
+    /// The text annotations and what the typewriter is doing with them.
+    pub edit: crate::editing::DocEdit,
 }
 
 impl DocView {
@@ -68,7 +70,6 @@ impl DocView {
     }
 
     /// A page looks different now: it is rendered again (the old pictures stand in meanwhile).
-    #[allow(dead_code)] // until the typewriter UI (#12 step 8)
     pub fn page_changed(&mut self, page: usize) {
         *self.revisions.entry(page).or_insert(0) += 1;
         self.pane.thumb_failed.remove(&page);
@@ -274,6 +275,7 @@ impl DocView {
             find: search::FindState::default(),
             reveal: None,
             revisions: HashMap::new(),
+            edit: Default::default(),
         }
     }
 }
@@ -413,10 +415,9 @@ impl App {
                 Response::Unavailable(e) => {
                     self.info(t!("error.pdf_engine", error = e));
                 }
-                // Asked for by the typewriter (#12 step 8).
-                Response::EditReady { .. }
-                | Response::Edited { .. }
-                | Response::Snapshot { .. } => {}
+                Response::EditReady { doc, result } => self.edit_ready(doc, result),
+                Response::Edited { doc, result } => self.edit_answered(ctx, doc, result),
+                Response::Snapshot { doc, result } => self.write_copy(ctx, doc, result),
                 Response::Opened { doc, path, result } => {
                     if !self.folder_opened(doc, &result) {
                         self.document_opened(doc, path, result);
@@ -632,6 +633,11 @@ impl App {
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
         };
+        // Closing the document would throw away the changes: only report the error.
+        if tab.doc.as_ref().is_some_and(|d| d.edit.dirty) {
+            self.info(message);
+            return;
+        }
         if let Some(mut doc) = tab.doc.take() {
             tab.page = doc.current;
             for token in doc.pending.values() {

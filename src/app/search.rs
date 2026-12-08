@@ -297,15 +297,25 @@ pub(in crate::app) fn text_layer(
 }
 
 impl DocView {
-    /// What the mouse tool works with: the known page texts, the selection and the caret.
+    /// What the mouse tool works with: the known page texts, the selection, the caret, the text
+    /// annotations and the page sizes.
+    #[allow(clippy::type_complexity)] // five fields of one struct, borrowed apart
     pub fn tool_state(
         &mut self,
     ) -> (
         &HashMap<usize, PageText>,
         &mut Option<Selection>,
         &mut Option<TextPos>,
+        &mut crate::editing::DocEdit,
+        &[crate::pdf::PageSize],
     ) {
-        (&self.text.pages, &mut self.selection, &mut self.caret)
+        (
+            &self.text.pages,
+            &mut self.selection,
+            &mut self.caret,
+            &mut self.edit,
+            &self.pages,
+        )
     }
 
     /// The page text of the hit to reveal is known: the position to scroll to (points on the page).

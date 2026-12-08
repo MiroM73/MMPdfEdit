@@ -1,0 +1,327 @@
+//! Tests of `editing.rs`, with a real edit session in the place of the worker.
+
+use std::sync::Arc;
+
+use eframe::egui::FontDefinitions;
+
+use super::*;
+use crate::pdf::edit::{EditSession, Listed};
+
+const PAGE: PageSize = PageSize {
+    width: 300.0,
+    height: 200.0,
+};
+const REACH: f32 = 3.0;
+
+fn font() -> Font {
+    let fonts = FontDefinitions::default();
+    let bytes = fonts.font_data["Ubuntu-Light"]
+        .font
+        .as_ref()
+        .as_ref()
+        .to_vec();
+    Font::new(Arc::new(bytes), 0).unwrap()
+}
+
+fn style() -> Style {
+    Style {
+        font: font(),
+        size: 12.0,
+        color: [0; 3],
+    }
+}
+
+fn session() -> EditSession {
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in [
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>",
+    ]
+    .iter()
+    .enumerate()
+    {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    let end = format!("trailer\n<</Size 4/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n");
+    out.extend_from_slice(end.as_bytes());
+    let mut session = EditSession::load(out, None).unwrap();
+    session.add_font(font());
+    session
+}
+
+/// Sends the outbox to the session and answers, as the worker would.
+fn run(edit: &mut DocEdit, session: &mut EditSession) {
+    for one in edit.take_outbox(|_| None) {
+        let result = match one {
+            Out::Apply { key, after } => session.apply(key, after).map(Some),
+            Out::Hide(key) => {
+                session.hide(key);
+                Ok(None)
+            }
+        };
+        edit.answered(&result.map(|applied| Edited {
+            applied,
+            pages: vec![0],
+            dirty: session.is_dirty(),
+        }));
+    }
+}
+
+/// Takes the requests that change nothing and answers them.
+fn hides(edit: &mut DocEdit) -> Vec<Out> {
+    let out = edit.take_outbox(|_| None);
+    for _ in &out {
+        edit.answered(&Ok(Edited {
+            applied: None,
+            pages: vec![0],
+            dirty: edit.dirty,
+        }));
+    }
+    out
+}
+
+fn texts(session: &EditSession) -> Vec<String> {
+    session
+        .annotations()
+        .into_iter()
+        .map(|a| a.note.text)
+        .collect()
+}
+
+fn click(edit: &mut DocEdit, x: f32, y: f32) {
+    edit.press(0, x, y, REACH);
+    edit.click(0, x, y, &style(), PAGE);
+}
+
+fn type_text(edit: &mut DocEdit, text: &str) {
+    let Active::Typing(draft) = &mut edit.active else {
+        panic!("not typing: {:?}", edit.active);
+    };
+    draft.note.text = text.into();
+}
+
+fn ready() -> (DocEdit, EditSession) {
+    let session = session();
+    let mut edit = DocEdit::default();
+    edit.ready(EditInfo::default());
+    (edit, session)
+}
+
+#[test]
+fn click_type_and_click_elsewhere_adds_a_box_cut_to_its_text() {
+    let (mut edit, mut session) = ready();
+    click(&mut edit, 50.0, 60.0);
+    type_text(&mut edit, "Ahoj");
+    // A press outside finishes; its click makes no second box.
+    click(&mut edit, 50.0, 150.0);
+    assert!(matches!(edit.active, Active::Idle));
+    run(&mut edit, &mut session);
+    assert_eq!(texts(&session), ["Ahoj"]);
+    let note = &session.annotations()[0].note;
+    assert!(note.rect.x1 - note.rect.x0 < 60.0, "{:?}", note.rect);
+    assert!(note.rect.y0 < 60.0 && note.rect.y1 > 60.0);
+    assert!(edit.dirty && edit.can_undo());
+}
+
+#[test]
+fn an_empty_new_box_is_dropped() {
+    let (mut edit, _) = ready();
+    click(&mut edit, 50.0, 60.0);
+    type_text(&mut edit, "  \n ");
+    edit.finish_typing();
+    assert!(edit.take_outbox(|_| None).is_empty());
+}
+
+/// A document with one box, selected.
+fn one_box() -> (DocEdit, EditSession, AnnotKey) {
+    let (mut edit, mut session) = ready();
+    click(&mut edit, 50.0, 60.0);
+    type_text(&mut edit, "one");
+    edit.finish_typing();
+    run(&mut edit, &mut session);
+    let Active::Selected(key) = edit.active else {
+        panic!("{:?}", edit.active);
+    };
+    (edit, session, key)
+}
+
+#[test]
+fn a_drag_moves_the_box_and_a_handle_resizes_it() {
+    let (mut edit, mut session, key) = one_box();
+    let start = edit.note(key).unwrap().rect;
+    edit.press(0, start.x0 + 5.0, start.y0 + 5.0, REACH);
+    edit.drag(0, start.x0 + 35.0, start.y0 + 25.0, PAGE);
+    edit.release();
+    run(&mut edit, &mut session);
+    let moved = edit.note(key).unwrap().rect;
+    assert_eq!((moved.x0, moved.y0), (start.x0 + 30.0, start.y0 + 20.0));
+
+    edit.press(0, moved.x1, moved.y1, REACH);
+    edit.drag(0, moved.x1 + 40.0, moved.y1 + 10.0, PAGE);
+    edit.release();
+    run(&mut edit, &mut session);
+    let resized = edit.note(key).unwrap().rect;
+    assert_eq!((resized.x0, resized.x1), (moved.x0, moved.x1 + 40.0));
+
+    // Two steps back.
+    for _ in 0..2 {
+        edit.undo();
+        run(&mut edit, &mut session);
+    }
+    assert_eq!(edit.note(key).unwrap().rect, start);
+}
+
+#[test]
+fn a_box_stays_on_the_page() {
+    let r = TextRect {
+        x0: 10.0,
+        y0: 10.0,
+        x1: 60.0,
+        y1: 30.0,
+    };
+    let far = Handle::MOVE.drag(r, 1000.0, -1000.0, PAGE);
+    assert_eq!((far.x1, far.y0), (300.0, 0.0));
+    let thin = Handle { x: -1, y: 0 }.drag(r, 1000.0, 0.0, PAGE);
+    assert_eq!(thin.x1 - thin.x0, MIN_WIDTH);
+    let tall = Handle { x: 0, y: 1 }.drag(r, 0.0, 1000.0, PAGE);
+    assert_eq!(tall.y1, 200.0);
+}
+
+#[test]
+fn double_click_edits_and_undo_redo_follow() {
+    let (mut edit, mut session, key) = one_box();
+    let at = edit.note(key).unwrap().rect;
+    edit.double_click(0, at.x0 + 2.0, at.y0 + 2.0);
+    assert_eq!(hides(&mut edit), [Out::Hide(Some(key))]);
+    type_text(&mut edit, "two");
+    edit.finish_typing();
+    run(&mut edit, &mut session);
+    assert_eq!(texts(&session), ["two"]);
+
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(texts(&session), ["one"]);
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert!(texts(&session).is_empty() && !edit.dirty && !edit.can_undo());
+    edit.redo();
+    run(&mut edit, &mut session);
+    edit.redo();
+    run(&mut edit, &mut session);
+    assert_eq!(texts(&session), ["two"]);
+    assert!(!edit.can_redo());
+}
+
+#[test]
+fn unchanged_text_makes_no_step_and_delete_can_be_undone() {
+    let (mut edit, mut session, key) = one_box();
+    edit.start_typing(key);
+    edit.finish_typing();
+    assert_eq!(hides(&mut edit), [Out::Hide(Some(key)), Out::Hide(None)]);
+    edit.delete_selected();
+    run(&mut edit, &mut session);
+    assert!(texts(&session).is_empty() && edit.note(key).is_none());
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(texts(&session), ["one"]);
+}
+
+#[test]
+fn restyling_changes_the_selected_box() {
+    let (mut edit, mut session, key) = one_box();
+    edit.restyle(&Restyle::Color([255, 0, 0]));
+    run(&mut edit, &mut session);
+    assert_eq!(edit.note(key).unwrap().color, [255, 0, 0]);
+    // The same colour again is no change.
+    edit.restyle(&Restyle::Color([255, 0, 0]));
+    assert!(edit.take_outbox(|_| None).is_empty());
+}
+
+#[test]
+fn a_failed_undo_stays_in_the_history() {
+    let (mut edit, _, _) = one_box();
+    edit.undo();
+    assert_eq!(edit.take_outbox(|_| None).len(), 1);
+    assert_eq!(edit.answered(&Err(EditError::Printing)), None);
+    assert!(edit.can_undo() && !edit.can_redo());
+}
+
+#[test]
+fn a_box_that_can_only_be_deleted_is_not_moved_or_typed_in() {
+    let mut edit = DocEdit::default();
+    let note = FreeText {
+        page: 0,
+        rect: TextRect {
+            x0: 10.0,
+            y0: 10.0,
+            x1: 90.0,
+            y1: 40.0,
+        },
+        text: "callout".into(),
+        font: String::new(),
+        size: 12.0,
+        color: [0; 3],
+        fill: None,
+        border: None,
+    };
+    edit.ready(EditInfo {
+        annots: vec![Listed {
+            key: 1,
+            note,
+            editable: false,
+        }],
+        certified: false,
+    });
+    edit.press(0, 20.0, 20.0, REACH);
+    edit.drag(0, 60.0, 60.0, PAGE);
+    edit.release();
+    edit.double_click(0, 20.0, 20.0);
+    edit.restyle(&Restyle::Size(20.0));
+    assert!(edit.take_outbox(|_| None).is_empty());
+    assert!(matches!(edit.active, Active::Selected(1)));
+    edit.delete_selected();
+    assert_eq!(
+        edit.take_outbox(|_| None),
+        [Out::Apply {
+            key: Some(1),
+            after: None
+        }]
+    );
+}
+
+#[test]
+fn a_refused_new_box_gives_its_text_back() {
+    let (mut edit, _) = ready();
+    click(&mut edit, 50.0, 60.0);
+    type_text(&mut edit, "precious");
+    edit.finish_typing();
+    edit.take_outbox(|_| None);
+    let lost = edit.answered(&Err(EditError::Mismatch));
+    assert_eq!(lost.as_deref(), Some("precious"));
+}
+
+/// A box of another program has no font of ours: the first change gives it one, going back does not.
+#[test]
+fn a_missing_font_is_replaced_in_new_changes_only() {
+    let (mut edit, mut session, key) = one_box();
+    edit.restyle(&Restyle::Size(20.0));
+    let replace = |_: &str| Some("Other".to_owned());
+    let out = edit.take_outbox(replace);
+    assert!(matches!(&out[..], [Out::Apply { after: Some(n), .. }] if n.font == "Other"));
+    edit.answered(&Err(EditError::Printing));
+    edit.undo();
+    let out = edit.take_outbox(replace);
+    assert!(
+        matches!(&out[..], [Out::Apply { after: None, .. }]),
+        "{out:?}"
+    );
+    assert!(session.apply(Some(key), None).is_ok());
+}

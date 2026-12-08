@@ -23,6 +23,9 @@ mod selection;
 mod sidepane;
 mod statusbar;
 mod tabs;
+mod texteditor;
+mod typebar;
+mod typewriter;
 mod viewer;
 
 use std::path::PathBuf;
@@ -105,6 +108,8 @@ pub struct App {
     /// Text of the page number box in the status bar.
     page_input: String,
     instance: Option<crate::instance::Server>,
+    /// The typewriter: fonts, the style of new boxes, the editor on the page, running saves.
+    typing: typewriter::TypeState,
     /// The mouse tools of the page canvas; `Config::tool` names the active one.
     tools: Vec<Box<dyn crate::tools::Tool>>,
     /// The side panes (Bookmarks, Thumbnails, ...); what they keep per document is in `DocView`.
@@ -170,6 +175,7 @@ impl App {
             session_check: None,
             page_input: String::new(),
             instance: None,
+            typing: Default::default(),
             tools: crate::tools::all(),
             panes: crate::panes::all(),
             find_open: false,
@@ -293,6 +299,7 @@ impl eframe::App for App {
         self.handle_dropped_files(&ctx);
         self.handle_other_instances(&ctx);
         self.handle_shortcuts(&ctx);
+        self.typewriter_frame(&ctx);
         self.copy_selection(&ctx);
         self.open_active_tab();
         self.update_title(&ctx);
@@ -302,9 +309,14 @@ impl eframe::App for App {
         if self.find_open {
             egui::Panel::top("find").show(ui, |ui| self.find_bar(ui));
         }
+        if self.style_bar_shown() {
+            egui::Panel::top("style").show(ui, |ui| self.style_bar(ui));
+        }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         self.side_panes(ui);
         egui::CentralPanel::default().show(ui, |ui| self.central_panel(ui));
+        // What the pointer did on the page goes to the worker.
+        self.send_edits(&ctx);
 
         self.about_window(&ctx);
         self.preferences_window(&ctx);

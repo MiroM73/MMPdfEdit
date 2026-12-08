@@ -12,6 +12,10 @@ use eframe::egui;
 const ICONS: &[(&str, &str)] = &[
     ("open", include_str!("../assets/icons/folder-open.svg")),
     ("print", include_str!("../assets/icons/printer.svg")),
+    ("save", include_str!("../assets/icons/device-floppy.svg")),
+    ("undo", include_str!("../assets/icons/arrow-back-up.svg")),
+    ("redo", include_str!("../assets/icons/arrow-forward-up.svg")),
+    ("typewriter", include_str!("../assets/icons/typography.svg")),
     ("close", include_str!("../assets/icons/x.svg")),
     ("exit", include_str!("../assets/icons/power.svg")),
     ("zoom_in", include_str!("../assets/icons/zoom-in.svg")),

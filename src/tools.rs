@@ -9,8 +9,10 @@
 
 use std::collections::HashMap;
 
-use eframe::egui::{self, CursorIcon, Painter, Pos2};
+use eframe::egui::{self, Color32, CursorIcon, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 
+use crate::editing::{Active, DocEdit, Handle, Phase, Style};
+use crate::pdf::PageSize;
 use crate::pdf::text::PageText;
 use crate::t;
 
@@ -26,7 +28,7 @@ pub struct PagePos {
 }
 
 /// The events of one frame arrive in this order: `Press`, then one of `DoubleClick`, `Click` or
-/// `Drag`.
+/// `Drag`, then `Release` when a drag ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerKind {
     /// The button went down.
@@ -37,6 +39,8 @@ pub enum PointerKind {
     Click,
     /// The pointer moved with the button down.
     Drag,
+    /// A drag ended.
+    Release,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -47,6 +51,8 @@ pub struct PointerEvent {
     pub at: Option<PagePos>,
     /// Shift is held (extend the selection).
     pub shift: bool,
+    /// Screen points per page point, for things of a fixed size on the screen (handles).
+    pub scale: f32,
 }
 
 /// The index that stands for the last character of a page (the length need not be known).
@@ -110,6 +116,11 @@ pub struct ToolContext<'a> {
     pub selection: &'a mut Option<Selection>,
     /// Where the last plain press was: Shift+click selects from there.
     pub caret: &'a mut Option<TextPos>,
+    /// The text annotations of the document (typewriter).
+    pub edit: &'a mut DocEdit,
+    /// The style of new text boxes, `None` while the fonts are not known yet.
+    pub style: Option<&'a Style>,
+    pub pages: &'a [PageSize],
 }
 
 /// What a tool asks the application to do (chosen in its menu).
@@ -143,6 +154,17 @@ pub trait Tool {
         false
     }
 
+    /// Whether the tool works on the text annotations: the editor on the page and the style bar
+    /// are shown for it.
+    fn edits_text_boxes(&self) -> bool {
+        false
+    }
+
+    /// The cursor over a point of a page.
+    fn cursor_at(&self, _at: Option<PagePos>, _scale: f32, _edit: &DocEdit) -> Option<CursorIcon> {
+        self.cursor()
+    }
+
     fn pointer(&mut self, _event: &PointerEvent, _ctx: &mut ToolContext) {}
 
     /// Whether there still is something to show in the menu (asked every frame it is open).
@@ -161,7 +183,121 @@ pub trait Tool {
     }
 
     /// Paints what the tool shows over the pages while it works (e.g. a rubber band).
-    fn paint_overlay(&self, _painter: &Painter, _to_screen: PageToScreen<'_>) {}
+    fn paint_overlay(&self, _painter: &Painter, _to_screen: PageToScreen<'_>, _edit: &DocEdit) {}
+}
+
+/// Half the size of a resize handle on the screen (points).
+const HANDLE: f32 = 4.0;
+/// How close (screen points) the pointer must be to a handle.
+const HANDLE_REACH: f32 = 6.0;
+
+/// Writes text boxes: click on an empty place and type; click a box to select, move or resize it;
+/// double click to change its text.
+#[derive(Default)]
+pub struct TypewriterTool;
+
+impl Tool for TypewriterTool {
+    fn id(&self) -> &'static str {
+        "typewriter"
+    }
+    fn edits_text_boxes(&self) -> bool {
+        true
+    }
+    fn cursor(&self) -> Option<CursorIcon> {
+        Some(CursorIcon::Text)
+    }
+
+    fn cursor_at(&self, at: Option<PagePos>, scale: f32, edit: &DocEdit) -> Option<CursorIcon> {
+        let p = at?;
+        if let Some(handle) = edit.handle_at(p.page, p.x, p.y, HANDLE_REACH / scale) {
+            return Some(match (handle.x, handle.y) {
+                (0, _) => CursorIcon::ResizeVertical,
+                (_, 0) => CursorIcon::ResizeHorizontal,
+                (x, y) if x == y => CursorIcon::ResizeNwSe,
+                _ => CursorIcon::ResizeNeSw,
+            });
+        }
+        match edit.hit(p.page, p.x, p.y) {
+            Some(_) => Some(CursorIcon::Move),
+            None => Some(CursorIcon::Text),
+        }
+    }
+
+    fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
+        if event.kind == PointerKind::Release {
+            ctx.edit.release();
+            return;
+        }
+        let Some(p) = event.at else {
+            // A press beside the pages ends what was going on.
+            if event.kind == PointerKind::Press {
+                ctx.edit.finish_typing();
+                ctx.edit.deselect();
+            }
+            return;
+        };
+        // The file is read on the first use; the click is done when that is finished.
+        if ctx.edit.phase != Phase::Ready {
+            if matches!(event.kind, PointerKind::Click | PointerKind::DoubleClick) {
+                ctx.edit.queue(p.page, p.x, p.y);
+            }
+            return;
+        }
+        let Some(&size) = ctx.pages.get(p.page) else {
+            return;
+        };
+        match event.kind {
+            PointerKind::Press => ctx.edit.press(p.page, p.x, p.y, HANDLE_REACH / event.scale),
+            PointerKind::Drag => ctx.edit.drag(p.page, p.x, p.y, size),
+            PointerKind::Click => {
+                if let Some(style) = ctx.style {
+                    ctx.edit.click(p.page, p.x, p.y, style, size);
+                }
+            }
+            PointerKind::DoubleClick => ctx.edit.double_click(p.page, p.x, p.y),
+            PointerKind::Release => {}
+        }
+    }
+
+    fn paint_overlay(&self, painter: &Painter, to_screen: PageToScreen<'_>, edit: &DocEdit) {
+        let (key, rect, handles) = match edit.active {
+            Active::Selected(key) => (key, None, edit.editable(key)),
+            Active::Dragging { key, now, .. } => (key, Some(now), false),
+            Active::Idle | Active::Typing(_) => return,
+        };
+        let Some(note) = edit.note(key) else {
+            return;
+        };
+        let rect = rect.unwrap_or(note.rect);
+        let corner = |x, y| {
+            to_screen(PagePos {
+                page: note.page,
+                x,
+                y,
+            })
+        };
+        let (Some(min), Some(max)) = (corner(rect.x0, rect.y0), corner(rect.x1, rect.y1)) else {
+            return;
+        };
+        let accent = Color32::from_rgb(0, 120, 215);
+        painter.rect_stroke(
+            Rect::from_min_max(min, max),
+            0.0,
+            Stroke::new(1.0, accent),
+            StrokeKind::Middle,
+        );
+        if !handles {
+            return;
+        }
+        for handle in Handle::RESIZE {
+            let (x, y) = handle.at(rect);
+            if let Some(at) = corner(x, y) {
+                let square = Rect::from_center_size(at, Vec2::splat(2.0 * HANDLE));
+                painter.rect_filled(square, 0.0, Color32::WHITE);
+                painter.rect_stroke(square, 0.0, Stroke::new(1.0, accent), StrokeKind::Middle);
+            }
+        }
+    }
 }
 
 /// Drags the page (the canvas scrolls, the tool itself does nothing).
@@ -233,7 +369,7 @@ impl Tool for SelectTextTool {
             }
             // A click without a drag only places the cursor: nothing stays selected.
             PointerKind::Click if !event.shift => *ctx.selection = None,
-            PointerKind::DoubleClick | PointerKind::Click => {}
+            PointerKind::DoubleClick | PointerKind::Click | PointerKind::Release => {}
             PointerKind::Drag => {
                 if let Some(sel) = *ctx.selection
                     && let Some(head) = pick(f32::INFINITY)
@@ -283,7 +419,11 @@ fn word_around(text: &PageText, at: usize) -> (usize, usize) {
 
 /// All tools, in the order of the toolbar. The first one is used for an unknown id.
 pub fn all() -> Vec<Box<dyn Tool>> {
-    vec![Box::new(HandTool), Box::new(SelectTextTool)]
+    vec![
+        Box::new(HandTool),
+        Box::new(SelectTextTool),
+        Box::new(TypewriterTool),
+    ]
 }
 
 /// The tool with `id` among `tools` (not empty).
@@ -317,6 +457,7 @@ mod tests {
     fn run_shift(events: &[(PointerKind, At, bool)]) -> Option<Selection> {
         let text = HashMap::from([(0, sample("Hello world")), (1, sample("second"))]);
         let (mut selection, mut caret) = (None, None);
+        let mut edit = DocEdit::default();
         let mut tool = SelectTextTool;
         for &(kind, at, shift) in events {
             let at = at.map(|(page, x, y)| PagePos { page, x, y });
@@ -324,8 +465,17 @@ mod tests {
                 text: &text,
                 selection: &mut selection,
                 caret: &mut caret,
+                edit: &mut edit,
+                style: None,
+                pages: &[],
             };
-            tool.pointer(&PointerEvent { kind, at, shift }, &mut ctx);
+            let event = PointerEvent {
+                kind,
+                at,
+                shift,
+                scale: 1.0,
+            };
+            tool.pointer(&event, &mut ctx);
         }
         selection
     }
@@ -448,10 +598,14 @@ mod tests {
     fn the_menu_opens_only_on_the_selection() {
         let text = HashMap::from([(0, sample("Hello world"))]);
         let (mut selection, mut caret) = (sel(6, 10), None);
+        let mut edit = DocEdit::default();
         let ctx = ToolContext {
             text: &text,
             selection: &mut selection,
             caret: &mut caret,
+            edit: &mut edit,
+            style: None,
+            pages: &[],
         };
         let at = |page, x| PagePos { page, x, y: 5.0 };
         assert!(SelectTextTool.menu_at(at(0, 75.0), &ctx));

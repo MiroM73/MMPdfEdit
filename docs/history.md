@@ -112,6 +112,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-08: a long status bar message no longer runs under the page navigation and zoom controls: it ends
   with "…" (the whole text is in its tooltip), and the administrator warning shrinks to a warning sign when
   both do not fit (#59).
+- 2026-12-08: **Typewriter** (#12): text boxes on any page with an installed font, size and colour; move, resize,
+  edit, delete, undo / redo; Save As writes a copy as an incremental update. Not released before Save (#14);
+  the check in PDF-XChange Editor and Edge is still to be done by the owner.
 
 ## Open ideas
 

@@ -5,8 +5,6 @@
 //! at the top left of the page as it is shown (after `/Rotate`), y down ([`TextRect`]). A PDF file
 //! uses **user space**: y up, before the rotation, with the visible part given by the page boxes
 //! ([`UserRect`]). [`PageGeometry`] converts between them.
-#![allow(dead_code)] // first used by the edit session (#12 step 2)
-
 use crate::pdf::text::TextRect;
 
 /// Space between the edge of a text box (inside its border) and the text, in points.

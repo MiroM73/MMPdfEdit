@@ -64,8 +64,14 @@ pub struct Config {
     pub side_pane_visible: bool,
     pub side_pane_active: String,
     pub side_pane_width: f32,
-    /// The tool of the mouse on the page: "hand" or "select_text" (`tools::Tool::id`).
+    /// The tool of the mouse on the page: "hand", "select_text" or "typewriter"
+    /// (`tools::Tool::id`).
     pub tool: String,
+    /// Typewriter: the font (PostScript name; empty = Calibri, Arial or the first one), the size
+    /// in points and the colour of new text boxes.
+    pub type_font: String,
+    pub type_size: f32,
+    pub type_color: [u8; 3],
     /// Find: match the case.
     pub find_match_case: bool,
     /// Find: whole words only.
@@ -165,6 +171,9 @@ impl Default for Config {
             side_pane_active: "thumbnails".into(),
             side_pane_width: 190.0,
             tool: "hand".into(),
+            type_font: String::new(),
+            type_size: 12.0,
+            type_color: [0, 0, 0],
             find_match_case: false,
             find_whole_words: false,
             find_regex: false,

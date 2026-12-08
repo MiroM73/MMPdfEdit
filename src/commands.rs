@@ -91,6 +91,10 @@ impl Tab {
 pub enum Action {
     Open,
     Print,
+    SaveAs,
+    Undo,
+    Redo,
+    TypewriterTool,
     RecentFiles,
     CloseTab,
     Preferences,
@@ -137,8 +141,15 @@ pub struct CommandState {
     pub tab_count: usize,
     /// The side pane (Bookmarks / Thumbnails / ...) is shown.
     pub side_pane_visible: bool,
-    /// The Select Text tool is active (otherwise the Hand tool).
+    /// The Select Text tool is active.
     pub select_text: bool,
+    /// The Typewriter tool is active (neither: the Hand tool).
+    pub typewriter: bool,
+    /// The document is being edited (it can be saved as a copy).
+    pub editing: bool,
+    /// There is a change to undo / redo.
+    pub can_undo: bool,
+    pub can_redo: bool,
     /// The active document is shown with inverted lightness (night reading) and whether the
     /// pictures keep their colours then.
     pub dark_pages: bool,
@@ -252,7 +263,23 @@ fn is_select_text(s: &CommandState) -> bool {
 }
 
 fn is_hand(s: &CommandState) -> bool {
-    !s.select_text
+    !s.select_text && !s.typewriter
+}
+
+fn is_typewriter(s: &CommandState) -> bool {
+    s.typewriter
+}
+
+fn is_editing(s: &CommandState) -> bool {
+    s.editing
+}
+
+fn can_undo(s: &CommandState) -> bool {
+    s.can_undo
+}
+
+fn can_redo(s: &CommandState) -> bool {
+    s.can_redo
 }
 
 fn is_dark_pages(s: &CommandState) -> bool {
@@ -322,6 +349,17 @@ pub const COMMANDS: &[Command] = &[
         Action::Open,
     ),
     cmd(
+        "file.save_as",
+        "menu.file.save_as",
+        "save",
+        Tab::Home,
+        "group.file",
+        key(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S),
+        is_editing,
+        None,
+        Action::SaveAs,
+    ),
+    cmd(
         "file.print",
         "menu.file.print",
         "print",
@@ -353,6 +391,41 @@ pub const COMMANDS: &[Command] = &[
         has_tab,
         None,
         Action::CloseTab,
+    ),
+    cmd(
+        "edit.undo",
+        "edit.undo",
+        "undo",
+        Tab::Home,
+        "group.edit",
+        key(Modifiers::COMMAND, Key::Z),
+        can_undo,
+        None,
+        Action::Undo,
+    )
+    .viewer(),
+    cmd(
+        "edit.redo",
+        "edit.redo",
+        "redo",
+        Tab::Home,
+        "group.edit",
+        key(Modifiers::COMMAND, Key::Y),
+        can_redo,
+        None,
+        Action::Redo,
+    )
+    .viewer(),
+    cmd(
+        "tool.typewriter",
+        "tool.typewriter",
+        "typewriter",
+        Tab::Comment,
+        "group.annotate",
+        None,
+        has_document,
+        Some(is_typewriter),
+        Action::TypewriterTool,
     ),
     cmd(
         "tool.hand",

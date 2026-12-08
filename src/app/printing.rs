@@ -25,6 +25,7 @@ pub(in crate::app) struct PrintDialog {
 /// The running print job.
 pub(in crate::app) struct PrintJob {
     id: PrintId,
+    doc: DocId,
     printer: String,
     /// The pages to send (copies already expanded), and how many were printed.
     sequence: Vec<usize>,
@@ -32,6 +33,11 @@ pub(in crate::app) struct PrintJob {
 }
 
 impl PrintJob {
+    /// The document being printed.
+    pub fn doc(&self) -> DocId {
+        self.doc
+    }
+
     /// The page being printed (1-based) and the number of pages to print.
     pub fn progress(&self) -> (usize, usize) {
         let total = self.sequence.len();
@@ -98,6 +104,7 @@ impl App {
         self.next_print += 1;
         self.print_job = Some(PrintJob {
             id,
+            doc,
             printer: settings.printer.clone(),
             sequence,
             done: 0,

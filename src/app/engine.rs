@@ -2,6 +2,7 @@
 //! command state (the answers of the PDF worker are handled in `document.rs`).
 
 use crate::app::*;
+use crate::editing::Phase;
 use crate::view::ZoomMode;
 
 impl App {
@@ -15,6 +16,10 @@ impl App {
             tab_count: self.tabs.len(),
             side_pane_visible: self.cfg.side_pane_visible,
             select_text: self.cfg.tool == "select_text",
+            typewriter: self.cfg.tool == "typewriter",
+            editing: self.doc().is_some_and(|d| d.edit.phase == Phase::Ready),
+            can_undo: self.doc().is_some_and(|d| d.edit.can_undo()),
+            can_redo: self.doc().is_some_and(|d| d.edit.can_redo()),
             dark_pages: self.tabs.get(self.active).is_some_and(|t| t.dark.is_on()),
             dark_keep_images: self
                 .tabs
@@ -27,7 +32,15 @@ impl App {
     pub(in crate::app) fn run_action(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::Open => self.open_dialog(),
-            Action::Print => self.open_print_dialog(),
+            Action::Print => {
+                // What is being typed belongs on the paper.
+                self.finish_typing();
+                self.open_print_dialog();
+            }
+            Action::SaveAs => self.save_as(),
+            Action::Undo => self.history_step(false),
+            Action::Redo => self.history_step(true),
+            Action::TypewriterTool => self.set_tool("typewriter"),
             Action::CloseTab => self.close_tab(self.active),
             Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::About => self.about.open(),

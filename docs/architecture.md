@@ -588,10 +588,9 @@ Taken from RusTrace (`update.rs`, `http.rs`) with the window of MM PortLens (`ap
   installs the archive of `scripts\package.ps1` into a temporary folder,
   `cargo test fetch_latest_release -- --ignored --nocapture` asks GitHub.
 
-## Typewriter (issue #12, in work)
+## Typewriter (issue #12)
 
-The plan and the write path are in `docs/issues/11-typewriter.md`. Done so far: steps 1-5, the engine side
-and the worker (the UI does not call it yet).
+The plan and the write path are in `docs/issues/11-typewriter.md`, the user's view in `docs/typewriter.md`.
 
 - **Coordinates** (`pdf/annot.rs`): annotations are kept in *view* coordinates (as the viewer shows the page);
   `PageGeometry` converts to PDF user space with the visible box (crop box cut to the media box) and
@@ -638,4 +637,29 @@ and the worker (the UI does not call it yet).
   thumbnails of the older revision stand in until the new ones arrive.
 - **Memory:** an edited document holds the file twice (PDFium's reader and `lopdf`) plus the parsed objects,
   about three times its size.
+
+### The user interface
+
+- **State** (`editing.rs`, pure, tested): `DocEdit` per document – the annotations as the UI knows them,
+  what is going on (`Active`: idle, selected, dragging, typing), the undo history and an outbox. The pointer
+  only changes this state; `App::send_edits` sends the outbox after the central panel, and every request is
+  answered in order (`answered`). Undo applies the previous value of one annotation; a refused change gives
+  the typed text back (it is copied to the clipboard).
+- **Tool** (`tools::TypewriterTool`): `PointerKind::Release` makes a drag one change; handles are a fixed
+  size on the screen. Nothing happens on a document that is being printed.
+- **Session on first use** (`app/typewriter.rs`): the first click asks `prepare_edit`; the click is queued
+  and done when the answer and the font list are there. A failed preparation is remembered
+  (`DocEdit::failure`), the file is not read again on every click.
+- **Editor on the page** (`app/texteditor.rs`): an egui `TextEdit` with a layouter that puts a line break
+  where `Font::layout` wraps (a space becomes `\n`, so cursor positions stay), the same font file added to
+  egui under its own family, hinting off, and a size factor measured against our advance widths. The edited
+  annotation is hidden from the tiles (`EditOp::Hide`) meanwhile.
+- **egui and embedded bitmaps:** egui 0.37 draws glyphs of monochrome bitmap strikes (`EBLC` / `EBDT`, e.g.
+  Calibri) as coloured pictures, white and not tinted – invisible on a white page. The copy given to egui
+  has these tables removed from its table list (`fonts::drop_bitmap_strikes`); the PDF uses the original.
+- **Fonts** (`fonts.rs`): scanned once on a thread when the typewriter is first chosen; a font file is read
+  when first used and kept.
+- **Save As:** the snapshot is asked for by `send_edits` *after* the outbox, so the box finished by the
+  command is in it; a refused change cancels the save. A thread writes a temporary file and renames it.
+  Open files are not overwritten. A dirty document is not closed by `fail_tab`.
 

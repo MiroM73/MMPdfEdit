@@ -9,8 +9,6 @@
 //! An annotation is identified by an [`AnnotKey`] that stays the same for the life of the session.
 //! A change sets the new value of one key ([`EditSession::apply`]) and returns the old one, so undo
 //! is applying that. Nothing here needs PDFium; the session is built on its own thread.
-#![allow(dead_code)] // the UI of the typewriter (#12 step 8) is the first user
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::io::Write;
@@ -55,6 +53,7 @@ pub struct Tail {
     /// Appended to the base; empty when nothing differs from it.
     pub bytes: Vec<u8>,
     /// The object of each annotation written in the update (a save needs it to keep the keys).
+    #[allow(dead_code)] // for Save (#14)
     pub ids: BTreeMap<AnnotKey, ObjectId>,
 }
 
@@ -82,6 +81,7 @@ pub enum EditError {
     /// The engine sees other pages or annotations than the session.
     Mismatch,
     /// A print job is using the document.
+    #[cfg_attr(not(windows), allow(dead_code))] // printing is Windows only
     Printing,
     /// The PDF engine failed.
     Engine(String),

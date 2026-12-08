@@ -1,8 +1,6 @@
 //! What the UI and the PDF worker say to each other: the jobs, their answers, and the answer
 //! that reports a job as failed.
 
-#![allow(dead_code)] // edit jobs: until the typewriter UI (#12 step 8)
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
