@@ -2,8 +2,6 @@
 
 [← Back to README](../README.md)
 
-> New and not part of a release yet.
-
 | Command | What it does |
 |---------|--------------|
 | Home → **Save** (Ctrl+S) | writes the changes into the opened file; available while there is something to save |

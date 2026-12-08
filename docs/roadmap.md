@@ -63,14 +63,14 @@ Released in v0.1.0; the open issues below are left for when they fit or start to
 | #59 | Status bar: long messages run under the page navigation and zoom controls | done |
 
 ## Phase 2 – writing and page order
-#12 and #14 are implemented; v0.2.0 is next (the owner releases it). #13, #15 and #16 have **no plan yet**: write it with the advisor now that #14 has landed and the edit
+#12 and #14 are implemented; both released in v0.2.0. #13, #15 and #16 have **no plan yet**: write it with the advisor now that #14 has landed and the edit
 session API exists – #15 and #16 conflict with the write path (PDFium never edits the document: form values
 live in PDFium's form-fill layer, page operations were planned "through PDFium").
 
 | Issue | What | Status |
 |-------|------|--------|
-| #12 | Typewriter / Text Box annotation (the main use case; plan: `docs/issues/11-typewriter.md`) | done, checked in PDF-XChange Editor, Edge pending |
-| #14 | Incremental save of standard annotations, Save / Save As (plan: `docs/issues/13-save.md`; release after it) | done, signature check in PDF-XChange pending |
+| #12 | Typewriter / Text Box annotation (the main use case; plan: `docs/issues/11-typewriter.md`) | done |
+| #14 | Incremental save of standard annotations, Save / Save As (plan: `docs/issues/13-save.md`; release after it) | done |
 | #13 | Highlight, Underline, Strikeout, Sticky Note + Comments pane | open – plan needed |
 | #15 | Fill existing forms | open – plan needed (write-path conflict) |
 | #41 | Printing: draw the live form-fill layer (`FPDF_FFLDraw`) on paper (moved from phase 1: needs #15) | open – after #15 |

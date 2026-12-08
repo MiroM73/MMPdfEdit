@@ -113,12 +113,13 @@ What was done when (one line per issue / release) and the open ideas of the owne
   with "…" (the whole text is in its tooltip), and the administrator warning shrinks to a warning sign when
   both do not fit (#59).
 - 2026-12-08: **Typewriter** (#12): text boxes on any page with an installed font, size and colour; move, resize,
-  edit, delete, undo / redo; Save As writes a copy as an incremental update. Not released before Save (#14);
+  edit, delete, undo / redo; Save As writes a copy as an incremental update. Released together with Save (#14);
   checked in PDF-XChange Editor (display, editing there, a rotated page with its own text box edited here);
-  the check in Edge is still to be done. Follow-ups: #60, #61.
+  checked in Edge. Follow-ups: #60, #61, #63.
 - 2026-12-08: **Save** (#14): Save and Save As write the changes safely over or beside the file, unsaved documents
-  are marked with `*` and closing a tab, the window or restarting after an update asks first. The check that a
-  signed file keeps a valid signature is the owner's. Follow-up: #62.
+  are marked with `*` and closing a tab, the window or restarting after an update asks first. A signed file keeps its signature
+  (checked in PDF-XChange Editor: only "subsequent changes"). Follow-up: #62.
+- 2026-12-08: **release v0.2.0**: Typewriter and saving, fixes #56 - #59.
 
 ## Open ideas
 

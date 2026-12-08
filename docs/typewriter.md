@@ -7,8 +7,6 @@ ordinary *text box* (a PDF FreeText annotation), so it can be changed later, her
 program. The font is embedded in the file (only the characters used, when the font allows that), so
 accented letters look the same everywhere.
 
-> Typing is new and not part of a release yet.
-
 ## Using it
 
 | To | do this |

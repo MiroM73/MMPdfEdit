@@ -68,6 +68,6 @@ PDFium save API is not used.
 
 Steps 1-6 are implemented. One change of the plan: step 3 (the saved bytes become the new base) was dropped –
 the session keeps the first read file and every save writes it with one update of all changes (see
-`docs/architecture.md` → Saving). Open: the owner's signature check, and the restart after a real update was
-not run (it needs a newer release).
+`docs/architecture.md` → Saving). The signature check passed (2026-12-08). The restart after a real update was not
+run with unsaved changes (it needs a release newer than v0.2.0).
 
