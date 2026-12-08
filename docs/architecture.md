@@ -615,7 +615,8 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
 - **Scan** (`pdf/edit/scan.rs`): the only place that numbers the annotations of a file. Links, form fields,
   popups, hidden and NoView annotations get no key. `/IRT` becomes the key of the parent; a circle of replies
   has none. Read-only and locked annotations are `View`, locked contents `Delete`, marked text that runs at an
-  angle `Comment` (its corners could not be written back). `/QuadPoints` come in different orders: the bounds
+  angle `Comment` (its corners could not be written back). With NoRotate (notes have it) an annotation hangs
+  upright from the top left corner of `/Rect` on a turned page, as PDFium draws it. `/QuadPoints` come in different orders: the bounds
   of each four corners are taken.
 - **Groups:** the worker gets a list of `Change`s (`EditSession::apply_group`): all of them or none, one
   rebuild of the document and one undo step. Every page of a group is checked before anything is changed; a

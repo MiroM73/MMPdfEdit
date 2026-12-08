@@ -23,6 +23,7 @@ const DEFAULT_MEDIA: UserRect = UserRect {
 
 // Annotation flags (ISO 32000-1, table 165).
 const HIDDEN: i64 = 2;
+const NO_ROTATE: i64 = 16;
 const NO_VIEW: i64 = 32;
 const READ_ONLY: i64 = 64;
 const LOCKED: i64 = 128;
@@ -314,6 +315,21 @@ fn quads(
     Some((list, upright))
 }
 
+/// Where an annotation is drawn, in view coordinates. With NoRotate it does not turn with the
+/// page: it hangs upright from the top left corner of `/Rect` (what PDFium does, for every kind).
+fn shown_at(geometry: PageGeometry, rect: UserRect, flags: i64) -> TextRect {
+    if flags & NO_ROTATE == 0 {
+        return geometry.rect_to_view(rect);
+    }
+    let (x, y) = geometry.to_view(rect.x0, rect.y1);
+    TextRect {
+        x0: x,
+        y0: y,
+        x1: x + rect.width(),
+        y1: y + rect.height(),
+    }
+}
+
 /// Reads an annotation of the page `page`. `None` when it is not a comment the user can see.
 pub fn annotation(
     doc: &Document,
@@ -368,17 +384,9 @@ pub fn annotation(
         b"Underline" => markup(MarkupKind::Underline, RED),
         b"StrikeOut" => markup(MarkupKind::StrikeOut, RED),
         b"Text" => {
-            // The icon of a note does not turn with the page (as if NoRotate were set): it hangs
-            // upright from the top left corner of `/Rect`.
-            let (x, y) = geometry.to_view(rect.x0, rect.y1);
             let note = StickyNote {
                 page,
-                rect: TextRect {
-                    x0: x,
-                    y0: y,
-                    x1: x + rect.width(),
-                    y1: y + rect.height(),
-                },
+                rect: shown_at(geometry, rect, flags),
                 color: color(YELLOW),
                 comment: comment(),
             };
@@ -387,7 +395,7 @@ pub fn annotation(
         kind if OTHER_KINDS.contains(&kind) => {
             let other = Other {
                 page,
-                rect: geometry.rect_to_view(rect),
+                rect: shown_at(geometry, rect, flags),
                 subtype: String::from_utf8_lossy(kind).into_owned(),
                 comment: comment(),
             };

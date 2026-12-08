@@ -896,29 +896,41 @@ fn probe_comments() {
     }
 }
 
+/// The expected places are where PDFium draws such an appearance.
 #[test]
-fn the_note_of_a_turned_page_hangs_upright() {
-    let dict = lopdf::dictionary! {
-        "Type" => "Annot",
-        "Subtype" => "Text",
-        "Rect" => vec![180.into(), 90.into(), 200.into(), 108.into()],
-    };
-    let page = UserRect::new(0.0, 0.0, 300.0, 400.0);
+fn only_a_no_rotate_annotation_hangs_upright_on_a_turned_page() {
+    let page = UserRect::new(0.0, 0.0, 300.0, 200.0);
     let doc = lopdf::Document::new();
-    let at = |rotate| {
+    let at = |kind: &str, flags: i64, rotate| {
+        let dict = lopdf::dictionary! {
+            "Type" => "Annot",
+            "Subtype" => kind,
+            "F" => flags,
+            "Rect" => vec![180.into(), 90.into(), 200.into(), 108.into()],
+        };
         let geometry = PageGeometry::new(page, None, rotate);
         let parsed = crate::pdf::edit_parse::annotation(&doc, &dict, 0, geometry).unwrap();
-        let Annot::Note(note) = parsed.annot else {
-            panic!("not a note");
-        };
-        note.rect
+        match parsed.annot {
+            Annot::Note(note) => note.rect,
+            Annot::Other(other) => other.rect,
+            annot => panic!("{annot:?}"),
+        }
     };
-    // The corner (180, 108) in view coordinates, then 20 to the right and 18 down.
-    assert_eq!(at(Rotation::None), rect(180.0, 292.0, 200.0, 310.0));
-    assert_eq!(at(Rotation::Quarter), rect(108.0, 180.0, 128.0, 198.0));
-    assert_eq!(at(Rotation::Half), rect(120.0, 108.0, 140.0, 126.0));
-    assert_eq!(
-        at(Rotation::ThreeQuarters),
-        rect(292.0, 120.0, 312.0, 138.0)
-    );
+    for kind in ["Text", "Stamp"] {
+        let upright = |rotate| at(kind, 28, rotate);
+        assert_eq!(upright(Rotation::None), rect(180.0, 92.0, 200.0, 110.0));
+        assert_eq!(upright(Rotation::Quarter), rect(108.0, 180.0, 128.0, 198.0));
+        assert_eq!(upright(Rotation::Half), rect(120.0, 108.0, 140.0, 126.0));
+        assert_eq!(
+            upright(Rotation::ThreeQuarters),
+            rect(92.0, 120.0, 112.0, 138.0)
+        );
+        let turned = |rotate| at(kind, 4, rotate);
+        assert_eq!(turned(Rotation::Quarter), rect(90.0, 180.0, 108.0, 200.0));
+        assert_eq!(turned(Rotation::Half), rect(100.0, 90.0, 120.0, 108.0));
+        assert_eq!(
+            turned(Rotation::ThreeQuarters),
+            rect(92.0, 100.0, 110.0, 120.0)
+        );
+    }
 }
