@@ -37,4 +37,4 @@ The bar above the page sets the **font** (installed TrueType fonts, with a searc
   changed on disk since they were opened. A certified document may be invalidated by new annotations
   (the program warns).
 - A document cannot be changed while it is being printed.
-- An edited document takes about three times its file size in memory.
+- An edited document takes about three to four times its file size in memory.

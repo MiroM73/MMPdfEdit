@@ -39,6 +39,18 @@ docs; if the real 126 MB scan shows it matters, the reader can take the base fro
 with `FILE_SHARE_DELETE`, or #14 cannot replace it). lopdf's setup cost grows with the number of objects
 and the synthetic file has few: **measure setup time and memory on a real large book** in step 2.
 
+Measured again for #63 (2026-12-08, release, two synthetic scans of 130 MiB, 300 pages with a grey 200 dpi
+JPEG and an invisible OCR text layer; the second with 46 500 objects in object streams, 150 links a page):
+
+| | scan | many objects |
+|---|---|---|
+| session setup (file already cached by Windows) | 80 ms | 220 ms |
+| memory of the session | +395 MB | +548 MB |
+| building the update with one box | under 1 ms | 2 ms |
+
+In the program with the second file: 305 MB private memory when open, 853 MB after the first edit, the same
+after Save, which finished in under a second. A book from a real scanner was not measured. Reducing the memory is #64.
+
 **When the session is created:** when the Typewriter tool is used on a document for the first time (it
 needs the annotations to hit-test), not at opening. It runs on the worker, so tiles of all tabs wait: show
 "preparing for editing" in the status bar. If a real book takes more than about a second, parse on a
