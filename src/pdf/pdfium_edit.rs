@@ -110,13 +110,14 @@ impl PdfiumBackend {
         doc: DocId,
         loaded: Loaded,
     ) -> Result<EditInfo, EditError> {
-        let info = |session: &EditSession| EditInfo {
+        let info = |session: &EditSession, stamp| EditInfo {
             annots: session.annotations(),
             certified: session.certified(),
+            stamp,
         };
         // Asked twice: the first session stays, it may have changes.
         if let Some(editing) = self.edits.get(&doc) {
-            return Ok(info(&editing.session));
+            return Ok(info(&editing.session, loaded.stamp));
         }
         let source = self.sources.get(&doc).ok_or(EditError::NoSuchTarget)?;
         if loaded.stamp != source.stamp {
@@ -134,7 +135,7 @@ impl PdfiumBackend {
         let tail = Arc::new(Vec::new());
         let document = self.load_composite(doc, session.base(), tail.clone())?;
         self.docs.insert(doc, document);
-        let answer = info(&session);
+        let answer = info(&session, loaded.stamp);
         self.edits.insert(
             doc,
             Editing {
@@ -206,12 +207,7 @@ impl PdfiumBackend {
             }
             return Err(error);
         }
-        let dirty = self.edits.get(&doc).is_some_and(|e| e.session.is_dirty());
-        Ok(Edited {
-            applied,
-            pages,
-            dirty,
-        })
+        Ok(Edited { applied, pages })
     }
 
     /// Shows the document with the current changes of its session.

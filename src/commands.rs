@@ -91,6 +91,7 @@ impl Tab {
 pub enum Action {
     Open,
     Print,
+    Save,
     SaveAs,
     Undo,
     Redo,
@@ -145,8 +146,8 @@ pub struct CommandState {
     pub select_text: bool,
     /// The Typewriter tool is active (neither: the Hand tool).
     pub typewriter: bool,
-    /// The document is being edited (it can be saved as a copy).
-    pub editing: bool,
+    /// The document has changes that are not saved (and no save is on its way).
+    pub can_save: bool,
     /// There is a change to undo / redo.
     pub can_undo: bool,
     pub can_redo: bool,
@@ -270,8 +271,8 @@ fn is_typewriter(s: &CommandState) -> bool {
     s.typewriter
 }
 
-fn is_editing(s: &CommandState) -> bool {
-    s.editing
+fn can_save(s: &CommandState) -> bool {
+    s.can_save
 }
 
 fn can_undo(s: &CommandState) -> bool {
@@ -349,13 +350,24 @@ pub const COMMANDS: &[Command] = &[
         Action::Open,
     ),
     cmd(
-        "file.save_as",
-        "menu.file.save_as",
+        "file.save",
+        "menu.file.save",
         "save",
         Tab::Home,
         "group.file",
+        key(Modifiers::COMMAND, Key::S),
+        can_save,
+        None,
+        Action::Save,
+    ),
+    cmd(
+        "file.save_as",
+        "menu.file.save_as",
+        "save_as",
+        Tab::Home,
+        "group.file",
         key(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::S),
-        is_editing,
+        has_document,
         None,
         Action::SaveAs,
     ),

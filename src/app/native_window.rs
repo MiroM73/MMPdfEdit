@@ -15,6 +15,8 @@ pub(in crate::app) struct ToolSpec {
     /// Inner size of the first window (logical pixels) and its minimum.
     pub default_size: [f32; 2],
     pub min_size: [f32; 2],
+    /// A question that must not get lost behind the main window.
+    pub on_top: bool,
 }
 
 /// One tool window: open or not, and the geometry its native window opened with.
@@ -104,6 +106,9 @@ impl ToolWindow {
             .with_min_inner_size(spec.min_size);
         if let Some(pos) = pos {
             builder = builder.with_position(pos);
+        }
+        if spec.on_top {
+            builder = builder.with_window_level(egui::WindowLevel::AlwaysOnTop);
         }
         let viewport = egui::ViewportId::from_hash_of(self.key);
         if self.focus {

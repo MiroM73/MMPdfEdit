@@ -5,6 +5,7 @@ mod assoc;
 mod find_results;
 mod preferences;
 mod print;
+mod unsaved;
 
 pub(in crate::app) use preferences::PrefCategory;
 mod update;

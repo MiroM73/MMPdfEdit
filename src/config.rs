@@ -109,6 +109,7 @@ pub struct Config {
     pub print_window: ToolWindowState,
     pub assoc_window: ToolWindowState,
     pub find_results_window: ToolWindowState,
+    pub unsaved_window: ToolWindowState,
     /// Print dialog: the printer last used (empty = the default printer), the scaling, whether the
     /// annotations are printed, pages are turned to the paper and copies are collated.
     pub print_printer: String,
@@ -196,6 +197,7 @@ impl Default for Config {
             print_window: ToolWindowState::default(),
             assoc_window: ToolWindowState::default(),
             find_results_window: ToolWindowState::default(),
+            unsaved_window: ToolWindowState::default(),
             print_printer: String::new(),
             print_scaling: crate::print::Scaling::default(),
             print_annotations: true,

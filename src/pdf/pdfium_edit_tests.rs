@@ -130,7 +130,6 @@ fn an_added_text_appears_in_a_tile_and_can_be_hidden() {
         .edit_install(1, load_file(&temp.0, None).unwrap())
         .unwrap();
     let edited = backend.edit(1, &add("Ahoj žaba")).unwrap();
-    assert!(edited.dirty);
     assert_eq!(edited.pages, [0]);
     let key = edited.applied.unwrap().key;
     let with_text = ink(&mut backend, 1);

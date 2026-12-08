@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::edit::{EditError, EditInfo, EditOp, Edited, Loaded, Snapshot};
+use super::edit::{EditError, EditInfo, EditOp, Edited, Loaded, Snapshot, Stamp};
 use super::text::{Matcher, PageFound, PageText};
 use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfError, PrintId, RenderSpec};
 use crate::print::PrintSettings;
@@ -117,6 +117,12 @@ pub enum Request {
     /// The bytes of a document with its changes, to be written to a file.
     Snapshot {
         doc: DocId,
+    },
+    /// The document is in another file now (see `PdfBackend::moved`).
+    Moved {
+        doc: DocId,
+        path: PathBuf,
+        stamp: Stamp,
     },
     Close {
         doc: DocId,
@@ -266,6 +272,6 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
             doc: *doc,
             result: Err(EditError::Engine(error.to_string())),
         }),
-        Request::PrintAbort { .. } | Request::Close { .. } => None,
+        Request::PrintAbort { .. } | Request::Moved { .. } | Request::Close { .. } => None,
     }
 }

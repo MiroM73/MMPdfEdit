@@ -124,6 +124,7 @@ impl PdfBackend for MockBackend {
         Ok(EditInfo {
             annots: loaded.session.annotations(),
             certified: loaded.session.certified(),
+            stamp: loaded.stamp,
         })
     }
 
@@ -132,7 +133,6 @@ impl PdfBackend for MockBackend {
         Ok(Edited {
             applied: None,
             pages: vec![0],
-            dirty: true,
         })
     }
 

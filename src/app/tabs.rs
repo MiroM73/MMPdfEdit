@@ -183,7 +183,7 @@ impl App {
                             if tab.error.is_some() {
                                 name = format!("⚠ {name}");
                             }
-                            let label = egui::Button::new(name)
+                            let label = egui::Button::new(tab.marked_name(name))
                                 .selected(i == self.active)
                                 .sense(egui::Sense::click_and_drag());
                             let r = ui
@@ -225,7 +225,7 @@ impl App {
                 });
         });
         if let Some(i) = close {
-            self.close_tab(i);
+            self.request_close_tab(i);
         } else if let Some((from, to)) = moved {
             self.move_tab(from, to);
         } else if let Some(i) = select {

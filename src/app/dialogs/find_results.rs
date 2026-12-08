@@ -77,6 +77,7 @@ impl App {
             title: t!("results.title"),
             default_size: [560.0, 420.0],
             min_size: [320.0, 200.0],
+            on_top: false,
         };
         let mut window = std::mem::replace(&mut self.find_results, ToolWindow::new("find_results"));
         let mut state = std::mem::take(&mut self.cfg.find_results_window);

@@ -663,7 +663,30 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
   has these tables removed from its table list (`fonts::drop_bitmap_strikes`); the PDF uses the original.
 - **Fonts** (`fonts.rs`): scanned once on a thread when the typewriter is first chosen; a font file is read
   when first used and kept.
-- **Save As:** the snapshot is asked for by `send_edits` *after* the outbox, so the box finished by the
-  command is in it; a refused change cancels the save. A thread writes a temporary file and renames it.
-  Open files are not overwritten. A dirty document is not closed by `fail_tab`.
 
+## Saving (issue #14)
+
+The user's view is in `docs/saving.md`.
+
+- **No rebase after a save.** The edit session keeps the file as it was first read for the life of the tab, and
+  every save writes *that base + one update with all current changes* (`snapshot`). Annotation keys, the undo
+  history and the session need no care, nothing is parsed again, and the file does not grow with every save.
+  The price: a saved file is not a prefix of the next one (only the originally opened file is a prefix of
+  all of them). The plan's "the saved bytes become the new base" was dropped for this.
+- **Unsaved** (`DocEdit::unsaved`): the boxes differ from those of the last save (`mark_saved`), a change is on
+  its way to the worker, or a box being typed says something new. The boxes of a save are taken when the
+  snapshot arrives: the worker answers in order, so they are the ones in the bytes.
+- **Order:** `App::ask_snapshots` runs after `send_edits` flushed the outbox, so the box finished by the
+  command is in the file; a refused change drops the save.
+- **Writing** (`save.rs`, tested, own thread, never the worker – see #58): temporary file in the folder of the
+  target, `sync_all`, then `ReplaceFileW` (keeps rights, attributes and streams) or `rename`. Save checks the
+  stamp of the file (before and after writing the temporary file) against the one it was read or saved with;
+  Save As does not. `ReplaceFileW` without a backup name can fail after removing the old file: then the
+  temporary file is renamed into place, or kept and named in the message.
+- **Moved** (`PdfService::moved`): after a write the service and the worker learn path and stamp. A document
+  that is not edited is reopened from the new file; an edited one is in memory.
+- **Closing** (`app/saving.rs`, `dialogs/unsaved.rs`): `request_close_tab` is for the user's paths, `close_tab`
+  stays for internal ones (tabs without a document). `guard_window_close` cancels the viewport's close request
+  while something is unsaved or being written; the updater restarts through the same flow. `advance_closing`
+  asks about one document at a time and waits for its write. The question is always on top: a native window
+  that is only opened gets covered by the main window. A dirty document is not closed by `fail_tab`.

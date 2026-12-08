@@ -65,6 +65,7 @@ impl App {
             title: t!("prefs.title"),
             default_size: [720.0, 480.0],
             min_size: [520.0, 340.0],
+            on_top: false,
         };
         // The window and its geometry are taken out of `self`, so the content may use `self`.
         let mut window = std::mem::replace(&mut self.preferences, ToolWindow::new("preferences"));

@@ -38,7 +38,9 @@ The files of `src/` and the conventions of the code.
 | `src/undo.rs` | undo / redo stack with a byte budget |
 | `src/editing.rs` (tests: `editing_tests.rs`) | typewriter state of a document: selection, dragging, typing, undo (pure, tested) |
 | `src/fonts.rs` | installed fonts usable in a PDF; the copy of a font egui can draw |
-| `src/app/typewriter.rs`, `texteditor.rs`, `typebar.rs` | typewriter in the program: fonts, worker answers, Save As; the editor on the page; the style bar |
+| `src/app/typewriter.rs`, `texteditor.rs`, `typebar.rs` | typewriter in the program: fonts, worker answers, undo; the editor on the page; the style bar |
+| `src/save.rs` | writing a file safely: temporary file, stamp check, replace (tested) |
+| `src/app/saving.rs`, `dialogs/unsaved.rs` | Save, Save As, and asking before unsaved changes are closed |
 | `src/app/engine.rs` | running commands, shortcuts, the command state |
 | `src/print.rs`, `src/pdf/winprint.rs`, `src/app/printing.rs`, `src/app/dialogs/print.rs` | printing: pure page range / copies / placement on the paper (tested); Win32 printer list, device context and print session; the job state and progress; the Print window |
 | `vendor/pdfium-render/` | patched copy of `pdfium-render` 0.9.7 (see its `PATCHES.md`) |

@@ -52,8 +52,8 @@ pub struct Applied {
 pub struct Tail {
     /// Appended to the base; empty when nothing differs from it.
     pub bytes: Vec<u8>,
-    /// The object of each annotation written in the update (a save needs it to keep the keys).
-    #[allow(dead_code)] // for Save (#14)
+    /// The object of each annotation written in the update.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub ids: BTreeMap<AnnotKey, ObjectId>,
 }
 
@@ -138,6 +138,8 @@ pub fn load_file(path: &Path, password: Option<&str>) -> Result<Loaded, EditErro
 pub struct EditInfo {
     pub annots: Vec<Listed>,
     pub certified: bool,
+    /// The file the session was read from.
+    pub stamp: Stamp,
 }
 
 /// One change asked of the worker.
@@ -161,8 +163,6 @@ pub struct Edited {
     pub applied: Option<Applied>,
     /// The pages that look different now.
     pub pages: Vec<usize>,
-    /// The document differs from the file it was read from.
-    pub dirty: bool,
 }
 
 /// The document with its changes: `base` followed by `tail` is the file to save.
@@ -362,6 +362,7 @@ impl EditSession {
     }
 
     /// Whether anything differs from the base.
+    #[cfg(test)] // the UI compares with what was saved last (`editing.rs`)
     pub fn is_dirty(&self) -> bool {
         self.entries.values().any(|e| e.current != e.original)
     }

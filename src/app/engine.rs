@@ -2,7 +2,6 @@
 //! command state (the answers of the PDF worker are handled in `document.rs`).
 
 use crate::app::*;
-use crate::editing::Phase;
 use crate::view::ZoomMode;
 
 impl App {
@@ -17,7 +16,9 @@ impl App {
             side_pane_visible: self.cfg.side_pane_visible,
             select_text: self.cfg.tool == "select_text",
             typewriter: self.cfg.tool == "typewriter",
-            editing: self.doc().is_some_and(|d| d.edit.phase == Phase::Ready),
+            can_save: self
+                .doc()
+                .is_some_and(|d| d.edit.unsaved() && !self.saving.busy(d.id)),
             can_undo: self.doc().is_some_and(|d| d.edit.can_undo()),
             can_redo: self.doc().is_some_and(|d| d.edit.can_redo()),
             dark_pages: self.tabs.get(self.active).is_some_and(|t| t.dark.is_on()),
@@ -37,11 +38,16 @@ impl App {
                 self.finish_typing();
                 self.open_print_dialog();
             }
-            Action::SaveAs => self.save_as(),
+            Action::Save => {
+                if let Some(id) = self.doc().map(|d| d.id) {
+                    self.save(id);
+                }
+            }
+            Action::SaveAs => self.save_as(ctx),
             Action::Undo => self.history_step(false),
             Action::Redo => self.history_step(true),
             Action::TypewriterTool => self.set_tool("typewriter"),
-            Action::CloseTab => self.close_tab(self.active),
+            Action::CloseTab => self.request_close_tab(self.active),
             Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::About => self.about.open(),
             Action::CheckUpdates => self.show_updates(ctx),
@@ -83,7 +89,11 @@ impl App {
         let state = self.command_state();
         // Keys a text field uses itself stay with it (and are not consumed, or it never sees them).
         let typing = ctx.text_edit_focused();
-        for c in commands::COMMANDS {
+        // A shortcut also matches with an extra Shift: those with Shift are asked first, or
+        // Ctrl+Shift+S would be taken by Ctrl+S.
+        let shifted = |c: &&commands::Command| c.shortcut.is_some_and(|s| s.modifiers.shift);
+        let all = || commands::COMMANDS.iter();
+        for c in all().filter(shifted).chain(all().filter(|c| !shifted(c))) {
             let Some(shortcut) = c.shortcut else { continue };
             if typing && c.scope == commands::ShortcutScope::Viewer {
                 continue;

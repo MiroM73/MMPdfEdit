@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashSet, VecDeque};
 use crate::pdf::PageSize;
 use crate::pdf::annot::{FreeText, PADDING};
 use crate::pdf::appearance::Font;
-use crate::pdf::edit::{AnnotKey, EditError, EditInfo, Edited};
+use crate::pdf::edit::{AnnotKey, EditError, EditInfo, Edited, Stamp};
 use crate::pdf::text::TextRect;
 use crate::undo::{Cost, UndoStack};
 
@@ -197,13 +197,18 @@ pub struct DocEdit {
     history: UndoStack<Step>,
     waiting: VecDeque<Waiting>,
     outbox: Vec<(Out, Waiting)>,
-    /// The document differs from its file.
-    pub dirty: bool,
+    /// The text boxes as the file on disk has them.
+    saved: Saved,
+    /// Size and time of that file: a save replaces it only while they are the same.
+    pub stamp: Stamp,
     /// A click made before the session was ready: done when it is.
     queued: Option<(usize, f32, f32)>,
     /// The last press closed a box or cleared the selection: its click makes no new box.
     swallow_click: bool,
 }
+
+/// The text boxes of a document, as they are written to its file.
+pub type Saved = BTreeMap<AnnotKey, FreeText>;
 
 /// How much memory the history of one document may take.
 const HISTORY_BYTES: usize = 4 * 1024 * 1024;
@@ -219,7 +224,8 @@ impl Default for DocEdit {
             history: UndoStack::new(HISTORY_BYTES),
             waiting: VecDeque::new(),
             outbox: Vec::new(),
-            dirty: false,
+            saved: Saved::new(),
+            stamp: None,
             queued: None,
             swallow_click: false,
         }
@@ -294,6 +300,7 @@ impl DocEdit {
     /// The session is there.
     pub fn ready(&mut self, info: EditInfo) {
         self.phase = Phase::Ready;
+        self.stamp = info.stamp;
         self.locked = info
             .annots
             .iter()
@@ -311,6 +318,43 @@ impl DocEdit {
                 (a.key, note)
             })
             .collect();
+        self.saved = self.current();
+    }
+
+    /// The text boxes as the worker has them now (as far as it answered).
+    pub fn current(&self) -> Saved {
+        self.notes
+            .iter()
+            .map(|(&key, n)| (key, n.note.clone()))
+            .collect()
+    }
+
+    /// The file on disk has these boxes now.
+    pub fn mark_saved(&mut self, saved: Saved, stamp: Stamp) {
+        self.saved = saved;
+        self.stamp = stamp;
+    }
+
+    /// Closing the document would lose something: a box differs from the file, a change is on
+    /// its way, or a box being typed says something new. Undoing everything is clean again.
+    pub fn unsaved(&self) -> bool {
+        let typed = match &self.active {
+            Active::Typing(draft) if draft.key.is_none() => !draft.note.text.trim().is_empty(),
+            Active::Typing(draft) => draft.note != draft.before,
+            _ => false,
+        };
+        let on_its_way = self
+            .outbox
+            .iter()
+            .map(|(_, waiting)| waiting)
+            .chain(&self.waiting)
+            .any(|waiting| !matches!(waiting, Waiting::Hide));
+        let differs = self.notes.len() != self.saved.len()
+            || self
+                .notes
+                .iter()
+                .any(|(key, n)| self.saved.get(key) != Some(&n.note));
+        typed || on_its_way || differs
     }
 
     /// The click that waited for the session, if any.
@@ -618,7 +662,6 @@ impl DocEdit {
             }
             return None;
         };
-        self.dirty = edited.dirty;
         let applied = edited.applied.as_ref()?;
         match &applied.after {
             Some(note) => {

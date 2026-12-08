@@ -25,6 +25,7 @@ mod pdf;
 mod previews;
 mod print;
 mod recent;
+mod save;
 mod session;
 mod tilecache;
 mod tools;

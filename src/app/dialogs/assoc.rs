@@ -24,6 +24,7 @@ impl App {
             title: t!("assoc.title"),
             default_size: [560.0, 330.0],
             min_size: [400.0, 220.0],
+            on_top: false,
         };
         let mut window = std::mem::replace(&mut self.assoc_win, ToolWindow::new("assoc"));
         let mut state = std::mem::take(&mut self.cfg.assoc_window);

@@ -330,7 +330,21 @@ edit.error.mismatch = This page cannot be edited safely.
 edit.error.printing = The document is being printed; it can be edited when printing ends.
 edit.error.other = The change was not made: {error}
 edit.error.copied = {error} The text was copied to the clipboard.
-edit.error.save_open = This file is open. Save the copy under another name.
-edit.error.save = The file could not be saved: {error}
-dialog.save_pdf = Save a copy
+dialog.save_pdf = Save As
 dialog.copy_name = {name} - copy
+
+# Saving
+menu.file.save = Save
+save.busy = The document is still being saved or prepared; try again in a moment.
+save.error.open = This file is open in another tab. Choose another name.
+save.error.changed = Not saved: the file was changed by another program. Use Save As to keep your changes.
+save.error.read_only = Not saved: the file is read-only. Use Save As to keep your changes.
+save.error.io = Not saved (Save As keeps your changes): {error}
+save.error.stranded = Not saved. The new version of the document is in {path} ({error})
+save.error.snapshot = Not saved: the document could not be put together.
+unsaved.title = Unsaved changes
+unsaved.question = Save the changes of {file}?
+unsaved.save = Save
+unsaved.discard = Don't Save
+unsaved.cancel = Cancel
+update.installed_later = The update is installed and is used after the next start.

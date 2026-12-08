@@ -156,6 +156,15 @@ impl DocTab {
         file_name(&self.path)
     }
 
+    /// `name` with the mark of unsaved changes.
+    pub fn marked_name(&self, name: String) -> String {
+        if self.doc.as_ref().is_some_and(|d| d.edit.unsaved()) {
+            format!("*{name}")
+        } else {
+            name
+        }
+    }
+
     /// The page shown now (or to be shown).
     pub fn page(&self) -> usize {
         self.doc.as_ref().map_or(self.page, |d| d.current)
@@ -417,7 +426,7 @@ impl App {
                 }
                 Response::EditReady { doc, result } => self.edit_ready(doc, result),
                 Response::Edited { doc, result } => self.edit_answered(ctx, doc, result),
-                Response::Snapshot { doc, result } => self.write_copy(ctx, doc, result),
+                Response::Snapshot { doc, result } => self.snapshot_received(ctx, doc, result),
                 Response::Opened { doc, path, result } => {
                     if !self.folder_opened(doc, &result) {
                         self.document_opened(doc, path, result);
@@ -634,7 +643,7 @@ impl App {
             return;
         };
         // Closing the document would throw away the changes: only report the error.
-        if tab.doc.as_ref().is_some_and(|d| d.edit.dirty) {
+        if tab.doc.as_ref().is_some_and(|d| d.edit.unsaved()) {
             self.info(message);
             return;
         }

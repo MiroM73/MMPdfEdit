@@ -330,7 +330,21 @@ edit.error.mismatch = Túto stranu nemožno bezpečne upraviť.
 edit.error.printing = Dokument sa tlačí; upraviť ho možno po skončení tlače.
 edit.error.other = Zmena sa nevykonala: {error}
 edit.error.copied = {error} Text bol skopírovaný do schránky.
-edit.error.save_open = Tento súbor je otvorený. Ulož kópiu pod iným názvom.
-edit.error.save = Súbor sa nepodarilo uložiť: {error}
-dialog.save_pdf = Uložiť kópiu
+dialog.save_pdf = Uložiť ako
 dialog.copy_name = {name} - kópia
+
+# Saving
+menu.file.save = Uložiť
+save.busy = Dokument sa ešte ukladá alebo pripravuje; skús to o chvíľu.
+save.error.open = Tento súbor je otvorený na inej karte. Zvoľ iný názov.
+save.error.changed = Neuložené: súbor zmenil iný program. Zmeny si ponecháš cez Uložiť ako.
+save.error.read_only = Neuložené: súbor je len na čítanie. Zmeny si ponecháš cez Uložiť ako.
+save.error.io = Neuložené (zmeny zachová Uložiť ako): {error}
+save.error.stranded = Neuložené. Nová verzia dokumentu je v súbore {path} ({error})
+save.error.snapshot = Neuložené: dokument sa nepodarilo zostaviť.
+unsaved.title = Neuložené zmeny
+unsaved.question = Uložiť zmeny v súbore {file}?
+unsaved.save = Uložiť
+unsaved.discard = Neukladať
+unsaved.cancel = Zrušiť
+update.installed_later = Aktualizácia je nainštalovaná a použije sa po ďalšom spustení.

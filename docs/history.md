@@ -116,6 +116,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
   edit, delete, undo / redo; Save As writes a copy as an incremental update. Not released before Save (#14);
   checked in PDF-XChange Editor (display, editing there, a rotated page with its own text box edited here);
   the check in Edge is still to be done. Follow-ups: #60, #61.
+- 2026-12-08: **Save** (#14): Save and Save As write the changes safely over or beside the file, unsaved documents
+  are marked with `*` and closing a tab, the window or restarting after an update asks first. The check that a
+  signed file keeps a valid signature is the owner's. Follow-up: #62.
 
 ## Open ideas
 

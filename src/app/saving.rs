@@ -1,0 +1,457 @@
+//! Save, Save As and not losing changes (#14). The bytes of an edited document come from the
+//! worker, the file is written by a thread of its own (`save.rs`), and closing a tab or the window
+//! waits until every unsaved document is saved or given up. The question is in
+//! `dialogs/unsaved.rs`.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+use crate::app::document::{lexical_key, path_key};
+use crate::app::*;
+use crate::editing::{Phase, Saved};
+use crate::pdf::edit::{EditError, Snapshot, Stamp};
+use crate::save::{self, Content, SaveError};
+
+/// One save on its way.
+struct Job {
+    doc: DocId,
+    target: PathBuf,
+    /// The tab goes to `target`, whatever is there now. Otherwise `target` is its own file and
+    /// is replaced only if nothing else changed it.
+    save_as: bool,
+    stage: Stage,
+}
+
+enum Stage {
+    /// The bytes are asked for after the changes still to be sent.
+    Ask,
+    Asked,
+    /// With the text boxes in the bytes (`None`: an unchanged file is copied).
+    Writing(Receiver<Result<Stamp, SaveError>>, Option<Saved>),
+}
+
+/// What happens once nothing is unsaved.
+#[derive(Clone)]
+pub(in crate::app) enum Then {
+    CloseTab(DocId),
+    CloseWindow,
+    /// An update was installed: start it and close the window.
+    Restart(PathBuf),
+}
+
+/// A tab or the window waits to be closed.
+pub(in crate::app) struct Closing {
+    pub then: Then,
+    /// The documents whose changes the user gave up.
+    pub discarded: HashSet<DocId>,
+    /// The document the question is about.
+    pub asking: Option<DocId>,
+}
+
+#[derive(Default)]
+pub(in crate::app) struct SaveState {
+    jobs: Vec<Job>,
+    pub closing: Option<Closing>,
+    /// The next request to close the window is ours: let it through.
+    allow_close: bool,
+}
+
+impl SaveState {
+    pub fn busy(&self, doc: DocId) -> bool {
+        self.jobs.iter().any(|j| j.doc == doc)
+    }
+}
+
+fn failure(error: &SaveError) -> String {
+    match error {
+        SaveError::Changed => t!("save.error.changed"),
+        SaveError::ReadOnly => t!("save.error.read_only"),
+        SaveError::Io(e) => t!("save.error.io", error = e),
+        SaveError::Stranded { temporary, error } => t!(
+            "save.error.stranded",
+            error = error,
+            path = temporary.display()
+        ),
+    }
+}
+
+/// Writes on a thread of its own: a large file or a share that stopped answering takes long.
+fn start_writing(
+    ctx: &egui::Context,
+    target: PathBuf,
+    content: Content,
+    expected: Option<Stamp>,
+) -> Receiver<Result<Stamp, SaveError>> {
+    let (tx, rx) = channel();
+    let repaint = ctx.clone();
+    let failed = tx.clone();
+    let spawned = std::thread::Builder::new()
+        .name("pdf-save".into())
+        .spawn(move || {
+            let _ = tx.send(save::write(&target, &content, expected));
+            repaint.request_repaint();
+        });
+    if let Err(e) = spawned {
+        let _ = failed.send(Err(SaveError::Io(e)));
+        ctx.request_repaint();
+    }
+    rx
+}
+
+impl App {
+    fn tab_of(&self, id: DocId) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|t| t.doc.as_ref().is_some_and(|d| d.id == id))
+    }
+
+    /// Whether closing the tab with the document `id` would lose something.
+    fn would_lose(&self, id: DocId) -> bool {
+        self.saving.busy(id)
+            || self
+                .tabs
+                .iter()
+                .filter_map(|t| t.doc.as_ref())
+                .any(|d| d.id == id && d.edit.unsaved())
+    }
+
+    /// File → Save: writes the changes into the file of the document.
+    pub(in crate::app) fn save(&mut self, id: DocId) {
+        let Some(index) = self.tab_of(id) else {
+            return;
+        };
+        let target = self.tabs[index].path.clone();
+        let Some(doc) = self.tabs[index].doc.as_mut() else {
+            return;
+        };
+        doc.edit.finish_typing();
+        if doc.edit.unsaved() && !self.saving.busy(id) {
+            self.saving.jobs.push(Job {
+                doc: id,
+                target,
+                save_as: false,
+                stage: Stage::Ask,
+            });
+        }
+    }
+
+    /// File → Save As: the document goes to a new file and the tab with it.
+    pub(in crate::app) fn save_as(&mut self, ctx: &egui::Context) {
+        self.finish_typing();
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let Some(doc) = tab.doc.as_ref() else {
+            return;
+        };
+        let (id, phase) = (doc.id, doc.edit.phase);
+        if phase == Phase::Preparing || self.saving.busy(id) {
+            self.info(t!("save.busy"));
+            return;
+        }
+        let source = tab.path.clone();
+        let mut dialog = rfd::FileDialog::new()
+            .set_title(t!("dialog.save_pdf"))
+            .add_filter(t!("filter.pdf"), &["pdf"]);
+        if let Some(dir) = source.parent() {
+            dialog = dialog.set_directory(dir);
+        }
+        let stem = source.file_stem().unwrap_or_default().to_string_lossy();
+        dialog = dialog.set_file_name(format!("{}.pdf", t!("dialog.copy_name", name = stem)));
+        let Some(target) = dialog.save_file() else {
+            return;
+        };
+        if self.open_elsewhere(&target) {
+            self.info(t!("save.error.open"));
+            return;
+        }
+        let stage = if phase == Phase::Ready {
+            Stage::Ask
+        } else if self.is_tab_file(self.active, &target) {
+            // The unchanged file onto itself: there is nothing to do.
+            self.info(t!("edit.saved", path = target.display()));
+            return;
+        } else {
+            let content = Content::CopyOf(source);
+            Stage::Writing(start_writing(ctx, target.clone(), content, None), None)
+        };
+        self.saving.jobs.push(Job {
+            doc: id,
+            target,
+            save_as: true,
+            stage,
+        });
+    }
+
+    fn is_tab_file(&self, index: usize, path: &Path) -> bool {
+        let Some(tab) = self.tabs.get(index) else {
+            return false;
+        };
+        // `path` comes from the file dialog, which has just read its folder.
+        tab.matches(&lexical_key(path)) || (path.exists() && tab.matches(&path_key(path)))
+    }
+
+    /// Another tab shows `path`, or another document is being saved there.
+    fn open_elsewhere(&self, path: &Path) -> bool {
+        let key = lexical_key(path);
+        (0..self.tabs.len()).any(|i| i != self.active && self.is_tab_file(i, path))
+            || self
+                .saving
+                .jobs
+                .iter()
+                .any(|j| lexical_key(&j.target) == key)
+    }
+
+    /// Asks for the bytes of the documents to save. Called after the changes were sent.
+    pub(in crate::app) fn ask_snapshots(&mut self) {
+        for job in &mut self.saving.jobs {
+            if matches!(job.stage, Stage::Ask) {
+                self.pdf.snapshot(job.doc);
+                job.stage = Stage::Asked;
+            }
+        }
+    }
+
+    /// A change was refused: a file without it must not be reported as saved, and nothing is
+    /// closed.
+    pub(in crate::app) fn change_refused(&mut self, id: DocId) {
+        self.saving
+            .jobs
+            .retain(|j| j.doc != id || matches!(j.stage, Stage::Writing(..)));
+        self.cancel_closing();
+    }
+
+    /// The bytes to save arrived: write them.
+    pub(in crate::app) fn snapshot_received(
+        &mut self,
+        ctx: &egui::Context,
+        id: DocId,
+        result: Result<Snapshot, EditError>,
+    ) {
+        let asked = |j: &Job| j.doc == id && matches!(j.stage, Stage::Asked);
+        let Some(at) = self.saving.jobs.iter().position(asked) else {
+            return;
+        };
+        let doc = self.tab_of(id).and_then(|i| self.tabs[i].doc.as_ref());
+        let (Ok(snapshot), Some(doc)) = (result, doc) else {
+            self.saving.jobs.remove(at);
+            self.cancel_closing();
+            self.info(t!("save.error.snapshot"));
+            return;
+        };
+        // The worker answers in order, so these are the boxes in the bytes.
+        let boxes = doc.edit.current();
+        let stamp = doc.edit.stamp;
+        let job = &mut self.saving.jobs[at];
+        let expected = (!job.save_as).then_some(stamp);
+        let content = Content::Edited(snapshot);
+        let rx = start_writing(ctx, job.target.clone(), content, expected);
+        job.stage = Stage::Writing(rx, Some(boxes));
+    }
+
+    /// Takes the answers of the writing threads.
+    pub(in crate::app) fn poll_saves(&mut self) {
+        let mut done = Vec::new();
+        let mut at = 0;
+        while at < self.saving.jobs.len() {
+            let result = match &self.saving.jobs[at].stage {
+                Stage::Writing(rx, _) => match rx.try_recv() {
+                    Ok(result) => Some(result),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => Some(Err(SaveError::Io(
+                        std::io::Error::other("internal error while writing"),
+                    ))),
+                },
+                _ => None,
+            };
+            match result {
+                Some(result) => done.push((self.saving.jobs.remove(at), result)),
+                None => at += 1,
+            }
+        }
+        for (job, result) in done {
+            match result {
+                Ok(stamp) => self.saved(job, stamp),
+                Err(error) => {
+                    self.cancel_closing();
+                    self.info(failure(&error));
+                }
+            }
+        }
+    }
+
+    fn saved(&mut self, job: Job, stamp: Stamp) {
+        self.info(t!("edit.saved", path = job.target.display()));
+        let Some(index) = self.tab_of(job.doc) else {
+            return;
+        };
+        let tab = &mut self.tabs[index];
+        if let (Stage::Writing(_, Some(boxes)), Some(doc)) = (job.stage, tab.doc.as_mut()) {
+            doc.edit.mark_saved(boxes, stamp);
+        }
+        self.pdf.moved(job.doc, job.target.clone(), stamp);
+        if !job.save_as {
+            return;
+        }
+        let key = lexical_key(&job.target);
+        // The folder has just answered, so the file system may be asked here (#57).
+        tab.canonical = Some(path_key(&job.target));
+        tab.lexical = key.clone();
+        tab.path = job.target;
+        let path = tab.path.to_string_lossy().into_owned();
+        self.cfg
+            .recent_files
+            .retain(|p| lexical_key(Path::new(p)) != key);
+        self.cfg.push_recent(&path);
+        self.cfg_dirty = true;
+        self.session_structure_changed = true;
+        self.scroll_to_active_tab = true;
+    }
+
+    /// Closes a tab at the user's request: asks first when it has unsaved changes.
+    pub(in crate::app) fn request_close_tab(&mut self, index: usize) {
+        let Some(doc) = self.tabs.get_mut(index).and_then(|t| t.doc.as_mut()) else {
+            self.close_tab(index);
+            return;
+        };
+        doc.edit.finish_typing();
+        let id = doc.id;
+        if !self.would_lose(id) {
+            self.close_tab(index);
+        } else if !self.closing_window() {
+            self.start_closing(Then::CloseTab(id));
+        }
+    }
+
+    fn closing_window(&self) -> bool {
+        let then = self.saving.closing.as_ref().map(|c| &c.then);
+        matches!(then, Some(Then::CloseWindow | Then::Restart(_)))
+    }
+
+    fn start_closing(&mut self, then: Then) {
+        self.saving.closing = Some(Closing {
+            then,
+            discarded: HashSet::new(),
+            asking: None,
+        });
+    }
+
+    /// Something would be lost if the program ended now. Finishes what is being typed.
+    fn anything_unsaved(&mut self) -> bool {
+        for doc in self.tabs.iter_mut().filter_map(|t| t.doc.as_mut()) {
+            doc.edit.finish_typing();
+        }
+        !self.saving.jobs.is_empty()
+            || self
+                .tabs
+                .iter()
+                .filter_map(|t| t.doc.as_ref())
+                .any(|d| d.edit.unsaved())
+    }
+
+    /// The window is asked to close (×, Alt+F4, Exit): held back while something is unsaved.
+    pub(in crate::app) fn guard_window_close(&mut self, ctx: &egui::Context) {
+        if !ctx.input(|i| i.viewport().close_requested())
+            || self.saving.allow_close
+            || !self.anything_unsaved()
+        {
+            return;
+        }
+        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        // No focus for the main window: it would cover the question.
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        if self.closing_window() {
+            self.unsaved_win.open();
+        } else {
+            self.start_closing(Then::CloseWindow);
+        }
+    }
+
+    /// An update is installed: restart into it, after asking about unsaved changes.
+    pub(in crate::app) fn restart_when_saved(&mut self, ctx: &egui::Context, exe: PathBuf) {
+        if self.anything_unsaved() {
+            self.start_closing(Then::Restart(exe));
+        } else {
+            self.restart_now(ctx, &exe);
+        }
+    }
+
+    fn restart_now(&mut self, ctx: &egui::Context, exe: &Path) {
+        match self.restart_after_update(exe) {
+            Ok(()) => {
+                self.saving.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(error) => self.info(error),
+        }
+    }
+
+    pub(in crate::app) fn cancel_closing(&mut self) {
+        if let Some(closing) = self.saving.closing.take() {
+            self.unsaved_win.close();
+            if matches!(closing.then, Then::Restart(_)) {
+                self.info(t!("update.installed_later"));
+            }
+        }
+    }
+
+    /// Moves the closing on: asks about the next unsaved document, or closes.
+    pub(in crate::app) fn advance_closing(&mut self, ctx: &egui::Context) {
+        let Some(closing) = &self.saving.closing else {
+            return;
+        };
+        let only = match closing.then {
+            Then::CloseTab(id) => Some(id),
+            _ => None,
+        };
+        let waiting = match only {
+            Some(id) => self.saving.busy(id),
+            None => !self.saving.jobs.is_empty(),
+        };
+        let next = self
+            .tabs
+            .iter()
+            .filter_map(|t| t.doc.as_ref())
+            .filter(|d| only.is_none_or(|id| id == d.id))
+            .find(|d| !closing.discarded.contains(&d.id) && d.edit.unsaved())
+            .map(|d| d.id);
+        let asked = closing.asking;
+        let then = closing.then.clone();
+        if waiting {
+            self.unsaved_win.close();
+            if let Some(closing) = &mut self.saving.closing {
+                closing.asking = None;
+            }
+            return;
+        }
+        if let Some(id) = next {
+            if asked != Some(id) {
+                if let Some(index) = self.tab_of(id) {
+                    self.activate_tab(index);
+                }
+                if let Some(closing) = &mut self.saving.closing {
+                    closing.asking = Some(id);
+                }
+                self.unsaved_win.open();
+                ctx.request_repaint();
+            }
+            return;
+        }
+        self.saving.closing = None;
+        self.unsaved_win.close();
+        match then {
+            Then::CloseTab(id) => {
+                if let Some(index) = self.tab_of(id) {
+                    self.close_tab(index);
+                }
+            }
+            Then::CloseWindow => {
+                self.saving.allow_close = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Then::Restart(exe) => self.restart_now(ctx, &exe),
+        }
+        ctx.request_repaint();
+    }
+}

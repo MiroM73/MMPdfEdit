@@ -221,6 +221,9 @@ pub trait PdfBackend {
         Err(edit::EditError::NoSuchTarget)
     }
 
+    /// The document is in `path` now (Save, Save As): `stamp` is that file.
+    fn moved(&mut self, _doc: DocId, _path: &std::path::Path, _stamp: edit::Stamp) {}
+
     /// Forgets the document and frees its memory.
     fn close(&mut self, doc: DocId);
 }

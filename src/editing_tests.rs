@@ -70,7 +70,6 @@ fn run(edit: &mut DocEdit, session: &mut EditSession) {
         edit.answered(&result.map(|applied| Edited {
             applied,
             pages: vec![0],
-            dirty: session.is_dirty(),
         }));
     }
 }
@@ -82,7 +81,6 @@ fn hides(edit: &mut DocEdit) -> Vec<Out> {
         edit.answered(&Ok(Edited {
             applied: None,
             pages: vec![0],
-            dirty: edit.dirty,
         }));
     }
     out
@@ -128,7 +126,7 @@ fn click_type_and_click_elsewhere_adds_a_box_cut_to_its_text() {
     let note = &session.annotations()[0].note;
     assert!(note.rect.x1 - note.rect.x0 < 60.0, "{:?}", note.rect);
     assert!(note.rect.y0 < 60.0 && note.rect.y1 > 60.0);
-    assert!(edit.dirty && edit.can_undo());
+    assert!(edit.unsaved() && edit.can_undo());
 }
 
 #[test]
@@ -211,7 +209,7 @@ fn double_click_edits_and_undo_redo_follow() {
     assert_eq!(texts(&session), ["one"]);
     edit.undo();
     run(&mut edit, &mut session);
-    assert!(texts(&session).is_empty() && !edit.dirty && !edit.can_undo());
+    assert!(texts(&session).is_empty() && !edit.unsaved() && !edit.can_undo());
     edit.redo();
     run(&mut edit, &mut session);
     edit.redo();
@@ -279,6 +277,7 @@ fn a_box_that_can_only_be_deleted_is_not_moved_or_typed_in() {
             editable: false,
         }],
         certified: false,
+        stamp: None,
     });
     edit.press(0, 20.0, 20.0, REACH);
     edit.drag(0, 60.0, 60.0, PAGE);
@@ -324,4 +323,59 @@ fn a_missing_font_is_replaced_in_new_changes_only() {
         "{out:?}"
     );
     assert!(session.apply(Some(key), None).is_ok());
+}
+
+/// The answer to Save: the file has what the session has now.
+fn save(edit: &mut DocEdit) {
+    edit.mark_saved(edit.current(), None);
+}
+
+#[test]
+fn saving_is_clean_and_undo_after_it_is_not() {
+    let (mut edit, mut session) = ready();
+    assert!(!edit.unsaved());
+    click(&mut edit, 50.0, 60.0);
+    assert!(!edit.unsaved(), "an empty box is nothing to lose");
+    type_text(&mut edit, "Ahoj");
+    assert!(edit.unsaved(), "typed text is");
+    edit.finish_typing();
+    assert!(edit.unsaved(), "also on its way to the worker");
+    run(&mut edit, &mut session);
+    save(&mut edit);
+    assert!(!edit.unsaved());
+
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert!(
+        edit.unsaved(),
+        "the file has the box, the document does not"
+    );
+    edit.redo();
+    run(&mut edit, &mut session);
+    assert!(!edit.unsaved(), "back to what the file has");
+
+    // Deleted, saved, and brought back.
+    let key = session.annotations()[0].key;
+    edit.active = Active::Selected(key);
+    edit.delete_selected();
+    run(&mut edit, &mut session);
+    save(&mut edit);
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(texts(&session), ["Ahoj"]);
+    assert!(edit.unsaved());
+}
+
+#[test]
+fn looking_into_a_box_changes_nothing() {
+    let (mut edit, mut session) = ready();
+    click(&mut edit, 50.0, 60.0);
+    type_text(&mut edit, "Ahoj");
+    edit.finish_typing();
+    run(&mut edit, &mut session);
+    save(&mut edit);
+    edit.start_typing(session.annotations()[0].key);
+    assert!(!edit.unsaved());
+    type_text(&mut edit, "Ahoj!");
+    assert!(edit.unsaved());
 }

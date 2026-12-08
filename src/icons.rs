@@ -13,6 +13,10 @@ const ICONS: &[(&str, &str)] = &[
     ("open", include_str!("../assets/icons/folder-open.svg")),
     ("print", include_str!("../assets/icons/printer.svg")),
     ("save", include_str!("../assets/icons/device-floppy.svg")),
+    (
+        "save_as",
+        include_str!("../assets/icons/device-floppy-pencil.svg"),
+    ),
     ("undo", include_str!("../assets/icons/arrow-back-up.svg")),
     ("redo", include_str!("../assets/icons/arrow-forward-up.svg")),
     ("typewriter", include_str!("../assets/icons/typography.svg")),

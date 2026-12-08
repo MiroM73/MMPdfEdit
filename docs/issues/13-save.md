@@ -63,3 +63,11 @@ PDFium save API is not used.
 - Then release v0.2.0 (the owner runs `scripts\release.ps1`; write the release notes).
 
 *Advisor checkpoints:* before step 2 (`unsafe`, replacing the user's file) and before the final commit.
+
+### Result (2026-12-08)
+
+Steps 1-6 are implemented. One change of the plan: step 3 (the saved bytes become the new base) was dropped –
+the session keeps the first read file and every save writes it with one update of all changes (see
+`docs/architecture.md` → Saving). Open: the owner's signature check, and the restart after a real update was
+not run (it needs a newer release).
+

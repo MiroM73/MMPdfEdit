@@ -424,6 +424,28 @@ impl PdfBackend for PdfiumBackend {
         self.edit_snapshot(doc)
     }
 
+    /// A document that is not edited is read from its new file from now on (the old one may be
+    /// changed or deleted); an edited one is in memory and only its record changes.
+    fn moved(&mut self, doc: DocId, path: &Path, stamp: Stamp) {
+        let Some(source) = self.sources.get_mut(&doc) else {
+            return;
+        };
+        source.path = path.to_path_buf();
+        source.stamp = stamp;
+        #[cfg(windows)]
+        if self.prints.values().any(|p| p.doc == doc) {
+            return;
+        }
+        if !self.edits.contains_key(&doc)
+            && let Ok(document) = self
+                .pdfium
+                .load_pdf_from_file(path, source.password.as_deref())
+        {
+            self.docs.insert(doc, document);
+            self.pictures.forget(doc);
+        }
+    }
+
     fn close(&mut self, doc: DocId) {
         #[cfg(windows)]
         self.prints.retain(|_, p| p.doc != doc);

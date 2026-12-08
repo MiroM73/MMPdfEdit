@@ -21,6 +21,7 @@ impl App {
             title: t!("print.title"),
             default_size: [520.0, 400.0],
             min_size: [440.0, 340.0],
+            on_top: false,
         };
         let (page_count, current) = self.doc().map_or((0, 0), |d| (d.pages.len(), d.current));
         let mut window = std::mem::replace(&mut self.print_win, ToolWindow::new("print"));

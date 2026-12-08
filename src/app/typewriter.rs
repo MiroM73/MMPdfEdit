@@ -1,17 +1,15 @@
 //! The typewriter in the program (#12): the installed fonts, the way of the changes to the PDF
-//! worker and back, undo / redo, and saving a copy. What the pointer does is in `editing.rs`, the
+//! worker and back, and undo / redo. Saving is in `saving.rs`. What the pointer does is in `editing.rs`, the
 //! editor on the page in `texteditor.rs`, the style bar in `typebar.rs`.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 
-use crate::app::document::{lexical_key, path_key};
 use crate::app::*;
 use crate::editing::{Active, Out, Phase, Style};
 use crate::fonts::{self, FontEntry};
 use crate::pdf::appearance::Font;
-use crate::pdf::edit::{EditError, EditInfo, EditOp, Edited, Snapshot};
+use crate::pdf::edit::{EditError, EditInfo, EditOp, Edited};
 
 /// The installed fonts: read once, on a thread of their own.
 #[derive(Default)]
@@ -35,10 +33,6 @@ pub(in crate::app) struct TypeState {
     pub filter: String,
     /// A colour being picked, applied when the pointer lets go.
     pub picking: Option<[u8; 3]>,
-    /// Where each document is to be saved, and whether its bytes were asked for already.
-    saves: HashMap<DocId, (PathBuf, bool)>,
-    /// Copies being written.
-    writing: Vec<Receiver<(PathBuf, std::io::Result<()>)>>,
 }
 
 impl TypeState {
@@ -74,25 +68,6 @@ fn message(error: &EditError) -> String {
     }
 }
 
-/// Writes `base` and `tail` to `path` through a temporary file, so that a failure leaves an old
-/// file of that name as it was.
-fn write_whole(path: &Path, snapshot: &Snapshot) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(".saving");
-    let temporary = path.with_file_name(name);
-    let written = std::fs::File::create(&temporary).and_then(|mut file| {
-        file.write_all(&snapshot.base)?;
-        file.write_all(&snapshot.tail)?;
-        file.sync_all()
-    });
-    let result = written.and_then(|()| std::fs::rename(&temporary, path));
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    result
-}
-
 impl App {
     /// The document of the active tab is being printed: it must not change.
     fn printing_active(&self) -> bool {
@@ -103,7 +78,6 @@ impl App {
 
     /// Everything of the typewriter that is not a window: called every frame, before the panels.
     pub(in crate::app) fn typewriter_frame(&mut self, ctx: &egui::Context) {
-        self.poll_copies();
         let active_tool = self.cfg.tool == "typewriter";
         self.read_fonts(ctx, active_tool);
         self.refresh_style();
@@ -266,12 +240,8 @@ impl App {
             };
             self.pdf.edit(doc, op);
         }
-        // Only now: a copy has to contain everything sent above.
-        for (&doc, (_, asked)) in &mut self.typing.saves {
-            if !std::mem::replace(asked, true) {
-                self.pdf.snapshot(doc);
-            }
-        }
+        // Only now: a saved file has to contain everything sent above.
+        self.ask_snapshots();
     }
 
     /// Finishes the box being typed in the active document and sends it.
@@ -337,8 +307,7 @@ impl App {
         };
         let lost = doc.edit.answered(&result);
         if result.is_err() {
-            // A copy without the refused change must not be reported as saved.
-            self.typing.saves.remove(&id);
+            self.change_refused(id);
         }
         let Some(doc) = self.doc_by_id(id) else {
             return;
@@ -359,85 +328,5 @@ impl App {
             },
         }
         ctx.request_repaint();
-    }
-
-    /// File → Save As: a copy of the edited document, under another name than every open file.
-    pub(in crate::app) fn save_as(&mut self) {
-        self.finish_typing();
-        let Some(tab) = self.tabs.get(self.active) else {
-            return;
-        };
-        let Some(doc) = tab.doc.as_ref().filter(|d| d.edit.phase == Phase::Ready) else {
-            return;
-        };
-        let id = doc.id;
-        let mut dialog = rfd::FileDialog::new()
-            .set_title(t!("dialog.save_pdf"))
-            .add_filter(t!("filter.pdf"), &["pdf"]);
-        if let Some(dir) = tab.path.parent() {
-            dialog = dialog.set_directory(dir);
-        }
-        let stem = tab.path.file_stem().unwrap_or_default().to_string_lossy();
-        dialog = dialog.set_file_name(format!("{}.pdf", t!("dialog.copy_name", name = stem)));
-        let Some(path) = dialog.save_file() else {
-            return;
-        };
-        let key = lexical_key(&path);
-        let canonical = path.exists().then(|| path_key(&path));
-        let open = self
-            .tabs
-            .iter()
-            .any(|t| t.matches(&key) || canonical.as_deref().is_some_and(|k| t.matches(k)));
-        if open {
-            // Writing over an open file is Save (#14).
-            self.info(t!("edit.error.save_open"));
-            return;
-        }
-        // `send_edits` asks for the bytes, after the changes still waiting to be sent.
-        self.typing.saves.insert(id, (path, false));
-    }
-
-    /// The bytes to save arrived: write them off the UI thread.
-    pub(in crate::app) fn write_copy(
-        &mut self,
-        ctx: &egui::Context,
-        id: DocId,
-        result: Result<Snapshot, EditError>,
-    ) {
-        let Some((path, _)) = self.typing.saves.remove(&id) else {
-            return;
-        };
-        let snapshot = match result {
-            Ok(snapshot) => snapshot,
-            Err(error) => {
-                self.info(message(&error));
-                return;
-            }
-        };
-        let (tx, rx) = channel();
-        let repaint = ctx.clone();
-        std::thread::spawn(move || {
-            let written = write_whole(&path, &snapshot);
-            let _ = tx.send((path, written));
-            repaint.request_repaint();
-        });
-        self.typing.writing.push(rx);
-    }
-
-    fn poll_copies(&mut self) {
-        let mut done = Vec::new();
-        self.typing.writing.retain(|rx| match rx.try_recv() {
-            Ok(answer) => {
-                done.push(answer);
-                false
-            }
-            Err(e) => e == std::sync::mpsc::TryRecvError::Empty,
-        });
-        for (path, written) in done {
-            match written {
-                Ok(()) => self.info(t!("edit.saved", path = path.display())),
-                Err(e) => self.info(t!("edit.error.save", error = e)),
-            }
-        }
     }
 }

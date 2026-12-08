@@ -18,6 +18,7 @@ mod folderfind;
 mod native_window;
 mod printing;
 mod ribbon;
+mod saving;
 mod search;
 mod selection;
 mod sidepane;
@@ -110,6 +111,8 @@ pub struct App {
     instance: Option<crate::instance::Server>,
     /// The typewriter: fonts, the style of new boxes, the editor on the page, running saves.
     typing: typewriter::TypeState,
+    saving: saving::SaveState,
+    unsaved_win: native_window::ToolWindow,
     /// The mouse tools of the page canvas; `Config::tool` names the active one.
     tools: Vec<Box<dyn crate::tools::Tool>>,
     /// The side panes (Bookmarks, Thumbnails, ...); what they keep per document is in `DocView`.
@@ -176,6 +179,8 @@ impl App {
             page_input: String::new(),
             instance: None,
             typing: Default::default(),
+            saving: Default::default(),
+            unsaved_win: native_window::ToolWindow::new("unsaved"),
             tools: crate::tools::all(),
             panes: crate::panes::all(),
             find_open: false,
@@ -276,7 +281,7 @@ impl App {
     /// The window title names the active document.
     fn update_title(&mut self, ctx: &egui::Context) {
         let title = match self.tabs.get(self.active) {
-            Some(tab) => format!("{} – {}", tab.name(), base_title()),
+            Some(tab) => format!("{} – {}", tab.marked_name(tab.name()), base_title()),
             None => base_title(),
         };
         if title != self.title {
@@ -295,6 +300,8 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.track_zoom(&ctx);
         self.poll_pdf(&ctx);
+        self.poll_saves();
+        self.guard_window_close(&ctx);
         self.close_missing_session_tabs();
         self.handle_dropped_files(&ctx);
         self.handle_other_instances(&ctx);
@@ -317,6 +324,8 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ui, |ui| self.central_panel(ui));
         // What the pointer did on the page goes to the worker.
         self.send_edits(&ctx);
+        self.advance_closing(&ctx);
+        self.unsaved_window(&ctx);
 
         self.about_window(&ctx);
         self.preferences_window(&ctx);

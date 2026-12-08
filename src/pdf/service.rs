@@ -14,7 +14,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use super::edit::{self, EditError, EditOp};
+use super::edit::{self, EditError, EditOp, Stamp};
 pub use super::protocol::{CancelToken, Priority, Request, Response};
 use super::protocol::{Job, failure};
 use super::text::Matcher;
@@ -252,6 +252,16 @@ impl PdfService {
             Priority::High,
             CancelToken::default(),
         );
+    }
+
+    /// A document was written to `path` (Save, Save As): it is read from there from now on.
+    /// `stamp` is the file as written. No answer.
+    pub fn moved(&self, doc: DocId, path: PathBuf, stamp: Stamp) {
+        if let Some(source) = self.sources.borrow_mut().get_mut(&doc) {
+            source.0 = path.clone();
+        }
+        let request = Request::Moved { doc, path, stamp };
+        self.send(request, Priority::High, CancelToken::default());
     }
 
     /// Makes a document ready for editing (answer: [`Response::EditReady`]). The file is read and
@@ -502,6 +512,10 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
         }),
         Request::PrintAbort { id } => {
             b.print_abort(*id);
+            None
+        }
+        Request::Moved { doc, path, stamp } => {
+            b.moved(*doc, path, *stamp);
             None
         }
         Request::Close { doc } => {

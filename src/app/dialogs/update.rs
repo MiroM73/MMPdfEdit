@@ -133,16 +133,13 @@ impl App {
                     Err(mpsc::TryRecvError::Disconnected) => Err(t!("error.internal")),
                 };
                 let (release, exe) = (release.clone(), exe.clone());
-                let res = res.and_then(|warnings| {
-                    for w in warnings {
-                        eprintln!("update: {w}");
-                    }
-                    self.restart_after_update(&exe)
-                });
                 match res {
-                    Ok(()) => {
+                    Ok(warnings) => {
+                        for w in warnings {
+                            eprintln!("update: {w}");
+                        }
                         self.update = UpdateState::Idle;
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        self.restart_when_saved(ctx, exe);
                     }
                     Err(error) => self.update = UpdateState::InstallFailed { error, release },
                 }
@@ -152,7 +149,10 @@ impl App {
     }
 
     /// Starts the installed version; the caller then closes the window.
-    fn restart_after_update(&mut self, exe: &std::path::Path) -> Result<(), String> {
+    pub(in crate::app) fn restart_after_update(
+        &mut self,
+        exe: &std::path::Path,
+    ) -> Result<(), String> {
         // The settings first, the new program reads them.
         self.save_config(true);
         // The owner of the session gets its tabs back from it, another window passes its files.
@@ -203,6 +203,7 @@ impl App {
             title: t!("update.title"),
             default_size: [580.0, 460.0],
             min_size: [420.0, 260.0],
+            on_top: false,
         };
         let mut window = std::mem::replace(&mut self.update_win, ToolWindow::new("update"));
         let mut state = std::mem::take(&mut self.cfg.update_window);

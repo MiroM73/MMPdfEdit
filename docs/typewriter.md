@@ -7,8 +7,7 @@ ordinary *text box* (a PDF FreeText annotation), so it can be changed later, her
 program. The font is embedded in the file (only the characters used, when the font allows that), so
 accented letters look the same everywhere.
 
-> Typing is new and not part of a release yet. There is no **Save** over the opened file so far, only
-> **Save As**, and closing a tab does not ask about unsaved text (issue #14).
+> Typing is new and not part of a release yet.
 
 ## Using it
 
@@ -20,16 +19,15 @@ accented letters look the same everywhere.
 | change the words | double-click it |
 | delete it | select it and press **Delete** |
 | undo / redo | **Ctrl+Z** / **Ctrl+Y** (while typing they work inside the text) |
-| save the result | Home → **Save As…** (Ctrl+Shift+S), under another name than the opened files |
+| save the result | Home → **Save** (Ctrl+S) or **Save As…** (Ctrl+Shift+S), see [saving](saving.md) |
 
 The bar above the page sets the **font** (installed TrueType fonts, with a search box), **size** and
 **colour**. A choice changes the text being typed or selected, and is remembered for new ones.
 
 ## What to know
 
-- The file you opened is never changed. *Save As* appends the changes to a copy of the original bytes,
-  so **deleted or replaced text can still be recovered** from the saved file. Do not use it to remove
-  secrets (a cleaned copy is planned, issue #60).
+- The opened file changes only when you save. Saving appends the changes, so **deleted or replaced text can
+  still be recovered** from the file (see [saving](saving.md)).
 - Typed text is not part of the page text: **Find** and **Select Text** do not see it.
 - Only TrueType fonts with fixed shapes can be used: no OpenType/CFF (`.otf`), no variable fonts, no
   fonts that forbid embedding. Characters a font lacks are named in the bar.

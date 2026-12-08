@@ -10,6 +10,7 @@ impl App {
             title: t!("about.title"),
             default_size: [420.0, 160.0],
             min_size: [300.0, 120.0],
+            on_top: false,
         };
         let mut window = std::mem::replace(&mut self.about, ToolWindow::new("about"));
         let mut state = std::mem::take(&mut self.cfg.about_window);
