@@ -29,10 +29,12 @@ The bar above the page sets the **font** (installed TrueType fonts, with a searc
 
 - The file you opened is never changed. *Save As* appends the changes to a copy of the original bytes,
   so **deleted or replaced text can still be recovered** from the saved file. Do not use it to remove
-  secrets.
+  secrets (a cleaned copy is planned, issue #60).
 - Typed text is not part of the page text: **Find** and **Select Text** do not see it.
 - Only TrueType fonts with fixed shapes can be used: no OpenType/CFF (`.otf`), no variable fonts, no
   fonts that forbid embedding. Characters a font lacks are named in the bar.
+- Text boxes of other programs keep their font when a font of that name is installed, otherwise the font
+  of the bar is used from the first change on.
 - Text boxes of other programs that use effects this program cannot draw (callouts, cloudy or dashed
   borders, centred or right-aligned text, mixed styles, transparency) can only be deleted.
 - Some documents cannot be edited: damaged files, files whose permissions forbid annotations, files

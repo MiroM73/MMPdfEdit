@@ -149,6 +149,14 @@ pub fn load(entry: &FontEntry) -> Result<Font, FontError> {
     Font::new(Arc::new(data), entry.index)
 }
 
+/// The installed font an annotation means: by PostScript name (ours), else by its label (other
+/// programs name the family, e.g. "Courier New").
+pub fn find<'a>(list: &'a [FontEntry], wanted: &str) -> Option<&'a FontEntry> {
+    list.iter()
+        .find(|f| f.name == wanted)
+        .or_else(|| list.iter().find(|f| f.label.eq_ignore_ascii_case(wanted)))
+}
+
 /// Removes the embedded black-and-white bitmaps of a font from its table list (face `index` of a
 /// collection). For the copy egui draws with only: egui 0.37 takes them for coloured pictures and
 /// does not give them the text colour, so such letters of Calibri were white on the white page.
@@ -252,5 +260,23 @@ mod tests {
         let mut junk = b"junk".to_vec();
         drop_bitmap_strikes(&mut junk, 3);
         assert_eq!(junk, b"junk");
+    }
+
+    #[test]
+    fn a_font_is_found_by_name_or_label() {
+        let entry = |name: &str, label: &str| FontEntry {
+            name: name.into(),
+            label: label.into(),
+            path: PathBuf::new(),
+            index: 0,
+        };
+        let list = [
+            entry("CourierNewPSMT", "Courier New"),
+            entry("Calibri", "Calibri"),
+        ];
+        let name = |wanted| find(&list, wanted).map(|f| f.name.as_str());
+        assert_eq!(name("CourierNewPSMT"), Some("CourierNewPSMT"));
+        assert_eq!(name("courier new"), Some("CourierNewPSMT"));
+        assert_eq!(name("Helvetica"), None);
     }
 }

@@ -3,7 +3,8 @@
 
 use lopdf::{Dictionary, Document, Object};
 
-use crate::pdf::annot::{Border, FreeText, PageGeometry, Rotation, UserRect};
+use crate::pdf::annot::{Border, FreeText, PADDING, PageGeometry, Rotation, UserRect};
+use crate::pdf::text::TextRect;
 
 /// How far the `/Parent` chain of a page is followed; a damaged file may contain a cycle.
 const MAX_TREE_DEPTH: usize = 64;
@@ -110,6 +111,8 @@ pub struct Style {
     pub stroke: Option<[u8; 3]>,
     /// Centred or right aligned text: our appearance cannot draw that.
     pub aligned: bool,
+    /// The font as installed fonts are labelled, e.g. "Courier New Bold".
+    pub font: Option<String>,
 }
 
 /// Reads the operators of a `/DA` string such as `/Helv 12 Tf 1 0 0 rg`.
@@ -152,6 +155,7 @@ fn hex_colour(value: &str) -> Option<[u8; 3]> {
 /// Reads a `/DS` string, a list of CSS declarations.
 pub fn default_style(ds: &str) -> Style {
     let mut style = Style::default();
+    let (mut family, mut bold, mut italic) = (None, false, false);
     for declaration in ds.split(';') {
         let Some((key, value)) = declaration.split_once(':') else {
             continue;
@@ -160,20 +164,44 @@ pub fn default_style(ds: &str) -> Style {
         match key.trim() {
             "color" => style.color = hex_colour(value),
             "font-size" => style.size = value.trim_end_matches("pt").trim().parse().ok(),
+            "font-family" => family = Some(first_family(value)),
+            "font-weight" => bold = value == "bold" || value.parse().is_ok_and(|w: u16| w >= 600),
+            "font-style" => italic = matches!(value, "italic" | "oblique"),
+            // The shorthand, as Acrobat writes it: "bold Helvetica,sans-serif 12.0pt".
             "font" => {
-                if let Some(size) = value
-                    .split_ascii_whitespace()
-                    .find_map(|word| word.strip_suffix("pt")?.parse().ok())
-                {
-                    style.size = Some(size);
+                let mut name = Vec::new();
+                for word in value.split_ascii_whitespace() {
+                    match word.strip_suffix("pt").and_then(|n| n.parse().ok()) {
+                        Some(size) => style.size = Some(size),
+                        None if word == "bold" => bold = true,
+                        None if matches!(word, "italic" | "oblique") => italic = true,
+                        None if word == "normal" => {}
+                        None => name.push(word),
+                    }
                 }
+                family = Some(first_family(&name.join(" ")));
             }
             "text-align" => style.aligned = !matches!(value, "left" | "start" | "justify"),
             _ => {}
         }
     }
     style.size = style.size.filter(|s| *s > 0.0);
+    style.font = family.filter(|f| !f.is_empty()).map(|mut name| {
+        if bold {
+            name.push_str(" Bold");
+        }
+        if italic {
+            name.push_str(" Italic");
+        }
+        name
+    });
     style
+}
+
+/// The first name of a CSS font family list, without quotes.
+fn first_family(list: &str) -> String {
+    let first = list.split(',').next().unwrap_or_default();
+    first.trim().trim_matches(['\'', '"']).to_owned()
 }
 
 /// Whether the rich text (`/RC`, a small XHTML document) shows its parts in different styles, which
@@ -325,12 +353,27 @@ pub fn free_text(
         || rich
         || (outline.is_some() && !solid)
         || flags & LOCKED_CONTENTS != 0);
+    let mut rect = geometry.rect_to_view(rect);
+    // Typewriter boxes of other programs (PDF-XChange Editor) have no padding: ours is added around
+    // them, so that their text stays where it is and wraps as before.
+    let typewriter = get(doc, dict, b"IT")
+        .and_then(|o| o.as_name().ok())
+        .is_some_and(|n| n.eq_ignore_ascii_case(b"FreeTextTypeWriter"));
+    if typewriter && own_font.is_none() && fill.is_none() && outline.is_none() {
+        rect = TextRect {
+            x0: rect.x0 - PADDING,
+            y0: rect.y0 - PADDING,
+            // A little more, or rounding wraps a line that just fits.
+            x1: rect.x1 + PADDING + 0.5,
+            y1: rect.y1 + PADDING,
+        };
+    }
     Some(Parsed {
         note: FreeText {
             page,
-            rect: geometry.rect_to_view(rect),
+            rect,
             text: contents,
-            font: own_font.unwrap_or_default(),
+            font: own_font.or(ds.font).unwrap_or_default(),
             size,
             color,
             fill,

@@ -620,6 +620,10 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
   (PostScript name, to read our style back), `/BS` and `/Border` always (otherwise a reader may draw its
   default 1 pt border), `/IT /FreeTextTypeWriter` for a box without fill and border, `/Rotate` on turned pages,
   `/NM`, `/M`; `/RC` is removed (never stale).
+- **Typewriter boxes of PDF-XChange Editor** (checked with version installed in 2026-12): `/IT
+  /FreeTextTypewriter` (lower-case w), CR in `/Contents`, `/Rotate` on turned pages, family in `/DS`, no
+  padding inside `/Rect` – so `PADDING` is added around such a box when it is read, and its text does not
+  move or wrap differently. It edits our boxes and keeps `/MMFont` and `/DS`.
 - **Refused files** (`EditSession::load`): no `%PDF` at offset 0, unreadable, cross-reference table rebuilt by
   scanning, still encrypted. A DocMDP certification that forbids annotations is only reported (`certified()`).
 - An update keeps the old bytes: deleted or replaced text stays recoverable in the saved file.

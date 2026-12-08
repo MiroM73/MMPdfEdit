@@ -567,3 +567,47 @@ fn only_the_owner_may_annotate_a_restricted_file() {
     }
     assert!(may(&saved(document(1, 0)), None));
 }
+
+#[test]
+fn the_font_of_another_program_is_read_from_its_style() {
+    let font = |ds| crate::pdf::edit_parse::default_style(ds).font;
+    assert_eq!(
+        font("font-family:Courier New;font-size:12pt;color:#000000;").as_deref(),
+        Some("Courier New")
+    );
+    assert_eq!(
+        font("font: italic bold Helvetica,sans-serif 12.0pt; color:#FF0000").as_deref(),
+        Some("Helvetica Bold Italic")
+    );
+    assert_eq!(
+        font("font-family:'Arial';font-weight:700").as_deref(),
+        Some("Arial Bold")
+    );
+    assert_eq!(font("color:#000000"), None);
+}
+
+#[test]
+fn a_foreign_typewriter_box_gets_our_padding_around_it() {
+    use crate::pdf::annot::{PageGeometry, Rotation, UserRect};
+    let geometry = PageGeometry::new(
+        UserRect::new(0.0, 0.0, 600.0, 800.0),
+        None,
+        Rotation::default(),
+    );
+    let width = |intent: &str, ours: bool| {
+        let mut dict = lopdf::dictionary! {
+            "Subtype" => "FreeText",
+            "IT" => intent,
+            "Rect" => vec![100.into(), 700.into(), 250.into(), 730.into()],
+        };
+        if ours {
+            dict.set("MMFont", lopdf::Object::Name(b"Calibri".to_vec()));
+        }
+        let doc = lopdf::Document::new();
+        let parsed = crate::pdf::edit_parse::free_text(&doc, &dict, 0, geometry).unwrap();
+        parsed.note.rect.x1 - parsed.note.rect.x0
+    };
+    assert_eq!(width("FreeTextTypewriter", false), 154.5);
+    assert_eq!(width("FreeTextTypeWriter", true), 150.0);
+    assert_eq!(width("FreeText", false), 150.0);
+}

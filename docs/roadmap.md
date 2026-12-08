@@ -70,7 +70,7 @@ live in PDFium's form-fill layer, page operations were planned "through PDFium")
 
 | Issue | What | Status |
 |-------|------|--------|
-| #12 | Typewriter / Text Box annotation (the main use case; plan: `docs/issues/11-typewriter.md`) | done, owner check in PDF-XChange Editor / Edge pending |
+| #12 | Typewriter / Text Box annotation (the main use case; plan: `docs/issues/11-typewriter.md`) | done, checked in PDF-XChange Editor, Edge pending |
 | #14 | Incremental save of standard annotations, Save / Save As (plan: `docs/issues/13-save.md`; release after it) | open |
 | #13 | Highlight, Underline, Strikeout, Sticky Note + Comments pane | open – plan needed |
 | #15 | Fill existing forms | open – plan needed (write-path conflict) |

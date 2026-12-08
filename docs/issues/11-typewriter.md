@@ -176,3 +176,7 @@ MIT / Apache-2.0. Add them and their dependencies to `THIRD-PARTY-NOTICES.txt`.
   and `/RC`? And does it edit our `/DA /Helv` without an AcroForm `/DR` with a sensible font?
 
 *Advisor checkpoints:* before step 4, after step 8, before the final commit.
+
+**Results (2026-12-08):** PDF-XChange Editor shows and edits the saved file; its own two-line box on a
+rotated page is read and edited here (see `docs/architecture.md`). Still open: Edge, and the measurement
+on a real large book.

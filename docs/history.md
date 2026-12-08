@@ -114,7 +114,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   both do not fit (#59).
 - 2026-12-08: **Typewriter** (#12): text boxes on any page with an installed font, size and colour; move, resize,
   edit, delete, undo / redo; Save As writes a copy as an incremental update. Not released before Save (#14);
-  the check in PDF-XChange Editor and Edge is still to be done by the owner.
+  checked in PDF-XChange Editor (display, editing there, a rotated page with its own text box edited here);
+  the check in Edge is still to be done. Follow-ups: #60, #61.
 
 ## Open ideas
 

@@ -54,7 +54,7 @@ impl TypeState {
         if let Some(font) = self.loaded.get(name) {
             return font.clone();
         }
-        let entry = self.list().iter().find(|f| f.name == name)?;
+        let entry = fonts::find(self.list(), name)?;
         let font = fonts::load(entry).ok();
         self.loaded.insert(name.to_owned(), font.clone());
         font
@@ -154,15 +154,15 @@ impl App {
         }
 
         // The editor draws with the font of the box, or with the one of new boxes.
-        if let Active::Typing(draft) = &mut doc.edit.active
-            && draft
-                .font
-                .as_ref()
-                .is_none_or(|f| f.name() != draft.note.font)
-        {
-            let wanted = draft.note.font.clone();
-            let font = self.typing.font(&wanted).or(style.map(|s| s.font));
-            draft.font = font;
+        if let Active::Typing(draft) = &mut doc.edit.active {
+            let wanted = fonts::find(self.typing.list(), &draft.note.font)
+                .map(|f| f.name.clone())
+                .or_else(|| style.map(|s| s.font.name().to_owned()));
+            if let Some(wanted) = wanted
+                && draft.font.as_ref().is_none_or(|f| f.name() != wanted)
+            {
+                draft.font = self.typing.font(&wanted);
+            }
         }
 
         // Keys of the selected box (a text field keeps its own).
@@ -244,9 +244,10 @@ impl App {
                 continue;
             }
             let list = self.typing.list();
-            let replace = |name: &str| {
-                let installed = list.iter().any(|f| f.name == name);
-                fallback.clone().filter(|_| !installed)
+            let replace = |name: &str| match fonts::find(list, name) {
+                Some(font) if font.name == name => None,
+                Some(font) => Some(font.name.clone()),
+                None => fallback.clone(),
             };
             for out in doc.edit.take_outbox(replace) {
                 requests.push((doc.id, out));

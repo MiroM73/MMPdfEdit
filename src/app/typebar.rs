@@ -124,13 +124,8 @@ impl App {
 
     /// The list of the installed fonts with a search box. Returns the font chosen.
     fn font_list(&mut self, ui: &mut egui::Ui, current: &str) -> Option<String> {
-        let label = self
-            .typing
-            .list()
-            .iter()
-            .find(|f| f.name == current)
-            .map_or(current, |f| &f.label)
-            .to_owned();
+        let found = crate::fonts::find(self.typing.list(), current);
+        let label = found.map_or(current, |f| &f.label).to_owned();
         let mut chosen = None;
         let typing = &mut self.typing;
         let mut filter = std::mem::take(&mut typing.filter);
