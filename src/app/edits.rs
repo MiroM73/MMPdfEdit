@@ -10,7 +10,7 @@ use crate::pdf::appearance::Font;
 use crate::pdf::edit::{EditError, EditInfo, EditOp, Edited, Listing};
 
 /// What the status bar says about an edit that was refused.
-fn message(error: &EditError) -> String {
+pub(in crate::app) fn message(error: &EditError) -> String {
     match error {
         EditError::Forbidden => t!("edit.error.forbidden"),
         EditError::Changed => t!("edit.error.changed"),
@@ -48,10 +48,8 @@ impl App {
                 self.info(text);
                 return true;
             }
-            doc.edit.phase = Phase::Preparing;
-            let budget = self.cfg.undo_budget_mb as usize * 1024 * 1024;
-            doc.edit.set_history_budget(budget);
-            self.pdf.prepare_edit(doc.id);
+            let id = doc.id;
+            self.prepare_session(id);
             self.info(t!("edit.preparing"));
             return true;
         }
@@ -75,6 +73,21 @@ impl App {
             self.info(t!("comments.changed"));
         }
         false
+    }
+
+    /// Starts reading the file of a document for editing, unless it is read or being read, or
+    /// could not be read before.
+    pub(in crate::app) fn prepare_session(&mut self, id: DocId) {
+        let budget = self.cfg.undo_budget_mb as usize * 1024 * 1024;
+        let Some(doc) = self.doc_by_id(id) else {
+            return;
+        };
+        if doc.edit.phase != Phase::Off || doc.edit.failure.is_some() {
+            return;
+        }
+        doc.edit.phase = Phase::Preparing;
+        doc.edit.set_history_budget(budget);
+        self.pdf.prepare_edit(id);
     }
 
     /// Sends the changes the pointer and the keys asked for. The changes of a document wait,
@@ -156,7 +169,7 @@ impl App {
         }
     }
 
-    fn doc_by_id(&mut self, id: DocId) -> Option<&mut document::DocView> {
+    pub(in crate::app) fn doc_by_id(&mut self, id: DocId) -> Option<&mut document::DocView> {
         self.tabs
             .iter_mut()
             .filter_map(|t| t.doc.as_mut())
@@ -164,6 +177,7 @@ impl App {
     }
 
     pub(in crate::app) fn edit_ready(&mut self, id: DocId, result: Result<EditInfo, EditError>) {
+        let printing = self.print_job.as_ref().is_some_and(|j| j.doc() == id);
         let Some(doc) = self.doc_by_id(id) else {
             return;
         };
@@ -173,10 +187,23 @@ impl App {
                 doc.edit.ready(info);
                 // The pane shows the session's list from now on.
                 doc.pane.comments = CommentList::Unknown;
+                // Marks and actions of the pane that waited, also in a tab that is not the active
+                // one (a typewriter click waits for its tool, see `run_queued`).
+                let (dropped, blocked) = if printing && doc.edit.has_queued() {
+                    doc.edit.drop_queued();
+                    (0, true)
+                } else {
+                    (doc.edit.run_queued_ops(), false)
+                };
                 let preparing = t!("edit.preparing");
                 self.status_info.take_if(|(text, _)| *text == preparing);
                 if certified {
                     self.info(t!("edit.certified"));
+                }
+                if blocked {
+                    self.info(t!("edit.error.printing"));
+                } else if dropped > 0 {
+                    self.info(t!("comments.changed"));
                 }
             }
             Err(error) => {

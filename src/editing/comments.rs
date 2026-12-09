@@ -3,8 +3,43 @@
 //! before the edit session is ready wait for it (see [`DocEdit::request`]).
 
 use super::{DocEdit, Phase};
-use crate::pdf::annot::{Access, Annot};
+use crate::pdf::annot::{Access, Annot, Markup, MarkupKind};
 use crate::pdf::edit::{AnnotKey, Change, Meta, Stamp};
+use crate::pdf::text::TextRect;
+
+/// The colours offered for marked text and notes (the pane and the bar of the markup tools).
+pub const COLORS: [[u8; 3]; 8] = [
+    [255, 238, 88],  // yellow
+    [128, 222, 92],  // green
+    [92, 206, 245],  // cyan
+    [255, 140, 200], // pink
+    [255, 160, 64],  // orange
+    [230, 40, 40],   // red
+    [40, 90, 230],   // blue
+    [140, 140, 140], // grey
+];
+
+/// Marked text of a selection: one per page that has lines (a page without text marks nothing,
+/// and an empty line rectangle is left out).
+pub fn markups(
+    pages: Vec<(usize, Vec<TextRect>)>,
+    kind: MarkupKind,
+    color: [u8; 3],
+) -> Vec<Markup> {
+    pages
+        .into_iter()
+        .filter_map(|(page, rects)| {
+            let quads: Vec<TextRect> = rects.into_iter().filter(|r| !r.is_empty()).collect();
+            (!quads.is_empty()).then(|| Markup {
+                page,
+                kind,
+                quads,
+                color,
+                comment: String::new(),
+            })
+        })
+        .collect()
+}
 
 /// What the pane asks for one annotation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,12 +63,14 @@ pub struct CommentDraft {
 }
 
 /// Something done once the session is ready.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) enum Queued {
     /// A click of the typewriter.
     Click(usize, f32, f32),
     /// An action of the pane on the list read from the file `stamp`.
     Op(CommentOp, Stamp),
+    /// Marked text to add.
+    Mark(Vec<Markup>),
 }
 
 /// One annotation as the pane shows it.
@@ -95,6 +132,7 @@ impl DocEdit {
             match q {
                 Queued::Op(op, stamp) if stamp == self.stamp => self.run(op),
                 Queued::Op(..) => dropped += 1,
+                Queued::Mark(markups) => self.mark(markups),
                 click @ Queued::Click(..) => self.queued.push(click),
             }
         }
@@ -250,6 +288,27 @@ impl DocEdit {
             .map(|key| Change {
                 key: Some(key),
                 after: None,
+            })
+            .collect();
+        self.change_group(changes);
+    }
+
+    /// Adds marked text (one per page), as one step; queued until the session is ready.
+    pub fn mark(&mut self, markups: Vec<Markup>) {
+        if markups.is_empty() {
+            return;
+        }
+        if self.phase != Phase::Ready {
+            self.queued.push(Queued::Mark(markups));
+            return;
+        }
+        // A box being typed is sent first (its change shows it again).
+        self.finish_typing();
+        let changes = markups
+            .into_iter()
+            .map(|m| Change {
+                key: None,
+                after: Some(Annot::Markup(m)),
             })
             .collect();
         self.change_group(changes);

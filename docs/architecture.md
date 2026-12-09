@@ -729,6 +729,19 @@ The plan is in `docs/issues/12-markup-annotations.md`.
   of the pane first ends the typing of a box (a later end would bring a deleted box back).
 - **Deleting** takes the replies (replies to replies too, read-only ones stay) in one group: one undo step
   brings them back as replies (`Edited::meta` carries author, time and parent of what the changes left).
+- **Marking text** (step 5, `app/selection.rs`, `tools::MarkupTool`): the rectangles of a selection come from the
+  same page walk as Copy: `Request::CopyText` answers `Copied { text, rects }` (`PageText::copy`, both from one
+  `PageText`), and a `CopyJob` has a `Purpose` (clipboard or mark). Marking has a job slot of its own
+  (`App::mark_job`), so Ctrl+C does not cancel it. When the text of every selected page is known the marks are
+  made at once (`known_selected_rects`). `editing::markups` makes one `Markup` per page with lines (a page
+  without text is left out, or the whole group would be refused); `DocEdit::mark` adds them as one group (one
+  undo step), ends the typing of a box first, and queues them until the session is ready. The file is read
+  while the pages are walked (`App::prepare_session`); queued marks and pane actions run in `edit_ready`, so a
+  tab that is not active gets them too. A file that could not be prepared, or a document being printed, is
+  refused before the walk. A refused group puts nothing on the clipboard (empty comments are not "lost
+  text"). The tools select like Select Text and mark on the release of a drag or on a double click
+  (`ToolContext::action` → `ToolAction::Mark`); the command marks a selection at once and only chooses the
+  tool without one. Colours per kind are in `Config` and chosen in the bar of the tool.
 - **Shown:** rows by page, top to bottom, replies under their parent, oldest first (a reply in a circle is
   still shown); time in local time; `/M` is the time of the session's change only while the value differs from
   the file (undo back to the file shows the file's time).

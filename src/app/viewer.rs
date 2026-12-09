@@ -451,8 +451,10 @@ impl App {
                 doc.previews.asked(spec, pdf.thumbnail(spec));
             }
         }
-        if action == Some(tools::ToolAction::Copy) {
-            self.start_copy(ui.ctx());
+        match action {
+            Some(tools::ToolAction::Copy) => self.start_copy(ui.ctx()),
+            Some(tools::ToolAction::Mark(kind)) => self.start_mark(kind),
+            None => {}
         }
     }
 }

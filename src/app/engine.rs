@@ -2,6 +2,7 @@
 //! command state (the answers of the PDF worker are handled in `document.rs`).
 
 use crate::app::*;
+use crate::pdf::annot::MarkupKind;
 use crate::view::ZoomMode;
 
 impl App {
@@ -16,6 +17,9 @@ impl App {
             side_pane_visible: self.cfg.side_pane_visible,
             select_text: self.cfg.tool == "select_text",
             typewriter: self.cfg.tool == "typewriter",
+            highlight: self.cfg.tool == "highlight",
+            underline: self.cfg.tool == "underline",
+            strikeout: self.cfg.tool == "strikeout",
             can_save: self
                 .doc()
                 .is_some_and(|d| d.edit.unsaved() && !self.saving.busy(d.id)),
@@ -47,6 +51,9 @@ impl App {
             Action::Undo => self.history_step(false),
             Action::Redo => self.history_step(true),
             Action::TypewriterTool => self.set_tool("typewriter"),
+            Action::HighlightTool => self.markup_command(MarkupKind::Highlight),
+            Action::UnderlineTool => self.markup_command(MarkupKind::Underline),
+            Action::StrikeoutTool => self.markup_command(MarkupKind::StrikeOut),
             Action::CloseTab => self.request_close_tab(self.active),
             Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::About => self.about.open(),
@@ -81,6 +88,16 @@ impl App {
                 self.cfg.side_pane_visible = !self.cfg.side_pane_visible;
                 self.cfg_dirty = true;
             }
+        }
+    }
+
+    /// Highlight / Underline / Strikeout: selected text is marked at once; without a selection the
+    /// tool is chosen (it selects like Select Text and marks when the mouse lets go).
+    fn markup_command(&mut self, kind: MarkupKind) {
+        if self.doc().is_some_and(|d| d.selection.is_some()) {
+            self.start_mark(kind);
+        } else {
+            self.set_tool(crate::tools::markup_tool_id(kind));
         }
     }
 

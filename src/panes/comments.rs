@@ -12,25 +12,13 @@ use std::collections::{HashMap, HashSet};
 use eframe::egui;
 
 use super::{CommentList, PaneAction, PaneContext, SidePane};
-use crate::editing::{CommentOp, CommentRef, Phase, commentable, recolorable};
+use crate::editing::{COLORS, CommentOp, CommentRef, Phase, commentable, recolorable};
 use crate::pdf::annot::{Access, Annot, MarkupKind};
 use crate::pdf::edit::{AnnotKey, EditError};
 use crate::t;
 
 /// Indent of a reply (points).
 const INDENT: f32 = 14.0;
-
-/// The colours offered for marked text and notes.
-pub const COLORS: [[u8; 3]; 8] = [
-    [255, 238, 88],  // yellow
-    [128, 222, 92],  // green
-    [92, 206, 245],  // cyan
-    [255, 140, 200], // pink
-    [255, 160, 64],  // orange
-    [230, 40, 40],   // red
-    [40, 90, 230],   // blue
-    [140, 140, 140], // grey
-];
 
 pub struct Comments {
     /// The comment field of this annotation was asked for (Edit): focus it once it is shown.

@@ -44,6 +44,24 @@ pub struct TextChar {
     pub rect: TextRect,
 }
 
+/// A piece of the text of a page: what Copy puts on the clipboard, and the rectangles of its lines
+/// (marking the text, #13).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Copied {
+    pub text: String,
+    pub rects: Vec<TextRect>,
+}
+
+impl PageText {
+    /// The characters `a..=b` (either may be the larger one).
+    pub fn copy(&self, a: usize, b: usize) -> Copied {
+        Copied {
+            text: self.text_between(a, b),
+            rects: self.line_rects(a, b),
+        }
+    }
+}
+
 /// The characters of one page in reading order, as PDFium reports them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PageText {

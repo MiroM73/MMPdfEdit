@@ -129,6 +129,8 @@ pub struct App {
     next_search: u64,
     /// The copy of a selection whose pages are still being read, and the id of the last one.
     copy_job: Option<selection::CopyJob>,
+    /// Marking a selection (Highlight, Underline, Strikeout) that waits for the text of its pages.
+    mark_job: Option<selection::CopyJob>,
     next_copy: u64,
     /// Find in all open documents: the documents still to search (see `findall.rs`).
     find_all: findall::FindAll,
@@ -193,6 +195,7 @@ impl App {
             find_compiled: None,
             next_search: 0,
             copy_job: None,
+            mark_job: None,
             next_copy: 0,
             find_all: findall::FindAll::default(),
             folder_find: folderfind::FolderFind::default(),
@@ -322,6 +325,8 @@ impl eframe::App for App {
         }
         if self.style_bar_shown() {
             egui::Panel::top("style").show(ui, |ui| self.style_bar(ui));
+        } else if let Some(kind) = self.markup_tool() {
+            egui::Panel::top("markup_bar").show(ui, |ui| self.markup_bar(ui, kind));
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         self.side_panes(ui);

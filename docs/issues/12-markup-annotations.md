@@ -164,6 +164,10 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
   comes with selecting on the page, step 6). The per-frame end of typing for other tools leaves the pane's pick
   and draft alone; `run_queued` runs whatever the tool is.
 
+- Step 5 (done 2026-12-09): default colours highlight `[255, 238, 88]` (decision 9), underline `[40, 90, 230]`,
+  strikeout `[230, 40, 40]`; chosen in a bar of the tool from the eight colours of the pane. A mark over pages
+  without text marks the pages that have text; Ctrl+C during a long mark does not cancel it (own job).
+
 ### Decided by the owner (2026-12-08)
 - The author field is **empty** by default: no personal data is written into files unless a name is
   entered.

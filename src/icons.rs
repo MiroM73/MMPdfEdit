@@ -20,6 +20,12 @@ const ICONS: &[(&str, &str)] = &[
     ("undo", include_str!("../assets/icons/arrow-back-up.svg")),
     ("redo", include_str!("../assets/icons/arrow-forward-up.svg")),
     ("typewriter", include_str!("../assets/icons/typography.svg")),
+    ("highlight", include_str!("../assets/icons/highlight.svg")),
+    ("underline", include_str!("../assets/icons/underline.svg")),
+    (
+        "strikeout",
+        include_str!("../assets/icons/strikethrough.svg"),
+    ),
     ("close", include_str!("../assets/icons/x.svg")),
     ("exit", include_str!("../assets/icons/power.svg")),
     ("zoom_in", include_str!("../assets/icons/zoom-in.svg")),

@@ -1,36 +1,47 @@
-//! The selected text: Select All / Select Page and copying it to the clipboard (Ctrl+C and the
-//! menu of the Select Text tool). The mouse selects in `tools.rs`, the highlight is drawn by
-//! `search::text_layer`.
+//! The selected text: Select All / Select Page, copying it to the clipboard (Ctrl+C and the menu of
+//! the Select Text tool) and marking it (Highlight, Underline, Strikeout, #13). The mouse selects in
+//! `tools.rs`, the highlight is drawn by `search::text_layer`.
 //!
 //! A selection may span any number of pages, while the UI keeps the text of a few pages only. When
-//! all selected pages are known the text is copied at once; otherwise a [`CopyJob`] asks the worker
-//! page by page (a few at a time, so rendering is never stuck behind a long copy) and the clipboard
-//! is filled when the last page arrives.
+//! all selected pages are known the text is copied (or marked) at once; otherwise a [`CopyJob`] asks
+//! the worker page by page (a few at a time, so rendering is never stuck behind a long copy) and the
+//! clipboard is filled, or the marks are made, when the last page arrives. A copy and a mark have a
+//! job each, so Ctrl+C does not cancel a mark.
 
 use std::collections::BTreeMap;
 
 use crate::app::document::DocView;
 use crate::app::*;
+use crate::editing::markups;
 use crate::pdf::DocId;
+use crate::pdf::annot::MarkupKind;
 use crate::pdf::service::{CancelToken, PdfService};
-use crate::pdf::text::join_pages;
+use crate::pdf::text::{Copied, TextRect, join_pages};
 use crate::tools::{self, Selection};
 
 /// How many pages of a copy are with the worker at once. The answers go through the UI, so this is
 /// also the number of pages per frame; reading a page is cheap and visible tiles overtake it.
 const COPY_WINDOW: usize = 16;
 
+/// What a [`CopyJob`] is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) enum Purpose {
+    Clipboard,
+    Mark(MarkupKind, [u8; 3]),
+}
+
 /// A copy that waits for the text of its pages.
 pub(in crate::app) struct CopyJob {
     id: u64,
     doc: DocId,
     selection: Selection,
+    purpose: Purpose,
     /// The first and the last page of the copy.
     first: usize,
     last: usize,
     /// The next page to ask for.
     next: usize,
-    parts: BTreeMap<usize, String>,
+    parts: BTreeMap<usize, Copied>,
     /// Pages the engine could not read.
     failed: usize,
     tokens: Vec<CancelToken>,
@@ -38,12 +49,19 @@ pub(in crate::app) struct CopyJob {
 
 impl CopyJob {
     /// A copy of `selection` in a document of `pages` pages; `None` if no such page is selected.
-    fn new(id: u64, doc: DocId, selection: Selection, pages: usize) -> Option<Self> {
+    fn new(
+        id: u64,
+        doc: DocId,
+        selection: Selection,
+        pages: usize,
+        purpose: Purpose,
+    ) -> Option<Self> {
         let (first, last) = page_span(selection, pages)?;
         Some(Self {
             id,
             doc,
             selection,
+            purpose,
             first,
             last,
             next: first,
@@ -76,15 +94,27 @@ impl CopyJob {
         }
     }
 
-    /// The text of a page arrived. Returns the whole text when it was the last one.
-    fn answer(&mut self, page: usize, result: Result<String, PdfError>) -> Option<String> {
-        let text = result.unwrap_or_else(|_| {
+    /// The text of a page arrived. `true` when it was the last one.
+    fn answer(&mut self, page: usize, result: Result<Copied, PdfError>) -> bool {
+        let copied = result.unwrap_or_else(|_| {
             self.failed += 1;
-            String::new()
+            Copied::default()
         });
-        self.parts.insert(page, text);
-        (self.parts.len() == self.total())
-            .then(|| join_pages(self.parts.values().map(String::as_str)))
+        self.parts.insert(page, copied);
+        self.parts.len() == self.total()
+    }
+
+    /// The text of all pages, in their order.
+    fn text(&self) -> String {
+        join_pages(self.parts.values().map(|c| c.text.as_str()))
+    }
+
+    /// The line rectangles of every page, in their order.
+    fn rects(&mut self) -> Vec<(usize, Vec<TextRect>)> {
+        std::mem::take(&mut self.parts)
+            .into_iter()
+            .map(|(page, c)| (page, c.rects))
+            .collect()
     }
 
     fn cancel(&mut self) {
@@ -111,6 +141,18 @@ impl DocView {
             parts.push(self.text.pages.get(&page)?.text_between(from, to));
         }
         Some(join_pages(parts.iter().map(String::as_str)))
+    }
+
+    /// The line rectangles of the selection if the text of every selected page is known.
+    pub(in crate::app) fn known_selected_rects(&self) -> Option<Vec<(usize, Vec<TextRect>)>> {
+        let selection = self.selection?;
+        let (first, last) = page_span(selection, self.pages.len())?;
+        (first..=last)
+            .map(|page| {
+                let (from, to) = selection.range_on(page)?;
+                Some((page, self.text.pages.get(&page)?.line_rects(from, to)))
+            })
+            .collect()
     }
 }
 
@@ -168,7 +210,8 @@ impl App {
             return;
         }
         self.next_copy += 1;
-        if let Some(mut job) = CopyJob::new(self.next_copy, id, selection, pages) {
+        let job = CopyJob::new(self.next_copy, id, selection, pages, Purpose::Clipboard);
+        if let Some(mut job) = job {
             job.send(&self.pdf);
             self.info(t!("status.copying", done = 0, total = job.total()));
             self.copy_job = Some(job);
@@ -182,35 +225,134 @@ impl App {
         doc: DocId,
         copy: u64,
         page: usize,
-        result: Result<String, PdfError>,
+        result: Result<Copied, PdfError>,
     ) {
-        let Some(job) = self
-            .copy_job
-            .as_mut()
-            .filter(|j| j.id == copy && j.doc == doc)
-        else {
+        let ours = |j: &&mut CopyJob| j.id == copy && j.doc == doc;
+        let marking = self.mark_job.as_mut().filter(ours).is_some();
+        let slot = if marking {
+            &mut self.mark_job
+        } else {
+            &mut self.copy_job
+        };
+        let Some(job) = slot.as_mut().filter(ours) else {
             return; // an older copy, or its document was closed
         };
-        match job.answer(page, result) {
-            Some(text) => {
-                let failed = job.failed;
-                self.copy_job = None;
-                self.finish_copy(ctx, text, failed);
+        if !job.answer(page, result) {
+            job.send(&self.pdf);
+            let (done, total) = (job.parts.len(), job.total());
+            let key = if marking {
+                "status.marking"
+            } else {
+                "status.copying"
+            };
+            self.info(t!(key, done = done, total = total));
+            return;
+        }
+        let Some(mut job) = slot.take() else {
+            return;
+        };
+        match job.purpose {
+            Purpose::Clipboard => {
+                let text = job.text();
+                self.finish_copy(ctx, text, job.failed);
             }
-            None => {
-                job.send(&self.pdf);
-                let (done, total) = (job.parts.len(), job.total());
-                self.info(t!("status.copying", done = done, total = total));
+            Purpose::Mark(kind, color) => {
+                let rects = job.rects();
+                self.finish_mark(doc, rects, kind, color, job.failed);
             }
         }
     }
 
-    /// The document is closed: a copy of it will not be finished.
-    pub(in crate::app) fn copy_closed(&mut self, doc: DocId) {
-        if let Some(job) = self.copy_job.as_mut().filter(|j| j.doc == doc) {
-            job.cancel();
-            self.copy_job = None;
+    /// Marks the selected text of the active document (Highlight, Underline, Strikeout): at once
+    /// when the text of its pages is known, otherwise by a [`CopyJob`]. The selection is cleared.
+    pub(in crate::app) fn start_mark(&mut self, kind: MarkupKind) {
+        let color = self.mark_color(kind);
+        let blocked = self.printing_active();
+        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+            return;
+        };
+        let Some(selection) = doc.selection else {
+            return;
+        };
+        if blocked {
+            self.info(t!("edit.error.printing"));
+            return;
+        }
+        // A file that cannot be edited is not walked through for nothing.
+        if let Some(error) = &doc.edit.failure {
+            let text = edits::message(error);
+            self.info(text);
+            return;
+        }
+        doc.selection = None;
+        let (id, pages, known) = (doc.id, doc.pages.len(), doc.known_selected_rects());
+        if let Some(mut old) = self.mark_job.take() {
+            old.cancel();
+        }
+        if let Some(rects) = known {
+            self.finish_mark(id, rects, kind, color, 0);
+            return;
+        }
+        // The file is read while the pages are walked.
+        self.prepare_session(id);
+        self.next_copy += 1;
+        let purpose = Purpose::Mark(kind, color);
+        if let Some(mut job) = CopyJob::new(self.next_copy, id, selection, pages, purpose) {
+            job.send(&self.pdf);
+            self.info(t!("status.marking", done = 0, total = job.total()));
+            self.mark_job = Some(job);
+        }
+    }
+
+    /// The colour new marks of a kind get.
+    pub(in crate::app) fn mark_color(&self, kind: MarkupKind) -> [u8; 3] {
+        match kind {
+            MarkupKind::Highlight => self.cfg.highlight_color,
+            MarkupKind::Underline => self.cfg.underline_color,
+            MarkupKind::StrikeOut => self.cfg.strikeout_color,
+        }
+    }
+
+    /// The rectangles of a mark are known: the marks are made (or wait for the session).
+    fn finish_mark(
+        &mut self,
+        doc: DocId,
+        rects: Vec<(usize, Vec<TextRect>)>,
+        kind: MarkupKind,
+        color: [u8; 3],
+        failed: usize,
+    ) {
+        let printing = self.print_job.as_ref().is_some_and(|j| j.doc() == doc);
+        let Some(view) = self.tab_of(doc).and_then(|i| self.tabs[i].doc.as_mut()) else {
+            return;
+        };
+        if printing {
+            self.info(t!("edit.error.printing"));
+            return;
+        }
+        let marks = markups(rects, kind, color);
+        if marks.is_empty() {
+            self.info(t!("status.mark_empty"));
+            return;
+        }
+        view.edit.mark(marks);
+        if failed > 0 {
+            self.info(t!("status.marked_partly", failed = failed));
+        } else {
             self.status_info = None;
+        }
+        // Not ready yet: the session is read and the marks are made then.
+        self.prepare_session(doc);
+    }
+
+    /// The document is closed: a copy or a mark of it will not be finished.
+    pub(in crate::app) fn copy_closed(&mut self, doc: DocId) {
+        for slot in [&mut self.copy_job, &mut self.mark_job] {
+            if let Some(job) = slot.as_mut().filter(|j| j.doc == doc) {
+                job.cancel();
+                *slot = None;
+                self.status_info = None;
+            }
         }
     }
 
@@ -267,9 +409,23 @@ mod tests {
         );
     }
 
+    fn copied(text: &str, page: usize) -> Result<Copied, PdfError> {
+        let y = page as f32;
+        Ok(Copied {
+            text: text.into(),
+            rects: vec![TextRect {
+                x0: 0.0,
+                y0: y,
+                x1: 10.0,
+                y1: y + 5.0,
+            }],
+        })
+    }
+
     #[test]
     fn a_long_copy_asks_for_a_few_pages_at_a_time() {
-        let mut job = CopyJob::new(1, 1, Selection::pages(0, 99), 20).unwrap();
+        let all = Selection::pages(0, 99);
+        let mut job = CopyJob::new(1, 1, all, 20, Purpose::Clipboard).unwrap();
         assert_eq!(job.total(), 20, "not past the end of the document");
         let pages = |w: Vec<(usize, usize, usize)>| w.iter().map(|x| x.0).collect::<Vec<_>>();
         assert_eq!(
@@ -278,21 +434,52 @@ mod tests {
         );
         assert!(job.take_wanted().is_empty(), "the window is full");
         // The answers may come in any order; the text keeps the order of the pages.
-        assert_eq!(job.answer(1, Ok("p1".into())), None);
+        assert!(!job.answer(1, copied("p1", 1)));
         assert_eq!(pages(job.take_wanted()), [COPY_WINDOW]);
-        assert_eq!(job.answer(0, Ok("p0".into())), None);
-        assert_eq!(job.answer(2, Err(PdfError::NoSuchTarget)), None);
-        let mut done = None;
+        assert!(!job.answer(0, copied("p0", 0)));
+        assert!(!job.answer(2, Err(PdfError::NoSuchTarget)));
+        let mut done = false;
         for page in 3..20 {
             job.take_wanted();
-            done = job.answer(page, Ok(format!("p{page}")));
+            done = job.answer(page, copied(&format!("p{page}"), page));
         }
+        assert!(done);
         let expected: Vec<String> = (0..20)
             .filter(|p| *p != 2)
             .map(|p| format!("p{p}"))
             .collect();
-        assert_eq!(done, Some(expected.join("\r\n")));
+        assert_eq!(job.text(), expected.join("\r\n"));
         assert_eq!(job.failed, 1);
-        assert!(CopyJob::new(1, 1, Selection::pages(20, 22), 20).is_none());
+        // The rectangles in the order of the pages; the page that failed has none.
+        let rects = job.rects();
+        let order: Vec<usize> = rects.iter().map(|(p, _)| *p).collect();
+        assert_eq!(order, (0..20).collect::<Vec<_>>());
+        assert!(rects[2].1.is_empty() && rects[3].1[0].y0 == 3.0);
+        let marks = markups(rects, MarkupKind::Highlight, [1, 2, 3]);
+        assert_eq!(marks.len(), 19);
+        assert!(CopyJob::new(1, 1, Selection::pages(20, 22), 20, Purpose::Clipboard).is_none());
+    }
+
+    #[test]
+    fn known_pages_are_marked_at_once() {
+        let mut doc = DocView::for_test();
+        let size = PageSize {
+            width: 100.0,
+            height: 100.0,
+        };
+        doc.pages = vec![size; 3];
+        doc.text.pages.insert(0, sample("Hello world"));
+        doc.text.pages.insert(1, sample(""));
+        doc.selection = Some(select((0, 6), (2, 1)));
+        assert_eq!(doc.known_selected_rects(), None, "page 3 not read");
+        doc.text.pages.insert(2, sample("end"));
+        let rects = doc.known_selected_rects().unwrap();
+        assert_eq!(rects.len(), 3);
+        assert_eq!(rects[0].1.len(), 1);
+        assert_eq!((rects[0].1[0].x0, rects[0].1[0].x1), (60.0, 110.0));
+        // The empty page marks nothing.
+        let marks = markups(rects, MarkupKind::Underline, [0; 3]);
+        let pages: Vec<usize> = marks.iter().map(|m| m.page).collect();
+        assert_eq!(pages, [0, 2]);
     }
 }

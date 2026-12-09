@@ -31,16 +31,16 @@ The files of `src/` and the conventions of the code.
 | `src/cli.rs`, `src/cliprint.rs`, `src/console.rs`, `src/fileassoc.rs`, `src/app/dialogs/assoc.rs` | command line parser (tested), silent `--print`, console output, `.pdf` file association (registry) and its window |
 | `src/elevation.rs` | is the program running as administrator (warning in the status bar) |
 | `src/commands.rs` | command registry (ribbon, shortcuts) |
-| `src/tools.rs`, `src/app/canvas.rs` | the `Tool` trait, Hand, Select Text and Typewriter; pointer events in page coordinates, menu and overlay of the active tool |
+| `src/tools.rs`, `src/app/canvas.rs` | the `Tool` trait, Hand, Select Text, Typewriter and the markup tools (Highlight, Underline, Strikeout); pointer events in page coordinates, menu and overlay of the active tool |
 | `src/app/findbar.rs`, `src/app/findall.rs`, `src/app/folderfind.rs`, `src/folderscan.rs`, `src/app/dialogs/find_results.rs` | the find bar, Find in all open documents (queue of documents), Find in a folder (walk + one file at a time), the pure folder walk, the results window |
 | `src/pdf/text.rs`, `src/app/search.rs` | page text with boxes and the pure find / selection helpers; painting of selection and hits, the search state |
-| `src/app/selection.rs` | Select All / Select Page, copying the selection (page by page when its text is not cached) |
+| `src/app/selection.rs` | Select All / Select Page, copying and marking the selection (page by page when its text is not cached) |
 | `src/panes/`, `src/app/sidepane.rs` | `SidePane` trait and `PaneState` (`mod.rs`), the Thumbnails, Bookmarks and Comments panes (pure layout / row functions + thin UI); the side area (pane strip, requests, F4) |
 | `src/undo.rs` | undo / redo stack with a byte budget |
 | `src/editing.rs`, `editing/textbox.rs`, `editing/comments.rs` (tests: `editing_tests.rs`) | the changes of a document: annotations, saved state, undo, outbox; selecting, dragging and typing text boxes; what the Comments pane does (pick, comment draft, delete with replies, colour, actions waiting for the session) (pure, tested) |
 | `src/fonts.rs` | installed fonts usable in a PDF; the copy of a font egui can draw |
 | `src/app/edits.rs` | changes in the program: reading the file on first use, sending them to the worker, the answers, undo |
-| `src/app/typewriter.rs`, `texteditor.rs`, `typebar.rs` | typewriter in the program: fonts and style; the editor on the page; the style bar |
+| `src/app/typewriter.rs`, `texteditor.rs`, `typebar.rs` | typewriter in the program: fonts and style; the editor on the page; the style bar, and the colour bar of the markup tools |
 | `src/save.rs` | writing a file safely: temporary file, stamp check, replace (tested) |
 | `src/app/saving.rs`, `dialogs/unsaved.rs` | Save, Save As, and asking before unsaved changes are closed |
 | `src/app/engine.rs` | running commands, shortcuts, the command state |

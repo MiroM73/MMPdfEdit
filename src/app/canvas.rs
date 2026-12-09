@@ -66,6 +66,7 @@ pub(in crate::app) fn tool_layer(
         edit,
         style,
         pages: sizes,
+        action: None,
     };
     // A document being printed must not change.
     let blocked = locked && tool.edits_text_boxes();
@@ -94,7 +95,7 @@ pub(in crate::app) fn tool_layer(
             .is_some_and(|at| tool.menu_at(at, &ctx));
         ui.data_mut(|d| d.insert_temp(flag, on));
     }
-    let mut action = None;
+    let mut action = ctx.action.take();
     if ui.data(|d| d.get_temp::<bool>(flag)).unwrap_or(false) && tool.has_menu(&ctx) {
         response.context_menu(|ui| action = tool.menu(ui, &mut ctx));
     }

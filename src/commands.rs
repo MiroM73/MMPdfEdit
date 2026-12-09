@@ -96,6 +96,9 @@ pub enum Action {
     Undo,
     Redo,
     TypewriterTool,
+    HighlightTool,
+    UnderlineTool,
+    StrikeoutTool,
     RecentFiles,
     CloseTab,
     Preferences,
@@ -144,8 +147,12 @@ pub struct CommandState {
     pub side_pane_visible: bool,
     /// The Select Text tool is active.
     pub select_text: bool,
-    /// The Typewriter tool is active (neither: the Hand tool).
+    /// The Typewriter tool is active (none of these: the Hand tool).
     pub typewriter: bool,
+    /// The Highlight, Underline or Strikeout tool is active.
+    pub highlight: bool,
+    pub underline: bool,
+    pub strikeout: bool,
     /// The document has changes that are not saved (and no save is on its way).
     pub can_save: bool,
     /// There is a change to undo / redo.
@@ -264,11 +271,23 @@ fn is_select_text(s: &CommandState) -> bool {
 }
 
 fn is_hand(s: &CommandState) -> bool {
-    !s.select_text && !s.typewriter
+    !(s.select_text || s.typewriter || s.highlight || s.underline || s.strikeout)
 }
 
 fn is_typewriter(s: &CommandState) -> bool {
     s.typewriter
+}
+
+fn is_highlight(s: &CommandState) -> bool {
+    s.highlight
+}
+
+fn is_underline(s: &CommandState) -> bool {
+    s.underline
+}
+
+fn is_strikeout(s: &CommandState) -> bool {
+    s.strikeout
 }
 
 fn can_save(s: &CommandState) -> bool {
@@ -438,6 +457,39 @@ pub const COMMANDS: &[Command] = &[
         has_document,
         Some(is_typewriter),
         Action::TypewriterTool,
+    ),
+    cmd(
+        "tool.highlight",
+        "tool.highlight",
+        "highlight",
+        Tab::Comment,
+        "group.markup",
+        None,
+        has_document,
+        Some(is_highlight),
+        Action::HighlightTool,
+    ),
+    cmd(
+        "tool.underline",
+        "tool.underline",
+        "underline",
+        Tab::Comment,
+        "group.markup",
+        None,
+        has_document,
+        Some(is_underline),
+        Action::UnderlineTool,
+    ),
+    cmd(
+        "tool.strikeout",
+        "tool.strikeout",
+        "strikeout",
+        Tab::Comment,
+        "group.markup",
+        None,
+        has_document,
+        Some(is_strikeout),
+        Action::StrikeoutTool,
     ),
     cmd(
         "tool.hand",

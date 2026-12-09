@@ -13,6 +13,7 @@ use eframe::egui::{self, Color32, CursorIcon, Painter, Pos2, Rect, Stroke, Strok
 
 use crate::editing::{Active, DocEdit, Handle, Phase, Style};
 use crate::pdf::PageSize;
+use crate::pdf::annot::MarkupKind;
 use crate::pdf::text::PageText;
 use crate::t;
 
@@ -121,13 +122,17 @@ pub struct ToolContext<'a> {
     /// The style of new text boxes, `None` while the fonts are not known yet.
     pub style: Option<&'a Style>,
     pub pages: &'a [PageSize],
+    /// Output: what the mouse asked the application to do.
+    pub action: Option<ToolAction>,
 }
 
-/// What a tool asks the application to do (chosen in its menu).
+/// What a tool asks the application to do (chosen in its menu, or done with the mouse).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolAction {
     /// Copy the selection, as Ctrl+C does.
     Copy,
+    /// Mark the selected text.
+    Mark(MarkupKind),
 }
 
 /// Converts a position on a page to the screen (`None` = the page is not in view); supplied by the
@@ -404,6 +409,67 @@ impl Tool for SelectTextTool {
     }
 }
 
+/// The id of the tool that marks text of a kind.
+pub fn markup_tool_id(kind: MarkupKind) -> &'static str {
+    match kind {
+        MarkupKind::Highlight => "highlight",
+        MarkupKind::Underline => "underline",
+        MarkupKind::StrikeOut => "strikeout",
+    }
+}
+
+/// Highlight, Underline, Strikeout: selects like Select Text and marks the text when the mouse
+/// lets go of a drag (or a double click selected a word).
+pub struct MarkupTool {
+    kind: MarkupKind,
+    select: SelectTextTool,
+}
+
+impl MarkupTool {
+    pub fn new(kind: MarkupKind) -> Self {
+        Self {
+            kind,
+            select: SelectTextTool,
+        }
+    }
+}
+
+impl Tool for MarkupTool {
+    fn id(&self) -> &'static str {
+        markup_tool_id(self.kind)
+    }
+    fn cursor(&self) -> Option<CursorIcon> {
+        Some(CursorIcon::Text)
+    }
+    fn uses_text(&self) -> bool {
+        true
+    }
+
+    fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
+        self.select.pointer(event, ctx);
+        let done = match event.kind {
+            PointerKind::Release => true,
+            PointerKind::DoubleClick => !event.shift,
+            _ => false,
+        };
+        if done && ctx.selection.is_some() {
+            ctx.action = Some(ToolAction::Mark(self.kind));
+        }
+    }
+
+    fn has_menu(&self, ctx: &ToolContext) -> bool {
+        self.select.has_menu(ctx)
+    }
+
+    fn menu_at(&self, at: PagePos, ctx: &ToolContext) -> bool {
+        self.select.menu_at(at, ctx)
+    }
+
+    fn menu(&mut self, ui: &mut egui::Ui, ctx: &mut ToolContext) -> Option<ToolAction> {
+        self.select.menu(ui, ctx)
+    }
+}
+
 /// The first and the last character of the word the character `at` is in.
 fn word_around(text: &PageText, at: usize) -> (usize, usize) {
     let is_word = |i: usize| text.chars.get(i).is_some_and(|c| !c.ch.is_whitespace());
@@ -423,6 +489,9 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(HandTool),
         Box::new(SelectTextTool),
         Box::new(TypewriterTool),
+        Box::new(MarkupTool::new(MarkupKind::Highlight)),
+        Box::new(MarkupTool::new(MarkupKind::Underline)),
+        Box::new(MarkupTool::new(MarkupKind::StrikeOut)),
     ]
 }
 
@@ -468,6 +537,7 @@ mod tests {
                 edit: &mut edit,
                 style: None,
                 pages: &[],
+                action: None,
             };
             let event = PointerEvent {
                 kind,
@@ -606,6 +676,7 @@ mod tests {
             edit: &mut edit,
             style: None,
             pages: &[],
+            action: None,
         };
         let at = |page, x| PagePos { page, x, y: 5.0 };
         assert!(SelectTextTool.menu_at(at(0, 75.0), &ctx));

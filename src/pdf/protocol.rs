@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded, Snapshot, Stamp};
-use super::text::{Matcher, PageFound, PageText};
+use super::text::{Copied, Matcher, PageFound, PageText};
 use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfError, PrintId, RenderSpec};
 use crate::print::PrintSettings;
 
@@ -64,8 +64,9 @@ pub enum Request {
         doc: DocId,
         page: usize,
     },
-    /// The text of the characters `from..=to` of a page, for copying a selection that spans more
-    /// pages than the UI keeps; one job per page, `copy` is the id of the copy.
+    /// The text of the characters `from..=to` of a page and the rectangles of its lines, for copying
+    /// or marking a selection that spans more pages than the UI keeps; one job per page, `copy` is
+    /// the id of the copy.
     CopyText {
         doc: DocId,
         page: usize,
@@ -174,7 +175,7 @@ pub enum Response {
         doc: DocId,
         copy: u64,
         page: usize,
-        result: Result<String, PdfError>,
+        result: Result<Copied, PdfError>,
     },
     Found {
         doc: DocId,

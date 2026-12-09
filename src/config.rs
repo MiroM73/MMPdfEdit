@@ -64,7 +64,8 @@ pub struct Config {
     pub side_pane_visible: bool,
     pub side_pane_active: String,
     pub side_pane_width: f32,
-    /// The tool of the mouse on the page: "hand", "select_text" or "typewriter"
+    /// The tool of the mouse on the page: "hand", "select_text", "typewriter", "highlight",
+    /// "underline" or "strikeout"
     /// (`tools::Tool::id`).
     pub tool: String,
     /// Typewriter: the font (PostScript name; empty = Calibri, Arial or the first one), the size
@@ -72,6 +73,10 @@ pub struct Config {
     pub type_font: String,
     pub type_size: f32,
     pub type_color: [u8; 3],
+    /// The colours of new highlights, underlines and strikeouts (#13).
+    pub highlight_color: [u8; 3],
+    pub underline_color: [u8; 3],
+    pub strikeout_color: [u8; 3],
     /// Find: match the case.
     pub find_match_case: bool,
     /// Find: whole words only.
@@ -175,6 +180,9 @@ impl Default for Config {
             type_font: String::new(),
             type_size: 12.0,
             type_color: [0, 0, 0],
+            highlight_color: [255, 238, 88],
+            underline_color: [40, 90, 230],
+            strikeout_color: [230, 40, 40],
             find_match_case: false,
             find_whole_words: false,
             find_regex: false,

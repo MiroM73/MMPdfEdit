@@ -13,7 +13,9 @@ use crate::undo::{Cost, UndoStack};
 mod comments;
 mod textbox;
 use comments::Queued;
-pub use comments::{CommentDraft, CommentOp, CommentRef, commentable, recolorable};
+pub use comments::{
+    COLORS, CommentDraft, CommentOp, CommentRef, commentable, markups, recolorable,
+};
 pub use textbox::{Active, Handle, Restyle, Style};
 
 /// A change to ask of the worker.
@@ -281,7 +283,7 @@ impl DocEdit {
             .position(|q| matches!(q, Queued::Click(..)))?;
         match self.queued.remove(at) {
             Queued::Click(page, x, y) => Some((page, x, y)),
-            Queued::Op(..) => None,
+            Queued::Op(..) | Queued::Mark(_) => None,
         }
     }
 
@@ -317,7 +319,7 @@ impl DocEdit {
                 }
                 let before = c.key.and_then(|k| self.notes.get(&k));
                 let new = before.is_none_or(|n| n.annot.comment() != after.comment());
-                new.then_some(after.comment())
+                (new && !after.comment().trim().is_empty()).then_some(after.comment())
             })
             .collect();
         let lost = (!texts.is_empty()).then(|| texts.join("\n"));

@@ -716,3 +716,77 @@ fn deleting_a_box_being_typed_does_not_bring_it_back() {
     assert!(session.annotations().is_empty());
     assert_eq!(edit.comments().count(), 0);
 }
+
+fn line(y: f32) -> TextRect {
+    TextRect {
+        x0: 10.0,
+        y0: y,
+        x1: 100.0,
+        y1: y + 12.0,
+    }
+}
+
+/// A selection over three pages whose middle one has no text: two marks, one step.
+#[test]
+fn marked_text_is_one_step_and_skips_pages_without_text() {
+    let (mut edit, mut session) = ready();
+    let marks = markups(
+        vec![(0, vec![line(10.0), line(30.0)]), (1, Vec::new())],
+        crate::pdf::annot::MarkupKind::Highlight,
+        [255, 238, 88],
+    );
+    assert_eq!(marks.len(), 1);
+    edit.mark(marks);
+    run(&mut edit, &mut session);
+    let listed = session.annotations();
+    assert_eq!(listed.len(), 1);
+    let crate::pdf::annot::Annot::Markup(m) = &listed[0].annot else {
+        panic!("{listed:?}");
+    };
+    assert_eq!(m.quads.len(), 2);
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert!(session.annotations().is_empty());
+}
+
+/// Marks made before the session wait for it; a refused group puts nothing on the clipboard.
+#[test]
+fn marks_wait_for_the_session_and_a_refusal_copies_nothing() {
+    let session = session();
+    let mut edit = DocEdit::default();
+    let marks = || {
+        markups(
+            vec![(0, vec![line(10.0)]), (0, vec![line(50.0)])],
+            crate::pdf::annot::MarkupKind::Underline,
+            [0; 3],
+        )
+    };
+    edit.mark(marks());
+    assert!(edit.has_queued() && !edit.has_outbox());
+    assert!(!edit.has_queued_op(), "the pane is not held up");
+    edit.ready(EditInfo::default());
+    assert_eq!(edit.run_queued_ops(), 0);
+    let sent = edit.take_outbox(|_| None);
+    let [Out::Apply { changes }] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    assert_eq!(changes.len(), 2);
+    assert_eq!(edit.answered(&Err(EditError::Printing)), None);
+    drop(session);
+}
+
+/// Marking while a box is typed: the box is sent first and stays.
+#[test]
+fn marking_while_typing_keeps_the_box() {
+    let (mut edit, mut session) = ready();
+    click(&mut edit, 50.0, 60.0);
+    type_text(&mut edit, "Ahoj");
+    edit.mark(markups(
+        vec![(0, vec![line(10.0)])],
+        crate::pdf::annot::MarkupKind::StrikeOut,
+        [0; 3],
+    ));
+    assert!(matches!(edit.active, Active::Idle | Active::Selected(_)));
+    run(&mut edit, &mut session);
+    assert_eq!(session.annotations().len(), 2);
+}

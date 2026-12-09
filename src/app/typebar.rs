@@ -1,9 +1,11 @@
 //! The style bar of the typewriter (#12): font, size and colour. A choice changes the box being
-//! typed or the selected one, and is remembered for the new boxes.
+//! typed or the selected one, and is remembered for the new boxes. The markup tools (#13) have a
+//! bar with their colour.
 
 use crate::app::typewriter::Fonts;
 use crate::app::*;
 use crate::editing::{Active, Restyle};
+use crate::pdf::annot::MarkupKind;
 
 const SIZES: [f32; 15] = [
     8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 36.0, 48.0, 72.0,
@@ -17,6 +19,52 @@ const COLORS: [[u8; 3]; 5] = [
 ];
 
 impl App {
+    /// The markup tool that is chosen, if one is (and a document is open).
+    pub(in crate::app) fn markup_tool(&self) -> Option<MarkupKind> {
+        self.doc()?;
+        [
+            MarkupKind::Highlight,
+            MarkupKind::Underline,
+            MarkupKind::StrikeOut,
+        ]
+        .into_iter()
+        .find(|&k| crate::tools::markup_tool_id(k) == self.cfg.tool)
+    }
+
+    /// The colour of new marks of the chosen tool.
+    pub(in crate::app) fn markup_bar(&mut self, ui: &mut egui::Ui, kind: MarkupKind) {
+        let current = self.mark_color(kind);
+        let mut chosen = None;
+        ui.horizontal(|ui| {
+            ui.label(t!("markbar.color"));
+            for swatch in crate::editing::COLORS {
+                let [r, g, b] = swatch;
+                let button = egui::Button::new("")
+                    .fill(egui::Color32::from_rgb(r, g, b))
+                    .stroke(if swatch == current {
+                        ui.visuals().selection.stroke
+                    } else {
+                        ui.visuals().widgets.noninteractive.bg_stroke
+                    })
+                    .min_size(egui::vec2(18.0, 18.0));
+                if ui.add(button).clicked() {
+                    chosen = Some(swatch);
+                }
+            }
+            ui.separator();
+            ui.weak(t!("markbar.hint"));
+        });
+        if let Some(color) = chosen {
+            let slot = match kind {
+                MarkupKind::Highlight => &mut self.cfg.highlight_color,
+                MarkupKind::Underline => &mut self.cfg.underline_color,
+                MarkupKind::StrikeOut => &mut self.cfg.strikeout_color,
+            };
+            *slot = color;
+            self.cfg_dirty = true;
+        }
+    }
+
     pub(in crate::app) fn style_bar_shown(&self) -> bool {
         self.cfg.tool == "typewriter" && self.doc().is_some()
     }

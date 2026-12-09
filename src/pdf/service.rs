@@ -515,7 +515,7 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             doc: *doc,
             copy: *copy,
             page: *page,
-            result: b.page_text(*doc, *page).map(|t| t.text_between(*from, *to)),
+            result: b.page_text(*doc, *page).map(|t| t.copy(*from, *to)),
         }),
         Request::Find {
             doc,

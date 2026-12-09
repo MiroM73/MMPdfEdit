@@ -100,7 +100,7 @@ fn start_writing(
 }
 
 impl App {
-    fn tab_of(&self, id: DocId) -> Option<usize> {
+    pub(in crate::app) fn tab_of(&self, id: DocId) -> Option<usize> {
         self.tabs
             .iter()
             .position(|t| t.doc.as_ref().is_some_and(|d| d.id == id))

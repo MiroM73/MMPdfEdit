@@ -136,7 +136,9 @@ fn find_and_page_text_answers() {
     match wait_for(&svc, |r| matches!(r, Response::CopiedText { .. })) {
         Response::CopiedText { copy, result, .. } => {
             assert_eq!(copy, 7);
-            assert_eq!(result.unwrap().chars().count(), 5);
+            let copied = result.unwrap();
+            assert_eq!(copied.text.chars().count(), 5);
+            assert_eq!(copied.rects.len(), 1);
         }
         _ => unreachable!(),
     }
