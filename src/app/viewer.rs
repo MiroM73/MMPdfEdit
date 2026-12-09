@@ -285,8 +285,9 @@ impl App {
         let note_color = self.cfg.note_color;
         let editor = &mut self.typing.editor;
         let out = area.show_viewport(ui, |ui, viewport| {
+            // A drag scrolls the view (the scroll area takes it); a click is the tool's.
             let sense = if tool.drag_scrolls() {
-                egui::Sense::hover()
+                egui::Sense::click()
             } else {
                 egui::Sense::click_and_drag()
             };
@@ -403,7 +404,15 @@ impl App {
                 },
             );
             search::text_layer(doc, ui, &on_screen_pages, tool.uses_text(), pdf);
-            canvas::tool_overlay(tool, ui, &on_screen_pages, &doc.edit);
+            let listed = match &doc.pane.comments {
+                crate::panes::CommentList::Loaded(listing)
+                    if doc.edit.phase != crate::editing::Phase::Ready =>
+                {
+                    Some(listing)
+                }
+                _ => None,
+            };
+            canvas::tool_overlay(tool, ui, &on_screen_pages, &doc.edit, listed);
             if tool.edits_text_boxes() {
                 editor.show(ui, &mut doc.edit, &on_screen_pages, dark);
             }
@@ -459,6 +468,7 @@ impl App {
             Some(tools::ToolAction::Copy) => self.start_copy(ui.ctx()),
             Some(tools::ToolAction::Mark(kind)) => self.start_mark(kind),
             Some(tools::ToolAction::EditComment(key)) => self.edit_comment(key),
+            Some(tools::ToolAction::PickListed(at)) => self.pick_listed(at),
             None => {}
         }
     }

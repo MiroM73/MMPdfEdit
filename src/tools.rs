@@ -15,6 +15,7 @@ use crate::editing::{Active, DocEdit, Handle, Phase, Style};
 use crate::pdf::PageSize;
 use crate::pdf::annot::MarkupKind;
 use crate::pdf::edit::AnnotKey;
+use crate::pdf::edit::Listing;
 
 mod comments;
 use crate::pdf::text::PageText;
@@ -132,10 +133,13 @@ pub struct ToolContext<'a> {
     pub note_color: [u8; 3],
     /// The document is being printed: nothing may change.
     pub locked: bool,
+    /// The comments the Comments pane read from the file, while the document has no edit session
+    /// (#68: the Hand tool picks from them).
+    pub listed: Option<&'a Listing>,
 }
 
 /// What a tool asks the application to do (chosen in its menu, or done with the mouse).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ToolAction {
     /// Copy the selection, as Ctrl+C does.
     Copy,
@@ -143,6 +147,8 @@ pub enum ToolAction {
     Mark(MarkupKind),
     /// Write the comment of an annotation (in the Comments pane).
     EditComment(AnnotKey),
+    /// Pick the comment at this point once the Comments pane's list of the file is read (Hand).
+    PickListed(PagePos),
 }
 
 /// Converts a position on a page to the screen (`None` = the page is not in view); supplied by the
@@ -197,6 +203,9 @@ pub trait Tool {
     fn menu_at(&mut self, _at: PagePos, _ctx: &ToolContext) -> bool {
         false
     }
+
+    /// A right click at `at` opened no menu.
+    fn menu_missed(&mut self, _at: PagePos, _ctx: &mut ToolContext) {}
 
     /// The entries of that menu. Returns what was chosen, if the application has to do it.
     fn menu(&mut self, _ui: &mut egui::Ui, _ctx: &mut ToolContext) -> Option<ToolAction> {
@@ -321,9 +330,13 @@ impl Tool for TypewriterTool {
     }
 }
 
-/// Drags the page (the canvas scrolls, the tool itself does nothing).
+/// Drags the page (the canvas scrolls); a click picks the comment there (#68), from the list of the
+/// Comments pane while the file is not prepared for editing, so a click does not read it.
 #[derive(Default)]
-pub struct HandTool;
+pub struct HandTool {
+    /// The comment whose menu is open.
+    menu_key: Option<AnnotKey>,
+}
 
 impl Tool for HandTool {
     fn id(&self) -> &'static str {
@@ -331,6 +344,47 @@ impl Tool for HandTool {
     }
     fn drag_scrolls(&self) -> bool {
         true
+    }
+
+    /// Gets only clicks: a press may start a scroll.
+    fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
+        let (PointerKind::Click, Some(p)) = (event.kind, event.at) else {
+            return;
+        };
+        match ctx.edit.phase {
+            Phase::Ready => ctx.edit.pick(ctx.edit.hit_comment(p.page, p.x, p.y)),
+            // The file is being read for editing anyway: picked then.
+            Phase::Preparing => ctx.edit.pick_at(p.page, p.x, p.y),
+            Phase::Off => match ctx.listed {
+                Some(_) => ctx
+                    .edit
+                    .pick(ctx.edit.hit_listed(ctx.listed, p.page, p.x, p.y)),
+                None => ctx.action = Some(ToolAction::PickListed(p)),
+            },
+        }
+    }
+
+    fn has_menu(&self, _ctx: &ToolContext) -> bool {
+        self.menu_key.is_some()
+    }
+
+    fn menu_at(&mut self, at: PagePos, ctx: &ToolContext) -> bool {
+        self.menu_key = ctx.edit.hit_listed(ctx.listed, at.page, at.x, at.y);
+        self.menu_key.is_some()
+    }
+
+    /// The comments are not known yet: the list is asked for and the comment there is picked, so
+    /// the next right click opens its menu.
+    fn menu_missed(&mut self, at: PagePos, ctx: &mut ToolContext) {
+        if ctx.edit.phase == Phase::Off && ctx.listed.is_none() {
+            ctx.action = Some(ToolAction::PickListed(at));
+        }
+    }
+
+    fn menu(&mut self, ui: &mut egui::Ui, ctx: &mut ToolContext) -> Option<ToolAction> {
+        let key = self.menu_key?;
+        ctx.edit.pick(Some(key));
+        comments::comment_menu(ui, ctx, key)
     }
 }
 
@@ -441,7 +495,7 @@ fn word_around(text: &PageText, at: usize) -> (usize, usize) {
 /// All tools, in the order of the toolbar. The first one is used for an unknown id.
 pub fn all() -> Vec<Box<dyn Tool>> {
     vec![
-        Box::new(HandTool),
+        Box::new(HandTool::default()),
         Box::new(SelectTextTool),
         Box::new(TypewriterTool),
         Box::new(MarkupTool::new(MarkupKind::Highlight)),
@@ -470,8 +524,9 @@ mod tests {
         assert_eq!(ids.len(), tools.len());
         assert_eq!(find(&mut tools, "select_text").id(), "select_text");
         assert_eq!(find(&mut tools, "nonsense").id(), "hand");
-        assert!(HandTool.drag_scrolls() && !SelectTextTool.drag_scrolls());
-        assert!(HandTool.cursor().is_none() && !HandTool.uses_text());
+        let hand = HandTool::default();
+        assert!(hand.drag_scrolls() && !SelectTextTool.drag_scrolls());
+        assert!(hand.cursor().is_none() && !hand.uses_text());
     }
 
     /// Page and position of an event.
@@ -496,6 +551,7 @@ mod tests {
                 action: None,
                 note_color: [0; 3],
                 locked: false,
+                listed: None,
             };
             let event = PointerEvent {
                 kind,
@@ -524,6 +580,46 @@ mod tests {
         })
     }
 
+    /// #68: a click of the Hand tool on a document without a session and without the list of its
+    /// comments asks for the list (the file is not prepared for editing); a press does nothing.
+    #[test]
+    fn a_hand_click_waits_for_the_list_of_comments() {
+        let text = HashMap::new();
+        let (mut selection, mut caret) = (None, None);
+        let mut edit = DocEdit::default();
+        let mut tool = HandTool::default();
+        let at = PagePos {
+            page: 0,
+            x: 5.0,
+            y: 5.0,
+        };
+        let mut actions = Vec::new();
+        for kind in [PointerKind::Press, PointerKind::Click] {
+            let mut ctx = ToolContext {
+                text: &text,
+                selection: &mut selection,
+                caret: &mut caret,
+                edit: &mut edit,
+                style: None,
+                pages: &[],
+                action: None,
+                note_color: [0; 3],
+                locked: false,
+                listed: None,
+            };
+            let event = PointerEvent {
+                kind,
+                at: Some(at),
+                shift: false,
+                scale: 1.0,
+            };
+            tool.pointer(&event, &mut ctx);
+            actions.push(ctx.action);
+        }
+        assert_eq!(actions, [None, Some(ToolAction::PickListed(at))]);
+        assert!(!edit.has_queued(), "the file is not read for editing");
+    }
+
     /// #67: a drag of a markup tool that starts inside the first character of a line marks that
     /// character too (the selection starts at it and the mark is asked for on release).
     #[test]
@@ -548,6 +644,7 @@ mod tests {
                 action: None,
                 note_color: [0; 3],
                 locked: false,
+                listed: None,
             };
             let event = PointerEvent {
                 kind,
@@ -678,6 +775,7 @@ mod tests {
             action: None,
             note_color: [0; 3],
             locked: false,
+            listed: None,
         };
         let at = |page, x| PagePos { page, x, y: 5.0 };
         assert!(SelectTextTool.menu_at(at(0, 75.0), &ctx));

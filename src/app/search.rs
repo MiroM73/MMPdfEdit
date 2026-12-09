@@ -298,8 +298,8 @@ pub(in crate::app) fn text_layer(
 
 impl DocView {
     /// What the mouse tool works with: the known page texts, the selection, the caret, the text
-    /// annotations and the page sizes.
-    #[allow(clippy::type_complexity)] // five fields of one struct, borrowed apart
+    /// annotations, the page sizes and the comments the Comments pane read from the file.
+    #[allow(clippy::type_complexity)] // six fields of one struct, borrowed apart
     pub fn tool_state(
         &mut self,
     ) -> (
@@ -308,13 +308,24 @@ impl DocView {
         &mut Option<TextPos>,
         &mut crate::editing::DocEdit,
         &[crate::pdf::PageSize],
+        Option<&crate::pdf::edit::Listing>,
     ) {
+        // Only without a session: its keys are the ones that count then.
+        let listed = match &self.pane.comments {
+            crate::panes::CommentList::Loaded(listing)
+                if self.edit.phase != crate::editing::Phase::Ready =>
+            {
+                Some(listing)
+            }
+            _ => None,
+        };
         (
             &self.text.pages,
             &mut self.selection,
             &mut self.caret,
             &mut self.edit,
             &self.pages,
+            listed,
         )
     }
 

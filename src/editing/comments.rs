@@ -5,7 +5,7 @@
 use super::{DocEdit, Phase};
 use crate::pdf::PageSize;
 use crate::pdf::annot::{Access, Annot, Markup, MarkupKind, StickyNote};
-use crate::pdf::edit::{AnnotKey, Change, Meta, Stamp};
+use crate::pdf::edit::{AnnotKey, Change, Listing, Meta, Stamp};
 use crate::pdf::markup::NOTE_SIZE;
 use crate::pdf::text::{TextLine, TextRect};
 
@@ -101,6 +101,31 @@ pub(super) struct Moving {
 }
 
 /// Whether a point is in a rectangle (edges included).
+/// The comment at a point of a page among `items` (key, annotation, parent): a note before marked
+/// text before the other kinds, the smallest when several overlap. Replies (shown in the pane only)
+/// and text boxes (the typewriter's, picked by `DocEdit::hit`) are never hit.
+pub fn hit_in<'a>(
+    items: impl Iterator<Item = (AnnotKey, &'a Annot, Option<AnnotKey>)>,
+    page: usize,
+    x: f32,
+    y: f32,
+) -> Option<AnnotKey> {
+    items
+        .filter(|(_, annot, _)| annot.page() == page)
+        .filter_map(|(key, annot, parent)| {
+            let rank = match annot {
+                Annot::Note(note) if parent.is_none() => inside(note.rect, x, y).then_some(0),
+                Annot::Markup(m) => m.quads.iter().any(|q| inside(q.rect, x, y)).then_some(1),
+                Annot::Other(o) => inside(o.rect, x, y).then_some(2),
+                Annot::Note(_) | Annot::Text(_) => None,
+            }?;
+            let b = annot.bounds();
+            Some(((rank, (b.x1 - b.x0) * (b.y1 - b.y0)), key))
+        })
+        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|(_, key)| key)
+}
+
 fn inside(r: TextRect, x: f32, y: f32) -> bool {
     (r.x0..=r.x1).contains(&x) && (r.y0..=r.y1).contains(&y)
 }
@@ -374,24 +399,47 @@ impl DocEdit {
     /// text before other kinds, the smallest of them. Text boxes are the typewriter's, and a
     /// reply is not drawn as a note.
     pub fn hit_comment(&self, page: usize, x: f32, y: f32) -> Option<AnnotKey> {
-        self.notes
+        let items = self
+            .notes
             .iter()
-            .filter_map(|(&key, n)| Some((key, n, self.latest(key)?)))
-            .filter(|(_, _, annot)| annot.page() == page)
-            .filter_map(|(key, n, annot)| {
-                let rank = match annot {
-                    Annot::Note(note) if n.meta.parent.is_none() => {
-                        inside(note.rect, x, y).then_some(0)
-                    }
-                    Annot::Markup(m) => m.quads.iter().any(|q| inside(q.rect, x, y)).then_some(1),
-                    Annot::Other(o) => inside(o.rect, x, y).then_some(2),
-                    Annot::Note(_) | Annot::Text(_) => None,
-                }?;
-                let b = annot.bounds();
-                Some(((rank, (b.x1 - b.x0) * (b.y1 - b.y0)), key))
-            })
-            .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
-            .map(|(_, key)| key)
+            .filter_map(|(&key, n)| Some((key, self.latest(key)?, n.meta.parent)));
+        hit_in(items, page, x, y)
+    }
+
+    /// The comment the Hand tool clicked (#68): from the session when it is ready, otherwise from
+    /// the list the Comments pane read from the file (`listed`), so a click does not prepare the
+    /// file for editing.
+    pub fn hit_listed(
+        &self,
+        listed: Option<&Listing>,
+        page: usize,
+        x: f32,
+        y: f32,
+    ) -> Option<AnnotKey> {
+        if self.phase == Phase::Ready {
+            return self.hit_comment(page, x, y);
+        }
+        let items = listed?
+            .annots
+            .iter()
+            .map(|l| (l.key, &l.annot, l.meta.parent));
+        hit_in(items, page, x, y)
+    }
+
+    /// An annotation and what may be done with it, from the session or else from the list of the
+    /// pane (#68), with the file of that list (`None`: the session's).
+    pub fn access_listed<'a>(
+        &'a self,
+        listed: Option<&'a Listing>,
+        key: AnnotKey,
+    ) -> Option<(&'a Annot, Access, Option<Stamp>)> {
+        if self.phase == Phase::Ready {
+            let (annot, access) = self.access_of(key)?;
+            return Some((annot, access, None));
+        }
+        let listed = listed?;
+        let l = listed.annots.iter().find(|l| l.key == key)?;
+        Some((&l.annot, l.access, Some(listed.stamp)))
     }
 
     /// A click of a markup tool that selected no text: picks the comment there (or none).

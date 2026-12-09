@@ -74,7 +74,7 @@ live in PDFium's form-fill layer, page operations were planned "through PDFium")
 | #13 | Highlight, Underline, Strikeout, Sticky Note + Comments pane (plan: `docs/issues/12-markup-annotations.md`) | done |
 | #66 | Underline / Strikeout on text that runs downwards on screen: one line along the text | done |
 | #67 | Highlight tool: a drag from the first character of a line leaves it out | open |
-| #68 | Comments: pick and delete comments with the Hand tool too | open |
+| #68 | Comments: pick and delete comments with the Hand tool too | done |
 | #69 | Comments: reply to a comment and set a review state | open |
 | #15 | Fill existing forms | open – plan needed (write-path conflict) |
 | #41 | Printing: draw the live form-fill layer (`FPDF_FFLDraw`) on paper (moved from phase 1: needs #15) | open – after #15 |

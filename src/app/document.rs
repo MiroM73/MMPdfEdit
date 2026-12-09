@@ -63,6 +63,8 @@ pub(in crate::app) struct DocView {
     pub revisions: HashMap<usize, u32>,
     /// The text annotations and what the typewriter is doing with them.
     pub edit: crate::editing::DocEdit,
+    /// A click of the Hand tool that waits for the Comments pane's list of the file (#68).
+    pub pick_waiting: Option<crate::tools::PagePos>,
 }
 
 impl DocView {
@@ -288,6 +290,7 @@ impl DocView {
             reveal: None,
             revisions: HashMap::new(),
             edit: Default::default(),
+            pick_waiting: None,
         }
     }
 }

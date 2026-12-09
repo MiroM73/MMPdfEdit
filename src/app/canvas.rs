@@ -67,7 +67,7 @@ pub(in crate::app) fn tool_layer(
     pages: &[PageOnScreen],
     settings: &ToolSettings<'_>,
 ) -> Option<ToolAction> {
-    let (text, selection, caret, edit, sizes) = doc.tool_state();
+    let (text, selection, caret, edit, sizes, listed) = doc.tool_state();
     let locked = settings.locked;
     let mut ctx = ToolContext {
         text,
@@ -79,6 +79,7 @@ pub(in crate::app) fn tool_layer(
         action: None,
         note_color: settings.note_color,
         locked,
+        listed,
     };
     // A document being printed must not change.
     let blocked = locked && tool.changes_document();
@@ -88,6 +89,13 @@ pub(in crate::app) fn tool_layer(
         }
         if response.dragged_by(egui::PointerButton::Primary) {
             scroll_at_edge(ui);
+        }
+    } else if tool.drag_scrolls() && !blocked {
+        // A tool whose drag scrolls gets only the clicks (the press may start a scroll).
+        for event in events(ui, response, pages) {
+            if event.kind == PointerKind::Click {
+                tool.pointer(&event, &mut ctx);
+            }
         }
     }
     let hover = response.hover_pos().and_then(|pos| under(pages, pos));
@@ -101,10 +109,13 @@ pub(in crate::app) fn tool_layer(
     // something is remembered.
     let flag = response.id.with("tool_menu");
     if response.secondary_clicked() {
-        let on = response
+        let at = response
             .interact_pointer_pos()
-            .and_then(|pos| under(pages, pos))
-            .is_some_and(|at| tool.menu_at(at, &ctx));
+            .and_then(|pos| under(pages, pos));
+        let on = at.is_some_and(|at| tool.menu_at(at, &ctx));
+        if !on && let Some(at) = at {
+            tool.menu_missed(at, &mut ctx);
+        }
         ui.data_mut(|d| d.insert_temp(flag, on));
     }
     let mut action = ctx.action.take();
@@ -133,12 +144,14 @@ fn scroll_at_edge(ui: &egui::Ui) {
     }
 }
 
-/// What the tool paints itself; called after the highlights, so it lies on top of them.
+/// What the tool paints itself; called after the highlights, so it lies on top of them. `listed`:
+/// the comments the Comments pane read from the file (a comment picked from them is outlined too).
 pub(in crate::app) fn tool_overlay(
     tool: &dyn Tool,
     ui: &egui::Ui,
     pages: &[PageOnScreen],
     edit: &DocEdit,
+    listed: Option<&crate::pdf::edit::Listing>,
 ) {
     let to_screen = |at: PagePos| {
         pages
@@ -147,12 +160,17 @@ pub(in crate::app) fn tool_overlay(
             .map(|p| p.rect.min + egui::vec2(at.x, at.y) * p.scale)
     };
     tool.paint_overlay(ui.painter(), &to_screen, edit);
-    comment_overlay(ui.painter(), &to_screen, edit);
+    comment_overlay(ui.painter(), &to_screen, edit, listed);
 }
 
 /// The comment picked in the Comments pane or on the page is outlined; a sticky note being dragged
 /// is shown where it would go.
-fn comment_overlay(painter: &egui::Painter, to_screen: tools::PageToScreen<'_>, edit: &DocEdit) {
+fn comment_overlay(
+    painter: &egui::Painter,
+    to_screen: tools::PageToScreen<'_>,
+    edit: &DocEdit,
+    listed: Option<&crate::pdf::edit::Listing>,
+) {
     let accent = egui::Color32::from_rgb(0, 120, 215);
     let outline = |page: usize, r: crate::pdf::text::TextRect, dashed: bool| {
         let corner = |x, y| to_screen(PagePos { page, x, y });
@@ -175,8 +193,15 @@ fn comment_overlay(painter: &egui::Painter, to_screen: tools::PageToScreen<'_>, 
             painter.rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Outside);
         }
     };
+    // Without a session the comment picked by the Hand tool comes from the pane's list (#68).
+    let bounds = |key| {
+        edit.bounds_of(key).or_else(|| {
+            let l = listed?.annots.iter().find(|l| l.key == key)?;
+            Some((l.annot.page(), l.annot.bounds()))
+        })
+    };
     if let Some(key) = edit.picked()
-        && let Some((page, bounds)) = edit.bounds_of(key)
+        && let Some((page, bounds)) = bounds(key)
     {
         outline(page, bounds, false);
     }

@@ -135,6 +135,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
   character; on upside-down text (a page turned by 180°) the line is now at the feet of the glyphs (the top as
   seen) instead of across their heads. The text knows the way it runs, `/QuadPoints` are written in that order
   like PDF-XChange Editor does (#66).
+- 2026-12-09: the **Hand** tool picks comments too: a click outlines the comment and selects its row in the
+  Comments pane, Delete removes it, a right click opens its menu (colours, Edit comment, Delete). The file is
+  read for editing only when something is changed; a drag still scrolls (#68).
 
 ## Open ideas
 

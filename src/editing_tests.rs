@@ -555,6 +555,45 @@ fn comment_of(session: &EditSession, key: AnnotKey) -> Option<String> {
     Some(found.annot.comment().to_owned())
 }
 
+/// #68: the Hand tool picks from the list the pane read from the file while there is no session
+/// (a note before the others, never a reply), and from the session once it is ready; an action with
+/// the session's keys is done at once, as for the markup tools.
+#[test]
+fn comments_are_hit_in_the_list_of_the_file_without_a_session() {
+    let session = comments();
+    let listing = crate::pdf::edit::Listing {
+        annots: session.annotations(),
+        pages: 1,
+        stamp: None,
+    };
+    let keys: Vec<AnnotKey> = listing.annots.iter().map(|l| l.key).collect();
+    let [highlight, note, _, _, ink] = keys.try_into().unwrap();
+    let edit = DocEdit::default();
+    let hit = |x, y| edit.hit_listed(Some(&listing), 0, x, y);
+    // The page is 200 high: view coordinates run downwards.
+    assert_eq!(hit(50.0, 45.0), Some(highlight));
+    assert_eq!(hit(210.0, 30.0), Some(note), "the note, not its replies");
+    assert_eq!(hit(230.0, 160.0), Some(ink));
+    assert_eq!(hit(150.0, 100.0), None);
+    assert_eq!(edit.hit_listed(None, 0, 50.0, 45.0), None, "nothing listed");
+    assert_eq!(edit.hit_listed(Some(&listing), 1, 50.0, 45.0), None);
+    let (_, _, stamp) = edit.access_listed(Some(&listing), highlight).unwrap();
+    assert_eq!(
+        stamp,
+        Some(None),
+        "an action waits for the session of that file"
+    );
+
+    let (mut edit, mut session, [highlight, ..]) = ready_with_comments();
+    assert_eq!(edit.hit_listed(None, 0, 50.0, 45.0), Some(highlight));
+    let (_, _, stamp) = edit.access_listed(None, highlight).unwrap();
+    assert_eq!(stamp, None);
+    edit.request(CommentOp::Delete(highlight), stamp);
+    assert!(edit.has_outbox(), "done at once");
+    run(&mut edit, &mut session);
+    assert_eq!(session.annotations().len(), 4);
+}
+
 #[test]
 fn a_comment_goes_with_its_replies_and_comes_back_with_them() {
     let (mut edit, mut session, [highlight, note, reply, again, ink]) = ready_with_comments();

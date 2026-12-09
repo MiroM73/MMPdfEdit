@@ -25,10 +25,13 @@ N"), and pages without text are left out.
 |----|---------|
 | add a note | Comment → **Sticky Note**, click where it should be: the Comments pane opens with the note's field, type the comment |
 | move it | drag it with the Sticky Note tool |
-| pick a comment on the page | click it with the Sticky Note tool or a marking tool (Escape lets it go) |
+| pick a comment on the page | click it with the Hand tool, the Sticky Note tool or a marking tool (Escape lets it go) |
 | delete it | pick it and press **Delete**, or right-click it → Delete |
 
 A click on the page while a comment is being written only ends the writing; the next click adds a note.
+With the Hand tool a drag still scrolls; the file is read for editing only when a comment is changed. On a
+document whose comments were not listed yet, the first right click on a comment picks it and the next one
+opens its menu.
 
 ## The Comments pane
 

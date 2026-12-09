@@ -768,6 +768,20 @@ The plan is in `docs/issues/12-markup-annotations.md`.
   removes it and Escape lets it go (`comments_frame`, markup and note tools, no text field focused); its menu
   offers the colours, Edit comment and Delete, disabled while the document is printed
   (`Tool::changes_document` blocks the pointer of the note tool then).
+- **Hand tool picks comments** (#68, `HandTool`, `app/markup.rs`): the Hand tool is the default tool and an edit
+  session costs three to four times the file size (#64), so a click on a comment must not prepare one. The
+  canvas senses clicks for a tool whose drag scrolls (`Sense::click()`: egui gives the drag to the scroll area
+  and only a click without a drag to the canvas) and passes it only `Click` events. With a session the click
+  picks from it (`hit_comment`); while one is being read it is queued (`pick_at`); without one it picks from
+  the list the Comments pane read from the file (`DocEdit::hit_listed`, `ToolContext::listed`; the ranking is
+  the pure `editing::hit_in`, shared with `hit_comment`). When that list is not there yet the tool asks for it
+  (`ToolAction::PickListed`) and `DocView::pick_waiting` keeps the point until `comments_frame` can decide it
+  (`want_comments` again while the single listing slot is busy). A right click that finds no list asks for it
+  the same way (`Tool::menu_missed`) and the comment is picked, so the next right click opens its menu. The
+  outline of a comment picked from the list comes from the list (`comment_overlay`). Every action of the menu
+  and Delete go through `DocEdit::request(op, stamp)` (`access_listed` gives `None` with a session, so the
+  markup tools act at once as before; the list's file otherwise, and `run_queued` prepares the session first).
+  Edit comment requests `CommentOp::Edit` and sets `focus_comment`.
 - **The latest value** (`DocEdit::pending` / `latest`): a change made before the answer to an earlier one starts
   from the value last asked for, not from `notes` (which the answer updates). Without it a colour chosen with the
   click that also leaves the comment field (the comment change is still on its way) sent the old comment back,

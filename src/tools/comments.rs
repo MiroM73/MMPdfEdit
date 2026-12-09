@@ -4,7 +4,7 @@
 use eframe::egui::{self, Color32, CursorIcon, Vec2};
 
 use super::{PagePos, PointerEvent, PointerKind, SelectTextTool, Tool, ToolAction, ToolContext};
-use crate::editing::{COLORS, DocEdit, NoteClick, commentable, recolorable};
+use crate::editing::{COLORS, CommentOp, DocEdit, NoteClick, commentable, recolorable};
 use crate::pdf::annot::{Access, MarkupKind};
 use crate::pdf::edit::AnnotKey;
 use crate::t;
@@ -18,10 +18,15 @@ pub fn markup_tool_id(kind: MarkupKind) -> &'static str {
     }
 }
 
-/// The menu of a comment on the page (markup and Sticky Note tools): its colours, Edit comment,
-/// Delete. Nothing that changes the document while it is printed.
-fn comment_menu(ui: &mut egui::Ui, ctx: &mut ToolContext, key: AnnotKey) -> Option<ToolAction> {
-    let (annot, access) = ctx.edit.access_of(key)?;
+/// The menu of a comment on the page (markup, Sticky Note and Hand tools): its colours, Edit
+/// comment, Delete. Nothing that changes the document while it is printed. Without an edit session
+/// the comment comes from the pane's list and its actions wait for the session (#68).
+pub(super) fn comment_menu(
+    ui: &mut egui::Ui,
+    ctx: &mut ToolContext,
+    key: AnnotKey,
+) -> Option<ToolAction> {
+    let (annot, access, stamp) = ctx.edit.access_listed(ctx.listed, key)?;
     let (recolor, comment) = (recolorable(annot, access), commentable(annot, access));
     let current = annot.color();
     let mut action = None;
@@ -39,7 +44,7 @@ fn comment_menu(ui: &mut egui::Ui, ctx: &mut ToolContext, key: AnnotKey) -> Opti
                         })
                         .min_size(Vec2::splat(18.0));
                     if ui.add(button).clicked() {
-                        ctx.edit.recolor(key, color);
+                        ctx.edit.request(CommentOp::Recolor(key, color), stamp);
                         ui.close();
                     }
                 }
@@ -50,7 +55,7 @@ fn comment_menu(ui: &mut egui::Ui, ctx: &mut ToolContext, key: AnnotKey) -> Opti
             ui.close();
         }
         if access != Access::View && ui.button(t!("comments.delete")).clicked() {
-            ctx.edit.delete_comment(key);
+            ctx.edit.request(CommentOp::Delete(key), stamp);
             ui.close();
         }
     });
