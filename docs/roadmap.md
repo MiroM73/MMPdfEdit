@@ -76,6 +76,7 @@ live in PDFium's form-fill layer, page operations were planned "through PDFium")
 | #67 | Highlight tool: a drag from the first character of a line leaves it out | open |
 | #68 | Comments: pick and delete comments with the Hand tool too | done |
 | #69 | Comments: reply to a comment and set a review state | open |
+| #70 | Hand tool: the first click reads the whole file for the list of comments, also on a page without any | open |
 | #15 | Fill existing forms | open – plan needed (write-path conflict) |
 | #41 | Printing: draw the live form-fill layer (`FPDF_FFLDraw`) on paper (moved from phase 1: needs #15) | open – after #15 |
 | #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate | open – plan needed (write-path conflict) |
