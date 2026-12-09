@@ -538,6 +538,11 @@ fn only_new_annotations_get_the_author() {
         let doc = lopdf::Document::load_mem(&bytes).unwrap();
         let has_author = |key| doc.get_dictionary(tail.ids[&key]).unwrap().has(b"T");
         assert!(!has_author(old.key), "the file's comment: {author:?}");
+        let subject = |key| doc.get_dictionary(tail.ids[&key]).unwrap().has(b"Subj");
+        assert!(
+            subject(added) && !subject(old.key),
+            "only new ones get /Subj"
+        );
         assert_eq!(has_author(added), !author.is_empty(), "note: {author:?}");
         assert_eq!(has_author(text), !author.is_empty(), "text box: {author:?}");
         if !author.is_empty() {

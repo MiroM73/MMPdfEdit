@@ -36,6 +36,14 @@ fn set_comment(dict: &mut Dictionary, entry: &Entry, comment: &str) {
     }
 }
 
+/// `/Subj` of an annotation made here: other programs show it as its kind (PDF-XChange Editor says
+/// "Untitled" without it). One of the file keeps its own.
+fn set_subject(dict: &mut Dictionary, entry: &Entry, subject: &str) {
+    if entry.slot.is_none() {
+        dict.set("Subj", utf16(subject));
+    }
+}
+
 fn colour_array(color: [u8; 3]) -> Vec<Object> {
     color.map(|v| Object::Real(f64::from(v) / 255.0)).to_vec()
 }
@@ -68,6 +76,11 @@ pub(super) fn markup_dictionary(
         MarkupKind::StrikeOut => "StrikeOut",
     };
     dict.set("Subtype", subtype);
+    let subject = match markup.kind {
+        MarkupKind::StrikeOut => "Strikeout",
+        _ => subtype,
+    };
+    set_subject(&mut dict, entry, subject);
     let flags = dict.get(b"F").and_then(Object::as_i64).unwrap_or(0);
     dict.set("F", flags | 4); // printed
     dict.set("Rect", rect_array(rect));
@@ -91,6 +104,7 @@ pub(super) fn note_dictionary(
     dict.remove(b"AS");
     dict.set("Type", "Annot");
     dict.set("Subtype", "Text");
+    set_subject(&mut dict, entry, "Sticky Note");
     let flags = dict.get(b"F").and_then(Object::as_i64).unwrap_or(0);
     dict.set("F", flags | NOTE_FLAGS);
     dict.set("Rect", rect_array(note_rect(page.geometry, note.rect)));

@@ -1,0 +1,62 @@
+# Comments: highlights, notes and the Comments pane
+
+[← Back to README](../README.md)
+
+The **Comment** tab marks text and adds sticky notes; the **Comments** pane (the speech bubble in the strip
+left of the pages, F4 shows / hides the side area) lists every comment of the document. All of them are
+ordinary PDF annotations, so other PDF programs show them and can change them, and this program shows and
+changes theirs.
+
+## Marking text
+
+| To | do this |
+|----|---------|
+| highlight, underline or strike out selected text | select it (Select Text, Ctrl+A …) and choose Comment → **Highlight**, **Underline** or **Strikeout** |
+| mark as you go | choose the tool without a selection, then drag over the text (a double click marks a word) |
+| pick the colour | the bar under the tabs while the tool is chosen; it is remembered per tool |
+| undo it | **Ctrl+Z**: a mark over several pages is one step |
+
+A selection may span the whole document: the pages are read in the background ("Marking text: page n of
+N"), and pages without text are left out.
+
+## Sticky notes
+
+| To | do this |
+|----|---------|
+| add a note | Comment → **Sticky Note**, click where it should be: the Comments pane opens with the note's field, type the comment |
+| move it | drag it with the Sticky Note tool |
+| pick a comment on the page | click it with the Sticky Note tool or a marking tool (Escape lets it go) |
+| delete it | pick it and press **Delete**, or right-click it → Delete |
+
+A click on the page while a comment is being written only ends the writing; the next click adds a note.
+
+## The Comments pane
+
+- Comments are grouped by page, top to bottom; **replies** stand under the comment they answer. Every row shows
+  the colour, the kind, the author and the time (in local time).
+- A click on a row shows the comment on its page and picks it (it is outlined on the page).
+- The picked comment offers its **comment text** (it is saved as a change when you leave the field or pick
+  another row), its **colours** (marked text and notes) and **Delete**. Deleting a comment deletes its replies
+  too; one Ctrl+Z brings all of them back.
+- A typewriter text box shows its text; **Edit text** switches to the Typewriter and puts the cursor into it.
+- Comments of kinds this program does not draw (drawings, shapes, stamps …) can get another comment text and
+  can be deleted. Read-only and locked comments are only shown.
+- Right-click a comment on the page (with a marking or the Sticky Note tool) for its colours, Edit comment and
+  Delete.
+
+## Author
+
+Preferences → Documents → Comments → **Author** is written into the comments you make from then on. It is empty
+by default: no name is written into a file unless you enter one. Comments of other programs keep their author.
+
+## What to know
+
+- The list is read from the file without preparing the document for editing, so looking at the comments costs
+  little memory. The first change (or Edit comment) prepares it; when the file was changed on disk meanwhile the
+  change is not made.
+- The opened file changes only when you save; saving appends the changes, see [saving](saving.md). A signed
+  document keeps its signature (PDF-XChange Editor reports "subsequent changes").
+- Comments are printed when *Annotations* is on in the Print window.
+- A document cannot be changed while it is being printed.
+- A damaged file, or one whose permissions forbid annotations, shows its comments read-only. For a file changed
+  on disk since it was opened the pane says so: open it again.

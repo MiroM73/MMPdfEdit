@@ -26,14 +26,17 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - text: Select Text tool (drag, also across pages, double click = word, Shift+click, Select All Ctrl+A / Select Page Ctrl+Shift+A, Ctrl+C, right-click menu), Find bar (Ctrl+F, Enter / F3, hits highlighted, "n of m"; *Match case*, *Whole words*, *Regular expression*; scope: this document, all open documents or the PDF files of a folder, with a results list; a search stops at 10 000 hits), Hand tool
 - [typewriter](docs/typewriter.md) (Comment → Typewriter): text boxes anywhere on a page with an
   installed font, size and colour; move, resize, undo
+- [comments](docs/comments.md) (Comment tab): Highlight, Underline, Strikeout on selected text, Sticky Notes;
+  the Comments pane lists every comment by page with its replies – jump to it, write its comment, change its
+  colour, delete it; an optional author name (Preferences)
 - [saving](docs/saving.md): Save (Ctrl+S) and Save As (Ctrl+Shift+S); changes are appended to
   the file, unsaved ones are marked with `*` and asked about before anything is closed
 - updates (Help → Check for Updates, Windows): the program asks GitHub for a new release at start (can be set to once a day or never) and installs it over itself
 - printing (Home → Print…, Ctrl+P, Windows): printer and its driver properties, page range, copies, fit / shrink / actual size, annotations; see [printing](docs/printing.md)
 - [command line](docs/command-line.md): `mmpdfedit file.pdf --page N`, `--print` (silent printing), `--lang`; Help → Default app for PDF files (Windows)
 - password-protected PDFs: the tab asks for the password (asks again when it is wrong); it is never stored
-- side panes (F4): Thumbnails (rendered lazily, click to go to the page) and Bookmarks (outline tree, expand /
-  collapse all, find box)
+- side panes (F4): Thumbnails (rendered lazily, click to go to the page), Bookmarks (outline tree, expand /
+  collapse all, find box) and Comments
 - ribbon (Home, View, ... like PDF-XChange Editor) built from one command registry (no menu bar), status bar with page
   navigation and a zoom slider; icons: [Tabler](https://tabler.io/icons) (MIT)
 - Preferences window (Home → Settings, Ctrl+K): language, light / dark / system theme, windows, documents, page display; UI zoom (Ctrl + plus / minus)
@@ -45,6 +48,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [Languages and translations](docs/languages.md)
 - [Printing](docs/printing.md)
 - [Typewriter](docs/typewriter.md)
+- [Comments](docs/comments.md)
 - [Command line and file association](docs/command-line.md)
 - [Development: tests, checks, CI](docs/development.md)
 - [Making a release](docs/releasing.md)

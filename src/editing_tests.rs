@@ -907,3 +907,38 @@ fn a_note_is_moved_by_dragging() {
     assert!(edit.moving().is_none());
     assert!(!edit.has_outbox());
 }
+
+/// A colour chosen while the new comment is on its way to the worker keeps the comment: a change
+/// starts from the value last asked for, not from the older answer.
+#[test]
+fn a_change_made_before_the_answer_starts_from_the_last_one() {
+    let (mut edit, mut session, [highlight, note, ..]) = ready_with_comments();
+    edit.begin_comment(highlight);
+    edit.comment_draft().unwrap().text = "kept".into();
+    edit.finish_comment();
+    edit.recolor(highlight, [0, 255, 0]);
+    // The same for a note moved twice before an answer.
+    edit.begin_move(0, 210.0, 30.0);
+    edit.move_to(220.0, 30.0, PAGE);
+    edit.end_move();
+    edit.begin_move(0, 221.0, 31.0);
+    edit.move_to(231.0, 31.0, PAGE);
+    edit.end_move();
+    run(&mut edit, &mut session);
+    let listed = session.annotations();
+    let marked = listed.iter().find(|l| l.key == highlight).unwrap();
+    assert_eq!(marked.annot.comment(), "kept");
+    assert_eq!(marked.annot.color(), Some([0, 255, 0]));
+    let (_, rect) = edit.bounds_of(note).unwrap();
+    assert_eq!(rect.x0, 220.0);
+    assert!(edit.pending.is_empty());
+    // A refused change is forgotten: the next one starts from the answer again.
+    edit.recolor(highlight, [0, 0, 255]);
+    edit.take_outbox(|_| None);
+    edit.answered(&Err(EditError::Forbidden));
+    assert!(edit.pending.is_empty());
+    assert_eq!(
+        edit.latest(highlight).and_then(Annot::color),
+        Some([0, 255, 0])
+    );
+}

@@ -208,6 +208,93 @@ fn a_listing_is_checked_against_the_document() {
     assert!(listing().annots.is_empty());
 }
 
+/// Marked text of a session is printed with the annotations and left out without them (#13):
+/// through the "Microsoft Print to PDF" driver into a file. Skipped without PDFium or the driver.
+#[cfg(windows)]
+#[test]
+fn marked_text_is_printed_with_the_annotations() {
+    use crate::pdf::annot::{Markup, MarkupKind};
+    use crate::print::{PrintSettings, Scaling};
+    const DRIVER: &str = "Microsoft Print to PDF";
+    let _engine = lock_engine();
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    if !crate::pdf::winprint::list_printers()
+        .iter()
+        .any(|p| p == DRIVER)
+    {
+        eprintln!("skipped, no {DRIVER}");
+        return;
+    }
+    let temp = Temp::new("print-marks");
+    backend.open(5, &temp.0, None).unwrap();
+    backend
+        .edit_install(5, load_file(&temp.0, None).unwrap())
+        .unwrap();
+    let highlight = Annot::Markup(Markup {
+        page: 0,
+        kind: MarkupKind::Highlight,
+        quads: vec![TextRect {
+            x0: 10.0,
+            y0: 10.0,
+            x1: 190.0,
+            y1: 90.0,
+        }],
+        color: [255, 238, 88],
+        comment: String::new(),
+    });
+    let op = EditOp::Apply {
+        changes: vec![Change {
+            key: None,
+            after: Some(highlight),
+        }],
+        fonts: Vec::new(),
+        author: String::new(),
+    };
+    backend.edit(5, &op).unwrap();
+    for (id, annotations) in [(11, true), (12, false)] {
+        let name = format!("mmpdfedit-print-marks-{id}-{}.pdf", std::process::id());
+        let out = std::env::temp_dir().join(name);
+        let settings = PrintSettings {
+            printer: DRIVER.into(),
+            devmode: Vec::new(),
+            scaling: Scaling::Fit,
+            annotations,
+            auto_rotate: true,
+            job_name: "MM PdfEdit test".into(),
+            output: Some(out.clone()),
+        };
+        backend.print_start(id, 5, &settings).unwrap();
+        backend.print_page(id, 0).unwrap();
+        backend.print_end(id).unwrap();
+        let doc = id + 100;
+        let info = backend.open(doc, &out, None).unwrap();
+        let (w, h) = (
+            info.pages[0].width as u32 / 4,
+            info.pages[0].height as u32 / 4,
+        );
+        let spec = RenderSpec {
+            doc,
+            page: 0,
+            width: w,
+            height: h,
+            tile: Tile { x: 0, y: 0, w, h },
+            dark: Dark::Off,
+            revision: 0,
+        };
+        let bitmap = backend.render(&spec).unwrap();
+        let yellow = bitmap
+            .rgba
+            .chunks(4)
+            .filter(|p| p[0] > 200 && p[1] > 200 && p[2] < 150)
+            .count();
+        backend.close(doc);
+        let _ = std::fs::remove_file(&out);
+        assert_eq!(yellow > 100, annotations, "{yellow} yellow pixels");
+    }
+}
+
 /// The way the program does it: the session is read on its own thread, edits are answered in order.
 #[test]
 fn the_worker_prepares_and_edits() {

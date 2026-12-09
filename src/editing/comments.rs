@@ -238,7 +238,9 @@ impl DocEdit {
         if self.comment.as_ref().is_some_and(|d| d.key == key) {
             return;
         }
-        let text = note.annot.comment().to_owned();
+        let Some(text) = self.latest(key).map(|a| a.comment().to_owned()) else {
+            return;
+        };
         self.finish_comment();
         self.picked = Some(key);
         self.comment = Some(CommentDraft {
@@ -262,17 +264,20 @@ impl DocEdit {
     /// Sends what the comment being written says now and keeps it open: Save while the field
     /// has the focus, and the field goes on with its text.
     pub(super) fn commit_comment(&mut self) {
+        let Some(key) = self.comment.as_ref().map(|d| d.key) else {
+            return;
+        };
+        let Some(latest) = self.latest(key).cloned() else {
+            return;
+        };
         let Some(draft) = &mut self.comment else {
             return;
         };
-        let Some(note) = self.notes.get(&draft.key) else {
-            return;
-        };
-        let sent = draft.committed.as_deref().unwrap_or(note.annot.comment());
+        let sent = draft.committed.as_deref().unwrap_or(latest.comment());
         if sent == draft.text {
             return;
         }
-        let mut after = note.annot.clone();
+        let mut after = latest;
         match &mut after {
             Annot::Markup(m) => m.comment.clone_from(&draft.text),
             Annot::Note(n) => n.comment.clone_from(&draft.text),
@@ -294,9 +299,8 @@ impl DocEdit {
     pub(super) fn comment_unsaved(&self) -> bool {
         self.comment.as_ref().is_some_and(|d| {
             let sent = d.committed.as_deref();
-            self.notes
-                .get(&d.key)
-                .is_some_and(|n| sent.unwrap_or(n.annot.comment()) != d.text)
+            self.latest(d.key)
+                .is_some_and(|a| sent.unwrap_or(a.comment()) != d.text)
         })
     }
 
@@ -372,9 +376,10 @@ impl DocEdit {
     pub fn hit_comment(&self, page: usize, x: f32, y: f32) -> Option<AnnotKey> {
         self.notes
             .iter()
-            .filter(|(_, n)| n.annot.page() == page)
-            .filter_map(|(&key, n)| {
-                let rank = match &n.annot {
+            .filter_map(|(&key, n)| Some((key, n, self.latest(key)?)))
+            .filter(|(_, _, annot)| annot.page() == page)
+            .filter_map(|(key, n, annot)| {
+                let rank = match annot {
                     Annot::Note(note) if n.meta.parent.is_none() => {
                         inside(note.rect, x, y).then_some(0)
                     }
@@ -382,7 +387,7 @@ impl DocEdit {
                     Annot::Other(o) => inside(o.rect, x, y).then_some(2),
                     Annot::Note(_) | Annot::Text(_) => None,
                 }?;
-                let b = n.annot.bounds();
+                let b = annot.bounds();
                 Some(((rank, (b.x1 - b.x0) * (b.y1 - b.y0)), key))
             })
             .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
@@ -435,12 +440,7 @@ impl DocEdit {
             key: None,
             after: Some(Annot::Note(note)),
         };
-        self.outbox.push((
-            super::Out::Apply {
-                changes: vec![change],
-            },
-            super::Waiting::Place,
-        ));
+        self.push_apply(vec![change], super::Waiting::Place);
     }
 
     /// A press of the Sticky Note tool: on a note that may be moved it starts dragging it. While a
@@ -463,7 +463,7 @@ impl DocEdit {
         let Some(n) = self.notes.get(&key) else {
             return;
         };
-        if let Annot::Note(note) = &n.annot
+        if let Some(Annot::Note(note)) = self.latest(key)
             && n.access == Access::Full
             && n.meta.parent.is_none()
         {
@@ -478,15 +478,16 @@ impl DocEdit {
 
     /// The pointer moved with the button down; the note stays on its page.
     pub fn move_to(&mut self, x: f32, y: f32, size: PageSize) {
-        let Some(moving) = &mut self.moving else {
+        let Some(mut moving) = self.moving else {
             return;
         };
-        let Some(Annot::Note(note)) = self.notes.get(&moving.key).map(|n| &n.annot) else {
+        let Some(Annot::Note(note)) = self.latest(moving.key) else {
             return;
         };
         let (dx, dy) = (x - moving.from.0, y - moving.from.1);
         moving.now = moved_on(note.rect, dx, dy, size);
         moving.moved |= moving.now != note.rect;
+        self.moving = Some(moving);
     }
 
     /// The drag ended: one change.
@@ -494,7 +495,7 @@ impl DocEdit {
         let Some(moving) = self.moving.take() else {
             return;
         };
-        let Some(Annot::Note(note)) = self.notes.get(&moving.key).map(|n| &n.annot) else {
+        let Some(Annot::Note(note)) = self.latest(moving.key) else {
             return;
         };
         if !moving.moved || note.rect == moving.now {
@@ -513,30 +514,33 @@ impl DocEdit {
 
     /// Where an annotation is on its page.
     pub fn bounds_of(&self, key: AnnotKey) -> Option<(usize, TextRect)> {
-        let n = self.notes.get(&key)?;
-        Some((n.annot.page(), n.annot.bounds()))
+        let annot = self.latest(key)?;
+        Some((annot.page(), annot.bounds()))
     }
 
-    /// What may be done with an annotation.
+    /// An annotation and what may be done with it.
     pub fn access_of(&self, key: AnnotKey) -> Option<(&Annot, Access)> {
-        self.notes.get(&key).map(|n| (&n.annot, n.access))
+        Some((self.latest(key)?, self.notes.get(&key)?.access))
     }
 
     /// Gives marked text or a note another colour.
     pub fn recolor(&mut self, key: AnnotKey, color: [u8; 3]) {
-        let Some(note) = self.notes.get(&key) else {
+        let Some(access) = self.notes.get(&key).map(|n| n.access) else {
             return;
         };
-        if !recolorable(&note.annot, note.access) {
+        let Some(latest) = self.latest(key) else {
+            return;
+        };
+        if !recolorable(latest, access) {
             return;
         }
-        let mut after = note.annot.clone();
+        let mut after = latest.clone();
         match &mut after {
             Annot::Markup(m) => m.color = color,
             Annot::Note(n) => n.color = color,
             Annot::Text(_) | Annot::Other(_) => return,
         }
-        if after != note.annot {
+        if Some(&after) != self.latest(key) {
             self.change(Some(key), Some(after));
         }
     }

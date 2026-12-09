@@ -173,6 +173,14 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
   The picked comment is outlined on the page with every tool; Delete and Escape work with the markup and note
   tools. `tools/comments.rs` holds the comment tools (`tools.rs` grew over 800 lines).
 
+- Step 7 (done 2026-12-09): checked in PDF-XChange Editor (our marks and notes shown in place, a highlight added
+  there listed here with its author, its comment and colour changed here and shown there), on pages turned by 90°
+  and 180° with a crop box (here and there), a signed file (PDF-XChange: only "subsequent changes"; pyHanko judges
+  our update like its own minimal annotation, because the page object the signature field names is rewritten),
+  printing (a test through "Microsoft Print to PDF": the highlight with annotations on, none with them off) and
+  dark pages. Found on the way and fixed: a colour chosen while the comment was on its way sent the old comment
+  back (`DocEdit::latest`); `/Subj` is written so other programs name the kind.
+
 ### Decided by the owner (2026-12-08)
 - The author field is **empty** by default: no personal data is written into files unless a name is
   entered.

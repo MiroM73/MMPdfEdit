@@ -124,6 +124,12 @@ What was done when (one line per issue / release) and the open ideas of the owne
   longer stops the window for a moment; changes and Save wait for the font (#61).
 - 2026-12-09: a text box of another program that stays upright on a turned page (NoRotate) is selected where
   it is shown and can only be deleted; before, its frame was beside the text and a change would have moved it (#65).
+- 2026-12-09: **Comments** (#13): Highlight, Underline and Strikeout on selected text (also over many pages),
+  Sticky Notes (place, move, write), the Comments pane (every comment by page with its replies, read without
+  preparing the file for editing; jump, write the comment, colour, delete with replies), comments picked on the
+  page (Delete, right-click menu), an optional author (Preferences). Checked in PDF-XChange Editor (display,
+  a highlight added there edited here and back), on pages turned by 90° and 180° with a crop box, a signed
+  file (only "subsequent changes"), printing (with and without annotations) and dark pages. Follow-ups: #66 - #69.
 
 ## Open ideas
 

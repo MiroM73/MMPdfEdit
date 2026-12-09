@@ -784,6 +784,35 @@ fn a_deleted_comment_comes_back_with_undo() {
     assert!(listed.iter().all(|l| l.key < added.key));
 }
 
+/// A note and its reply, each with its popup: deleting both as one group leaves no popup behind (a
+/// reader would show an orphan popup).
+#[test]
+fn deleting_a_note_with_its_reply_removes_both_popups() {
+    let objects = [
+        "<</Type/Annot/Subtype/Text/Rect[200 160 220 180]/Contents(Note)/Popup 5 0 R>>",
+        "<</Type/Annot/Subtype/Popup/Rect[220 100 300 180]/Parent 4 0 R>>",
+        "<</Type/Annot/Subtype/Text/Rect[200 160 220 180]/Contents(Reply)/IRT 4 0 R/Popup 7 0 R>>",
+        "<</Type/Annot/Subtype/Popup/Rect[220 100 300 180]/Parent 6 0 R>>",
+    ];
+    let base = by_hand("/Annots[4 0 R 5 0 R 6 0 R 7 0 R]", &objects, 0);
+    let mut s = session(&base, None);
+    let listed = s.annotations();
+    assert_eq!(listed.len(), 2, "popups are not listed");
+    assert_eq!(s.annot_count(0), 4);
+    let changes: Vec<Change> = listed
+        .iter()
+        .map(|l| Change {
+            key: Some(l.key),
+            after: None,
+        })
+        .collect();
+    s.apply_group(&changes).unwrap();
+    assert_eq!(s.annot_count(0), 0);
+    if let Some(seen) = look(&whole(&mut s), None, 0) {
+        assert_eq!(seen.annots, 0);
+    }
+}
+
 /// A file in the temporary folder, deleted at the end of the test.
 struct TempFile(std::path::PathBuf);
 

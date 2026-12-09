@@ -756,6 +756,14 @@ The plan is in `docs/issues/12-markup-annotations.md`.
   removes it and Escape lets it go (`comments_frame`, markup and note tools, no text field focused); its menu
   offers the colours, Edit comment and Delete, disabled while the document is printed
   (`Tool::changes_document` blocks the pointer of the note tool then).
+- **The latest value** (`DocEdit::pending` / `latest`): a change made before the answer to an earlier one starts
+  from the value last asked for, not from `notes` (which the answer updates). Without it a colour chosen with the
+  click that also leaves the comment field (the comment change is still on its way) sent the old comment back,
+  and a note dragged twice jumped back. `sent_keys` tells which annotations a request on its way changes; an
+  entry is dropped when its answer (or refusal) arrives and no later request changes the annotation again.
+  Picking, hit testing, outlines and the comment field use the latest value too.
+- **`/Subj`** of a mark or note made here is its kind ("Highlight", "Underline", "Strikeout", "Sticky Note"):
+  PDF-XChange Editor shows it as the title of the comment ("Untitled" without it). One of the file keeps its own.
 - **Author** (`Config::comment_author`, Preferences → Documents → Comments, empty by default): sent with every
   `EditOp::Apply` and set on the session (`set_author`); only annotations made in the session get it, written
   as `/T` (also for text boxes), so a comment of the file is never given one.

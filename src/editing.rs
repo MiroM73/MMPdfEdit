@@ -92,6 +92,11 @@ pub struct DocEdit {
     pub active: Active,
     history: UndoStack<Step>,
     waiting: VecDeque<Waiting>,
+    /// The annotations each request on its way changes (in the order of `waiting`).
+    sent_keys: VecDeque<Vec<AnnotKey>>,
+    /// The value last asked for an annotation whose change is not answered yet (`None`: deleted).
+    /// A change made meanwhile starts from it, not from the older value in `notes`.
+    pending: HashMap<AnnotKey, Option<Annot>>,
     outbox: Vec<(Out, Waiting)>,
     /// The text boxes as the file on disk has them.
     saved: Saved,
@@ -131,6 +136,8 @@ impl Default for DocEdit {
             active: Active::Idle,
             history: UndoStack::new(HISTORY_BYTES),
             waiting: VecDeque::new(),
+            sent_keys: VecDeque::new(),
+            pending: HashMap::new(),
             outbox: Vec::new(),
             saved: Saved::new(),
             stamp: None,
@@ -173,6 +180,11 @@ impl DocEdit {
                     }
                 }
             }
+            let keys = match &out {
+                Out::Apply { changes } => changes.iter().filter_map(|c| c.key).collect(),
+                Out::Hide(_) => Vec::new(),
+            };
+            self.sent_keys.push_back(keys);
             self.waiting.push_back(waiting);
             sent.push(out);
         }
@@ -329,14 +341,41 @@ impl DocEdit {
                 if let Some(text) = after.as_text() {
                     return Some(text.text.as_str());
                 }
-                let before = c.key.and_then(|k| self.notes.get(&k));
-                let new = before.is_none_or(|n| n.annot.comment() != after.comment());
+                let before = c.key.and_then(|k| self.latest(k));
+                let new = before.is_none_or(|b| b.comment() != after.comment());
                 (new && !after.comment().trim().is_empty()).then_some(after.comment())
             })
             .collect();
         let lost = (!texts.is_empty()).then(|| texts.join("\n"));
-        self.outbox
-            .push((Out::Apply { changes }, Waiting::Change(lost)));
+        self.push_apply(changes, Waiting::Change(lost));
+    }
+
+    /// Queues a request that changes annotations and remembers the values it asks for.
+    fn push_apply(&mut self, changes: Vec<Change>, waiting: Waiting) {
+        for change in &changes {
+            if let Some(key) = change.key {
+                self.pending.insert(key, change.after.clone());
+            }
+        }
+        self.outbox.push((Out::Apply { changes }, waiting));
+    }
+
+    /// An annotation as the last change asked for it has it (also before the answer); `None`
+    /// when there is none or it is being deleted.
+    fn latest(&self, key: AnnotKey) -> Option<&Annot> {
+        match self.pending.get(&key) {
+            Some(value) => value.as_ref(),
+            None => self.notes.get(&key).map(|n| &n.annot),
+        }
+    }
+
+    /// A request still queued or on its way changes `key`.
+    fn changing(&self, key: AnnotKey) -> bool {
+        let queued = self.outbox.iter().any(|(out, _)| match out {
+            Out::Apply { changes } => changes.iter().any(|c| c.key == Some(key)),
+            Out::Hide(_) => false,
+        });
+        queued || self.sent_keys.iter().any(|keys| keys.contains(&key))
     }
 
     fn hide(&mut self, key: Option<AnnotKey>) {
@@ -376,8 +415,7 @@ impl DocEdit {
                     after: c.before.clone(),
                 })
                 .collect();
-            self.outbox
-                .push((Out::Apply { changes }, Waiting::Undo(step)));
+            self.push_apply(changes, Waiting::Undo(step));
         }
     }
 
@@ -397,8 +435,7 @@ impl DocEdit {
                     after: c.after.clone(),
                 })
                 .collect();
-            self.outbox
-                .push((Out::Apply { changes }, Waiting::Redo(step)));
+            self.push_apply(changes, Waiting::Redo(step));
         }
     }
 
@@ -406,6 +443,14 @@ impl DocEdit {
     /// lost.
     pub fn answered(&mut self, result: &Result<Edited, EditError>) -> Option<String> {
         let waiting = self.waiting.pop_front();
+        let keys = self.sent_keys.pop_front().unwrap_or_default();
+        // The values asked for are now in `notes` (or were refused), unless a later request
+        // changes them again.
+        for key in keys {
+            if !self.changing(key) {
+                self.pending.remove(&key);
+            }
+        }
         let Ok(edited) = result else {
             match waiting {
                 Some(Waiting::Undo(step)) => self.history.push_undo(step),
