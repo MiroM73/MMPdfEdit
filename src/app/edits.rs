@@ -138,7 +138,12 @@ impl App {
                             fonts.push(font);
                         }
                     }
-                    EditOp::Apply { changes, fonts }
+                    let author = self.cfg.comment_author.trim().to_owned();
+                    EditOp::Apply {
+                        changes,
+                        fonts,
+                        author,
+                    }
                 }
                 Out::Hide(key) => EditOp::Hide(key),
             };

@@ -85,6 +85,7 @@ fn add(text: &str) -> EditOp {
             })),
         }],
         fonts: vec![font()],
+        author: String::new(),
     }
 }
 
@@ -277,7 +278,12 @@ fn a_group_with_a_missing_page_changes_nothing() {
     backend
         .edit_install(3, load_file(&temp.0, None).unwrap())
         .unwrap();
-    let EditOp::Apply { mut changes, fonts } = add("one") else {
+    let EditOp::Apply {
+        mut changes,
+        fonts,
+        author,
+    } = add("one")
+    else {
         panic!("not a change");
     };
     let mut elsewhere = changes[0].clone();
@@ -285,7 +291,12 @@ fn a_group_with_a_missing_page_changes_nothing() {
         note.page = 1;
     }
     changes.push(elsewhere);
-    let refused = backend.edit(3, &EditOp::Apply { changes, fonts });
+    let op = EditOp::Apply {
+        changes,
+        fonts,
+        author,
+    };
+    let refused = backend.edit(3, &op);
     assert_eq!(refused.unwrap_err(), EditError::NoSuchTarget);
     assert_eq!(ink(&mut backend, 3), 0);
     assert!(backend.snapshot(3).unwrap().tail.is_empty());

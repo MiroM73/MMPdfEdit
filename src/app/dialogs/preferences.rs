@@ -39,6 +39,8 @@ impl PrefCategory {
             Self::Documents => &[
                 "prefs.restore_session",
                 "prefs.single_instance",
+                "prefs.sec.comments",
+                "prefs.comment_author",
                 "prefs.recent_max",
                 "prefs.recent_full_path",
                 "prefs.recent_hide_missing",
@@ -213,6 +215,20 @@ impl App {
                 .changed();
             ui.weak(t!("prefs.restart_hint"));
             self.cfg_dirty |= changed;
+        });
+        section(ui, "prefs.sec.comments", |ui| {
+            ui.horizontal(|ui| {
+                ui.label(t!("prefs.comment_author"));
+                let changed = ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.cfg.comment_author)
+                            .hint_text(t!("prefs.comment_author.empty"))
+                            .desired_width(240.0),
+                    )
+                    .changed();
+                self.cfg_dirty |= changed;
+            });
+            ui.weak(t!("prefs.comment_author.hint"));
         });
         section(ui, "prefs.sec.recent", |ui| {
             ui.horizontal(|ui| {

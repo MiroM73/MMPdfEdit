@@ -500,3 +500,50 @@ fn an_upright_text_box_is_found_where_pdfium_draws_it() {
         );
     }
 }
+
+/// The author goes into new annotations only: a comment of the file without `/T` stays without,
+/// and an empty author writes none (#13 step 6).
+#[test]
+fn only_new_annotations_get_the_author() {
+    let highlight = "<</Type/Annot/Subtype/Highlight/Rect[10 150 110 180]/C[1 1 0]\
+                     /Contents(old)/QuadPoints[10 180 110 180 10 168 110 168]>>";
+    let base = by_hand("/Annots[4 0 R]", &[highlight], 0);
+    let sticky_note = |comment: &str| {
+        Annot::Note(StickyNote {
+            page: 0,
+            rect: TextRect {
+                x0: 50.0,
+                y0: 50.0,
+                x1: 70.0,
+                y1: 68.0,
+            },
+            color: [255, 238, 88],
+            comment: comment.into(),
+        })
+    };
+    for author in ["Ján Novák", ""] {
+        let mut s = session(&base, None);
+        s.set_author(author);
+        let old = s.annotations()[0].clone();
+        let mut changed = old.annot.clone();
+        if let Annot::Markup(m) = &mut changed {
+            m.comment = "new".into();
+        }
+        s.apply(Some(old.key), Some(changed)).unwrap();
+        let added = s.apply(None, Some(sticky_note("mine"))).unwrap().key;
+        let text = s.apply(None, Some(super::note(0, "typed"))).unwrap().key;
+        let tail = s.tail().unwrap();
+        let mut bytes = base.clone();
+        bytes.extend(&tail.bytes);
+        let doc = lopdf::Document::load_mem(&bytes).unwrap();
+        let has_author = |key| doc.get_dictionary(tail.ids[&key]).unwrap().has(b"T");
+        assert!(!has_author(old.key), "the file's comment: {author:?}");
+        assert_eq!(has_author(added), !author.is_empty(), "note: {author:?}");
+        assert_eq!(has_author(text), !author.is_empty(), "text box: {author:?}");
+        if !author.is_empty() {
+            let again = session(&bytes, None);
+            let read = again.annotations();
+            assert!(read.iter().any(|l| l.meta.author == author));
+        }
+    }
+}

@@ -12,10 +12,10 @@ use crate::undo::{Cost, UndoStack};
 
 mod comments;
 mod textbox;
-use comments::Queued;
 pub use comments::{
-    COLORS, CommentDraft, CommentOp, CommentRef, commentable, markups, recolorable,
+    COLORS, CommentDraft, CommentOp, CommentRef, NoteClick, commentable, markups, recolorable,
 };
+use comments::{Moving, Queued};
 pub use textbox::{Active, Handle, Restyle, Style};
 
 /// A change to ask of the worker.
@@ -60,6 +60,8 @@ enum Waiting {
     Undo(Step),
     Redo(Step),
     Hide,
+    /// A sticky note placed on the page: its comment is opened in the pane when it is there.
+    Place,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -102,6 +104,13 @@ pub struct DocEdit {
     picked: Option<AnnotKey>,
     /// The comment being written in the pane.
     comment: Option<CommentDraft>,
+    /// The comment field of this annotation is to get the focus (a note was placed, or Edit
+    /// comment was chosen on the page): the shell shows the Comments pane, the pane takes it.
+    pub focus_comment: Option<AnnotKey>,
+    /// A sticky note being dragged to another place.
+    moving: Option<Moving>,
+    /// The last press of the Sticky Note tool ended writing a comment: its click places no note.
+    swallow_note: bool,
     /// The last press closed a box or cleared the selection: its click makes no new box.
     swallow_click: bool,
 }
@@ -128,6 +137,9 @@ impl Default for DocEdit {
             queued: Vec::new(),
             picked: None,
             comment: None,
+            focus_comment: None,
+            moving: None,
+            swallow_note: false,
             swallow_click: false,
         }
     }
@@ -283,7 +295,7 @@ impl DocEdit {
             .position(|q| matches!(q, Queued::Click(..)))?;
         match self.queued.remove(at) {
             Queued::Click(page, x, y) => Some((page, x, y)),
-            Queued::Op(..) | Queued::Mark(_) => None,
+            _ => None,
         }
     }
 
@@ -418,10 +430,11 @@ impl DocEdit {
                 note.meta = meta.clone();
             }
         }
+        let placed = matches!(waiting, Some(Waiting::Place));
         match waiting {
             Some(Waiting::Undo(step)) => self.history.push_redo(step),
             Some(Waiting::Redo(step)) => self.history.push_undo(step),
-            Some(Waiting::Change(_)) => {
+            Some(Waiting::Change(_) | Waiting::Place) => {
                 let changes: Vec<Applied> = edited
                     .applied
                     .iter()
@@ -441,6 +454,11 @@ impl DocEdit {
                 }
             }
             Some(Waiting::Hide) | None => {}
+        }
+        // Not on redo: only a note just placed takes the focus.
+        if placed && let [one] = &edited.applied[..] {
+            self.begin_comment(one.key);
+            self.focus_comment = Some(one.key);
         }
         None
     }

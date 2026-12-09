@@ -790,3 +790,120 @@ fn marking_while_typing_keeps_the_box() {
     run(&mut edit, &mut session);
     assert_eq!(session.annotations().len(), 2);
 }
+
+fn note_at(page: usize, x: f32, y: f32) -> NoteClick {
+    NoteClick {
+        page,
+        x,
+        y,
+        size: PAGE,
+        color: [255, 238, 88],
+    }
+}
+
+/// In the file of `comments()`: the highlight spans y 38..50, the note and its replies sit at
+/// x 200..220, y 20..40, the drawing at x 200..260, y 140..180 (view coordinates).
+#[test]
+fn a_click_finds_a_note_before_marked_text_and_never_a_reply() {
+    let (edit, _, [highlight, note, ..]) = ready_with_comments();
+    assert_eq!(edit.hit_comment(0, 50.0, 44.0), Some(highlight));
+    // The note and its two replies share the place: the note is found.
+    assert_eq!(edit.hit_comment(0, 210.0, 30.0), Some(note));
+    assert_eq!(edit.hit_comment(0, 150.0, 100.0), None);
+    assert_eq!(edit.hit_comment(1, 50.0, 44.0), None);
+    let ink = edit.hit_comment(0, 230.0, 160.0).unwrap();
+    assert!(matches!(
+        edit.access_of(ink),
+        Some((crate::pdf::annot::Annot::Other(_), Access::View))
+    ));
+}
+
+/// A note placed with the tool opens its comment; one placed before the session waits for it, and
+/// a click on a note there picks it instead of placing a second one.
+#[test]
+fn a_placed_note_opens_its_comment_and_redo_does_not() {
+    let (mut edit, mut session, [.., note, _, _, _]) = {
+        let (e, s, k) = ready_with_comments();
+        (e, s, [0, k[0], k[1], k[2], k[3], k[4]])
+    };
+    edit.note_click(note_at(0, 100.0, 120.0));
+    run(&mut edit, &mut session);
+    let placed = edit.picked().unwrap();
+    assert_eq!(edit.focus_comment, Some(placed));
+    assert_eq!(edit.comment_draft().unwrap().key, placed);
+    let (_, rect) = edit.bounds_of(placed).unwrap();
+    assert_eq!(
+        (rect.x0, rect.y0, rect.x1, rect.y1),
+        (100.0, 120.0, 120.0, 138.0)
+    );
+    // Undo, redo: the note comes back without taking the focus.
+    edit.focus_comment = None;
+    edit.pick(None);
+    edit.undo();
+    run(&mut edit, &mut session);
+    edit.redo();
+    run(&mut edit, &mut session);
+    assert_eq!(edit.focus_comment, None);
+    assert_eq!(session.annotations().len(), 6);
+    // While a comment is written, a click only ends it.
+    edit.begin_comment(placed);
+    edit.comment_draft().unwrap().text = "written".into();
+    edit.note_press(0, 150.0, 150.0);
+    edit.note_click(note_at(0, 150.0, 150.0));
+    assert!(edit.comment_draft().is_none());
+    run(&mut edit, &mut session);
+    assert_eq!(session.annotations().len(), 6, "no second note");
+    assert_eq!(comment_of(&session, placed).as_deref(), Some("written"));
+    // At the edge of the page it is kept on the page.
+    edit.note_press(0, 295.0, 199.0);
+    edit.note_click(note_at(0, 295.0, 199.0));
+    run(&mut edit, &mut session);
+    let (_, rect) = edit.bounds_of(edit.picked().unwrap()).unwrap();
+    assert_eq!((rect.x1, rect.y1), (300.0, 200.0));
+
+    // Before the session: queued; on a note it picks it.
+    let session = comments();
+    let mut waiting = DocEdit::default();
+    waiting.note_click(note_at(0, 210.0, 30.0));
+    assert!(waiting.has_queued() && !waiting.has_outbox());
+    waiting.ready(EditInfo {
+        annots: session.annotations(),
+        ..EditInfo::default()
+    });
+    waiting.run_queued_ops();
+    assert!(!waiting.has_outbox(), "no second note");
+    assert_eq!(waiting.picked(), Some(note));
+    // A markup tool's click picks too.
+    let mut waiting = DocEdit::default();
+    waiting.pick_at(0, 50.0, 44.0);
+    waiting.ready(EditInfo {
+        annots: session.annotations(),
+        ..EditInfo::default()
+    });
+    waiting.run_queued_ops();
+    assert_eq!(waiting.picked(), Some(session.annotations()[0].key));
+}
+
+/// A note is dragged as one change and stays on its page; replies and read-only ones stay put.
+#[test]
+fn a_note_is_moved_by_dragging() {
+    let (mut edit, mut session, [_, note, ..]) = ready_with_comments();
+    edit.begin_move(0, 210.0, 30.0);
+    edit.move_to(260.0, 90.0, PAGE);
+    assert_eq!(edit.moving().map(|m| m.0), Some(note));
+    edit.move_to(1000.0, 1000.0, PAGE);
+    edit.end_move();
+    run(&mut edit, &mut session);
+    let (_, rect) = edit.bounds_of(note).unwrap();
+    assert_eq!((rect.x1, rect.y1), (300.0, 200.0));
+    assert_eq!(edit.picked(), Some(note));
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(edit.bounds_of(note).unwrap().1.x0, 200.0);
+    // A press and a release without a move change nothing; the drawing is read only.
+    edit.begin_move(0, 210.0, 30.0);
+    edit.end_move();
+    edit.begin_move(0, 230.0, 160.0);
+    assert!(edit.moving().is_none());
+    assert!(!edit.has_outbox());
+}

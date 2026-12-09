@@ -16,6 +16,7 @@ mod engine;
 mod findall;
 mod findbar;
 mod folderfind;
+mod markup;
 mod native_window;
 mod printing;
 mod ribbon;
@@ -314,6 +315,7 @@ impl eframe::App for App {
         self.handle_other_instances(&ctx);
         self.handle_shortcuts(&ctx);
         self.typewriter_frame(&ctx);
+        self.comments_frame(&ctx);
         self.copy_selection(&ctx);
         self.open_active_tab();
         self.update_title(&ctx);
@@ -325,8 +327,8 @@ impl eframe::App for App {
         }
         if self.style_bar_shown() {
             egui::Panel::top("style").show(ui, |ui| self.style_bar(ui));
-        } else if let Some(kind) = self.markup_tool() {
-            egui::Panel::top("markup_bar").show(ui, |ui| self.markup_bar(ui, kind));
+        } else if let Some(tool) = self.color_tool() {
+            egui::Panel::top("color_bar").show(ui, |ui| self.color_bar(ui, tool));
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         self.side_panes(ui);

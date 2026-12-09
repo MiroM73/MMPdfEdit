@@ -20,6 +20,7 @@ impl App {
             highlight: self.cfg.tool == "highlight",
             underline: self.cfg.tool == "underline",
             strikeout: self.cfg.tool == "strikeout",
+            sticky_note: self.cfg.tool == "sticky_note",
             can_save: self
                 .doc()
                 .is_some_and(|d| d.edit.unsaved() && !self.saving.busy(d.id)),
@@ -54,6 +55,7 @@ impl App {
             Action::HighlightTool => self.markup_command(MarkupKind::Highlight),
             Action::UnderlineTool => self.markup_command(MarkupKind::Underline),
             Action::StrikeoutTool => self.markup_command(MarkupKind::StrikeOut),
+            Action::StickyNoteTool => self.set_tool("sticky_note"),
             Action::CloseTab => self.request_close_tab(self.active),
             Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::About => self.about.open(),

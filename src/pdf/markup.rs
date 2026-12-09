@@ -21,7 +21,6 @@ const UNDERLINE_AT: f32 = 0.14;
 /// The same for a strikeout.
 const STRIKEOUT_AT: f32 = 0.43;
 /// Size of the icon of a note, in points; the reader shows it upright.
-#[allow(dead_code)] // for the Sticky Note tool (#13 step 6)
 pub const NOTE_SIZE: (f32, f32) = (20.0, 18.0);
 /// Annotation flags of a note: Print, NoZoom, NoRotate.
 pub const NOTE_FLAGS: i64 = 4 | 8 | 16;

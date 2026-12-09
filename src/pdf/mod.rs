@@ -11,7 +11,7 @@ pub mod appearance;
 pub mod dark;
 pub mod edit;
 mod edit_parse;
-mod markup;
+pub mod markup;
 pub mod pdfium;
 mod pictures;
 mod protocol;

@@ -23,11 +23,16 @@ const INDENT: f32 = 14.0;
 pub struct Comments {
     /// The comment field of this annotation was asked for (Edit): focus it once it is shown.
     focus: Option<AnnotKey>,
+    /// The comment picked in the last frame: a new one is scrolled into view.
+    last_picked: Option<AnnotKey>,
 }
 
 impl Comments {
     pub fn new() -> Self {
-        Self { focus: None }
+        Self {
+            focus: None,
+            last_picked: None,
+        }
     }
 }
 
@@ -230,6 +235,15 @@ impl SidePane for Comments {
         // Read only while the file could not be prepared for editing or is being printed.
         let locked = ctx.printing || (!ready && ctx.edit.failure.is_some());
         let waiting = !ready && ctx.edit.has_queued_op();
+        // A note placed on the page, or Edit comment in its menu.
+        if let Some(key) = ctx.edit.focus_comment.take() {
+            self.focus = Some(key);
+        }
+        let picked_now = ctx.edit.picked();
+        let scroll = (picked_now != self.last_picked)
+            .then_some(picked_now)
+            .flatten();
+        self.last_picked = picked_now;
         // An Edit that waited was dropped (another file): no field to focus.
         if ready && self.focus.is_some_and(|k| !has_draft(ctx, k)) {
             self.focus = None;
@@ -247,7 +261,11 @@ impl SidePane for Comments {
                         ui.strong(t!("comments.page", page = row.page + 1));
                     }
                     let picked = ctx.edit.picked() == Some(row.key);
-                    let clicked = ui.push_id(row.key, |ui| self.row_ui(ui, row, picked)).inner;
+                    let (clicked, response) =
+                        ui.push_id(row.key, |ui| self.row_ui(ui, row, picked)).inner;
+                    if scroll == Some(row.key) {
+                        response.scroll_to_me(None);
+                    }
                     if clicked {
                         ctx.edit.pick(Some(row.key));
                         let b = row.annot.bounds();
@@ -282,7 +300,7 @@ impl SidePane for Comments {
 
 impl Comments {
     /// One comment; `true` when it was clicked.
-    fn row_ui(&mut self, ui: &mut egui::Ui, row: &Row, picked: bool) -> bool {
+    fn row_ui(&mut self, ui: &mut egui::Ui, row: &Row, picked: bool) -> (bool, egui::Response) {
         let visuals = ui.visuals().clone();
         let fill = if picked {
             visuals.selection.bg_fill.gamma_multiply(0.5)
@@ -326,7 +344,7 @@ impl Comments {
             ui.scope_id().with("row"),
             egui::Sense::click(),
         );
-        response.clicked()
+        (response.clicked(), response)
     }
 
     /// What the picked comment offers: its text, colours, Delete.

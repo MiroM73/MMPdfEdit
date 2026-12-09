@@ -65,7 +65,7 @@ pub struct Config {
     pub side_pane_active: String,
     pub side_pane_width: f32,
     /// The tool of the mouse on the page: "hand", "select_text", "typewriter", "highlight",
-    /// "underline" or "strikeout"
+    /// "underline", "strikeout" or "sticky_note"
     /// (`tools::Tool::id`).
     pub tool: String,
     /// Typewriter: the font (PostScript name; empty = Calibri, Arial or the first one), the size
@@ -77,6 +77,11 @@ pub struct Config {
     pub highlight_color: [u8; 3],
     pub underline_color: [u8; 3],
     pub strikeout_color: [u8; 3],
+    /// The colour of new sticky notes.
+    pub note_color: [u8; 3],
+    /// Written as the author (`/T`) of new comments; empty: no author (the owner's choice: no
+    /// personal data in files unless a name is entered).
+    pub comment_author: String,
     /// Find: match the case.
     pub find_match_case: bool,
     /// Find: whole words only.
@@ -183,6 +188,8 @@ impl Default for Config {
             highlight_color: [255, 238, 88],
             underline_color: [40, 90, 230],
             strikeout_color: [230, 40, 40],
+            note_color: [255, 238, 88],
+            comment_author: String::new(),
             find_match_case: false,
             find_whole_words: false,
             find_regex: false,

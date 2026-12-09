@@ -143,6 +143,10 @@ pub(super) fn dictionary_of(
     dict.set("DS", utf16(&ds));
     dict.set("MMFont", Object::Name(note.font.clone().into_bytes()));
     dict.set("M", Object::string_literal(entry.modified.as_str()));
+    // Only a box made here has an author of ours (one of the file has its `/T`, if any).
+    if !entry.meta.author.is_empty() && !dict.has(b"T") {
+        dict.set("T", utf16(&entry.meta.author));
+    }
     if let Some(fill) = note.fill {
         let parts = fill.map(|v| Object::Real(f64::from(v) / 255.0));
         dict.set("C", parts.to_vec());

@@ -99,6 +99,7 @@ pub enum Action {
     HighlightTool,
     UnderlineTool,
     StrikeoutTool,
+    StickyNoteTool,
     RecentFiles,
     CloseTab,
     Preferences,
@@ -153,6 +154,8 @@ pub struct CommandState {
     pub highlight: bool,
     pub underline: bool,
     pub strikeout: bool,
+    /// The Sticky Note tool is active.
+    pub sticky_note: bool,
     /// The document has changes that are not saved (and no save is on its way).
     pub can_save: bool,
     /// There is a change to undo / redo.
@@ -271,7 +274,7 @@ fn is_select_text(s: &CommandState) -> bool {
 }
 
 fn is_hand(s: &CommandState) -> bool {
-    !(s.select_text || s.typewriter || s.highlight || s.underline || s.strikeout)
+    !(s.select_text || s.typewriter || s.highlight || s.underline || s.strikeout || s.sticky_note)
 }
 
 fn is_typewriter(s: &CommandState) -> bool {
@@ -288,6 +291,10 @@ fn is_underline(s: &CommandState) -> bool {
 
 fn is_strikeout(s: &CommandState) -> bool {
     s.strikeout
+}
+
+fn is_sticky_note(s: &CommandState) -> bool {
+    s.sticky_note
 }
 
 fn can_save(s: &CommandState) -> bool {
@@ -457,6 +464,17 @@ pub const COMMANDS: &[Command] = &[
         has_document,
         Some(is_typewriter),
         Action::TypewriterTool,
+    ),
+    cmd(
+        "tool.sticky_note",
+        "tool.sticky_note",
+        "sticky_note",
+        Tab::Comment,
+        "group.annotate",
+        None,
+        has_document,
+        Some(is_sticky_note),
+        Action::StickyNoteTool,
     ),
     cmd(
         "tool.highlight",

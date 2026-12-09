@@ -7,6 +7,13 @@ use crate::app::*;
 use crate::editing::{Active, Restyle};
 use crate::pdf::annot::MarkupKind;
 
+/// A tool with a colour of its own (the bar under the tabs).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) enum ColorTool {
+    Mark(MarkupKind),
+    Note,
+}
+
 const SIZES: [f32; 15] = [
     8.0, 9.0, 10.0, 11.0, 12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 36.0, 48.0, 72.0,
 ];
@@ -19,9 +26,12 @@ const COLORS: [[u8; 3]; 5] = [
 ];
 
 impl App {
-    /// The markup tool that is chosen, if one is (and a document is open).
-    pub(in crate::app) fn markup_tool(&self) -> Option<MarkupKind> {
+    /// The markup or Sticky Note tool that is chosen, if one is (and a document is open).
+    pub(in crate::app) fn color_tool(&self) -> Option<ColorTool> {
         self.doc()?;
+        if self.cfg.tool == "sticky_note" {
+            return Some(ColorTool::Note);
+        }
         [
             MarkupKind::Highlight,
             MarkupKind::Underline,
@@ -29,11 +39,15 @@ impl App {
         ]
         .into_iter()
         .find(|&k| crate::tools::markup_tool_id(k) == self.cfg.tool)
+        .map(ColorTool::Mark)
     }
 
-    /// The colour of new marks of the chosen tool.
-    pub(in crate::app) fn markup_bar(&mut self, ui: &mut egui::Ui, kind: MarkupKind) {
-        let current = self.mark_color(kind);
+    /// The colour of new marks or notes of the chosen tool.
+    pub(in crate::app) fn color_bar(&mut self, ui: &mut egui::Ui, tool: ColorTool) {
+        let current = match tool {
+            ColorTool::Mark(kind) => self.mark_color(kind),
+            ColorTool::Note => self.cfg.note_color,
+        };
         let mut chosen = None;
         ui.horizontal(|ui| {
             ui.label(t!("markbar.color"));
@@ -52,13 +66,17 @@ impl App {
                 }
             }
             ui.separator();
-            ui.weak(t!("markbar.hint"));
+            ui.weak(match tool {
+                ColorTool::Mark(_) => t!("markbar.hint"),
+                ColorTool::Note => t!("markbar.note_hint"),
+            });
         });
         if let Some(color) = chosen {
-            let slot = match kind {
-                MarkupKind::Highlight => &mut self.cfg.highlight_color,
-                MarkupKind::Underline => &mut self.cfg.underline_color,
-                MarkupKind::StrikeOut => &mut self.cfg.strikeout_color,
+            let slot = match tool {
+                ColorTool::Mark(MarkupKind::Highlight) => &mut self.cfg.highlight_color,
+                ColorTool::Mark(MarkupKind::Underline) => &mut self.cfg.underline_color,
+                ColorTool::Mark(MarkupKind::StrikeOut) => &mut self.cfg.strikeout_color,
+                ColorTool::Note => &mut self.cfg.note_color,
             };
             *slot = color;
             self.cfg_dirty = true;

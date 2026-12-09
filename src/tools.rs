@@ -14,8 +14,12 @@ use eframe::egui::{self, Color32, CursorIcon, Painter, Pos2, Rect, Stroke, Strok
 use crate::editing::{Active, DocEdit, Handle, Phase, Style};
 use crate::pdf::PageSize;
 use crate::pdf::annot::MarkupKind;
+use crate::pdf::edit::AnnotKey;
+
+mod comments;
 use crate::pdf::text::PageText;
 use crate::t;
+pub use comments::{MarkupTool, NoteTool, markup_tool_id};
 
 /// A press this close (points) to a character starts a selection.
 const PICK_DISTANCE: f32 = 20.0;
@@ -124,6 +128,10 @@ pub struct ToolContext<'a> {
     pub pages: &'a [PageSize],
     /// Output: what the mouse asked the application to do.
     pub action: Option<ToolAction>,
+    /// The colour of new sticky notes.
+    pub note_color: [u8; 3],
+    /// The document is being printed: nothing may change.
+    pub locked: bool,
 }
 
 /// What a tool asks the application to do (chosen in its menu, or done with the mouse).
@@ -133,6 +141,8 @@ pub enum ToolAction {
     Copy,
     /// Mark the selected text.
     Mark(MarkupKind),
+    /// Write the comment of an annotation (in the Comments pane).
+    EditComment(AnnotKey),
 }
 
 /// Converts a position on a page to the screen (`None` = the page is not in view); supplied by the
@@ -165,6 +175,12 @@ pub trait Tool {
         false
     }
 
+    /// Whether the pointer of the tool changes the document: it gets no events while the document
+    /// is printed.
+    fn changes_document(&self) -> bool {
+        self.edits_text_boxes()
+    }
+
     /// The cursor over a point of a page.
     fn cursor_at(&self, _at: Option<PagePos>, _scale: f32, _edit: &DocEdit) -> Option<CursorIcon> {
         self.cursor()
@@ -178,7 +194,7 @@ pub trait Tool {
     }
 
     /// Whether a right click at `at` opens the menu of the tool.
-    fn menu_at(&self, _at: PagePos, _ctx: &ToolContext) -> bool {
+    fn menu_at(&mut self, _at: PagePos, _ctx: &ToolContext) -> bool {
         false
     }
 
@@ -389,7 +405,7 @@ impl Tool for SelectTextTool {
         ctx.selection.is_some()
     }
 
-    fn menu_at(&self, at: PagePos, ctx: &ToolContext) -> bool {
+    fn menu_at(&mut self, at: PagePos, ctx: &ToolContext) -> bool {
         let Some((from, to)) = ctx.selection.and_then(|s| s.range_on(at.page)) else {
             return false;
         };
@@ -406,67 +422,6 @@ impl Tool for SelectTextTool {
         }
         ui.close();
         Some(ToolAction::Copy)
-    }
-}
-
-/// The id of the tool that marks text of a kind.
-pub fn markup_tool_id(kind: MarkupKind) -> &'static str {
-    match kind {
-        MarkupKind::Highlight => "highlight",
-        MarkupKind::Underline => "underline",
-        MarkupKind::StrikeOut => "strikeout",
-    }
-}
-
-/// Highlight, Underline, Strikeout: selects like Select Text and marks the text when the mouse
-/// lets go of a drag (or a double click selected a word).
-pub struct MarkupTool {
-    kind: MarkupKind,
-    select: SelectTextTool,
-}
-
-impl MarkupTool {
-    pub fn new(kind: MarkupKind) -> Self {
-        Self {
-            kind,
-            select: SelectTextTool,
-        }
-    }
-}
-
-impl Tool for MarkupTool {
-    fn id(&self) -> &'static str {
-        markup_tool_id(self.kind)
-    }
-    fn cursor(&self) -> Option<CursorIcon> {
-        Some(CursorIcon::Text)
-    }
-    fn uses_text(&self) -> bool {
-        true
-    }
-
-    fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
-        self.select.pointer(event, ctx);
-        let done = match event.kind {
-            PointerKind::Release => true,
-            PointerKind::DoubleClick => !event.shift,
-            _ => false,
-        };
-        if done && ctx.selection.is_some() {
-            ctx.action = Some(ToolAction::Mark(self.kind));
-        }
-    }
-
-    fn has_menu(&self, ctx: &ToolContext) -> bool {
-        self.select.has_menu(ctx)
-    }
-
-    fn menu_at(&self, at: PagePos, ctx: &ToolContext) -> bool {
-        self.select.menu_at(at, ctx)
-    }
-
-    fn menu(&mut self, ui: &mut egui::Ui, ctx: &mut ToolContext) -> Option<ToolAction> {
-        self.select.menu(ui, ctx)
     }
 }
 
@@ -492,6 +447,7 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(MarkupTool::new(MarkupKind::Highlight)),
         Box::new(MarkupTool::new(MarkupKind::Underline)),
         Box::new(MarkupTool::new(MarkupKind::StrikeOut)),
+        Box::new(NoteTool::default()),
     ]
 }
 
@@ -538,6 +494,8 @@ mod tests {
                 style: None,
                 pages: &[],
                 action: None,
+                note_color: [0; 3],
+                locked: false,
             };
             let event = PointerEvent {
                 kind,
@@ -677,6 +635,8 @@ mod tests {
             style: None,
             pages: &[],
             action: None,
+            note_color: [0; 3],
+            locked: false,
         };
         let at = |page, x| PagePos { page, x, y: 5.0 };
         assert!(SelectTextTool.menu_at(at(0, 75.0), &ctx));

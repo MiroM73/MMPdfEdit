@@ -3,8 +3,10 @@
 //! before the edit session is ready wait for it (see [`DocEdit::request`]).
 
 use super::{DocEdit, Phase};
-use crate::pdf::annot::{Access, Annot, Markup, MarkupKind};
+use crate::pdf::PageSize;
+use crate::pdf::annot::{Access, Annot, Markup, MarkupKind, StickyNote};
 use crate::pdf::edit::{AnnotKey, Change, Meta, Stamp};
+use crate::pdf::markup::NOTE_SIZE;
 use crate::pdf::text::TextRect;
 
 /// The colours offered for marked text and notes (the pane and the bar of the markup tools).
@@ -69,8 +71,51 @@ pub(super) enum Queued {
     Click(usize, f32, f32),
     /// An action of the pane on the list read from the file `stamp`.
     Op(CommentOp, Stamp),
-    /// Marked text to add.
-    Mark(Vec<Markup>),
+    /// Annotations to add (marked text) as one step.
+    Add(Vec<Annot>),
+    /// A click of the Sticky Note tool: picks the comment there or places a note.
+    NoteClick(NoteClick),
+    /// A click of a markup tool: picks the comment there.
+    Pick(usize, f32, f32),
+}
+
+/// A click of the Sticky Note tool.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoteClick {
+    pub page: usize,
+    pub x: f32,
+    pub y: f32,
+    pub size: PageSize,
+    pub color: [u8; 3],
+}
+
+/// A sticky note being dragged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Moving {
+    key: AnnotKey,
+    /// Where the drag started.
+    from: (f32, f32),
+    /// Where the note is now.
+    now: TextRect,
+    moved: bool,
+}
+
+/// Whether a point is in a rectangle (edges included).
+fn inside(r: TextRect, x: f32, y: f32) -> bool {
+    (r.x0..=r.x1).contains(&x) && (r.y0..=r.y1).contains(&y)
+}
+
+/// `rect` moved by `(dx, dy)`, kept on a page of `size`.
+fn moved_on(rect: TextRect, dx: f32, dy: f32, size: PageSize) -> TextRect {
+    let (w, h) = (rect.x1 - rect.x0, rect.y1 - rect.y0);
+    let x0 = (rect.x0 + dx).clamp(0.0, (size.width - w).max(0.0));
+    let y0 = (rect.y0 + dy).clamp(0.0, (size.height - h).max(0.0));
+    TextRect {
+        x0,
+        y0,
+        x1: x0 + w,
+        y1: y0 + h,
+    }
 }
 
 /// One annotation as the pane shows it.
@@ -132,7 +177,9 @@ impl DocEdit {
             match q {
                 Queued::Op(op, stamp) if stamp == self.stamp => self.run(op),
                 Queued::Op(..) => dropped += 1,
-                Queued::Mark(markups) => self.mark(markups),
+                Queued::Add(annots) => self.add(annots),
+                Queued::NoteClick(click) => self.note_click(click),
+                Queued::Pick(page, x, y) => self.pick(self.hit_comment(page, x, y)),
                 click @ Queued::Click(..) => self.queued.push(click),
             }
         }
@@ -295,23 +342,184 @@ impl DocEdit {
 
     /// Adds marked text (one per page), as one step; queued until the session is ready.
     pub fn mark(&mut self, markups: Vec<Markup>) {
-        if markups.is_empty() {
+        self.add(markups.into_iter().map(Annot::Markup).collect());
+    }
+
+    /// Adds annotations as one step; queued until the session is ready.
+    fn add(&mut self, annots: Vec<Annot>) {
+        if annots.is_empty() {
             return;
         }
         if self.phase != Phase::Ready {
-            self.queued.push(Queued::Mark(markups));
+            self.queued.push(Queued::Add(annots));
             return;
         }
         // A box being typed is sent first (its change shows it again).
         self.finish_typing();
-        let changes = markups
+        let changes = annots
             .into_iter()
-            .map(|m| Change {
+            .map(|a| Change {
                 key: None,
-                after: Some(Annot::Markup(m)),
+                after: Some(a),
             })
             .collect();
         self.change_group(changes);
+    }
+
+    /// The comment the pointer is on at a point (view coordinates): a sticky note before marked
+    /// text before other kinds, the smallest of them. Text boxes are the typewriter's, and a
+    /// reply is not drawn as a note.
+    pub fn hit_comment(&self, page: usize, x: f32, y: f32) -> Option<AnnotKey> {
+        self.notes
+            .iter()
+            .filter(|(_, n)| n.annot.page() == page)
+            .filter_map(|(&key, n)| {
+                let rank = match &n.annot {
+                    Annot::Note(note) if n.meta.parent.is_none() => {
+                        inside(note.rect, x, y).then_some(0)
+                    }
+                    Annot::Markup(m) => m.quads.iter().any(|q| inside(*q, x, y)).then_some(1),
+                    Annot::Other(o) => inside(o.rect, x, y).then_some(2),
+                    Annot::Note(_) | Annot::Text(_) => None,
+                }?;
+                let b = n.annot.bounds();
+                Some(((rank, (b.x1 - b.x0) * (b.y1 - b.y0)), key))
+            })
+            .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(_, key)| key)
+    }
+
+    /// A click of a markup tool that selected no text: picks the comment there (or none).
+    pub fn pick_at(&mut self, page: usize, x: f32, y: f32) {
+        if self.phase == Phase::Ready {
+            self.pick(self.hit_comment(page, x, y));
+        } else {
+            self.queued.retain(|q| !matches!(q, Queued::Pick(..)));
+            self.queued.push(Queued::Pick(page, x, y));
+        }
+    }
+
+    /// A click of the Sticky Note tool: picks the comment there, or places a note with its top
+    /// left corner at the point (kept on the page) and opens its comment.
+    pub fn note_click(&mut self, click: NoteClick) {
+        if self.phase != Phase::Ready {
+            self.queued.retain(|q| !matches!(q, Queued::NoteClick(_)));
+            self.queued.push(Queued::NoteClick(click));
+            return;
+        }
+        let swallow = std::mem::take(&mut self.swallow_note);
+        if let Some(key) = self.hit_comment(click.page, click.x, click.y) {
+            self.pick(Some(key));
+            return;
+        }
+        if swallow {
+            self.finish_comment();
+            return;
+        }
+        self.finish_typing();
+        self.pick(None);
+        let (w, h) = NOTE_SIZE;
+        let at = TextRect {
+            x0: click.x,
+            y0: click.y,
+            x1: click.x + w,
+            y1: click.y + h,
+        };
+        let note = StickyNote {
+            page: click.page,
+            rect: moved_on(at, 0.0, 0.0, click.size),
+            color: click.color,
+            comment: String::new(),
+        };
+        let change = Change {
+            key: None,
+            after: Some(Annot::Note(note)),
+        };
+        self.outbox.push((
+            super::Out::Apply {
+                changes: vec![change],
+            },
+            super::Waiting::Place,
+        ));
+    }
+
+    /// A press of the Sticky Note tool: on a note that may be moved it starts dragging it. While a
+    /// comment is being written its click only ends the writing (as a click of the typewriter
+    /// that closes a box makes no new one).
+    pub fn note_press(&mut self, page: usize, x: f32, y: f32) {
+        self.swallow_note = self.comment.is_some();
+        self.begin_move(page, x, y);
+    }
+
+    /// Starts dragging the note at a point, if it may be moved.
+    pub fn begin_move(&mut self, page: usize, x: f32, y: f32) {
+        self.moving = None;
+        if self.phase != Phase::Ready {
+            return;
+        }
+        let Some(key) = self.hit_comment(page, x, y) else {
+            return;
+        };
+        let Some(n) = self.notes.get(&key) else {
+            return;
+        };
+        if let Annot::Note(note) = &n.annot
+            && n.access == Access::Full
+            && n.meta.parent.is_none()
+        {
+            self.moving = Some(Moving {
+                key,
+                from: (x, y),
+                now: note.rect,
+                moved: false,
+            });
+        }
+    }
+
+    /// The pointer moved with the button down; the note stays on its page.
+    pub fn move_to(&mut self, x: f32, y: f32, size: PageSize) {
+        let Some(moving) = &mut self.moving else {
+            return;
+        };
+        let Some(Annot::Note(note)) = self.notes.get(&moving.key).map(|n| &n.annot) else {
+            return;
+        };
+        let (dx, dy) = (x - moving.from.0, y - moving.from.1);
+        moving.now = moved_on(note.rect, dx, dy, size);
+        moving.moved |= moving.now != note.rect;
+    }
+
+    /// The drag ended: one change.
+    pub fn end_move(&mut self) {
+        let Some(moving) = self.moving.take() else {
+            return;
+        };
+        let Some(Annot::Note(note)) = self.notes.get(&moving.key).map(|n| &n.annot) else {
+            return;
+        };
+        if !moving.moved || note.rect == moving.now {
+            return;
+        }
+        let mut after = note.clone();
+        after.rect = moving.now;
+        self.pick(Some(moving.key));
+        self.change(Some(moving.key), Some(Annot::Note(after)));
+    }
+
+    /// The note being dragged and where it is now.
+    pub fn moving(&self) -> Option<(AnnotKey, TextRect)> {
+        self.moving.map(|m| (m.key, m.now))
+    }
+
+    /// Where an annotation is on its page.
+    pub fn bounds_of(&self, key: AnnotKey) -> Option<(usize, TextRect)> {
+        let n = self.notes.get(&key)?;
+        Some((n.annot.page(), n.annot.bounds()))
+    }
+
+    /// What may be done with an annotation.
+    pub fn access_of(&self, key: AnnotKey) -> Option<(&Annot, Access)> {
+        self.notes.get(&key).map(|n| (&n.annot, n.access))
     }
 
     /// Gives marked text or a note another colour.

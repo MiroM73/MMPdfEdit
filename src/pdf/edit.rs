@@ -227,10 +227,12 @@ pub struct Change {
 #[derive(Clone, Debug)]
 pub enum EditOp {
     /// See [`EditSession::apply_group`]. `fonts` are the fonts of the new values (it may be the
-    /// first use of one). An annotation hidden before is shown again.
+    /// first use of one), `author` the one of new annotations (`Config::comment_author`, see
+    /// [`EditSession::set_author`]). An annotation hidden before is shown again.
     Apply {
         changes: Vec<Change>,
         fonts: Vec<Font>,
+        author: String,
     },
     /// See [`EditSession::hide`].
     Hide(Option<AnnotKey>),
@@ -328,6 +330,8 @@ pub struct EditSession {
     hidden: Option<AnnotKey>,
     next_key: AnnotKey,
     certified: bool,
+    /// `/T` of the annotations made from now on.
+    author: String,
 }
 
 impl fmt::Debug for EditSession {
@@ -365,6 +369,7 @@ impl EditSession {
             hidden: None,
             next_key,
             certified,
+            author: String::new(),
         })
     }
 
@@ -398,6 +403,12 @@ impl EditSession {
     /// Who made an annotation and when it was changed last, as the update writes it.
     pub fn meta_of(&self, key: AnnotKey) -> Option<Meta> {
         Some(self.entries.get(&key)?.meta())
+    }
+
+    /// Who makes the annotations added from now on (empty: nobody is named). Annotations of the
+    /// file and those made before keep their author.
+    pub fn set_author(&mut self, author: &str) {
+        author.clone_into(&mut self.author);
     }
 
     /// Makes a font available to the annotations that name it.
@@ -510,7 +521,10 @@ impl EditSession {
                         original: None,
                         current: after.clone(),
                         access: Access::Full,
-                        meta: Meta::default(),
+                        meta: Meta {
+                            author: self.author.clone(),
+                            ..Meta::default()
+                        },
                         name: format!("mm-{nanos:x}-{key}"),
                         modified: pdf_date(now),
                     },

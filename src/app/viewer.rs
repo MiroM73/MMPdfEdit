@@ -282,6 +282,7 @@ impl App {
         let mut action = None;
         let style = self.typing.style.as_ref();
         let locked = self.print_job.as_ref().is_some_and(|j| j.doc() == doc.id);
+        let note_color = self.cfg.note_color;
         let editor = &mut self.typing.editor;
         let out = area.show_viewport(ui, |ui, viewport| {
             let sense = if tool.drag_scrolls() {
@@ -395,8 +396,11 @@ impl App {
                 ui,
                 &content_response,
                 &on_screen_pages,
-                style,
-                locked,
+                &canvas::ToolSettings {
+                    style,
+                    note_color,
+                    locked,
+                },
             );
             search::text_layer(doc, ui, &on_screen_pages, tool.uses_text(), pdf);
             canvas::tool_overlay(tool, ui, &on_screen_pages, &doc.edit);
@@ -454,6 +458,7 @@ impl App {
         match action {
             Some(tools::ToolAction::Copy) => self.start_copy(ui.ctx()),
             Some(tools::ToolAction::Mark(kind)) => self.start_mark(kind),
+            Some(tools::ToolAction::EditComment(key)) => self.edit_comment(key),
             None => {}
         }
     }

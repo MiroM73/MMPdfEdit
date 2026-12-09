@@ -6,7 +6,7 @@ use crate::app::document::DocView;
 use crate::app::search::PageOnScreen;
 use crate::app::*;
 use crate::editing::{DocEdit, Style};
-use crate::tools::{PagePos, PointerEvent, PointerKind, Tool, ToolAction, ToolContext};
+use crate::tools::{self, PagePos, PointerEvent, PointerKind, Tool, ToolAction, ToolContext};
 
 /// A drag this close (points) to an edge of the view, or beyond it, scrolls the pages.
 const EDGE: f32 = 24.0;
@@ -47,6 +47,16 @@ fn on_page(p: &PageOnScreen, pos: egui::Pos2) -> PagePos {
     PagePos { page: p.page, x, y }
 }
 
+/// What the tools get from the settings and the state of the program.
+pub(in crate::app) struct ToolSettings<'a> {
+    /// The style of new text boxes.
+    pub style: Option<&'a Style>,
+    /// The colour of new sticky notes.
+    pub note_color: [u8; 3],
+    /// The document is being printed.
+    pub locked: bool,
+}
+
 /// Feeds the tool with what the pointer did on the canvas this frame and shows its menu and cursor.
 /// `pages` are the pages in view. Returns what the application has to do for the tool.
 pub(in crate::app) fn tool_layer(
@@ -55,21 +65,23 @@ pub(in crate::app) fn tool_layer(
     ui: &egui::Ui,
     response: &egui::Response,
     pages: &[PageOnScreen],
-    style: Option<&Style>,
-    locked: bool,
+    settings: &ToolSettings<'_>,
 ) -> Option<ToolAction> {
     let (text, selection, caret, edit, sizes) = doc.tool_state();
+    let locked = settings.locked;
     let mut ctx = ToolContext {
         text,
         selection,
         caret,
         edit,
-        style,
+        style: settings.style,
         pages: sizes,
         action: None,
+        note_color: settings.note_color,
+        locked,
     };
     // A document being printed must not change.
-    let blocked = locked && tool.edits_text_boxes();
+    let blocked = locked && tool.changes_document();
     if !tool.drag_scrolls() && !blocked {
         for event in events(ui, response, pages) {
             tool.pointer(&event, &mut ctx);
@@ -135,6 +147,44 @@ pub(in crate::app) fn tool_overlay(
             .map(|p| p.rect.min + egui::vec2(at.x, at.y) * p.scale)
     };
     tool.paint_overlay(ui.painter(), &to_screen, edit);
+    comment_overlay(ui.painter(), &to_screen, edit);
+}
+
+/// The comment picked in the Comments pane or on the page is outlined; a sticky note being dragged
+/// is shown where it would go.
+fn comment_overlay(painter: &egui::Painter, to_screen: tools::PageToScreen<'_>, edit: &DocEdit) {
+    let accent = egui::Color32::from_rgb(0, 120, 215);
+    let outline = |page: usize, r: crate::pdf::text::TextRect, dashed: bool| {
+        let corner = |x, y| to_screen(PagePos { page, x, y });
+        let (Some(min), Some(max)) = (corner(r.x0, r.y0), corner(r.x1, r.y1)) else {
+            return;
+        };
+        let rect = egui::Rect::from_min_max(min, max).expand(2.0);
+        if dashed {
+            let points = [
+                rect.left_top(),
+                rect.right_top(),
+                rect.right_bottom(),
+                rect.left_bottom(),
+                rect.left_top(),
+            ];
+            let stroke = egui::Stroke::new(1.5, accent);
+            painter.extend(egui::Shape::dashed_line(&points, stroke, 4.0, 3.0));
+        } else {
+            let stroke = egui::Stroke::new(1.5, accent);
+            painter.rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Outside);
+        }
+    };
+    if let Some(key) = edit.picked()
+        && let Some((page, bounds)) = edit.bounds_of(key)
+    {
+        outline(page, bounds, false);
+    }
+    if let Some((key, now)) = edit.moving()
+        && let Some((page, _)) = edit.bounds_of(key)
+    {
+        outline(page, now, true);
+    }
 }
 
 /// The pointer events of this frame, in the order of [`PointerKind`].

@@ -168,6 +168,11 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
   strikeout `[230, 40, 40]`; chosen in a bar of the tool from the eight colours of the pane. A mark over pages
   without text marks the pages that have text; Ctrl+C during a long mark does not cancel it (own job).
 
+- Step 6 (done 2026-12-09): a click of the Sticky Note tool on a comment picks it instead of placing a note; a
+  click that ends writing a comment places none. The note colour is remembered (`Config::note_color`, yellow).
+  The picked comment is outlined on the page with every tool; Delete and Escape work with the markup and note
+  tools. `tools/comments.rs` holds the comment tools (`tools.rs` grew over 800 lines).
+
 ### Decided by the owner (2026-12-08)
 - The author field is **empty** by default: no personal data is written into files unless a name is
   entered.

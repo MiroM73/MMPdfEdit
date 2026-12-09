@@ -742,6 +742,23 @@ The plan is in `docs/issues/12-markup-annotations.md`.
   text"). The tools select like Select Text and mark on the release of a drag or on a double click
   (`ToolContext::action` → `ToolAction::Mark`); the command marks a selection at once and only chooses the
   tool without one. Colours per kind are in `Config` and chosen in the bar of the tool.
+- **Comments on the page** (step 6, `tools/comments.rs`, `app/markup.rs`): `DocEdit::hit_comment` finds a sticky
+  note before marked text before other kinds (the smallest one), never a text box (the typewriter's, `hit`
+  stays FreeText only) and never a reply (it is not drawn as a note). The markup tools pick with a click that
+  selects no text; the Sticky Note tool picks a comment or places a note (`note_click`, `NOTE_SIZE` with its top
+  left corner at the click, kept on the page) and drags a note (`note_press` / `move_to` / `end_move`, a state
+  of its own beside `Active`, which the typewriter's per-frame clean-up would end). Before the session these
+  clicks are queued (`Queued::NoteClick`, `Queued::Pick`) and decided once it is there, so a click on an
+  existing note never places a second one. A placed note answers with `Waiting::Place`: its comment is opened
+  and `focus_comment` makes the shell show the Comments pane and the pane focus the field (not on redo). While
+  a comment is written, a press of the Sticky Note tool only ends it (`swallow_note`, as the typewriter's
+  click that closes a box). The picked comment is outlined on the page (`canvas::comment_overlay`), Delete
+  removes it and Escape lets it go (`comments_frame`, markup and note tools, no text field focused); its menu
+  offers the colours, Edit comment and Delete, disabled while the document is printed
+  (`Tool::changes_document` blocks the pointer of the note tool then).
+- **Author** (`Config::comment_author`, Preferences → Documents → Comments, empty by default): sent with every
+  `EditOp::Apply` and set on the session (`set_author`); only annotations made in the session get it, written
+  as `/T` (also for text boxes), so a comment of the file is never given one.
 - **Shown:** rows by page, top to bottom, replies under their parent, oldest first (a reply in a circle is
   still shown); time in local time; `/M` is the time of the session's change only while the value differs from
   the file (undo back to the file shows the file's time).

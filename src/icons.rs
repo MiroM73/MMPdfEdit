@@ -26,6 +26,7 @@ const ICONS: &[(&str, &str)] = &[
         "strikeout",
         include_str!("../assets/icons/strikethrough.svg"),
     ),
+    ("sticky_note", include_str!("../assets/icons/note.svg")),
     ("close", include_str!("../assets/icons/x.svg")),
     ("exit", include_str!("../assets/icons/power.svg")),
     ("zoom_in", include_str!("../assets/icons/zoom-in.svg")),

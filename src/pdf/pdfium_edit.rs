@@ -181,10 +181,15 @@ impl PdfiumBackend {
         }
 
         let (applied, hidden_before) = match op {
-            EditOp::Apply { changes, fonts } => {
+            EditOp::Apply {
+                changes,
+                fonts,
+                author,
+            } => {
                 for font in fonts {
                     session.add_font(font.clone());
                 }
+                session.set_author(author);
                 let hidden = session.hide(None);
                 match session.apply_group(changes) {
                     Ok(applied) => (applied, hidden),
