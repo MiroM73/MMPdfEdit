@@ -139,6 +139,18 @@ fn what_may_be_changed_depends_on_the_access() {
         ),
         Err(EditError::NoSuchTarget)
     );
+    assert_eq!(
+        s.apply(None, Some(sticky(rect(10.0, 10.0, 10.0, 28.0)))),
+        Err(EditError::NoSuchTarget)
+    );
+    let flat = rect(10.0, 10.0, 50.0, 10.0);
+    assert_eq!(
+        s.apply(
+            None,
+            Some(marked(MarkupKind::Underline, vec![flat], [255, 0, 0]))
+        ),
+        Err(EditError::NoSuchTarget)
+    );
     // Our own kinds: anything.
     let Annot::Markup(mut underline) = highlight.annot.clone() else {
         panic!("{highlight:?}");

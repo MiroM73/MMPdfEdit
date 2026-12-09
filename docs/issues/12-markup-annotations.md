@@ -152,6 +152,9 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
   highlight made from PDFium's line rectangles covers the rendered text in all four turns of a cropped page,
   and on a page turned by 90 / 270 a line of the file gives one rectangle per character (as the traps say).
   `NOTE_SIZE` and `NOTE_FLAGS` in `pdf/markup.rs` are for the Sticky Note tool (step 6).
+- Step 4: until step 3 `apply` refused every Markup and Note change, so the UI met text boxes only. Its
+  uses of `as_text()` (`editing.rs`, `editing/textbox.rs`, `app/edits.rs`) all go through `Option` and were
+  checked not to panic; keep it so when the pane sends highlights and notes.
 - Step 4: a `/Text` with `/IRT` and `/RT /Group` is part of its parent, one with `/State` is a review
   state (Accepted ...). Both are listed as replies now; decide whether the pane shows them differently.
 
