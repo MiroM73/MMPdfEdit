@@ -448,3 +448,43 @@ fn text_rectangles_of_pdfium_are_view_coordinates() {
         );
     }
 }
+
+/// #65: PDFium draws a text box with NoRotate on a turned page where the session finds it.
+#[test]
+fn an_upright_text_box_is_found_where_pdfium_draws_it() {
+    let text_box = "<</Type/Annot/Subtype/FreeText/F 20/Rect[150 60 210 90]/Contents(x)\
+                    /DA(/Helv 12 Tf 0 g)/AP<</N 5 0 R>>>>";
+    let drawing = "<</Type/XObject/Subtype/Form/BBox[0 0 60 30]/Length 18>>stream\n\
+                   0 g 0 0 60 30 re f\nendstream";
+    for rotate in [0, 90, 180, 270] {
+        let base = by_hand(
+            &format!("/Rotate {rotate}/Annots[4 0 R]"),
+            &[text_box, drawing],
+            0,
+        );
+        let found = session(&base, None).annotations()[0].clone();
+        let Annot::Text(parsed) = &found.annot else {
+            panic!("{found:?}");
+        };
+        let Some(seen) = look(&base, None, 0) else {
+            return;
+        };
+        let changed: Vec<u8> = seen
+            .drawn
+            .chunks(4)
+            .zip(seen.bare.chunks(4))
+            .flat_map(|(a, b)| if a == b { [255; 4] } else { [0, 0, 0, 255] })
+            .collect();
+        let drawn = Pixels::new(&changed, seen.size.0)
+            .bounds(|_, _, p| p[0] == 0)
+            .expect("the box is drawn");
+        let r = parsed.rect;
+        assert!(
+            (drawn.x0 - r.x0).abs() < 1.0
+                && (drawn.y0 - r.y0).abs() < 1.0
+                && (drawn.x1 - r.x1).abs() < 1.0
+                && (drawn.y1 - r.y1).abs() < 1.0,
+            "{rotate}: drawn at {drawn:?}, found at {r:?}"
+        );
+    }
+}
