@@ -122,6 +122,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-08: **release v0.2.0**: Typewriter and saving, fixes #56 - #59.
 - 2026-12-08: the typewriter reads font files off the UI thread, so choosing a large font collection no
   longer stops the window for a moment; changes and Save wait for the font (#61).
+- 2026-12-09: a text box of another program that stays upright on a turned page (NoRotate) is selected where
+  it is shown and can only be deleted; before, its frame was beside the text and a change would have moved it (#65).
 
 ## Open ideas
 

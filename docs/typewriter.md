@@ -32,7 +32,8 @@ The bar above the page sets the **font** (installed TrueType fonts, with a searc
 - Text boxes of other programs keep their font when a font of that name is installed, otherwise the font
   of the bar is used from the first change on.
 - Text boxes of other programs that use effects this program cannot draw (callouts, cloudy or dashed
-  borders, centred or right-aligned text, mixed styles, transparency) can only be deleted.
+  borders, centred or right-aligned text, mixed styles, transparency) can only be deleted. So can a box
+  that stays upright on a turned page (it is selected where it is shown).
 - Some documents cannot be edited: damaged files, files whose permissions forbid annotations, files
   changed on disk since they were opened. A certified document may be invalidated by new annotations
   (the program warns).

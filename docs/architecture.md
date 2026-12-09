@@ -630,8 +630,8 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
 - **Foreign annotations:** all unknown keys of a dictionary survive a rewrite; a dictionary written directly
   into `/Annots` becomes an object of its own when it is changed; deleting removes the `/Popup` entry too. Boxes
   with something our appearance cannot draw (callout, cloudy or dashed border, centred / right text, mixed rich
-  text, opacity, text turned against the page, locked contents) can only be deleted. Read-only and
-  locked ones are left alone (the typewriter does not select them), hidden ones are not read.
+  text, opacity, text turned against the page, NoRotate on a turned page (#65), locked contents) can only be
+  deleted. Read-only and locked ones are left alone (the typewriter does not select them), hidden ones are not read.
 - **What is written:** `/Contents` (UTF-16, CR line breaks), `/DA` with `/Helv`, `/DS`, the private `/MMFont`
   (PostScript name, to read our style back), `/BS` and `/Border` always (otherwise a reader may draw its
   default 1 pt border), `/IT /FreeTextTypeWriter` for a box without fill and border, `/Rotate` on turned pages,

@@ -372,7 +372,7 @@ pub fn annotation(
     };
     let (annot, access) = match subtype {
         b"FreeText" => {
-            let (note, drawable) = free_text(doc, dict, page, geometry, rect);
+            let (note, drawable) = free_text(doc, dict, page, geometry, rect, flags);
             let access = if drawable {
                 Access::Full
             } else {
@@ -450,6 +450,7 @@ fn free_text(
     page: usize,
     geometry: PageGeometry,
     rect: UserRect,
+    flags: i64,
 ) -> (FreeText, bool) {
     let da = text(doc, dict, b"DA").map(|s| default_appearance(&s));
     let ds = text(doc, dict, b"DS").map(|s| default_style(&s));
@@ -492,11 +493,19 @@ fn free_text(
         .and_then(|o| number(doc, o))
         .is_some_and(|d| Rotation::from_degrees(d as i64) != geometry.rotate);
     let rich = text(doc, dict, b"RC").is_some_and(|rc| mixed_styles(&rc));
+    // A box that stays upright on a turned page (#65): our appearance would turn with the page.
+    let upright = flags & NO_ROTATE != 0 && geometry.rotate != Rotation::None;
     let contents = unix_lines(&text(doc, dict, b"Contents").unwrap_or_default());
 
-    let special =
-        callout || cloudy || aligned || faded || turned || rich || (outline.is_some() && !solid);
-    let mut rect = geometry.rect_to_view(rect);
+    let special = callout
+        || cloudy
+        || aligned
+        || faded
+        || turned
+        || rich
+        || upright
+        || (outline.is_some() && !solid);
+    let mut rect = shown_at(geometry, rect, flags);
     // Typewriter boxes of other programs (PDF-XChange Editor) have no padding: ours is added around
     // them, so that their text stays where it is and wraps as before.
     let typewriter = get(doc, dict, b"IT")

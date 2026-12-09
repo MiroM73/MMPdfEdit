@@ -934,3 +934,29 @@ fn only_a_no_rotate_annotation_hangs_upright_on_a_turned_page() {
         );
     }
 }
+
+/// #65: a text box with NoRotate stays upright on a turned page. It is found where PDFium draws it
+/// (the places of the test above) and can only be deleted, since our appearance turns with the page.
+#[test]
+fn an_upright_text_box_on_a_turned_page_can_only_be_deleted() {
+    let box_ = "<</Type/Annot/Subtype/FreeText/F 20/Rect[180 90 200 108]/Contents(x)\
+                /DA(/Helv 12 Tf 0 g)>>";
+    let flat = session(&by_hand("/Annots[4 0 R]", &[box_], 0), None);
+    let found = flat.annotations()[0].clone();
+    assert_eq!(found.access, Access::Full);
+    assert_eq!(text(&found.annot).rect, rect(180.0, 92.0, 200.0, 110.0));
+
+    let base = by_hand("/Rotate 90/Annots[4 0 R]", &[box_], 0);
+    let mut s = session(&base, None);
+    let old = s.annotations()[0].clone();
+    assert_eq!(old.access, Access::Delete);
+    assert_eq!(text(&old.annot).rect, rect(108.0, 180.0, 128.0, 198.0));
+    let mut moved = text(&old.annot).clone();
+    moved.rect = rect(10.0, 10.0, 30.0, 28.0);
+    assert_eq!(
+        s.apply(Some(old.key), Some(moved.into())),
+        Err(EditError::NotEditable)
+    );
+    s.apply(Some(old.key), None).unwrap();
+    assert!(s.annotations().is_empty());
+}
