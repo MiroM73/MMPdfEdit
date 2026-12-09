@@ -1,0 +1,312 @@
+//! The Insert Pages window (Organize → Insert Pages…): the pages of another PDF file go into the
+//! active document before or after the page in view, at the start or at the end. The other file
+//! is read on a thread of its own (`ImportSet`, so the PDF worker never parses it); the pages
+//! then go through the same path as every page operation (`App::request_pages`), so the insertion
+//! can be undone.
+
+use std::path::Path;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+use crate::app::native_window::{ToolSpec, ToolWindow};
+use crate::app::*;
+use crate::pdf::edit::{EditError, ImportSet, PageOp, Source};
+use crate::print::{RangeError, parse_range};
+
+/// Where the pages go, relative to the page in view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) enum Place {
+    #[default]
+    After,
+    Before,
+    Start,
+    End,
+}
+
+impl Place {
+    /// The page the pages are put before, in a document of `count` pages with `current` in view.
+    pub(in crate::app) fn index(self, current: usize, count: usize) -> usize {
+        match self {
+            Place::After => (current + 1).min(count),
+            Place::Before => current.min(count),
+            Place::Start => 0,
+            Place::End => count,
+        }
+    }
+}
+
+enum Failure {
+    Range(RangeError),
+    Edit(EditError),
+    Io(String),
+}
+
+/// The other file is being read.
+struct Reading {
+    doc: DocId,
+    place: Place,
+    rx: Receiver<Result<ImportSet, Failure>>,
+}
+
+#[derive(Default)]
+pub(in crate::app) struct InsertDialog {
+    path: Option<PathBuf>,
+    range_text: String,
+    place: Place,
+    error: Option<String>,
+    reading: Option<Reading>,
+}
+
+enum Request {
+    Browse,
+    Insert,
+    Close,
+}
+
+/// Reads the file and takes the pages (all of them when `range` is empty).
+fn read_pages(path: &Path, range: &str) -> Result<ImportSet, Failure> {
+    let bytes = std::fs::read(path).map_err(|e| Failure::Io(e.to_string()))?;
+    let source = Source::open(&bytes, None).map_err(Failure::Edit)?;
+    let count = source.count();
+    let pages = if range.trim().is_empty() {
+        (0..count).collect()
+    } else {
+        parse_range(range, count).map_err(Failure::Range)?
+    };
+    source.take(&pages).map_err(Failure::Edit)
+}
+
+fn message(failure: &Failure) -> String {
+    match failure {
+        Failure::Io(e) => t!("insert.err.read", error = e),
+        Failure::Edit(EditError::Encrypted) => t!("insert.err.password"),
+        Failure::Edit(e) => t!("insert.err.unreadable", error = format!("{e:?}")),
+        Failure::Range(e) => match e {
+            RangeError::Empty => t!("print.err.empty"),
+            RangeError::Syntax(part) => t!("print.err.syntax", part = part),
+            RangeError::OutOfRange { page, count } => {
+                t!("print.err.out_of_range", page = page, count = count)
+            }
+            RangeError::Reversed(part) => t!("print.err.reversed", part = part),
+        },
+    }
+}
+
+impl App {
+    /// Organize → Insert Pages…
+    pub(in crate::app) fn open_insert_dialog(&mut self) {
+        self.insert_dlg.error = None;
+        self.insert_win.open();
+    }
+
+    pub(in crate::app) fn insert_window(&mut self, ctx: &egui::Context) {
+        self.poll_insert(ctx);
+        let native = self.cfg.separate_windows && !ctx.embed_viewports();
+        let spec = ToolSpec {
+            title: t!("insert.title"),
+            default_size: [480.0, 300.0],
+            min_size: [400.0, 260.0],
+            on_top: false,
+        };
+        let (current, count) = self.doc().map_or((0, 0), |d| (d.current, d.pages.len()));
+        let mut window = std::mem::replace(&mut self.insert_win, ToolWindow::new("insert"));
+        let mut state = std::mem::take(&mut self.cfg.insert_window);
+        let before = state.clone();
+        let mut dlg = std::mem::take(&mut self.insert_dlg);
+        let mut request = None;
+        window.show(ctx, native, &spec, &mut state, |ui| {
+            request = insert_ui(ui, &mut dlg, current, count);
+        });
+        self.insert_win = window;
+        if state != before {
+            self.cfg_dirty = true;
+        }
+        self.cfg.insert_window = state;
+        match request {
+            Some(Request::Browse) => {
+                let mut dialog = rfd::FileDialog::new()
+                    .set_title(t!("insert.pick"))
+                    .add_filter(t!("filter.pdf"), &["pdf"]);
+                if let Some(dir) = dlg.path.as_deref().and_then(Path::parent) {
+                    dialog = dialog.set_directory(dir);
+                }
+                if let Some(path) = dialog.pick_file() {
+                    dlg.path = Some(path);
+                    dlg.error = None;
+                }
+            }
+            Some(Request::Insert) => self.start_reading(ctx, &mut dlg),
+            Some(Request::Close) => self.insert_win.close(),
+            None => {}
+        }
+        self.insert_dlg = dlg;
+    }
+
+    fn start_reading(&mut self, ctx: &egui::Context, dlg: &mut InsertDialog) {
+        let (Some(path), Some(doc)) = (dlg.path.clone(), self.doc().map(|d| d.id)) else {
+            return;
+        };
+        let (tx, rx) = channel();
+        let repaint = ctx.clone();
+        let range = dlg.range_text.clone();
+        let spawned = std::thread::Builder::new()
+            .name("pdf-import".into())
+            .spawn(move || {
+                let _ = tx.send(read_pages(&path, &range));
+                repaint.request_repaint();
+            });
+        match spawned {
+            Ok(_) => {
+                dlg.error = None;
+                dlg.reading = Some(Reading {
+                    doc,
+                    place: dlg.place,
+                    rx,
+                });
+            }
+            Err(e) => dlg.error = Some(t!("insert.err.read", error = e)),
+        }
+    }
+
+    /// Takes the answer of the reading thread: the pages go into the document.
+    fn poll_insert(&mut self, ctx: &egui::Context) {
+        let Some(reading) = self.insert_dlg.reading.as_ref() else {
+            return;
+        };
+        let result = match reading.rx.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(100));
+                return;
+            }
+            Err(TryRecvError::Disconnected) => Err(Failure::Io("internal error".into())),
+        };
+        let Some(reading) = self.insert_dlg.reading.take() else {
+            return;
+        };
+        match result {
+            Err(failure) => self.insert_dlg.error = Some(message(&failure)),
+            Ok(set) => {
+                // The document the pages were meant for may be gone, or another one is shown.
+                let Some(doc) = self.doc().filter(|d| d.id == reading.doc) else {
+                    self.insert_dlg.error = Some(t!("insert.err.moved"));
+                    return;
+                };
+                let at = reading.place.index(doc.current, doc.pages.len());
+                let count = set.len();
+                self.request_pages(PageOp::Insert {
+                    set: Arc::new(set),
+                    at,
+                });
+                self.info(t!("insert.done", count = count));
+                self.insert_win.close();
+            }
+        }
+    }
+
+    /// Organize → Blank Page: after the page in view.
+    pub(in crate::app) fn blank_page(&mut self) {
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        let at = Place::After.index(doc.current, doc.pages.len());
+        self.request_pages(PageOp::Blank { at });
+    }
+}
+
+fn insert_ui(
+    ui: &mut egui::Ui,
+    dlg: &mut InsertDialog,
+    current: usize,
+    count: usize,
+) -> Option<Request> {
+    let mut request = None;
+    let busy = dlg.reading.is_some();
+    egui::Grid::new("insert_grid")
+        .num_columns(2)
+        .spacing([14.0, 10.0])
+        .show(ui, |ui| {
+            ui.label(t!("insert.file"));
+            ui.horizontal(|ui| {
+                let name = dlg.path.as_ref().and_then(|p| p.file_name()).map_or_else(
+                    || t!("insert.no_file"),
+                    |n| n.to_string_lossy().into_owned(),
+                );
+                ui.add(egui::Label::new(name).truncate());
+                if ui
+                    .add_enabled(!busy, egui::Button::new(t!("insert.browse")))
+                    .clicked()
+                {
+                    request = Some(Request::Browse);
+                }
+            });
+            ui.end_row();
+
+            ui.label(t!("insert.pages"));
+            ui.add_enabled(
+                !busy,
+                egui::TextEdit::singleline(&mut dlg.range_text)
+                    .hint_text(t!("insert.pages.hint"))
+                    .desired_width(200.0),
+            );
+            ui.end_row();
+
+            ui.label(t!("insert.place"));
+            ui.add_enabled_ui(!busy, |ui| {
+                ui.vertical(|ui| {
+                    ui.radio_value(
+                        &mut dlg.place,
+                        Place::After,
+                        t!("insert.after", page = current + 1),
+                    );
+                    ui.radio_value(
+                        &mut dlg.place,
+                        Place::Before,
+                        t!("insert.before", page = current + 1),
+                    );
+                    ui.radio_value(&mut dlg.place, Place::Start, t!("insert.start"));
+                    ui.radio_value(&mut dlg.place, Place::End, t!("insert.end", count = count));
+                });
+            });
+            ui.end_row();
+        });
+    ui.add_space(8.0);
+    if let Some(error) = &dlg.error {
+        ui.colored_label(ui.visuals().error_fg_color, error);
+    }
+    if busy {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(t!("insert.reading"));
+        });
+    }
+    ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
+        ui.horizontal(|ui| {
+            let insert = egui::Button::new(t!("insert.insert"));
+            if ui
+                .add_enabled(dlg.path.is_some() && !busy, insert)
+                .clicked()
+            {
+                request = Some(Request::Insert);
+            }
+            if ui.button(t!("insert.close")).clicked() {
+                request = Some(Request::Close);
+            }
+        });
+    });
+    request
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_place_is_a_page_to_put_the_pages_before() {
+        assert_eq!(Place::After.index(0, 3), 1);
+        assert_eq!(Place::After.index(2, 3), 3);
+        assert_eq!(Place::Before.index(2, 3), 2);
+        assert_eq!(Place::Start.index(2, 3), 0);
+        assert_eq!(Place::End.index(1, 3), 3);
+        assert_eq!(Place::After.index(9, 3), 3);
+    }
+}

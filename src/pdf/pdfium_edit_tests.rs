@@ -518,3 +518,64 @@ fn deleting_and_turning_pages_in_the_worker_and_after_a_cache_trim() {
     assert_eq!(backend.docs.get(&1).unwrap().pages().len(), 4);
     let _ = std::fs::remove_file(&path);
 }
+
+#[test]
+fn inserting_pages_in_the_worker_and_after_a_cache_trim() {
+    use crate::pdf::edit::{ImportSet, PageOp};
+    let _engine = lock_engine();
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("mmpdfedit-insert-{}.pdf", std::process::id()));
+    std::fs::write(&path, pages_file(3)).unwrap();
+    backend.open(1, &path, None).unwrap();
+    backend
+        .edit_install(1, load_file(&path, None).unwrap())
+        .unwrap();
+
+    let blank = backend
+        .edit(1, &EditOp::Pages(PageOp::Blank { at: 1 }))
+        .unwrap();
+    let reorganised = blank.reorganised.unwrap();
+    assert_eq!(reorganised.from, vec![Some(0), None, Some(1), Some(2)]);
+    assert_eq!(reorganised.sizes[1], (100.0, 100.0));
+    assert_eq!(width_of(&backend, 1, 1), 100.0);
+
+    // Pages of another file, at the end.
+    let other = pages_file(4);
+    let set = std::sync::Arc::new(ImportSet::from_file(&other, None, &[3, 1]).unwrap());
+    let inserted = backend
+        .edit(1, &EditOp::Pages(PageOp::Insert { set, at: 4 }))
+        .unwrap();
+    assert_eq!(
+        inserted.reorganised.unwrap().sizes.len(),
+        6,
+        "three pages, a blank one and two more"
+    );
+    assert_eq!(width_of(&backend, 1, 4), 130.0);
+    assert_eq!(width_of(&backend, 1, 5), 110.0);
+
+    // From memory again: the inserted pages are still there.
+    backend.cache_limit = 0;
+    backend.min_pages = 1;
+    let before = backend.reopens;
+    let spec = RenderSpec {
+        doc: 1,
+        page: 5,
+        width: 110,
+        height: 100,
+        tile: Tile {
+            x: 0,
+            y: 0,
+            w: 110,
+            h: 100,
+        },
+        dark: Dark::Off,
+        revision: 0,
+    };
+    backend.render(&spec).unwrap();
+    assert!(backend.reopens > before, "the document was not reopened");
+    assert_eq!(backend.docs.get(&1).unwrap().pages().len(), 6);
+    assert_eq!(width_of(&backend, 1, 4), 130.0);
+    let _ = std::fs::remove_file(&path);
+}

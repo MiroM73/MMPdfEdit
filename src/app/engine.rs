@@ -87,6 +87,8 @@ impl App {
             Action::RotateLeft => self.rotate_pages(-1),
             Action::RotateRight => self.rotate_pages(1),
             Action::DeletePages => self.delete_pages(),
+            Action::InsertPages => self.open_insert_dialog(),
+            Action::BlankPage => self.blank_page(),
             Action::Find => self.open_find(),
             Action::FindNext => self.find_step(true),
             Action::FindPrev => self.find_step(false),

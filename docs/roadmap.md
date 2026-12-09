@@ -79,7 +79,7 @@ live in PDFium's form-fill layer, page operations were planned "through PDFium")
 | #70 | Hand tool: the first click reads the whole file for the list of comments, also on a page without any | open |
 | #15 | Fill existing forms | open – plan needed (write-path conflict) |
 | #41 | Printing: draw the live form-fill layer (`FPDF_FFLDraw`) on paper (moved from phase 1: needs #15) | open – after #15 |
-| #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate (plan: `docs/issues/15-page-organisation.md`) | in progress – rotate, delete and move done; insert, blank page, extract next |
+| #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate (plan: `docs/issues/15-page-organisation.md`) | in progress – rotate, delete, move, insert and blank page done; extract next (with #60) |
 | #60 | Save a cleaned copy without deleted and replaced content | open |
 | #61 | Typewriter: font files are read on the UI thread | done |
 | #62 | Recover unsaved changes after a crash or when Windows ends the session | open |

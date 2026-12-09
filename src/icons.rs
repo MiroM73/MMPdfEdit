@@ -93,6 +93,11 @@ const ICONS: &[(&str, &str)] = &[
         include_str!("../assets/icons/rotate-clockwise-2.svg"),
     ),
     ("delete_pages", include_str!("../assets/icons/trash.svg")),
+    (
+        "insert_pages",
+        include_str!("../assets/icons/file-import.svg"),
+    ),
+    ("blank_page", include_str!("../assets/icons/file-plus.svg")),
     ("dark_pages", include_str!("../assets/icons/moon.svg")),
     ("keep_images", include_str!("../assets/icons/photo.svg")),
 ];

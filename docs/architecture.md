@@ -868,3 +868,16 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   page, clears selection and Find (the Find is started again), asks for the outline again.
 - **Thumbnails pane** (`panes/thumbnails.rs`): `PaneState::selected` / `anchor`; Ctrl / Shift click, a right click
   menu, the Delete key while the pointer is over the pane; the operation goes into `DocEdit::request_pages`.
+- **Inserted and blank pages** (`pdf/edit/import.rs`, #16 step 3): `Source::open` / `take` run on a thread of their
+  own (`app/dialogs/insert.rs`) and produce an `ImportSet`: the chosen pages with the inheritable keys written onto
+  them (all four explicit, a missing `/CropBox` = the media box, so the root they go below cannot change them),
+  what ties them to their file cut off **before** the objects are collected (`/Parent`, `/StructParents`, `/B`,
+  `/AA`; Link / Widget / Popup annotations; `/P`, `/Popup`, `/IRT` of the others; a reference to a page, a page
+  tree node or the catalog becomes null, so a stray reference cannot pull the whole file in), numbered `1..=size`.
+  The session only adds an offset (`EditSession::inserted_state`): object numbers are **reserved** for the session
+  (`reserved`, starting at the file's highest number), the page gets a slot after those of the file, its
+  dictionary lives in `inserted`, its other objects in a `Pool` that `tail()` writes while one of its pages is
+  shown. `tail()` raises `update.max_id` to `reserved` right after `new_from_prev`, before fonts and annotations
+  take numbers. `PageOp::Insert` carries the set, `PageOp::Blank` makes a one-object set the size of the page it
+  follows as shown; undo / redo are `Set(state)` like every page operation (slots are never reused, so redo is
+  byte-identical). The UI shows the first page that came (`pages_answered`).

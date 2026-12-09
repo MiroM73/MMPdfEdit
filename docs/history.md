@@ -147,6 +147,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
   menu; a block keeps its order. Also: a copy / mark / Find over all documents no longer waits after a page
   operation, Delete over Thumbnails acts on the page in view when nothing is picked and leaves a selected
   comment or box alone; page labels are #71.
+- 2026-12-09: **Organize** (#16), step 3a: Insert Pages… (pages of another PDF, read on a thread of its own into an
+  import set, so the PDF worker never parses the other file) and Blank Page; both undoable. Checked in
+  PDF-XChange Editor (page order, count, content). Follow-ups: #72, #73.
 
 ## Open ideas
 

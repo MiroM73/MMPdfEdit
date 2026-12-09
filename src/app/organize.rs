@@ -98,7 +98,7 @@ impl App {
     }
 
     /// Asks the worker for an operation on the pages of the active document.
-    fn request_pages(&mut self, op: PageOp) {
+    pub(in crate::app) fn request_pages(&mut self, op: PageOp) {
         if self.printing_active() {
             self.info(t!("edit.error.printing"));
             return;
@@ -140,7 +140,18 @@ impl App {
         };
         let searching = doc.find.matcher.is_some();
         match reorganised {
-            Some(done) => doc.reorganised(done),
+            Some(done) => {
+                doc.reorganised(done);
+                // Pages that came (an insertion, a redo of one) are shown.
+                let (before, after) = (&done.change.before, &done.change.after);
+                if after.len() > before.len() {
+                    let first = after
+                        .order
+                        .iter()
+                        .position(|slot| !before.order.contains(slot));
+                    doc.goto = first.or(doc.goto);
+                }
+            }
             None => doc.forget_in_flight(),
         }
         doc.pane.outline = crate::panes::OutlineState::Loading;

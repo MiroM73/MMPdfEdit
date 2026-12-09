@@ -8,6 +8,8 @@ saved, and a document with such a change is marked with `*` like any unsaved one
 | What | How |
 |------|-----|
 | **Rotate** the page in view, or the pages picked in Thumbnails, a quarter turn | Organize → *Rotate Left* / *Rotate Right*, or right click a thumbnail |
+| **Insert** pages of another PDF | Organize → *Insert Pages…*: choose the file, the pages (empty = all, or `1-3, 5, 8-`) and the place (after / before the page in view, at the start, at the end); the first inserted page is shown |
+| A **blank** page | Organize → *Blank Page*: after the page in view, as large as the page it follows (as shown) |
 | **Move** pages | drag the thumbnail (or the picked ones, as a block) to the line that shows where they go; right click → *Move to Start* / *Move to End* |
 | **Delete** pages | Organize → *Delete Pages*, the *Delete* key over the Thumbnails pane (the page in view when none is picked), or right click a thumbnail → *Delete* |
 
@@ -28,5 +30,8 @@ pick the commands of the Organize tab work on the page in view. The last page of
 - A page turned here can be looked at but its **comments made before the turn cannot be changed** until the
   page is turned back; comments typed after the turn belong to the turned page and can. (Their position is
   that of the page as it was turned when they were made.)
+- Inserted pages bring their text, pictures, fonts and comments; links, form fields and bookmarks of the other
+  file are not carried. The comments that came with a page are drawn but cannot be listed or changed (#72); a
+  source file that needs a password is refused (#73).
 - An encrypted file whose permissions do not allow changing the document (*assemble*) refuses the commands.
 - While a print job of the document runs, the pages cannot be changed.

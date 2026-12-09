@@ -1,0 +1,303 @@
+//! Pages that come from another file or are made blank (#16), ready to be put into a session.
+//!
+//! The other file is read **off the worker** (`ImportSet::from_file` runs on a thread of its own):
+//! the inheritable keys of every page are written onto it, what ties it to its file (`/Parent`,
+//! structure, bookmarks' targets, links, form widgets) is cut off **before** the objects it needs
+//! are collected, and these are numbered `1..=n`. The session only adds the offset it reserves
+//! (`EditSession::insert_set`), so the worker never parses the other file.
+
+use std::collections::{BTreeMap, HashMap};
+
+use lopdf::{Dictionary, Object, ObjectId};
+
+use super::pages::inherited_raw;
+use super::{EditError, read_document};
+use crate::pdf::annot::{PageGeometry, Rotation, UserRect};
+use crate::pdf::edit_parse as parse;
+
+/// What of a page's own dictionary ties it to the file it is in.
+const PAGE_ONLY_HERE: [&[u8]; 6] = [
+    b"Parent",
+    b"StructParents",
+    b"B",
+    b"AA",
+    b"Thumb",
+    b"PieceInfo",
+];
+
+/// What of an annotation refers to other objects of its file.
+const ANNOTATION_ONLY_HERE: [&[u8]; 6] =
+    [b"P", b"Popup", b"IRT", b"Parent", b"StructParent", b"AA"];
+
+/// Annotations that are not carried over: they need what the other file has (a link's target, a
+/// field of its form, a popup of a comment that is not carried).
+const NOT_CARRIED: [&[u8]; 3] = [b"Link", b"Widget", b"Popup"];
+
+/// Pages with the objects they need, numbered `1..=size` (a page is an object of its own).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportSet {
+    /// Every object but the dictionaries of the pages.
+    pub(super) objects: BTreeMap<ObjectId, Object>,
+    /// The pages in order: their object, dictionary and what they look like.
+    pub(super) pages: Vec<ImportedPage>,
+    /// The highest number used: the ids this set takes from the document.
+    pub(super) size: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ImportedPage {
+    pub(super) id: ObjectId,
+    pub(super) dict: Dictionary,
+    pub(super) geometry: PageGeometry,
+}
+
+impl ImportSet {
+    /// One page with no content, `width` x `height` points, not turned.
+    pub fn blank(width: f32, height: f32) -> Self {
+        let mut dict = Dictionary::new();
+        dict.set("Type", Object::Name(b"Page".to_vec()));
+        dict.set(
+            "MediaBox",
+            vec![0.into(), 0.into(), width.into(), height.into()],
+        );
+        dict.set(
+            "CropBox",
+            vec![0.into(), 0.into(), width.into(), height.into()],
+        );
+        dict.set("Resources", Dictionary::new());
+        dict.set("Rotate", 0);
+        let rect = UserRect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: width,
+            y1: height,
+        };
+        Self {
+            objects: BTreeMap::new(),
+            pages: vec![ImportedPage {
+                id: (1, 0),
+                dict,
+                geometry: PageGeometry::new(rect, None, Rotation::None),
+            }],
+            size: 1,
+        }
+    }
+
+    /// The pages `pages` (0-based, in this order) of the file `bytes`. A file that needs a password
+    /// is refused (`EditError::Encrypted`); one that is damaged is read as far as it goes.
+    #[cfg(test)] // the program reads a file with `Source`, in two steps
+    pub fn from_file(
+        bytes: &[u8],
+        password: Option<&str>,
+        pages: &[usize],
+    ) -> Result<Self, EditError> {
+        Source::open(bytes, password)?.take(pages)
+    }
+
+    /// How many pages the set has.
+    pub fn len(&self) -> usize {
+        self.pages.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pages.is_empty()
+    }
+}
+
+/// A file pages are taken from.
+pub struct Source {
+    doc: lopdf::Document,
+}
+
+impl Source {
+    pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Self, EditError> {
+        let (doc, _) = read_document(bytes, password)?;
+        Ok(Self { doc })
+    }
+
+    pub fn count(&self) -> usize {
+        self.doc.get_pages().len()
+    }
+
+    /// The pages `pages` (0-based, in this order).
+    pub fn take(&self, pages: &[usize]) -> Result<ImportSet, EditError> {
+        let doc = &self.doc;
+        let ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
+        let mut copy = Copy::default();
+        let mut out = Vec::new();
+        for &page in pages {
+            let id = *ids.get(page).ok_or(EditError::NoSuchTarget)?;
+            let mut dict = doc
+                .get_dictionary(id)
+                .map_err(|e| EditError::Unreadable(e.to_string()))?
+                .clone();
+            // The page tree gives these; the page takes them along.
+            for key in [&b"Resources"[..], b"MediaBox", b"CropBox", b"Rotate"] {
+                if !dict.has(key)
+                    && let Some(value) = inherited_raw(doc, &dict, key)
+                {
+                    dict.set(key, value);
+                }
+            }
+            let geometry = parse::page_geometry(doc, &dict);
+            // Every key a page can inherit is its own: the root it goes below may hold others.
+            if !dict.has(b"MediaBox") {
+                let media = [0, 0, 612, 792].map(Object::from).to_vec();
+                dict.set("MediaBox", media);
+            }
+            if !dict.has(b"CropBox") {
+                let media = dict.get(b"MediaBox").cloned().unwrap_or(Object::Null);
+                dict.set("CropBox", media);
+            }
+            if !dict.has(b"Rotate") {
+                dict.set("Rotate", 0);
+            }
+            if !dict.has(b"Resources") {
+                dict.set("Resources", Dictionary::new());
+            }
+            for key in PAGE_ONLY_HERE {
+                dict.remove(key);
+            }
+            let annots = carried_annotations(doc, &dict);
+            dict.remove(b"Annots");
+            if !annots.is_empty() {
+                dict.set("Annots", annots);
+            }
+            let new = copy.fresh();
+            let dict = copy.rewrite_dict(doc, dict);
+            out.push(ImportedPage {
+                id: new,
+                dict,
+                geometry,
+            });
+        }
+        copy.finish(doc);
+        Ok(ImportSet {
+            size: copy.next - 1,
+            objects: copy.objects,
+            pages: out,
+        })
+    }
+}
+
+/// The annotations of a page that go along, each as a dictionary of its own (not yet numbered).
+fn carried_annotations(doc: &lopdf::Document, page: &Dictionary) -> Vec<Object> {
+    let list = page
+        .get(b"Annots")
+        .ok()
+        .and_then(|o| parse::resolve(doc, o))
+        .and_then(|o| o.as_array().ok())
+        .cloned()
+        .unwrap_or_default();
+    list.iter()
+        .filter_map(|object| {
+            let dict = parse::resolve(doc, object)?.as_dict().ok()?;
+            let kind = dict.get(b"Subtype").ok()?.as_name().ok()?;
+            if NOT_CARRIED.contains(&kind) {
+                return None;
+            }
+            let mut dict = dict.clone();
+            for key in ANNOTATION_ONLY_HERE {
+                dict.remove(key);
+            }
+            Some(Object::Dictionary(dict))
+        })
+        .collect()
+}
+
+/// Copies objects of the other file under new numbers, as many as the pages need.
+#[derive(Default)]
+struct Copy {
+    /// The next number to give (starts at 1).
+    next: u32,
+    map: HashMap<ObjectId, ObjectId>,
+    /// Objects of the other file that are numbered but not copied yet.
+    queue: Vec<ObjectId>,
+    objects: BTreeMap<ObjectId, Object>,
+}
+
+impl Copy {
+    fn fresh(&mut self) -> ObjectId {
+        self.next = self.next.max(1);
+        let id = (self.next, 0);
+        self.next += 1;
+        id
+    }
+
+    /// The new number of an object of the other file.
+    fn number(&mut self, doc: &lopdf::Document, old: ObjectId) -> Object {
+        if let Some(&new) = self.map.get(&old) {
+            return Object::Reference(new);
+        }
+        // What leads back into the page tree would carry the whole file along.
+        let leads_to_pages = doc
+            .get_dictionary(old)
+            .ok()
+            .and_then(|d| d.get(b"Type").ok()?.as_name().ok())
+            .is_some_and(|t| matches!(t, b"Page" | b"Pages" | b"Catalog"));
+        if leads_to_pages {
+            return Object::Null;
+        }
+        let new = self.fresh();
+        self.map.insert(old, new);
+        self.queue.push(old);
+        Object::Reference(new)
+    }
+
+    fn rewrite(&mut self, doc: &lopdf::Document, object: Object) -> Object {
+        match object {
+            Object::Reference(old) => self.number(doc, old),
+            Object::Array(items) => {
+                Object::Array(items.into_iter().map(|o| self.rewrite(doc, o)).collect())
+            }
+            Object::Dictionary(dict) => Object::Dictionary(self.rewrite_dict(doc, dict)),
+            Object::Stream(mut stream) => {
+                stream.dict = self.rewrite_dict(doc, stream.dict);
+                Object::Stream(stream)
+            }
+            other => other,
+        }
+    }
+
+    fn rewrite_dict(&mut self, doc: &lopdf::Document, dict: Dictionary) -> Dictionary {
+        let mut out = Dictionary::new();
+        for (key, value) in dict {
+            out.set(key, self.rewrite(doc, value));
+        }
+        out
+    }
+
+    /// Copies everything that was numbered (which numbers more, until nothing is left).
+    fn finish(&mut self, doc: &lopdf::Document) {
+        while let Some(old) = self.queue.pop() {
+            let new = self.map[&old];
+            let object = doc.get_object(old).cloned().unwrap_or(Object::Null);
+            let object = self.rewrite(doc, object);
+            self.objects.insert(new, object);
+        }
+    }
+}
+
+/// `object` with every reference moved up by `offset`.
+pub(super) fn shifted(object: Object, offset: u32) -> Object {
+    match object {
+        Object::Reference((number, generation)) => Object::Reference((number + offset, generation)),
+        Object::Array(items) => {
+            Object::Array(items.into_iter().map(|o| shifted(o, offset)).collect())
+        }
+        Object::Dictionary(dict) => Object::Dictionary(shifted_dict(dict, offset)),
+        Object::Stream(mut stream) => {
+            stream.dict = shifted_dict(stream.dict, offset);
+            Object::Stream(stream)
+        }
+        other => other,
+    }
+}
+
+pub(super) fn shifted_dict(dict: Dictionary, offset: u32) -> Dictionary {
+    let mut out = Dictionary::new();
+    for (key, value) in dict {
+        out.set(key, shifted(value, offset));
+    }
+    out
+}

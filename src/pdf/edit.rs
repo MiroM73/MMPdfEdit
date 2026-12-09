@@ -24,9 +24,11 @@ use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance}
 use crate::pdf::edit_parse as parse;
 use crate::pdf::markup;
 
+mod import;
 mod pages;
 mod scan;
 mod write;
+pub use import::{ImportSet, Source};
 pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};
 use scan::scan;
@@ -248,6 +250,16 @@ pub enum PageOp {
         pages: Vec<usize>,
         to: usize,
     },
+    /// Puts the pages of `set` before page `at` (`at` = the count: at the end).
+    Insert {
+        set: Arc<ImportSet>,
+        at: usize,
+    },
+    /// Puts a page with nothing on it before page `at`, as large as the page it follows as it is
+    /// shown (the first page for `at` = 0).
+    Blank {
+        at: usize,
+    },
     /// Goes to a state the session had (undo and redo).
     Set(PageState),
 }
@@ -338,6 +350,12 @@ impl Page {
     }
 }
 
+/// What came with the pages of one insertion.
+struct Pool {
+    slots: Vec<PageId>,
+    objects: BTreeMap<ObjectId, Object>,
+}
+
 /// Where an annotation of the base is.
 struct Slot {
     /// Index in `/Annots`.
@@ -405,6 +423,12 @@ pub struct EditSession {
     pages: Vec<Page>,
     /// How many of them the file has.
     base_pages: usize,
+    /// The dictionaries of the pages that were inserted (their slots follow those of the file).
+    inserted: BTreeMap<PageId, Dictionary>,
+    /// The objects that came with them; a set is written while one of its pages is shown.
+    pools: Vec<Pool>,
+    /// The highest object number taken by the file or by a set, so a number is never used twice.
+    reserved: u32,
     /// The pages as shown (#16) and where each slot is in them.
     state: PageState,
     view: Vec<Option<usize>>,
@@ -442,12 +466,16 @@ impl EditSession {
         // New annotations are numbered after those of the file.
         let next_key = entries.keys().next_back().map_or(1, |key| key + 1);
         let base = Arc::new(bytes);
+        let reserved = doc.max_id;
         let inc = IncrementalDocument::create_from(base.to_vec(), doc);
         let count = pages.len();
         Ok(Self {
             inc,
             base,
             base_pages: count,
+            inserted: BTreeMap::new(),
+            pools: Vec::new(),
+            reserved,
             state: PageState::identity(count),
             view: (0..count).map(Some).collect(),
             pages,
@@ -524,6 +552,14 @@ impl EditSession {
             PageOp::Rotate { pages, quarters } => self.state.rotated(pages, *quarters),
             PageOp::Delete { pages } => self.state.deleted(pages),
             PageOp::Move { pages, to } => self.state.moved(pages, *to),
+            PageOp::Insert { set, at } => self.inserted_state(set, *at),
+            PageOp::Blank { at } => {
+                let from = self.state.order.get(at.saturating_sub(1)).copied();
+                let (width, height) = from
+                    .and_then(|slot| self.view_size(self.view_of(slot)?))
+                    .unwrap_or((595.0, 842.0));
+                self.inserted_state(&ImportSet::blank(width, height), *at)
+            }
             PageOp::Set(state) => self.is_valid(state).then(|| state.clone()),
         }
         .ok_or(EditError::NoSuchTarget)?;
@@ -533,6 +569,44 @@ impl EditSession {
             before,
             after: next,
         })
+    }
+
+    /// The state with the pages of `set` before page `at`; the set is taken into the session.
+    fn inserted_state(&mut self, set: &ImportSet, at: usize) -> Option<PageState> {
+        if at > self.state.len() || set.is_empty() {
+            return None;
+        }
+        let offset = self.reserved;
+        self.reserved += set.size;
+        let mut slots = Vec::new();
+        let mut objects = BTreeMap::new();
+        for (&(number, generation), object) in &set.objects {
+            objects.insert(
+                (number + offset, generation),
+                import::shifted(object.clone(), offset),
+            );
+        }
+        for page in &set.pages {
+            let slot = self.pages.len();
+            let dict = import::shifted_dict(page.dict.clone(), offset);
+            self.pages.push(Page {
+                id: (page.id.0 + offset, page.id.1),
+                geometry: page.geometry,
+                annots: dict
+                    .get(b"Annots")
+                    .ok()
+                    .and_then(|o| o.as_array().ok())
+                    .cloned()
+                    .unwrap_or_default(),
+                array: None,
+            });
+            self.inserted.insert(slot, dict);
+            slots.push(slot);
+        }
+        let mut next = self.state.clone();
+        next.order.splice(at..at, slots.iter().copied());
+        self.pools.push(Pool { slots, objects });
+        Some(next)
     }
 
     /// Whether `state` names pages of this session only, each once.
@@ -846,6 +920,10 @@ impl EditSession {
         use std::collections::btree_map::Entry as Map;
         match dicts.entry(slot) {
             Map::Occupied(found) => Ok(found.into_mut()),
+            Map::Vacant(empty) if slot >= self.base_pages => {
+                let dict = self.inserted.get(&slot).ok_or(EditError::NoSuchTarget)?;
+                Ok(empty.insert(dict.clone()))
+            }
             Map::Vacant(empty) => {
                 let dict = self
                     .inc
@@ -887,6 +965,8 @@ impl EditSession {
         }
 
         let mut update = Document::new_from_prev(self.inc.get_prev_documents());
+        // The numbers of the inserted pages are taken; what is made now comes after them.
+        update.max_id = update.max_id.max(self.reserved);
         // A hybrid file's extra table belongs to its own section only.
         update.trailer.remove(b"XRefStm");
         let fonts = self.embed_fonts(&mut update, &written)?;
@@ -942,6 +1022,14 @@ impl EditSession {
         if rebuilt_tree {
             self.write_tree(&mut update, &mut dicts)?;
         }
+        // What the inserted pages need (a set whose pages are all away is not written).
+        for pool in &self.pools {
+            if pool.slots.iter().any(|&slot| self.view_of(slot).is_some()) {
+                for (&id, object) in &pool.objects {
+                    update.set_object(id, object.clone());
+                }
+            }
+        }
         for (&slot, &turn) in &self.state.turn {
             let degrees = self.pages[slot].geometry.rotate.plus(turn).degrees();
             self.page_dict(&mut dicts, slot)?.set("Rotate", degrees);
@@ -981,6 +1069,10 @@ impl EditSession {
         for &slot in &self.state.order {
             let id = self.pages[slot].id;
             kids.push(Object::Reference(id));
+            if slot >= self.base_pages {
+                self.page_dict(dicts, slot)?.set("Parent", root);
+                continue;
+            }
             let old = prev.get_dictionary(id).map_err(damaged)?;
             if old.get(b"Parent").and_then(Object::as_reference).ok() == Some(root) {
                 continue;
@@ -1037,3 +1129,7 @@ mod tests;
 #[cfg(test)]
 #[path = "edit_page_tests.rs"]
 mod page_tests;
+
+#[cfg(test)]
+#[path = "edit_insert_tests.rs"]
+mod insert_tests;
