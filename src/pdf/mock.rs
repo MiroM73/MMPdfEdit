@@ -124,6 +124,8 @@ impl PdfBackend for MockBackend {
         Ok(EditInfo {
             annots: loaded.session.annotations(),
             certified: loaded.session.certified(),
+            pages_allowed: true,
+            pages: loaded.session.page_state().clone(),
             stamp: loaded.stamp,
         })
     }
@@ -132,6 +134,7 @@ impl PdfBackend for MockBackend {
         self.docs.lock().unwrap().push(format!("edit {doc}"));
         Ok(Edited {
             applied: Vec::new(),
+            reorganised: None,
             pages: vec![0],
             meta: Vec::new(),
         })

@@ -60,6 +60,21 @@ impl Rotation {
         }
     }
 
+    /// `/Rotate` as a number.
+    pub fn degrees(self) -> i64 {
+        match self {
+            Self::None => 0,
+            Self::Quarter => 90,
+            Self::Half => 180,
+            Self::ThreeQuarters => 270,
+        }
+    }
+
+    /// Turned further by `degrees` (a multiple of 90) clockwise.
+    pub fn plus(self, degrees: u16) -> Self {
+        Self::from_degrees(self.degrees() + i64::from(degrees))
+    }
+
     /// The `/Matrix` of an appearance stream that keeps its content upright on a page turned this
     /// way: the content is turned the other way round in user space. The translation is left to the
     /// reader, which fits the turned bounding box into the annotation rectangle.
@@ -206,6 +221,16 @@ impl Annot {
             Self::Markup(markup) => markup.page,
             Self::Note(note) => note.page,
             Self::Other(other) => other.page,
+        }
+    }
+
+    /// Moves the annotation to another page (0-based).
+    pub fn set_page(&mut self, page: usize) {
+        match self {
+            Self::Text(text) => text.page = page,
+            Self::Markup(markup) => markup.page = page,
+            Self::Note(note) => note.page = page,
+            Self::Other(other) => other.page = page,
         }
     }
 

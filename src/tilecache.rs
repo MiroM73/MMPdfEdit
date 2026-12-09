@@ -44,6 +44,19 @@ impl<K: Hash + Eq + Copy, V> TileCache<K, V> {
         self.map.keys()
     }
 
+    /// Gives the entries other keys (`None` drops one); the order of use stays. Several entries
+    /// must not get the same key.
+    pub fn rekey(&mut self, mut key: impl FnMut(&K) -> Option<K>) {
+        let old = std::mem::take(&mut self.map);
+        self.bytes = 0;
+        for (was, entry) in old {
+            if let Some(now) = key(&was) {
+                self.bytes += entry.bytes;
+                self.map.insert(now, entry);
+            }
+        }
+    }
+
     /// Whether the entry is there (does not count as a use).
     pub fn contains(&self, key: &K) -> bool {
         self.map.contains_key(key)
@@ -119,6 +132,23 @@ mod tests {
         c.insert(2, "huge", 50);
         assert!(c.contains(&2) && !c.contains(&1));
         assert_eq!((c.len(), c.bytes()), (1, 50));
+    }
+
+    #[test]
+    fn rekeying_moves_entries_and_drops_those_without_a_new_key() {
+        let mut cache = TileCache::new(100);
+        cache.insert(1, "one", 10);
+        cache.insert(2, "two", 10);
+        cache.insert(3, "three", 10);
+        // 2 is used last, so 1 goes first when the budget is short.
+        cache.get(&2);
+        cache.rekey(|&k| (k != 3).then_some(k + 10));
+        assert_eq!((cache.len(), cache.bytes()), (2, 20));
+        assert!(cache.contains(&11) && cache.contains(&12) && !cache.contains(&3));
+        cache.budget = 25;
+        cache.insert(20, "new", 10);
+        assert!(!cache.contains(&11), "the least recently used goes first");
+        assert!(cache.contains(&12));
     }
 
     #[test]

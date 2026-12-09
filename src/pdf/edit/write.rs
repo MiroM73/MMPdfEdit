@@ -6,12 +6,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use lopdf::{Dictionary, Object, ObjectId, StringFormat, dictionary};
 
-use super::{Entry, Page};
+use super::{Entry, PageRef};
 use crate::pdf::annot::{FreeText, Markup, MarkupKind, Rotation, StickyNote, UserRect};
 use crate::pdf::markup::{NOTE_FLAGS, note_rect, quad_points};
 
 /// The dictionary to start from: the original one (keys we do not set are kept) or a new one.
-fn start(entry: &Entry, page: &Page) -> Dictionary {
+fn start(entry: &Entry, page: &PageRef) -> Dictionary {
     match &entry.slot {
         Some(slot) => slot.dict.clone(),
         None => dictionary! {
@@ -53,7 +53,7 @@ fn rect_array(r: UserRect) -> Vec<Object> {
 }
 
 /// An annotation whose comment alone changed: its look, appearance included, stays as it is.
-pub(super) fn comment_dictionary(entry: &Entry, page: &Page, comment: &str) -> Dictionary {
+pub(super) fn comment_dictionary(entry: &Entry, page: &PageRef, comment: &str) -> Dictionary {
     let mut dict = start(entry, page);
     set_comment(&mut dict, entry, comment);
     dict
@@ -63,7 +63,7 @@ pub(super) fn comment_dictionary(entry: &Entry, page: &Page, comment: &str) -> D
 pub(super) fn markup_dictionary(
     entry: &Entry,
     markup: &Markup,
-    page: &Page,
+    page: &PageRef,
     ap: ObjectId,
     rect: UserRect,
 ) -> Dictionary {
@@ -96,7 +96,7 @@ pub(super) fn markup_dictionary(
 pub(super) fn note_dictionary(
     entry: &Entry,
     note: &StickyNote,
-    page: &Page,
+    page: &PageRef,
     ap: ObjectId,
 ) -> Dictionary {
     let mut dict = start(entry, page);
@@ -119,7 +119,7 @@ pub(super) fn note_dictionary(
 pub(super) fn dictionary_of(
     entry: &Entry,
     note: &FreeText,
-    page: &Page,
+    page: &PageRef,
     ap: ObjectId,
 ) -> Dictionary {
     let mut dict = start(entry, page);

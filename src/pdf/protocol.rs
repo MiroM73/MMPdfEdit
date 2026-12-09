@@ -1,9 +1,10 @@
 //! What the UI and the PDF worker say to each other: the jobs, their answers, and the answer
 //! that reports a job as failed.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 
 use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded, Snapshot, Stamp};
 use super::text::{Copied, Matcher, PageFound, PageText};
@@ -141,6 +142,46 @@ pub(super) struct Job {
     pub(super) request: Request,
     pub(super) priority: Priority,
     pub(super) cancel: CancelToken,
+    /// The page layout of the document the UI had when it sent a request that names pages (0 for
+    /// the others). See [`Layouts`].
+    pub(super) layout: u32,
+}
+
+/// The page layout of every document, counted up by each page operation (#16). A job that names
+/// pages and was sent before the pages changed would name other pages when it runs after the
+/// change: the worker drops it (it never answers), and the UI forgets what it waited for when the
+/// pages change.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Layouts(Arc<Mutex<HashMap<DocId, u32>>>);
+
+impl Layouts {
+    pub(super) fn of(&self, doc: DocId) -> u32 {
+        self.0
+            .lock()
+            .map_or(0, |map| map.get(&doc).copied().unwrap_or(0))
+    }
+
+    /// The pages of `doc` are about to change.
+    pub(super) fn bump(&self, doc: DocId) {
+        if let Ok(mut map) = self.0.lock() {
+            *map.entry(doc).or_insert(0) += 1;
+        }
+    }
+}
+
+impl Request {
+    /// The document of a request whose pages are numbered as the UI sees them: `Some` for jobs
+    /// that name pages (they go stale when the pages change).
+    pub(super) fn page_bound(&self) -> Option<DocId> {
+        match self {
+            Self::Render(spec) | Self::Thumbnail(spec) => Some(spec.doc),
+            Self::Outline { doc }
+            | Self::PageText { doc, .. }
+            | Self::CopyText { doc, .. }
+            | Self::Find { doc, .. } => Some(*doc),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug)]

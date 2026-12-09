@@ -15,7 +15,7 @@ use lopdf::{StringFormat, dictionary};
 
 const SLOVAK: &str = "Čťľňĺŕôžšď ČŤĽŇĹŔÔŽŠĎ";
 
-fn font() -> Font {
+pub(super) fn font() -> Font {
     let fonts = FontDefinitions::default();
     let bytes = fonts.font_data["Ubuntu-Light"]
         .font
@@ -25,11 +25,11 @@ fn font() -> Font {
     Font::new(Arc::new(bytes), 0).unwrap()
 }
 
-fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> TextRect {
+pub(super) fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> TextRect {
     TextRect { x0, y0, x1, y1 }
 }
 
-fn note(page: usize, text: &str) -> Annot {
+pub(super) fn note(page: usize, text: &str) -> Annot {
     Annot::Text(FreeText {
         page,
         rect: rect(30.0, 40.0, 190.0, 60.0),
@@ -42,13 +42,13 @@ fn note(page: usize, text: &str) -> Annot {
     })
 }
 
-fn text(annot: &Annot) -> &FreeText {
+pub(super) fn text(annot: &Annot) -> &FreeText {
     annot.as_text().expect("a text box")
 }
 
 /// `pages` pages of 300 x 200 with a black square. Rotation and crop box sit on the `/Pages` node,
 /// as scanners write them.
-fn document(pages: usize, rotate: i64) -> Document {
+pub(super) fn document(pages: usize, rotate: i64) -> Document {
     let mut doc = Document::with_version("1.7");
     let root = doc.new_object_id();
     let mut kids = Vec::new();
@@ -83,13 +83,13 @@ fn document(pages: usize, rotate: i64) -> Document {
     doc
 }
 
-fn saved(mut doc: Document) -> Vec<u8> {
+pub(super) fn saved(mut doc: Document) -> Vec<u8> {
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes).unwrap();
     bytes
 }
 
-fn modern(mut doc: Document) -> Vec<u8> {
+pub(super) fn modern(mut doc: Document) -> Vec<u8> {
     let mut bytes = Vec::new();
     let options = SaveOptions::builder()
         .use_object_streams(true)
@@ -99,7 +99,7 @@ fn modern(mut doc: Document) -> Vec<u8> {
     bytes
 }
 
-fn encrypted(aes256: bool, user: &str, permissions: Permissions) -> Vec<u8> {
+pub(super) fn encrypted(aes256: bool, user: &str, permissions: Permissions) -> Vec<u8> {
     let mut doc = document(2, 0);
     let key = [9u8; 32];
     let filter: Arc<dyn CryptFilter> = if aes256 {
@@ -166,13 +166,13 @@ fn by_hand(annots: &str, objects: &[&str], free: usize) -> Vec<u8> {
     out
 }
 
-fn session(base: &[u8], password: Option<&str>) -> EditSession {
+pub(super) fn session(base: &[u8], password: Option<&str>) -> EditSession {
     let mut session = EditSession::load(base.to_vec(), password).unwrap();
     session.add_font(font());
     session
 }
 
-fn whole(session: &mut EditSession) -> Vec<u8> {
+pub(super) fn whole(session: &mut EditSession) -> Vec<u8> {
     let mut bytes = session.base().to_vec();
     bytes.extend(session.tail().unwrap().bytes);
     bytes
@@ -180,15 +180,15 @@ fn whole(session: &mut EditSession) -> Vec<u8> {
 
 /// What PDFium says about a file: the page count, and for `page` its size, the number of
 /// annotations and the pixels without and with them.
-struct Seen {
-    pages: usize,
-    size: (f32, f32),
-    annots: usize,
-    bare: Vec<u8>,
-    drawn: Vec<u8>,
+pub(super) struct Seen {
+    pub pages: usize,
+    pub size: (f32, f32),
+    pub annots: usize,
+    pub bare: Vec<u8>,
+    pub drawn: Vec<u8>,
 }
 
-fn look(bytes: &[u8], password: Option<&str>, page: usize) -> Option<Seen> {
+pub(super) fn look(bytes: &[u8], password: Option<&str>, page: usize) -> Option<Seen> {
     let _engine = lock_engine();
     if let Err(e) = PdfiumBackend::load() {
         eprintln!("skipped, no PDFium: {e}");
@@ -215,7 +215,7 @@ fn look(bytes: &[u8], password: Option<&str>, page: usize) -> Option<Seen> {
     })
 }
 
-fn dark(pixels: &[u8]) -> usize {
+pub(super) fn dark(pixels: &[u8]) -> usize {
     pixels.chunks(4).filter(|p| p[1] < 100).count()
 }
 

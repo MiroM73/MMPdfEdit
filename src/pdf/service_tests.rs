@@ -482,3 +482,46 @@ fn comments_are_listed_through_the_worker() {
     };
     assert!(result.is_err());
 }
+
+/// A job that names pages and was sent before a page operation is not run after it (#16): the
+/// pages it names are others by then. A job sent after the operation runs.
+#[test]
+fn jobs_sent_before_a_page_operation_are_dropped() {
+    use crate::pdf::edit::{PageOp, PageState};
+    let (gate_tx, gate_rx) = channel::<()>();
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let backend = MockBackend {
+        gate: Some(Mutex::new(gate_rx)),
+        log: log.clone(),
+        ..Default::default()
+    };
+    let mut svc = PdfService::start(move || Ok(backend), || {});
+    let doc = svc.open("a.pdf".into(), None);
+    wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
+    // The worker is busy with the first one; the others wait behind it.
+    svc.render(spec(doc, 0, 1, 1), Priority::High);
+    thread::sleep(Duration::from_millis(100));
+    svc.render(spec(doc, 1, 1, 1), Priority::Normal);
+    svc.thumbnail(spec(doc, 2, 1, 1));
+    svc.page_text(doc, 1);
+    svc.edit(doc, EditOp::Pages(PageOp::Set(PageState::identity(3))));
+    svc.render(spec(doc, 2, 1, 1), Priority::Normal);
+    gate_tx.send(()).unwrap();
+    wait_for(&svc, |r| matches!(r, Response::Edited { .. }));
+    wait_for(
+        &svc,
+        |r| matches!(r, Response::Rendered { spec, .. } if spec.page == 2),
+    );
+    thread::sleep(Duration::from_millis(100));
+    // Page 0 ran before the operation, page 2 after it; the ones sent before it never ran.
+    assert_eq!(*log.lock().unwrap(), vec![0, 2]);
+    while let Some(answer) = svc.poll() {
+        assert!(
+            !matches!(
+                answer,
+                Response::Thumbnail { .. } | Response::PageText { .. }
+            ),
+            "{answer:?}"
+        );
+    }
+}

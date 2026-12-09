@@ -7,7 +7,10 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use crate::pdf::annot::{Access, Annot, FreeText};
-use crate::pdf::edit::{AnnotKey, Applied, Change, EditError, EditInfo, Edited, Meta, Stamp};
+use crate::pdf::edit::{
+    AnnotKey, Applied, Change, EditError, EditInfo, Edited, Meta, PageChange, PageOp, PageState,
+    Reorganised, Stamp,
+};
 use crate::undo::{Cost, UndoStack};
 
 mod comments;
@@ -26,12 +29,16 @@ pub enum Out {
         changes: Vec<Change>,
     },
     Hide(Option<AnnotKey>),
+    /// An operation on the pages (#16).
+    Pages(PageOp),
 }
 
-/// One step of the history: what a group of changes did.
+/// One step of the history: what a group of changes did, or what a page operation did (then
+/// there are no changes).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Step {
     pub changes: Vec<Applied>,
+    pub pages: Option<PageChange>,
 }
 
 impl Cost for Step {
@@ -48,7 +55,11 @@ impl Cost for Step {
             .iter()
             .map(|c| std::mem::size_of::<Applied>() + heap(&c.before) + heap(&c.after))
             .sum();
-        std::mem::size_of::<Step>() + changes
+        let pages = self.pages.as_ref().map_or(0, |p| {
+            let state = |s: &PageState| s.order.len() * 8 + s.turn.len() * 16;
+            state(&p.before) + state(&p.after)
+        });
+        std::mem::size_of::<Step>() + changes + pages
     }
 }
 
@@ -60,6 +71,8 @@ enum Waiting {
     Undo(Step),
     Redo(Step),
     Hide,
+    /// An operation on the pages, made by the user.
+    Pages,
     /// A sticky note placed on the page: its comment is opened in the pane when it is there.
     Place,
 }
@@ -98,8 +111,15 @@ pub struct DocEdit {
     /// A change made meanwhile starts from it, not from the older value in `notes`.
     pending: HashMap<AnnotKey, Option<Annot>>,
     outbox: Vec<(Out, Waiting)>,
-    /// The text boxes as the file on disk has them.
+    /// The text boxes and the pages as the file on disk has them.
     saved: Saved,
+    /// The pages as the worker has them (#16).
+    pub pages: PageState,
+    /// The permissions of the file allow changing its pages (known once the session is ready).
+    pub pages_allowed: bool,
+    /// The last answer was the answer to a page operation: the document forgets what it waited
+    /// for. Taken by `take_pages_answered`.
+    pages_answered: bool,
     /// Size and time of that file: a save replaces it only while they are the same.
     pub stamp: Stamp,
     /// A click of the typewriter and an action of the pane made before the session was ready:
@@ -120,8 +140,12 @@ pub struct DocEdit {
     swallow_click: bool,
 }
 
-/// The annotations of a document, as they are written to its file.
-pub type Saved = BTreeMap<AnnotKey, Annot>;
+/// What the file on disk has of the document: the annotations and the pages.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Saved {
+    notes: BTreeMap<AnnotKey, Annot>,
+    pages: PageState,
+}
 
 /// How much memory the history of one document may take.
 const HISTORY_BYTES: usize = 4 * 1024 * 1024;
@@ -139,7 +163,10 @@ impl Default for DocEdit {
             sent_keys: VecDeque::new(),
             pending: HashMap::new(),
             outbox: Vec::new(),
-            saved: Saved::new(),
+            saved: Saved::default(),
+            pages: PageState::default(),
+            pages_allowed: true,
+            pages_answered: false,
             stamp: None,
             queued: Vec::new(),
             picked: None,
@@ -182,7 +209,7 @@ impl DocEdit {
             }
             let keys = match &out {
                 Out::Apply { changes } => changes.iter().filter_map(|c| c.key).collect(),
-                Out::Hide(_) => Vec::new(),
+                Out::Hide(_) | Out::Pages(_) => Vec::new(),
             };
             self.sent_keys.push_back(keys);
             self.waiting.push_back(waiting);
@@ -235,6 +262,8 @@ impl DocEdit {
     pub fn ready(&mut self, info: EditInfo) {
         self.phase = Phase::Ready;
         self.stamp = info.stamp;
+        self.pages = info.pages;
+        self.pages_allowed = info.pages_allowed;
         self.restricted = info
             .annots
             .iter()
@@ -258,10 +287,14 @@ impl DocEdit {
 
     /// The text boxes as the worker has them now (as far as it answered).
     pub fn current(&self) -> Saved {
-        self.notes
-            .iter()
-            .map(|(&key, n)| (key, n.annot.clone()))
-            .collect()
+        Saved {
+            notes: self
+                .notes
+                .iter()
+                .map(|(&key, n)| (key, n.annot.clone()))
+                .collect(),
+            pages: self.pages.clone(),
+        }
     }
 
     /// The file on disk has these boxes now.
@@ -284,11 +317,12 @@ impl DocEdit {
             .map(|(_, waiting)| waiting)
             .chain(&self.waiting)
             .any(|waiting| !matches!(waiting, Waiting::Hide));
-        let differs = self.notes.len() != self.saved.len()
+        let differs = self.notes.len() != self.saved.notes.len()
+            || self.pages != self.saved.pages
             || self
                 .notes
                 .iter()
-                .any(|(key, n)| self.saved.get(key) != Some(&n.annot));
+                .any(|(key, n)| self.saved.notes.get(key) != Some(&n.annot));
         typed || self.comment_unsaved() || on_its_way || differs
     }
 
@@ -352,6 +386,10 @@ impl DocEdit {
 
     /// Queues a request that changes annotations and remembers the values it asks for.
     fn push_apply(&mut self, changes: Vec<Change>, waiting: Waiting) {
+        // The pages are about to change: what is asked now names pages as they were.
+        if self.pages_pending() && !matches!(waiting, Waiting::Undo(_) | Waiting::Redo(_)) {
+            return;
+        }
         for change in &changes {
             if let Some(key) = change.key {
                 self.pending.insert(key, change.after.clone());
@@ -373,13 +411,60 @@ impl DocEdit {
     fn changing(&self, key: AnnotKey) -> bool {
         let queued = self.outbox.iter().any(|(out, _)| match out {
             Out::Apply { changes } => changes.iter().any(|c| c.key == Some(key)),
-            Out::Hide(_) => false,
+            Out::Hide(_) | Out::Pages(_) => false,
         });
         queued || self.sent_keys.iter().any(|keys| keys.contains(&key))
     }
 
     fn hide(&mut self, key: Option<AnnotKey>) {
         self.outbox.push((Out::Hide(key), Waiting::Hide));
+    }
+
+    /// An operation on the pages is queued or on its way.
+    pub fn pages_pending(&self) -> bool {
+        let queued = self
+            .outbox
+            .iter()
+            .any(|(out, _)| matches!(out, Out::Pages(_)));
+        let sent = self.waiting.iter().any(|waiting| match waiting {
+            Waiting::Pages => true,
+            Waiting::Undo(step) | Waiting::Redo(step) => step.pages.is_some(),
+            _ => false,
+        });
+        queued || sent
+    }
+
+    /// Asks for an operation on the pages (view indexes). It waits for the session when there is
+    /// none yet. `false`: refused, something is on its way (nothing is lost: the user tries
+    /// again).
+    pub fn request_pages(&mut self, op: PageOp) -> bool {
+        if self.phase != Phase::Ready {
+            self.queued.retain(|q| !matches!(q, Queued::Pages(_)));
+            self.queued.push(Queued::Pages(op));
+            return true;
+        }
+        self.finish_all();
+        // A box being typed was sent first; now the pages go.
+        if !self.settled_but_typing() {
+            return false;
+        }
+        self.outbox.push((Out::Pages(op), Waiting::Pages));
+        true
+    }
+
+    /// The last answer was that of a page operation (also a refused one): the pictures and
+    /// requests that named pages are of no use. Reading it resets it.
+    pub fn take_pages_answered(&mut self) -> bool {
+        std::mem::take(&mut self.pages_answered)
+    }
+
+    /// Nothing is on its way except what the finished box and comment put into the outbox.
+    fn settled_but_typing(&self) -> bool {
+        self.waiting.is_empty()
+            && self
+                .outbox
+                .iter()
+                .all(|(out, _)| matches!(out, Out::Apply { .. } | Out::Hide(_)))
     }
 
     /// Nothing is on its way: the history is complete.
@@ -408,6 +493,11 @@ impl DocEdit {
         }
         if let Some(step) = self.history.pop_undo() {
             self.deselect();
+            if let Some(change) = &step.pages {
+                let op = PageOp::Set(change.before.clone());
+                self.outbox.push((Out::Pages(op), Waiting::Undo(step)));
+                return;
+            }
             let changes = step.changes.iter().rev();
             let changes = changes
                 .map(|c| Change {
@@ -427,6 +517,11 @@ impl DocEdit {
         }
         if let Some(step) = self.history.pop_redo() {
             self.deselect();
+            if let Some(change) = &step.pages {
+                let op = PageOp::Set(change.after.clone());
+                self.outbox.push((Out::Pages(op), Waiting::Redo(step)));
+                return;
+            }
             let changes = step
                 .changes
                 .iter()
@@ -451,6 +546,8 @@ impl DocEdit {
                 self.pending.remove(&key);
             }
         }
+        self.pages_answered |= matches!(&waiting, Some(Waiting::Pages))
+            || matches!(&waiting, Some(Waiting::Undo(s) | Waiting::Redo(s)) if s.pages.is_some());
         let Ok(edited) = result else {
             match waiting {
                 Some(Waiting::Undo(step)) => self.history.push_undo(step),
@@ -464,6 +561,19 @@ impl DocEdit {
             }
             return None;
         };
+        if let Some(done) = &edited.reorganised {
+            self.reorganised(done);
+            match waiting {
+                Some(Waiting::Undo(step)) => self.history.push_redo(step),
+                Some(Waiting::Redo(step)) => self.history.push_undo(step),
+                Some(Waiting::Pages) => self.history.push(Step {
+                    changes: Vec::new(),
+                    pages: Some(done.change.clone()),
+                }),
+                _ => {}
+            }
+            return None;
+        }
         if edited.applied.is_empty() {
             return None;
         }
@@ -487,7 +597,10 @@ impl DocEdit {
                     .cloned()
                     .collect();
                 if !changes.is_empty() {
-                    self.history.push(Step { changes });
+                    self.history.push(Step {
+                        changes,
+                        pages: None,
+                    });
                 }
                 // A new box stays selected, to move or restyle it.
                 if let [one] = &edited.applied[..]
@@ -498,7 +611,7 @@ impl DocEdit {
                     self.active = Active::Selected(one.key);
                 }
             }
-            Some(Waiting::Hide) | None => {}
+            Some(Waiting::Hide | Waiting::Pages) | None => {}
         }
         // Not on redo: only a note just placed takes the focus.
         if placed && let [one] = &edited.applied[..] {
@@ -506,6 +619,43 @@ impl DocEdit {
             self.focus_comment = Some(one.key);
         }
         None
+    }
+
+    /// The pages changed: the annotations are those of the pages as they are now.
+    fn reorganised(&mut self, done: &Reorganised) {
+        self.pages = done.change.after.clone();
+        self.restricted = done
+            .annots
+            .iter()
+            .filter(|a| a.access != Access::Full)
+            .map(|a| (a.key, a.access))
+            .collect();
+        self.notes = done
+            .annots
+            .iter()
+            .map(|a| {
+                let note = Note {
+                    annot: a.annot.clone(),
+                    access: a.access,
+                    meta: a.meta.clone(),
+                };
+                (a.key, note)
+            })
+            .collect();
+        self.active = Active::Idle;
+        if self
+            .picked
+            .is_some_and(|key| !self.notes.contains_key(&key))
+        {
+            self.picked = None;
+        }
+        if self
+            .comment
+            .as_ref()
+            .is_some_and(|draft| !self.notes.contains_key(&draft.key))
+        {
+            self.comment = None;
+        }
     }
 
     /// One annotation as the worker has it now.

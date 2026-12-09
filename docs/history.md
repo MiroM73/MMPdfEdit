@@ -138,6 +138,11 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-09: the **Hand** tool picks comments too: a click outlines the comment and selects its row in the
   Comments pane, Delete removes it, a right click opens its menu (colours, Edit comment, Delete). The file is
   read for editing only when something is changed; a drag still scrolls (#68).
+- 2026-12-09: **Organize** (#16), step 1: Rotate Left / Right and Delete Pages (Organize tab, Thumbnails context
+  menu and Delete key, Ctrl / Shift click picks pages), undoable and unsaved-marked. Written into the same
+  incremental update as the annotations (a flat page tree, `/Rotate`), PDFium only reloads it; the page model
+  with stable page slots, the undo history shared with the annotations and the renumbering of tiles,
+  thumbnails and text are in `docs/architecture.md`. Plan: `docs/issues/15-page-organisation.md`.
 
 ## Open ideas
 

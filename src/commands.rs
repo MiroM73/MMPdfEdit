@@ -125,6 +125,9 @@ pub enum Action {
     SelectTextTool,
     SelectAll,
     SelectPage,
+    RotateLeft,
+    RotateRight,
+    DeletePages,
     Find,
     FindNext,
     FindPrev,
@@ -158,6 +161,8 @@ pub struct CommandState {
     pub sticky_note: bool,
     /// The document has changes that are not saved (and no save is on its way).
     pub can_save: bool,
+    /// The permissions of the document allow changing its pages (#16).
+    pub pages_allowed: bool,
     /// There is a change to undo / redo.
     pub can_undo: bool,
     pub can_redo: bool,
@@ -299,6 +304,10 @@ fn is_sticky_note(s: &CommandState) -> bool {
 
 fn can_save(s: &CommandState) -> bool {
     s.can_save
+}
+
+fn can_organize(s: &CommandState) -> bool {
+    s.has_document && s.pages_allowed
 }
 
 fn can_undo(s: &CommandState) -> bool {
@@ -823,6 +832,39 @@ pub const COMMANDS: &[Command] = &[
         windows_only,
         None,
         Action::DefaultApp,
+    ),
+    cmd(
+        "pages.rotate_left",
+        "organize.rotate_left",
+        "rotate_left",
+        Tab::Organize,
+        "group.pages",
+        None,
+        can_organize,
+        None,
+        Action::RotateLeft,
+    ),
+    cmd(
+        "pages.rotate_right",
+        "organize.rotate_right",
+        "rotate_right",
+        Tab::Organize,
+        "group.pages",
+        None,
+        can_organize,
+        None,
+        Action::RotateRight,
+    ),
+    cmd(
+        "pages.delete",
+        "organize.delete",
+        "delete_pages",
+        Tab::Organize,
+        "group.pages",
+        None,
+        can_organize,
+        None,
+        Action::DeletePages,
     ),
 ];
 

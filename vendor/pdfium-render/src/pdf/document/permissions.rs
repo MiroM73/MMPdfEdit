@@ -83,6 +83,19 @@ impl<'a> PdfPermissions<'a> {
             .contains(FpdfPermissions::CAN_ANNOTATE_AND_FORM_FILL_BIT_6)
     }
 
+    /// MM PdfEdit patch: may pages be inserted, rotated or deleted. Like the method of the same
+    /// meaning below, but also for the security handlers of revision 5 and 6 (AES-256): from
+    /// revision 3 on the "assemble" bit allows it, and so does "modify" (bit 4); revision 2 has
+    /// the latter only.
+    pub fn assemble_bit(&self) -> bool {
+        let permissions = self.get_permissions_bits();
+        let modify = permissions.contains(FpdfPermissions::CAN_MODIFY_BIT_4);
+        match self.security_handler_revision() {
+            Ok(PdfSecurityHandlerRevision::Revision2) => modify,
+            _ => modify || permissions.contains(FpdfPermissions::V3_CAN_ASSEMBLE_DOCUMENT_BIT_11),
+        }
+    }
+
     /// Returns the revision of the standard security handler used by the containing [PdfDocument].
     /// As of PDF version 1.7, possible revision numbers are 2, 3, or 4.
     pub fn security_handler_revision(&self) -> Result<PdfSecurityHandlerRevision, PdfiumError> {

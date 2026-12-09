@@ -87,6 +87,12 @@ const ICONS: &[(&str, &str)] = &[
     ("hand", include_str!("../assets/icons/hand.svg")),
     ("select_all", include_str!("../assets/icons/select-all.svg")),
     ("select_page", include_str!("../assets/icons/file-text.svg")),
+    ("rotate_left", include_str!("../assets/icons/rotate-2.svg")),
+    (
+        "rotate_right",
+        include_str!("../assets/icons/rotate-clockwise-2.svg"),
+    ),
+    ("delete_pages", include_str!("../assets/icons/trash.svg")),
     ("dark_pages", include_str!("../assets/icons/moon.svg")),
     ("keep_images", include_str!("../assets/icons/photo.svg")),
 ];

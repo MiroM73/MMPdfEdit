@@ -8,6 +8,8 @@ use std::ops::Range;
 use eframe::egui;
 
 use super::{PaneAction, PaneContext, PaneState, SidePane};
+use crate::editing::DocEdit;
+use crate::pdf::edit::PageOp;
 use crate::pdf::{DocId, PageSize, RenderSpec, Tile};
 use crate::t;
 
@@ -109,8 +111,11 @@ impl SidePane for Thumbnails {
             revisions,
             state,
             thumbs_wanted,
+            edit,
+            printing,
             ..
         } = ctx;
+        let printing = *printing;
         let (doc, current) = (*doc, *current_page);
         let available = ui.available_width();
         let width = thumb_width(available);
@@ -120,6 +125,8 @@ impl SidePane for Thumbnails {
         keep_one_size(state, width_px);
 
         let mut go_to = None;
+        let count = pages.len();
+        let mut organize = None;
         egui::ScrollArea::vertical()
             .id_salt(("thumbnails", doc))
             .auto_shrink([false, false])
@@ -168,8 +175,18 @@ impl SidePane for Thumbnails {
                         egui::Sense::CLICK,
                     );
                     if response.clicked() {
-                        go_to = Some(page);
+                        let keys = ui.input(|i| i.modifiers);
+                        pick(state, page, keys);
+                        // Picking more pages is not a jump.
+                        if !(keys.command || keys.shift) {
+                            go_to = Some(page);
+                        }
                     }
+                    if response.secondary_clicked() && !state.selected.contains(&page) {
+                        state.selected = [page].into();
+                        state.anchor = Some(page);
+                    }
+                    let picked = state.selected.contains(&page);
                     paint_thumb(
                         ui,
                         state,
@@ -177,13 +194,84 @@ impl SidePane for Thumbnails {
                         &spec,
                         picture,
                         cell,
-                        page == current,
+                        (page == current, picked),
                         &response,
                     );
+                    let allowed = edit.pages_allowed && !printing;
+                    let all = state.selected.len() >= count;
+                    response.context_menu(|ui| {
+                        let pages: Vec<usize> = state.selected.iter().copied().collect();
+                        organize = organize.take().or(page_menu(ui, &pages, allowed, all));
+                    });
                 }
             });
+        // Delete deletes the picked pages while the pointer is over the pane.
+        let delete = ui.rect_contains_pointer(ui.max_rect())
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(|i| i.key_pressed(egui::Key::Delete));
+        let picked = state.selected.len();
+        if delete && picked > 0 && picked < count && edit.pages_allowed && !printing {
+            let pages = state.selected.iter().copied().collect();
+            organize = Some(PageOp::Delete { pages });
+        }
+        if let Some(op) = organize {
+            ask(edit, op);
+        }
         go_to.map(PaneAction::GoToPage)
     }
+}
+
+/// A click on a thumbnail: Ctrl adds or takes away the page, Shift picks the pages from the last
+/// one clicked, a plain click picks only this page.
+fn pick(state: &mut PaneState, page: usize, keys: egui::Modifiers) {
+    if keys.command {
+        if !state.selected.remove(&page) {
+            state.selected.insert(page);
+        }
+        state.anchor = Some(page);
+    } else if keys.shift {
+        let from = state.anchor.unwrap_or(page);
+        state.selected = (from.min(page)..=from.max(page)).collect();
+    } else {
+        state.selected.clear();
+        state.anchor = Some(page);
+    }
+}
+
+/// The menu of a thumbnail: what can be done with the picked pages.
+fn page_menu(ui: &mut egui::Ui, pages: &[usize], allowed: bool, all: bool) -> Option<PageOp> {
+    let mut op = None;
+    ui.add_enabled_ui(allowed, |ui| {
+        if ui.button(t!("organize.menu.rotate_left")).clicked() {
+            op = Some(PageOp::Rotate {
+                pages: pages.to_vec(),
+                quarters: -1,
+            });
+        }
+        if ui.button(t!("organize.menu.rotate_right")).clicked() {
+            op = Some(PageOp::Rotate {
+                pages: pages.to_vec(),
+                quarters: 1,
+            });
+        }
+        ui.separator();
+        let delete = ui.add_enabled(!all, egui::Button::new(t!("organize.menu.delete")));
+        if delete.clicked() {
+            op = Some(PageOp::Delete {
+                pages: pages.to_vec(),
+            });
+        }
+    });
+    if op.is_some() {
+        ui.close();
+    }
+    op
+}
+
+/// Asks for an operation of the pane. The pane picks the pages; the document is refused only when
+/// it is busy, then the click is simply lost (the next one works).
+fn ask(edit: &mut DocEdit, op: PageOp) {
+    edit.request_pages(op);
 }
 
 /// Thumbnails of another width are of no use (the pane was resized): free them.
@@ -203,10 +291,14 @@ fn paint_thumb(
     spec: &RenderSpec,
     picture: egui::Rect,
     cell: egui::Rect,
-    current: bool,
+    (current, picked): (bool, bool),
     response: &egui::Response,
 ) {
     let painter = ui.painter();
+    if picked {
+        let fill = ui.visuals().selection.bg_fill.gamma_multiply(0.5);
+        painter.rect_filled(cell.shrink(1.0), 3.0, fill);
+    }
     painter.rect_filled(picture, 0.0, egui::Color32::WHITE);
     // A changed page shows its old thumbnail until the new one arrives.
     let cached = match state.thumbs.contains(spec) {

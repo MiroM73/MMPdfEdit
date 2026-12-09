@@ -1,0 +1,152 @@
+//! Page organisation (#16): the commands of the Organize tab, and what the document view does when
+//! the worker has changed the pages (renumbering what is kept per page).
+
+use std::collections::HashMap;
+
+use crate::app::document::DocView;
+use crate::app::*;
+use crate::pdf::edit::{PageOp, Reorganised};
+use crate::pdf::{PageSize, RenderSpec};
+
+impl DocView {
+    /// Forgets what was asked of the worker and not delivered: after an operation on the pages
+    /// the requests name pages as they were, and the worker drops them (`Layouts`).
+    pub fn forget_in_flight(&mut self) {
+        for token in self.pending.values() {
+            token.cancel();
+        }
+        self.pending.clear();
+        self.pane.release_requests();
+        self.previews.rekey(Some);
+        self.text.renumber(Some);
+    }
+
+    /// The pages changed as `done` says: what is kept per page follows its page (a page whose
+    /// picture is still right keeps it), the rest is forgotten and asked for again.
+    pub fn reorganised(&mut self, done: &Reorganised) {
+        self.forget_in_flight();
+        // The new number of each old page that is still there with the same look.
+        let to: HashMap<usize, usize> = done
+            .from
+            .iter()
+            .enumerate()
+            .filter_map(|(new, old)| Some(((*old)?, new)))
+            .collect();
+        let page = |old: usize| to.get(&old).copied();
+
+        // Pages that look different get a revision nothing was rendered with.
+        let fresh = self.revisions.values().copied().max().unwrap_or(0) + 1;
+        let old = std::mem::take(&mut self.revisions);
+        for (new, from) in done.from.iter().enumerate() {
+            let revision = from
+                .and_then(|from| old.get(&from).copied())
+                .or_else(|| from.is_none().then_some(fresh));
+            if let Some(revision) = revision {
+                self.revisions.insert(new, revision);
+            }
+        }
+        self.tiles.rekey(|spec| {
+            Some(RenderSpec {
+                page: page(spec.page)?,
+                ..*spec
+            })
+        });
+        self.pane.thumbs.rekey(|spec| {
+            Some(RenderSpec {
+                page: page(spec.page)?,
+                ..*spec
+            })
+        });
+        self.previews.rekey(page);
+        self.text.renumber(page);
+        self.pane.thumb_failed.clear();
+        self.pane.last_current = None;
+        self.pane.selected.clear();
+        self.pane.anchor = None;
+
+        self.pages = done
+            .sizes
+            .iter()
+            .map(|&(width, height)| PageSize { width, height })
+            .collect();
+        self.clear_find();
+        self.selection = None;
+        self.caret = None;
+        self.reveal = None;
+        self.pick_waiting = None;
+        // The view stays on the page it was on (that page, wherever it went).
+        let last = self.pages.len().saturating_sub(1);
+        self.current = page(self.current).unwrap_or(self.current).min(last);
+        self.goto = Some(self.current);
+        self.goto_point = None;
+        self.sticky = None;
+    }
+}
+
+impl App {
+    /// The pages an operation of the Organize tab is about: the ones picked in the Thumbnails pane,
+    /// else the page in view.
+    fn page_targets(&self) -> Vec<usize> {
+        let Some(doc) = self.doc() else {
+            return Vec::new();
+        };
+        if doc.pane.selected.is_empty() {
+            vec![doc.current]
+        } else {
+            doc.pane.selected.iter().copied().collect()
+        }
+    }
+
+    /// Asks the worker for an operation on the pages of the active document.
+    fn request_pages(&mut self, op: PageOp) {
+        if self.printing_active() {
+            self.info(t!("edit.error.printing"));
+            return;
+        }
+        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+            return;
+        };
+        if !doc.edit.pages_allowed {
+            self.info(t!("edit.error.pages_forbidden"));
+        } else if !doc.edit.request_pages(op) {
+            self.info(t!("edit.error.busy"));
+        }
+    }
+
+    /// Organize → Rotate Left / Right: a quarter turn.
+    pub(in crate::app) fn rotate_pages(&mut self, quarters: i32) {
+        let pages = self.page_targets();
+        self.request_pages(PageOp::Rotate { pages, quarters });
+    }
+
+    /// Organize → Delete Pages. The last page cannot be deleted.
+    pub(in crate::app) fn delete_pages(&mut self) {
+        let pages = self.page_targets();
+        let all = self.doc().is_some_and(|d| pages.len() >= d.pages.len());
+        if all {
+            self.info(t!("organize.error.last_page"));
+            return;
+        }
+        self.request_pages(PageOp::Delete { pages });
+    }
+
+    /// What follows an answer to a page operation (also a refused one): the document forgets what
+    /// it waited for, the outline is read again (its destinations are page numbers) and a search
+    /// is run again.
+    pub(in crate::app) fn pages_answered(&mut self, id: DocId, reorganised: Option<&Reorganised>) {
+        let active = self.doc().is_some_and(|d| d.id == id);
+        let Some(doc) = self.doc_by_id(id) else {
+            return;
+        };
+        let searching = doc.find.matcher.is_some();
+        match reorganised {
+            Some(done) => doc.reorganised(done),
+            None => doc.forget_in_flight(),
+        }
+        doc.pane.outline = crate::panes::OutlineState::Loading;
+        self.pdf.outline(id);
+        if active && searching && self.find_open {
+            self.start_find();
+        }
+    }
+}

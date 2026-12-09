@@ -24,8 +24,11 @@ use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance}
 use crate::pdf::edit_parse as parse;
 use crate::pdf::markup;
 
+mod pages;
 mod scan;
 mod write;
+pub use pages::{PageId, PageState};
+use pages::{inherited_raw, tree_root};
 use scan::scan;
 use write::{
     SkipWriter, comment_dictionary, dictionary_of, markup_dictionary, note_dictionary, pdf_date,
@@ -96,6 +99,8 @@ pub enum EditError {
     Changed,
     /// The engine sees other pages or annotations than the session.
     Mismatch,
+    /// The permissions of the encrypted file do not allow changing its pages.
+    PagesForbidden,
     /// A print job is using the document.
     #[cfg_attr(not(windows), allow(dead_code))] // printing is Windows only
     Printing,
@@ -115,6 +120,7 @@ impl fmt::Display for EditError {
             Self::NotEditable => f.write_str("this annotation can only be deleted"),
             Self::Write(e) => write!(f, "the change cannot be written: {e}"),
             Self::Forbidden => f.write_str("the document does not allow annotations"),
+            Self::PagesForbidden => f.write_str("the document does not allow changing its pages"),
             Self::Changed => f.write_str("the file was changed on disk"),
             Self::Mismatch => f.write_str("the page cannot be edited safely"),
             Self::Printing => f.write_str("the document is being printed"),
@@ -210,6 +216,10 @@ fn read_document(bytes: &[u8], password: Option<&str>) -> Result<(Document, bool
 pub struct EditInfo {
     pub annots: Vec<Listed>,
     pub certified: bool,
+    /// The permissions allow inserting, turning and deleting pages (#16).
+    pub pages_allowed: bool,
+    /// The pages as they are.
+    pub pages: PageState,
     /// The file the session was read from.
     pub stamp: Stamp,
 }
@@ -222,9 +232,46 @@ pub struct Change {
     pub after: Option<Annot>,
 }
 
+/// An operation on the pages (#16). The pages are **view indexes** (the position as shown).
+#[derive(Clone, Debug, PartialEq)]
+pub enum PageOp {
+    /// Turns the pages by `quarters` quarter turns clockwise (negative: anticlockwise).
+    Rotate {
+        pages: Vec<usize>,
+        quarters: i32,
+    },
+    Delete {
+        pages: Vec<usize>,
+    },
+    /// Goes to a state the session had (undo and redo).
+    Set(PageState),
+}
+
+/// What a page operation did: applying `before` undoes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageChange {
+    pub before: PageState,
+    pub after: PageState,
+}
+
+/// The pages after an operation, for a UI that keeps state per page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reorganised {
+    pub change: PageChange,
+    /// Width and height of every page as shown.
+    pub sizes: Vec<(f32, f32)>,
+    /// For each page now: the page it was before (view index) when its picture is still right,
+    /// `None` when it is new or looks different.
+    pub from: Vec<Option<usize>>,
+    /// All annotations, with the view indexes they have now.
+    pub annots: Vec<Listed>,
+}
+
 /// What is asked of the worker.
 #[derive(Clone, Debug)]
 pub enum EditOp {
+    /// See [`EditSession::apply_pages`].
+    Pages(PageOp),
     /// See [`EditSession::apply_group`]. `fonts` are the fonts of the new values (it may be the
     /// first use of one), `author` the one of new annotations (`Config::comment_author`, see
     /// [`EditSession::set_author`]). An annotation hidden before is shown again.
@@ -240,8 +287,10 @@ pub enum EditOp {
 /// What a request did.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Edited {
-    /// In the order of the changes; empty for [`EditOp::Hide`].
+    /// In the order of the changes; empty for [`EditOp::Hide`] and [`EditOp::Pages`].
     pub applied: Vec<Applied>,
+    /// Set by a page operation.
+    pub reorganised: Option<Reorganised>,
     /// The pages that look different now.
     pub pages: Vec<usize>,
     /// Author and time of the annotations the changes left.
@@ -255,6 +304,13 @@ pub struct Snapshot {
     pub tail: Arc<Vec<u8>>,
 }
 
+/// What writing an annotation needs to know of its page.
+#[derive(Clone, Copy)]
+struct PageRef {
+    id: ObjectId,
+    geometry: PageGeometry,
+}
+
 struct Page {
     id: ObjectId,
     geometry: PageGeometry,
@@ -262,6 +318,19 @@ struct Page {
     annots: Vec<Object>,
     /// The array is an object of its own.
     array: Option<ObjectId>,
+}
+
+impl Page {
+    /// The page as shown when turned by `turn` degrees in addition to the file's `/Rotate`.
+    fn turned(&self, turn: u16) -> PageRef {
+        PageRef {
+            id: self.id,
+            geometry: PageGeometry {
+                rotate: self.geometry.rotate.plus(turn),
+                ..self.geometry
+            },
+        }
+    }
 }
 
 /// Where an annotation of the base is.
@@ -286,6 +355,10 @@ struct Entry {
     name: String,
     /// `/M`, set by every change (building the update again keeps it).
     modified: String,
+    /// How far its page was turned (here) when the annotation was made: its values are positions
+    /// on the page in that turn. 0 for those of the file. Editable while the page is still turned
+    /// so.
+    turn: u16,
 }
 
 impl Entry {
@@ -323,7 +396,13 @@ impl Entry {
 pub struct EditSession {
     inc: IncrementalDocument,
     base: Arc<Vec<u8>>,
+    /// The pages by slot: those of the file, in the order of the file.
     pages: Vec<Page>,
+    /// How many of them the file has.
+    base_pages: usize,
+    /// The pages as shown (#16) and where each slot is in them.
+    state: PageState,
+    view: Vec<Option<usize>>,
     entries: BTreeMap<AnnotKey, Entry>,
     fonts: HashMap<String, Font>,
     hidden: Option<AnnotKey>,
@@ -359,9 +438,13 @@ impl EditSession {
         let next_key = entries.keys().next_back().map_or(1, |key| key + 1);
         let base = Arc::new(bytes);
         let inc = IncrementalDocument::create_from(base.to_vec(), doc);
+        let count = pages.len();
         Ok(Self {
             inc,
             base,
+            base_pages: count,
+            state: PageState::identity(count),
+            view: (0..count).map(Some).collect(),
             pages,
             entries,
             fonts: HashMap::new(),
@@ -377,13 +460,97 @@ impl EditSession {
         self.base.clone()
     }
 
+    /// The pages the document has now.
     pub fn page_count(&self) -> usize {
-        self.pages.len()
+        self.state.len()
+    }
+
+    /// The page structure now.
+    pub fn page_state(&self) -> &PageState {
+        &self.state
+    }
+
+    fn set_state(&mut self, state: PageState) {
+        self.view = vec![None; self.pages.len()];
+        for (at, &slot) in state.order.iter().enumerate() {
+            self.view[slot] = Some(at);
+        }
+        self.state = state;
+    }
+
+    /// The position in the document of a page of the session, `None` when it was deleted.
+    fn view_of(&self, slot: PageId) -> Option<usize> {
+        self.view.get(slot).copied().flatten()
+    }
+
+    fn slot_at(&self, page: usize) -> Option<PageId> {
+        self.state.order.get(page).copied()
+    }
+
+    /// The geometry of a page as shown: the file's, turned further.
+    fn shown_geometry(&self, slot: PageId) -> PageGeometry {
+        let mut geometry = self.pages[slot].geometry;
+        geometry.rotate = geometry.rotate.plus(self.state.turn_of(slot));
+        geometry
     }
 
     /// Width and height of a page as shown; must agree with the engine for the page to be edited.
     pub fn view_size(&self, page: usize) -> Option<(f32, f32)> {
-        Some(self.pages.get(page)?.geometry.view_size())
+        Some(self.shown_geometry(self.slot_at(page)?).view_size())
+    }
+
+    /// Width and height of every page as shown.
+    pub fn view_sizes(&self) -> Vec<(f32, f32)> {
+        (0..self.state.len())
+            .filter_map(|page| self.view_size(page))
+            .collect()
+    }
+
+    /// Whether the pages differ from those of the file.
+    #[cfg(test)] // the UI compares with what was saved last (`editing.rs`)
+    pub fn pages_changed(&self) -> bool {
+        self.state != PageState::identity(self.base_pages)
+    }
+
+    /// Changes the pages: the operation is checked first and nothing happens when it is refused.
+    /// Applying `before` of the answer undoes it.
+    pub fn apply_pages(&mut self, op: &PageOp) -> Result<PageChange, EditError> {
+        let next = match op {
+            PageOp::Rotate { pages, quarters } => self.state.rotated(pages, *quarters),
+            PageOp::Delete { pages } => self.state.deleted(pages),
+            PageOp::Set(state) => self.is_valid(state).then(|| state.clone()),
+        }
+        .ok_or(EditError::NoSuchTarget)?;
+        let before = std::mem::replace(&mut self.state, next.clone());
+        self.set_state(next.clone());
+        Ok(PageChange {
+            before,
+            after: next,
+        })
+    }
+
+    /// Whether `state` names pages of this session only, each once.
+    fn is_valid(&self, state: &PageState) -> bool {
+        let mut seen = HashSet::new();
+        !state.order.is_empty()
+            && state
+                .order
+                .iter()
+                .all(|&slot| slot < self.pages.len() && seen.insert(slot))
+            && state
+                .turn
+                .iter()
+                .all(|(slot, turn)| seen.contains(slot) && matches!(turn, 90 | 180 | 270))
+    }
+
+    /// What the UI needs after the pages changed from `before`.
+    pub fn reorganised(&self, change: PageChange) -> Reorganised {
+        Reorganised {
+            sizes: self.view_sizes(),
+            from: change.after.same_pictures(&change.before),
+            annots: self.annotations(),
+            change,
+        }
     }
 
     /// The document is certified against new annotations: warn the user.
@@ -391,11 +558,20 @@ impl EditSession {
         self.certified
     }
 
-    /// The annotations the document has now.
+    /// The annotations the document has now, on the pages as shown. Those of a page that is turned
+    /// (here) can only be looked at: their positions are those of the file's page.
     pub fn annotations(&self) -> Vec<Listed> {
         self.entries
             .iter()
-            .filter_map(|(&key, e)| e.listed(key))
+            .filter_map(|(&key, e)| {
+                let page = self.view_of(e.page)?;
+                let mut listed = e.listed(key)?;
+                listed.annot.set_page(page);
+                if self.state.turn_of(e.page) != e.turn {
+                    listed.access = Access::View;
+                }
+                Some(listed)
+            })
             .collect()
     }
 
@@ -418,7 +594,7 @@ impl EditSession {
     /// Whether anything differs from the base.
     #[cfg(test)] // the UI compares with what was saved last (`editing.rs`)
     pub fn is_dirty(&self) -> bool {
-        self.entries.values().any(|e| e.current != e.original)
+        self.pages_changed() || self.entries.values().any(|e| e.current != e.original)
     }
 
     /// Leaves one annotation out of the updates (its text is being edited on screen), or none.
@@ -427,14 +603,15 @@ impl EditSession {
         std::mem::replace(&mut self.hidden, key)
     }
 
-    /// The page of an annotation.
+    /// The page of an annotation (as shown), `None` when its page was deleted.
     pub fn page_of(&self, key: AnnotKey) -> Option<usize> {
-        self.entries.get(&key).map(|e| e.page)
+        self.view_of(self.entries.get(&key)?.page)
     }
 
-    /// How many entries `/Annots` of a page has with the current changes.
+    /// How many entries `/Annots` of a page (as shown) has with the current changes.
     pub fn annot_count(&self, page: usize) -> usize {
-        self.annots_of(page, &BTreeMap::new())
+        self.slot_at(page)
+            .and_then(|slot| self.annots_of(slot, &BTreeMap::new()))
             .map_or(0, |(list, _)| list.len())
     }
 
@@ -454,6 +631,27 @@ impl EditSession {
         };
         let original = entry.and_then(|e| e.original.clone());
         let mut after = after;
+        // The UI names the pages as shown, the session its slots: an annotation stays on its page
+        // (a stale page of an old value is ignored), a new one goes to the page it names.
+        let slot = match (entry, after.as_ref()) {
+            (Some(entry), _) => entry.page,
+            (None, Some(annot)) => self.slot_at(annot.page()).ok_or(EditError::NoSuchTarget)?,
+            (None, None) => return Err(EditError::NoSuchTarget),
+        };
+        if self.view_of(slot).is_none() {
+            return Err(EditError::NoSuchTarget);
+        }
+        if let Some(annot) = after.as_mut() {
+            annot.set_page(slot);
+        }
+        // The positions of an annotation are those of its page as it was turned when it was made:
+        // on a page turned otherwise it can only be looked at. (An undo meets the page as it was
+        // when the step was made.)
+        if entry.is_some_and(|e| self.state.turn_of(slot) != e.turn)
+            && entry.is_none_or(|e| e.current.as_ref() != after.as_ref())
+        {
+            return Err(EditError::NotEditable);
+        }
         // Not even deleted. (Asking for what it is already changes nothing.)
         if entry.is_some_and(|e| e.access == Access::View) && after != original {
             return Err(EditError::NotEditable);
@@ -502,6 +700,7 @@ impl EditSession {
             }
         }
         let now = SystemTime::now();
+        let turn = self.state.turn_of(slot);
         let before = match self.entries.get_mut(&key) {
             Some(entry) => {
                 entry.modified = pdf_date(now);
@@ -527,13 +726,26 @@ impl EditSession {
                         },
                         name: format!("mm-{nanos:x}-{key}"),
                         modified: pdf_date(now),
+                        turn,
                     },
                 );
                 self.next_key += 1;
                 None
             }
         };
-        Ok(Applied { key, before, after })
+        // Back to the page as shown.
+        let page = self.view_of(slot).unwrap_or(slot);
+        let shown = |annot: Option<Annot>| {
+            annot.map(|mut a| {
+                a.set_page(page);
+                a
+            })
+        };
+        Ok(Applied {
+            key,
+            before: shown(before),
+            after: shown(after),
+        })
     }
 
     /// Several changes as one: all of them, or none when one is refused. An annotation may be
@@ -619,25 +831,52 @@ impl EditSession {
         Some((list, changed))
     }
 
+    /// The dictionary of a page of the file, to be rewritten in the update.
+    fn page_dict<'a>(
+        &self,
+        dicts: &'a mut BTreeMap<PageId, Dictionary>,
+        slot: PageId,
+    ) -> Result<&'a mut Dictionary, EditError> {
+        use std::collections::btree_map::Entry as Map;
+        match dicts.entry(slot) {
+            Map::Occupied(found) => Ok(found.into_mut()),
+            Map::Vacant(empty) => {
+                let dict = self
+                    .inc
+                    .get_prev_documents()
+                    .get_dictionary(self.pages[slot].id)
+                    .map_err(|e| EditError::Write(e.to_string()))?;
+                Ok(empty.insert(dict.clone()))
+            }
+        }
+    }
+
     /// Builds the update that turns the base into the current state.
     pub fn tail(&mut self) -> Result<Tail, EditError> {
-        // The annotations that are written: new ones and changed ones.
+        // The annotations that are written: new ones and changed ones, on pages that are there.
         let written: Vec<AnnotKey> = self
             .entries
             .iter()
             .filter(|&(&key, e)| {
                 let shown = e.shown(self.hidden == Some(key));
-                shown.is_some() && e.current != e.original
+                shown.is_some() && e.current != e.original && self.view_of(e.page).is_some()
             })
             .map(|(&key, _)| key)
             .collect();
-        let touched: Vec<usize> = (0..self.pages.len())
-            .filter(|&p| {
-                self.annots_of(p, &BTreeMap::new())
+        let touched: Vec<PageId> = self
+            .state
+            .order
+            .iter()
+            .copied()
+            .filter(|&slot| {
+                self.annots_of(slot, &BTreeMap::new())
                     .is_some_and(|(_, changed)| changed)
             })
             .collect();
-        if written.is_empty() && touched.is_empty() {
+        // The pages differ from the file: another set or order needs a new tree, a turn only the
+        // page.
+        let rebuilt_tree = !self.state.order.iter().copied().eq(0..self.base_pages);
+        if written.is_empty() && touched.is_empty() && !rebuilt_tree && self.state.turn.is_empty() {
             return Ok(Tail::default());
         }
 
@@ -657,7 +896,7 @@ impl EditSession {
         for &key in &written {
             let entry = &self.entries[&key];
             let annot = entry.current.as_ref().ok_or(EditError::NoSuchTarget)?;
-            let page = &self.pages[entry.page];
+            let page = &self.pages[entry.page].turned(entry.turn);
             // Compared with the base: the update is built against it.
             let redraw = entry.original.as_ref().is_none_or(|o| !o.same_look(annot));
             let dict = match annot {
@@ -683,22 +922,26 @@ impl EditSession {
             update.set_object(ids[&key], dict);
         }
 
-        for page in touched {
-            let (list, _) = self.annots_of(page, &ids).ok_or(EditError::NoSuchTarget)?;
-            let page = &self.pages[page];
-            match page.array {
+        // The page dictionaries that change, by slot.
+        let mut dicts: BTreeMap<PageId, Dictionary> = BTreeMap::new();
+        for slot in touched {
+            let (list, _) = self.annots_of(slot, &ids).ok_or(EditError::NoSuchTarget)?;
+            match self.pages[slot].array {
                 Some(array) => update.set_object(array, Object::Array(list)),
                 None => {
-                    let mut dict = self
-                        .inc
-                        .get_prev_documents()
-                        .get_dictionary(page.id)
-                        .map_err(|e| EditError::Write(e.to_string()))?
-                        .clone();
-                    dict.set("Annots", list);
-                    update.set_object(page.id, dict);
+                    self.page_dict(&mut dicts, slot)?.set("Annots", list);
                 }
             }
+        }
+        if rebuilt_tree {
+            self.write_tree(&mut update, &mut dicts)?;
+        }
+        for (&slot, &turn) in &self.state.turn {
+            let degrees = self.pages[slot].geometry.rotate.plus(turn).degrees();
+            self.page_dict(&mut dicts, slot)?.set("Rotate", degrees);
+        }
+        for (slot, dict) in dicts {
+            update.set_object(self.pages[slot].id, dict);
         }
 
         self.inc.new_document = update;
@@ -713,6 +956,44 @@ impl EditSession {
             bytes: out.out,
             ids,
         })
+    }
+
+    /// Writes the page tree for the pages as they are now: the root takes every page as its child
+    /// (same object, so the catalog stays), a page that hung from another node gets what it
+    /// inherited from the nodes it leaves.
+    fn write_tree(
+        &self,
+        update: &mut Document,
+        dicts: &mut BTreeMap<PageId, Dictionary>,
+    ) -> Result<(), EditError> {
+        let prev = self.inc.get_prev_documents();
+        fn damaged<E>(_: E) -> EditError {
+            EditError::Unreadable("the page tree cannot be read".into())
+        }
+        let root = tree_root(prev).ok_or_else(|| damaged(()))?;
+        let mut kids = Vec::with_capacity(self.state.order.len());
+        for &slot in &self.state.order {
+            let id = self.pages[slot].id;
+            kids.push(Object::Reference(id));
+            let old = prev.get_dictionary(id).map_err(damaged)?;
+            if old.get(b"Parent").and_then(Object::as_reference).ok() == Some(root) {
+                continue;
+            }
+            let dict = self.page_dict(dicts, slot)?;
+            for key in [&b"Resources"[..], b"MediaBox", b"CropBox", b"Rotate"] {
+                if !dict.has(key)
+                    && let Some(value) = inherited_raw(prev, old, key)
+                {
+                    dict.set(key, value);
+                }
+            }
+            dict.set("Parent", root);
+        }
+        let mut dict = prev.get_dictionary(root).map_err(damaged)?.clone();
+        dict.set("Kids", kids);
+        dict.set("Count", self.state.order.len() as i64);
+        update.set_object(root, dict);
+        Ok(())
     }
 
     /// One subset per font, shared by the annotations that use it.
@@ -746,3 +1027,7 @@ impl EditSession {
 #[cfg(test)]
 #[path = "edit_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "edit_page_tests.rs"]
+mod page_tests;

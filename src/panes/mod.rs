@@ -66,6 +66,10 @@ pub struct PaneState {
     /// How the Bookmarks pane follows the page in view.
     pub follow: bookmarks::BookmarkFollow,
     pub comments: CommentList,
+    /// The pages picked in the Thumbnails pane (view indexes), for the page operations (#16).
+    pub selected: std::collections::BTreeSet<usize>,
+    /// The page the next Shift+click of the pane counts from.
+    pub anchor: Option<usize>,
 }
 
 impl PaneState {
@@ -81,7 +85,17 @@ impl PaneState {
             thumb_width_px: 0,
             follow: bookmarks::BookmarkFollow::default(),
             comments: CommentList::default(),
+            selected: Default::default(),
+            anchor: None,
         }
+    }
+
+    /// Cancels the thumbnail requests that are on their way (the pages were renumbered, #16).
+    pub fn release_requests(&mut self) {
+        for token in self.thumb_pending.values() {
+            token.cancel();
+        }
+        self.thumb_pending.clear();
     }
 
     /// Cancels the thumbnail requests and frees the thumbnails (a tab that is left, closed or

@@ -13,7 +13,7 @@ use super::PdfiumBackend;
 use crate::pdf::DocId;
 use crate::pdf::annot::Annot;
 use crate::pdf::edit::{
-    EditError, EditInfo, EditOp, EditSession, Edited, Listing, Loaded, Snapshot,
+    EditError, EditInfo, EditOp, EditSession, Edited, Listing, Loaded, PageOp, Snapshot,
 };
 
 /// The edit session of an open document.
@@ -23,6 +23,9 @@ pub(super) struct Editing {
     tail: Arc<Vec<u8>>,
     /// The pages that were compared with what PDFium sees of the file.
     checked: HashSet<usize>,
+    /// What the permissions of the file allow.
+    may_annotate: bool,
+    may_assemble: bool,
 }
 
 /// Two parts read as one file, without copying them together.
@@ -64,6 +67,9 @@ impl Seek for Composite {
         Ok(self.position)
     }
 }
+
+/// How many changed pages one page operation compares with the engine.
+const MAX_CHECKED: usize = 32;
 
 fn engine(e: PdfiumError) -> EditError {
     EditError::Engine(e.to_string())
@@ -113,21 +119,26 @@ impl PdfiumBackend {
         doc: DocId,
         loaded: Loaded,
     ) -> Result<EditInfo, EditError> {
-        let info = |session: &EditSession, stamp| EditInfo {
+        let info = |session: &EditSession, stamp, pages_allowed| EditInfo {
             annots: session.annotations(),
             certified: session.certified(),
+            pages_allowed,
+            pages: session.page_state().clone(),
             stamp,
         };
         // Asked twice: the first session stays, it may have changes.
         if let Some(editing) = self.edits.get(&doc) {
-            return Ok(info(&editing.session, loaded.stamp));
+            return Ok(info(&editing.session, loaded.stamp, editing.may_assemble));
         }
         let source = self.sources.get(&doc).ok_or(EditError::NoSuchTarget)?;
         if loaded.stamp != source.stamp {
             return Err(EditError::Changed);
         }
         let document = self.docs.get(&doc).ok_or(EditError::NoSuchTarget)?;
-        if !document.permissions().annotation_bit() {
+        let permissions = document.permissions();
+        let (may_annotate, may_assemble) =
+            (permissions.annotation_bit(), permissions.assemble_bit());
+        if !may_annotate && !may_assemble {
             return Err(EditError::Forbidden);
         }
         let session = loaded.session;
@@ -138,13 +149,15 @@ impl PdfiumBackend {
         let tail = Arc::new(Vec::new());
         let document = self.load_composite(doc, session.base(), tail.clone())?;
         self.docs.insert(doc, document);
-        let answer = info(&session, loaded.stamp);
+        let answer = info(&session, loaded.stamp, may_assemble);
         self.edits.insert(
             doc,
             Editing {
                 session,
                 tail,
                 checked: HashSet::new(),
+                may_annotate,
+                may_assemble,
             },
         );
         Ok(answer)
@@ -155,17 +168,26 @@ impl PdfiumBackend {
         if self.prints.values().any(|p| p.doc == doc) {
             return Err(EditError::Printing);
         }
+        if let EditOp::Pages(pages) = op {
+            return self.apply_page_op(doc, pages);
+        }
         let document = self.docs.get(&doc).ok_or(EditError::NoSuchTarget)?;
         let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
+        // Not even hiding a box: nothing of it is shown that could change.
+        if !editing.may_annotate && matches!(op, EditOp::Apply { .. }) {
+            return Err(EditError::Forbidden);
+        }
         let session = &mut editing.session;
 
-        // The pages the request is about.
+        // The pages the request is about. An annotation is on the page the session says: the page
+        // of an old value may be stale after the pages were moved.
         let mut pages: Vec<usize> = match op {
+            EditOp::Pages(_) => Vec::new(),
             EditOp::Apply { changes, .. } => changes
                 .iter()
                 .filter_map(|c| {
-                    let new = c.after.as_ref().map(Annot::page);
-                    new.or_else(|| c.key.and_then(|k| session.page_of(k)))
+                    let known = c.key.and_then(|k| session.page_of(k));
+                    known.or_else(|| c.after.as_ref().map(Annot::page))
                 })
                 .collect(),
             EditOp::Hide(key) => key.and_then(|k| session.page_of(k)).into_iter().collect(),
@@ -200,6 +222,7 @@ impl PdfiumBackend {
                 }
             }
             EditOp::Hide(key) => (Vec::new(), session.hide(*key)),
+            EditOp::Pages(_) => return Err(EditError::NoSuchTarget),
         };
         if let Some(page) = hidden_before.and_then(|k| session.page_of(k))
             && !pages.contains(&page)
@@ -223,8 +246,54 @@ impl PdfiumBackend {
             .collect();
         Ok(Edited {
             applied,
+            reorganised: None,
             pages,
             meta,
+        })
+    }
+
+    /// Changes the pages of a document (#16) and shows the result. Everything is taken back when
+    /// the engine does not show what the session wrote.
+    fn apply_page_op(&mut self, doc: DocId, op: &PageOp) -> Result<Edited, EditError> {
+        let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
+        if !editing.may_assemble {
+            return Err(EditError::PagesForbidden);
+        }
+        let change = editing.session.apply_pages(op)?;
+        // The pages whose size and annotations are compared with the engine: the ends and those
+        // that look different (each page touched costs the engine memory, #26).
+        let session = &editing.session;
+        let mut check: Vec<usize> = change
+            .after
+            .same_pictures(&change.before)
+            .iter()
+            .enumerate()
+            .filter_map(|(page, from)| from.is_none().then_some(page))
+            .take(MAX_CHECKED)
+            .collect();
+        check.extend([0, session.page_count().saturating_sub(1)]);
+        check.sort_unstable();
+        check.dedup();
+        if let Err(error) = self.rebuild(doc, &check) {
+            if let Some(editing) = self.edits.get_mut(&doc) {
+                let _ = editing.session.apply_pages(&PageOp::Set(change.before));
+            }
+            return Err(error);
+        }
+        let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
+        // The numbers of the pages mean other pages now.
+        editing.checked = check.into_iter().collect();
+        let pages = editing.session.page_count();
+        let reorganised = editing.session.reorganised(change);
+        if let Some(source) = self.sources.get_mut(&doc) {
+            source.pages = pages;
+            source.touched.clear();
+        }
+        Ok(Edited {
+            applied: Vec::new(),
+            reorganised: Some(reorganised),
+            pages: Vec::new(),
+            meta: Vec::new(),
         })
     }
 
@@ -235,10 +304,11 @@ impl PdfiumBackend {
         let base = editing.session.base();
         let document = self.load_composite(doc, base, tail.clone())?;
         let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
+        if usize::try_from(document.pages().len()).ok() != Some(editing.session.page_count()) {
+            return Err(EditError::Mismatch);
+        }
         for &page in pages {
-            if annot_count(&document, page)? != editing.session.annot_count(page) {
-                return Err(EditError::Mismatch);
-            }
+            check_page(&document, &editing.session, page)?;
         }
         editing.tail = tail;
         self.docs.insert(doc, document);

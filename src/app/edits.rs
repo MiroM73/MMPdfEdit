@@ -18,6 +18,7 @@ pub(in crate::app) fn message(error: &EditError) -> String {
         EditError::Encrypted => t!("edit.error.encrypted"),
         EditError::Mismatch => t!("edit.error.mismatch"),
         EditError::Printing => t!("edit.error.printing"),
+        EditError::PagesForbidden => t!("edit.error.pages_forbidden"),
         other => t!("edit.error.other", error = other),
     }
 }
@@ -146,6 +147,7 @@ impl App {
                     }
                 }
                 Out::Hide(key) => EditOp::Hide(key),
+                Out::Pages(op) => EditOp::Pages(op),
             };
             self.pdf.edit(doc, op);
         }
@@ -269,8 +271,13 @@ impl App {
             return;
         };
         let lost = doc.edit.answered(&result);
+        let pages = doc.edit.take_pages_answered();
         if result.is_err() {
             self.change_refused(id);
+        }
+        if pages {
+            let done = result.as_ref().ok().and_then(|e| e.reorganised.as_ref());
+            self.pages_answered(id, done);
         }
         let Some(doc) = self.doc_by_id(id) else {
             return;

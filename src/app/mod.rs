@@ -18,6 +18,7 @@ mod findbar;
 mod folderfind;
 mod markup;
 mod native_window;
+mod organize;
 mod printing;
 mod ribbon;
 mod saving;

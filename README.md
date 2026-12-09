@@ -29,6 +29,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [comments](docs/comments.md) (Comment tab): Highlight, Underline, Strikeout on selected text, Sticky Notes;
   the Comments pane lists every comment by page with its replies – jump to it, write its comment, change its
   colour, delete it; an optional author name (Preferences)
+- [organize](docs/organize.md) (Organize tab, Thumbnails pane): rotate and delete pages, picking several in
+  Thumbnails, undoable until saved
 - [saving](docs/saving.md): Save (Ctrl+S) and Save As (Ctrl+Shift+S); changes are appended to
   the file, unsaved ones are marked with `*` and asked about before anything is closed
 - updates (Help → Check for Updates, Windows): the program asks GitHub for a new release at start (can be set to once a day or never) and installs it over itself
@@ -49,6 +51,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [Printing](docs/printing.md)
 - [Typewriter](docs/typewriter.md)
 - [Comments](docs/comments.md)
+- [Organizing pages](docs/organize.md)
 - [Command line and file association](docs/command-line.md)
 - [Development: tests, checks, CI](docs/development.md)
 - [Making a release](docs/releasing.md)

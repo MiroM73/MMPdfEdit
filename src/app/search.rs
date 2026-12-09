@@ -555,6 +555,20 @@ impl App {
     }
 }
 
+impl TextState {
+    /// The pages were renumbered (#16): `page` gives the new number of a page, `None` drops its
+    /// text. What was asked for is forgotten (the answers name the old numbers).
+    pub(in crate::app) fn renumber(&mut self, page: impl Fn(usize) -> Option<usize>) {
+        let old = std::mem::take(&mut self.pages);
+        self.pages = old
+            .into_iter()
+            .filter_map(|(at, text)| Some((page(at)?, text)))
+            .collect();
+        self.pending.clear();
+        self.shown.clear();
+    }
+}
+
 impl DocView {
     /// Forgets the hits of the last search (and stops it).
     pub fn clear_find(&mut self) {

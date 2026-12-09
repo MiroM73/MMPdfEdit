@@ -66,6 +66,7 @@ pub(super) fn scan(doc: &Document) -> Result<(Vec<Page>, BTreeMap<AnnotKey, Entr
                     },
                     name: String::new(),
                     modified: String::new(),
+                    turn: 0,
                 },
             );
             next_key += 1;

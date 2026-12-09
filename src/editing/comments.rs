@@ -5,7 +5,7 @@
 use super::{DocEdit, Phase};
 use crate::pdf::PageSize;
 use crate::pdf::annot::{Access, Annot, Markup, MarkupKind, StickyNote};
-use crate::pdf::edit::{AnnotKey, Change, Listing, Meta, Stamp};
+use crate::pdf::edit::{AnnotKey, Change, Listing, Meta, PageOp, Stamp};
 use crate::pdf::markup::NOTE_SIZE;
 use crate::pdf::text::{TextLine, TextRect};
 
@@ -77,6 +77,8 @@ pub(super) enum Queued {
     NoteClick(NoteClick),
     /// A click of a markup tool: picks the comment there.
     Pick(usize, f32, f32),
+    /// An operation on the pages (#16).
+    Pages(PageOp),
 }
 
 /// A click of the Sticky Note tool.
@@ -205,6 +207,9 @@ impl DocEdit {
                 Queued::Add(annots) => self.add(annots),
                 Queued::NoteClick(click) => self.note_click(click),
                 Queued::Pick(page, x, y) => self.pick(self.hit_comment(page, x, y)),
+                Queued::Pages(op) => {
+                    self.request_pages(op);
+                }
                 click @ Queued::Click(..) => self.queued.push(click),
             }
         }

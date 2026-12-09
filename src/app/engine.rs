@@ -24,6 +24,7 @@ impl App {
             can_save: self
                 .doc()
                 .is_some_and(|d| d.edit.unsaved() && !self.saving.busy(d.id)),
+            pages_allowed: self.doc().is_some_and(|d| d.edit.pages_allowed),
             can_undo: self.doc().is_some_and(|d| d.edit.can_undo()),
             can_redo: self.doc().is_some_and(|d| d.edit.can_redo()),
             dark_pages: self.tabs.get(self.active).is_some_and(|t| t.dark.is_on()),
@@ -83,6 +84,9 @@ impl App {
             Action::SelectTextTool => self.set_tool("select_text"),
             Action::SelectAll => self.select_all(),
             Action::SelectPage => self.select_page(),
+            Action::RotateLeft => self.rotate_pages(-1),
+            Action::RotateRight => self.rotate_pages(1),
+            Action::DeletePages => self.delete_pages(),
             Action::Find => self.open_find(),
             Action::FindNext => self.find_step(true),
             Action::FindPrev => self.find_step(false),

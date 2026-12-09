@@ -16,7 +16,7 @@ use std::thread;
 
 use super::edit::{self, EditError, EditOp, Stamp};
 pub use super::protocol::{CancelToken, Priority, Request, Response};
-use super::protocol::{Job, failure};
+use super::protocol::{Job, Layouts, failure};
 use super::text::Matcher;
 use super::{DocId, PdfBackend, PdfError, PrintId, RenderSpec};
 use crate::print::PrintSettings;
@@ -41,6 +41,8 @@ pub struct PdfService {
     /// File and password of every document that is open or being opened: a session for editing
     /// reads the file again ([`prepare_edit`](Self::prepare_edit)). In memory only.
     sources: RefCell<HashMap<DocId, (PathBuf, Option<String>)>>,
+    /// The page layout of each document, shared with the worker (see [`Layouts`]).
+    layouts: Layouts,
 }
 
 impl PdfService {
@@ -52,9 +54,11 @@ impl PdfService {
     ) -> Self {
         let (tx, jobs) = channel::<Job>();
         let (answers, rx) = channel::<Response>();
+        let layouts = Layouts::default();
+        let shared = layouts.clone();
         let spawned = thread::Builder::new()
             .name("pdf-worker".into())
-            .spawn(move || worker(make, &jobs, &answers, &wake));
+            .spawn(move || worker(make, &jobs, &answers, &wake, &shared));
         if let Err(e) = spawned {
             // No thread, no engine: the channels are dropped, every send will fail quietly.
             eprintln!("cannot start the PDF worker thread: {e}");
@@ -66,6 +70,7 @@ impl PdfService {
             open_check: None,
             checking: Arc::default(),
             sources: RefCell::default(),
+            layouts,
         }
     }
 
@@ -118,6 +123,7 @@ impl PdfService {
                     request,
                     priority: Priority::High,
                     cancel: CancelToken::default(),
+                    layout: 0,
                 });
             });
         if spawned.is_err() {
@@ -288,6 +294,7 @@ impl PdfService {
                     request: Request::EditLoaded { doc, result },
                     priority: Priority::High,
                     cancel: CancelToken::default(),
+                    layout: 0,
                 });
             });
         if let Err(e) = spawned {
@@ -320,6 +327,7 @@ impl PdfService {
                     request: Request::Listed { doc, result },
                     priority: Priority::Normal,
                     cancel: CancelToken::default(),
+                    layout: 0,
                 });
             });
         if let Err(e) = spawned {
@@ -329,6 +337,10 @@ impl PdfService {
 
     /// One change of a document that is ready for editing (answer: [`Response::Edited`]).
     pub fn edit(&self, doc: DocId, op: EditOp) {
+        // What was asked before names pages as they were: the worker drops it from now on.
+        if matches!(op, EditOp::Pages(_)) {
+            self.layouts.bump(doc);
+        }
         let op = Box::new(op);
         let request = Request::Edit { doc, op };
         self.send(request, Priority::High, CancelToken::default());
@@ -353,10 +365,12 @@ impl PdfService {
 
     fn send(&self, request: Request, priority: Priority, cancel: CancelToken) {
         // A send fails only when the worker is gone (it panicked or never started).
+        let layout = request.page_bound().map_or(0, |doc| self.layouts.of(doc));
         let _ = self.tx.send(Job {
             request,
             priority,
             cancel,
+            layout,
         });
     }
 }
@@ -366,6 +380,7 @@ fn worker<B: PdfBackend>(
     jobs: &Receiver<Job>,
     answers: &Sender<Response>,
     wake: &impl Fn(),
+    layouts: &Layouts,
 ) {
     let mut backend = match make() {
         Ok(b) => {
@@ -387,6 +402,12 @@ fn worker<B: PdfBackend>(
             // Collect what arrived meanwhile, so a more urgent job can overtake.
             queue.extend(jobs.try_iter());
             queue.retain(|j| !j.cancel.is_cancelled());
+            // Asked for pages that are others now (#16): no answer, the UI asks again.
+            queue.retain(|j| {
+                j.request
+                    .page_bound()
+                    .is_none_or(|doc| layouts.of(doc) == j.layout)
+            });
             // `min_by_key` keeps the first of equal keys: FIFO inside one priority.
             let Some(i) = queue
                 .iter()

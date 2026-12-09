@@ -392,3 +392,115 @@ fn a_group_with_a_missing_page_changes_nothing() {
     backend.edit(3, &add("Ahoj")).unwrap();
     assert!(ink(&mut backend, 3) > 20);
 }
+
+/// A file of `n` pages, the page `i` is `100 + 10 i` points wide (so the pages can be told apart),
+/// with a correct cross-reference table.
+fn pages_file(n: usize) -> Vec<u8> {
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets = Vec::new();
+    let kids: String = (0..n).map(|i| format!("{} 0 R ", 3 + i)).collect();
+    let mut bodies = vec![
+        "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
+        format!("<</Type/Pages/Kids[{kids}]/Count {n}>>"),
+    ];
+    for i in 0..n {
+        bodies.push(format!(
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 {} 100]>>",
+            100 + 10 * i
+        ));
+    }
+    for (i, body) in bodies.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    out.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes(),
+    );
+    for offset in &offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    let trailer = format!(
+        "trailer\n<</Size {}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n",
+        offsets.len() + 1
+    );
+    out.extend_from_slice(trailer.as_bytes());
+    out
+}
+
+fn width_of(backend: &PdfiumBackend, doc: u64, page: i32) -> f32 {
+    let document = backend.docs.get(&doc).unwrap();
+    document.pages().page_size(page).unwrap().width().value
+}
+
+#[test]
+fn deleting_and_turning_pages_in_the_worker_and_after_a_cache_trim() {
+    use crate::pdf::edit::{PageOp, PageState};
+    let _engine = lock_engine();
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("mmpdfedit-pages-{}.pdf", std::process::id()));
+    std::fs::write(&path, pages_file(4)).unwrap();
+    backend.open(1, &path, None).unwrap();
+    backend
+        .edit_install(1, load_file(&path, None).unwrap())
+        .unwrap();
+
+    let edited = backend
+        .edit(1, &EditOp::Pages(PageOp::Delete { pages: vec![0, 2] }))
+        .unwrap();
+    let reorganised = edited.reorganised.unwrap();
+    // Pages 1 and 3 are left, in that order, and keep their pictures.
+    assert_eq!(reorganised.from, vec![Some(1), Some(3)]);
+    assert_eq!(reorganised.sizes, vec![(110.0, 100.0), (130.0, 100.0)]);
+    assert_eq!(backend.docs.get(&1).unwrap().pages().len(), 2);
+    assert_eq!(width_of(&backend, 1, 1), 130.0);
+
+    let turned = backend
+        .edit(
+            1,
+            &EditOp::Pages(PageOp::Rotate {
+                pages: vec![1],
+                quarters: 1,
+            }),
+        )
+        .unwrap();
+    assert_eq!(turned.reorganised.unwrap().from, vec![Some(0), None]);
+    assert_eq!((width_of(&backend, 1, 1) as u32, 100), (100, 100));
+
+    // The engine's caches are dropped from memory, with the pages as they are now (#26).
+    backend.cache_limit = 0;
+    backend.min_pages = 1;
+    let before = backend.reopens;
+    let spec = RenderSpec {
+        doc: 1,
+        page: 1,
+        width: 100,
+        height: 130,
+        tile: Tile {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 130,
+        },
+        dark: Dark::Off,
+        revision: 0,
+    };
+    backend.render(&spec).unwrap();
+    assert!(backend.reopens > before, "the document was not reopened");
+    assert_eq!(backend.docs.get(&1).unwrap().pages().len(), 2);
+    assert_eq!(width_of(&backend, 1, 1), 100.0);
+
+    // Undo is the old state again; a state that names no page of the session is refused.
+    let state = PageState::identity(4);
+    let back = backend.edit(1, &EditOp::Pages(PageOp::Set(state))).unwrap();
+    assert_eq!(back.reorganised.unwrap().sizes.len(), 4);
+    let wrong = PageState {
+        order: vec![9],
+        ..PageState::default()
+    };
+    assert!(backend.edit(1, &EditOp::Pages(PageOp::Set(wrong))).is_err());
+    assert_eq!(backend.docs.get(&1).unwrap().pages().len(), 4);
+    let _ = std::fs::remove_file(&path);
+}

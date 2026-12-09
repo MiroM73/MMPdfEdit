@@ -90,6 +90,19 @@ impl<T> Previews<T> {
         self.cache.get(spec)
     }
 
+    /// The pages were renumbered (#16): `page` gives the new number of a page, `None` drops its
+    /// picture. The request on its way names the old numbers: it is cancelled.
+    pub fn rekey(&mut self, page: impl Fn(usize) -> Option<usize>) {
+        if let Some((_, token)) = self.pending.take() {
+            token.cancel();
+        }
+        self.failed.clear();
+        self.cache.rekey(|spec| {
+            let page = page(spec.page)?;
+            Some(RenderSpec { page, ..*spec })
+        });
+    }
+
     /// Cancels the waiting request when its page is not wanted any more (the view moved on, or
     /// the night reading changed).
     pub fn cancel_unwanted(&mut self, wanted: &[usize], dark: Dark) {

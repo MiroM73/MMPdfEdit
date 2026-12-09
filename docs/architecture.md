@@ -823,3 +823,48 @@ The user's view is in `docs/saving.md`.
   while something is unsaved or being written; the updater restarts through the same flow. `advance_closing`
   asks about one document at a time and waits for its write. The question is always on top: a native window
   that is only opened gets covered by the main window. A dirty document is not closed by `fail_tab`.
+
+## Page organisation (issue #16)
+
+The plan and the decisions are in `docs/issues/15-page-organisation.md`; the user's view is `docs/organize.md`.
+
+- **Page model** (`pdf/edit/pages.rs`, pure): a page is a **slot** (its index in the file as read; inserted pages
+  get further slots later). `PageState { order, turn }` = the slots in view order + the extra turn of a slot
+  (90 / 180 / 270). Operations (`rotated`, `deleted`) return a new state; **undo is applying the old state**
+  (`PageOp::Set`), so do / undo / redo are one code path. A *view index* is the position in `order`.
+- **Session** (`pdf/edit.rs`): `Entry::page` is a slot; the boundary converts. `annotations()` / `Applied` /
+  `page_of` / `annot_count` / `view_size` speak view indexes, `apply` ignores the page of an old value for an
+  existing key (a new annotation names a view page and is converted), so annotation steps made before a move
+  still undo. A deleted page's annotations are not listed and cannot be applied until the page comes back.
+- **Turned pages:** the positions of an annotation are those of the page as turned when it was made
+  (`Entry::turn`; 0 for the file's). It is editable only while the page has that turn (`Access::View`
+  otherwise), so a step is always applied in the frame it was made in (the history is linear, a page step is
+  undone before older annotation steps). `tail()` writes the annotation with `Page::turned(entry.turn)` and
+  the page with `/Rotate` = file + turn.
+- **Writing** (`EditSession::tail`, `write_tree`): the order of the file kept -> the tree is not touched, a
+  turned page gets its own `/Rotate`; otherwise the **root `/Pages` object is rewritten flat** (same id, the
+  catalog stays) with `/Kids` / `/Count`, and every page that hung from another node is rewritten with
+  `/Parent` = root and the inheritable keys (`Resources`, `MediaBox`, `CropBox`, `Rotate`) copied from its old
+  ancestors (unresolved, so a shared `/Resources` stays a reference). Old inner nodes stay in the file,
+  unreferenced. Deleted pages stay in the file too (#60 removes them).
+- **Worker** (`pdfium_edit.rs::apply_page_op`): `EditOp::Pages(PageOp)` -> session -> `rebuild` (reload
+  composite, compare the page count and the size / annotations of the ends and of changed pages) -> on a mismatch
+  the state is restored. `Editing::checked` is reset (its numbers mean other pages now), `Source::pages` /
+  `touched` follow the new count (the #26 trim reopens an edited document from memory, base + tail, so a
+  document with unsaved page operations is never reopened from its file; tested with a tiny `cache_limit`).
+  `Edited::reorganised` carries the sizes, `from` (new view index -> old one when the picture is still right)
+  and the annotations with their new view indexes. Permissions: `assemble_bit()` (vendor patch of
+  `pdfium-render`; also AES-256) is read at install (`EditInfo::pages_allowed`, `EditError::PagesForbidden`).
+- **Jobs in flight** (`protocol.rs::Layouts`): the service counts a *layout generation* per document, bumped when a
+  `Pages` edit is sent; every request that names pages (render, thumbnail, outline, text, copy, find) is stamped
+  with it and the worker **drops** one whose stamp is old (no answer). The UI forgets what it waited for
+  (`DocView::forget_in_flight`) on every answer to a page operation, refused ones too.
+- **UI** (`editing.rs`, `app/organize.rs`): `Step { changes, pages }` (a page step has no changes);
+  `Out::Pages`, `Waiting::Pages`; `DocEdit::request_pages` waits for the session (queued) and is refused while
+  anything is on its way; while a page operation is pending, `push_apply` drops annotation changes (they name
+  the old numbering). `Saved { notes, pages }` makes a page operation unsaved and undoing everything clean.
+  `DocView::reorganised` re-keys the tile, thumbnail and preview caches (`TileCache::rekey`, LRU order kept),
+  the text cache and the revisions through `from`, gives changed pages a fresh revision, follows the current
+  page, clears selection and Find (the Find is started again), asks for the outline again.
+- **Thumbnails pane** (`panes/thumbnails.rs`): `PaneState::selected` / `anchor`; Ctrl / Shift click, a right click
+  menu, the Delete key while the pointer is over the pane; the operation goes into `DocEdit::request_pages`.

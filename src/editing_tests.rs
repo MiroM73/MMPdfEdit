@@ -36,25 +36,31 @@ fn style() -> Style {
 }
 
 fn session() -> EditSession {
+    session_of(1)
+}
+
+/// A session of a file with `pages` pages of 300 x 200.
+fn session_of(pages: usize) -> EditSession {
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();
-    for (i, body) in [
-        "<</Type/Catalog/Pages 2 0 R>>",
-        "<</Type/Pages/Kids[3 0 R]/Count 1>>",
-        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>",
-    ]
-    .iter()
-    .enumerate()
-    {
+    let kids: String = (0..pages).map(|i| format!("{} 0 R ", 3 + i)).collect();
+    let mut bodies = vec![
+        "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
+        format!("<</Type/Pages/Kids[{kids}]/Count {pages}>>"),
+    ];
+    bodies
+        .extend((0..pages).map(|_| "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>".to_owned()));
+    for (i, body) in bodies.iter().enumerate() {
         offsets.push(out.len());
         out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
     }
     let xref = out.len();
-    out.extend_from_slice(b"xref\n0 4\n0000000000 65535 f \n");
+    let size = offsets.len() + 1;
+    out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
     for o in offsets {
         out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
     }
-    let end = format!("trailer\n<</Size 4/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n");
+    let end = format!("trailer\n<</Size {size}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n");
     out.extend_from_slice(end.as_bytes());
     let mut session = EditSession::load(out, None).unwrap();
     session.add_font(font());
@@ -65,24 +71,36 @@ fn session() -> EditSession {
 fn run(edit: &mut DocEdit, session: &mut EditSession) {
     for one in edit.take_outbox(|_| None) {
         let result = match one {
-            Out::Apply { changes } => session.apply_group(&changes),
+            Out::Apply { changes } => session.apply_group(&changes).map(|applied| {
+                let meta = applied
+                    .iter()
+                    .filter(|a| a.after.is_some())
+                    .filter_map(|a| Some((a.key, session.meta_of(a.key)?)))
+                    .collect();
+                Edited {
+                    applied,
+                    reorganised: None,
+                    pages: vec![0],
+                    meta,
+                }
+            }),
             Out::Hide(key) => {
                 session.hide(key);
-                Ok(Vec::new())
+                Ok(Edited {
+                    applied: Vec::new(),
+                    reorganised: None,
+                    pages: vec![0],
+                    meta: Vec::new(),
+                })
             }
+            Out::Pages(op) => session.apply_pages(&op).map(|change| Edited {
+                applied: Vec::new(),
+                reorganised: Some(session.reorganised(change)),
+                pages: Vec::new(),
+                meta: Vec::new(),
+            }),
         };
-        edit.answered(&result.map(|applied| {
-            let meta = applied
-                .iter()
-                .filter(|a| a.after.is_some())
-                .filter_map(|a| Some((a.key, session.meta_of(a.key)?)))
-                .collect();
-            Edited {
-                applied,
-                pages: vec![0],
-                meta,
-            }
-        }));
+        edit.answered(&result);
     }
 }
 
@@ -92,6 +110,7 @@ fn hides(edit: &mut DocEdit) -> Vec<Out> {
     for _ in &out {
         edit.answered(&Ok(Edited {
             applied: Vec::new(),
+            reorganised: None,
             pages: vec![0],
             meta: Vec::new(),
         }));
@@ -293,6 +312,7 @@ fn a_box_that_can_only_be_deleted_is_not_moved_or_typed_in() {
         }],
         certified: false,
         stamp: None,
+        ..EditInfo::default()
     });
     edit.press(0, 20.0, 20.0, REACH);
     edit.drag(0, 60.0, 60.0, PAGE);
@@ -347,6 +367,7 @@ fn the_fonts_of_the_outbox_are_known_before_it_is_sent() {
     let (mut edit, _, _) = one_box();
     let boxes = edit.current();
     let own = boxes
+        .notes
         .values()
         .next()
         .unwrap()
@@ -380,6 +401,7 @@ fn a_read_only_box_is_left_alone() {
         }],
         certified: false,
         stamp: None,
+        ..EditInfo::default()
     });
     assert_eq!(edit.hit(0, 20.0, 30.0), None);
     // Even if it got selected, it is not deleted.
@@ -981,4 +1003,110 @@ fn a_change_made_before_the_answer_starts_from_the_last_one() {
         edit.latest(highlight).and_then(Annot::color),
         Some([0, 255, 0])
     );
+}
+
+/// A document of `pages` pages that is ready for editing.
+fn ready_of(pages: usize) -> (DocEdit, EditSession) {
+    let session = session_of(pages);
+    let mut edit = DocEdit::default();
+    edit.ready(EditInfo {
+        annots: session.annotations(),
+        pages_allowed: true,
+        pages: session.page_state().clone(),
+        ..EditInfo::default()
+    });
+    (edit, session)
+}
+
+/// Types a box on `page` and finishes it.
+fn box_on(edit: &mut DocEdit, page: usize) {
+    edit.press(page, 50.0, 60.0, REACH);
+    edit.click(page, 50.0, 60.0, &style(), PAGE);
+    type_text(edit, "box");
+    edit.finish_typing();
+}
+
+fn first_page(edit: &DocEdit) -> Option<usize> {
+    edit.current().notes.values().next().map(Annot::page)
+}
+
+#[test]
+fn a_page_operation_is_a_step_of_the_history_and_makes_the_document_unsaved() {
+    let (mut edit, mut session) = ready_of(3);
+    assert!(!edit.unsaved());
+    assert!(edit.request_pages(PageOp::Delete { pages: vec![0] }));
+    assert!(edit.pages_pending());
+    run(&mut edit, &mut session);
+    assert!(!edit.pages_pending());
+    assert!(edit.take_pages_answered());
+    assert_eq!(edit.pages.order, vec![1, 2]);
+    assert!(edit.unsaved() && edit.can_undo());
+
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(edit.pages, PageState::identity(3));
+    assert!(!edit.unsaved(), "undoing everything is clean again");
+    edit.redo();
+    run(&mut edit, &mut session);
+    assert_eq!(edit.pages.order, vec![1, 2]);
+
+    // A save makes the pages the saved ones: undoing it is a change again.
+    let saved = edit.current();
+    edit.mark_saved(saved, None);
+    assert!(!edit.unsaved());
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert!(edit.unsaved());
+}
+
+#[test]
+fn notes_follow_their_pages_and_older_steps_still_undo() {
+    let (mut edit, mut session) = ready_of(3);
+    box_on(&mut edit, 2);
+    run(&mut edit, &mut session);
+    assert_eq!(first_page(&edit), Some(2));
+    edit.request_pages(PageOp::Delete { pages: vec![0] });
+    run(&mut edit, &mut session);
+    assert_eq!(first_page(&edit), Some(1));
+    // Undo the page step, then the box: the box step meets its page again.
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(first_page(&edit), Some(2));
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert!(session.annotations().is_empty() && !edit.unsaved());
+}
+
+#[test]
+fn a_page_operation_is_not_taken_while_another_is_on_its_way() {
+    let (mut edit, mut session) = ready_of(3);
+    assert!(edit.request_pages(PageOp::Delete { pages: vec![0] }));
+    let sent = edit.take_outbox(|_| None);
+    assert_eq!(sent.len(), 1);
+    // The first is not answered yet: the pages the user names may be gone.
+    assert!(!edit.request_pages(PageOp::Delete { pages: vec![0] }));
+    // And a box clicked meanwhile names a page of the old numbering: it is not sent.
+    box_on(&mut edit, 0);
+    assert!(edit.take_outbox(|_| None).is_empty());
+    let Out::Pages(op) = &sent[0] else {
+        panic!("{sent:?}");
+    };
+    let change = session.apply_pages(op).unwrap();
+    edit.answered(&Ok(Edited {
+        applied: Vec::new(),
+        reorganised: Some(session.reorganised(change)),
+        pages: Vec::new(),
+        meta: Vec::new(),
+    }));
+    assert!(session.annotations().is_empty());
+}
+
+#[test]
+fn a_refused_operation_is_reported_as_answered_and_changes_nothing() {
+    let (mut edit, mut session) = ready_of(2);
+    assert!(edit.request_pages(PageOp::Delete { pages: vec![5] }));
+    run(&mut edit, &mut session);
+    assert!(edit.take_pages_answered());
+    assert!(!edit.unsaved() && !edit.can_undo());
+    assert_eq!(edit.pages, PageState::identity(2));
 }
