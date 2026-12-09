@@ -392,3 +392,5 @@ edit.error.busy = Wait a moment: the document is being changed.
 organize.menu.rotate_left = Rotate Left
 organize.menu.rotate_right = Rotate Right
 organize.menu.delete = Delete
+organize.menu.to_start = Move to Start
+organize.menu.to_end = Move to End

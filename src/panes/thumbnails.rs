@@ -9,7 +9,7 @@ use eframe::egui;
 
 use super::{PaneAction, PaneContext, PaneState, SidePane};
 use crate::editing::DocEdit;
-use crate::pdf::edit::PageOp;
+use crate::pdf::edit::{PageOp, PageState};
 use crate::pdf::{DocId, PageSize, RenderSpec, Tile};
 use crate::t;
 
@@ -126,6 +126,7 @@ impl SidePane for Thumbnails {
 
         let mut go_to = None;
         let count = pages.len();
+        let state_of_pages = edit.pages_or_identity(count);
         let mut organize = None;
         egui::ScrollArea::vertical()
             .id_salt(("thumbnails", doc))
@@ -146,6 +147,14 @@ impl SidePane for Thumbnails {
                         if !viewport.contains_rect(rect) {
                             ui.scroll_to_rect(rect.translate(origin), Some(egui::Align::Center));
                         }
+                    }
+                }
+                if let Some(pages) = state.drag.clone() {
+                    if let Some(op) = drag_page(ui, &layout, area, &state_of_pages, &pages) {
+                        organize = Some(op);
+                        state.drag = None;
+                    } else if !ui.input(|i| i.pointer.any_down()) {
+                        state.drag = None;
                     }
                 }
                 let shown = layout.visible(viewport.min.y, viewport.max.y);
@@ -172,8 +181,15 @@ impl SidePane for Thumbnails {
                     let response = ui.interact(
                         cell,
                         ui.scope_id().with(("thumb", page)),
-                        egui::Sense::CLICK,
+                        egui::Sense::click_and_drag(),
                     );
+                    if response.drag_started() {
+                        if !state.selected.contains(&page) {
+                            state.selected = [page].into();
+                            state.anchor = Some(page);
+                        }
+                        state.drag = Some(state.selected.iter().copied().collect());
+                    }
                     if response.clicked() {
                         let keys = ui.input(|i| i.modifiers);
                         pick(state, page, keys);
@@ -201,17 +217,24 @@ impl SidePane for Thumbnails {
                     let all = state.selected.len() >= count;
                     response.context_menu(|ui| {
                         let pages: Vec<usize> = state.selected.iter().copied().collect();
-                        organize = organize.take().or(page_menu(ui, &pages, allowed, all));
+                        let menu = page_menu(ui, &pages, allowed, all, &state_of_pages);
+                        organize = organize.take().or(menu);
                     });
                 }
             });
         // Delete deletes the picked pages while the pointer is over the pane.
+        // (A box or a comment that is selected has the key: it deletes that one.)
         let delete = ui.rect_contains_pointer(ui.max_rect())
             && !ui.ctx().egui_wants_keyboard_input()
+            && !edit.has_selection()
             && ui.input(|i| i.key_pressed(egui::Key::Delete));
-        let picked = state.selected.len();
-        if delete && picked > 0 && picked < count && edit.pages_allowed && !printing {
-            let pages = state.selected.iter().copied().collect();
+        // Nothing picked: the page in view, as the commands of the ribbon do.
+        let pages: Vec<usize> = if state.selected.is_empty() {
+            vec![current]
+        } else {
+            state.selected.iter().copied().collect()
+        };
+        if delete && pages.len() < count && edit.pages_allowed && !printing {
             organize = Some(PageOp::Delete { pages });
         }
         if let Some(op) = organize {
@@ -219,6 +242,55 @@ impl SidePane for Thumbnails {
         }
         go_to.map(PaneAction::GoToPage)
     }
+}
+
+/// The place a dragged block is dropped at: the number of the page it goes before (the number of
+/// pages: at the end), from the vertical position in the scrolled content.
+pub fn drop_index(rows: &[Row], y: f32) -> usize {
+    rows.iter()
+        .position(|row| y < row.top + row.height() / 2.0)
+        .unwrap_or(rows.len())
+}
+
+/// While pages are dragged: the line where they would go, the scrolling at the ends of the pane,
+/// and the drop. Returns the move when the button was released over a place that changes
+/// something.
+fn drag_page(
+    ui: &mut egui::Ui,
+    layout: &ThumbLayout,
+    area: egui::Rect,
+    state: &PageState,
+    pages: &[usize],
+) -> Option<PageOp> {
+    let pointer = ui.input(|i| i.pointer.interact_pos())?;
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+    // At the top or the bottom of the pane the list moves.
+    let view = ui.clip_rect();
+    let edge = 28.0;
+    if pointer.y < view.min.y + edge {
+        ui.scroll_with_delta(egui::vec2(0.0, 14.0));
+    } else if pointer.y > view.max.y - edge {
+        ui.scroll_with_delta(egui::vec2(0.0, -14.0));
+    }
+    ui.ctx().request_repaint();
+    let to = drop_index(&layout.rows, pointer.y - area.min.y);
+    // Dropped onto its own place nothing changes: no line, no move.
+    state.moved(pages, to)?;
+    let line_y = match layout.rows.get(to) {
+        Some(row) => row.top - GAP / 2.0,
+        None => layout
+            .rows
+            .last()
+            .map_or(0.0, |row| row.top + row.height() - GAP / 2.0),
+    };
+    let y = area.min.y + line_y;
+    let stroke = egui::Stroke::new(3.0, ui.visuals().selection.stroke.color);
+    ui.painter().hline(area.x_range(), y, stroke);
+    ui.input(|i| i.pointer.any_released())
+        .then(|| PageOp::Move {
+            pages: pages.to_vec(),
+            to,
+        })
 }
 
 /// A click on a thumbnail: Ctrl adds or takes away the page, Shift picks the pages from the last
@@ -239,9 +311,36 @@ fn pick(state: &mut PaneState, page: usize, keys: egui::Modifiers) {
 }
 
 /// The menu of a thumbnail: what can be done with the picked pages.
-fn page_menu(ui: &mut egui::Ui, pages: &[usize], allowed: bool, all: bool) -> Option<PageOp> {
+fn page_menu(
+    ui: &mut egui::Ui,
+    pages: &[usize],
+    allowed: bool,
+    all: bool,
+    state: &PageState,
+) -> Option<PageOp> {
     let mut op = None;
     ui.add_enabled_ui(allowed, |ui| {
+        let to_start = state.moved(pages, 0).is_some();
+        if ui
+            .add_enabled(to_start, egui::Button::new(t!("organize.menu.to_start")))
+            .clicked()
+        {
+            op = Some(PageOp::Move {
+                pages: pages.to_vec(),
+                to: 0,
+            });
+        }
+        let to_end = state.moved(pages, state.len()).is_some();
+        if ui
+            .add_enabled(to_end, egui::Button::new(t!("organize.menu.to_end")))
+            .clicked()
+        {
+            op = Some(PageOp::Move {
+                pages: pages.to_vec(),
+                to: state.len(),
+            });
+        }
+        ui.separator();
         if ui.button(t!("organize.menu.rotate_left")).clicked() {
             op = Some(PageOp::Rotate {
                 pages: pages.to_vec(),
@@ -361,6 +460,19 @@ mod tests {
             width: w,
             height: h,
         }
+    }
+
+    #[test]
+    fn a_drop_goes_before_the_row_whose_upper_half_it_is_in() {
+        let rows = layout(&[page(100.0, 100.0); 3], 100.0).rows;
+        let middle = |i: usize| rows[i].top + rows[i].height() / 2.0;
+        assert_eq!(drop_index(&rows, -5.0), 0);
+        assert_eq!(drop_index(&rows, middle(0) - 1.0), 0);
+        assert_eq!(drop_index(&rows, middle(0) + 1.0), 1);
+        assert_eq!(drop_index(&rows, middle(2) - 1.0), 2);
+        assert_eq!(drop_index(&rows, middle(2) + 1.0), 3);
+        assert_eq!(drop_index(&rows, 10_000.0), 3);
+        assert_eq!(drop_index(&[], 4.0), 0);
     }
 
     #[test]

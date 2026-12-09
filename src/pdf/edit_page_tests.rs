@@ -8,7 +8,7 @@ use super::tests::{document, look, note, saved, session, whole};
 use super::*;
 use crate::pdf::pdfium::{PdfiumBackend, lock_engine};
 
-fn rotate(pages: &[usize], quarters: i32) -> PageOp {
+fn rotate_op(pages: &[usize], quarters: i32) -> PageOp {
     PageOp::Rotate {
         pages: pages.to_vec(),
         quarters,
@@ -67,7 +67,7 @@ fn a_turn_is_written_into_the_page_and_undone_to_an_empty_tail() {
     let base = saved(document(3, 0));
     let mut s = session(&base, None);
     assert_eq!(s.view_size(1), Some((280.0, 180.0)));
-    let change = s.apply_pages(&rotate(&[1], 1)).unwrap();
+    let change = s.apply_pages(&rotate_op(&[1], 1)).unwrap();
     assert!(s.is_dirty());
     assert_eq!(s.view_size(1), Some((180.0, 280.0)));
     let bytes = whole(&mut s);
@@ -97,7 +97,7 @@ fn a_page_turned_by_the_file_is_turned_further() {
     let base = saved(document(2, 90));
     let mut s = session(&base, None);
     assert_eq!(s.view_size(0), Some((180.0, 280.0)));
-    s.apply_pages(&rotate(&[0], -1)).unwrap();
+    s.apply_pages(&rotate_op(&[0], -1)).unwrap();
     // 90 - 90 = 0: the page is upright again, and the key says so.
     assert_eq!(s.view_size(0), Some((280.0, 180.0)));
     let bytes = whole(&mut s);
@@ -155,7 +155,7 @@ fn a_page_below_an_inner_node_keeps_what_it_inherited() {
         assert!((seen.size.0 - 200.0).abs() < 0.5 && (seen.size.1 - 300.0).abs() < 0.5);
     }
     // Turned further, the turn adds to the inherited one.
-    s.apply_pages(&rotate(&[0], 1)).unwrap();
+    s.apply_pages(&rotate_op(&[0], 1)).unwrap();
     assert_eq!(s.view_size(0), Some((300.0, 200.0)));
     let (doc, pages) = tree(&whole(&mut s));
     let turn = doc
@@ -175,7 +175,10 @@ fn the_last_page_is_never_deleted_and_wrong_pages_are_refused() {
         Err(EditError::NoSuchTarget)
     );
     assert_eq!(s.apply_pages(&delete(&[2])), Err(EditError::NoSuchTarget));
-    assert_eq!(s.apply_pages(&rotate(&[], 1)), Err(EditError::NoSuchTarget));
+    assert_eq!(
+        s.apply_pages(&rotate_op(&[], 1)),
+        Err(EditError::NoSuchTarget)
+    );
     let bad = PageState {
         order: vec![0, 0],
         ..PageState::default()
@@ -234,7 +237,7 @@ fn an_annotation_is_editable_while_its_page_is_turned_as_it_was() {
     let base = saved(document(2, 0));
     let mut s = session(&base, None);
     let old = s.apply(None, Some(note(0, "before the turn"))).unwrap();
-    let plain = s.apply_pages(&rotate(&[0], 1)).unwrap();
+    let plain = s.apply_pages(&rotate_op(&[0], 1)).unwrap();
     // The box was made on the upright page: on the turned one it can only be looked at.
     assert_eq!(s.annotations()[0].access, Access::View);
     assert_eq!(
@@ -270,7 +273,7 @@ fn an_annotation_is_editable_while_its_page_is_turned_as_it_was() {
     // Undo and redo across the turn: every step meets its page as it was.
     s.apply_pages(&PageOp::Set(plain.after.clone())).unwrap();
     s.apply(Some(new.key), None).unwrap();
-    let back = s.apply_pages(&rotate(&[0], -1)).unwrap();
+    let back = s.apply_pages(&rotate_op(&[0], -1)).unwrap();
     assert_eq!(back.after, plain.before);
     s.apply(Some(old.key), None).unwrap();
     assert!(!s.is_dirty(), "the session is clean again");
@@ -283,7 +286,7 @@ fn pages_of_a_modern_file_are_changed_too() {
     let base = tests::modern(document(4, 0));
     let mut s = session(&base, None);
     s.apply_pages(&delete(&[1])).unwrap();
-    s.apply_pages(&rotate(&[0], 2)).unwrap();
+    s.apply_pages(&rotate_op(&[0], 2)).unwrap();
     let bytes = whole(&mut s);
     let (doc, pages) = tree(&bytes);
     assert_eq!(pages.len(), 3);
@@ -305,7 +308,7 @@ fn pages_of_an_encrypted_file_are_changed_and_the_file_stays_encrypted() {
         let base = tests::encrypted(aes256, "heslo", Permissions::all());
         let mut s = session(&base, Some("heslo"));
         s.apply_pages(&delete(&[0])).unwrap();
-        s.apply_pages(&rotate(&[0], 1)).unwrap();
+        s.apply_pages(&rotate_op(&[0], 1)).unwrap();
         let bytes = whole(&mut s);
         assert!(bytes.starts_with(&base));
         if let Some(seen) = look(&bytes, Some("heslo"), 0) {
@@ -363,4 +366,120 @@ fn an_annotation_on_a_moved_group_is_checked_where_the_engine_shows_it() {
         assert_eq!(seen.annots, s.annot_count(0));
         assert_eq!(seen.annots, 1);
     }
+}
+
+/// Where the annotations of a rendering are: the bounding box of the pixels that differ between the
+/// page with and without them, in points of the view.
+fn ink_box(seen: &super::tests::Seen, view: (f32, f32)) -> (f32, f32, f32, f32) {
+    let width = 600usize;
+    let scale = view.0 / width as f32;
+    let (mut x0, mut y0, mut x1, mut y1) = (usize::MAX, usize::MAX, 0, 0);
+    for (i, (a, b)) in seen.drawn.chunks(4).zip(seen.bare.chunks(4)).enumerate() {
+        if a != b {
+            let (x, y) = (i % width, i / width);
+            (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
+        }
+    }
+    assert!(x0 != usize::MAX, "nothing was drawn");
+    (
+        x0 as f32 * scale,
+        y0 as f32 * scale,
+        (x1 + 1) as f32 * scale,
+        (y1 + 1) as f32 * scale,
+    )
+}
+
+/// A box typed on a page turned here is written in the frame of the turned page: another session
+/// reads it back at the same place, and the engine draws it there.
+fn typing_after_a_turn(rotate: i64, quarters: i32) {
+    let base = saved(document(2, rotate));
+    let mut s = session(&base, None);
+    s.apply_pages(&rotate_op(&[0], quarters)).unwrap();
+    let view = s.view_size(0).unwrap();
+    let mut boxed = note(0, "Turned");
+    if let Annot::Text(text) = &mut boxed {
+        text.rect = super::tests::rect(20.0, 30.0, 150.0, 50.0);
+    }
+    let applied = s.apply(None, Some(boxed)).unwrap();
+    let wanted = tests::text(applied.after.as_ref().unwrap()).clone();
+    let bytes = whole(&mut s);
+
+    let again = session(&bytes, None);
+    let listed = again.annotations();
+    let found = listed.last().expect("the box is read back");
+    assert_eq!(
+        found.access,
+        Access::Full,
+        "rotate {rotate}, turn {quarters}"
+    );
+    let got = tests::text(&found.annot).rect;
+    let off = (got.x0 - wanted.rect.x0)
+        .abs()
+        .max((got.y0 - wanted.rect.y0).abs())
+        .max((got.x1 - wanted.rect.x1).abs())
+        .max((got.y1 - wanted.rect.y1).abs());
+    assert!(off < 0.01, "{got:?} != {:?}", wanted.rect);
+
+    if let Some(seen) = look(&bytes, None, 0) {
+        assert!((seen.size.0 - view.0).abs() < 0.5 && (seen.size.1 - view.1).abs() < 0.5);
+        let (x0, y0, x1, y1) = ink_box(&seen, view);
+        let r = wanted.rect;
+        let inside = x0 >= r.x0 - 2.0 && x1 <= r.x1 + 2.0 && y0 >= r.y0 - 2.0 && y1 <= r.y1 + 2.0;
+        assert!(inside, "ink ({x0}, {y0}, {x1}, {y1}) is outside {r:?}");
+        // And it is not a speck: the text has a size.
+        assert!(x1 - x0 > 20.0 && y1 - y0 > 5.0);
+    }
+}
+
+#[test]
+fn a_box_typed_after_a_turn_is_written_where_the_page_shows_it() {
+    typing_after_a_turn(0, 1);
+    typing_after_a_turn(0, 3);
+    typing_after_a_turn(0, 2);
+    // A page the file turns already, turned back to upright.
+    typing_after_a_turn(90, -1);
+    typing_after_a_turn(270, 1);
+}
+
+#[test]
+fn moving_pages_writes_the_new_order_and_the_annotations_go_with_them() {
+    let base = saved(document(4, 0));
+    let mut s = session(&base, None);
+    let (_, before) = tree(&base);
+    let added = s.apply(None, Some(note(0, "first"))).unwrap();
+    let change = s
+        .apply_pages(&PageOp::Move {
+            pages: vec![0],
+            to: 3,
+        })
+        .unwrap();
+    assert_eq!(s.page_of(added.key), Some(2));
+    let bytes = whole(&mut s);
+    let (doc, pages) = tree(&bytes);
+    assert_eq!(pages, vec![before[1], before[2], before[0], before[3]]);
+    // The tree is rewritten; the moved page is no longer first, the file's own order is not touched.
+    assert_eq!(
+        doc.get_dictionary(pages[2])
+            .unwrap()
+            .get(b"Annots")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    if let (Some(first), Some(third)) = (look(&bytes, None, 0), look(&bytes, None, 2)) {
+        assert_eq!((first.annots, third.annots), (0, 1));
+    }
+    // Moving back is the old state: the order of the file again, an empty page update.
+    s.apply_pages(&PageOp::Set(change.before)).unwrap();
+    assert_eq!(s.page_of(added.key), Some(0));
+    assert_eq!(
+        s.apply_pages(&PageOp::Move {
+            pages: vec![1],
+            to: 2
+        }),
+        Err(EditError::NoSuchTarget),
+        "a move onto itself is refused, not a step"
+    );
 }

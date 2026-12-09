@@ -492,6 +492,20 @@ fn deleting_and_turning_pages_in_the_worker_and_after_a_cache_trim() {
     assert_eq!(backend.docs.get(&1).unwrap().pages().len(), 2);
     assert_eq!(width_of(&backend, 1, 1), 100.0);
 
+    // Moving: the pages are shown in the new order (the widths tell them apart).
+    let moved = backend
+        .edit(
+            1,
+            &EditOp::Pages(PageOp::Move {
+                pages: vec![0],
+                to: 2,
+            }),
+        )
+        .unwrap();
+    assert_eq!(moved.reorganised.unwrap().from, vec![Some(1), Some(0)]);
+    assert_eq!(width_of(&backend, 1, 0), 100.0);
+    assert_eq!(width_of(&backend, 1, 1), 110.0);
+
     // Undo is the old state again; a state that names no page of the session is refused.
     let state = PageState::identity(4);
     let back = backend.edit(1, &EditOp::Pages(PageOp::Set(state))).unwrap();

@@ -145,6 +145,10 @@ impl App {
         }
         doc.pane.outline = crate::panes::OutlineState::Loading;
         self.pdf.outline(id);
+        // A copy or a mark of the old numbering would wait for answers that never come.
+        self.copy_closed(id);
+        // A search over all documents must not wait for this one.
+        self.find_all_closed(id);
         if active && searching && self.find_open {
             self.start_find();
         }

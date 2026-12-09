@@ -70,6 +70,8 @@ pub struct PaneState {
     pub selected: std::collections::BTreeSet<usize>,
     /// The page the next Shift+click of the pane counts from.
     pub anchor: Option<usize>,
+    /// The pages being dragged to another place.
+    pub drag: Option<Vec<usize>>,
 }
 
 impl PaneState {
@@ -87,6 +89,7 @@ impl PaneState {
             comments: CommentList::default(),
             selected: Default::default(),
             anchor: None,
+            drag: None,
         }
     }
 

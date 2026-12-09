@@ -243,6 +243,11 @@ pub enum PageOp {
     Delete {
         pages: Vec<usize>,
     },
+    /// Moves the pages, as a block, to stand before page `to` (`to` = the count: at the end).
+    Move {
+        pages: Vec<usize>,
+        to: usize,
+    },
     /// Goes to a state the session had (undo and redo).
     Set(PageState),
 }
@@ -518,6 +523,7 @@ impl EditSession {
         let next = match op {
             PageOp::Rotate { pages, quarters } => self.state.rotated(pages, *quarters),
             PageOp::Delete { pages } => self.state.deleted(pages),
+            PageOp::Move { pages, to } => self.state.moved(pages, *to),
             PageOp::Set(state) => self.is_valid(state).then(|| state.clone()),
         }
         .ok_or(EditError::NoSuchTarget)?;

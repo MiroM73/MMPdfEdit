@@ -143,6 +143,10 @@ What was done when (one line per issue / release) and the open ideas of the owne
   incremental update as the annotations (a flat page tree, `/Rotate`), PDFium only reloads it; the page model
   with stable page slots, the undo history shared with the annotations and the renumbering of tiles,
   thumbnails and text are in `docs/architecture.md`. Plan: `docs/issues/15-page-organisation.md`.
+- 2026-12-09: **Organize** (#16), step 2: Move – drag pages in Thumbnails (drop line, scrolling at the ends), Move to Start / End in the
+  menu; a block keeps its order. Also: a copy / mark / Find over all documents no longer waits after a page
+  operation, Delete over Thumbnails acts on the page in view when nothing is picked and leaves a selected
+  comment or box alone; page labels are #71.
 
 ## Open ideas
 

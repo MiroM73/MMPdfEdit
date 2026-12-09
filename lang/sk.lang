@@ -392,3 +392,5 @@ edit.error.busy = Chvíľu počkaj: dokument sa práve mení.
 organize.menu.rotate_left = Otočiť doľava
 organize.menu.rotate_right = Otočiť doprava
 organize.menu.delete = Zmazať
+organize.menu.to_start = Presunúť na začiatok
+organize.menu.to_end = Presunúť na koniec

@@ -86,6 +86,28 @@ impl PageState {
         Some(next)
     }
 
+    /// The pages moved as a block (in their order) to stand before the page `to` of the document as
+    /// it is now (`to` = the number of pages: at the end). `None` when a page does not exist or
+    /// nothing would change (a block dropped onto itself).
+    pub fn moved(&self, pages: &[usize], to: usize) -> Option<Self> {
+        let pages = self.valid(pages)?;
+        if to > self.order.len() {
+            return None;
+        }
+        let block: Vec<PageId> = pages.iter().map(|&page| self.order[page]).collect();
+        let mut rest: Vec<PageId> = (0..self.order.len())
+            .filter(|page| !pages.contains(page))
+            .map(|page| self.order[page])
+            .collect();
+        // The pages before `to` that were taken out moved the place up.
+        let at = to - pages.iter().filter(|&&page| page < to).count();
+        rest.splice(at..at, block);
+        (rest != self.order).then(|| Self {
+            order: rest,
+            turn: self.turn.clone(),
+        })
+    }
+
     /// Where each page of `self` is in `old` (a view index of it), `None` for a page that is new
     /// there or looks different (turned): the pictures of the others can be kept.
     pub fn same_pictures(&self, old: &Self) -> Vec<Option<usize>> {
@@ -153,6 +175,39 @@ mod tests {
         // The turn of a deleted page is forgotten.
         assert!(next.turn.is_empty());
         assert!(state.deleted(&[0, 1, 2, 3, 4]).is_none());
+    }
+
+    #[test]
+    fn moving_a_block_has_no_off_by_one() {
+        let state = PageState::identity(5);
+        let moved = |pages: &[usize], to| state.moved(pages, to).map(|s| s.order);
+        // Down, past the end of the block, to the very end and up to the very start.
+        assert_eq!(moved(&[1], 4), Some(vec![0, 2, 3, 1, 4]));
+        assert_eq!(moved(&[1], 5), Some(vec![0, 2, 3, 4, 1]));
+        assert_eq!(moved(&[3], 1), Some(vec![0, 3, 1, 2, 4]));
+        assert_eq!(moved(&[4], 0), Some(vec![4, 0, 1, 2, 3]));
+        // A pick that is not in one piece keeps its order.
+        assert_eq!(moved(&[0, 2], 4), Some(vec![1, 3, 0, 2, 4]));
+        assert_eq!(moved(&[3, 1], 0), Some(vec![1, 3, 0, 2, 4]));
+        // Dropped onto its own place, in front of or after itself: nothing changes.
+        assert_eq!(moved(&[2], 2), None);
+        assert_eq!(moved(&[2], 3), None);
+        assert_eq!(moved(&[1, 2], 1), None);
+        assert_eq!(moved(&[1, 2], 2), None);
+        assert_eq!(moved(&[1, 2], 3), None);
+        // Nothing to move, or nowhere to go.
+        assert_eq!(moved(&[], 1), None);
+        assert_eq!(moved(&[5], 1), None);
+        assert_eq!(moved(&[1], 6), None);
+    }
+
+    #[test]
+    fn a_moved_page_keeps_its_turn_and_its_picture() {
+        let old = PageState::identity(3).rotated(&[0], 1).unwrap();
+        let next = old.moved(&[0], 3).unwrap();
+        assert_eq!(next.order, vec![1, 2, 0]);
+        assert_eq!(next.turn_of(0), 90);
+        assert_eq!(next.same_pictures(&old), vec![Some(1), Some(2), Some(0)]);
     }
 
     #[test]

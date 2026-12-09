@@ -243,6 +243,21 @@ impl DocEdit {
         }
     }
 
+    /// The pages as the worker has them; before the session is there the document has the pages of
+    /// its file (`count` of them).
+    pub fn pages_or_identity(&self, count: usize) -> PageState {
+        if self.pages.len() == count {
+            self.pages.clone()
+        } else {
+            PageState::identity(count)
+        }
+    }
+
+    /// A box or a comment is picked: the Delete key belongs to it.
+    pub fn has_selection(&self) -> bool {
+        self.picked.is_some() || !matches!(self.active, Active::Idle)
+    }
+
     /// There are changes that were not sent yet.
     pub fn has_outbox(&self) -> bool {
         !self.outbox.is_empty()
