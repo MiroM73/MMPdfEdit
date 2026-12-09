@@ -524,6 +524,47 @@ mod tests {
         })
     }
 
+    /// #67: a drag of a markup tool that starts inside the first character of a line marks that
+    /// character too (the selection starts at it and the mark is asked for on release).
+    #[test]
+    fn a_markup_drag_from_the_first_character_includes_it() {
+        let text = HashMap::from([(0, sample("Hello world"))]);
+        let (mut selection, mut caret) = (None, None);
+        let mut edit = DocEdit::default();
+        let mut tool = MarkupTool::new(MarkupKind::Highlight);
+        let mut action = None;
+        for (kind, x) in [
+            (PointerKind::Press, 3.0),
+            (PointerKind::Drag, 45.0),
+            (PointerKind::Release, 75.0),
+        ] {
+            let mut ctx = ToolContext {
+                text: &text,
+                selection: &mut selection,
+                caret: &mut caret,
+                edit: &mut edit,
+                style: None,
+                pages: &[],
+                action: None,
+                note_color: [0; 3],
+                locked: false,
+            };
+            let event = PointerEvent {
+                kind,
+                at: Some(PagePos { page: 0, x, y: 5.0 }),
+                shift: false,
+                scale: 1.0,
+            };
+            tool.pointer(&event, &mut ctx);
+            action = ctx.action.take().or(action);
+        }
+        assert_eq!(selection, sel(0, 4));
+        assert!(matches!(
+            action,
+            Some(ToolAction::Mark(MarkupKind::Highlight))
+        ));
+    }
+
     #[test]
     fn a_press_near_a_character_starts_a_selection() {
         use PointerKind::*;
