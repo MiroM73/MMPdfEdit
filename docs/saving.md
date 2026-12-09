@@ -18,9 +18,30 @@ update asks first: **Save**, **Don't Save** or **Cancel**, one document after an
 - The changes are **appended** to the file as it was opened. The original bytes stay as they are, so an
   existing signature still covers what was signed.
 - For the same reason **deleted or replaced text of other programs, and everything the file held before it was
-  opened, can still be recovered**. Saving does not remove secrets (a cleaned copy is planned, issue #60).
+  opened, can still be recovered**. Saving does not remove secrets: use **Home → Cleaned Copy…** (below).
 - The new file is written next to the old one first and only then takes its place. When saving fails, the old
   file stays as it was and the document stays unsaved; the status bar says why.
+
+## Cleaned copy
+
+**Home → Cleaned Copy…** writes the document as it is now to a **new file** that holds only what the pages
+shown reach: deleted pages, deleted or replaced comments and typed text, older revisions of the file and
+everything nothing refers to any more are not in its bytes (not even inside compressed streams). The open
+document is not changed and stays as it was (a document with unsaved changes is copied with them).
+
+- A reference to a deleted page (a bookmark, a link, a form field of that page) is cut out, the rest of the
+  bookmark stays; a reply to a deleted comment loses its parent.
+- An **encrypted** file stays encrypted with the same passwords and permissions (written as a plain table:
+  no object streams). A file that needs a password is copied while it is open.
+- **Signatures** cannot survive: the copy is written again, so the signed bytes are gone. The copy is made
+  first and, when the file has signatures, the program **asks before it writes anything** (how many would be
+  invalid); *No* leaves nothing behind. The original file is not touched either way.
+- A **tagged PDF** keeps the structure elements of deleted pages with their own text (`/ActualText`, `/Alt`):
+  a known limit (#74).
+- The copy needs memory for the document about three times (the file, its objects, the copy): a very large
+  scan takes a moment and is made on a thread of its own.
+- A damaged file (its table had to be rebuilt) is refused: what was left behind cannot be told apart.
+- The copy may not go over a file that is open in the program, nor over the document's own file.
 
 ## When Save is refused
 

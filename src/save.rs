@@ -17,6 +17,8 @@ pub enum Content {
     Edited(Snapshot),
     /// A document that was not edited: its file as it is.
     CopyOf(PathBuf),
+    /// A file made elsewhere (a cleaned copy, #60).
+    Bytes(Vec<u8>),
 }
 
 #[derive(Debug)]
@@ -113,6 +115,7 @@ fn fill(file: &mut File, content: &Content) -> io::Result<()> {
             file.write_all(&snapshot.tail)
         }
         Content::CopyOf(source) => io::copy(&mut File::open(source)?, file).map(drop),
+        Content::Bytes(bytes) => file.write_all(bytes),
     }
 }
 
@@ -205,6 +208,8 @@ mod tests {
 
     fn edited(base: &str, tail: &str) -> Content {
         Content::Edited(Snapshot {
+            password: None,
+            file: None,
             base: Arc::new(base.into()),
             tail: Arc::new(tail.into()),
         })

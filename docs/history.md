@@ -150,6 +150,11 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-09: **Organize** (#16), step 3a: Insert Pages… (pages of another PDF, read on a thread of its own into an
   import set, so the PDF worker never parses the other file) and Blank Page; both undoable. Checked in
   PDF-XChange Editor (page order, count, content). Follow-ups: #72, #73.
+- 2026-12-09: **Cleaned copy** (#60) and **Extract Pages** (#16, step 3b): Home → Cleaned Copy… writes the document
+  again from what the shown pages reach (no old revisions, deleted pages, comments, typed text; encrypted files
+  stay encrypted; a file with signatures asks first), Organize → Extract Pages… does the same for the picked pages.
+  Tested on the bytes and on every decompressed stream; the plain Save of the same document still has the text
+  (so the test can fail). Checked in PDF-XChange Editor. Follow-up: #74.
 
 ## Open ideas
 

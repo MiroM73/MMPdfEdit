@@ -86,7 +86,7 @@ impl DocView {
 impl App {
     /// The pages an operation of the Organize tab is about: the ones picked in the Thumbnails pane,
     /// else the page in view.
-    fn page_targets(&self) -> Vec<usize> {
+    pub(in crate::app) fn page_targets(&self) -> Vec<usize> {
         let Some(doc) = self.doc() else {
             return Vec::new();
         };

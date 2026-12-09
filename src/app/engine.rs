@@ -89,6 +89,8 @@ impl App {
             Action::DeletePages => self.delete_pages(),
             Action::InsertPages => self.open_insert_dialog(),
             Action::BlankPage => self.blank_page(),
+            Action::ExtractPages => self.extract_pages(),
+            Action::CleanCopy => self.save_cleaned_copy(),
             Action::Find => self.open_find(),
             Action::FindNext => self.find_step(true),
             Action::FindPrev => self.find_step(false),

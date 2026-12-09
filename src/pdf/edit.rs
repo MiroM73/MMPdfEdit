@@ -24,10 +24,12 @@ use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance}
 use crate::pdf::edit_parse as parse;
 use crate::pdf::markup;
 
+mod clean;
 mod import;
 mod pages;
 mod scan;
 mod write;
+pub use clean::clean;
 pub use import::{ImportSet, Source};
 pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};
@@ -314,9 +316,25 @@ pub struct Edited {
     pub meta: Vec<(AnnotKey, Meta)>,
 }
 
+/// A password on its way from the worker to the thread that reads the file again; it is never
+/// shown in a log.
+#[derive(Clone, Default)]
+pub struct Secret(pub String);
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Secret(..)")
+    }
+}
+
 /// The document with its changes: `base` followed by `tail` is the file to save.
 #[derive(Clone, Debug, Default)]
 pub struct Snapshot {
+    /// Opens the file when it is encrypted (a cleaned copy reads it again).
+    pub password: Option<Secret>,
+    /// A document that was never edited has no bytes here: its file (read by whoever needs it, on
+    /// a thread of its own) and the stamp it had when it was opened.
+    pub file: Option<(std::path::PathBuf, Stamp)>,
     pub base: Arc<Vec<u8>>,
     pub tail: Arc<Vec<u8>>,
 }
@@ -1133,3 +1151,7 @@ mod page_tests;
 #[cfg(test)]
 #[path = "edit_insert_tests.rs"]
 mod insert_tests;
+
+#[cfg(test)]
+#[path = "edit_clean_tests.rs"]
+mod clean_tests;

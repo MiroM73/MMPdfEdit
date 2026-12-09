@@ -1,0 +1,267 @@
+//! The cleaned copy (#60) and the pages as a file of their own (#16).
+
+use lopdf::{Document, Object, Permissions, Stream, StringFormat, dictionary};
+
+use super::insert_tests::{holds, source, text_of};
+use super::tests::{look, note, saved, session, whole};
+use super::*;
+
+fn boxed(a: i64, b: i64, c: i64, d: i64) -> Vec<Object> {
+    vec![a.into(), b.into(), c.into(), d.into()]
+}
+
+/// Three pages with texts of their own. Page 2 has a comment and a form field that holds a value,
+/// page 3 a reply to the comment, and a bookmark leads to page 2.
+fn secrets() -> Vec<u8> {
+    let mut doc = Document::with_version("1.7");
+    let root = doc.new_object_id();
+    let font = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let pages: Vec<ObjectId> = (0..3).map(|_| doc.new_object_id()).collect();
+    let comment = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Text", "Rect" => boxed(10, 10, 30, 30),
+        "Contents" => Object::string_literal("COMMENT-ON-TWO"), "P" => pages[1],
+    });
+    let field = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx", "T" => Object::string_literal("f"),
+        "V" => Object::string_literal("FIELD-SECRET-VALUE"), "Rect" => boxed(40, 10, 90, 30),
+        "P" => pages[1],
+    });
+    // A field of its own with the widget on page 2 as its child (the usual layout).
+    let widget = doc.new_object_id();
+    let parent = doc.add_object(dictionary! {
+        "FT" => "Tx", "T" => Object::string_literal("p"),
+        "V" => Object::string_literal("PARENT-SECRET"), "Kids" => vec![Object::Reference(widget)],
+    });
+    doc.objects.insert(
+        widget,
+        dictionary! {
+            "Type" => "Annot", "Subtype" => "Widget", "Rect" => boxed(40, 40, 90, 60),
+            "Parent" => parent, "P" => pages[1],
+        }
+        .into(),
+    );
+    let reply = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Text", "Rect" => boxed(10, 10, 30, 30),
+        "Contents" => Object::string_literal("REPLY-ON-THREE"), "IRT" => comment,
+        "P" => pages[2],
+    });
+    let texts = ["PAGE-ONE-TEXT", "PAGE-TWO-SECRET", "PAGE-THREE-TEXT"];
+    let mut kids = Vec::new();
+    for (n, &page) in pages.iter().enumerate() {
+        let body = format!("BT /F1 24 Tf 20 100 Td ({}) Tj ET", texts[n]);
+        let mut stream = Stream::new(dictionary! {}, body.into_bytes());
+        stream.compress().unwrap();
+        let content = doc.add_object(stream);
+        let mut dict = dictionary! {
+            "Type" => "Page", "Parent" => root, "Contents" => content,
+            "MediaBox" => boxed(0, 0, 300, 200),
+            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+        };
+        match n {
+            1 => dict.set("Annots", vec![comment.into(), field.into(), widget.into()]),
+            2 => dict.set("Annots", vec![reply.into()]),
+            _ => {}
+        }
+        doc.objects.insert(page, dict.into());
+        kids.push(Object::Reference(page));
+    }
+    doc.objects.insert(
+        root,
+        dictionary! { "Type" => "Pages", "Count" => 3, "Kids" => kids }.into(),
+    );
+    let item = doc.add_object(dictionary! {
+        "Title" => Object::string_literal("Chapter"), "Dest" => vec![pages[1].into(), "Fit".into()],
+    });
+    let outlines = doc.add_object(dictionary! {
+        "Type" => "Outlines", "First" => item, "Last" => item, "Count" => 1,
+    });
+    let form = doc.add_object(dictionary! {
+        "Fields" => vec![Object::Reference(field), Object::Reference(parent)],
+    });
+    // One named destination to the deleted page and one to a page that stays.
+    let names = dictionary! { "Dests" => dictionary! { "Names" => vec![
+        Object::string_literal("gone"), vec![pages[1].into(), "Fit".into()].into(),
+        Object::string_literal("kept"), vec![pages[0].into(), "Fit".into()].into(),
+    ] } };
+    let catalog = doc.add_object(dictionary! {
+        "Type" => "Catalog", "Pages" => root, "Outlines" => outlines, "AcroForm" => form,
+        "Names" => names,
+    });
+    doc.trailer.set("Root", catalog);
+    let id = Object::String(vec![5; 16], StringFormat::Hexadecimal);
+    doc.trailer.set("ID", vec![id.clone(), id]);
+    saved(doc)
+}
+
+#[test]
+fn a_cleaned_copy_has_nothing_that_was_deleted() {
+    let base = secrets();
+    // A box is typed and saved, then deleted and page 2 with its comment and field is deleted.
+    let mut first = session(&base, None);
+    first
+        .apply(None, Some(note(0, "TYPED-THEN-DELETED")))
+        .unwrap();
+    let typed = whole(&mut first);
+    let mut s = session(&typed, None);
+    let key = s
+        .annotations()
+        .iter()
+        .find(|l| matches!(&l.annot, Annot::Text(t) if t.text == "TYPED-THEN-DELETED"))
+        .map(|l| l.key)
+        .expect("the typed box is read back");
+    s.apply(Some(key), None).unwrap();
+    s.apply_pages(&PageOp::Delete { pages: vec![1] }).unwrap();
+    let saved_file = whole(&mut s);
+
+    let gone = [
+        "PAGE-TWO-SECRET",
+        "COMMENT-ON-TWO",
+        "FIELD-SECRET-VALUE",
+        "PARENT-SECRET",
+        "TYPED-THEN-DELETED",
+    ];
+    // A normal Save still has all of it: the test can fail.
+    for text in gone {
+        assert!(holds(&saved_file, text), "a plain save has {text}");
+    }
+
+    let cleaned = clean(&saved_file, None, None).unwrap().bytes;
+    for text in gone {
+        assert!(!holds(&cleaned, text), "the cleaned copy has {text}");
+    }
+    for text in ["PAGE-ONE-TEXT", "PAGE-THREE-TEXT", "REPLY-ON-THREE"] {
+        assert!(holds(&cleaned, text), "the cleaned copy lost {text}");
+    }
+    assert!(cleaned.len() < saved_file.len());
+    // One revision: no table before this one.
+    assert!(!cleaned.windows(5).any(|w| w == b"/Prev"));
+    assert_eq!(cleaned.windows(5).filter(|w| w == b"%%EOF").count(), 1);
+
+    if let Some(seen) = look(&cleaned, None, 1) {
+        assert_eq!(seen.pages, 2);
+        assert_eq!(seen.annots, 1, "the reply is on page 3");
+    }
+    if let Some(text) = text_of(&cleaned, None, 1) {
+        assert!(text.contains("PAGE-THREE-TEXT"), "{text:?}");
+    }
+    // The named destinations kept their pairs: the one to the deleted page points nowhere, the other
+    // still resolves to a page.
+    let doc = Document::load_mem(&cleaned).unwrap();
+    let catalog = doc.catalog().unwrap();
+    let list = catalog
+        .get(b"Names")
+        .and_then(|o| doc.dereference(o).map(|(_, o)| o))
+        .and_then(Object::as_dict)
+        .and_then(|d| d.get(b"Dests"))
+        .and_then(|o| doc.dereference(o).map(|(_, o)| o))
+        .and_then(Object::as_dict)
+        .and_then(|d| d.get(b"Names"))
+        .and_then(Object::as_array)
+        .unwrap();
+    assert_eq!(list.len(), 4, "the pairs stay pairs");
+    let target = |at: usize| {
+        doc.dereference(&list[at])
+            .unwrap()
+            .1
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(target(1), vec![Object::Null, "Fit".into()]);
+    let first = target(3)[0].as_reference().unwrap();
+    assert!(doc.get_pages().values().any(|&page| page == first));
+    // It is a document a session can edit again; the reply lost its parent and is listed alone.
+    let again = session(&cleaned, None);
+    assert_eq!(again.page_count(), 2);
+    assert_eq!(again.annotations().len(), 1);
+}
+
+#[test]
+fn extracted_pages_come_in_the_order_asked_without_the_others() {
+    let other = saved(source(true));
+    let out = clean(&other, None, Some(&[2, 0])).unwrap().bytes;
+    assert!(!holds(&out, "UNIQUE-2"));
+    if let (Some(a), Some(b)) = (text_of(&out, None, 0), text_of(&out, None, 1)) {
+        assert!(
+            a.contains("UNIQUE-3") && b.contains("UNIQUE-1"),
+            "{a:?} {b:?}"
+        );
+    }
+    assert_eq!(session(&out, None).page_count(), 2);
+    assert_eq!(
+        clean(&other, None, Some(&[3])),
+        Err(EditError::NoSuchTarget)
+    );
+    assert_eq!(clean(&other, None, Some(&[])), Err(EditError::NoSuchTarget));
+}
+
+#[test]
+fn a_cleaned_copy_of_an_encrypted_file_keeps_its_passwords_and_its_content() {
+    for aes256 in [false, true] {
+        let base = super::tests::encrypted(aes256, "user", Permissions::all());
+        // A comment typed into the encrypted file: its text is a string, its look a stream.
+        let mut s = session(&base, Some("user"));
+        s.apply(None, Some(note(0, "ENCRYPTED-NOTE"))).unwrap();
+        let typed = whole(&mut s);
+        let out = clean(&typed, Some("user"), None).unwrap().bytes;
+        assert!(
+            EditSession::load(out.clone(), None).is_err(),
+            "it asks for the password"
+        );
+        let again = session(&out, Some("user"));
+        assert_eq!(again.page_count(), 2, "aes256: {aes256}");
+        assert!(
+            again
+                .annotations()
+                .iter()
+                .any(|l| matches!(&l.annot, Annot::Text(t) if t.text == "ENCRYPTED-NOTE")),
+            "the note is read back with the password, aes256: {aes256}"
+        );
+        if let Some(seen) = look(&out, Some("user"), 0) {
+            assert_eq!((seen.pages, seen.annots), (2, 1));
+            assert!(
+                super::tests::dark(&seen.bare) > 0,
+                "the page content is decrypted"
+            );
+            assert!(super::tests::dark(&seen.drawn) > super::tests::dark(&seen.bare) / 2);
+        }
+        // The owner password still works.
+        assert!(EditSession::load(out.clone(), Some("owner")).is_ok());
+        // Extracted: one page, readable too.
+        let one = clean(&typed, Some("user"), Some(&[1])).unwrap().bytes;
+        assert_eq!(session(&one, Some("user")).page_count(), 1);
+        if let Some(seen) = look(&one, Some("user"), 0) {
+            assert_eq!(seen.pages, 1);
+            assert!(super::tests::dark(&seen.bare) > 0);
+        }
+    }
+}
+
+#[test]
+fn signatures_are_counted() {
+    let mut doc = Document::with_version("1.7");
+    let root = doc.new_object_id();
+    let page = doc.add_object(dictionary! {
+        "Type" => "Page", "Parent" => root, "MediaBox" => boxed(0, 0, 100, 100),
+    });
+    doc.objects.insert(
+        root,
+        dictionary! { "Type" => "Pages", "Count" => 1, "Kids" => vec![Object::Reference(page)] }
+            .into(),
+    );
+    let signature = doc.add_object(dictionary! {
+        "Type" => "Sig", "ByteRange" => boxed(0, 1, 2, 3),
+        "Contents" => Object::String(vec![0; 8], StringFormat::Hexadecimal),
+    });
+    let field = doc.add_object(dictionary! { "FT" => "Sig", "V" => signature });
+    let form = doc.add_object(dictionary! { "Fields" => vec![Object::Reference(field)] });
+    let catalog =
+        doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => root, "AcroForm" => form });
+    doc.trailer.set("Root", catalog);
+    let bytes = saved(doc);
+    assert_eq!(clean(&bytes, None, None).unwrap().signatures, 1);
+    let plain = saved(super::tests::document(1, 0));
+    assert_eq!(clean(&plain, None, None).unwrap().signatures, 0);
+}

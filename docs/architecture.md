@@ -881,3 +881,35 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   take numbers. `PageOp::Insert` carries the set, `PageOp::Blank` makes a one-object set the size of the page it
   follows as shown; undo / redo are `Set(state)` like every page operation (slots are never reused, so redo is
   byte-identical). The UI shows the first page that came (`pages_answered`).
+
+## Cleaned copy and extracted pages (issue #60, #16)
+
+`pdf/edit/clean.rs` is pure: `clean(bytes, password, keep)` loads the file as it stands (the base followed by the
+update of a session; lopdf follows `/Prev`) and writes it again.
+
+1. `keep` (extract) rebuilds the root `/Pages` flat with just those pages in that order (each takes its inherited
+   keys); otherwise the pages `get_pages` returns are the pages.
+2. **Dead objects** are the `/Type /Page` objects that are not among the kept pages and the annotation-shaped
+   dictionaries (`/Subtype` + `/Rect`) that no kept page lists in `/Annots` (a comment's popup counts as listed).
+3. `scrub` takes every reference to a dead object out of every object, with the key as context: from a list
+   (`Kids`, `Annots`, `Fields`, `K`, `Nums`, `Names`) the element goes, from a dictionary the entry (`/P`, `/IRT`,
+   `/Pg`, …), from any other array it becomes null so a destination keeps its shape. Without this one bookmark
+   would keep a deleted page alive through the next step.
+4. `/Prev` and `/XRefStm` leave the trailer, `prune_objects()` removes everything not reachable from it (replaced
+   contents, old annotations and their appearance streams, deleted pages), `renumber_objects()`.
+5. Written with object and cross-reference streams; an **encrypted** file is encrypted again with the state lopdf
+   read (`doc.encrypt`), as a plain table (the streams of the other layout are written unencrypted by the
+   writer, so they are not used).
+
+The count of `/ByteRange` dictionaries is returned as `Cleaned::signatures` (the copy cannot keep them valid).
+Issue #60 says "warn first": the thread cleans in memory, and when there are signatures it sends
+`CopyEvent::Signed` and **waits** for the answer of the UI (`rfd::MessageDialog`, Yes / No) before it writes
+anything. A form field whose widgets are all gone is dead too (`empty_fields`, bottom-up), or its `/V` would stay
+reachable from `/Fields`; `Names` / `Nums` are not lists (their pairs stay pairs, a dead destination becomes
+`[null /Fit]`).
+`app/saving.rs`: a `Job` with `derive` is not a save: after the worker's `Snapshot` (base + tail + the password
+of an encrypted file, `Secret` with a redacted `Debug`; a document that was never edited carries its path and
+stamp instead, and the thread reads the file – never the PDF worker) a thread concatenates, cleans and writes the new file with `save::write`
+(`Content::Bytes`), the tab, its path and its unsaved state stay untouched. The tests search the bytes **and every
+decompressed stream** (also as UTF-16 and as hexadecimal digits, which is how comments are stored) for text of a
+deleted page, a deleted comment, a form field value and a typed-then-deleted box.

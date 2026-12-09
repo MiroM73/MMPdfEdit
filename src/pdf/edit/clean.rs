@@ -1,0 +1,273 @@
+//! A cleaned copy of a document (#60) and the pages of a document as a file of their own (#16,
+//! Extract Pages): the whole file is written again from the objects that the **current** pages
+//! reach, so what was deleted – a page, a comment, a typed box, an older revision – is not in the
+//! bytes any more. A normal Save only appends.
+//!
+//! Pure and independent of the engine: `bytes` is the file as it stands now (the base followed by
+//! the update of a session, which lopdf reads across `/Prev`).
+
+use std::collections::HashSet;
+
+use lopdf::{Dictionary, Document, Object, ObjectId, SaveOptions};
+
+use super::pages::{inherited_raw, tree_root};
+use super::{EditError, read_document};
+
+/// What of an array holds elements that are *removed* when they name something that is gone (a list
+/// of things); any other array keeps its place and gets a null (a destination `[page /Fit]`, the
+/// pairs of a name tree, which must stay in pairs).
+const LISTS: [&[u8]; 4] = [b"Kids", b"Annots", b"Fields", b"K"];
+
+/// How deep a tree of form fields may be before it counts as a cycle.
+const MAX_FIELD_DEPTH: usize = 64;
+
+/// A cleaned copy.
+#[derive(Debug, PartialEq)]
+pub struct Cleaned {
+    pub bytes: Vec<u8>,
+    /// How many signatures the file had: writing it again made them invalid.
+    pub signatures: usize,
+}
+
+/// The file `bytes` written again without anything the pages shown now do not reach. `keep` names
+/// the pages (0-based, in the order they are to have) that make the copy, `None` keeps them all.
+/// An encrypted file stays encrypted with the same passwords and permissions; `password` opens it.
+pub fn clean(
+    bytes: &[u8],
+    password: Option<&str>,
+    keep: Option<&[usize]>,
+) -> Result<Cleaned, EditError> {
+    let (mut doc, damaged) = read_document(bytes, password)?;
+    if damaged {
+        // What a rebuilt table found cannot be told from what was left behind.
+        return Err(EditError::Damaged);
+    }
+    let signatures = doc
+        .objects
+        .values()
+        .filter(|object| match object {
+            Object::Dictionary(dict) => dict.has(b"ByteRange") && dict.has(b"Contents"),
+            _ => false,
+        })
+        .count();
+    let shown: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    let pages: Vec<ObjectId> = match keep {
+        Some(keep) => keep
+            .iter()
+            .map(|&page| shown.get(page).copied().ok_or(EditError::NoSuchTarget))
+            .collect::<Result<_, _>>()?,
+        None => shown,
+    };
+    if pages.is_empty() {
+        return Err(EditError::NoSuchTarget);
+    }
+    if keep.is_some() {
+        flatten(&mut doc, &pages)?;
+    }
+
+    let mut dead = dead_objects(&doc, &pages);
+    empty_fields(&doc, &mut dead);
+    for object in doc.objects.values_mut() {
+        scrub(object, &dead, b"");
+    }
+    scrub_dict(&mut doc.trailer, &dead);
+    // Only the table of this copy: nothing before it, nothing hybrid.
+    doc.trailer.remove(b"Prev");
+    doc.trailer.remove(b"XRefStm");
+    doc.prune_objects();
+    doc.renumber_objects();
+
+    let encrypted = doc.encryption_state.clone();
+    let mut out = Vec::new();
+    let written = match &encrypted {
+        Some(state) => {
+            doc.encrypt(state)
+                .map_err(|e| EditError::Write(e.to_string()))?;
+            // The cross-reference stream and the object streams are written unencrypted by the
+            // writer; the plain table keeps every object where its key expects it.
+            doc.save_to(&mut out).map_err(|e| e.to_string())
+        }
+        None => {
+            let options = SaveOptions::builder()
+                .use_object_streams(true)
+                .use_xref_streams(true)
+                .build();
+            doc.save_with_options(&mut out, options)
+                .map_err(|e| e.to_string())
+        }
+    };
+    written.map_err(EditError::Write)?;
+    Ok(Cleaned {
+        bytes: out,
+        signatures,
+    })
+}
+
+/// The tree below the root with just `pages` in the order given: each page takes what it inherits
+/// from the nodes it leaves.
+fn flatten(doc: &mut Document, pages: &[ObjectId]) -> Result<(), EditError> {
+    let damaged = || EditError::Unreadable("the page tree cannot be read".into());
+    let root = tree_root(doc).ok_or_else(damaged)?;
+    let mut changes: Vec<(ObjectId, Dictionary)> = Vec::new();
+    for &id in pages {
+        let old = doc.get_dictionary(id).map_err(|_| damaged())?;
+        let mut dict = old.clone();
+        for key in [&b"Resources"[..], b"MediaBox", b"CropBox", b"Rotate"] {
+            if !dict.has(key)
+                && let Some(value) = inherited_raw(doc, old, key)
+            {
+                dict.set(key, value);
+            }
+        }
+        dict.set("Parent", root);
+        changes.push((id, dict));
+    }
+    for (id, dict) in changes {
+        doc.objects.insert(id, Object::Dictionary(dict));
+    }
+    let mut dict = doc.get_dictionary(root).map_err(|_| damaged())?.clone();
+    dict.set(
+        "Kids",
+        pages
+            .iter()
+            .map(|&id| Object::Reference(id))
+            .collect::<Vec<_>>(),
+    );
+    dict.set("Count", pages.len() as i64);
+    doc.objects.insert(root, Object::Dictionary(dict));
+    Ok(())
+}
+
+/// The pages that are not among `pages` and the annotations that no page of `pages` shows: nothing
+/// may keep pointing at them, or what they hold would stay in the file.
+fn dead_objects(doc: &Document, pages: &[ObjectId]) -> HashSet<ObjectId> {
+    let mut shown = HashSet::new();
+    for &page in pages {
+        let Ok(dict) = doc.get_dictionary(page) else {
+            continue;
+        };
+        let list = dict.get(b"Annots").ok().and_then(|o| match o {
+            Object::Reference(id) => doc.get_object(*id).ok(),
+            other => Some(other),
+        });
+        for item in list.and_then(|o| o.as_array().ok()).into_iter().flatten() {
+            if let Ok(id) = item.as_reference() {
+                shown.insert(id);
+                // The popup of a comment belongs to it.
+                if let Ok(popup) = doc
+                    .get_dictionary(id)
+                    .and_then(|d| d.get(b"Popup"))
+                    .and_then(Object::as_reference)
+                {
+                    shown.insert(popup);
+                }
+            }
+        }
+    }
+    let kept: HashSet<ObjectId> = pages.iter().copied().collect();
+    doc.objects
+        .iter()
+        .filter_map(|(&id, object)| {
+            let Object::Dictionary(dict) = object else {
+                return None;
+            };
+            let is_page = dict.get(b"Type").and_then(Object::as_name).ok() == Some(b"Page");
+            let is_annotation = dict.has(b"Subtype") && dict.has(b"Rect");
+            ((is_page && !kept.contains(&id)) || (is_annotation && !shown.contains(&id)))
+                .then_some(id)
+        })
+        .collect()
+}
+
+/// A form field whose widgets are all gone is gone too: it would stay in `/Fields` with its value.
+fn empty_fields(doc: &Document, dead: &mut HashSet<ObjectId>) {
+    let fields: Vec<ObjectId> = doc
+        .catalog()
+        .ok()
+        .and_then(|catalog| catalog.get(b"AcroForm").ok())
+        .and_then(|form| match form {
+            Object::Reference(id) => doc.get_dictionary(*id).ok(),
+            other => other.as_dict().ok(),
+        })
+        .and_then(|form| form.get(b"Fields").ok())
+        .and_then(|list| match list {
+            Object::Reference(id) => doc.get_object(*id).ok(),
+            other => Some(other),
+        })
+        .and_then(|list| list.as_array().ok())
+        .map(|list| list.iter().filter_map(|o| o.as_reference().ok()).collect())
+        .unwrap_or_default();
+    for field in fields {
+        field_is_gone(doc, field, dead, 0);
+    }
+}
+
+/// Whether the field `id` is gone: it is, or it had children and each of them is.
+fn field_is_gone(doc: &Document, id: ObjectId, dead: &mut HashSet<ObjectId>, depth: usize) -> bool {
+    if dead.contains(&id) {
+        return true;
+    }
+    if depth >= MAX_FIELD_DEPTH {
+        return false;
+    }
+    let kids: Vec<ObjectId> = doc
+        .get_dictionary(id)
+        .ok()
+        .and_then(|field| field.get(b"Kids").ok())
+        .and_then(|kids| kids.as_array().ok())
+        .map(|kids| kids.iter().filter_map(|o| o.as_reference().ok()).collect())
+        .unwrap_or_default();
+    if kids.is_empty() {
+        return false;
+    }
+    let mut left = false;
+    for kid in kids {
+        left |= !field_is_gone(doc, kid, dead, depth + 1);
+    }
+    if !left {
+        dead.insert(id);
+    }
+    !left
+}
+
+fn gone(object: &Object, dead: &HashSet<ObjectId>) -> bool {
+    matches!(object, Object::Reference(id) if dead.contains(id))
+}
+
+/// Takes every reference to a dead object out of `object`: from a list it leaves the list, from a
+/// dictionary the entry, and from any other array it leaves a null (so a destination keeps its
+/// shape).
+fn scrub(object: &mut Object, dead: &HashSet<ObjectId>, key: &[u8]) {
+    match object {
+        Object::Array(items) => {
+            if LISTS.contains(&key) {
+                items.retain(|item| !gone(item, dead));
+            } else {
+                for item in items.iter_mut().filter(|item| gone(item, dead)) {
+                    *item = Object::Null;
+                }
+            }
+            // What is inside an element is not a list of the kind its array is.
+            for item in items.iter_mut() {
+                scrub(item, dead, b"");
+            }
+        }
+        Object::Dictionary(dict) => scrub_dict(dict, dead),
+        Object::Stream(stream) => scrub_dict(&mut stream.dict, dead),
+        _ => {}
+    }
+}
+
+fn scrub_dict(dict: &mut Dictionary, dead: &HashSet<ObjectId>) {
+    let pointing: Vec<Vec<u8>> = dict
+        .iter()
+        .filter(|(_, value)| gone(value, dead))
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in pointing {
+        dict.remove(&key);
+    }
+    for (key, value) in dict.iter_mut() {
+        scrub(value, dead, key);
+    }
+}

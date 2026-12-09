@@ -9,7 +9,7 @@ use crate::pdf::pdfium::{PdfiumBackend, lock_engine};
 
 /// Three pages, each with a text of its own (`UNIQUE-1` ...), below a node that holds the
 /// resources and the box; page 2 has a square (a comment) and a link.
-fn source(compressed: bool) -> Document {
+pub(super) fn source(compressed: bool) -> Document {
     let mut doc = Document::with_version("1.7");
     let root = doc.new_object_id();
     let node = doc.new_object_id();
@@ -65,7 +65,7 @@ fn source(compressed: bool) -> Document {
     doc
 }
 
-fn set_of(bytes: &[u8], pages: &[usize]) -> Arc<ImportSet> {
+pub(super) fn set_of(bytes: &[u8], pages: &[usize]) -> Arc<ImportSet> {
     Arc::new(ImportSet::from_file(bytes, None, pages).expect("the source is read"))
 }
 
@@ -76,9 +76,28 @@ fn insert(set: &Arc<ImportSet>, at: usize) -> PageOp {
     }
 }
 
-/// Whether `needle` is in the file, as it stands or in any stream after it is decompressed.
-fn holds(bytes: &[u8], needle: &str) -> bool {
-    let find = |hay: &[u8]| hay.windows(needle.len()).any(|w| w == needle.as_bytes());
+/// Whether `needle` is in the file as a reader could take it out: written as it is, as UTF-16, or
+/// as hexadecimal digits of either, in the file or in any stream after it is decompressed.
+pub(super) fn holds(bytes: &[u8], needle: &str) -> bool {
+    let utf16: Vec<u8> = needle.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    let hex = |data: &[u8]| -> Vec<u8> {
+        data.iter()
+            .flat_map(|b| format!("{b:02X}").into_bytes())
+            .collect()
+    };
+    let forms = [
+        needle.as_bytes().to_vec(),
+        utf16.clone(),
+        hex(needle.as_bytes()),
+        hex(&utf16),
+    ];
+    let find = |hay: &[u8]| {
+        let upper = hay.to_ascii_uppercase();
+        forms.iter().any(|form| {
+            hay.windows(form.len()).any(|w| w == &form[..])
+                || upper.windows(form.len()).any(|w| w == &form[..])
+        })
+    };
     if find(bytes) {
         return true;
     }
@@ -94,7 +113,7 @@ fn holds(bytes: &[u8], needle: &str) -> bool {
 }
 
 /// The text PDFium finds on a page.
-fn text_of(bytes: &[u8], password: Option<&str>, page: usize) -> Option<String> {
+pub(super) fn text_of(bytes: &[u8], password: Option<&str>, page: usize) -> Option<String> {
     let _engine = lock_engine();
     PdfiumBackend::load().ok()?;
     let pdfium = crate::pdf::pdfium::shared();
@@ -103,7 +122,7 @@ fn text_of(bytes: &[u8], password: Option<&str>, page: usize) -> Option<String> 
     Some(page.text().ok()?.all())
 }
 
-fn page_ids(bytes: &[u8]) -> Vec<ObjectId> {
+pub(super) fn page_ids(bytes: &[u8]) -> Vec<ObjectId> {
     Document::load_mem(bytes)
         .expect("lopdf reads base + tail")
         .get_pages()

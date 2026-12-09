@@ -10,6 +10,7 @@ saved, and a document with such a change is marked with `*` like any unsaved one
 | **Rotate** the page in view, or the pages picked in Thumbnails, a quarter turn | Organize → *Rotate Left* / *Rotate Right*, or right click a thumbnail |
 | **Insert** pages of another PDF | Organize → *Insert Pages…*: choose the file, the pages (empty = all, or `1-3, 5, 8-`) and the place (after / before the page in view, at the start, at the end); the first inserted page is shown |
 | A **blank** page | Organize → *Blank Page*: after the page in view, as large as the page it follows (as shown) |
+| **Extract** pages | Organize → *Extract Pages…*: the picked pages (else the page in view) as a file of their own, in the order shown, with the changes made so far; the document stays as it is. The new file is a [cleaned copy](saving.md#cleaned-copy) |
 | **Move** pages | drag the thumbnail (or the picked ones, as a block) to the line that shows where they go; right click → *Move to Start* / *Move to End* |
 | **Delete** pages | Organize → *Delete Pages*, the *Delete* key over the Thumbnails pane (the page in view when none is picked), or right click a thumbnail → *Delete* |
 
@@ -23,7 +24,7 @@ pick the commands of the Organize tab work on the page in view. The last page of
 
 - Nothing is written before Save: the changes are appended to the file like annotations (see
   [saving](saving.md)). Deleted pages are not shown any more, but **the file still holds them** until a
-  cleaned copy is made (issue #60).
+  [cleaned copy](saving.md#cleaned-copy) is made.
 - A **bookmark or link to a page that was deleted** stops working; those to pages that were only moved or
   turned follow them.
 - Page labels (`/PageLabels`, "i, ii, 1, 2 …") are not renumbered (#71).

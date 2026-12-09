@@ -367,12 +367,29 @@ impl PdfiumBackend {
     }
 
     pub(super) fn edit_snapshot(&mut self, doc: DocId) -> Result<Snapshot, EditError> {
-        let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
+        let password = self
+            .sources
+            .get(&doc)
+            .and_then(|s| s.password.clone())
+            .map(crate::pdf::edit::Secret);
+        let Some(editing) = self.edits.get_mut(&doc) else {
+            // Never edited: its file, which the thread that needs it reads (not this one: a share
+            // that does not answer would stop every document).
+            let source = self.sources.get(&doc).ok_or(EditError::NoSuchTarget)?;
+            return Ok(Snapshot {
+                password,
+                file: Some((source.path.clone(), source.stamp)),
+                base: Arc::new(Vec::new()),
+                tail: Arc::new(Vec::new()),
+            });
+        };
         // Not the tail on screen: that one may leave out the annotation being typed.
         let hidden = editing.session.hide(None);
         let tail = editing.session.tail();
         editing.session.hide(hidden);
         Ok(Snapshot {
+            password,
+            file: None,
             base: editing.session.base(),
             tail: Arc::new(tail?.bytes),
         })

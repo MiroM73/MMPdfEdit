@@ -5,12 +5,12 @@
 
 use std::collections::HashSet;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use crate::app::document::{lexical_key, path_key};
 use crate::app::*;
 use crate::editing::{Phase, Saved};
-use crate::pdf::edit::{EditError, Snapshot, Stamp};
+use crate::pdf::edit::{EditError, Snapshot, Stamp, clean};
 use crate::save::{self, Content, SaveError};
 
 /// One save on its way.
@@ -21,6 +21,23 @@ struct Job {
     /// is replaced only if nothing else changed it.
     save_as: bool,
     stage: Stage,
+    /// A new file is made from the document (a cleaned copy, extracted pages); the document stays
+    /// as it is.
+    derive: Option<Derive>,
+}
+
+/// What a copy is made of.
+struct Derive {
+    /// The pages (as shown) that make the copy; `None`: all of them.
+    keep: Option<Vec<usize>>,
+}
+
+/// Why a copy could not be made.
+enum CopyFailure {
+    Clean(EditError),
+    Save(SaveError),
+    /// The user did not want the signatures lost.
+    Cancelled,
 }
 
 enum Stage {
@@ -29,6 +46,8 @@ enum Stage {
     Asked,
     /// With the text boxes in the bytes (`None`: an unchanged file is copied).
     Writing(Receiver<Result<Stamp, SaveError>>, Option<Saved>),
+    /// A copy is cleaned and written; the sender answers its question about signatures.
+    Cleaning(Receiver<CopyEvent>, Sender<bool>),
 }
 
 /// What happens once nothing is unsaved.
@@ -74,6 +93,68 @@ fn failure(error: &SaveError) -> String {
             path = temporary.display()
         ),
     }
+}
+
+/// What the thread that makes a copy tells.
+enum CopyEvent {
+    /// The copy is ready but the file had signatures that it cannot keep: the thread waits for the
+    /// answer (write it or not).
+    Signed(usize),
+    Done(Result<(), CopyFailure>),
+}
+
+/// Reads the document again, writes it without what is not reachable from its pages and puts it
+/// into `target` (`pdf/edit/clean.rs`), on a thread of its own. The signatures of the file are
+/// invalidated by a rewrite: when there are any, the thread asks (`CopyEvent::Signed`) before it
+/// writes anything.
+fn start_cleaning(
+    ctx: &egui::Context,
+    target: PathBuf,
+    snapshot: Snapshot,
+    keep: Option<Vec<usize>>,
+) -> (Receiver<CopyEvent>, Sender<bool>) {
+    let (tx, rx) = channel();
+    let (answer, asked) = channel();
+    let repaint = ctx.clone();
+    let failed = tx.clone();
+    let spawned = std::thread::Builder::new()
+        .name("pdf-clean".into())
+        .spawn(move || {
+            let made = || {
+                let password = snapshot.password.as_ref().map(|s| s.0.as_str());
+                let mut bytes;
+                if let Some((path, stamp)) = &snapshot.file {
+                    if crate::pdf::edit::file_stamp(path) != *stamp {
+                        return Err(CopyFailure::Clean(EditError::Changed));
+                    }
+                    bytes = std::fs::read(path).map_err(|e| CopyFailure::Save(SaveError::Io(e)))?;
+                } else {
+                    bytes = Vec::with_capacity(snapshot.base.len() + snapshot.tail.len());
+                    bytes.extend_from_slice(&snapshot.base);
+                    bytes.extend_from_slice(&snapshot.tail);
+                }
+                let cleaned =
+                    clean(&bytes, password, keep.as_deref()).map_err(CopyFailure::Clean)?;
+                drop(bytes);
+                if cleaned.signatures > 0 {
+                    let _ = tx.send(CopyEvent::Signed(cleaned.signatures));
+                    repaint.request_repaint();
+                    if !asked.recv().unwrap_or(false) {
+                        return Err(CopyFailure::Cancelled);
+                    }
+                }
+                save::write(&target, &Content::Bytes(cleaned.bytes), None)
+                    .map(drop)
+                    .map_err(CopyFailure::Save)
+            };
+            let _ = tx.send(CopyEvent::Done(made()));
+            repaint.request_repaint();
+        });
+    if let Err(e) = spawned {
+        let _ = failed.send(CopyEvent::Done(Err(CopyFailure::Save(SaveError::Io(e)))));
+        ctx.request_repaint();
+    }
+    (rx, answer)
 }
 
 /// Writes on a thread of its own: a large file or a share that stopped answering takes long.
@@ -132,6 +213,7 @@ impl App {
                 target,
                 save_as: false,
                 stage: Stage::Ask,
+                derive: None,
             });
         }
     }
@@ -181,6 +263,7 @@ impl App {
             target,
             save_as: true,
             stage,
+            derive: None,
         });
     }
 
@@ -250,6 +333,12 @@ impl App {
         let boxes = doc.edit.current();
         let stamp = doc.edit.stamp;
         let job = &mut self.saving.jobs[at];
+        if let Some(derive) = &job.derive {
+            let (rx, answer) =
+                start_cleaning(ctx, job.target.clone(), snapshot, derive.keep.clone());
+            job.stage = Stage::Cleaning(rx, answer);
+            return;
+        }
         let expected = (!job.save_as).then_some(stamp);
         let content = Content::Edited(snapshot);
         let rx = start_writing(ctx, job.target.clone(), content, expected);
@@ -258,6 +347,7 @@ impl App {
 
     /// Takes the answers of the writing threads.
     pub(in crate::app) fn poll_saves(&mut self) {
+        self.poll_copies();
         let mut done = Vec::new();
         let mut at = 0;
         while at < self.saving.jobs.len() {
@@ -285,6 +375,119 @@ impl App {
                 }
             }
         }
+    }
+
+    /// Takes the answers of the threads that make cleaned copies and extracted pages.
+    fn poll_copies(&mut self) {
+        let mut done = Vec::new();
+        let mut asks = Vec::new();
+        let mut at = 0;
+        while at < self.saving.jobs.len() {
+            let event = match &self.saving.jobs[at].stage {
+                Stage::Cleaning(rx, _) => match rx.try_recv() {
+                    Ok(event) => Some(event),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => {
+                        Some(CopyEvent::Done(Err(CopyFailure::Save(SaveError::Io(
+                            std::io::Error::other("internal error while writing"),
+                        )))))
+                    }
+                },
+                _ => None,
+            };
+            match event {
+                Some(CopyEvent::Done(result)) => {
+                    done.push((self.saving.jobs.remove(at), result));
+                }
+                Some(CopyEvent::Signed(count)) => {
+                    asks.push((at, count));
+                    at += 1;
+                }
+                None => at += 1,
+            }
+        }
+        for (at, count) in asks {
+            // A question of its own window: the copy is ready and waits for it.
+            let go = rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Warning)
+                .set_title(t!("copy.signed.title"))
+                .set_description(t!("copy.signed.text", count = count))
+                .set_buttons(rfd::MessageButtons::YesNo)
+                .show()
+                == rfd::MessageDialogResult::Yes;
+            if let Stage::Cleaning(_, answer) = &self.saving.jobs[at].stage {
+                let _ = answer.send(go);
+            }
+        }
+        for (job, result) in done {
+            let message = match result {
+                Ok(()) => t!("copy.done", path = job.target.display()),
+                Err(CopyFailure::Cancelled) => t!("copy.cancelled"),
+                Err(CopyFailure::Clean(EditError::Damaged)) => t!("copy.error.damaged"),
+                Err(CopyFailure::Clean(EditError::Changed)) => t!("save.error.changed"),
+                Err(CopyFailure::Clean(error)) => t!("copy.error", error = format!("{error:?}")),
+                Err(CopyFailure::Save(error)) => failure(&error),
+            };
+            self.info(message);
+        }
+    }
+
+    /// File → Save a Cleaned Copy…: the whole document again as a new file, without what was
+    /// deleted or replaced (#60).
+    pub(in crate::app) fn save_cleaned_copy(&mut self) {
+        self.start_copy_of(None, "dialog.clean_copy", "dialog.clean_name");
+    }
+
+    /// Organize → Extract Pages…: the picked pages (else the page in view) as a file of their own.
+    pub(in crate::app) fn extract_pages(&mut self) {
+        let pages = self.page_targets();
+        if !pages.is_empty() {
+            self.start_copy_of(Some(pages), "dialog.extract", "dialog.extract_name");
+        }
+    }
+
+    /// Asks where the copy goes and starts it; the document and its tab stay as they are.
+    fn start_copy_of(&mut self, keep: Option<Vec<usize>>, title: &str, name: &str) {
+        self.finish_typing();
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let Some(doc) = tab.doc.as_ref() else {
+            return;
+        };
+        let (id, phase) = (doc.id, doc.edit.phase);
+        if phase == Phase::Preparing || self.saving.busy(id) {
+            self.info(t!("save.busy"));
+            return;
+        }
+        let source = tab.path.clone();
+        let mut dialog = rfd::FileDialog::new()
+            .set_title(t!(title))
+            .add_filter(t!("filter.pdf"), &["pdf"]);
+        if let Some(dir) = source.parent() {
+            dialog = dialog.set_directory(dir);
+        }
+        let stem = source.file_stem().unwrap_or_default().to_string_lossy();
+        dialog = dialog.set_file_name(format!("{}.pdf", t!(name, name = stem)));
+        let Some(target) = dialog.save_file() else {
+            return;
+        };
+        // Not over a document that is open (its own file included).
+        if self.open_elsewhere(&target) || self.is_tab_file(self.active, &target) {
+            self.info(t!("save.error.open"));
+            return;
+        }
+        if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
+            doc.edit.finish_all();
+        }
+        self.saving.jobs.push(Job {
+            doc: id,
+            target,
+            save_as: false,
+            stage: Stage::Ask,
+            derive: Some(Derive { keep }),
+        });
+        self.info(t!("copy.working"));
     }
 
     fn saved(&mut self, job: Job, stamp: Stamp) {
