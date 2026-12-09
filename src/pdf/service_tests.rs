@@ -434,3 +434,49 @@ fn a_search_lets_thumbnails_go_first() {
     assert!(matches!(next, Response::Thumbnail { .. }), "{next:?}");
     wait_for(&svc, |r| matches!(r, Response::Found { page: 1, .. }));
 }
+
+/// The comments are read on a thread of their own and checked by the worker (#13).
+#[test]
+fn comments_are_listed_through_the_worker() {
+    let path = std::env::temp_dir().join(format!("mmpdfedit-svc-list-{}.pdf", std::process::id()));
+    std::fs::write(&path, b"no pdf").unwrap();
+    let mut svc = PdfService::start(|| Ok(MockBackend::default()), || {});
+    let doc = svc.open(path.clone(), None);
+    svc.list_annotations(doc);
+    let Response::Annotations {
+        doc: answered,
+        result,
+    } = wait_for(&svc, |r| matches!(r, Response::Annotations { .. }))
+    else {
+        unreachable!()
+    };
+    assert_eq!(answered, doc);
+    assert!(
+        matches!(result, Err(EditError::Unreadable(_))),
+        "{result:?}"
+    );
+    // A document that is not open.
+    svc.list_annotations(99);
+    let Response::Annotations { result, .. } =
+        wait_for(&svc, |r| matches!(r, Response::Annotations { .. }))
+    else {
+        unreachable!()
+    };
+    assert_eq!(result, Err(EditError::NoSuchTarget));
+    let _ = std::fs::remove_file(&path);
+
+    // Without an engine the list is refused too.
+    let svc = PdfService::start(
+        || Err::<MockBackend, _>(PdfError::Library("none".into())),
+        || {},
+    );
+    let mut svc = svc;
+    let doc = svc.open("x.pdf".into(), None);
+    svc.list_annotations(doc);
+    let Response::Annotations { result, .. } =
+        wait_for(&svc, |r| matches!(r, Response::Annotations { .. }))
+    else {
+        unreachable!()
+    };
+    assert!(result.is_err());
+}

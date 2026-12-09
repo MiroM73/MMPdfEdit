@@ -1,19 +1,22 @@
 //! Side panes (left of the pages): Bookmarks, Thumbnails, Comments.
 //!
 //! A pane is a pluggable part: the shell lists [`all`], shows the active one in a side panel and
-//! passes it the [`PaneContext`]. Thumbnails and Bookmarks are here (#6); Comments comes with #13
-//! and is a placeholder until then. What a pane remembers per document lives in [`PaneState`].
+//! passes it the [`PaneContext`]. Thumbnails and Bookmarks are here (#6), Comments with #13. What a
+//! pane remembers per document lives in [`PaneState`].
 
 mod bookmarks;
+mod comments;
 mod thumbnails;
 
 use std::collections::{HashMap, HashSet};
 
 use eframe::egui;
 
+use crate::editing::DocEdit;
+use crate::pdf::edit::{AnnotKey, EditError, Listing, Stamp};
 use crate::pdf::service::CancelToken;
 use crate::pdf::{Bitmap, DocId, OutlineItem, PageSize, PdfError, RenderSpec};
-use crate::t;
+
 use crate::tilecache::TileCache;
 
 /// The outline (bookmarks) of a document as the pane sees it.
@@ -25,6 +28,20 @@ pub enum OutlineState {
     Loaded(Vec<OutlineItem>),
     /// The engine could not read it; the pane says so, the document is not affected.
     Failed,
+}
+
+/// The comments of a document read from its file, for the Comments pane while the document has no
+/// edit session (#13).
+#[derive(Debug, Default, PartialEq)]
+pub enum CommentList {
+    /// Not asked for yet.
+    #[default]
+    Unknown,
+    Loading,
+    Loaded(Listing),
+    /// Not asked for again until the document is moved or opened again (the file changed on disk,
+    /// or cannot be read).
+    Failed(EditError),
 }
 
 /// What the side panes keep **per document** (the pane objects themselves are shared by all tabs):
@@ -48,6 +65,7 @@ pub struct PaneState {
     pub thumb_width_px: u32,
     /// How the Bookmarks pane follows the page in view.
     pub follow: bookmarks::BookmarkFollow,
+    pub comments: CommentList,
 }
 
 impl PaneState {
@@ -62,6 +80,7 @@ impl PaneState {
             last_current: None,
             thumb_width_px: 0,
             follow: bookmarks::BookmarkFollow::default(),
+            comments: CommentList::default(),
         }
     }
 
@@ -119,15 +138,28 @@ pub struct PaneContext<'a> {
     /// How often each page was changed: a thumbnail of an older revision is outdated.
     pub revisions: &'a HashMap<usize, u32>,
     pub state: &'a mut PaneState,
+    /// The annotations and what is done with them (the Comments pane).
+    pub edit: &'a mut DocEdit,
+    /// The document is being printed: it must not change.
+    pub printing: bool,
     /// Output: the thumbnails the pane shows now (the shell requests the missing ones and cancels
     /// the requests that are not listed any more).
     pub thumbs_wanted: Vec<RenderSpec>,
 }
 
 /// What a pane asks the shell to do.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PaneAction {
     GoToPage(usize),
+    /// Shows a point of a page (view coordinates) near the top of the view.
+    GoToPoint {
+        page: usize,
+        x: f32,
+        y: f32,
+    },
+    /// Starts typing into a text box: the typewriter becomes the tool. The stamp is the one of
+    /// the list the key comes from (see `DocEdit::request`).
+    TypeInto(AnnotKey, Option<Stamp>),
 }
 
 pub trait SidePane {
@@ -138,34 +170,12 @@ pub trait SidePane {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut PaneContext<'_>) -> Option<PaneAction>;
 }
 
-/// A pane that is not implemented yet.
-struct Placeholder {
-    id: &'static str,
-    title: &'static str,
-}
-
-impl SidePane for Placeholder {
-    fn id(&self) -> &'static str {
-        self.id
-    }
-    fn title(&self) -> &'static str {
-        self.title
-    }
-    fn ui(&mut self, ui: &mut egui::Ui, _ctx: &mut PaneContext<'_>) -> Option<PaneAction> {
-        ui.weak(t!("pane.placeholder"));
-        None
-    }
-}
-
 /// All panes, in the order of the pane strip.
 pub fn all() -> Vec<Box<dyn SidePane>> {
     vec![
         Box::new(bookmarks::Bookmarks),
         Box::new(thumbnails::Thumbnails),
-        Box::new(Placeholder {
-            id: "comments",
-            title: "pane.comments",
-        }),
+        Box::new(comments::Comments::new()),
     ]
 }
 
@@ -255,7 +265,6 @@ mod tests {
             assert!(ids.insert(p.id()), "duplicate pane id {}", p.id());
             for (code, map) in crate::i18n::builtin_catalogs() {
                 assert!(map.contains_key(p.title()), "{code}: missing {}", p.title());
-                assert!(map.contains_key("pane.placeholder"), "{code}: placeholder");
             }
         }
     }

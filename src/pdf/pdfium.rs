@@ -424,6 +424,10 @@ impl PdfBackend for PdfiumBackend {
         self.edit_snapshot(doc)
     }
 
+    fn listed(&mut self, doc: DocId, listing: edit::Listing) -> Result<edit::Listing, EditError> {
+        self.check_listing(doc, listing)
+    }
+
     /// A document that is not edited is read from its new file from now on (the old one may be
     /// changed or deleted); an edited one is in memory and only its record changes.
     fn moved(&mut self, doc: DocId, path: &Path, stamp: Stamp) {

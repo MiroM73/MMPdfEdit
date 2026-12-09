@@ -134,7 +134,7 @@ impl App {
         // A requested page change, resolved here because the layout is known now.
         let mut layout = Layout::new(&doc.pages, view_mode, doc.current, percent, ppp, avail.x);
         // A hit to show: its page and position are known once the text of the page is here.
-        let reveal = doc.take_reveal();
+        let reveal = doc.take_reveal().or_else(|| doc.goto_point.take());
         if let Some((page, _, _)) = reveal {
             doc.goto = Some(page);
         } else if let Some(r) = doc.reveal {

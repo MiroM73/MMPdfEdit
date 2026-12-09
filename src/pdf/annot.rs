@@ -170,7 +170,6 @@ pub enum MarkupKind {
 
 /// Marked text.
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)] // for drawing and the Comments pane (#13 steps 3 and 4)
 pub struct Markup {
     pub page: usize,
     pub kind: MarkupKind,
@@ -182,7 +181,6 @@ pub struct Markup {
 
 /// A note shown as a small icon (`/Text`). A reply to another annotation is one too.
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)] // for drawing and the Comments pane (#13 steps 3 and 4)
 pub struct StickyNote {
     pub page: usize,
     pub rect: TextRect,
@@ -192,7 +190,6 @@ pub struct StickyNote {
 
 /// A comment of a kind the program does not draw: shapes, ink, stamps ...
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)] // for the Comments pane (#13 step 4)
 pub struct Other {
     pub page: usize,
     pub rect: TextRect,
@@ -236,6 +233,35 @@ impl Annot {
             annot
         };
         without(self) == without(other)
+    }
+
+    /// Where it is on its page (view coordinates): the union of the lines of marked text.
+    pub fn bounds(&self) -> TextRect {
+        match self {
+            Self::Text(text) => text.rect,
+            Self::Note(note) => note.rect,
+            Self::Other(other) => other.rect,
+            Self::Markup(markup) => {
+                let mut quads = markup.quads.iter();
+                let first = quads.next().copied().unwrap_or_default();
+                quads.fold(first, |a, q| TextRect {
+                    x0: a.x0.min(q.x0),
+                    y0: a.y0.min(q.y0),
+                    x1: a.x1.max(q.x1),
+                    y1: a.y1.max(q.y1),
+                })
+            }
+        }
+    }
+
+    /// Its colour; `None` for the kinds we do not draw.
+    pub fn color(&self) -> Option<[u8; 3]> {
+        match self {
+            Self::Text(text) => Some(text.color),
+            Self::Markup(markup) => Some(markup.color),
+            Self::Note(note) => Some(note.color),
+            Self::Other(_) => None,
+        }
     }
 
     /// The text box, if it is one.

@@ -77,6 +77,8 @@ pub struct App {
     assoc_win: native_window::ToolWindow,
     print_dlg: printing::PrintDialog,
     print_job: Option<printing::PrintJob>,
+    /// The document whose comments are being read for the Comments pane (one at a time).
+    listing: Option<DocId>,
     next_print: crate::pdf::PrintId,
     /// Updates: the check / installation, the window and the newer version found.
     update: dialogs::UpdateState,
@@ -159,6 +161,7 @@ impl App {
             assoc_win: native_window::ToolWindow::new("assoc"),
             print_dlg: printing::PrintDialog::default(),
             print_job: None,
+            listing: None,
             next_print: 1,
             update: dialogs::UpdateState::default(),
             update_win: native_window::ToolWindow::new("update"),

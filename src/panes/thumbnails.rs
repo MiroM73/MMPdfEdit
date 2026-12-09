@@ -109,6 +109,7 @@ impl SidePane for Thumbnails {
             revisions,
             state,
             thumbs_wanted,
+            ..
         } = ctx;
         let (doc, current) = (*doc, *current_page);
         let available = ui.available_width();

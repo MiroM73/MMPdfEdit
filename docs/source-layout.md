@@ -35,9 +35,9 @@ The files of `src/` and the conventions of the code.
 | `src/app/findbar.rs`, `src/app/findall.rs`, `src/app/folderfind.rs`, `src/folderscan.rs`, `src/app/dialogs/find_results.rs` | the find bar, Find in all open documents (queue of documents), Find in a folder (walk + one file at a time), the pure folder walk, the results window |
 | `src/pdf/text.rs`, `src/app/search.rs` | page text with boxes and the pure find / selection helpers; painting of selection and hits, the search state |
 | `src/app/selection.rs` | Select All / Select Page, copying the selection (page by page when its text is not cached) |
-| `src/panes/`, `src/app/sidepane.rs` | `SidePane` trait and `PaneState` (`mod.rs`), the Thumbnails and Bookmarks panes (pure layout / row functions + thin UI); the side area (pane strip, requests, F4) |
+| `src/panes/`, `src/app/sidepane.rs` | `SidePane` trait and `PaneState` (`mod.rs`), the Thumbnails, Bookmarks and Comments panes (pure layout / row functions + thin UI); the side area (pane strip, requests, F4) |
 | `src/undo.rs` | undo / redo stack with a byte budget |
-| `src/editing.rs`, `editing/textbox.rs` (tests: `editing_tests.rs`) | the changes of a document: annotations, saved state, undo, outbox; selecting, dragging and typing text boxes (pure, tested) |
+| `src/editing.rs`, `editing/textbox.rs`, `editing/comments.rs` (tests: `editing_tests.rs`) | the changes of a document: annotations, saved state, undo, outbox; selecting, dragging and typing text boxes; what the Comments pane does (pick, comment draft, delete with replies, colour, actions waiting for the session) (pure, tested) |
 | `src/fonts.rs` | installed fonts usable in a PDF; the copy of a font egui can draw |
 | `src/app/edits.rs` | changes in the program: reading the file on first use, sending them to the worker, the answers, undo |
 | `src/app/typewriter.rs`, `texteditor.rs`, `typebar.rs` | typewriter in the program: fonts and style; the editor on the page; the style bar |

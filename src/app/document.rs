@@ -39,6 +39,8 @@ pub(in crate::app) struct DocView {
     pub jump: Option<egui::Vec2>,
     /// Show this page in the next frame (resolved when the layout is known).
     pub goto: Option<usize>,
+    /// Show this point of a page (view coordinates) in the next frame.
+    pub goto_point: Option<(usize, f32, f32)>,
     /// After a jump to a page: that page stays the current one until the user scrolls away from
     /// the vertical offset the jump ended at (a page at the top of the view is "the" page even when
     /// shorter than the view, or when the end of the document stops the scrolling short).
@@ -274,6 +276,7 @@ impl DocView {
             percent: 0.0,
             jump: None,
             goto: None,
+            goto_point: None,
             sticky: None,
             overscroll: 0.0,
             to_bottom: false,
@@ -425,6 +428,7 @@ impl App {
                     self.info(t!("error.pdf_engine", error = e));
                 }
                 Response::EditReady { doc, result } => self.edit_ready(doc, result),
+                Response::Annotations { doc, result } => self.comments_listed(doc, result),
                 Response::Edited { doc, result } => self.edit_answered(ctx, doc, result),
                 Response::Snapshot { doc, result } => self.snapshot_received(ctx, doc, result),
                 Response::Opened { doc, path, result } => {

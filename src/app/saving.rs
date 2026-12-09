@@ -125,7 +125,7 @@ impl App {
         let Some(doc) = self.tabs[index].doc.as_mut() else {
             return;
         };
-        doc.edit.finish_typing();
+        doc.edit.finish_all();
         if doc.edit.unsaved() && !self.saving.busy(id) {
             self.saving.jobs.push(Job {
                 doc: id,
@@ -296,6 +296,10 @@ impl App {
         if let (Stage::Writing(_, Some(boxes)), Some(doc)) = (job.stage, tab.doc.as_mut()) {
             doc.edit.mark_saved(boxes, stamp);
         }
+        if let Some(doc) = tab.doc.as_mut() {
+            // Read from the other file again when it is needed.
+            doc.pane.comments = crate::panes::CommentList::Unknown;
+        }
         self.pdf.moved(job.doc, job.target.clone(), stamp);
         if !job.save_as {
             return;
@@ -321,7 +325,7 @@ impl App {
             self.close_tab(index);
             return;
         };
-        doc.edit.finish_typing();
+        doc.edit.finish_all();
         let id = doc.id;
         if !self.would_lose(id) {
             self.close_tab(index);
@@ -346,7 +350,7 @@ impl App {
     /// Something would be lost if the program ended now. Finishes what is being typed.
     fn anything_unsaved(&mut self) -> bool {
         for doc in self.tabs.iter_mut().filter_map(|t| t.doc.as_mut()) {
-            doc.edit.finish_typing();
+            doc.edit.finish_all();
         }
         !self.saving.jobs.is_empty()
             || self

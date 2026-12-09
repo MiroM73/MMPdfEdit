@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
-use super::edit::{EditError, EditInfo, EditOp, Edited, Loaded};
+use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded};
 use super::text::PageText;
 use super::{Bitmap, DocId, DocInfo, OutlineItem, PageSize, PdfBackend, PdfError, RenderSpec};
 
@@ -133,7 +133,17 @@ impl PdfBackend for MockBackend {
         Ok(Edited {
             applied: Vec::new(),
             pages: vec![0],
+            meta: Vec::new(),
         })
+    }
+
+    /// Every document has three pages.
+    fn listed(&mut self, doc: DocId, listing: Listing) -> Result<Listing, EditError> {
+        self.docs.lock().unwrap().push(format!("listed {doc}"));
+        if listing.pages != 3 {
+            return Err(EditError::Mismatch);
+        }
+        Ok(listing)
     }
 
     fn close(&mut self, doc: DocId) {

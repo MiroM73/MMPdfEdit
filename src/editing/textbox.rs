@@ -343,15 +343,10 @@ impl DocEdit {
         }
     }
 
+    /// Deletes the selected box (with the replies to it).
     pub fn delete_selected(&mut self) {
-        if let Active::Selected(key) = self.active
-            && self
-                .notes
-                .get(&key)
-                .is_some_and(|n| n.access != Access::View)
-        {
-            self.active = Active::Idle;
-            self.change(Some(key), None);
+        if let Active::Selected(key) = self.active {
+            self.delete_comment(key);
         }
     }
 

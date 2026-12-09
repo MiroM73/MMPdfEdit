@@ -90,6 +90,10 @@ impl App {
             .unwrap_or(0);
         ui.strong(t!(self.panes[index].title()));
         ui.separator();
+        if self.panes[index].id() == "comments" {
+            self.want_comments();
+        }
+        let printing = self.printing_active();
         let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
             return;
         };
@@ -99,6 +103,8 @@ impl App {
             current_page: doc.current,
             revisions: &doc.revisions,
             state: &mut doc.pane,
+            edit: &mut doc.edit,
+            printing,
             thumbs_wanted: Vec::new(),
         };
         let action = self.panes[index].ui(ui, &mut ctx);
@@ -119,8 +125,22 @@ impl App {
             state.thumb_pending.insert(*spec, self.pdf.thumbnail(*spec));
         }
         state.cancel_unwanted_thumbs(&wanted);
-        if let Some(PaneAction::GoToPage(page)) = action {
-            self.go_to_page(page);
+        match action {
+            Some(PaneAction::GoToPage(page)) => self.go_to_page(page),
+            Some(PaneAction::GoToPoint { page, x, y }) => {
+                if let Some(doc) = self.doc_mut() {
+                    doc.goto_point = Some((page, x, y));
+                }
+            }
+            Some(PaneAction::TypeInto(key, stamp)) => {
+                // Typing ends in the next frame for any other tool.
+                self.set_tool("typewriter");
+                if let Some(doc) = self.doc_mut() {
+                    doc.edit
+                        .request(crate::editing::CommentOp::Type(key), stamp);
+                }
+            }
+            None => {}
         }
     }
 }

@@ -610,8 +610,6 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
   stamps ...) – and `Access`, what may be done with it: `Full`, `Comment`, `Delete`, `View`. A value holds only
   what the user can change; author, date and reply parent are in `Listed::meta`. Code about text boxes alone
   (appearance, editor on the page, style bar) is typed to `FreeText`.
-- **Writing is still FreeText only:** `apply` refuses any other value that differs from the file (it can be
-  deleted) and refuses everything, deleting too, for `View`.
 - **Scan** (`pdf/edit/scan.rs`): the only place that numbers the annotations of a file. Links, form fields,
   popups, hidden and NoView annotations get no key. `/IRT` becomes the key of the parent; a circle of replies
   has none. Read-only and locked annotations are `View`, locked contents `Delete`, marked text that runs at an
@@ -699,6 +697,41 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
   appears only with its font), a font picked in the style bar is applied when it arrives (to the box it was picked for, if
   that is still the current one), and `send_edits` holds back **all** changes of a document, so they keep
   their order. Save therefore asks for the bytes only once the document's outbox is empty.
+
+## Comments pane (issue #13)
+
+The plan is in `docs/issues/12-markup-annotations.md`.
+
+- **The list without a session** (decision 4): `PdfService::list_annotations` reads and parses the file on a
+  thread of its own (`edit::list_file`: `lopdf` load, `scan`, drop) and hands the `Listing` (annotations, page
+  count, stamp) to the worker as `Request::Listed`. `PdfBackend::listed` answers `Response::Annotations`: with a
+  session the session's list; otherwise the stamp must be the one PDFium opened (`Changed`), the page count the
+  same (`Mismatch`), and without the annotation permission every entry becomes `View`. A damaged file is listed
+  read only; an encrypted one is listed with its password (the strings are decrypted by `lopdf`). Looking at the
+  comments keeps no parsed document (#64).
+- **Same keys:** `list_file` and `EditSession::load` both number with `scan` (tested), so a key of the list
+  names the same annotation in a session read from the same file (same stamp).
+- **UI states** (`panes::CommentList` in `PaneState`): `Unknown` → `Loading` → `Loaded` / `Failed`. Asked for
+  only for the active tab while the pane is shown and the document has no session (`App::want_comments`), one
+  document at a time (`App::listing`). `Failed` is final until the document is moved (Save / Save As reset the
+  list), so a file changed on disk is not read again every frame. When the session is ready the pane shows
+  `DocEdit` instead and the listing is dropped.
+- **Actions** (`editing/comments.rs`, pure, tested): `DocEdit::request(op, stamp)` runs an action of the pane at
+  once with a session, or queues it with the stamp of the list it came from (one action, next to a queued
+  click of the typewriter). The queue starts the session (`App::run_queued`, called every frame whatever the
+  tool); the action runs only when the session's stamp is the list's, otherwise it is dropped with a message.
+- **Picked and written:** `DocEdit::picked` and the comment draft are separate from the typewriter's `Active`,
+  so the per-frame end of typing for other tools does not touch them. The comment becomes one change when the
+  field is left or another row is picked (`finish_comment`); Save, Print and closing send it and keep the field
+  open with the sent text (`finish_all` → `commit_comment`), so a field that still has the focus cannot send the
+  old text back. Undo / redo close it. `unsaved()` counts a draft that says something new. A text box is typed on
+  the page instead: *Edit text* makes the typewriter the tool and starts typing (`CommentOp::Type`). An action
+  of the pane first ends the typing of a box (a later end would bring a deleted box back).
+- **Deleting** takes the replies (replies to replies too, read-only ones stay) in one group: one undo step
+  brings them back as replies (`Edited::meta` carries author, time and parent of what the changes left).
+- **Shown:** rows by page, top to bottom, replies under their parent, oldest first (a reply in a circle is
+  still shown); time in local time; `/M` is the time of the session's change only while the value differs from
+  the file (undo back to the file shows the file's time).
 
 ## Saving (issue #14)
 

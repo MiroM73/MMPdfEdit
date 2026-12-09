@@ -81,12 +81,10 @@ impl App {
                 doc.edit.deselect();
             }
         }
-        if !active_tool {
-            return;
-        }
+        // Not only for the typewriter: the Comments pane queues its actions too.
         let blocked = self.printing_active();
-        let style = self.typing.style.clone();
-        if self.run_queued(style.as_ref(), blocked) {
+        let style = self.typing.style.clone().filter(|_| active_tool);
+        if self.run_queued(style.as_ref(), blocked) || !active_tool {
             return;
         }
         let Some(doc) = self.tabs.get_mut(active).and_then(|t| t.doc.as_mut()) else {

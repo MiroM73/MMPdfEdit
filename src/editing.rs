@@ -7,10 +7,13 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use crate::pdf::annot::{Access, Annot, FreeText};
-use crate::pdf::edit::{AnnotKey, Applied, Change, EditError, EditInfo, Edited, Stamp};
+use crate::pdf::edit::{AnnotKey, Applied, Change, EditError, EditInfo, Edited, Meta, Stamp};
 use crate::undo::{Cost, UndoStack};
 
+mod comments;
 mod textbox;
+use comments::Queued;
+pub use comments::{CommentDraft, CommentOp, CommentRef, commentable, recolorable};
 pub use textbox::{Active, Handle, Restyle, Style};
 
 /// A change to ask of the worker.
@@ -71,6 +74,7 @@ pub enum Phase {
 struct Note {
     annot: Annot,
     access: Access,
+    meta: Meta,
 }
 
 pub struct DocEdit {
@@ -89,8 +93,13 @@ pub struct DocEdit {
     saved: Saved,
     /// Size and time of that file: a save replaces it only while they are the same.
     pub stamp: Stamp,
-    /// A click made before the session was ready: done when it is.
-    queued: Option<(usize, f32, f32)>,
+    /// A click of the typewriter and an action of the pane made before the session was ready:
+    /// done when it is.
+    queued: Vec<Queued>,
+    /// The annotation picked in the Comments pane.
+    picked: Option<AnnotKey>,
+    /// The comment being written in the pane.
+    comment: Option<CommentDraft>,
     /// The last press closed a box or cleared the selection: its click makes no new box.
     swallow_click: bool,
 }
@@ -114,7 +123,9 @@ impl Default for DocEdit {
             outbox: Vec::new(),
             saved: Saved::new(),
             stamp: None,
-            queued: None,
+            queued: Vec::new(),
+            picked: None,
+            comment: None,
             swallow_click: false,
         }
     }
@@ -211,6 +222,7 @@ impl DocEdit {
                 let note = Note {
                     annot: a.annot,
                     access: a.access,
+                    meta: a.meta,
                 };
                 (a.key, note)
             })
@@ -251,21 +263,42 @@ impl DocEdit {
                 .notes
                 .iter()
                 .any(|(key, n)| self.saved.get(key) != Some(&n.annot));
-        typed || on_its_way || differs
+        typed || self.comment_unsaved() || on_its_way || differs
+    }
+
+    /// Sends what is being written (Save, Print, closing): the text box being typed, and the
+    /// comment of the pane, which stays open.
+    pub fn finish_all(&mut self) {
+        self.finish_typing();
+        self.commit_comment();
     }
 
     /// The click that waited for the session, if any.
-    pub fn take_queued(&mut self) -> Option<(usize, f32, f32)> {
-        self.queued.take()
+    pub fn take_click(&mut self) -> Option<(usize, f32, f32)> {
+        let at = self
+            .queued
+            .iter()
+            .position(|q| matches!(q, Queued::Click(..)))?;
+        match self.queued.remove(at) {
+            Queued::Click(page, x, y) => Some((page, x, y)),
+            Queued::Op(..) => None,
+        }
     }
 
+    /// Forgets everything that waited for the session (it could not be read).
+    pub fn drop_queued(&mut self) {
+        self.queued.clear();
+    }
+
+    /// Something waits for the session.
     pub fn has_queued(&self) -> bool {
-        self.queued.is_some()
+        !self.queued.is_empty()
     }
 
-    /// Remembers a click for when the session is ready.
+    /// Remembers a click for when the session is ready (the last one only).
     pub fn queue(&mut self, page: usize, x: f32, y: f32) {
-        self.queued = Some((page, x, y));
+        self.queued.retain(|q| !matches!(q, Queued::Click(..)));
+        self.queued.push(Queued::Click(page, x, y));
     }
 
     fn change(&mut self, key: Option<AnnotKey>, after: Option<Annot>) {
@@ -274,9 +307,18 @@ impl DocEdit {
 
     /// Queues changes the user made as one.
     fn change_group(&mut self, changes: Vec<Change>) {
+        // What was typed: the text of a box, a comment that is new.
         let texts: Vec<&str> = changes
             .iter()
-            .filter_map(|c| Some(c.after.as_ref()?.as_text()?.text.as_str()))
+            .filter_map(|c| {
+                let after = c.after.as_ref()?;
+                if let Some(text) = after.as_text() {
+                    return Some(text.text.as_str());
+                }
+                let before = c.key.and_then(|k| self.notes.get(&k));
+                let new = before.is_none_or(|n| n.annot.comment() != after.comment());
+                new.then_some(after.comment())
+            })
             .collect();
         let lost = (!texts.is_empty()).then(|| texts.join("\n"));
         self.outbox
@@ -307,6 +349,7 @@ impl DocEdit {
 
     pub fn undo(&mut self) {
         self.finish_typing();
+        self.finish_comment();
         if !self.settled() {
             return;
         }
@@ -326,6 +369,7 @@ impl DocEdit {
 
     pub fn redo(&mut self) {
         self.finish_typing();
+        self.finish_comment();
         if !self.settled() {
             return;
         }
@@ -352,7 +396,11 @@ impl DocEdit {
             match waiting {
                 Some(Waiting::Undo(step)) => self.history.push_undo(step),
                 Some(Waiting::Redo(step)) => self.history.push_redo(step),
-                Some(Waiting::Change(text)) => return text,
+                Some(Waiting::Change(text)) => {
+                    // The comment being written was not taken: it is new again.
+                    self.comment_refused();
+                    return text;
+                }
                 _ => {}
             }
             return None;
@@ -362,6 +410,11 @@ impl DocEdit {
         }
         for applied in &edited.applied {
             self.take(applied);
+        }
+        for (key, meta) in &edited.meta {
+            if let Some(note) = self.notes.get_mut(key) {
+                note.meta = meta.clone();
+            }
         }
         match waiting {
             Some(Waiting::Undo(step)) => self.history.push_redo(step),
@@ -396,14 +449,27 @@ impl DocEdit {
             Some(annot) => {
                 let access = self.restricted.get(&applied.key).copied();
                 let access = access.unwrap_or(Access::Full);
+                // The answer brings the new time (and the parent of a reply that comes back).
+                let meta = self
+                    .notes
+                    .remove(&applied.key)
+                    .map(|n| n.meta)
+                    .unwrap_or_default();
                 let note = Note {
                     annot: annot.clone(),
                     access,
+                    meta,
                 };
                 self.notes.insert(applied.key, note);
             }
             None => {
                 self.notes.remove(&applied.key);
+                if self.picked == Some(applied.key) {
+                    self.picked = None;
+                }
+                if self.comment.as_ref().is_some_and(|d| d.key == applied.key) {
+                    self.comment = None;
+                }
                 if matches!(self.active, Active::Selected(k) if k == applied.key) {
                     self.active = Active::Idle;
                 }

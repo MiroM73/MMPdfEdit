@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::edit::{EditError, EditInfo, EditOp, Edited, Loaded, Snapshot, Stamp};
+use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded, Snapshot, Stamp};
 use super::text::{Matcher, PageFound, PageText};
 use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfError, PrintId, RenderSpec};
 use crate::print::PrintSettings;
@@ -109,6 +109,12 @@ pub enum Request {
         doc: DocId,
         result: Result<Loaded, EditError>,
     },
+    /// The comments of a document were read (by the thread of `PdfService::list_annotations`,
+    /// #13); the worker checks that they belong to the file it shows.
+    Listed {
+        doc: DocId,
+        result: Result<Listing, EditError>,
+    },
     /// One change of an annotation. Edits are never cancelled and run in the order they were sent.
     Edit {
         doc: DocId,
@@ -202,6 +208,11 @@ pub enum Response {
         doc: DocId,
         result: Result<Snapshot, EditError>,
     },
+    /// The comments of a document without an edit session; with one, the session's.
+    Annotations {
+        doc: DocId,
+        result: Result<Listing, EditError>,
+    },
 }
 
 /// The answer that reports `error` for a job (`None` for jobs that have no answer).
@@ -261,6 +272,10 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
             result: Err(error),
         }),
         Request::EditLoaded { doc, .. } => Some(Response::EditReady {
+            doc: *doc,
+            result: Err(EditError::Engine(error.to_string())),
+        }),
+        Request::Listed { doc, .. } => Some(Response::Annotations {
             doc: *doc,
             result: Err(EditError::Engine(error.to_string())),
         }),

@@ -37,7 +37,6 @@ pub type AnnotKey = u64;
 
 /// What a file says about an annotation besides its value.
 #[derive(Clone, Debug, Default, PartialEq)]
-#[allow(dead_code)] // for the Comments pane (#13 step 4)
 pub struct Meta {
     pub author: String,
     /// `/M` as written: a PDF date.
@@ -151,6 +150,62 @@ pub fn load_file(path: &Path, password: Option<&str>) -> Result<Loaded, EditErro
     Ok(Loaded { stamp, session })
 }
 
+/// The comments of a file read without an edit session (#13): the Comments pane shows them without
+/// the memory editing takes. The keys are those a session of the same file gives (both come from
+/// `scan`), so a change asked on a listed key is sent when the stamps agree.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Listing {
+    pub annots: Vec<Listed>,
+    pub pages: usize,
+    /// The file the list was read from.
+    pub stamp: Stamp,
+}
+
+/// Reads the comments of a file. Like [`load_file`] slow and not for the UI or the worker; the
+/// document is dropped at once. A damaged file is listed too, read only.
+pub fn list_file(path: &Path, password: Option<&str>) -> Result<Listing, EditError> {
+    let stamp = file_stamp(path);
+    let bytes = std::fs::read(path).map_err(|e| EditError::Unreadable(e.to_string()))?;
+    let (doc, damaged) = read_document(&bytes, password)?;
+    drop(bytes);
+    let (pages, entries) = scan(&doc)?;
+    let mut annots: Vec<Listed> = entries
+        .iter()
+        .filter_map(|(&key, entry)| entry.listed(key))
+        .collect();
+    if damaged {
+        for listed in &mut annots {
+            listed.access = Access::View;
+        }
+    }
+    Ok(Listing {
+        annots,
+        pages: pages.len(),
+        stamp,
+    })
+}
+
+/// Parses a whole file; `true` = it is damaged (its cross-reference table had to be rebuilt, so an
+/// update cannot point back to it).
+fn read_document(bytes: &[u8], password: Option<&str>) -> Result<(Document, bool), EditError> {
+    // Junk before the header shifts every offset of the file.
+    if !bytes.starts_with(b"%PDF") {
+        return Err(EditError::Unreadable("no PDF header at the start".into()));
+    }
+    let options = match password {
+        Some(p) => LoadOptions::with_password(p),
+        None => LoadOptions::default(),
+    };
+    let doc = Document::load_mem_with_options(bytes, options)
+        .map_err(|e| EditError::Unreadable(e.to_string()))?;
+    // The strings of an encrypted file may not be readable.
+    if doc.is_encrypted() {
+        return Err(EditError::Encrypted);
+    }
+    let damaged = doc.xref_start == 0 || doc.xref_recovery == Some(XrefRecovery::Reconstructed);
+    Ok((doc, damaged))
+}
+
 /// What the UI learns when a document is ready for editing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct EditInfo {
@@ -188,6 +243,8 @@ pub struct Edited {
     pub applied: Vec<Applied>,
     /// The pages that look different now.
     pub pages: Vec<usize>,
+    /// Author and time of the annotations the changes left.
+    pub meta: Vec<(AnnotKey, Meta)>,
 }
 
 /// The document with its changes: `base` followed by `tail` is the file to save.
@@ -236,6 +293,25 @@ impl Entry {
         self.current.as_ref().filter(|_| !hidden)
     }
 
+    /// `/M` is the time of the last change made in the session, unless it is as the file has it
+    /// (then the file's dictionary is not written again).
+    fn meta(&self) -> Meta {
+        let mut meta = self.meta.clone();
+        if !self.modified.is_empty() && self.current != self.original {
+            meta.modified.clone_from(&self.modified);
+        }
+        meta
+    }
+
+    fn listed(&self, key: AnnotKey) -> Option<Listed> {
+        Some(Listed {
+            key,
+            annot: self.current.clone()?,
+            access: self.access,
+            meta: self.meta(),
+        })
+    }
+
     /// The popup window of an annotation goes where the annotation goes.
     fn popup(&self) -> Option<ObjectId> {
         let dict = &self.slot.as_ref()?.dict;
@@ -269,22 +345,10 @@ const _: fn() = || {
 impl EditSession {
     /// Reads `bytes`, the whole file. `password` opens an encrypted one.
     pub fn load(bytes: Vec<u8>, password: Option<&str>) -> Result<Self, EditError> {
-        // Junk before the header shifts every offset of the file.
-        if !bytes.starts_with(b"%PDF") {
-            return Err(EditError::Unreadable("no PDF header at the start".into()));
-        }
-        let options = match password {
-            Some(p) => LoadOptions::with_password(p),
-            None => LoadOptions::default(),
-        };
-        let doc = Document::load_mem_with_options(&bytes, options)
-            .map_err(|e| EditError::Unreadable(e.to_string()))?;
+        let (doc, damaged) = read_document(&bytes, password)?;
         // An update points back to the table before it.
-        if doc.xref_start == 0 || doc.xref_recovery == Some(XrefRecovery::Reconstructed) {
+        if damaged {
             return Err(EditError::Damaged);
-        }
-        if doc.is_encrypted() {
-            return Err(EditError::Encrypted);
         }
         let certified = parse::certified_against_annotations(&doc);
         let (pages, entries) = scan(&doc)?;
@@ -327,15 +391,13 @@ impl EditSession {
     pub fn annotations(&self) -> Vec<Listed> {
         self.entries
             .iter()
-            .filter_map(|(&key, e)| {
-                Some(Listed {
-                    key,
-                    annot: e.current.clone()?,
-                    access: e.access,
-                    meta: e.meta.clone(),
-                })
-            })
+            .filter_map(|(&key, e)| e.listed(key))
             .collect()
+    }
+
+    /// Who made an annotation and when it was changed last, as the update writes it.
+    pub fn meta_of(&self, key: AnnotKey) -> Option<Meta> {
+        Some(self.entries.get(&key)?.meta())
     }
 
     /// Makes a font available to the annotations that name it.

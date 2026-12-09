@@ -175,6 +175,38 @@ fn a_file_changed_on_disk_is_not_edited() {
     );
 }
 
+/// A list read from the file is checked against the file PDFium shows; with a session the
+/// session's list is the answer (#13).
+#[test]
+fn a_listing_is_checked_against_the_document() {
+    let _engine = lock_engine();
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    let temp = Temp::new("listing");
+    let listing = || crate::pdf::edit::list_file(&temp.0, None).unwrap();
+    assert_eq!(
+        backend.listed(3, listing()).unwrap_err(),
+        EditError::NoSuchTarget
+    );
+    backend.open(3, &temp.0, None).unwrap();
+    assert_eq!(backend.listed(3, listing()).unwrap(), listing());
+    let mut other = listing();
+    other.pages = 2;
+    assert_eq!(backend.listed(3, other).unwrap_err(), EditError::Mismatch);
+    let mut older = listing();
+    older.stamp = None;
+    assert_eq!(backend.listed(3, older).unwrap_err(), EditError::Changed);
+    backend
+        .edit_install(3, load_file(&temp.0, None).unwrap())
+        .unwrap();
+    backend.edit(3, &add("mine")).unwrap();
+    // The file on disk has none; the session has the new one.
+    let answer = backend.listed(3, listing()).unwrap();
+    assert_eq!(answer.annots.len(), 1);
+    assert!(listing().annots.is_empty());
+}
+
 /// The way the program does it: the session is read on its own thread, edits are answered in order.
 #[test]
 fn the_worker_prepares_and_edits() {

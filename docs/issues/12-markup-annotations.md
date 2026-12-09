@@ -158,6 +158,12 @@ Call the advisor at every **checkpoint** below. Each step ends with tests and it
 - Step 4: a `/Text` with `/IRT` and `/RT /Group` is part of its parent, one with `/State` is a review
   state (Accepted ...). Both are listed as replies now; decide whether the pane shows them differently.
 
+- Step 4 (done 2026-12-09): replies with `/RT /Group` and review states (`/State`) are shown as "Reply" like
+  any other reply for now. An encrypted file is listed with its password (tested). Colours are offered for
+  marked text and notes only (a text box has the typewriter's style bar). The pane has no Delete key yet (it
+  comes with selecting on the page, step 6). The per-frame end of typing for other tools leaves the pane's pick
+  and draft alone; `run_queued` runs whatever the tool is.
+
 ### Decided by the owner (2026-12-08)
 - The author field is **empty** by default: no personal data is written into files unless a name is
   entered.

@@ -12,7 +12,9 @@ use pdfium_render::prelude::*;
 use super::PdfiumBackend;
 use crate::pdf::DocId;
 use crate::pdf::annot::Annot;
-use crate::pdf::edit::{EditError, EditInfo, EditOp, EditSession, Edited, Loaded, Snapshot};
+use crate::pdf::edit::{
+    EditError, EditInfo, EditOp, EditSession, Edited, Listing, Loaded, Snapshot,
+};
 
 /// The edit session of an open document.
 pub(super) struct Editing {
@@ -208,7 +210,17 @@ impl PdfiumBackend {
             }
             return Err(error);
         }
-        Ok(Edited { applied, pages })
+        let session = &self.edits.get(&doc).ok_or(EditError::NoSuchTarget)?.session;
+        let meta = applied
+            .iter()
+            .filter(|a| a.after.is_some())
+            .filter_map(|a| Some((a.key, session.meta_of(a.key)?)))
+            .collect();
+        Ok(Edited {
+            applied,
+            pages,
+            meta,
+        })
     }
 
     /// Shows the document with the current changes of its session.
@@ -245,6 +257,38 @@ impl PdfiumBackend {
                 source.baseline = super::process_memory().unwrap_or(source.baseline);
             }
         }
+    }
+
+    /// Checks a list of comments read from the file (#13): it must be the file PDFium shows. A
+    /// document with a session answers with the session's list.
+    pub(super) fn check_listing(
+        &mut self,
+        doc: DocId,
+        listing: Listing,
+    ) -> Result<Listing, EditError> {
+        let source = self.sources.get(&doc).ok_or(EditError::NoSuchTarget)?;
+        if let Some(editing) = self.edits.get(&doc) {
+            return Ok(Listing {
+                annots: editing.session.annotations(),
+                pages: editing.session.page_count(),
+                stamp: source.stamp,
+            });
+        }
+        if listing.stamp != source.stamp {
+            return Err(EditError::Changed);
+        }
+        let document = self.docs.get(&doc).ok_or(EditError::NoSuchTarget)?;
+        if usize::try_from(document.pages().len()).ok() != Some(listing.pages) {
+            return Err(EditError::Mismatch);
+        }
+        let mut listing = listing;
+        // Offered, every change would be refused.
+        if !document.permissions().annotation_bit() {
+            for listed in &mut listing.annots {
+                listed.access = crate::pdf::annot::Access::View;
+            }
+        }
+        Ok(listing)
     }
 
     pub(super) fn edit_snapshot(&mut self, doc: DocId) -> Result<Snapshot, EditError> {

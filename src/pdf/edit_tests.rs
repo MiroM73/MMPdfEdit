@@ -8,7 +8,7 @@ use pdfium_render::prelude::*;
 
 use super::write::utf16;
 use super::*;
-use crate::pdf::annot::{FreeText, MarkupKind, Rotation, UserRect};
+use crate::pdf::annot::{FreeText, Markup, MarkupKind, Rotation, UserRect};
 use crate::pdf::pdfium::{PdfiumBackend, lock_engine};
 use crate::pdf::text::TextRect;
 use lopdf::{StringFormat, dictionary};
@@ -782,6 +782,86 @@ fn a_deleted_comment_comes_back_with_undo() {
     // New annotations are numbered after those of the file.
     let added = s.apply(None, Some(note(0, "mine"))).unwrap();
     assert!(listed.iter().all(|l| l.key < added.key));
+}
+
+/// A file in the temporary folder, deleted at the end of the test.
+struct TempFile(std::path::PathBuf);
+
+impl TempFile {
+    fn new(name: &str, bytes: &[u8]) -> Self {
+        let name = format!("mmpdfedit-list-{name}-{}.pdf", std::process::id());
+        let path = std::env::temp_dir().join(name);
+        std::fs::write(&path, bytes).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// The list read without a session has the keys a session of the same file gives: an action on a
+/// listed comment is sent with them (#13, decision 4).
+#[test]
+fn a_listing_has_the_keys_of_a_session() {
+    let base = comments();
+    let file = TempFile::new("keys", &base);
+    let listing = list_file(&file.0, None).unwrap();
+    assert_eq!(listing.annots, session(&base, None).annotations());
+    assert_eq!(listing.pages, 1);
+    assert_eq!(listing.stamp, file_stamp(&file.0));
+    assert!(listing.annots.len() > 5);
+}
+
+/// A damaged file is listed, read only; a file that is no PDF is not.
+#[test]
+fn a_damaged_file_is_listed_read_only() {
+    let mut bytes = comments();
+    // The table is not where the file says: it has to be rebuilt.
+    let at = bytes.windows(9).rposition(|w| w == b"startxref").unwrap() + 10;
+    bytes.truncate(at);
+    bytes.extend_from_slice(b"999999\n%%EOF\n");
+    let file = TempFile::new("damaged", &bytes);
+    assert_eq!(
+        EditSession::load(bytes.clone(), None).map(|_| ()),
+        Err(EditError::Damaged)
+    );
+    let listing = list_file(&file.0, None).unwrap();
+    assert!(!listing.annots.is_empty());
+    assert!(listing.annots.iter().all(|l| l.access == Access::View));
+    let junk = TempFile::new("junk", b"junk");
+    assert!(list_file(&junk.0, None).is_err());
+}
+
+/// The comments of an encrypted file are read as plain text with its password.
+#[test]
+fn an_encrypted_file_is_listed_with_its_password() {
+    let base = encrypted(true, "heslo", Permissions::all());
+    let mut changed = session(&base, Some("heslo"));
+    let mut markup = Markup {
+        page: 0,
+        kind: MarkupKind::Highlight,
+        quads: vec![rect(10.0, 10.0, 60.0, 22.0)],
+        color: [255, 238, 88],
+        comment: "tajné".into(),
+    };
+    changed
+        .apply(None, Some(Annot::Markup(markup.clone())))
+        .unwrap();
+    let file = TempFile::new("encrypted", &whole(&mut changed));
+    let listing = list_file(&file.0, Some("heslo")).unwrap();
+    let [listed] = &listing.annots[..] else {
+        panic!("{listing:?}");
+    };
+    // Written and read back: the quads may differ by rounding.
+    let Annot::Markup(read) = &listed.annot else {
+        panic!("{listed:?}");
+    };
+    markup.quads.clone_from(&read.quads);
+    assert_eq!(listed.annot, Annot::Markup(markup));
+    assert!(list_file(&file.0, None).is_err());
 }
 
 /// Prints how the comments of a real file are written and read (run by hand): set `PROBE_PDF` and

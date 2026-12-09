@@ -71,9 +71,17 @@ fn run(edit: &mut DocEdit, session: &mut EditSession) {
                 Ok(Vec::new())
             }
         };
-        edit.answered(&result.map(|applied| Edited {
-            applied,
-            pages: vec![0],
+        edit.answered(&result.map(|applied| {
+            let meta = applied
+                .iter()
+                .filter(|a| a.after.is_some())
+                .filter_map(|a| Some((a.key, session.meta_of(a.key)?)))
+                .collect();
+            Edited {
+                applied,
+                pages: vec![0],
+                meta,
+            }
         }));
     }
 }
@@ -85,6 +93,7 @@ fn hides(edit: &mut DocEdit) -> Vec<Out> {
         edit.answered(&Ok(Edited {
             applied: Vec::new(),
             pages: vec![0],
+            meta: Vec::new(),
         }));
     }
     out
@@ -496,4 +505,214 @@ fn looking_into_a_box_changes_nothing() {
     assert!(!edit.unsaved());
     type_text(&mut edit, "Ahoj!");
     assert!(edit.unsaved());
+}
+
+/// A page with a highlight, a note with a reply and a reply to that, and a read-only drawing.
+fn comments() -> EditSession {
+    let bodies = [
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Annots[4 0 R 5 0 R 6 0 R 7 0 R 8 0 R]>>",
+        "<</Type/Annot/Subtype/Highlight/Rect[10 150 110 162]/QuadPoints[10 162 110 162 10 150 110 150]/C[1 1 0]/Contents(look)>>",
+        "<</Type/Annot/Subtype/Text/Rect[200 160 220 180]/Contents(Note)>>",
+        "<</Type/Annot/Subtype/Text/Rect[200 160 220 180]/Contents(Reply)/IRT 5 0 R>>",
+        "<</Type/Annot/Subtype/Text/Rect[200 160 220 180]/Contents(Again)/IRT 6 0 R>>",
+        "<</Type/Annot/Subtype/Ink/Rect[200 20 260 60]/InkList[[200 20 260 60]]/F 68>>",
+    ];
+    let mut out = b"%PDF-1.6\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in bodies.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    let size = offsets.len() + 1;
+    out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    let end = format!("trailer\n<</Size {size}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n");
+    out.extend_from_slice(end.as_bytes());
+    EditSession::load(out, None).unwrap()
+}
+
+/// The keys of the session: highlight, note, reply, reply to the reply, drawing.
+fn ready_with_comments() -> (DocEdit, EditSession, [AnnotKey; 5]) {
+    let session = comments();
+    let listed = session.annotations();
+    let keys: Vec<AnnotKey> = listed.iter().map(|l| l.key).collect();
+    let mut edit = DocEdit::default();
+    edit.ready(EditInfo {
+        annots: listed,
+        ..EditInfo::default()
+    });
+    (edit, session, keys.try_into().unwrap())
+}
+
+fn comment_of(session: &EditSession, key: AnnotKey) -> Option<String> {
+    let listed = session.annotations();
+    let found = listed.iter().find(|l| l.key == key)?;
+    Some(found.annot.comment().to_owned())
+}
+
+#[test]
+fn a_comment_goes_with_its_replies_and_comes_back_with_them() {
+    let (mut edit, mut session, [highlight, note, reply, again, ink]) = ready_with_comments();
+    let parents: Vec<_> = edit.comments().map(|c| c.meta.parent).collect();
+    assert_eq!(parents, [None, None, Some(note), Some(reply), None]);
+    edit.delete_comment(note);
+    run(&mut edit, &mut session);
+    let left: Vec<AnnotKey> = session.annotations().iter().map(|l| l.key).collect();
+    assert_eq!(left, [highlight, ink]);
+    assert_eq!(edit.comments().count(), 2);
+    // One step: one undo brings all three back, still replies.
+    edit.undo();
+    run(&mut edit, &mut session);
+    let parents: Vec<_> = edit.comments().map(|c| (c.key, c.meta.parent)).collect();
+    assert_eq!(
+        parents,
+        [
+            (highlight, None),
+            (note, None),
+            (reply, Some(note)),
+            (again, Some(reply)),
+            (ink, None)
+        ]
+    );
+    // Back as the file has them: with their own time.
+    let times: Vec<_> = edit.comments().map(|c| c.meta.modified.clone()).collect();
+    assert!(times.iter().all(String::is_empty), "{times:?}");
+    // A read-only one stays.
+    edit.delete_comment(ink);
+    assert!(!edit.has_outbox());
+}
+
+#[test]
+fn a_comment_is_written_as_one_change() {
+    let (mut edit, mut session, [highlight, _, reply, _, ink]) = ready_with_comments();
+    edit.pick(Some(highlight));
+    edit.begin_comment(highlight);
+    assert!(!edit.unsaved(), "only opened");
+    edit.comment_draft().unwrap().text = "look here".into();
+    assert!(edit.unsaved(), "written");
+    // Picking another one finishes it.
+    edit.pick(Some(reply));
+    assert!(edit.comment_draft().is_none());
+    run(&mut edit, &mut session);
+    assert_eq!(
+        comment_of(&session, highlight).as_deref(),
+        Some("look here")
+    );
+    let time = edit.comments().find(|c| c.key == highlight).unwrap().meta;
+    assert!(time.modified.starts_with("D:"), "{time:?}");
+    assert!(edit.can_undo());
+    // Read only: not opened. Unchanged: no change.
+    edit.begin_comment(ink);
+    assert!(edit.comment_draft().is_none());
+    edit.begin_comment(reply);
+    edit.finish_all();
+    assert!(!edit.has_outbox());
+}
+
+#[test]
+fn a_refused_comment_is_given_back() {
+    let (mut edit, _, [highlight, ..]) = ready_with_comments();
+    edit.begin_comment(highlight);
+    edit.comment_draft().unwrap().text = "lost?".into();
+    edit.finish_comment();
+    edit.take_outbox(|_| None);
+    let refused = edit.answered(&Err(EditError::Forbidden));
+    assert_eq!(refused.as_deref(), Some("lost?"));
+}
+
+#[test]
+fn marked_text_and_notes_get_another_colour() {
+    let (mut edit, mut session, [highlight, note, _, _, ink]) = ready_with_comments();
+    edit.recolor(highlight, [0, 255, 0]);
+    edit.recolor(note, [0, 0, 255]);
+    edit.recolor(ink, [0, 0, 255]);
+    run(&mut edit, &mut session);
+    let colors: Vec<_> = session
+        .annotations()
+        .iter()
+        .map(|l| l.annot.color())
+        .collect();
+    assert_eq!(colors[0], Some([0, 255, 0]));
+    assert_eq!(colors[1], Some([0, 0, 255]));
+    assert_eq!(colors[4], None);
+    // Two steps.
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert!(edit.can_undo());
+}
+
+#[test]
+fn an_action_on_the_list_waits_for_a_session_of_the_same_file() {
+    let session = comments();
+    let listed = session.annotations();
+    let note = listed[1].key;
+    let stamp = Some((10, std::time::UNIX_EPOCH));
+    let other = Some((11, std::time::UNIX_EPOCH));
+    for (read, dropped) in [(stamp, 0), (other, 1)] {
+        let mut edit = DocEdit::default();
+        edit.request(CommentOp::Delete(note), Some(stamp));
+        assert!(edit.has_queued() && edit.has_queued_op());
+        assert!(!edit.has_outbox(), "nothing before the session");
+        edit.ready(EditInfo {
+            annots: listed.clone(),
+            stamp: read,
+            ..EditInfo::default()
+        });
+        assert_eq!(edit.run_queued_ops(), dropped);
+        assert!(!edit.has_queued());
+        assert_eq!(edit.has_outbox(), dropped == 0);
+    }
+    // A click and an action wait side by side; the last action wins.
+    let mut edit = DocEdit::default();
+    edit.queue(0, 1.0, 2.0);
+    edit.request(CommentOp::Delete(note), Some(stamp));
+    edit.request(CommentOp::Edit(note), Some(stamp));
+    assert_eq!(edit.queued.len(), 2);
+    assert_eq!(edit.take_click(), Some((0, 1.0, 2.0)));
+    edit.drop_queued();
+    assert!(!edit.has_queued());
+}
+
+/// Save while the comment field has the focus: the comment is sent and the field goes on with it.
+#[test]
+fn saving_sends_the_comment_and_keeps_it_open() {
+    let (mut edit, mut session, [highlight, ..]) = ready_with_comments();
+    edit.begin_comment(highlight);
+    edit.comment_draft().unwrap().text = "saved".into();
+    edit.finish_all();
+    assert_eq!(edit.comment_draft().unwrap().text, "saved");
+    assert!(edit.has_outbox());
+    // Before the answer the field says nothing new.
+    edit.finish_all();
+    run(&mut edit, &mut session);
+    assert!(!edit.has_outbox());
+    assert_eq!(comment_of(&session, highlight).as_deref(), Some("saved"));
+    save(&mut edit);
+    assert!(!edit.unsaved());
+    edit.finish_comment();
+    assert!(!edit.has_outbox(), "nothing new when the field is left");
+    assert!(edit.comment_draft().is_none());
+}
+
+/// An action of the pane ends the typing of a box first: the box stays deleted.
+#[test]
+fn deleting_a_box_being_typed_does_not_bring_it_back() {
+    let (mut edit, mut session) = ready();
+    click(&mut edit, 50.0, 60.0);
+    type_text(&mut edit, "Ahoj");
+    edit.finish_typing();
+    run(&mut edit, &mut session);
+    let key = session.annotations()[0].key;
+    edit.start_typing(key);
+    type_text(&mut edit, "Ahoj!");
+    edit.run(CommentOp::Delete(key));
+    edit.finish_typing();
+    run(&mut edit, &mut session);
+    assert!(session.annotations().is_empty());
+    assert_eq!(edit.comments().count(), 0);
 }

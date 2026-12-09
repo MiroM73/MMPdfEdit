@@ -295,6 +295,38 @@ impl PdfService {
         }
     }
 
+    /// Reads the comments of a document without an edit session (answer:
+    /// [`Response::Annotations`]). Like [`prepare_edit`](Self::prepare_edit) on a thread of its
+    /// own; the document is dropped once listed, so looking at the comments of a file does not
+    /// keep the memory an edit session takes (#13, #64).
+    pub fn list_annotations(&self, doc: DocId) {
+        let failed = |error| {
+            let result = Err(error);
+            let request = Request::Listed { doc, result };
+            self.send(request, Priority::Normal, CancelToken::default());
+        };
+        let Some((path, password)) = self.sources.borrow().get(&doc).cloned() else {
+            return failed(EditError::NoSuchTarget);
+        };
+        let tx = self.tx.clone();
+        let spawned = thread::Builder::new()
+            .name("pdf-annot-list".into())
+            .spawn(move || {
+                let list = || edit::list_file(&path, password.as_deref());
+                let result = catch_unwind(AssertUnwindSafe(list)).unwrap_or_else(|_| {
+                    Err(EditError::Unreadable("internal error while reading".into()))
+                });
+                let _ = tx.send(Job {
+                    request: Request::Listed { doc, result },
+                    priority: Priority::Normal,
+                    cancel: CancelToken::default(),
+                });
+            });
+        if let Err(e) = spawned {
+            failed(EditError::Engine(e.to_string()));
+        }
+    }
+
     /// One change of a document that is ready for editing (answer: [`Response::Edited`]).
     pub fn edit(&self, doc: DocId, op: EditOp) {
         let op = Box::new(op);
@@ -432,6 +464,12 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
                 .unwrap_or_else(|_| Err(EditError::Engine(INTERNAL_ERROR.into())));
             return Some(Response::EditReady { doc, result });
         }
+        Request::Listed { doc, result } => {
+            let check = || result.and_then(|listing| b.listed(doc, listing));
+            let result = catch_unwind(AssertUnwindSafe(check))
+                .unwrap_or_else(|_| Err(EditError::Engine(INTERNAL_ERROR.into())));
+            return Some(Response::Annotations { doc, result });
+        }
         other => other,
     };
     let result = catch_unwind(AssertUnwindSafe(|| match &request {
@@ -531,7 +569,7 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             result: b.snapshot(*doc),
         }),
         // Taken out above.
-        Request::EditLoaded { .. } => None,
+        Request::EditLoaded { .. } | Request::Listed { .. } => None,
     }));
     result.unwrap_or_else(|_| failure(&request, PdfError::Failed(INTERNAL_ERROR.into())))
 }

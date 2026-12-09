@@ -222,6 +222,16 @@ pub trait PdfBackend {
         Err(edit::EditError::NoSuchTarget)
     }
 
+    /// Checks a list of the comments read from the file of a document (#13), see
+    /// `PdfService::list_annotations`.
+    fn listed(
+        &mut self,
+        _doc: DocId,
+        _listing: edit::Listing,
+    ) -> Result<edit::Listing, edit::EditError> {
+        Err(edit::EditError::NoSuchTarget)
+    }
+
     /// The document is in `path` now (Save, Save As): `stamp` is that file.
     fn moved(&mut self, _doc: DocId, _path: &std::path::Path, _stamp: edit::Stamp) {}
 

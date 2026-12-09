@@ -5,8 +5,9 @@ use crate::app::typewriter::Fonts;
 use crate::app::*;
 use crate::editing::{Out, Phase, Style};
 use crate::fonts::{self, FontEntry, Loaded};
+use crate::panes::CommentList;
 use crate::pdf::appearance::Font;
-use crate::pdf::edit::{EditError, EditInfo, EditOp, Edited};
+use crate::pdf::edit::{EditError, EditInfo, EditOp, Edited, Listing};
 
 /// What the status bar says about an edit that was refused.
 fn message(error: &EditError) -> String {
@@ -29,8 +30,10 @@ impl App {
             .is_some_and(|d| job.is_some_and(|j| j.doc() == d.id))
     }
 
-    /// Starts reading the file for a click that waits, and does the click once it is read.
-    /// `true`: the file has just been asked for, there is nothing else to do this frame.
+    /// Starts reading the file for a click or an action of the Comments pane that waits, and does
+    /// them once it is read. `style` is there while the typewriter is the tool: a click of another
+    /// tool is dropped. `true`: the file has just been asked for, there is nothing else to do this
+    /// frame.
     pub(in crate::app) fn run_queued(&mut self, style: Option<&Style>, blocked: bool) -> bool {
         let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
             return false;
@@ -41,7 +44,7 @@ impl App {
             // A file that could not be prepared is not read again on every click.
             if let Some(error) = &doc.edit.failure {
                 let text = message(error);
-                doc.edit.take_queued();
+                doc.edit.drop_queued();
                 self.info(text);
                 return true;
             }
@@ -52,14 +55,24 @@ impl App {
             self.info(t!("edit.preparing"));
             return true;
         }
-        if doc.edit.phase == Phase::Ready
+        if doc.edit.phase != Phase::Ready || !doc.edit.has_queued() {
+            return false;
+        }
+        if blocked {
+            doc.edit.drop_queued();
+            self.info(t!("edit.error.printing"));
+            return false;
+        }
+        let dropped = doc.edit.run_queued_ops();
+        if let Some((page, x, y)) = doc.edit.take_click()
             && let Some(style) = style
-            && let Some((page, x, y)) = doc.edit.take_queued()
             && let Some(&size) = doc.pages.get(page)
-            && !blocked
         {
             doc.edit.press(page, x, y, 0.0);
             doc.edit.click(page, x, y, style, size);
+        }
+        if dropped > 0 {
+            self.info(t!("comments.changed"));
         }
         false
     }
@@ -122,10 +135,10 @@ impl App {
         self.ask_snapshots();
     }
 
-    /// Finishes the box being typed in the active document and sends it.
+    /// Finishes the box being typed and the comment being written in the active document.
     pub(in crate::app) fn finish_typing(&mut self) {
         if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
-            doc.edit.finish_typing();
+            doc.edit.finish_all();
         }
     }
 
@@ -158,6 +171,8 @@ impl App {
             Ok(info) => {
                 let certified = info.certified;
                 doc.edit.ready(info);
+                // The pane shows the session's list from now on.
+                doc.pane.comments = CommentList::Unknown;
                 let preparing = t!("edit.preparing");
                 self.status_info.take_if(|(text, _)| *text == preparing);
                 if certified {
@@ -166,12 +181,50 @@ impl App {
             }
             Err(error) => {
                 doc.edit.phase = Phase::Off;
-                doc.edit.take_queued();
+                doc.edit.drop_queued();
                 let text = message(&error);
                 doc.edit.failure = Some(error);
                 self.info(text);
             }
         }
+    }
+
+    /// Asks for the comments of the active document while the Comments pane shows them and the
+    /// document has no edit session (one document at a time).
+    pub(in crate::app) fn want_comments(&mut self) {
+        if self.listing.is_some() {
+            return;
+        }
+        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+            return;
+        };
+        if doc.edit.phase == Phase::Off && doc.pane.comments == CommentList::Unknown {
+            doc.pane.comments = CommentList::Loading;
+            self.listing = Some(doc.id);
+            self.pdf.list_annotations(doc.id);
+        }
+    }
+
+    pub(in crate::app) fn comments_listed(
+        &mut self,
+        id: DocId,
+        result: Result<Listing, EditError>,
+    ) {
+        if self.listing == Some(id) {
+            self.listing = None;
+        }
+        let Some(doc) = self.doc_by_id(id) else {
+            return;
+        };
+        // The session's list is newer.
+        if doc.edit.phase == Phase::Ready {
+            doc.pane.comments = CommentList::Unknown;
+            return;
+        }
+        doc.pane.comments = match result {
+            Ok(listing) => CommentList::Loaded(listing),
+            Err(error) => CommentList::Failed(error),
+        };
     }
 
     pub(in crate::app) fn edit_answered(
