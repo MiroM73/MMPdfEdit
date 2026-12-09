@@ -130,6 +130,11 @@ What was done when (one line per issue / release) and the open ideas of the owne
   page (Delete, right-click menu), an optional author (Preferences). Checked in PDF-XChange Editor (display,
   a highlight added there edited here and back), on pages turned by 90° and 180° with a crop box, a signed
   file (only "subsequent changes"), printing (with and without annotations) and dark pages. Follow-ups: #66 - #69.
+- 2026-12-09: Underline and Strikeout on text that runs up or down the screen (a page turned by 90° / 270°,
+  turned text) draw one line along the text on the side of the feet of the glyphs instead of a tick across every
+  character; on upside-down text (a page turned by 180°) the line is now at the feet of the glyphs (the top as
+  seen) instead of across their heads. The text knows the way it runs, `/QuadPoints` are written in that order
+  like PDF-XChange Editor does (#66).
 
 ## Open ideas
 

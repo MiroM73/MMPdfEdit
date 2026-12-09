@@ -640,15 +640,27 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
   (`Annot::same_look`): when only the comment differs, the dictionary and `/AP` of the file stay and `/Contents`,
   `/M` are set (`comment_dictionary`); `/RC` is dropped whenever the comment changes, since readers show it
   instead. A redrawn highlight / underline / strikeout gets `/QuadPoints` (top left, top right, bottom left,
-  bottom right as seen, converted with `to_user`), `/Rect` = their bounds and a stream **in user space** (no
-  `/Matrix`, `/BBox` = `/Rect`), so a turned page needs nothing special. Highlight: filled quads with
-  `/BM /Multiply` in a non-isolated transparency group (text under it stays dark); underline / strikeout: a line
-  per quad 1/16 of its height wide, 0.14 / 0.43 of the height above its bottom as seen. A note is written with
+  bottom right **as its text reads**, `markup::view_corners`, converted with `to_user`), `/Rect` = their bounds
+  and a stream **in user space** (no `/Matrix`, `/BBox` = `/Rect`), so a turned page needs nothing special.
+  Highlight: filled quads with `/BM /Multiply` in a non-isolated transparency group (text under it stays dark);
+  underline / strikeout: a line per quad 1/16 of its height wide, 0.14 / 0.43 of the height above the feet of
+  the glyphs, along the text.
+- **Way the text runs** (#66, `text::TextDir`): every character of `PageText` has a direction as seen (Right,
+  Down, Left, Up) = PDFium's `FPDFText_GetCharAngle` (degrees clockwise in user space; 270 for text running up
+  a page) plus the `/Rotate` of the page, rounded to a quarter turn when within 10° (a slanted glyph counts as
+  Right). `PageText::lines` merges neighbours that run the same way and share a line (across the line: vertical
+  overlap for sideways text, horizontal for text running up / down), so a column of text is one `TextLine`
+  instead of a box per character; `line_rects` (selection, Find) is its rectangles. `Copied` (Copy / mark job of
+  the worker) carries `TextLine`s and `Markup::quads` keeps the direction **per quad**, so one selection is one
+  comment however its lines run. Reading `/QuadPoints` (`edit_parse::quad_dir`) takes the direction only from
+  corners in our order (top edge along the text, left edge a quarter turn clockwise from it – what PDF-XChange
+  Editor writes for text turned on the screen, checked 2026-12-09); any other order (e.g. the counter-clockwise
+  one of the specification) stays Right, so a recoloured mark of another program is not drawn turned. A note is written with
   `/F` | 28 (NoRotate), `/Name /Comment` and `/Rect` hanging from the view's top left corner
   (`note_rect`); its stream is an upright 20 x 18 bubble scaled to the note. Checked by rendering with PDFium on
   a cropped page in all four turns (`pdf/markup_tests.rs`), also that the line rectangles of PDFium's text
   (Copy / Find) are the view coordinates of the session: on a page turned by 90 / 270 a line of the file runs
-  downwards and gives one rectangle per character.
+  down / up the screen and is one line with that direction (#66).
 - **Typewriter boxes of PDF-XChange Editor** (checked with version installed in 2026-12): `/IT
   /FreeTextTypewriter` (lower-case w), CR in `/Contents`, `/Rotate` on turned pages, family in `/DS`, no
   padding inside `/Rect` – so `PADDING` is added around such a box when it is read, and its text does not

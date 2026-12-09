@@ -4,6 +4,7 @@
 use super::*;
 use crate::pdf::PdfBackend;
 use crate::pdf::annot::{Markup, StickyNote};
+use crate::pdf::text::{TextDir, TextLine};
 
 /// The geometry of a page of [`document`].
 fn geometry(rotate: i64) -> PageGeometry {
@@ -14,7 +15,7 @@ fn geometry(rotate: i64) -> PageGeometry {
     )
 }
 
-fn marked(kind: MarkupKind, quads: Vec<TextRect>, color: [u8; 3]) -> Annot {
+fn marked(kind: MarkupKind, quads: Vec<TextLine>, color: [u8; 3]) -> Annot {
     Annot::Markup(Markup {
         page: 0,
         kind,
@@ -147,7 +148,11 @@ fn what_may_be_changed_depends_on_the_access() {
     assert_eq!(
         s.apply(
             None,
-            Some(marked(MarkupKind::Underline, vec![flat], [255, 0, 0]))
+            Some(marked(
+                MarkupKind::Underline,
+                vec![flat.into()],
+                [255, 0, 0]
+            ))
         ),
         Err(EditError::NoSuchTarget)
     );
@@ -226,7 +231,10 @@ fn write_and_look(rotate: i64, annot: Annot) -> Option<(Seen, Seen)> {
         (Annot::Markup(r), Annot::Markup(a)) => {
             assert_eq!((r.kind, r.color, &r.comment), (a.kind, a.color, &a.comment));
             assert!(
-                r.quads.iter().zip(&a.quads).all(|(r, a)| near(*r, *a)),
+                r.quads
+                    .iter()
+                    .zip(&a.quads)
+                    .all(|(r, a)| r.dir == a.dir && near(r.rect, a.rect)),
                 "{rotate}: {:?} != {:?}",
                 r.quads,
                 a.quads
@@ -258,7 +266,7 @@ fn a_highlight_keeps_the_page_under_it_visible() {
         let g = geometry(rotate);
         // Over the left edge of the square (x 40 - 100, y 30 - 70 in user space).
         let quad = g.rect_to_view(UserRect::new(20.0, 40.0, 80.0, 60.0));
-        let annot = marked(MarkupKind::Highlight, vec![quad], [255, 255, 0]);
+        let annot = marked(MarkupKind::Highlight, vec![quad.into()], [255, 255, 0]);
         let Some((_, after)) = write_and_look(rotate, annot) else {
             return;
         };
@@ -292,7 +300,7 @@ fn lines_are_drawn_where_the_text_is_seen() {
         // A line of text as it is seen, inside the page in every turn.
         let quad = rect(40.0, 60.0, 160.0, 90.0);
         for (kind, at) in [(MarkupKind::Underline, 0.14), (MarkupKind::StrikeOut, 0.43)] {
-            let annot = marked(kind, vec![quad], [255, 0, 0]);
+            let annot = marked(kind, vec![quad.into()], [255, 0, 0]);
             let Some((_, after)) = write_and_look(rotate, annot) else {
                 return;
             };
@@ -312,6 +320,68 @@ fn lines_are_drawn_where_the_text_is_seen() {
             assert!(
                 (line.x0 - quad.x0).abs() < 1.5 && (line.x1 - quad.x1).abs() < 1.5,
                 "{rotate} {kind:?}: {line:?} along {quad:?}"
+            );
+        }
+    }
+}
+
+/// #66: on text that runs up or down the screen (or upside down) the line runs along the text, on
+/// the side of the feet of the glyphs (left for text running down, right for text running up, top
+/// for text running to the left), on every turn.
+#[test]
+fn lines_run_along_turned_text() {
+    for rotate in [0, 90, 180, 270] {
+        let g = geometry(rotate);
+        // A column of text as it is seen, inside the page in every turn.
+        let quad = rect(60.0, 40.0, 90.0, 160.0);
+        for dir in [TextDir::Down, TextDir::Up] {
+            for (kind, at) in [(MarkupKind::Underline, 0.14), (MarkupKind::StrikeOut, 0.43)] {
+                let line = TextLine { rect: quad, dir };
+                let Some((_, after)) =
+                    write_and_look(rotate, marked(kind, vec![line], [255, 0, 0]))
+                else {
+                    return;
+                };
+                let pixels = Pixels::new(&after.drawn, g.view_size().0);
+                let drawn = pixels.bounds(red).expect("a red line");
+                let width = quad.x1 - quad.x0;
+                let wanted = match dir {
+                    TextDir::Down => quad.x0 + at * width,
+                    _ => quad.x1 - at * width,
+                };
+                let middle = (drawn.x0 + drawn.x1) / 2.0;
+                let what = format!("{rotate} {dir:?} {kind:?}: {drawn:?}");
+                assert!((middle - wanted).abs() < 1.5, "{what}, wanted x {wanted}");
+                assert!(drawn.x1 - drawn.x0 < width * 0.2, "{what}: one thin line");
+                assert!(
+                    (drawn.y0 - quad.y0).abs() < 1.5 && (drawn.y1 - quad.y1).abs() < 1.5,
+                    "{what}: along {quad:?}"
+                );
+            }
+        }
+        // Upside-down text: the feet of the glyphs are at the top as seen.
+        let quad = rect(40.0, 60.0, 160.0, 90.0);
+        for (kind, at) in [(MarkupKind::Underline, 0.14), (MarkupKind::StrikeOut, 0.43)] {
+            let line = TextLine {
+                rect: quad,
+                dir: TextDir::Left,
+            };
+            let Some((_, after)) = write_and_look(rotate, marked(kind, vec![line], [255, 0, 0]))
+            else {
+                return;
+            };
+            let drawn = Pixels::new(&after.drawn, g.view_size().0)
+                .bounds(red)
+                .expect("a red line");
+            let height = quad.y1 - quad.y0;
+            let wanted = quad.y0 + at * height;
+            let middle = (drawn.y0 + drawn.y1) / 2.0;
+            let what = format!("{rotate} Left {kind:?}: {drawn:?}");
+            assert!((middle - wanted).abs() < 1.5, "{what}, wanted y {wanted}");
+            assert!(drawn.y1 - drawn.y0 < height * 0.2, "{what}: one thin line");
+            assert!(
+                (drawn.x0 - quad.x0).abs() < 1.5 && (drawn.x1 - quad.x1).abs() < 1.5,
+                "{what}: along {quad:?}"
             );
         }
     }
@@ -397,16 +467,19 @@ fn text_rectangles_of_pdfium_are_view_coordinates() {
             backend.open(1, &path, None).unwrap();
             let text = backend.page_text(1, 0).unwrap();
             backend.close(1);
-            text.line_rects(0, text.chars.len() - 1)
+            text.lines(0, text.chars.len() - 1)
         };
         let _ = std::fs::remove_file(&path);
-        // Text that runs downwards as seen gives one rectangle per character (`line_rects`).
-        let lines = if rotate % 180 == 0 {
-            1
-        } else {
-            "Marked words".len()
+        // One line however the page is turned, with the way it runs as seen (#66: text that
+        // runs down the screen was a box per character).
+        let dir = match rotate {
+            90 => TextDir::Down,
+            180 => TextDir::Left,
+            270 => TextDir::Up,
+            _ => TextDir::Right,
         };
-        assert_eq!(quads.len(), lines, "{rotate}");
+        assert_eq!(quads.len(), 1, "{rotate}: {quads:?}");
+        assert_eq!(quads[0].dir, dir, "{rotate}");
 
         let mut s = session(&base, None);
         let annot = marked(MarkupKind::Highlight, quads.clone(), [255, 255, 0]);
@@ -417,7 +490,10 @@ fn text_rectangles_of_pdfium_are_view_coordinates() {
         };
         assert_eq!(read.quads.len(), quads.len());
         assert!(
-            read.quads.iter().zip(&quads).all(|(r, q)| near(*r, *q)),
+            read.quads
+                .iter()
+                .zip(&quads)
+                .all(|(r, q)| r.dir == q.dir && near(r.rect, q.rect)),
             "{rotate}: {:?}",
             read.quads
         );
@@ -439,7 +515,9 @@ fn text_rectangles_of_pdfium_are_view_coordinates() {
         let yellow = Pixels::new(&after.drawn, g.view_size().0)
             .bounds(|_, _, p| p[0] > 200 && p[1] > 200 && p[2] < 80)
             .expect("a highlight is drawn");
-        let q = quads[1..].iter().fold(quads[0], |a, b| a.union(b));
+        let q = quads[1..]
+            .iter()
+            .fold(quads[0].rect, |a, b| a.union(&b.rect));
         assert!(
             (yellow.x0 - q.x0).abs() < 1.5
                 && (yellow.y0 - q.y0).abs() < 1.5

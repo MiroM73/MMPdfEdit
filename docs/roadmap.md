@@ -72,7 +72,7 @@ live in PDFium's form-fill layer, page operations were planned "through PDFium")
 | #12 | Typewriter / Text Box annotation (the main use case; plan: `docs/issues/11-typewriter.md`) | done |
 | #14 | Incremental save of standard annotations, Save / Save As (plan: `docs/issues/13-save.md`; release after it) | done |
 | #13 | Highlight, Underline, Strikeout, Sticky Note + Comments pane (plan: `docs/issues/12-markup-annotations.md`) | done |
-| #66 | Underline / Strikeout on text that runs downwards on screen: one line along the text | open |
+| #66 | Underline / Strikeout on text that runs downwards on screen: one line along the text | done |
 | #67 | Highlight tool: a drag from the first character of a line leaves it out | open |
 | #68 | Comments: pick and delete comments with the Hand tool too | open |
 | #69 | Comments: reply to a comment and set a review state | open |

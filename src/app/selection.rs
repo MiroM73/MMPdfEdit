@@ -16,7 +16,7 @@ use crate::editing::markups;
 use crate::pdf::DocId;
 use crate::pdf::annot::MarkupKind;
 use crate::pdf::service::{CancelToken, PdfService};
-use crate::pdf::text::{Copied, TextRect, join_pages};
+use crate::pdf::text::{Copied, TextLine, join_pages};
 use crate::tools::{self, Selection};
 
 /// How many pages of a copy are with the worker at once. The answers go through the UI, so this is
@@ -110,7 +110,7 @@ impl CopyJob {
     }
 
     /// The line rectangles of every page, in their order.
-    fn rects(&mut self) -> Vec<(usize, Vec<TextRect>)> {
+    fn rects(&mut self) -> Vec<(usize, Vec<TextLine>)> {
         std::mem::take(&mut self.parts)
             .into_iter()
             .map(|(page, c)| (page, c.rects))
@@ -144,13 +144,13 @@ impl DocView {
     }
 
     /// The line rectangles of the selection if the text of every selected page is known.
-    pub(in crate::app) fn known_selected_rects(&self) -> Option<Vec<(usize, Vec<TextRect>)>> {
+    pub(in crate::app) fn known_selected_rects(&self) -> Option<Vec<(usize, Vec<TextLine>)>> {
         let selection = self.selection?;
         let (first, last) = page_span(selection, self.pages.len())?;
         (first..=last)
             .map(|page| {
                 let (from, to) = selection.range_on(page)?;
-                Some((page, self.text.pages.get(&page)?.line_rects(from, to)))
+                Some((page, self.text.pages.get(&page)?.lines(from, to)))
             })
             .collect()
     }
@@ -317,7 +317,7 @@ impl App {
     fn finish_mark(
         &mut self,
         doc: DocId,
-        rects: Vec<(usize, Vec<TextRect>)>,
+        rects: Vec<(usize, Vec<TextLine>)>,
         kind: MarkupKind,
         color: [u8; 3],
         failed: usize,
@@ -413,12 +413,12 @@ mod tests {
         let y = page as f32;
         Ok(Copied {
             text: text.into(),
-            rects: vec![TextRect {
+            rects: vec![TextLine::from(crate::pdf::text::TextRect {
                 x0: 0.0,
                 y0: y,
                 x1: 10.0,
                 y1: y + 5.0,
-            }],
+            })],
         })
     }
 
@@ -454,7 +454,7 @@ mod tests {
         let rects = job.rects();
         let order: Vec<usize> = rects.iter().map(|(p, _)| *p).collect();
         assert_eq!(order, (0..20).collect::<Vec<_>>());
-        assert!(rects[2].1.is_empty() && rects[3].1[0].y0 == 3.0);
+        assert!(rects[2].1.is_empty() && rects[3].1[0].rect.y0 == 3.0);
         let marks = markups(rects, MarkupKind::Highlight, [1, 2, 3]);
         assert_eq!(marks.len(), 19);
         assert!(CopyJob::new(1, 1, Selection::pages(20, 22), 20, Purpose::Clipboard).is_none());
@@ -476,7 +476,10 @@ mod tests {
         let rects = doc.known_selected_rects().unwrap();
         assert_eq!(rects.len(), 3);
         assert_eq!(rects[0].1.len(), 1);
-        assert_eq!((rects[0].1[0].x0, rects[0].1[0].x1), (60.0, 110.0));
+        assert_eq!(
+            (rects[0].1[0].rect.x0, rects[0].1[0].rect.x1),
+            (60.0, 110.0)
+        );
         // The empty page marks nothing.
         let marks = markups(rects, MarkupKind::Underline, [0; 3]);
         let pages: Vec<usize> = marks.iter().map(|m| m.page).collect();

@@ -515,7 +515,7 @@ mod tests {
         let markup = Annot::Markup(Markup {
             page: 0,
             kind: MarkupKind::Highlight,
-            quads: vec![rect(40.0), rect(5.0)],
+            quads: vec![rect(40.0).into(), rect(5.0).into()],
             color: [0; 3],
             comment: String::new(),
         });

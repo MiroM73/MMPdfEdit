@@ -37,11 +37,62 @@ impl TextRect {
     }
 }
 
+/// The way text runs as it is seen on the screen (#66): to the right, downwards (turned by 90°
+/// clockwise), to the left (upside down) or upwards.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextDir {
+    #[default]
+    Right,
+    Down,
+    Left,
+    Up,
+}
+
+impl TextDir {
+    /// The direction of a glyph PDFium turned by `angle` degrees (clockwise, user space) on a page
+    /// shown turned by `rotate` degrees clockwise; a slanted one counts as running to the right.
+    pub fn from_angle(angle: f32, rotate: u16) -> Self {
+        let seen = (angle + f32::from(rotate)).rem_euclid(360.0);
+        let quarter = (seen / 90.0).round();
+        if (seen - quarter * 90.0).abs() > 10.0 {
+            return Self::Right;
+        }
+        match quarter as i32 % 4 {
+            1 => Self::Down,
+            2 => Self::Left,
+            3 => Self::Up,
+            _ => Self::Right,
+        }
+    }
+
+    /// Text that runs up or down the screen.
+    pub fn is_vertical(self) -> bool {
+        matches!(self, Self::Down | Self::Up)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextChar {
     pub ch: char,
     /// The box of the glyph; empty for characters without one (generated line breaks, spaces).
     pub rect: TextRect,
+    pub dir: TextDir,
+}
+
+/// A line of marked text: its box in view coordinates and the way its text runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TextLine {
+    pub rect: TextRect,
+    pub dir: TextDir,
+}
+
+impl From<TextRect> for TextLine {
+    fn from(rect: TextRect) -> Self {
+        Self {
+            rect,
+            dir: TextDir::Right,
+        }
+    }
 }
 
 /// A piece of the text of a page: what Copy puts on the clipboard, and the rectangles of its lines
@@ -49,7 +100,7 @@ pub struct TextChar {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Copied {
     pub text: String,
-    pub rects: Vec<TextRect>,
+    pub rects: Vec<TextLine>,
 }
 
 impl PageText {
@@ -57,7 +108,7 @@ impl PageText {
     pub fn copy(&self, a: usize, b: usize) -> Copied {
         Copied {
             text: self.text_between(a, b),
-            rects: self.line_rects(a, b),
+            rects: self.lines(a, b),
         }
     }
 }
@@ -140,7 +191,14 @@ impl PageText {
     /// One rectangle per line for chars `from..=to`: the boxes of neighbours on the same line are
     /// merged (a hit or a selection is drawn as a few bars, not one rectangle per letter).
     pub fn line_rects(&self, a: usize, b: usize) -> Vec<TextRect> {
-        let mut out: Vec<TextRect> = Vec::new();
+        self.lines(a, b).into_iter().map(|l| l.rect).collect()
+    }
+
+    /// The lines of chars `from..=to` with the way their text runs: neighbours that run the same
+    /// way and lie on one line (side by side, or one under the other for text that runs up or
+    /// down the screen) are merged.
+    pub fn lines(&self, a: usize, b: usize) -> Vec<TextLine> {
+        let mut out: Vec<TextLine> = Vec::new();
         if self.chars.is_empty() {
             return out;
         }
@@ -150,8 +208,13 @@ impl PageText {
                 continue;
             }
             match out.last_mut() {
-                Some(last) if same_line(last, &c.rect) => *last = last.union(&c.rect),
-                _ => out.push(c.rect),
+                Some(last) if last.dir == c.dir && same_line(&last.rect, &c.rect, c.dir) => {
+                    last.rect = last.rect.union(&c.rect);
+                }
+                _ => out.push(TextLine {
+                    rect: c.rect,
+                    dir: c.dir,
+                }),
             }
         }
         out
@@ -171,10 +234,16 @@ pub fn join_pages<'a>(pages: impl IntoIterator<Item = &'a str>) -> String {
     out
 }
 
-/// Two boxes belong to one line when they overlap vertically by more than half of the smaller one.
-fn same_line(a: &TextRect, b: &TextRect) -> bool {
-    let overlap = a.y1.min(b.y1) - a.y0.max(b.y0);
-    overlap > 0.5 * (a.y1 - a.y0).min(b.y1 - b.y0)
+/// Two boxes belong to one line when they overlap across the line by more than half of the
+/// smaller one: vertically for text that runs sideways, horizontally for text that runs up or down.
+fn same_line(a: &TextRect, b: &TextRect, dir: TextDir) -> bool {
+    if dir.is_vertical() {
+        let overlap = a.x1.min(b.x1) - a.x0.max(b.x0);
+        overlap > 0.5 * (a.x1 - a.x0).min(b.x1 - b.x0)
+    } else {
+        let overlap = a.y1.min(b.y1) - a.y0.max(b.y0);
+        overlap > 0.5 * (a.y1 - a.y0).min(b.y1 - b.y0)
+    }
 }
 
 /// Lower case for a case-insensitive comparison; one char to one char, so indices stay valid.
@@ -555,6 +624,7 @@ pub fn sample(text: &str) -> PageText {
                     x1: i as f32 * 10.0 + 10.0,
                     y1: 10.0,
                 },
+                dir: TextDir::Right,
             })
             .collect(),
     }
@@ -904,5 +974,62 @@ mod tests {
         assert_eq!(r.len(), 2);
         assert_eq!((r[0].x0, r[0].x1), (0.0, 20.0));
         assert_eq!((r[1].x0, r[1].x1), (20.0, 40.0));
+    }
+
+    /// #66: text that runs down the screen is one line, not a box per character; a column next
+    /// to it is another line.
+    #[test]
+    fn lines_follow_text_that_runs_down() {
+        let mut t = sample("abcde");
+        for (i, c) in t.chars.iter_mut().enumerate() {
+            let (x, y) = if i < 3 { (0.0, i) } else { (30.0, i - 3) };
+            c.rect = TextRect {
+                x0: x,
+                y0: y as f32 * 8.0,
+                x1: x + 12.0,
+                y1: y as f32 * 8.0 + 8.0,
+            };
+            c.dir = TextDir::Down;
+        }
+        let lines = t.lines(0, 4);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].dir, TextDir::Down);
+        assert_eq!(
+            lines[0].rect,
+            TextRect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 12.0,
+                y1: 24.0
+            }
+        );
+        assert_eq!(
+            lines[1].rect,
+            TextRect {
+                x0: 30.0,
+                y0: 0.0,
+                x1: 42.0,
+                y1: 16.0
+            }
+        );
+        // Sideways text stacked like this stays a box per line.
+        for c in &mut t.chars {
+            c.dir = TextDir::Right;
+        }
+        assert_eq!(t.lines(0, 2).len(), 3);
+    }
+
+    #[test]
+    fn the_direction_counts_the_turn_of_the_page() {
+        use TextDir::*;
+        assert_eq!(TextDir::from_angle(0.0, 0), Right);
+        assert_eq!(TextDir::from_angle(0.0, 90), Down);
+        assert_eq!(TextDir::from_angle(0.0, 180), Left);
+        assert_eq!(TextDir::from_angle(0.0, 270), Up);
+        assert_eq!(TextDir::from_angle(270.0, 0), Up);
+        assert_eq!(TextDir::from_angle(90.0, 0), Down);
+        assert_eq!(TextDir::from_angle(270.0, 90), Right);
+        assert_eq!(TextDir::from_angle(355.0, 90), Down);
+        assert_eq!(TextDir::from_angle(45.0, 0), Right);
     }
 }

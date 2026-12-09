@@ -717,13 +717,14 @@ fn deleting_a_box_being_typed_does_not_bring_it_back() {
     assert_eq!(edit.comments().count(), 0);
 }
 
-fn line(y: f32) -> TextRect {
+fn line(y: f32) -> crate::pdf::text::TextLine {
     TextRect {
         x0: 10.0,
         y0: y,
         x1: 100.0,
         y1: y + 12.0,
     }
+    .into()
 }
 
 /// A selection over three pages whose middle one has no text: two marks, one step.

@@ -18,7 +18,7 @@ use super::{
     dark::{self, Dark},
     edit::{self, EditError, EditInfo, EditOp, Edited, Snapshot, Stamp, file_stamp},
     pictures::{self, PictureCache},
-    text::{MAX_PAGE_CHARS, PageText, TextChar, TextRect},
+    text::{MAX_PAGE_CHARS, PageText, TextChar, TextDir, TextRect},
 };
 
 #[path = "pdfium_edit.rs"]
@@ -479,6 +479,13 @@ impl PdfiumBackend {
                 .ok()
                 .map(|(px, py)| (px as f32 / TEXT_SCALE, py as f32 / TEXT_SCALE))
         };
+        // How far the page is shown turned clockwise: a glyph's angle is in its user space.
+        let rotate = match page.rotation() {
+            Ok(PdfPageRenderRotation::Degrees90) => 90,
+            Ok(PdfPageRenderRotation::Degrees180) => 180,
+            Ok(PdfPageRenderRotation::Degrees270) => 270,
+            _ => 0,
+        };
         let mut chars = Vec::new();
         for c in text.chars().iter().take(MAX_PAGE_CHARS) {
             let ch = c.unicode_char().unwrap_or(char::REPLACEMENT_CHARACTER);
@@ -496,7 +503,10 @@ impl PdfiumBackend {
                     })
                 })
                 .unwrap_or_default();
-            chars.push(TextChar { ch, rect });
+            let dir = c
+                .angle_degrees()
+                .map_or(TextDir::Right, |a| TextDir::from_angle(a, rotate));
+            chars.push(TextChar { ch, rect, dir });
         }
         Ok(PageText { chars })
     }

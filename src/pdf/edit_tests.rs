@@ -752,12 +752,15 @@ fn every_kind_of_comment_is_listed() {
     // The page is 200 high: view coordinates run downwards.
     assert_eq!(
         highlight.quads,
-        [rect(10.0, 20.0, 110.0, 32.0), rect(10.0, 38.0, 60.0, 50.0)]
+        [
+            rect(10.0, 20.0, 110.0, 32.0).into(),
+            rect(10.0, 38.0, 60.0, 50.0).into()
+        ]
     );
     let Annot::Markup(underline) = &listed[1].annot else {
         panic!("{:?}", listed[1]);
     };
-    assert_eq!(underline.quads, [rect(10.0, 88.0, 110.0, 100.0)]);
+    assert_eq!(underline.quads, [rect(10.0, 88.0, 110.0, 100.0).into()]);
     // The reply knows its parent; a circle of replies has none.
     let parents: Vec<Option<AnnotKey>> = listed.iter().map(|l| l.meta.parent).collect();
     assert_eq!(parents[4], Some(listed[3].key));
@@ -872,7 +875,7 @@ fn an_encrypted_file_is_listed_with_its_password() {
     let mut markup = Markup {
         page: 0,
         kind: MarkupKind::Highlight,
-        quads: vec![rect(10.0, 10.0, 60.0, 22.0)],
+        quads: vec![rect(10.0, 10.0, 60.0, 22.0).into()],
         color: [255, 238, 88],
         comment: "tajné".into(),
     };

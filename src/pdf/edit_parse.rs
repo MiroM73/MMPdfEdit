@@ -7,7 +7,7 @@ use crate::pdf::annot::{
     Access, Annot, Border, FreeText, Markup, MarkupKind, Other, PADDING, PageGeometry, Rotation,
     StickyNote, UserRect,
 };
-use crate::pdf::text::TextRect;
+use crate::pdf::text::{TextDir, TextLine, TextRect};
 
 /// How far the `/Parent` chain of a page is followed; a damaged file may contain a cycle.
 const MAX_TREE_DEPTH: usize = 64;
@@ -283,13 +283,14 @@ const STRAIGHT: f32 = 0.5;
 const YELLOW: [u8; 3] = [255, 255, 0];
 const RED: [u8; 3] = [255, 0, 0];
 
-/// The rectangles of `/QuadPoints` and whether all of them are upright. Programs write the four
-/// corners in different orders, so the bounds are taken.
+/// The lines of `/QuadPoints` and whether all of them are upright. Programs write the four
+/// corners in different orders, so the bounds are taken; the way the text runs is read only from
+/// corners in the order we write them ([`quad_dir`]).
 fn quads(
     doc: &Document,
     dict: &Dictionary,
     geometry: PageGeometry,
-) -> Option<(Vec<TextRect>, bool)> {
+) -> Option<(Vec<TextLine>, bool)> {
     let values = dict.get(b"QuadPoints").ok().and_then(|o| numbers(doc, o))?;
     let (corners, rest) = values.as_chunks::<8>();
     if corners.is_empty() || !rest.is_empty() {
@@ -308,11 +309,52 @@ fn quads(
                 v.iter()
                     .all(|n| (n - a).abs() <= STRAIGHT || (n - b).abs() <= STRAIGHT)
             };
-            upright &= on_edge(xs) && on_edge(ys);
-            geometry.rect_to_view(UserRect::new(low(xs), low(ys), high(xs), high(ys)))
+            let straight = on_edge(xs) && on_edge(ys);
+            upright &= straight;
+            let rect = geometry.rect_to_view(UserRect::new(low(xs), low(ys), high(xs), high(ys)));
+            let view = [0, 2, 4, 6].map(|i| geometry.to_view(q[i], q[i + 1]));
+            let dir = if straight {
+                quad_dir(view)
+            } else {
+                TextDir::Right
+            };
+            TextLine { rect, dir }
         })
         .collect();
     Some((list, upright))
+}
+
+/// The way the text of a quad runs, from its corners in view coordinates when they are in the
+/// order top left, top right, bottom left, bottom right as the text reads (#66): the top edge
+/// gives the direction, the left edge must run a quarter turn clockwise from it. Any other order
+/// counts as text running to the right (as before).
+fn quad_dir(corners: [(f32, f32); 4]) -> TextDir {
+    let [tl, tr, bl, br] = corners;
+    let along = |a: (f32, f32), b: (f32, f32)| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        if dx.abs() > STRAIGHT && dy.abs() <= STRAIGHT {
+            Some(if dx > 0.0 {
+                TextDir::Right
+            } else {
+                TextDir::Left
+            })
+        } else if dy.abs() > STRAIGHT && dx.abs() <= STRAIGHT {
+            Some(if dy > 0.0 { TextDir::Down } else { TextDir::Up })
+        } else {
+            None
+        }
+    };
+    // A quarter turn clockwise on the screen (y down).
+    let turned = |d: TextDir| match d {
+        TextDir::Right => TextDir::Down,
+        TextDir::Down => TextDir::Left,
+        TextDir::Left => TextDir::Up,
+        TextDir::Up => TextDir::Right,
+    };
+    match (along(tl, tr), along(bl, br), along(tl, bl)) {
+        (Some(top), Some(bottom), Some(side)) if top == bottom && side == turned(top) => top,
+        _ => TextDir::Right,
+    }
 }
 
 /// Where an annotation is drawn, in view coordinates. With NoRotate it does not turn with the
@@ -355,7 +397,7 @@ pub fn annotation(
     };
     let markup = |kind, default| {
         let view = geometry.rect_to_view(rect);
-        let (quads, upright) = quads(doc, dict, geometry).unwrap_or((vec![view], true));
+        let (quads, upright) = quads(doc, dict, geometry).unwrap_or((vec![view.into()], true));
         let access = if upright {
             Access::Full
         } else {
@@ -554,4 +596,28 @@ pub fn certified_against_annotations(doc: &Document) -> bool {
         })
     };
     permission().is_some_and(|p| p < 3)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// #66: the corners PDF-XChange Editor writes for an underline of text that runs down the
+    /// screen (`/Rotate 90`, content unturned) read as text running down; reversed, up; the order
+    /// of the specification (counter-clockwise) stays text running to the right.
+    #[test]
+    fn the_order_of_the_corners_gives_the_way_the_text_runs() {
+        let page = UserRect::new(0.0, 0.0, 595.0, 842.0);
+        let view = |rotate: i64, q: [f32; 8]| {
+            let g = PageGeometry::new(page, None, Rotation::from_degrees(rotate));
+            quad_dir([0, 2, 4, 6].map(|i| g.to_view(q[i], q[i + 1])))
+        };
+        let pdf_xchange = [60.0, 717.2, 332.1, 717.2, 60.0, 695.0, 332.1, 695.0];
+        assert_eq!(view(90, pdf_xchange), TextDir::Down);
+        assert_eq!(view(270, pdf_xchange), TextDir::Up);
+        assert_eq!(view(180, pdf_xchange), TextDir::Left);
+        assert_eq!(view(0, pdf_xchange), TextDir::Right);
+        let specification = [60.0, 695.0, 332.1, 695.0, 332.1, 717.2, 60.0, 717.2];
+        assert_eq!(view(90, specification), TextDir::Right);
+    }
 }

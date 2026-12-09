@@ -13,6 +13,7 @@ use crate::pdf::dark::Dark;
 use crate::pdf::edit::{Change, load_file};
 use crate::pdf::pdfium::lock_engine;
 use crate::pdf::service::{PdfService, Response};
+use crate::pdf::text::TextLine;
 use crate::pdf::text::TextRect;
 use crate::pdf::{PdfBackend, RenderSpec, Tile};
 
@@ -235,12 +236,12 @@ fn marked_text_is_printed_with_the_annotations() {
     let highlight = Annot::Markup(Markup {
         page: 0,
         kind: MarkupKind::Highlight,
-        quads: vec![TextRect {
+        quads: vec![TextLine::from(TextRect {
             x0: 10.0,
             y0: 10.0,
             x1: 190.0,
             y1: 90.0,
-        }],
+        })],
         color: [255, 238, 88],
         comment: String::new(),
     });

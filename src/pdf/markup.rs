@@ -3,7 +3,9 @@
 //!
 //! Marked text is drawn in the user space of the page (the stream has no `/Matrix`), so a turned
 //! page needs nothing special: every point is a corner of the view converted with
-//! [`PageGeometry::to_user`]. A note has NoRotate: the reader draws it upright, hanging from the top
+//! [`PageGeometry::to_user`]. The corners of a line are taken as its text reads (#66): for text
+//! that runs down the screen the top of the glyphs is on the right, and an underline runs along
+//! their feet on the left. A note has NoRotate: the reader draws it upright, hanging from the top
 //! left corner of `/Rect`, so its stream is drawn upright in a box of its own size.
 use std::fmt::Write as _;
 
@@ -11,7 +13,7 @@ use lopdf::{Document, Object, ObjectId, dictionary};
 
 use crate::pdf::annot::{Markup, MarkupKind, PageGeometry, StickyNote, UserRect};
 use crate::pdf::appearance::{colour, compressed, number};
-use crate::pdf::text::TextRect;
+use crate::pdf::text::{TextDir, TextLine, TextRect};
 
 /// Width of an underline or strikeout line, relative to the height of the marked line (as
 /// PDF-XChange Editor writes it).
@@ -25,19 +27,26 @@ pub const NOTE_SIZE: (f32, f32) = (20.0, 18.0);
 /// Annotation flags of a note: Print, NoZoom, NoRotate.
 pub const NOTE_FLAGS: i64 = 4 | 8 | 16;
 
-/// The corners of a marked line in user space, in the order readers use: top left, top right,
-/// bottom left, bottom right, as the page is seen.
-fn corners(geometry: PageGeometry, quad: TextRect) -> [(f32, f32); 4] {
-    [
-        geometry.to_user(quad.x0, quad.y0),
-        geometry.to_user(quad.x1, quad.y0),
-        geometry.to_user(quad.x0, quad.y1),
-        geometry.to_user(quad.x1, quad.y1),
-    ]
+/// The corners of a marked line in view coordinates, in the order readers use: top left, top
+/// right, bottom left, bottom right as its text reads (what PDF-XChange Editor writes, also for
+/// text turned on the screen).
+pub fn view_corners(line: TextLine) -> [(f32, f32); 4] {
+    let r = line.rect;
+    match line.dir {
+        TextDir::Right => [(r.x0, r.y0), (r.x1, r.y0), (r.x0, r.y1), (r.x1, r.y1)],
+        TextDir::Down => [(r.x1, r.y0), (r.x1, r.y1), (r.x0, r.y0), (r.x0, r.y1)],
+        TextDir::Left => [(r.x1, r.y1), (r.x0, r.y1), (r.x1, r.y0), (r.x0, r.y0)],
+        TextDir::Up => [(r.x0, r.y1), (r.x0, r.y0), (r.x1, r.y1), (r.x1, r.y0)],
+    }
+}
+
+/// The corners of a marked line in user space ([`view_corners`]).
+fn corners(geometry: PageGeometry, quad: TextLine) -> [(f32, f32); 4] {
+    view_corners(quad).map(|(x, y)| geometry.to_user(x, y))
 }
 
 /// `/QuadPoints` of marked text.
-pub fn quad_points(geometry: PageGeometry, quads: &[TextRect]) -> Vec<Object> {
+pub fn quad_points(geometry: PageGeometry, quads: &[TextLine]) -> Vec<Object> {
     quads
         .iter()
         .flat_map(|&q| corners(geometry, q))
@@ -46,7 +55,7 @@ pub fn quad_points(geometry: PageGeometry, quads: &[TextRect]) -> Vec<Object> {
 }
 
 /// `/Rect` of marked text: the bounds of all its lines.
-pub fn markup_rect(geometry: PageGeometry, quads: &[TextRect]) -> UserRect {
+pub fn markup_rect(geometry: PageGeometry, quads: &[TextLine]) -> UserRect {
     let points = quads.iter().flat_map(|&q| corners(geometry, q));
     let mut rect = UserRect {
         x0: f32::MAX,
@@ -99,15 +108,24 @@ pub fn markup_appearance(
                 _ => STRIKEOUT_AT,
             };
             let _ = writeln!(content, "{} RG", colour(markup.color));
-            for quad in &markup.quads {
-                let height = quad.y1 - quad.y0;
-                let y = quad.y1 - at * height;
+            // From the feet of the glyphs (bottom left / right as the text reads) towards their
+            // top, so the line runs along the text whichever way it is turned.
+            for &quad in &markup.quads {
+                let [tl, tr, bl, br] = view_corners(quad);
+                let up = |foot: (f32, f32), top: (f32, f32)| {
+                    (
+                        foot.0 + at * (top.0 - foot.0),
+                        foot.1 + at * (top.1 - foot.1),
+                    )
+                };
+                let height = (tl.0 - bl.0).hypot(tl.1 - bl.1);
+                let (a, b) = (up(bl, tl), up(br, tr));
                 let _ = writeln!(
                     content,
                     "{} w {} m {} l S",
                     number(height * LINE_WIDTH),
-                    point(geometry.to_user(quad.x0, y)),
-                    point(geometry.to_user(quad.x1, y)),
+                    point(geometry.to_user(a.0, a.1)),
+                    point(geometry.to_user(b.0, b.1)),
                 );
             }
         }

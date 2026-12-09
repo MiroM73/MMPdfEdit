@@ -23,7 +23,6 @@ use crate::pdf::annot::{Access, Annot, PageGeometry};
 use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance};
 use crate::pdf::edit_parse as parse;
 use crate::pdf::markup;
-use crate::pdf::text::TextRect;
 
 mod scan;
 mod write;
@@ -490,7 +489,8 @@ impl EditSession {
                 }
                 // Nothing to draw.
                 Annot::Markup(markup)
-                    if markup.quads.is_empty() || markup.quads.iter().any(TextRect::is_empty) =>
+                    if markup.quads.is_empty()
+                        || markup.quads.iter().any(|q| q.rect.is_empty()) =>
                 {
                     return Err(EditError::NoSuchTarget);
                 }

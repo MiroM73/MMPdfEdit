@@ -5,7 +5,7 @@
 //! at the top left of the page as it is shown (after `/Rotate`), y down ([`TextRect`]). A PDF file
 //! uses **user space**: y up, before the rotation, with the visible part given by the page boxes
 //! ([`UserRect`]). [`PageGeometry`] converts between them.
-use crate::pdf::text::TextRect;
+use crate::pdf::text::{TextLine, TextRect};
 
 /// Space between the edge of a text box (inside its border) and the text, in points.
 pub const PADDING: f32 = 2.0;
@@ -173,8 +173,8 @@ pub enum MarkupKind {
 pub struct Markup {
     pub page: usize,
     pub kind: MarkupKind,
-    /// One per line of marked text, in view coordinates.
-    pub quads: Vec<TextRect>,
+    /// One per line of marked text, in view coordinates, with the way its text runs.
+    pub quads: Vec<TextLine>,
     pub color: [u8; 3],
     pub comment: String,
 }
@@ -243,8 +243,8 @@ impl Annot {
             Self::Other(other) => other.rect,
             Self::Markup(markup) => {
                 let mut quads = markup.quads.iter();
-                let first = quads.next().copied().unwrap_or_default();
-                quads.fold(first, |a, q| TextRect {
+                let first = quads.next().map(|q| q.rect).unwrap_or_default();
+                quads.map(|q| q.rect).fold(first, |a, q| TextRect {
                     x0: a.x0.min(q.x0),
                     y0: a.y0.min(q.y0),
                     x1: a.x1.max(q.x1),

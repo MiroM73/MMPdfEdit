@@ -7,7 +7,7 @@ use crate::pdf::PageSize;
 use crate::pdf::annot::{Access, Annot, Markup, MarkupKind, StickyNote};
 use crate::pdf::edit::{AnnotKey, Change, Meta, Stamp};
 use crate::pdf::markup::NOTE_SIZE;
-use crate::pdf::text::TextRect;
+use crate::pdf::text::{TextLine, TextRect};
 
 /// The colours offered for marked text and notes (the pane and the bar of the markup tools).
 pub const COLORS: [[u8; 3]; 8] = [
@@ -24,14 +24,14 @@ pub const COLORS: [[u8; 3]; 8] = [
 /// Marked text of a selection: one per page that has lines (a page without text marks nothing,
 /// and an empty line rectangle is left out).
 pub fn markups(
-    pages: Vec<(usize, Vec<TextRect>)>,
+    pages: Vec<(usize, Vec<TextLine>)>,
     kind: MarkupKind,
     color: [u8; 3],
 ) -> Vec<Markup> {
     pages
         .into_iter()
         .filter_map(|(page, rects)| {
-            let quads: Vec<TextRect> = rects.into_iter().filter(|r| !r.is_empty()).collect();
+            let quads: Vec<TextLine> = rects.into_iter().filter(|r| !r.rect.is_empty()).collect();
             (!quads.is_empty()).then(|| Markup {
                 page,
                 kind,
@@ -383,7 +383,7 @@ impl DocEdit {
                     Annot::Note(note) if n.meta.parent.is_none() => {
                         inside(note.rect, x, y).then_some(0)
                     }
-                    Annot::Markup(m) => m.quads.iter().any(|q| inside(*q, x, y)).then_some(1),
+                    Annot::Markup(m) => m.quads.iter().any(|q| inside(q.rect, x, y)).then_some(1),
                     Annot::Other(o) => inside(o.rect, x, y).then_some(2),
                     Annot::Note(_) | Annot::Text(_) => None,
                 }?;
