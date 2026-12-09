@@ -212,6 +212,32 @@ impl Annot {
         }
     }
 
+    /// The comment: for a text box its visible text.
+    pub fn comment(&self) -> &str {
+        match self {
+            Self::Text(text) => &text.text,
+            Self::Markup(markup) => &markup.comment,
+            Self::Note(note) => &note.comment,
+            Self::Other(other) => &other.comment,
+        }
+    }
+
+    /// Whether both look the same on the page: they differ in the comment at most. A text box shows
+    /// its comment, so for it this is equality.
+    pub fn same_look(&self, other: &Annot) -> bool {
+        let without = |annot: &Annot| {
+            let mut annot = annot.clone();
+            match &mut annot {
+                Self::Text(_) => {}
+                Self::Markup(markup) => markup.comment.clear(),
+                Self::Note(note) => note.comment.clear(),
+                Self::Other(other) => other.comment.clear(),
+            }
+            annot
+        };
+        without(self) == without(other)
+    }
+
     /// The text box, if it is one.
     pub fn as_text(&self) -> Option<&FreeText> {
         match self {

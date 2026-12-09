@@ -770,28 +770,11 @@ fn every_kind_of_comment_is_listed() {
 }
 
 #[test]
-fn comments_that_cannot_be_written_yet_can_only_be_deleted() {
+fn a_deleted_comment_comes_back_with_undo() {
     let base = comments();
     let mut s = session(&base, None);
     let listed = s.annotations();
-    let (highlight, locked) = (&listed[0], &listed[6]);
-    let Annot::Markup(mut changed) = highlight.annot.clone() else {
-        panic!("{highlight:?}");
-    };
-    changed.comment = "new".into();
-    assert_eq!(
-        s.apply(Some(highlight.key), Some(Annot::Markup(changed.clone()))),
-        Err(EditError::NotEditable)
-    );
-    assert_eq!(
-        s.apply(None, Some(Annot::Markup(changed))),
-        Err(EditError::NotEditable)
-    );
-    // A read-only one is not even deleted.
-    assert_eq!(s.apply(Some(locked.key), None), Err(EditError::NotEditable));
-    assert!(s.tail().unwrap().bytes.is_empty());
-
-    let deleted = s.apply(Some(highlight.key), None).unwrap();
+    let deleted = s.apply(Some(listed[0].key), None).unwrap();
     assert!(!s.tail().unwrap().bytes.is_empty());
     s.revert(&[deleted]);
     assert!(s.tail().unwrap().bytes.is_empty());
@@ -960,3 +943,6 @@ fn an_upright_text_box_on_a_turned_page_can_only_be_deleted() {
     s.apply(Some(old.key), None).unwrap();
     assert!(s.annotations().is_empty());
 }
+
+#[path = "markup_tests.rs"]
+mod markup_writing;

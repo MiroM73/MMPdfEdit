@@ -636,6 +636,21 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
   (PostScript name, to read our style back), `/BS` and `/Border` always (otherwise a reader may draw its
   default 1 pt border), `/IT /FreeTextTypeWriter` for a box without fill and border, `/Rotate` on turned pages,
   `/NM`, `/M`; `/RC` is removed (never stale).
+- **Marked text and notes** (#13 step 3, `pdf/markup.rs`, dictionaries in `edit/write.rs`): what may change is
+  checked by `apply` against the access (`Full` anything, `Comment` the comment alone, `Delete` / `View` nothing)
+  and a kind never becomes another one. `tail()` compares with the **base**, comment ignored
+  (`Annot::same_look`): when only the comment differs, the dictionary and `/AP` of the file stay and `/Contents`,
+  `/M` are set (`comment_dictionary`); `/RC` is dropped whenever the comment changes, since readers show it
+  instead. A redrawn highlight / underline / strikeout gets `/QuadPoints` (top left, top right, bottom left,
+  bottom right as seen, converted with `to_user`), `/Rect` = their bounds and a stream **in user space** (no
+  `/Matrix`, `/BBox` = `/Rect`), so a turned page needs nothing special. Highlight: filled quads with
+  `/BM /Multiply` in a non-isolated transparency group (text under it stays dark); underline / strikeout: a line
+  per quad 1/16 of its height wide, 0.14 / 0.43 of the height above its bottom as seen. A note is written with
+  `/F` | 28 (NoRotate), `/Name /Comment` and `/Rect` hanging from the view's top left corner
+  (`note_rect`); its stream is an upright 20 x 18 bubble scaled to the note. Checked by rendering with PDFium on
+  a cropped page in all four turns (`pdf/markup_tests.rs`), also that the line rectangles of PDFium's text
+  (Copy / Find) are the view coordinates of the session: on a page turned by 90 / 270 a line of the file runs
+  downwards and gives one rectangle per character.
 - **Typewriter boxes of PDF-XChange Editor** (checked with version installed in 2026-12): `/IT
   /FreeTextTypewriter` (lower-case w), CR in `/Contents`, `/Rotate` on turned pages, family in `/DS`, no
   padding inside `/Rect` – so `PADDING` is added around such a box when it is read, and its text does not

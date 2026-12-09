@@ -362,20 +362,20 @@ fn to_unicode(characters: &[(u16, char)]) -> String {
     cmap
 }
 
-fn compressed(dict: Dictionary, content: Vec<u8>) -> Stream {
+pub(crate) fn compressed(dict: Dictionary, content: Vec<u8>) -> Stream {
     let mut stream = Stream::new(dict, content);
     // An uncompressed stream is just as valid.
     let _ = stream.compress();
     stream
 }
 
-fn colour([r, g, b]: [u8; 3]) -> String {
+pub(crate) fn colour([r, g, b]: [u8; 3]) -> String {
     let part = |v: u8| number(f32::from(v) / 255.0);
     format!("{} {} {}", part(r), part(g), part(b))
 }
 
 /// A number of a content stream: three decimals, without trailing zeros.
-fn number(v: f32) -> String {
+pub(crate) fn number(v: f32) -> String {
     let text = format!("{v:.3}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     if text == "-0" {

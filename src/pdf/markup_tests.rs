@@ -1,0 +1,450 @@
+//! Tests of writing marked text and notes (#13 step 3): what may be changed, and how PDFium shows
+//! what was written. The tests that render are skipped without `pdfium.dll`.
+
+use super::*;
+use crate::pdf::PdfBackend;
+use crate::pdf::annot::{Markup, StickyNote};
+
+/// The geometry of a page of [`document`].
+fn geometry(rotate: i64) -> PageGeometry {
+    PageGeometry::new(
+        UserRect::new(0.0, 0.0, 300.0, 200.0),
+        Some(UserRect::new(10.0, 10.0, 290.0, 190.0)),
+        Rotation::from_degrees(rotate),
+    )
+}
+
+fn marked(kind: MarkupKind, quads: Vec<TextRect>, color: [u8; 3]) -> Annot {
+    Annot::Markup(Markup {
+        page: 0,
+        kind,
+        quads,
+        color,
+        comment: "marked".into(),
+    })
+}
+
+fn sticky(rect: TextRect) -> Annot {
+    Annot::Note(StickyNote {
+        page: 0,
+        rect,
+        color: [255, 220, 0],
+        comment: "a note\nof two lines".into(),
+    })
+}
+
+fn near(a: TextRect, b: TextRect) -> bool {
+    [a.x0 - b.x0, a.y0 - b.y0, a.x1 - b.x1, a.y1 - b.y1]
+        .iter()
+        .all(|d| d.abs() < 0.01)
+}
+
+/// The pixels of a page rendered by [`look`]: 600 wide, the scale from view points to pixels.
+struct Pixels<'a> {
+    rgba: &'a [u8],
+    scale: f32,
+}
+
+impl<'a> Pixels<'a> {
+    fn new(rgba: &'a [u8], view_width: f32) -> Self {
+        Self {
+            rgba,
+            scale: 600.0 / view_width,
+        }
+    }
+
+    /// The colour at a point of the view.
+    fn at(&self, x: f32, y: f32) -> [u8; 3] {
+        let (px, py) = ((x * self.scale) as usize, (y * self.scale) as usize);
+        let i = (py * 600 + px) * 4;
+        [self.rgba[i], self.rgba[i + 1], self.rgba[i + 2]]
+    }
+
+    /// The bounds, in view points, of the pixels for which `wanted` (view point, colour) holds.
+    fn bounds(&self, wanted: impl Fn(f32, f32, [u8; 3]) -> bool) -> Option<TextRect> {
+        let mut found: Option<TextRect> = None;
+        for (i, p) in self.rgba.chunks(4).enumerate() {
+            let (x, y) = ((i % 600) as f32 / self.scale, (i / 600) as f32 / self.scale);
+            if wanted(x, y, [p[0], p[1], p[2]]) {
+                let r = rect(x, y, x + 1.0 / self.scale, y + 1.0 / self.scale);
+                found = Some(found.map_or(r, |f| f.union(&r)));
+            }
+        }
+        found
+    }
+}
+
+fn red(_: f32, _: f32, p: [u8; 3]) -> bool {
+    p[0] > 150 && p[1] < 100 && p[2] < 100
+}
+
+#[test]
+fn what_may_be_changed_depends_on_the_access() {
+    let base = comments();
+    let mut s = session(&base, None);
+    let listed = s.annotations();
+    let (highlight, strikeout, note, ink, locked, square) = (
+        &listed[0], &listed[2], &listed[3], &listed[5], &listed[6], &listed[7],
+    );
+    let commented = |l: &Listed, text: &str| {
+        let mut annot = l.annot.clone();
+        match &mut annot {
+            Annot::Markup(m) => m.comment = text.into(),
+            Annot::Note(n) => n.comment = text.into(),
+            Annot::Other(o) => o.comment = text.into(),
+            Annot::Text(t) => t.text = text.into(),
+        }
+        annot
+    };
+    // Kinds we do not draw: the comment only.
+    s.apply(Some(ink.key), Some(commented(ink, "new\ncomment")))
+        .unwrap();
+    s.apply(Some(strikeout.key), Some(commented(strikeout, "skewed")))
+        .unwrap();
+    let Annot::Markup(mut recoloured) = strikeout.annot.clone() else {
+        panic!("{strikeout:?}");
+    };
+    recoloured.color = [0, 0, 255];
+    assert_eq!(
+        s.apply(Some(strikeout.key), Some(Annot::Markup(recoloured))),
+        Err(EditError::NotEditable)
+    );
+    let Annot::Other(mut moved) = ink.annot.clone() else {
+        panic!("{ink:?}");
+    };
+    moved.rect = rect(0.0, 0.0, 5.0, 5.0);
+    assert_eq!(
+        s.apply(Some(ink.key), Some(Annot::Other(moved.clone()))),
+        Err(EditError::NotEditable)
+    );
+    assert_eq!(
+        s.apply(None, Some(Annot::Other(moved))),
+        Err(EditError::NotEditable)
+    );
+    // Locked contents, read only.
+    assert_eq!(
+        s.apply(Some(square.key), Some(commented(square, "x"))),
+        Err(EditError::NotEditable)
+    );
+    assert_eq!(s.apply(Some(locked.key), None), Err(EditError::NotEditable));
+    // A kind does not turn into another one, and marked text needs a line.
+    assert_eq!(
+        s.apply(Some(note.key), Some(highlight.annot.clone())),
+        Err(EditError::NotEditable)
+    );
+    assert_eq!(
+        s.apply(
+            None,
+            Some(marked(MarkupKind::Highlight, vec![], [255, 0, 0]))
+        ),
+        Err(EditError::NoSuchTarget)
+    );
+    // Our own kinds: anything.
+    let Annot::Markup(mut underline) = highlight.annot.clone() else {
+        panic!("{highlight:?}");
+    };
+    underline.kind = MarkupKind::Underline;
+    underline.color = [0, 128, 0];
+    s.apply(Some(highlight.key), Some(Annot::Markup(underline.clone())))
+        .unwrap();
+
+    let tail = s.tail().unwrap();
+    let mut bytes = base.clone();
+    bytes.extend(&tail.bytes);
+    let doc = lopdf::Document::load_mem(&bytes).unwrap();
+    let dict = |key: AnnotKey| doc.get_dictionary(tail.ids[&key]).unwrap();
+    // Only the comment: the other program's drawing and look stay, no appearance is added.
+    let ink_dict = dict(ink.key);
+    assert!(ink_dict.has(b"InkList") && !ink_dict.has(b"AP"));
+    // Redrawn: the old rich text and author stay while the comment does.
+    let changed = dict(highlight.key);
+    assert_eq!(
+        changed.get(b"Subtype").unwrap().as_name().unwrap(),
+        b"Underline"
+    );
+    assert!(changed.has(b"AP") && changed.has(b"T"));
+
+    let again = session(&bytes, None);
+    let read = again.annotations();
+    assert_eq!(read[5].annot.comment(), "new\ncomment");
+    assert_eq!(read[2].annot.comment(), "skewed");
+    assert_eq!(read[0].annot, Annot::Markup(underline));
+    assert_eq!(read[0].meta.author, "Reviewer");
+}
+
+/// A comment of another program with rich text: changing the comment drops `/RC`, which readers
+/// would show instead; a change of colour alone keeps it.
+#[test]
+fn rich_text_goes_only_when_the_comment_changes() {
+    let highlight = "<</Type/Annot/Subtype/Highlight/Rect[10 150 110 180]/C[1 1 0]\
+                     /Contents(old)/RC(<body><p>old</p></body>)\
+                     /QuadPoints[10 180 110 180 10 168 110 168]>>";
+    let base = by_hand("/Annots[4 0 R]", &[highlight], 0);
+    for (comment, kept) in [("old", true), ("new", false)] {
+        let mut s = session(&base, None);
+        let old = s.annotations()[0].clone();
+        let Annot::Markup(mut markup) = old.annot else {
+            panic!();
+        };
+        markup.color = [0, 255, 0];
+        markup.comment = comment.into();
+        s.apply(Some(old.key), Some(Annot::Markup(markup))).unwrap();
+        let tail = s.tail().unwrap();
+        let mut bytes = base.clone();
+        bytes.extend(&tail.bytes);
+        let doc = lopdf::Document::load_mem(&bytes).unwrap();
+        let dict = doc.get_dictionary(tail.ids[&old.key]).unwrap();
+        assert_eq!(dict.has(b"RC"), kept, "{comment}");
+    }
+}
+
+/// Writes `annot` on page 0 of a cropped page turned by `rotate` and returns the file before and
+/// after, with what PDFium sees of both (`None` without PDFium). The session reads it back as it was.
+fn write_and_look(rotate: i64, annot: Annot) -> Option<(Seen, Seen)> {
+    let base = saved(document(1, rotate));
+    let mut s = session(&base, None);
+    s.apply(None, Some(annot.clone())).unwrap();
+    let count = s.annot_count(0);
+    let bytes = whole(&mut s);
+    let again = session(&bytes, None);
+    let read = again.annotations();
+    assert_eq!(read.len(), 1);
+    assert_eq!(read[0].access, Access::Full);
+    match (&read[0].annot, &annot) {
+        (Annot::Markup(r), Annot::Markup(a)) => {
+            assert_eq!((r.kind, r.color, &r.comment), (a.kind, a.color, &a.comment));
+            assert!(
+                r.quads.iter().zip(&a.quads).all(|(r, a)| near(*r, *a)),
+                "{rotate}: {:?} != {:?}",
+                r.quads,
+                a.quads
+            );
+        }
+        (Annot::Note(r), Annot::Note(a)) => {
+            assert_eq!((r.color, &r.comment), (a.color, &a.comment));
+            assert!(
+                near(r.rect, a.rect),
+                "{rotate}: {:?} != {:?}",
+                r.rect,
+                a.rect
+            );
+        }
+        (r, a) => panic!("{r:?} != {a:?}"),
+    }
+    let before = look(&base, None, 0)?;
+    let after = look(&bytes, None, 0)?;
+    assert_eq!(after.annots, count, "PDFium and the session count alike");
+    assert!(after.bare == before.bare, "the page itself changed");
+    Some((before, after))
+}
+
+/// The highlight is multiplied with the page: the black square under it stays black, white paper
+/// turns yellow, the rest stays white.
+#[test]
+fn a_highlight_keeps_the_page_under_it_visible() {
+    for rotate in [0, 90, 180, 270] {
+        let g = geometry(rotate);
+        // Over the left edge of the square (x 40 - 100, y 30 - 70 in user space).
+        let quad = g.rect_to_view(UserRect::new(20.0, 40.0, 80.0, 60.0));
+        let annot = marked(MarkupKind::Highlight, vec![quad], [255, 255, 0]);
+        let Some((_, after)) = write_and_look(rotate, annot) else {
+            return;
+        };
+        let pixels = Pixels::new(&after.drawn, g.view_size().0);
+        let at = |x, y| {
+            let (vx, vy) = g.to_view(x, y);
+            pixels.at(vx, vy)
+        };
+        let [r, gr, b] = at(30.0, 50.0);
+        assert!(
+            r > 200 && gr > 200 && b < 80,
+            "{rotate}: paper {:?}",
+            [r, gr, b]
+        );
+        let square = at(60.0, 50.0);
+        assert!(
+            square.iter().all(|&v| v < 60),
+            "{rotate}: square {square:?}"
+        );
+        assert_eq!(at(150.0, 150.0), [255, 255, 255], "{rotate}");
+        assert_eq!(at(30.0, 65.0), [255, 255, 255], "{rotate}: above the quad");
+    }
+}
+
+/// An underline runs along the bottom of the marked line as it is seen, a strikeout through its
+/// middle, on every turn of the page.
+#[test]
+fn lines_are_drawn_where_the_text_is_seen() {
+    for rotate in [0, 90, 180, 270] {
+        let g = geometry(rotate);
+        // A line of text as it is seen, inside the page in every turn.
+        let quad = rect(40.0, 60.0, 160.0, 90.0);
+        for (kind, at) in [(MarkupKind::Underline, 0.14), (MarkupKind::StrikeOut, 0.43)] {
+            let annot = marked(kind, vec![quad], [255, 0, 0]);
+            let Some((_, after)) = write_and_look(rotate, annot) else {
+                return;
+            };
+            let pixels = Pixels::new(&after.drawn, g.view_size().0);
+            let line = pixels.bounds(red).expect("a red line");
+            let height = quad.y1 - quad.y0;
+            let middle = (line.y0 + line.y1) / 2.0;
+            let wanted = quad.y1 - at * height;
+            assert!(
+                (middle - wanted).abs() < 1.5,
+                "{rotate} {kind:?}: line at {middle}, wanted {wanted}"
+            );
+            assert!(
+                line.y1 - line.y0 < height * 0.2,
+                "{rotate} {kind:?}: {line:?}"
+            );
+            assert!(
+                (line.x0 - quad.x0).abs() < 1.5 && (line.x1 - quad.x1).abs() < 1.5,
+                "{rotate} {kind:?}: {line:?} along {quad:?}"
+            );
+        }
+    }
+}
+
+/// A note hangs upright from the point where it was placed, also on a turned page.
+#[test]
+fn a_note_is_drawn_where_it_was_placed() {
+    for rotate in [0, 90, 180, 270] {
+        let g = geometry(rotate);
+        let (width, height) = g.view_size();
+        let (x, y) = (width - 60.0, height - 50.0);
+        let placed = rect(x, y, x + 20.0, y + 18.0);
+        let Some((before, after)) = write_and_look(rotate, sticky(placed)) else {
+            return;
+        };
+        let drawn = Pixels::new(&after.drawn, width);
+        let changed: Vec<u8> = after
+            .drawn
+            .chunks(4)
+            .zip(before.drawn.chunks(4))
+            .flat_map(|(a, b)| if a == b { [255; 4] } else { [0, 0, 0, 255] })
+            .collect();
+        let icon = Pixels::new(&changed, width)
+            .bounds(|_, _, p| p[0] == 0)
+            .expect("the icon is drawn");
+        assert!(
+            icon.x0 >= placed.x0 - 1.0
+                && icon.y0 >= placed.y0 - 1.0
+                && icon.x1 <= placed.x1 + 1.0
+                && icon.y1 <= placed.y1 + 1.0
+                && icon.x1 - icon.x0 > 15.0
+                && icon.y1 - icon.y0 > 12.0,
+            "{rotate}: icon at {icon:?}, placed at {placed:?}"
+        );
+        // Upright: the tail of the bubble is at the bottom left as seen.
+        // Between the top edge of the bubble and its first line.
+        let [r, gr, _] = drawn.at(x + 10.0, y + 3.0);
+        assert!(r > 200 && gr > 180, "{rotate}: the inside is filled");
+    }
+}
+
+/// A page with a line of real text on a cropped page turned by `rotate`.
+fn text_document(rotate: i64) -> Vec<u8> {
+    let mut doc = document(1, rotate);
+    let font = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    });
+    let content = doc.add_object(Stream::new(
+        Dictionary::new(),
+        b"BT /F1 24 Tf 60 120 Td (Marked words) Tj ET".to_vec(),
+    ));
+    let page = doc.page_iter().next().unwrap();
+    let dict = doc.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+    dict.set("Contents", content);
+    dict.set(
+        "Resources",
+        dictionary! { "Font" => dictionary! { "F1" => font } },
+    );
+    saved(doc)
+}
+
+/// The rectangles PDFium gives for selected text are in the view coordinates of the session: a
+/// highlight made from them covers the text and is read back with the same rectangles.
+#[test]
+fn text_rectangles_of_pdfium_are_view_coordinates() {
+    for rotate in [0, 90, 180, 270] {
+        let base = text_document(rotate);
+        let path = std::env::temp_dir().join(format!(
+            "mmpdfedit-markup-{rotate}-{}.pdf",
+            std::process::id()
+        ));
+        std::fs::write(&path, &base).unwrap();
+        let quads = {
+            let _engine = lock_engine();
+            let Ok(mut backend) = PdfiumBackend::load() else {
+                eprintln!("skipped, no PDFium");
+                let _ = std::fs::remove_file(&path);
+                return;
+            };
+            backend.open(1, &path, None).unwrap();
+            let text = backend.page_text(1, 0).unwrap();
+            backend.close(1);
+            text.line_rects(0, text.chars.len() - 1)
+        };
+        let _ = std::fs::remove_file(&path);
+        // Text that runs downwards as seen gives one rectangle per character (`line_rects`).
+        let lines = if rotate % 180 == 0 {
+            1
+        } else {
+            "Marked words".len()
+        };
+        assert_eq!(quads.len(), lines, "{rotate}");
+
+        let mut s = session(&base, None);
+        let annot = marked(MarkupKind::Highlight, quads.clone(), [255, 255, 0]);
+        s.apply(None, Some(annot)).unwrap();
+        let bytes = whole(&mut s);
+        let Annot::Markup(read) = &session(&bytes, None).annotations()[0].annot else {
+            panic!();
+        };
+        assert_eq!(read.quads.len(), quads.len());
+        assert!(
+            read.quads.iter().zip(&quads).all(|(r, q)| near(*r, *q)),
+            "{rotate}: {:?}",
+            read.quads
+        );
+
+        // The glyphs of the text, dark before, are inside the yellow and stay dark.
+        let g = geometry(rotate);
+        let Some(before) = look(&base, None, 0) else {
+            return;
+        };
+        let after = look(&bytes, None, 0).unwrap();
+        // The black square of the page is not text.
+        let square = g.rect_to_view(UserRect::new(40.0, 30.0, 100.0, 70.0));
+        let off_square = |x: f32, y: f32| {
+            x < square.x0 - 2.0 || x > square.x1 + 2.0 || y < square.y0 - 2.0 || y > square.y1 + 2.0
+        };
+        let glyphs = Pixels::new(&before.drawn, g.view_size().0)
+            .bounds(|x, y, p| p[0] < 100 && off_square(x, y))
+            .expect("text is drawn");
+        let yellow = Pixels::new(&after.drawn, g.view_size().0)
+            .bounds(|_, _, p| p[0] > 200 && p[1] > 200 && p[2] < 80)
+            .expect("a highlight is drawn");
+        let q = quads[1..].iter().fold(quads[0], |a, b| a.union(b));
+        assert!(
+            (yellow.x0 - q.x0).abs() < 1.5
+                && (yellow.y0 - q.y0).abs() < 1.5
+                && (yellow.x1 - q.x1).abs() < 1.5
+                && (yellow.y1 - q.y1).abs() < 1.5,
+            "{rotate}: yellow {yellow:?}, quad {q:?}"
+        );
+        assert!(
+            glyphs.x0 >= q.x0 - 1.0
+                && glyphs.y0 >= q.y0 - 1.0
+                && glyphs.x1 <= q.x1 + 1.0
+                && glyphs.y1 <= q.y1 + 1.0,
+            "{rotate}: text {glyphs:?} outside the quad {q:?}"
+        );
+        assert!(
+            dark(&after.drawn) + 50 >= dark(&before.drawn),
+            "{rotate}: the text stays dark"
+        );
+    }
+}

@@ -7,22 +7,108 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use lopdf::{Dictionary, Object, ObjectId, StringFormat, dictionary};
 
 use super::{Entry, Page};
-use crate::pdf::annot::{FreeText, Rotation};
+use crate::pdf::annot::{FreeText, Markup, MarkupKind, Rotation, StickyNote, UserRect};
+use crate::pdf::markup::{NOTE_FLAGS, note_rect, quad_points};
 
-/// The dictionary of a written annotation. Keys of the original one that we do not set are kept.
+/// The dictionary to start from: the original one (keys we do not set are kept) or a new one.
+fn start(entry: &Entry, page: &Page) -> Dictionary {
+    match &entry.slot {
+        Some(slot) => slot.dict.clone(),
+        None => dictionary! {
+            "NM" => Object::string_literal(entry.name.as_str()),
+            "P" => page.id,
+        },
+    }
+}
+
+/// Sets the comment, the time and the author. The rich text of another program is dropped when the
+/// comment changes, as readers show it in place of `/Contents`.
+fn set_comment(dict: &mut Dictionary, entry: &Entry, comment: &str) {
+    let before = entry.original.as_ref().map(|a| a.comment());
+    if before != Some(comment) {
+        dict.remove(b"RC");
+    }
+    // A PDF line break is a carriage return.
+    dict.set("Contents", utf16(&comment.replace('\n', "\r")));
+    dict.set("M", Object::string_literal(entry.modified.as_str()));
+    if !entry.meta.author.is_empty() && !dict.has(b"T") {
+        dict.set("T", utf16(&entry.meta.author));
+    }
+}
+
+fn colour_array(color: [u8; 3]) -> Vec<Object> {
+    color.map(|v| Object::Real(f64::from(v) / 255.0)).to_vec()
+}
+
+fn rect_array(r: UserRect) -> Vec<Object> {
+    [r.x0, r.y0, r.x1, r.y1].map(Object::from).to_vec()
+}
+
+/// An annotation whose comment alone changed: its look, appearance included, stays as it is.
+pub(super) fn comment_dictionary(entry: &Entry, page: &Page, comment: &str) -> Dictionary {
+    let mut dict = start(entry, page);
+    set_comment(&mut dict, entry, comment);
+    dict
+}
+
+/// The dictionary of marked text drawn by `ap`; `rect` is its `markup_rect`.
+pub(super) fn markup_dictionary(
+    entry: &Entry,
+    markup: &Markup,
+    page: &Page,
+    ap: ObjectId,
+    rect: UserRect,
+) -> Dictionary {
+    let mut dict = start(entry, page);
+    dict.remove(b"AS");
+    dict.set("Type", "Annot");
+    let subtype = match markup.kind {
+        MarkupKind::Highlight => "Highlight",
+        MarkupKind::Underline => "Underline",
+        MarkupKind::StrikeOut => "StrikeOut",
+    };
+    dict.set("Subtype", subtype);
+    let flags = dict.get(b"F").and_then(Object::as_i64).unwrap_or(0);
+    dict.set("F", flags | 4); // printed
+    dict.set("Rect", rect_array(rect));
+    dict.set("QuadPoints", quad_points(page.geometry, &markup.quads));
+    dict.set("C", colour_array(markup.color));
+    set_comment(&mut dict, entry, &markup.comment);
+    dict.set("AP", dictionary! { "N" => ap });
+    dict
+}
+
+/// The dictionary of a note drawn by `ap`. It is always written upright (NoRotate), the way the
+/// note is shown.
+pub(super) fn note_dictionary(
+    entry: &Entry,
+    note: &StickyNote,
+    page: &Page,
+    ap: ObjectId,
+) -> Dictionary {
+    let mut dict = start(entry, page);
+    // A review state or another icon would not match the appearance.
+    dict.remove(b"AS");
+    dict.set("Type", "Annot");
+    dict.set("Subtype", "Text");
+    let flags = dict.get(b"F").and_then(Object::as_i64).unwrap_or(0);
+    dict.set("F", flags | NOTE_FLAGS);
+    dict.set("Rect", rect_array(note_rect(page.geometry, note.rect)));
+    dict.set("Name", "Comment");
+    dict.set("C", colour_array(note.color));
+    set_comment(&mut dict, entry, &note.comment);
+    dict.set("AP", dictionary! { "N" => ap });
+    dict
+}
+
+/// The dictionary of a written text box. Keys of the original one that we do not set are kept.
 pub(super) fn dictionary_of(
     entry: &Entry,
     note: &FreeText,
     page: &Page,
     ap: ObjectId,
 ) -> Dictionary {
-    let mut dict = match &entry.slot {
-        Some(slot) => slot.dict.clone(),
-        None => dictionary! {
-            "NM" => Object::string_literal(entry.name.as_str()),
-            "P" => page.id,
-        },
-    };
+    let mut dict = start(entry, page);
     // Everything that would describe the old look.
     for key in ["RC", "AS", "BE", "CL", "IT", "RD", "LE", "Rotate", "C", "Q"] {
         dict.remove(key.as_bytes());

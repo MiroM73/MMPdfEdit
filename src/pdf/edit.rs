@@ -22,11 +22,14 @@ use lopdf::{
 use crate::pdf::annot::{Access, Annot, PageGeometry};
 use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance};
 use crate::pdf::edit_parse as parse;
+use crate::pdf::markup;
 
 mod scan;
 mod write;
 use scan::scan;
-use write::{SkipWriter, dictionary_of, pdf_date};
+use write::{
+    SkipWriter, comment_dictionary, dictionary_of, markup_dictionary, note_dictionary, pdf_date,
+};
 
 /// Identifies one annotation for the life of a session.
 pub type AnnotKey = u64;
@@ -388,7 +391,18 @@ impl EditSession {
             if page >= self.pages.len() || entry.is_some_and(|e| e.page != page) {
                 return Err(EditError::NoSuchTarget);
             }
-            if entry.is_some_and(|e| e.access != Access::Full) {
+            // Only the comment changes: the look of the file stays as it is.
+            let comment_only = original.as_ref().is_some_and(|o| o.same_look(annot));
+            let allowed = match entry.map(|e| e.access) {
+                None | Some(Access::Full) => true,
+                Some(Access::Comment) => comment_only,
+                Some(Access::Delete | Access::View) => false,
+            };
+            // One kind does not become another one.
+            let same_kind = original
+                .as_ref()
+                .is_none_or(|o| std::mem::discriminant(o) == std::mem::discriminant(&*annot));
+            if !allowed || !same_kind {
                 return Err(EditError::NotEditable);
             }
             match annot {
@@ -400,10 +414,13 @@ impl EditSession {
                     let lines = font.layout(&note.text, note.size, note.text_width()).len();
                     note.rect = note.grown_to(lines, font.line_height(note.size));
                 }
-                // Cannot be written yet (#13 steps 3 and 4).
-                Annot::Markup(_) | Annot::Note(_) | Annot::Other(_) => {
-                    return Err(EditError::NotEditable);
+                Annot::Markup(markup) if markup.quads.is_empty() => {
+                    return Err(EditError::NoSuchTarget);
                 }
+                Annot::Markup(_) | Annot::Note(_) => {}
+                // Never drawn by us.
+                Annot::Other(_) if !comment_only => return Err(EditError::NotEditable),
+                Annot::Other(_) => {}
             }
         }
         let now = SystemTime::now();
@@ -560,6 +577,8 @@ impl EditSession {
             let entry = &self.entries[&key];
             let annot = entry.current.as_ref().ok_or(EditError::NoSuchTarget)?;
             let page = &self.pages[entry.page];
+            // Compared with the base: the update is built against it.
+            let redraw = entry.original.as_ref().is_none_or(|o| !o.same_look(annot));
             let dict = match annot {
                 Annot::Text(note) => {
                     let font = &self.fonts[&note.font];
@@ -567,10 +586,18 @@ impl EditSession {
                     let ap = appearance(&mut update, note, font, &fonts[&note.font], rotate);
                     dictionary_of(entry, note, page, ap)
                 }
-                // `apply` lets none of them differ from the file.
-                Annot::Markup(_) | Annot::Note(_) | Annot::Other(_) => {
-                    return Err(EditError::NotEditable);
+                _ if !redraw => comment_dictionary(entry, page, annot.comment()),
+                Annot::Markup(markup) => {
+                    let rect = markup::markup_rect(page.geometry, &markup.quads);
+                    let ap = markup::markup_appearance(&mut update, markup, page.geometry, rect);
+                    markup_dictionary(entry, markup, page, ap, rect)
                 }
+                Annot::Note(note) => {
+                    let ap = markup::note_appearance(&mut update, note);
+                    note_dictionary(entry, note, page, ap)
+                }
+                // `apply` lets only its comment change.
+                Annot::Other(_) => return Err(EditError::NotEditable),
             };
             update.set_object(ids[&key], dict);
         }
