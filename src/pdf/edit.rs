@@ -172,6 +172,8 @@ pub fn load_file(path: &Path, password: Option<&str>) -> Result<Loaded, EditErro
 pub struct Listing {
     pub annots: Vec<Listed>,
     pub pages: usize,
+    /// The form of the file has scripts the program does not run (#76).
+    pub scripts: bool,
     /// The file the list was read from.
     pub stamp: Stamp,
 }
@@ -196,6 +198,7 @@ pub fn list_file(path: &Path, password: Option<&str>) -> Result<Listing, EditErr
     Ok(Listing {
         annots,
         pages: pages.len(),
+        scripts: crate::pdf::form::has_scripts(&doc),
         stamp,
     })
 }

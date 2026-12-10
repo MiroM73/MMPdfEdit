@@ -379,6 +379,7 @@ impl PdfiumBackend {
             return Ok(Listing {
                 annots: editing.session.annotations(),
                 pages: editing.session.page_count(),
+                scripts: listing.scripts,
                 stamp: source.stamp,
             });
         }

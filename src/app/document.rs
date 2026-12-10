@@ -72,6 +72,8 @@ pub(in crate::app) struct DocView {
     pub count_waiting: Option<crate::tools::PagePos>,
     /// The document has form fields to fill (#15): their list is read from the file at once.
     pub has_form: bool,
+    /// The form has scripts the program does not run (#76); the status bar marks it.
+    pub scripts: bool,
 }
 
 impl DocView {
@@ -307,6 +309,7 @@ impl DocView {
             comment_pages: HashMap::new(),
             count_waiting: None,
             has_form: false,
+            scripts: false,
         }
     }
 }

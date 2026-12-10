@@ -1017,6 +1017,7 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
   drop-down button (`arrow_rect` / `paint_arrow`) over the right end of every combo box; on an editable one it is a
   second click area (above the field's) that opens `choices_menu`.
 - **Keyboard on buttons** (#75): check boxes and radio buttons are focusable click areas (egui: Space / Enter on the focused widget is a click); `tab_order` includes them, a focused button takes Tab with a focus lock filter and passes it on through `tabbed`, the next stop being an editor (`begin_field`) or a button (`request_focus`). `layer` notes the pass in `button_focus_id()` so the viewer does not scroll the page on that Space.
+- **Scripts notice** (#76): `form::has_scripts` (pure; only for a file that has an `/AcroForm`) looks for `/Names /JavaScript`, a catalog `/AA`, a non-empty `/AcroForm /CO`, any dictionary with `/S /JavaScript` and any widget with `/AA`. `list_file` stores the result in `Listing::scripts`; `comments_listed` sets `DocView::scripts` (kept, also when the session's list replaces the file's) and says it once with `info`; `status_messages` draws the persistent marker.
 - **Apply rules** (`EditSession::apply`): a field is never deleted or added, only `value`, `checked` and `font`
   change (`Field::same_widget`), a text longer than `/MaxLen` or a choice that is not listed (not editable combo) is
   refused, a drawn value needs its font. A page turned in the session makes its widgets `View` like any annotation.

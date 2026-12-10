@@ -586,6 +586,7 @@ fn comments_are_hit_in_the_list_of_the_file_without_a_session() {
     let listing = crate::pdf::edit::Listing {
         annots: session.annotations(),
         pages: 1,
+        scripts: false,
         stamp: None,
     };
     let keys: Vec<AnnotKey> = listing.annots.iter().map(|l| l.key).collect();

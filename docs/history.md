@@ -187,6 +187,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
   verified in the running program.
 - 2026-12-10: **Keyboard use of check boxes and radio buttons** (#75, part 3): Tab visits them, Space toggles; verified in the running program with real key events (SendInput with scan codes).
 - 2026-12-10: **Replies and review states** (#69): Reply and Set state (Accepted / Rejected / Cancelled / Completed) in the
+- 2026-12-10: **Notice that a form has scripts** (#76): `form::has_scripts` + `Listing::scripts`; the status bar shows *⚠ Scripts are not run* while such a form is shown; verified in the running program with a widget `/AA`, unit test `scripts_of_a_form_are_found`.
 - 2026-12-10: **Fields with Select Text** (#75, part 4): checked in PDF-XChange (its default Select Text tool fills fields), now the same here; verified in the running program.
   Comments pane, written as `/IRT` replies; verified in the running program, saved dictionary read back.
 - 2026-12-10: **Print filled forms** (#41): a document with a form prints from a flattened copy (PDFium draws fields only

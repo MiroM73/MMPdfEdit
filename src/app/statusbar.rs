@@ -50,6 +50,12 @@ impl App {
         {
             self.update_win.open();
         }
+        // A form with scripts the program does not run (#76): marked as long as it is shown.
+        if self.doc().is_some_and(|d| d.scripts) {
+            ui.add(egui::Label::new(t!("status.scripts_short")).truncate())
+                .on_hover_text(t!("status.form_scripts"));
+            ui.separator();
+        }
         let message = self.status_info.as_ref().map(|(s, _)| s.as_str());
         let warning = self.elevated.then(|| t!("warn.elevated"));
         // A message and the warning that do not fit side by side: the warning becomes an icon.

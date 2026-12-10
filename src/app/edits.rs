@@ -265,15 +265,21 @@ impl App {
         let Some(doc) = self.doc_by_id(id) else {
             return;
         };
+        // A form with scripts: said once per document, whatever list is used (#76).
+        let scripts = matches!(&result, Ok(l) if l.scripts) && !doc.scripts;
+        doc.scripts |= scripts;
         // The session's list is newer.
         if doc.edit.phase == Phase::Ready {
             doc.pane.comments = CommentList::Unknown;
-            return;
+        } else {
+            doc.pane.comments = match result {
+                Ok(listing) => CommentList::Loaded(listing),
+                Err(error) => CommentList::Failed(error),
+            };
         }
-        doc.pane.comments = match result {
-            Ok(listing) => CommentList::Loaded(listing),
-            Err(error) => CommentList::Failed(error),
-        };
+        if scripts {
+            self.info(t!("status.form_scripts"));
+        }
     }
 
     pub(in crate::app) fn edit_answered(

@@ -372,3 +372,45 @@ fn multiline_and_comb_values_are_drawn() {
         assert_eq!(named(&session(&bytes, None), "name")[0].1.value, value);
     }
 }
+
+/// #76: a form with scripts is recognised; a plain one is not.
+#[test]
+fn scripts_of_a_form_are_found() {
+    let plain = form(false);
+    let (doc, _) = read_document(&plain, None).unwrap();
+    assert!(!crate::pdf::form::has_scripts(&doc));
+    // A widget with additional actions.
+    let (mut doc, _) = read_document(&plain, None).unwrap();
+    let widget = doc
+        .objects
+        .iter()
+        .find_map(|(id, o)| {
+            let d = o.as_dict().ok()?;
+            (d.get(b"Subtype").ok()?.as_name().ok()? == b"Widget").then_some(*id)
+        })
+        .unwrap();
+    doc.get_object_mut(widget)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("AA", dictionary! { "C" => Object::Null });
+    assert!(crate::pdf::form::has_scripts(&doc));
+    // A calculation order.
+    let (mut doc, _) = read_document(&plain, None).unwrap();
+    let catalog = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    let acro = doc
+        .get_object(catalog)
+        .unwrap()
+        .as_dict()
+        .unwrap()
+        .get(b"AcroForm")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    doc.get_object_mut(acro)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("CO", vec![Object::Reference(widget)]);
+    assert!(crate::pdf::form::has_scripts(&doc));
+}

@@ -358,3 +358,41 @@ pub fn acro_form(doc: &Document) -> Option<&Dictionary> {
     let catalog = doc.catalog().ok()?;
     get(doc, catalog, b"AcroForm")?.as_dict().ok()
 }
+
+/// Whether the form of a file has scripts: document-level JavaScript, a JavaScript action
+/// anywhere (a widget's `/A`, an open action, …), an additional-actions `/AA` on a widget or the
+/// catalog, or a calculation order `/AcroForm /CO` (#76). None of it is run by the program.
+pub fn has_scripts(doc: &Document) -> bool {
+    // Scripts of a document without a form (a link that runs one) are not this note's business.
+    let (Ok(catalog), Some(_)) = (doc.catalog(), acro_form(doc)) else {
+        return false;
+    };
+    let names_js = get(doc, catalog, b"Names")
+        .and_then(|o| o.as_dict().ok())
+        .is_some_and(|names| names.has(b"JavaScript"));
+    let calculated = acro_form(doc)
+        .and_then(|acro| get(doc, acro, b"CO"))
+        .and_then(|o| o.as_array().ok())
+        .is_some_and(|order| !order.is_empty());
+    names_js
+        || calculated
+        || catalog.has(b"AA")
+        || doc.objects.values().any(|object| {
+            let dict = match object {
+                Object::Dictionary(dict) => dict,
+                Object::Stream(stream) => &stream.dict,
+                _ => return false,
+            };
+            let widget = dict
+                .get(b"Subtype")
+                .ok()
+                .and_then(|o| o.as_name().ok())
+                .is_some_and(|n| n == b"Widget");
+            let javascript = dict
+                .get(b"S")
+                .ok()
+                .and_then(|o| o.as_name().ok())
+                .is_some_and(|n| n == b"JavaScript");
+            javascript || (widget && dict.has(b"AA"))
+        })
+}
