@@ -198,7 +198,7 @@ impl PdfService {
             from,
             to,
         };
-        self.send(request, Priority::Normal, cancel.clone());
+        self.send(request, Priority::Background, cancel.clone());
         cancel
     }
 

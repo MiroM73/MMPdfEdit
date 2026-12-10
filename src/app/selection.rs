@@ -20,8 +20,10 @@ use crate::pdf::text::{Copied, TextLine, join_pages};
 use crate::tools::{self, Selection};
 
 /// How many pages of a copy are with the worker at once. The answers go through the UI, so this is
-/// also the number of pages per frame; reading a page is cheap and visible tiles overtake it.
-const COPY_WINDOW: usize = 16;
+/// also the number of pages per frame; reading a page is cheap, and the jobs are `Background`
+/// ones (as the search's), so visible tiles, the pages next to them and thumbnails overtake them
+/// and a wide window does not hold them back (#52).
+const COPY_WINDOW: usize = 64;
 
 /// What a [`CopyJob`] is for.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -424,9 +426,15 @@ mod tests {
 
     #[test]
     fn a_long_copy_asks_for_a_few_pages_at_a_time() {
-        let all = Selection::pages(0, 99);
-        let mut job = CopyJob::new(1, 1, all, 20, Purpose::Clipboard).unwrap();
-        assert_eq!(job.total(), 20, "not past the end of the document");
+        // A little more than the window, so the window matters.
+        let pages_in_doc = COPY_WINDOW + 4;
+        let all = Selection::pages(0, pages_in_doc + 80);
+        let mut job = CopyJob::new(1, 1, all, pages_in_doc, Purpose::Clipboard).unwrap();
+        assert_eq!(
+            job.total(),
+            pages_in_doc,
+            "not past the end of the document"
+        );
         let pages = |w: Vec<(usize, usize, usize)>| w.iter().map(|x| x.0).collect::<Vec<_>>();
         assert_eq!(
             pages(job.take_wanted()),
@@ -439,12 +447,12 @@ mod tests {
         assert!(!job.answer(0, copied("p0", 0)));
         assert!(!job.answer(2, Err(PdfError::NoSuchTarget)));
         let mut done = false;
-        for page in 3..20 {
+        for page in 3..pages_in_doc {
             job.take_wanted();
             done = job.answer(page, copied(&format!("p{page}"), page));
         }
         assert!(done);
-        let expected: Vec<String> = (0..20)
+        let expected: Vec<String> = (0..pages_in_doc)
             .filter(|p| *p != 2)
             .map(|p| format!("p{p}"))
             .collect();
@@ -453,11 +461,20 @@ mod tests {
         // The rectangles in the order of the pages; the page that failed has none.
         let rects = job.rects();
         let order: Vec<usize> = rects.iter().map(|(p, _)| *p).collect();
-        assert_eq!(order, (0..20).collect::<Vec<_>>());
+        assert_eq!(order, (0..pages_in_doc).collect::<Vec<_>>());
         assert!(rects[2].1.is_empty() && rects[3].1[0].rect.y0 == 3.0);
         let marks = markups(rects, MarkupKind::Highlight, [1, 2, 3]);
-        assert_eq!(marks.len(), 19);
-        assert!(CopyJob::new(1, 1, Selection::pages(20, 22), 20, Purpose::Clipboard).is_none());
+        assert_eq!(marks.len(), pages_in_doc - 1);
+        assert!(
+            CopyJob::new(
+                1,
+                1,
+                Selection::pages(pages_in_doc, pages_in_doc + 2),
+                pages_in_doc,
+                Purpose::Clipboard
+            )
+            .is_none()
+        );
     }
 
     #[test]
