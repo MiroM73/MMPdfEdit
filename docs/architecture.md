@@ -913,3 +913,42 @@ stamp instead, and the thread reads the file – never the PDF worker) a thread 
 (`Content::Bytes`), the tab, its path and its unsaved state stay untouched. The tests search the bytes **and every
 decompressed stream** (also as UTF-16 and as hexadecimal digits, which is how comments are stored) for text of a
 deleted page, a deleted comment, a form field value and a typed-then-deleted box.
+
+## Recovery of unsaved changes (issue #62)
+
+The user's view is in `docs/saving.md`; the plan is `docs/issues/61-recovery.md`.
+
+- **What is kept** (`src/recovery.rs`, pure, folder as a parameter): the session is always *base + one update*, and
+  the page operations of #16 live in that update too, so the record is `Header` (path, stamp of the file with
+  nanoseconds, `prefix_len`, pid, time, pages) + the bytes that follow the prefix. **`prefix_len`**: the first bytes
+  of the file on disk that are a prefix of the session's base. Never saved: the whole file; after a save the file is
+  `base + tail`, so the base is still its prefix (no rebase). A recovered, not yet saved document has a base longer
+  than its file (file + old tail): the record keeps `base[prefix_len..] + tail`, so recovery can repeat. File:
+  `MMPDFREC1\n`, u32 header length, JSON, bytes; named by an FNV hash of `lexical_key`; written to a temporary file
+  and renamed. `bytes_of` checks the stamp before and after reading the prefix.
+- **Writing** (`app/recover.rs::recovery_tick`, every frame): per `Phase::Ready` document `DocEdit::revision`
+  (bumped by every answered change) is compared with the revision written; after `WRITE_DELAY` (4 s) of quiet, or
+  `MAX_STALE` (30 s) of continuous changes, the UI asks the worker for a `Snapshot` (the request Save uses: Save
+  and recovery never ask at the same time, `ask_snapshots` waits while `RecoverState::asking`, and
+  `snapshot_received` hands the answer to `recovery_snapshot` first) and a thread writes the record. Documents
+  with a Save on its way, unsettled changes, or an empty tail are skipped. The record is removed when the document is
+  clean (saved, undone), on `Don't Save` (`recovery_discarded`, and not written while the question is open), when the
+  tab closes (`recovery_closed`; a write still going on is removed when it ends, `leftovers`) and, for the records of
+  the own pid, at a normal exit (`recovery_exit`, not while Windows ends the session).
+- **Restore**: `recovery_start` (a thread: `tidy` removes damaged and 30-day-old records and leftovers of dead
+  processes, records of a living other pid are not offered, the stamp is checked) -> `dialogs/recovery.rs` ->
+  `recover_chosen` (a thread: `bytes_of` -> `recovery-open\open-<pid>-<n>.pdf`) -> `recovered_tab`: a tab with the
+  **original path**, `DocTab::read_from` = the copy (the worker opens that; PDFium and the session are made from the
+  same bytes, so `install_session`'s page-count check holds), `DocTab::restored` (the stamp of the original, `prefix_len`,
+  the copy). `DocEdit::restored` keeps it **unsaved** until `mark_saved`; `edit_ready` puts the original's stamp into
+  `DocEdit::stamp`, so Save checks the real file. After a save `read_from` / `restored` are dropped and the copy is
+  removed.
+- **Windows ending the session** (`src/endsession.rs`, `unsafe`, `cfg(windows)`): the main window is subclassed
+  (`SetWindowLongPtrW`, HWND from `CreationContext::window_handle`). `WM_QUERYENDSESSION` -> TRUE at once, an
+  `AtomicBool` says `ending()`, a block reason is created when a record is stale (`set_stale`, published each frame;
+  Create / Destroy only on the UI thread, as required) and the loop is woken; `recovery_tick` then `finish_all`s
+  every document, writes without delay and calls `finished()` (also after `BLOCK_LIMIT`, 10 s). `WM_ENDSESSION`
+  waits up to 4 s for running writer threads (`Writer` counter); FALSE (cancelled) resets. The window procedure only
+  touches atomics. Verified by sending both messages to the test window (the record appeared in about a second
+  instead of 4 s, the process stayed alive); a real shutdown was not tried.
+- **Settings**: `Config::recovery` (default on), turned off -> `recovery_turned_off` removes the records.

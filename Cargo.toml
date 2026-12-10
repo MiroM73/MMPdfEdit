@@ -29,6 +29,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 regex = "1"
 # Text annotations (#12): PDF objects and the incremental update, font metrics, font subsets.
 # No default features: no parallel loading, no clock, no variable fonts.
+raw-window-handle = "0.6"
 lopdf = { version = "0.48", default-features = false }
 ttf-parser = "0.25"
 subsetter = { version = "0.2", default-features = false }

@@ -82,7 +82,7 @@ live in PDFium's form-fill layer, page operations were planned "through PDFium")
 | #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate (plan: `docs/issues/15-page-organisation.md`) | done (v0.4.0) |
 | #60 | Save a cleaned copy without deleted and replaced content | done (v0.4.0) |
 | #61 | Typewriter: font files are read on the UI thread | done |
-| #62 | Recover unsaved changes after a crash or when Windows ends the session | open |
+| #62 | Recover unsaved changes after a crash or when Windows ends the session | done |
 | #63 | Measure editing setup time and memory on a large scan | done (synthetic files) |
 | #64 | Reduce the memory an edited document takes | open |
 

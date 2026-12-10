@@ -138,6 +138,11 @@ pub struct DocEdit {
     swallow_note: bool,
     /// The last press closed a box or cleared the selection: its click makes no new box.
     swallow_click: bool,
+    /// Answers of the worker that changed the document: a new value means the recovery copy is old (#62).
+    pub revision: u64,
+    /// The document was recovered (#62): it differs from its file until it is saved, whatever the
+    /// session says.
+    pub restored: bool,
 }
 
 /// What the file on disk has of the document: the annotations and the pages.
@@ -175,6 +180,8 @@ impl Default for DocEdit {
             moving: None,
             swallow_note: false,
             swallow_click: false,
+            revision: 0,
+            restored: false,
         }
     }
 }
@@ -315,6 +322,7 @@ impl DocEdit {
     /// The file on disk has these boxes now.
     pub fn mark_saved(&mut self, saved: Saved, stamp: Stamp) {
         self.saved = saved;
+        self.restored = false;
         self.stamp = stamp;
     }
 
@@ -332,7 +340,8 @@ impl DocEdit {
             .map(|(_, waiting)| waiting)
             .chain(&self.waiting)
             .any(|waiting| !matches!(waiting, Waiting::Hide));
-        let differs = self.notes.len() != self.saved.notes.len()
+        let differs = self.restored
+            || self.notes.len() != self.saved.notes.len()
             || self.pages != self.saved.pages
             || self
                 .notes
@@ -483,7 +492,7 @@ impl DocEdit {
     }
 
     /// Nothing is on its way: the history is complete.
-    fn settled(&self) -> bool {
+    pub fn settled(&self) -> bool {
         self.waiting.is_empty() && self.outbox.is_empty()
     }
 
@@ -576,6 +585,7 @@ impl DocEdit {
             }
             return None;
         };
+        self.revision += 1;
         if let Some(done) = &edited.reorganised {
             self.reorganised(done);
             match waiting {

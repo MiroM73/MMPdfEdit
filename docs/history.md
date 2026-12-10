@@ -155,7 +155,12 @@ What was done when (one line per issue / release) and the open ideas of the owne
   stay encrypted; a file with signatures asks first), Organize → Extract Pages… does the same for the picked pages.
   Tested on the bytes and on every decompressed stream; the plain Save of the same document still has the text
   (so the test can fail). Checked in PDF-XChange Editor. Follow-up: #74.
-
+- 2026-12-10: **Recover unsaved changes** (#62): a few seconds after a change the tail of the edit session (comments and page
+  operations, not the whole file) is written to `%APPDATA%\MMPdfEdit\recovery` with the path and stamp of the file; the
+  next start offers it (window *Recover unsaved changes*), the document opens in a tab of its original file and is
+  unsaved until Save. `WM_QUERYENDSESSION` is answered, the copies are written at once and Windows is asked to wait
+  (block reason, at most 10 s). Preferences → Documents turns it off. Verified: kill → offer → Recover → Save, and the
+  two messages sent to the running window.
 ## Open ideas
 
 - _(none yet)_

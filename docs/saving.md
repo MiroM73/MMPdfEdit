@@ -50,7 +50,29 @@ document is not changed and stays as it was (a document with unsaved changes is 
 
 Use **Save As** then. A file that is open in another tab cannot be chosen.
 
-## What is not covered
+## Recovery after a crash or a shutdown
 
-Unsaved changes are lost when the program crashes or is killed, and when Windows ends the session (shutdown,
-logoff) without waiting for an answer (issue #62).
+A few seconds after you change a document (at the latest after 30 seconds of continuous work) the program writes a
+**recovery copy** of the unsaved changes into its settings folder (`%APPDATA%\MMPdfEdit\recovery`). It holds only
+what is not in the file yet: the comments and the page operations (rotated, moved, deleted, inserted and blank
+pages, including the pages taken from another PDF), not the whole document. The copy is removed when you save,
+choose *Don't Save*, close the tab, or undo everything; the program also removes its own copies when it ends
+normally.
+
+When the program starts and finds copies a previous run left behind (a crash, a killed process, a power failure,
+Windows ending the session), the window **Recover unsaved changes** lists the documents; **Recover** opens them
+in tabs of their own files, marked `*`, so **Save** keeps the changes. **Discard** deletes the copies, **Later**
+keeps them for the next start.
+
+- **The copy contains content of your documents** (the text you typed, inserted pages). It is not encrypted;
+  a file that needs a password stays encrypted in it, but the settings folder is readable by your Windows account.
+  Turn it off in **Preferences → Documents → Unsaved changes** (the existing copies are removed then).
+- A document can only be recovered while its file is **exactly as it was** (size and time): when another program
+  changed or removed it, the list says so and the changes cannot be recovered.
+- The undo history is not recovered (what was done can only be undone by hand). A text box that was still being typed
+  and not yet finished is not in the copy.
+- When **Windows ends the session** (shutdown, logoff) while a copy is out of date, the program answers Windows
+  at once, writes the copies without the delay and asks Windows to wait for it ("MM PdfEdit is saving unsaved
+  changes", at most 10 seconds). The question "Save the changes?" is not shown then; the next start offers the
+  recovery.
+- A file that needs a password asks for it again when it is recovered (the password is never stored).

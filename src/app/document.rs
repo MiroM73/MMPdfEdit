@@ -103,6 +103,10 @@ pub(in crate::app) struct DocTab {
     /// The file needs a password: the form shown in the tab. Never stored anywhere (not in the
     /// settings, not in the session); it only travels in the open request.
     pub password: Option<PasswordPrompt>,
+    /// A recovered document (#62) is read from a file made for it, while this tab has the path of
+    /// the original.
+    pub read_from: Option<PathBuf>,
+    pub restored: Option<recover::Restored>,
 }
 
 /// The state of the password form of a tab.
@@ -129,6 +133,8 @@ impl DocTab {
             page,
             dark: Dark::Off,
             password: None,
+            read_from: None,
+            restored: None,
         }
     }
 
@@ -377,7 +383,8 @@ impl App {
             return;
         };
         tab.error = None;
-        tab.opening = Some(self.pdf.open(tab.path.clone(), password));
+        let path = tab.read_from.as_ref().unwrap_or(&tab.path).clone();
+        tab.opening = Some(self.pdf.open(path, password));
     }
 
     /// File → Open: the file dialog (several files at once), then `open_file` for each.
@@ -502,12 +509,18 @@ impl App {
                 let cache = self.cfg.tile_cache_mb as usize * 1024 * 1024;
                 let thumbs = self.cfg.thumb_cache_mb as usize * 1024 * 1024;
                 let mut doc = DocView::new(id, info.pages, cache, thumbs);
+                doc.edit.restored = tab.restored.is_some();
                 if tab.page > 0 {
                     doc.goto = Some(tab.page.min(doc.pages.len().saturating_sub(1)));
                 }
                 tab.doc = Some(doc);
                 tab.password = None;
+                let restored = tab.restored.is_some();
                 self.pdf.outline(id);
+                if restored {
+                    // The records of its changes and Save need the session.
+                    self.prepare_session(id);
+                }
                 return;
             }
             Err(PdfError::Password) => {

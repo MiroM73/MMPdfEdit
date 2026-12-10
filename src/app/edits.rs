@@ -185,6 +185,10 @@ impl App {
 
     pub(in crate::app) fn edit_ready(&mut self, id: DocId, result: Result<EditInfo, EditError>) {
         let printing = self.print_job.as_ref().is_some_and(|j| j.doc() == id);
+        // A recovered document is saved over its original: the file that was read is a copy.
+        let original = self
+            .tab_of(id)
+            .and_then(|i| self.tabs[i].restored.as_ref().map(|r| r.stamp));
         let Some(doc) = self.doc_by_id(id) else {
             return;
         };
@@ -192,6 +196,9 @@ impl App {
             Ok(info) => {
                 let certified = info.certified;
                 doc.edit.ready(info);
+                if let Some(stamp) = original {
+                    doc.edit.stamp = stamp;
+                }
                 // The pane shows the session's list from now on.
                 doc.pane.comments = CommentList::Unknown;
                 // Marks and actions of the pane that waited, also in a tab that is not the active

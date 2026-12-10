@@ -67,6 +67,7 @@ impl App {
             return;
         }
         let tab = self.tabs.remove(index);
+        Self::forget_restored(tab.restored);
         if let Some(mut doc) = tab.doc {
             for token in doc.pending.values() {
                 token.cancel();
@@ -75,6 +76,7 @@ impl App {
             doc.pane.release_thumbs();
             doc.clear_find();
             self.pdf.close(doc.id);
+            self.recovery_closed(doc.id);
             self.find_all_closed(doc.id);
             self.copy_closed(doc.id);
         }

@@ -68,6 +68,7 @@ impl App {
                 if let Some(closing) = &mut self.saving.closing {
                     closing.discarded.insert(id);
                 }
+                self.recovery_discarded(id);
             }
             Some(Answer::Cancel) => self.cancel_closing(),
             None => return,

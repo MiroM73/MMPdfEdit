@@ -6,6 +6,7 @@ mod find_results;
 mod insert;
 mod preferences;
 mod print;
+mod recovery;
 mod unsaved;
 
 pub(in crate::app) use insert::InsertDialog;

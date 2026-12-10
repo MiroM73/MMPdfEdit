@@ -1155,3 +1155,7 @@ mod insert_tests;
 #[cfg(test)]
 #[path = "edit_clean_tests.rs"]
 mod clean_tests;
+
+#[cfg(test)]
+#[path = "edit_recovery_tests.rs"]
+mod recovery_tests;

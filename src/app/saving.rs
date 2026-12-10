@@ -188,7 +188,7 @@ impl App {
     }
 
     /// Whether closing the tab with the document `id` would lose something.
-    fn would_lose(&self, id: DocId) -> bool {
+    pub(in crate::app) fn would_lose(&self, id: DocId) -> bool {
         self.saving.busy(id)
             || self
                 .tabs
@@ -233,6 +233,8 @@ impl App {
             return;
         }
         let source = tab.path.clone();
+        // A recovered document is read from the copy made for it.
+        let read = tab.read_from.clone().unwrap_or_else(|| source.clone());
         let mut dialog = rfd::FileDialog::new()
             .set_title(t!("dialog.save_pdf"))
             .add_filter(t!("filter.pdf"), &["pdf"]);
@@ -255,7 +257,7 @@ impl App {
             self.info(t!("edit.saved", path = target.display()));
             return;
         } else {
-            let content = Content::CopyOf(source);
+            let content = Content::CopyOf(read);
             Stage::Writing(start_writing(ctx, target.clone(), content, None), None)
         };
         self.saving.jobs.push(Job {
@@ -294,7 +296,8 @@ impl App {
                 .tabs
                 .iter()
                 .filter_map(|t| t.doc.as_ref())
-                .any(|d| d.id == job.doc && d.edit.has_outbox());
+                .any(|d| d.id == job.doc && d.edit.has_outbox())
+                || self.recovery.asking(job.doc);
             if matches!(job.stage, Stage::Ask) && !held {
                 self.pdf.snapshot(job.doc);
                 job.stage = Stage::Asked;
@@ -318,6 +321,9 @@ impl App {
         id: DocId,
         result: Result<Snapshot, EditError>,
     ) {
+        if self.recovery_snapshot(ctx, id, &result) {
+            return;
+        }
         let asked = |j: &Job| j.doc == id && matches!(j.stage, Stage::Asked);
         let Some(at) = self.saving.jobs.iter().position(asked) else {
             return;
@@ -504,6 +510,10 @@ impl App {
             doc.pane.comments = crate::panes::CommentList::Unknown;
         }
         self.pdf.moved(job.doc, job.target.clone(), stamp);
+        // The file written is the base and the changes: the copy made for a recovered document is
+        // not read any more.
+        tab.read_from = None;
+        Self::forget_restored(tab.restored.take());
         if !job.save_as {
             return;
         }

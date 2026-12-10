@@ -2215,6 +2215,7 @@ dependencies = [
  "lopdf",
  "open",
  "pdfium-render",
+ "raw-window-handle",
  "regex",
  "rfd",
  "serde",

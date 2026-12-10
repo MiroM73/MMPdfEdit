@@ -20,6 +20,7 @@ mod markup;
 mod native_window;
 mod organize;
 mod printing;
+mod recover;
 mod ribbon;
 mod saving;
 mod search;
@@ -119,6 +120,9 @@ pub struct App {
     /// The typewriter: fonts, the style of new boxes, the editor on the page, running saves.
     typing: typewriter::TypeState,
     saving: saving::SaveState,
+    /// Recovery copies of unsaved changes (#62) and the window that offers them at start.
+    recovery: recover::RecoverState,
+    recovery_win: native_window::ToolWindow,
     unsaved_win: native_window::ToolWindow,
     /// The mouse tools of the page canvas; `Config::tool` names the active one.
     tools: Vec<Box<dyn crate::tools::Tool>>,
@@ -192,6 +196,8 @@ impl App {
             instance: None,
             typing: Default::default(),
             saving: Default::default(),
+            recovery: Default::default(),
+            recovery_win: native_window::ToolWindow::new("recovery"),
             unsaved_win: native_window::ToolWindow::new("unsaved"),
             tools: crate::tools::all(),
             panes: crate::panes::all(),
@@ -211,6 +217,19 @@ impl App {
         };
         egui_extras::install_image_loaders(&cc.egui_ctx);
         app.apply_theme(&cc.egui_ctx);
+        #[cfg(windows)]
+        {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(handle) = cc.window_handle()
+                && let RawWindowHandle::Win32(h) = handle.as_raw()
+            {
+                crate::endsession::install(
+                    h.hwnd.get(),
+                    cc.egui_ctx.clone(),
+                    &t!("recovery.block_reason"),
+                );
+            }
+        }
         cc.egui_ctx.set_zoom_factor(app.cfg.ui_zoom);
         // Only the instance that listens for the other processes owns the session (with
         // `single_instance` off, several windows would overwrite each other's session).
@@ -228,6 +247,7 @@ impl App {
         }
         // `mmpdfedit a.pdf b.pdf --page 3`: the files (`--page` counts from 1, for the first file).
         app.open_files_at(startup.files, startup.page.map(|p| p.saturating_sub(1)));
+        app.recovery_start(&cc.egui_ctx);
         let session = app.current_session(true);
         app.write_session(session);
         if !startup.after_update {
@@ -342,6 +362,8 @@ impl eframe::App for App {
         self.send_edits(&ctx);
         self.advance_closing(&ctx);
         self.unsaved_window(&ctx);
+        self.recovery_tick(&ctx);
+        self.recovery_window(&ctx);
 
         self.about_window(&ctx);
         self.preferences_window(&ctx);
@@ -364,5 +386,6 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_config(true);
         self.save_session_at_exit();
+        self.recovery_exit();
     }
 }

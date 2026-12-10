@@ -121,6 +121,9 @@ pub struct Config {
     pub assoc_window: ToolWindowState,
     pub find_results_window: ToolWindowState,
     pub unsaved_window: ToolWindowState,
+    /// Keep a recovery copy of unsaved changes (#62); it holds content of the documents.
+    pub recovery: bool,
+    pub recovery_window: ToolWindowState,
     /// Print dialog: the printer last used (empty = the default printer), the scaling, whether the
     /// annotations are printed, pages are turned to the paper and copies are collated.
     pub print_printer: String,
@@ -215,6 +218,8 @@ impl Default for Config {
             assoc_window: ToolWindowState::default(),
             find_results_window: ToolWindowState::default(),
             unsaved_window: ToolWindowState::default(),
+            recovery: true,
+            recovery_window: ToolWindowState::default(),
             print_printer: String::new(),
             print_scaling: crate::print::Scaling::default(),
             print_annotations: true,
@@ -344,6 +349,7 @@ mod tests {
     fn new_settings_have_defaults_in_an_old_file() {
         let c = Config::parse(r#"{ "theme": "dark" }"#).unwrap();
         assert!(c.restore_session && c.single_instance && c.recent_files.is_empty());
+        assert!(c.recovery);
     }
 
     #[test]

@@ -39,6 +39,7 @@ impl PrefCategory {
             Self::Documents => &[
                 "prefs.restore_session",
                 "prefs.single_instance",
+                "prefs.recovery",
                 "prefs.sec.comments",
                 "prefs.comment_author",
                 "prefs.recent_max",
@@ -215,6 +216,18 @@ impl App {
                 .changed();
             ui.weak(t!("prefs.restart_hint"));
             self.cfg_dirty |= changed;
+        });
+        section(ui, "prefs.sec.recovery", |ui| {
+            if ui
+                .checkbox(&mut self.cfg.recovery, t!("prefs.recovery"))
+                .changed()
+            {
+                self.cfg_dirty = true;
+                if !self.cfg.recovery {
+                    self.recovery_turned_off();
+                }
+            }
+            ui.weak(t!("prefs.recovery.hint"));
         });
         section(ui, "prefs.sec.comments", |ui| {
             ui.horizontal(|ui| {
