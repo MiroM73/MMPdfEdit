@@ -76,9 +76,9 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #69 | Comments: reply to a comment and set a review state | done (v0.5.0) |
 | #70 | Hand tool: the first click reads the whole file for the list of comments, also on a page without any | done (v0.5.1) |
 | #15 | Fill existing forms (values written as `/V` + generated `/AP` by the edit session; plan: `docs/issues/14-forms.md`) | done (v0.5.0) |
-| #75 | Forms: multi-select list boxes, visible combo arrow, keyboard use of buttons | open |
-| #76 | Forms: JavaScript of a form (format, validate, calculate) | open |
-| #77 | Forms: rotated widgets, XFA forms, fields of turned pages | open |
+| #75 | Forms: multi-select list boxes, visible combo arrow, keyboard use of buttons | open – follow-up of #15 |
+| #76 | Forms: JavaScript of a form (format, validate, calculate) | open – follow-up of #15 |
+| #77 | Forms: rotated widgets, XFA forms, fields of turned pages | open – follow-up of #15 |
 | #41 | Printing: filled form fields on paper (flattened print copy instead of `FPDF_FFLDraw`) | done (v0.5.0) |
 | #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate (plan: `docs/issues/15-page-organisation.md`) | done (v0.4.0) |
 | #60 | Save a cleaned copy without deleted and replaced content | done (v0.4.0) |
