@@ -243,11 +243,29 @@ fn choices_menu(
     stamp: Option<Stamp>,
     font: &str,
 ) {
-    let (FieldKind::Combo { choices, .. } | FieldKind::List { choices }) = &field.kind else {
+    let (FieldKind::Combo { choices, .. } | FieldKind::List { choices, .. }) = &field.kind else {
         return;
     };
-    egui::Popup::menu(response).show(|ui| {
-        for choice in choices {
+    let multi = matches!(field.kind, FieldKind::List { multi: true, .. });
+    let mut popup = egui::Popup::menu(response);
+    if multi {
+        // Every click picks or lets go of one choice: the menu stays open until the user clicks away.
+        popup = popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+    }
+    popup.show(|ui| {
+        for (index, choice) in choices.iter().enumerate() {
+            if multi {
+                let on = field.selected.contains(&index);
+                if ui.selectable_label(on, &choice.label).clicked() {
+                    let op = FieldOp::Pick {
+                        key,
+                        index,
+                        font: font.to_owned(),
+                    };
+                    doc.edit.request_field(op, stamp);
+                }
+                continue;
+            }
             let on = choice.export == field.value;
             if ui.selectable_label(on, &choice.label).clicked() {
                 let op = FieldOp::Set {
@@ -399,6 +417,7 @@ mod tests {
                 max_len: None,
             },
             value: String::new(),
+            selected: Vec::new(),
             checked: false,
             font: String::new(),
         }

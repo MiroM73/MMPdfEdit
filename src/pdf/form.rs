@@ -79,6 +79,61 @@ fn on_state(doc: &Document, widget: &Dictionary) -> Option<String> {
         .find(|name| name != OFF)
 }
 
+/// The selected choices of a list box that allows several, as indexes (sorted). `/V` is a string or
+/// an array of strings; `/I` tells which choice when two have the same export value. `None` when a
+/// value is not one of the choices (it would be lost by a change) or is not text.
+fn selection(
+    doc: &Document,
+    chain: &[&Dictionary],
+    choices: &[Choice],
+    value: Option<&Object>,
+) -> Option<Vec<usize>> {
+    let text = |o: &Object| {
+        let object = crate::pdf::edit_parse::resolve(doc, o)?;
+        lopdf::decode_text_string(object).ok()
+    };
+    let values: Vec<String> = match value {
+        None | Some(Object::Null) => Vec::new(),
+        Some(Object::Array(items)) => items.iter().map(text).collect::<Option<_>>()?,
+        Some(one @ Object::String(..)) => vec![text(one)?],
+        Some(_) => return None,
+    };
+    let listed: Vec<usize> = inherited(doc, chain, b"I")
+        .and_then(|o| o.as_array().ok())
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|o| number(doc, o))
+                .filter(|n| *n >= 0.0)
+                .map(|n| n as usize)
+                .collect()
+        })
+        .unwrap_or_default();
+    let exports = |indexes: &[usize]| -> Option<Vec<String>> {
+        indexes
+            .iter()
+            .map(|&i| choices.get(i).map(|c| c.export.clone()))
+            .collect()
+    };
+    if !listed.is_empty() && exports(&listed).as_ref() == Some(&values) {
+        let mut found = listed;
+        found.sort_unstable();
+        found.dedup();
+        return Some(found);
+    }
+    // `/V` wins: each value takes the first choice with that export that is not taken yet.
+    let mut found: Vec<usize> = Vec::new();
+    for wanted in &values {
+        let at = choices
+            .iter()
+            .enumerate()
+            .position(|(i, c)| c.export == *wanted && !found.contains(&i))?;
+        found.push(at);
+    }
+    found.sort_unstable();
+    Some(found)
+}
+
 fn choices(doc: &Document, chain: &[&Dictionary]) -> Vec<Choice> {
     let Some(options) = inherited(doc, chain, b"Opt").and_then(|o| o.as_array().ok()) else {
         return Vec::new();
@@ -138,6 +193,7 @@ pub fn widget(
     let value = inherited(doc, &chain, b"V");
     let mut value_text = String::new();
     let mut checked = false;
+    let mut selected: Vec<usize> = Vec::new();
     let kind = match field_type {
         b"Tx" => {
             match value {
@@ -197,10 +253,20 @@ pub fn widget(
                     editable: ff & EDIT != 0,
                 }
             } else {
-                if ff & MULTI_SELECT != 0 {
-                    access = Access::View;
+                let multi = ff & MULTI_SELECT != 0;
+                if multi {
+                    // The array was set to `View` above; a multi-select list reads it.
+                    match selection(doc, &chain, &choices, value) {
+                        Some(found) => {
+                            selected = found;
+                            if ff & READ_ONLY == 0 {
+                                access = Access::Full;
+                            }
+                        }
+                        None => access = Access::View,
+                    }
                 }
-                FieldKind::List { choices }
+                FieldKind::List { choices, multi }
             }
         }
         _ => return None,
@@ -232,6 +298,7 @@ pub fn widget(
         group,
         kind,
         value: value_text,
+        selected,
         checked,
         font: String::new(),
     };

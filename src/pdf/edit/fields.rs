@@ -49,6 +49,8 @@ impl EditSession {
             .and_then(|o| parse::rectangle(prev, o))
             .ok_or(EditError::NoSuchTarget)?;
         let size = (rect.width(), rect.height());
+        // `/I` of a list box that allows several choices.
+        let mut indexes: Option<Object> = None;
         let value = match &field.kind {
             FieldKind::Check { on } | FieldKind::Radio { on, .. } => {
                 let state = if field.checked { on.as_str() } else { OFF };
@@ -98,7 +100,32 @@ impl EditSession {
                 dict.set("AP", dictionary! { "N" => ap });
                 // Rich text of another program would be shown instead of the value.
                 dict.remove(b"RV");
-                utf16(&field.value)
+                match &field.kind {
+                    FieldKind::List {
+                        choices,
+                        multi: true,
+                    } => {
+                        // One choice is a string, several an array, in the order of the choices.
+                        let exports: Vec<Object> = field
+                            .selected
+                            .iter()
+                            .filter_map(|&i| choices.get(i))
+                            .map(|c| utf16(&c.export))
+                            .collect();
+                        indexes = Some(Object::Array(
+                            field
+                                .selected
+                                .iter()
+                                .map(|&i| Object::Integer(i as i64))
+                                .collect(),
+                        ));
+                        match <[Object; 1]>::try_from(exports) {
+                            Ok([one]) => one,
+                            Err(many) => Object::Array(many),
+                        }
+                    }
+                    _ => utf16(&field.value),
+                }
             }
         };
         match form::parent_node(&slot.dict) {
@@ -116,10 +143,16 @@ impl EditSession {
                 node.remove(b"RV");
                 // The selected indexes of a list box would show the old choice.
                 node.remove(b"I");
+                if let Some(indexes) = indexes {
+                    node.set("I", indexes);
+                }
             }
             None => {
                 dict.set("V", value);
                 dict.remove(b"I");
+                if let Some(indexes) = indexes {
+                    dict.set("I", indexes);
+                }
             }
         }
         Ok(dict)

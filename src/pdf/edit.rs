@@ -1254,8 +1254,16 @@ fn field_value_fits(field: &crate::pdf::annot::Field) -> bool {
         FieldKind::Combo { choices, editable } => {
             *editable || field.value.is_empty() || choices.iter().any(|c| c.export == field.value)
         }
-        FieldKind::List { choices } => {
-            field.value.is_empty() || choices.iter().any(|c| c.export == field.value)
+        FieldKind::List {
+            choices,
+            multi: true,
+        } => {
+            field.selected.windows(2).all(|w| w[0] < w[1])
+                && field.selected.iter().all(|&i| i < choices.len())
+        }
+        FieldKind::List { choices, .. } => {
+            field.selected.is_empty()
+                && (field.value.is_empty() || choices.iter().any(|c| c.export == field.value))
         }
         FieldKind::Check { .. } | FieldKind::Radio { .. } => true,
     }
@@ -1288,3 +1296,7 @@ mod form_tests;
 #[cfg(test)]
 #[path = "edit_label_tests.rs"]
 mod label_tests;
+
+#[cfg(test)]
+#[path = "edit_list_tests.rs"]
+mod list_tests;

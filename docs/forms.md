@@ -15,7 +15,8 @@ remembered). With the **Hand** tool (the other tools use the pointer for themsel
   font of the Typewriter style bar (Comment → Typewriter; not the field's own font), embedded in the file.
 - **Check box / radio button:** click. Radio buttons of one field turn each other off; one that the file marks
   *no toggle to off* stays on.
-- **Combo box / list box:** click opens its choices. An *editable* combo box takes typing; its choices are in the
+- **Combo box / list box:** click opens its choices. A list box that allows **several choices** keeps the menu open:
+  each click on a choice selects it or lets it go (checked rows are the selection). An *editable* combo box takes typing; its choices are in the
   right-click menu.
 
 Everything is undoable (Ctrl+Z / Ctrl+Y) until saved, and saved with Ctrl+S like comments. The fields work on a
@@ -32,8 +33,7 @@ printed. Measured with "Microsoft Print to PDF" (test `form_fields_print_without
 
 ## What is not done
 
-- Read-only fields, signature fields and push buttons are shown, not changed. Lists that allow several choices are
-  shown only. A field turned against its page (`/MK /R`) is shown only.
+- Read-only fields, signature fields and push buttons are shown, not changed. A field turned against its page (`/MK /R`) is shown only.
 - JavaScript of a form (format, keystroke, validate and calculate scripts) is not run: a calculated field keeps what
   the file says.
 - A document whose permissions forbid *filling in forms* (and annotations) is shown read-only. Page turns made in

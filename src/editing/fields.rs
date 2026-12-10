@@ -18,6 +18,12 @@ pub enum FieldOp {
         value: String,
         font: String,
     },
+    /// A click on a choice of a list box that allows several: it is selected or let go (#75).
+    Pick {
+        key: AnnotKey,
+        index: usize,
+        font: String,
+    },
 }
 
 impl DocEdit {
@@ -66,6 +72,7 @@ impl DocEdit {
         let changes = match &op {
             FieldOp::Toggle(key) => self.toggle(*key),
             FieldOp::Set { key, value, font } => self.set_value(*key, value, font),
+            FieldOp::Pick { key, index, font } => self.pick_choice(*key, *index, font),
         };
         if !changes.is_empty() {
             self.change_group(changes);
@@ -109,14 +116,52 @@ impl DocEdit {
             .collect()
     }
 
+    /// The changes of a click on a choice of a list box that allows several: the choice is
+    /// selected, or let go when it was; every widget of the field.
+    fn pick_choice(&self, key: AnnotKey, index: usize, font: &str) -> Vec<Change> {
+        let Some((field, Access::Full)) = self.field(key) else {
+            return Vec::new();
+        };
+        let FieldKind::List {
+            choices,
+            multi: true,
+        } = &field.kind
+        else {
+            return Vec::new();
+        };
+        if index >= choices.len() {
+            return Vec::new();
+        }
+        let mut selected = field.selected.clone();
+        match selected.binary_search(&index) {
+            Ok(at) => {
+                selected.remove(at);
+            }
+            Err(at) => selected.insert(at, index),
+        }
+        self.widgets_of(field.group)
+            .into_iter()
+            .filter(|(_, widget)| widget.selected != selected)
+            .map(|(key, widget)| Change {
+                key: Some(key),
+                after: Some(Annot::Field(Field {
+                    selected: selected.clone(),
+                    font: font.to_owned(),
+                    ..widget
+                })),
+            })
+            .collect()
+    }
+
     /// The changes of a new value of a text or choice field: every widget of the field.
     fn set_value(&self, key: AnnotKey, value: &str, font: &str) -> Vec<Change> {
         let Some((field, Access::Full)) = self.field(key) else {
             return Vec::new();
         };
+        // A list box that allows several choices is changed by `Pick`.
         if matches!(
             field.kind,
-            FieldKind::Check { .. } | FieldKind::Radio { .. }
+            FieldKind::Check { .. } | FieldKind::Radio { .. } | FieldKind::List { multi: true, .. }
         ) {
             return Vec::new();
         }
@@ -221,6 +266,7 @@ mod tests {
             group,
             kind,
             value: value.into(),
+            selected: Vec::new(),
             checked,
             font: String::new(),
         })
@@ -360,6 +406,66 @@ mod tests {
                 (2, "new".into(), "Arial".into())
             ]
         );
+    }
+
+    #[test]
+    fn picking_choices_of_a_multi_select_list_selects_and_lets_go() {
+        let choice = |n: &str| Choice {
+            export: n.into(),
+            label: n.into(),
+        };
+        let list = |selected: Vec<usize>| {
+            let Annot::Field(field) = widget(
+                9,
+                FieldKind::List {
+                    choices: vec![choice("a"), choice("b"), choice("c")],
+                    multi: true,
+                },
+                false,
+                "",
+            ) else {
+                unreachable!()
+            };
+            Annot::Field(Field { selected, ..field })
+        };
+        let selected = |edit: &mut DocEdit| -> Vec<Vec<usize>> {
+            let mut outs = edit.take_outbox(|_| None);
+            let Out::Apply { changes } = outs.remove(0) else {
+                panic!("not a change");
+            };
+            changes
+                .iter()
+                .map(|c| match &c.after {
+                    Some(Annot::Field(f)) => f.selected.clone(),
+                    other => panic!("{other:?}"),
+                })
+                .collect()
+        };
+        let pick = |index| FieldOp::Pick {
+            key: 1,
+            index,
+            font: "Arial".into(),
+        };
+        // Two widgets of one field change together; the picks add up, in order.
+        let mut edit = ready(vec![
+            (1, list(vec![2]), Access::Full),
+            (2, list(vec![2]), Access::Full),
+        ]);
+        edit.request_field(pick(0), None);
+        assert_eq!(selected(&mut edit), vec![vec![0, 2], vec![0, 2]]);
+        edit.request_field(pick(2), None);
+        assert_eq!(selected(&mut edit), vec![vec![0], vec![0]]);
+        // Nothing past the choices, and a typed value does nothing to such a list.
+        edit.request_field(pick(7), None);
+        edit.request_field(
+            FieldOp::Set {
+                key: 1,
+                value: "b".into(),
+                font: "Arial".into(),
+            },
+            None,
+        );
+        assert!(edit.take_outbox(|_| None).is_empty());
     }
 
     #[test]

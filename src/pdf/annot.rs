@@ -244,21 +244,15 @@ pub enum FieldKind {
         max_len: Option<usize>,
     },
     /// `on` is the name of its on-state in `/AP /N`.
-    Check {
-        on: String,
-    },
+    Check { on: String },
     /// `clear`: the checked button can be turned off (no *NoToggleToOff*).
-    Radio {
-        on: String,
-        clear: bool,
-    },
+    Radio { on: String, clear: bool },
     Combo {
         choices: Vec<Choice>,
         editable: bool,
     },
-    List {
-        choices: Vec<Choice>,
-    },
+    /// `multi`: several choices can be selected (`Field::selected`).
+    List { choices: Vec<Choice>, multi: bool },
 }
 
 /// A widget of a form field. Widgets of one field share `name`, `group` and their value.
@@ -275,6 +269,9 @@ pub struct Field {
     pub kind: FieldKind,
     /// Text of a text field, export value of a choice; unused for buttons.
     pub value: String,
+    /// List box that allows several choices (#75): the indexes of the selected choices, sorted;
+    /// empty for every other field.
+    pub selected: Vec<usize>,
     /// Check box and radio button: this widget is on.
     pub checked: bool,
     /// PostScript name of the font the value is drawn with when it is written. Not part of
@@ -286,7 +283,7 @@ impl Field {
     /// The text a combo box shows for its value (its label), or the value itself.
     pub fn shown_text(&self) -> &str {
         match &self.kind {
-            FieldKind::Combo { choices, .. } | FieldKind::List { choices } => choices
+            FieldKind::Combo { choices, .. } | FieldKind::List { choices, .. } => choices
                 .iter()
                 .find(|c| c.export == self.value)
                 .map_or(self.value.as_str(), |c| c.label.as_str()),

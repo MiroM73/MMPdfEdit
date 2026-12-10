@@ -27,7 +27,7 @@ pub fn drawn_text(field: &Field) -> String {
         FieldKind::Text { password: true, .. } => "*".into(),
         FieldKind::Text { .. } => field.value.clone(),
         FieldKind::Combo { .. } => field.shown_text().to_owned(),
-        FieldKind::List { choices } => choices.iter().map(|c| c.label.as_str()).collect(),
+        FieldKind::List { choices, .. } => choices.iter().map(|c| c.label.as_str()).collect(),
         FieldKind::Check { .. } | FieldKind::Radio { .. } => String::new(),
     }
 }
@@ -222,13 +222,18 @@ pub fn appearance(
                 baseline -= line_height;
             }
         }
-        FieldKind::List { choices } => {
+        FieldKind::List { choices, multi } => {
             let mut top = height - bw;
-            for choice in choices {
+            for (index, choice) in choices.iter().enumerate() {
                 if top < 0.0 {
                     break;
                 }
-                if choice.export == field.value {
+                let selected = if *multi {
+                    field.selected.contains(&index)
+                } else {
+                    choice.export == field.value
+                };
+                if selected {
                     let _ = writeln!(
                         content,
                         "ET\n0.6 0.75 0.87 rg {} {} {} {} re f\nBT\n{} rg",

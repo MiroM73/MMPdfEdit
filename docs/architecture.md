@@ -1004,9 +1004,15 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
   as the annotations (`scan` numbers widgets too, so `list_file` and `EditSession::load` agree). `Field::group` is
   the object number of the terminal field node: widgets of one field share it. `/FT /Ff /V /DA /Q /Opt /MaxLen` are
   inherited up `/Parent`; the on-state of a button is a key of `/AP /N` (never assumed `Yes`). Push buttons and
-  signatures get no entry; read-only, multi-select lists, rotated widgets (`/MK /R`), streams as values are
+  signatures get no entry; read-only, rotated widgets (`/MK /R`), streams as values are
   `Access::View`. `Annot::Field` is not a comment: `DocEdit::comments()` and the pane's list skip it, `hit_in` never
   hits it.
+- **Multi-select list boxes** (#75): `FieldKind::List { multi }` + `Field::selected` (sorted indexes, so two choices with
+  the same export value stay apart). `form::selection` reads `/V` (string or array) and `/I`; `/V` wins when they
+  disagree, a value that is not a choice makes the field `View` (a change would lose it). `FieldOp::Pick` toggles one
+  index against the latest state (never collapsed in the queue like `Set`); the write is `/V` (a string for one choice,
+  an array for several or none, in choice order) + `/I` on the same node, and every selected row is highlighted in the
+  appearance. The menu of `choices_menu` closes only on a click outside.
 - **Apply rules** (`EditSession::apply`): a field is never deleted or added, only `value`, `checked` and `font`
   change (`Field::same_widget`), a text longer than `/MaxLen` or a choice that is not listed (not editable combo) is
   refused, a drawn value needs its font. A page turned in the session makes its widgets `View` like any annotation.
