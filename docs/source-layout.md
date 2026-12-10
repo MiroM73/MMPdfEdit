@@ -18,6 +18,7 @@ The files of `src/` and the conventions of the code.
 | `src/editing/fields.rs`, `src/app/forms.rs` | what a click or typing does with a field (`FieldOp`, grouped widgets, draft); the fields on the page (egui) |
 | `src/pdf/markup.rs` (tests: `markup_tests.rs`, a child of `edit_tests.rs`) | appearance streams and geometry of highlights, underlines, strikeouts and notes |
 | `src/pdf/protocol.rs`, `src/pdf/pdfium_edit.rs` | requests / answers of the PDF worker; showing an edited document from memory |
+| `src/pagelabels.rs` | page labels in the UI: name of a page, which page a typed label means (pure, tested) |
 | `src/view.rs` | zoom, page layout, visible tiles (pure, tested) |
 | `src/pdf/dark.rs` | night reading: lightness inversion of a rendered tile (pure, tested), picture rectangles kept |
 | `src/pdf/pictures.rs` | where the pictures of a page are (also inside Form XObjects), as rectangles of a tile |

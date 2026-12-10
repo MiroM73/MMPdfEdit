@@ -105,8 +105,18 @@ impl App {
         if icon_button(ui, "next_page", page + 1 < pages, "menu.view.next_page") {
             self.go_relative(1);
         }
-        ui.label(t!("status.page_of", pages = pages));
-        self.page_box(ui, page);
+        let labelled = self.doc().is_some_and(|d| !d.pane.labels.is_empty());
+        if labelled {
+            // The box shows the label of the page; the number is beside it (#80).
+            ui.label(t!(
+                "status.page_of_labelled",
+                page = page + 1,
+                pages = pages
+            ));
+        } else {
+            ui.label(t!("status.page_of", pages = pages));
+        }
+        self.page_box(ui, page, labelled);
         if icon_button(ui, "prev_page", page > 0, "menu.view.prev_page") {
             self.go_relative(-1);
         }
@@ -116,22 +126,30 @@ impl App {
     }
 
     /// The box with the page number: type a number and press Enter to go there.
-    fn page_box(&mut self, ui: &mut egui::Ui, page: usize) {
+    fn page_box(&mut self, ui: &mut egui::Ui, page: usize, labelled: bool) {
         let id = egui::Id::unique("page_box");
         let editing = ui.memory(|m| m.has_focus(id));
         if !editing {
-            self.page_input = (page + 1).to_string();
+            self.page_input = match self.doc() {
+                Some(doc) => crate::pagelabels::label(&doc.pane.labels, page),
+                None => (page + 1).to_string(),
+            };
         }
         let edit = egui::TextEdit::singleline(&mut self.page_input)
             .id(id)
-            .desired_width(44.0)
+            .desired_width(if labelled { 64.0 } else { 44.0 })
             .align(egui::Align2::CENTER_CENTER);
         let response = ui.add(edit);
-        if response.lost_focus()
-            && ui.input(|i| i.key_pressed(egui::Key::Enter))
-            && let Ok(n) = self.page_input.trim().parse::<usize>()
-        {
-            self.go_to_page(n.saturating_sub(1));
+        if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            let target = self
+                .doc()
+                .and_then(|d| crate::pagelabels::resolve(&d.pane.labels, &self.page_input));
+            if let Some(target) = target {
+                self.go_to_page(target);
+            }
+        }
+        if labelled {
+            response.on_hover_text(t!("status.page_label_hint"));
         }
     }
 }

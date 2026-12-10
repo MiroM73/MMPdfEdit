@@ -442,7 +442,7 @@ fn paint_thumb(
     painter.text(
         egui::pos2(cell.center().x, picture.max.y + 3.0),
         egui::Align2::CENTER_TOP,
-        (page + 1).to_string(),
+        crate::pagelabels::label(&state.labels, page),
         egui::FontId::proportional(11.0),
         color,
     );

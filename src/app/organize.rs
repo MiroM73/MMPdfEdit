@@ -60,6 +60,7 @@ impl DocView {
         self.previews.rekey(page);
         self.text.renumber(page);
         self.pane.thumb_failed.clear();
+        self.pane.labels.clone_from(&done.labels);
         self.pane.last_current = None;
         self.pane.selected.clear();
         self.pane.anchor = None;

@@ -11,3 +11,5 @@ Only `src/`, `Cargo.toml`, `build.rs` and the licence were copied (no `include/`
 - `src/lib.rs`: `#![allow(warnings)]`, so the build output only shows our own warnings.
 - `src/pdf/document/permissions.rs`: `PdfPermissions::form_fill_bit()` added: filling form fields is allowed by
   "fill in forms" (bit 9) or by the annotation bit (issue #15).
+- `src/pdf/document.rs`: `PdfDocument::page_label(index)` added (`FPDF_GetPageLabel`), so the page box and the
+  thumbnails can show the labels of `/PageLabels` (issue #80).

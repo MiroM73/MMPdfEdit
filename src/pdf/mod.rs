@@ -92,6 +92,8 @@ pub struct DocInfo {
     pub pages: Vec<PageSize>,
     /// The document has an AcroForm (form fields to fill, #15).
     pub has_form: bool,
+    /// The label of every page (`/PageLabels`, #80); empty when no page has one of its own.
+    pub labels: Vec<String>,
 }
 
 /// One entry of the outline (bookmarks) of a document. `page` is 0-based; it is `None` when the

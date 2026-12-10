@@ -317,7 +317,10 @@ impl PdfiumBackend {
         // The numbers of the pages mean other pages now.
         editing.checked = check.into_iter().collect();
         let pages = editing.session.page_count();
-        let reorganised = editing.session.reorganised(change);
+        let mut reorganised = editing.session.reorganised(change);
+        if let Some(document) = self.docs.get(&doc) {
+            reorganised.labels = crate::pdf::pdfium::page_labels(document);
+        }
         if let Some(source) = self.sources.get_mut(&doc) {
             source.pages = pages;
             source.touched.clear();

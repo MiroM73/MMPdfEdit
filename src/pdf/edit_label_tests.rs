@@ -8,7 +8,7 @@ use super::tests::{document, encrypted_with, saved, session, whole};
 use super::*;
 
 /// Five pages that are numbered i, ii, iii, 1, 2.
-fn numbered() -> Vec<u8> {
+pub(crate) fn numbered() -> Vec<u8> {
     let mut doc = document(5, 0);
     let tree = labels::write(&[
         Range {

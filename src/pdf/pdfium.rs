@@ -292,6 +292,7 @@ impl PdfBackend for PdfiumBackend {
         let has_form = document
             .form()
             .is_some_and(|f| f.form_type() == PdfFormType::Acrobat);
+        let labels = page_labels(&document);
         self.pictures.forget(doc);
         self.docs.insert(doc, document);
         self.sources.insert(
@@ -305,7 +306,11 @@ impl PdfBackend for PdfiumBackend {
                 baseline: process_memory().unwrap_or(0),
             },
         );
-        Ok(DocInfo { pages, has_form })
+        Ok(DocInfo {
+            pages,
+            has_form,
+            labels,
+        })
     }
 
     fn render(&mut self, spec: &RenderSpec) -> Result<Bitmap, PdfError> {
@@ -684,6 +689,13 @@ impl PdfiumBackend {
 pub(crate) fn lock_engine() -> std::sync::MutexGuard<'static, ()> {
     static ENGINE: std::sync::Mutex<()> = std::sync::Mutex::new(());
     ENGINE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The labels of the pages of `document` as the user interface shows them (#80): none when no
+/// page has a label of its own.
+pub(crate) fn page_labels(document: &PdfDocument) -> Vec<String> {
+    let count = document.pages().len() as u32;
+    crate::pagelabels::worth_showing((0..count).map(|i| document.page_label(i)).collect())
 }
 
 #[cfg(test)]
@@ -1170,6 +1182,29 @@ trailer<</Root 1 0 R/Size 9>>
         if process_memory().is_some() {
             assert_eq!(backend.reopens, 3);
         }
+    }
+
+    /// #80: the labels of `/PageLabels` come with the document; a document without any (or with
+    /// only the plain numbers) has none.
+    #[test]
+    fn page_labels_come_with_the_document() {
+        const LABELLED: &str = "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R/PageLabels<</Nums[0<</S/r>>2<</S/D/P(A-)>>]>>>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R 5 0 R]/Count 3>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj
+4 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj
+5 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj
+trailer<</Root 1 0 R/Size 6>>
+";
+        let _engine = lock_engine();
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            return;
+        };
+        let labelled = write_temp("labels", LABELLED);
+        let info = backend.open(1, &labelled, None).unwrap();
+        assert_eq!(info.labels, ["i", "ii", "A-1"]);
+        let plain = write_temp("labels-none", MINIMAL_PDF);
+        assert!(backend.open(2, &plain, None).unwrap().labels.is_empty());
     }
 
     #[test]

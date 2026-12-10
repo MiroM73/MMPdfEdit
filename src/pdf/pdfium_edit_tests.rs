@@ -599,3 +599,26 @@ fn a_page_says_whether_it_has_comments() {
     assert_eq!(backend.annotation_count(1, 0), Ok(1));
     backend.close(1);
 }
+
+/// #80: the labels of the pages come with the answer to a page operation, as the engine reads them
+/// from the document with the changes.
+#[test]
+fn the_labels_follow_the_pages_of_an_operation() {
+    use crate::pdf::edit::PageOp;
+    let _engine = lock_engine();
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("mmpdfedit-labels-{}.pdf", std::process::id()));
+    std::fs::write(&path, crate::pdf::edit::label_tests::numbered()).unwrap();
+    let info = backend.open(1, &path, None).unwrap();
+    assert_eq!(info.labels, ["i", "ii", "iii", "1", "2"]);
+    backend
+        .edit_install(1, load_file(&path, None).unwrap())
+        .unwrap();
+    let edited = backend
+        .edit(1, &EditOp::Pages(PageOp::Delete { pages: vec![0] }))
+        .unwrap();
+    assert_eq!(edited.reorganised.unwrap().labels, ["ii", "iii", "1", "2"]);
+    let _ = std::fs::remove_file(&path);
+}

@@ -295,6 +295,8 @@ pub struct Reorganised {
     pub from: Vec<Option<usize>>,
     /// All annotations, with the view indexes they have now.
     pub annots: Vec<Listed>,
+    /// The labels of the pages now (#80); the engine fills them in, the session does not know.
+    pub labels: Vec<String>,
 }
 
 /// What is asked of the worker.
@@ -668,6 +670,7 @@ impl EditSession {
             sizes: self.view_sizes(),
             from: change.after.same_pictures(&change.before),
             annots: self.annotations(),
+            labels: Vec::new(),
             change,
         }
     }
@@ -1342,7 +1345,7 @@ mod form_tests;
 
 #[cfg(test)]
 #[path = "edit_label_tests.rs"]
-mod label_tests;
+pub(crate) mod label_tests;
 
 #[cfg(test)]
 #[path = "edit_list_tests.rs"]

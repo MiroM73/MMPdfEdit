@@ -21,6 +21,7 @@ mod i18n;
 mod icon;
 mod icons;
 mod instance;
+mod pagelabels;
 mod panes;
 mod pdf;
 mod previews;

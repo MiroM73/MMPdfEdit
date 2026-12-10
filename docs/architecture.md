@@ -871,6 +871,7 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   file continues the one before it). `EditSession::write_labels` rewrites the catalog next to `write_tree` (only when the
   order changed; no labels → nothing written; unreadable tree → `/PageLabels` removed); `clean::keep_labels` does the
   same for Extract Pages. Rotate alone never touches the catalog.
+- **Page labels in the UI** (#80): the engine reads them with `PdfDocument::page_label` (vendor patch, `FPDF_GetPageLabel`, see `vendor/pdfium-render/PATCHES.md`); `pdfium::page_labels` gives one label per page, or **nothing** when no page has a label of its own (`pagelabels::worth_showing`). They come with `DocInfo::labels` (open) and `Reorganised::labels` (read from the rebuilt document after every page operation, so `relabel` is not duplicated), live in `PaneState::labels`, and `pagelabels::{label, resolve}` (pure) serve the status bar's page box and `paint_thumb`.
 - **Turned pages:** the positions of an annotation are those of the page as turned when it was made
   (`Entry::turn`; 0 for the file's). It is editable only while the page has that turn (`Access::View`
   otherwise), so a step is always applied in the frame it was made in (the history is linear, a page step is

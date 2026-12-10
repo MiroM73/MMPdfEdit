@@ -526,6 +526,7 @@ impl App {
                 let thumbs = self.cfg.thumb_cache_mb as usize * 1024 * 1024;
                 let mut doc = DocView::new(id, info.pages, cache, thumbs);
                 doc.has_form = info.has_form;
+                doc.pane.labels = info.labels;
                 doc.edit.restored = tab.restored.is_some();
                 if tab.page > 0 {
                     doc.goto = Some(tab.page.min(doc.pages.len().saturating_sub(1)));

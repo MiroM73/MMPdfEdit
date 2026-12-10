@@ -72,6 +72,8 @@ pub struct PaneState {
     pub anchor: Option<usize>,
     /// The pages being dragged to another place.
     pub drag: Option<Vec<usize>>,
+    /// The label of every page (#80); empty: the pages are called by their numbers.
+    pub labels: Vec<String>,
 }
 
 impl PaneState {
@@ -90,6 +92,7 @@ impl PaneState {
             selected: Default::default(),
             anchor: None,
             drag: None,
+            labels: Vec::new(),
         }
     }
 

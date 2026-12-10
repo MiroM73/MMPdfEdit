@@ -273,6 +273,36 @@ impl<'a> PdfDocument<'a> {
         &mut self.catalog
     }
 
+    /// The label of page `index` (0-based) as the file's `/PageLabels` give it ("iii", "A-2"), `None`
+    /// when the page has none. Added for MM PdfEdit (issue #80).
+    pub fn page_label(&self, index: u32) -> Option<String> {
+        use crate::utils::utf16le::get_string_from_pdfium_utf16le_bytes;
+        let bindings = self.bindings();
+        let handle = self.handle();
+        // SAFETY: `handle` is the live `FPDF_DOCUMENT` of `self`; the first call only asks for
+        // the length, the second fills a buffer of exactly that many bytes.
+        let len = unsafe {
+            bindings.FPDF_GetPageLabel(handle, index as i32, std::ptr::null_mut(), 0)
+        };
+        // The length counts the terminating UTF-16 zero (2 bytes).
+        if len <= 2 {
+            return None;
+        }
+        let mut buffer = vec![0u8; len as usize];
+        let written = unsafe {
+            bindings.FPDF_GetPageLabel(
+                handle,
+                index as i32,
+                buffer.as_mut_ptr() as *mut std::ffi::c_void,
+                len,
+            )
+        };
+        if written != len {
+            return None;
+        }
+        get_string_from_pdfium_utf16le_bytes(buffer)
+    }
+
     /// Returns an immutable reference to the [PdfForm] embedded in this [PdfDocument], if any.
     #[inline]
     pub fn form(&self) -> Option<&PdfForm<'_>> {

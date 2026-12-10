@@ -49,6 +49,7 @@ impl PdfBackend for MockBackend {
                 3
             ],
             has_form: false,
+            labels: Vec::new(),
         })
     }
 
