@@ -11,6 +11,7 @@ use pdfium_render::prelude::*;
 
 use super::PdfiumBackend;
 use crate::pdf::DocId;
+#[cfg(windows)]
 use crate::pdf::PdfError;
 use crate::pdf::annot::Annot;
 use crate::pdf::edit::{

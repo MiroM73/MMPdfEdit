@@ -13,6 +13,7 @@ use crate::pdf::dark::Dark;
 use crate::pdf::edit::{Change, load_file};
 use crate::pdf::pdfium::lock_engine;
 use crate::pdf::service::{PdfService, Response};
+#[cfg(windows)]
 use crate::pdf::text::TextLine;
 use crate::pdf::text::TextRect;
 use crate::pdf::{PdfBackend, RenderSpec, Tile};
