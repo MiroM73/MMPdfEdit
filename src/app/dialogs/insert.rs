@@ -57,13 +57,21 @@ pub(in crate::app) struct InsertDialog {
     /// The file asked for a password (shown after the first refusal, #73). Never saved or logged.
     password: String,
     ask_password: bool,
+    /// Changes every time the password is dropped: the field gets a new id, so the undo history of the
+    /// old text edit (which holds the old password) is not reachable any more.
+    password_epoch: u32,
 }
 
 impl InsertDialog {
     /// The password is not kept longer than the file it belongs to.
     fn forget_password(&mut self) {
-        self.password.clear();
+        self.clear_password();
         self.ask_password = false;
+    }
+
+    fn clear_password(&mut self) {
+        self.password.clear();
+        self.password_epoch = self.password_epoch.wrapping_add(1);
     }
 }
 
@@ -209,7 +217,7 @@ impl App {
                     Failure::Edit(EditError::Encrypted | EditError::WrongPassword)
                 ) {
                     dlg.ask_password = true;
-                    dlg.password.clear();
+                    dlg.clear_password();
                 }
                 dlg.error = Some(message(&failure));
             }
@@ -284,6 +292,7 @@ fn insert_ui(
                 let field = ui.add_enabled(
                     !busy,
                     egui::TextEdit::singleline(&mut dlg.password)
+                        .id_salt(("insert_password", dlg.password_epoch))
                         .password(true)
                         .desired_width(200.0),
                 );
