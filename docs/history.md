@@ -183,6 +183,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   whose page and content are all gone, with their `/ActualText` / `/Alt`; an element with content on a kept page stays.
 - 2026-12-10: **Multi-select list boxes** (#75, part 1): `Field::selected` + `FieldOp::Pick`, `/V` + `/I` written, every selected row drawn;
   verified in the running program (three rows picked in the menu that stays open, also before the session was ready).
+- 2026-12-10: **Drop-down button of combo boxes** (#75, part 2): painted over the field, opens the choices of an editable combo box;
+  verified in the running program.
 - 2026-12-10: **Replies and review states** (#69): Reply and Set state (Accepted / Rejected / Cancelled / Completed) in the
   Comments pane, written as `/IRT` replies; verified in the running program, saved dictionary read back.
 - 2026-12-10: **Print filled forms** (#41): a document with a form prints from a flattened copy (PDFium draws fields only

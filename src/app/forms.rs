@@ -21,6 +21,34 @@ const HIGHLIGHT: egui::Color32 = egui::Color32::from_rgba_premultiplied(18, 28, 
 /// The size of the text of a field that says nothing about it, in points of the page.
 const TEXT_SIZE: f32 = 12.0;
 
+/// The drop-down button on the right end of a combo box (#75).
+fn arrow_rect(screen: egui::Rect) -> egui::Rect {
+    let width = screen.height().clamp(10.0, 22.0).min(screen.width() / 2.0);
+    egui::Rect::from_min_max(egui::pos2(screen.right() - width, screen.top()), screen.max)
+}
+
+/// Paints the drop-down button: a light square with a dark triangle, readable on every page colour.
+fn paint_arrow(painter: &egui::Painter, arrow: egui::Rect) {
+    painter.rect_filled(arrow, 0.0, egui::Color32::from_gray(228));
+    painter.rect_stroke(
+        arrow,
+        0.0,
+        egui::Stroke::new(1.0, egui::Color32::from_gray(120)),
+        egui::StrokeKind::Inside,
+    );
+    let c = arrow.center();
+    let r = (arrow.width().min(arrow.height()) * 0.22).max(2.0);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            egui::pos2(c.x - r, c.y - r * 0.5),
+            egui::pos2(c.x + r, c.y - r * 0.5),
+            egui::pos2(c.x, c.y + r * 0.7),
+        ],
+        egui::Color32::from_gray(50),
+        egui::Stroke::NONE,
+    ));
+}
+
 /// What the layer needs to know besides the document.
 pub(in crate::app) struct FormLook {
     pub highlight: bool,
@@ -335,6 +363,22 @@ pub(in crate::app) fn layer(
                 continue;
             }
             let response = ui.interact(screen, id, egui::Sense::click());
+            // A combo box shows its drop-down button; on an editable one it opens the choices (a click
+            // elsewhere in the field types).
+            if matches!(field.kind, FieldKind::Combo { .. }) {
+                let arrow = arrow_rect(screen);
+                paint_arrow(ui.painter(), arrow);
+                if matches!(field.kind, FieldKind::Combo { editable: true, .. }) {
+                    let button = ui.interact(arrow, id.with("arrow"), egui::Sense::click());
+                    if button.hovered() {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    choices_menu(doc, &button, key, field, stamp, &look.font);
+                    if button.hovered() || button.clicked() {
+                        continue;
+                    }
+                }
+            }
             let typed = matches!(
                 field.kind,
                 FieldKind::Text { .. } | FieldKind::Combo { editable: true, .. }

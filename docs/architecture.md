@@ -1013,6 +1013,9 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
   index against the latest state (never collapsed in the queue like `Set`); the write is `/V` (a string for one choice,
   an array for several or none, in choice order) + `/I` on the same node, and every selected row is highlighted in the
   appearance. The menu of `choices_menu` closes only on a click outside.
+- **Combo box button** (`app/forms.rs`, #75): the arrow PDFium draws lies under the egui overlay, so `layer` paints its own
+  drop-down button (`arrow_rect` / `paint_arrow`) over the right end of every combo box; on an editable one it is a
+  second click area (above the field's) that opens `choices_menu`.
 - **Apply rules** (`EditSession::apply`): a field is never deleted or added, only `value`, `checked` and `font`
   change (`Field::same_widget`), a text longer than `/MaxLen` or a choice that is not listed (not editable combo) is
   refused, a drawn value needs its font. A page turned in the session makes its widgets `View` like any annotation.

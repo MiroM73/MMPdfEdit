@@ -16,8 +16,8 @@ remembered). With the **Hand** tool (the other tools use the pointer for themsel
 - **Check box / radio button:** click. Radio buttons of one field turn each other off; one that the file marks
   *no toggle to off* stays on.
 - **Combo box / list box:** click opens its choices. A list box that allows **several choices** keeps the menu open:
-  each click on a choice selects it or lets it go (checked rows are the selection). An *editable* combo box takes typing; its choices are in the
-  right-click menu.
+  each click on a choice selects it or lets it go (checked rows are the selection). Every combo box shows a **drop-down button** on its right end; on an *editable* combo box (which takes typing) the
+  button opens the choices, a click elsewhere in the field types (the right-click menu has the choices too).
 
 Everything is undoable (Ctrl+Z / Ctrl+Y) until saved, and saved with Ctrl+S like comments. The fields work on a
 document that is not prepared for editing: the first change reads the file (a message in the status bar), the click
