@@ -18,7 +18,7 @@ use super::edit::{self, EditError, EditOp, Stamp};
 pub use super::protocol::{CancelToken, Priority, Request, Response};
 use super::protocol::{Job, Layouts, failure};
 use super::text::Matcher;
-use super::{DocId, PdfBackend, PdfError, PrintId, RenderSpec};
+use super::{DocId, PdfBackend, PdfError, PrintId, PrintOpened, RenderSpec};
 use crate::print::PrintSettings;
 
 const INTERNAL_ERROR: &str = "internal error in the PDF engine";
@@ -43,6 +43,8 @@ pub struct PdfService {
     sources: RefCell<HashMap<DocId, (PathBuf, Option<String>)>>,
     /// The page layout of each document, shared with the worker (see [`Layouts`]).
     layouts: Layouts,
+    /// Opens a printer (the backend's `open_print`); runs on a thread of its own.
+    open_print: fn(DocId, &PrintSettings) -> Result<PrintOpened, PdfError>,
 }
 
 impl PdfService {
@@ -71,6 +73,7 @@ impl PdfService {
             checking: Arc::default(),
             sources: RefCell::default(),
             layouts,
+            open_print: B::open_print,
         }
     }
 
@@ -225,9 +228,41 @@ impl PdfService {
     }
 
     /// Starts a print job (answer: [`Response::PrintStarted`]).
+    ///
+    /// The printer is opened on a thread of its own: a driver may show a box there (the Save
+    /// dialog of "Microsoft Print to PDF") and wait for the user, and the worker must go on with
+    /// the tiles, thumbnails and searches meanwhile (#40). The result comes back as a request.
     pub fn print_start(&self, id: PrintId, doc: DocId, settings: PrintSettings) {
-        let request = Request::PrintStart { id, doc, settings };
-        self.send(request, Priority::Normal, CancelToken::default());
+        let (tx, open) = (self.tx.clone(), self.open_print);
+        let job = settings.clone();
+        let spawned = thread::Builder::new()
+            .name("pdf-print-open".into())
+            .spawn(move || {
+                let result = catch_unwind(AssertUnwindSafe(|| open(doc, &job)))
+                    .unwrap_or_else(|_| Err(PdfError::Failed(INTERNAL_ERROR.into())));
+                let request = Request::PrintOpened {
+                    id,
+                    doc,
+                    settings: job,
+                    result,
+                };
+                let _ = tx.send(Job {
+                    request,
+                    priority: Priority::Normal,
+                    cancel: CancelToken::default(),
+                    layout: 0,
+                });
+            });
+        if let Err(e) = spawned {
+            let result = Err(PdfError::Failed(e.to_string()));
+            let request = Request::PrintOpened {
+                id,
+                doc,
+                settings,
+                result,
+            };
+            self.send(request, Priority::Normal, CancelToken::default());
+        }
     }
 
     /// Prints one page of a started job (answer: [`Response::PrintedPage`]).
@@ -404,6 +439,9 @@ fn worker<B: PdfBackend>(
     wake();
 
     let mut queue: Vec<Job> = Vec::new();
+    // The print jobs that were aborted: a printer that was still being opened (a driver's box
+    // open) is dropped when it arrives, which cancels it (#40).
+    let mut aborted_prints: HashSet<PrintId> = HashSet::new();
     // Ends when the UI side (the sender) is dropped.
     while let Ok(first) = jobs.recv() {
         queue.push(first);
@@ -427,7 +465,16 @@ fn worker<B: PdfBackend>(
                 break;
             };
             let job = queue.remove(i);
+            if let Request::PrintOpened { id, .. } = &job.request
+                && aborted_prints.remove(id)
+            {
+                if let Some(a) = failure(&job.request, PdfError::Cancelled) {
+                    let _ = answers.send(a);
+                }
+                continue;
+            }
             if let Request::PrintAbort { id } = job.request {
+                aborted_prints.insert(id);
                 // The abort overtakes the queued steps of its job (#56): a start that has not run
                 // yet must not open a spooler job (or a driver's Save dialog) after the cancel.
                 for dropped in take_print_steps(&mut queue, id) {
@@ -471,7 +518,7 @@ fn take_print_steps(queue: &mut Vec<Job>, id: PrintId) -> Vec<Request> {
     let (steps, rest): (Vec<Job>, Vec<Job>) = std::mem::take(queue).into_iter().partition(|j| {
         matches!(
             j.request,
-            Request::PrintStart { id: i, .. }
+            Request::PrintOpened { id: i, .. }
                 | Request::PrintPage { id: i, .. }
                 | Request::PrintEnd { id: i } if i == id
         )
@@ -493,6 +540,17 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             let result = catch_unwind(AssertUnwindSafe(install))
                 .unwrap_or_else(|_| Err(EditError::Engine(INTERNAL_ERROR.into())));
             return Some(Response::EditReady { doc, result });
+        }
+        Request::PrintOpened {
+            id,
+            doc,
+            settings,
+            result,
+        } => {
+            let start = || result.and_then(|opened| b.print_start(id, doc, &settings, opened));
+            let result = catch_unwind(AssertUnwindSafe(start))
+                .unwrap_or_else(|_| Err(PdfError::Failed(INTERNAL_ERROR.into())));
+            return Some(Response::PrintStarted { id, result });
         }
         Request::Listed { doc, result } => {
             let check = || result.and_then(|listing| b.listed(doc, listing));
@@ -571,10 +629,7 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
                 result,
             })
         }
-        Request::PrintStart { id, doc, settings } => Some(Response::PrintStarted {
-            id: *id,
-            result: b.print_start(*id, *doc, settings),
-        }),
+        Request::PrintOpened { .. } => None,
         Request::PrintPage { id, page } => Some(Response::PrintedPage {
             id: *id,
             result: b.print_page(*id, *page),

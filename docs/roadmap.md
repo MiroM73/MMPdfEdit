@@ -11,8 +11,8 @@ exists (`docs/reuse.md`), `t!` strings in both languages (en, sk), `Config` defa
 tests, check in the running program, README / `docs/architecture.md` / `docs/history.md`, detailed
 commit with `Closes #N` (or `Refs #N` for a part of it). Nothing is pushed or released without asking.
 
-## Phase 1 – foundation and reading (viewer + printing)
-Released in v0.1.0; the open issues below are left for when they fit or start to matter.
+## Phase 1 – foundation and reading (viewer + printing) (done, released in v0.1.0 and v0.5.2)
+Released in v0.1.0; the leftovers #40, #51 and #52 were done in v0.5.2.
 
 | Issue | What | Status |
 |-------|------|--------|
@@ -48,7 +48,7 @@ Released in v0.1.0; the open issues below are left for when they fit or start to
 | #30 | `path_key` never strips the Windows verbatim prefix (`\\?\`) | done |
 | #31 | Viewer: a tile finished after its tab was left is cached in the inactive tab | done |
 | #47 | CI: Windows job fails once the cache holds `target\pdfium` | done |
-| #40 | Printing: driver dialogs block the UI thread / the PDF worker | open |
+| #40 | Printing: driver dialogs block the UI thread / the PDF worker | done (v0.5.2) |
 | #46 | Tests leave temporary PDF files behind in `%TEMP%` | done |
 | #48 | Find: join words divided by a hyphen at a line end | done |
 | #49 | Find: search with regular expressions | done |

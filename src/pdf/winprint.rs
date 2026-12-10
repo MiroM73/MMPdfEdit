@@ -191,7 +191,25 @@ pub fn default_printer() -> Option<String> {
 /// `current` (a `DEVMODE` of an earlier call, may be empty). Returns the new `DEVMODE`, or `None`
 /// when the user cancelled or the driver has none. Blocks until the box is closed. Without
 /// `prompt` no box is shown: the driver just validates and returns `current` (or its defaults).
+#[cfg(test)]
 pub fn printer_properties(printer: &str, current: &[u8], prompt: bool) -> Option<Vec<u8>> {
+    printer_properties_for(printer, current, prompt, active_window())
+}
+
+/// The window of this thread that has the focus, as a number a thread of its own can be given.
+pub fn active_window() -> usize {
+    // SAFETY: only reads the active window of the calling thread.
+    unsafe { GetActiveWindow() as usize }
+}
+
+/// [`printer_properties`] with the window the box belongs to: a box of a thread of its own is
+/// shown over `owner` (taken on the UI thread with [`active_window`]; 0 = none).
+pub fn printer_properties_for(
+    printer: &str,
+    current: &[u8],
+    prompt: bool,
+    owner: usize,
+) -> Option<Vec<u8>> {
     const DM_OUT_BUFFER: u32 = 2;
     const DM_IN_BUFFER: u32 = 8;
     const DM_IN_PROMPT: u32 = 4;
@@ -230,7 +248,7 @@ pub fn printer_properties(printer: &str, current: &[u8], prompt: bool) -> Option
         // that many bytes of a DEVMODE of the same printer; the window handle may be null.
         let answer = unsafe {
             DocumentPropertiesW(
-                GetActiveWindow(),
+                owner as Handle,
                 handle,
                 name.as_ptr(),
                 out.as_mut_ptr().cast(),
@@ -261,6 +279,11 @@ pub struct PrintSession {
     /// The document the pages come from (checked by the backend).
     pub doc: super::DocId,
 }
+
+// SAFETY: a device context may be used by any one thread at a time (it has no thread affinity).
+// A session is opened on a thread of its own (the driver may show a box) and then handed to the
+// worker, which is the only one that uses it from then on.
+unsafe impl Send for PrintSession {}
 
 impl PrintSession {
     /// Opens the printer and starts the document. `render` is `FPDF_RenderPage` of the loaded

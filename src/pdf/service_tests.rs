@@ -340,6 +340,40 @@ fn an_abort_drops_the_queued_start_of_its_job() {
     assert_eq!(*prints.lock().unwrap(), ["abort", "start"]);
 }
 
+/// A printer that takes long to open (a driver's box is open) does not hold the worker (#40), and a
+/// job aborted meanwhile is cancelled when the printer arrives, without reaching the engine.
+#[test]
+fn a_slow_printer_does_not_hold_the_worker_and_an_abort_cancels_it() {
+    let backend = MockBackend::default();
+    let prints = backend.prints.clone();
+    let mut svc = PdfService::start(move || Ok(backend), || {});
+    let doc = svc.open("a.pdf".into(), None);
+    wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
+    svc.print_start(10, doc, print_settings("slow"));
+    // The worker answers other jobs while the printer is being opened.
+    let begun = std::time::Instant::now();
+    svc.render(spec(doc, 0, 1, 1), Priority::High);
+    wait_for(&svc, |r| matches!(r, Response::Rendered { .. }));
+    assert!(
+        begun.elapsed() < Duration::from_millis(300),
+        "the worker waited"
+    );
+    svc.print_abort(10);
+    let r = wait_for(&svc, |r| matches!(r, Response::PrintStarted { id: 10, .. }));
+    assert!(matches!(
+        r,
+        Response::PrintStarted {
+            id: 10,
+            result: Err(PdfError::Cancelled)
+        }
+    ));
+    assert_eq!(
+        *prints.lock().unwrap(),
+        ["abort"],
+        "the engine never started it"
+    );
+}
+
 /// Without an engine the new jobs are answered with the error too (the UI never waits for ever).
 #[test]
 fn thumbnail_and_outline_fail_without_an_engine() {

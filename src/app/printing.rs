@@ -20,6 +20,9 @@ pub(in crate::app) struct PrintDialog {
     pub copies: u32,
     /// Why the last click on Print did nothing.
     pub error: Option<String>,
+    /// The property box of the driver is open on a thread of its own (it blocks its thread, and
+    /// the window must keep painting): the printer it was opened for and the answer to wait for.
+    pub properties: Option<(String, std::sync::mpsc::Receiver<Option<Vec<u8>>>)>,
 }
 
 /// The running print job.

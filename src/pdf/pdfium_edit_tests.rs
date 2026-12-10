@@ -267,7 +267,7 @@ fn marked_text_is_printed_with_the_annotations() {
             job_name: "MM PdfEdit test".into(),
             output: Some(out.clone()),
         };
-        backend.print_start(id, 5, &settings).unwrap();
+        backend.print_start_threaded(id, 5, &settings).unwrap();
         backend.print_page(id, 0).unwrap();
         backend.print_end(id).unwrap();
         let doc = id + 100;

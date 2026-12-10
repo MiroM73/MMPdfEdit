@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded, Snapshot, Stamp};
 use super::text::{Copied, Matcher, PageFound, PageText};
-use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfError, PrintId, RenderSpec};
+use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfError, PrintId, PrintOpened, RenderSpec};
 use crate::print::PrintSettings;
 
 /// Cancels a queued job: the worker skips it when it is cancelled before it started.
@@ -94,13 +94,15 @@ pub enum Request {
         /// The hits of the search so far (see [`Matcher::find_with_snippets`]).
         claimed: Arc<AtomicUsize>,
     },
-    /// Opens the printer and the document of a print job (see `PdfBackend::print_start`). The UI
-    /// sends one [`Request::PrintPage`] at a time, so a long job never blocks the view and can be
-    /// cancelled between pages.
-    PrintStart {
+    /// The printer of a print job was opened on a thread of its own (`PdfBackend::open_print`;
+    /// `PdfService::print_start` starts it): the worker takes it over (`PdfBackend::print_start`)
+    /// and answers [`Response::PrintStarted`]. The UI then sends one [`Request::PrintPage`] at a
+    /// time, so a long job never blocks the view and can be cancelled between pages.
+    PrintOpened {
         id: PrintId,
         doc: DocId,
         settings: PrintSettings,
+        result: Result<PrintOpened, PdfError>,
     },
     PrintPage {
         id: PrintId,
@@ -320,7 +322,7 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
             chars: 0,
             result: Err(error),
         }),
-        Request::PrintStart { id, .. } => Some(Response::PrintStarted {
+        Request::PrintOpened { id, .. } => Some(Response::PrintStarted {
             id: *id,
             result: Err(error),
         }),

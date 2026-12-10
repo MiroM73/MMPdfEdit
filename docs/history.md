@@ -166,6 +166,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   pages (45 MB) adds 45 MB for the import set and a 45 MB update while it is written. Copying pages is not what costs, so #64
   stays in *Later* (its ideas: no own copy of the base in `IncrementalDocument`, PDFium reading the file). Note for the
   recovery copy (#62): a large inserted set makes every snapshot large.
+- 2026-12-10: **#40 driver boxes** (phase 1 leftover): the printer is opened on its own thread (`PrintOpened` request, the
+  worker keeps working while the Save box of a print-to-file driver is open); Properties… runs on a helper thread.
 - 2026-12-10: **#51 and #52** (phase 1 leftovers): a picture cropped by a clip path or a form `/BBox` keeps only its visible part
   on dark pages; a long copy keeps 64 page jobs with the worker at `Background` priority.
 - 2026-12-10: **Phase 2 closed** (v0.5.1): #70 – a Hand click asks the worker whether the page has comments (`Request::AnnotCount`)

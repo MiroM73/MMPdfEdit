@@ -34,8 +34,30 @@ pub mod winprint {
         None
     }
 
-    pub fn printer_properties(_printer: &str, _current: &[u8], _prompt: bool) -> Option<Vec<u8>> {
+    pub fn printer_properties_for(
+        _printer: &str,
+        _current: &[u8],
+        _prompt: bool,
+        _owner: usize,
+    ) -> Option<Vec<u8>> {
         None
+    }
+
+    pub fn active_window() -> usize {
+        0
+    }
+}
+
+/// A printer opened on a thread of its own (`PdfBackend::open_print`): the driver may show a box
+/// (the Save dialog of a print-to-file driver) while the document is started, and the worker must
+/// not wait for it. Handed to the worker with `PdfBackend::print_start`; dropping it cancels the
+/// job.
+#[derive(Default)]
+pub struct PrintOpened(#[cfg(windows)] pub(crate) Option<Box<winprint::PrintSession>>);
+
+impl fmt::Debug for PrintOpened {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("PrintOpened")
     }
 }
 
@@ -187,14 +209,25 @@ pub trait PdfBackend {
         Ok(1)
     }
 
-    /// Starts a print job of an open document: opens the printer and the document in the spooler.
-    /// The pages follow with [`print_page`](Self::print_page), the end with
+    /// Opens the printer and starts the document in the spooler (the first half of a print job).
+    /// Runs on a **thread of its own**, not on the worker: a driver may show a box here (the Save
+    /// dialog of "Microsoft Print to PDF") and wait for the user, and no PDFium call is made.
+    fn open_print(_doc: DocId, _settings: &PrintSettings) -> Result<PrintOpened, PdfError>
+    where
+        Self: Sized,
+    {
+        Err(PdfError::Failed("printing is not supported here".into()))
+    }
+
+    /// Takes the opened printer of a print job of an open document (the second half, on the
+    /// worker). The pages follow with [`print_page`](Self::print_page), the end with
     /// [`print_end`](Self::print_end) (or [`print_abort`](Self::print_abort)).
     fn print_start(
         &mut self,
         _id: PrintId,
         _doc: DocId,
         _settings: &PrintSettings,
+        _opened: PrintOpened,
     ) -> Result<(), PdfError> {
         Err(PdfError::Failed("printing is not supported here".into()))
     }

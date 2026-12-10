@@ -523,7 +523,7 @@ HDC printing and page handles).
 - **Drawing:** `FPDF_RenderPage` (resolved with `GetProcAddress` per job) into the printer DC with
   `FPDF_PRINTING` (+ `FPDF_ANNOT`): text and vectors stay vector, images go at their own resolution, so no band
   rendering is needed (the 600 dpi A4 bitmap of ~140 MB never exists). `StartDocW` of "Microsoft Print to PDF" shows
-  the driver's own save dialog **on the worker**, the UI stays responsive.
+  the driver's own save dialog, which blocks only the thread that opens the printer (#40, below).
 - **Placement** (`print::place_page`, pure): from `GetDeviceCaps` (printable size, physical size and offset, dpi) –
   Fit / Shrink centre on the printable area, Actual size centres on the sheet (minus the physical offset, because the
   DC origin is the printable area's corner); a page whose orientation differs from the sheet is drawn with
@@ -537,7 +537,16 @@ HDC printing and page handles).
 - **Forms (#41):** `FPDF_RenderPage` never draws widgets (PDFium leaves them to `FPDF_FFLDraw`), so a document with an
   AcroForm is printed from `print_copies` (the shown composite reopened, per job): pages flattened page by page,
   first stripped of all but widgets when *Print annotations* is off.
-- **Not done / not verified:** a driver's own dialogs (`StartDocW` Save box on the worker, Properties on the UI thread) block their thread; `--print` without a dialog is #11 (it reuses
+- **Driver boxes (#40):** the printer is opened on a thread of its own: `PdfService::print_start` spawns `pdf-print-open`,
+  which runs `PdfBackend::open_print` (`CreateDCW`, `StartDocW`, device caps – no PDFium call; the driver's Save box of
+  "Microsoft Print to PDF" blocks only this thread) and posts `Request::PrintOpened` to the worker queue, where
+  `PdfBackend::print_start` installs the `PrintSession` (`unsafe impl Send`: a device context has no thread affinity;
+  used by one thread at a time) and the answer `PrintStarted` goes out. The worker keeps serving tiles, thumbnails and
+  searches meanwhile. An abort that comes first is remembered (`aborted_prints` in the worker loop): the printer is
+  dropped when it arrives (`AbortDoc`) and the job is answered `Cancelled`. **Properties…** runs
+  `printer_properties_for` on a short-lived thread over the window that had the focus (taken on the UI thread); Properties
+  and Print are disabled while it is open and the thread repaints the UI when it ends.
+- **Not done / not verified:** `EndDocW` is still called on the worker (no driver was seen to show a box there); `--print` without a dialog is #11 (it reuses
   `PrintSettings`).
 
 ## Command line and file association (issue #11)

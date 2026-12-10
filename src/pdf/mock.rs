@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 
 use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded};
 use super::text::PageText;
-use super::{Bitmap, DocId, DocInfo, OutlineItem, PageSize, PdfBackend, PdfError, RenderSpec};
+use super::{
+    Bitmap, DocId, DocInfo, OutlineItem, PageSize, PdfBackend, PdfError, PrintOpened, RenderSpec,
+};
 
 #[derive(Default)]
 pub struct MockBackend {
@@ -93,15 +95,27 @@ impl PdfBackend for MockBackend {
         })
     }
 
+    fn open_print(
+        _doc: DocId,
+        settings: &crate::print::PrintSettings,
+    ) -> Result<PrintOpened, PdfError> {
+        if settings.printer == "broken" {
+            return Err(PdfError::Failed("no such printer".into()));
+        }
+        // A driver that shows a box and waits for the user.
+        if settings.printer == "slow" {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+        }
+        Ok(PrintOpened::default())
+    }
+
     fn print_start(
         &mut self,
         _id: super::PrintId,
         _doc: DocId,
-        settings: &crate::print::PrintSettings,
+        _settings: &crate::print::PrintSettings,
+        _opened: PrintOpened,
     ) -> Result<(), PdfError> {
-        if settings.printer == "broken" {
-            return Err(PdfError::Failed("no such printer".into()));
-        }
         self.prints.lock().unwrap().push("start".into());
         Ok(())
     }

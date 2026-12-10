@@ -86,6 +86,27 @@ fn range_error(e: &RangeError) -> String {
     }
 }
 
+/// Shows the property box of the driver on a thread of its own, over the window that has the
+/// focus; the window repaints when it is closed.
+fn open_properties(
+    ctx: &egui::Context,
+    printer: &str,
+    devmode: &[u8],
+) -> Option<(String, std::sync::mpsc::Receiver<Option<Vec<u8>>>)> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let owner = winprint::active_window();
+    let (name, current, ctx) = (printer.to_owned(), devmode.to_vec(), ctx.clone());
+    let spawned = std::thread::Builder::new()
+        .name("print-properties".into())
+        .spawn(move || {
+            let _ = tx.send(winprint::printer_properties_for(
+                &name, &current, true, owner,
+            ));
+            ctx.request_repaint();
+        });
+    spawned.ok().map(|_| (printer.to_owned(), rx))
+}
+
 fn print_ui(
     ui: &mut egui::Ui,
     dlg: &mut PrintDialog,
@@ -120,14 +141,26 @@ fn print_ui(
                             }
                         }
                     });
-                let enabled = !dlg.printer.is_empty();
+                // The answer of the box, if it was closed meanwhile.
+                if let Some((printer, rx)) = &dlg.properties {
+                    match rx.try_recv() {
+                        Ok(answer) => {
+                            let same = *printer == dlg.printer;
+                            dlg.properties = None;
+                            if let (true, Some(devmode)) = (same, answer) {
+                                dlg.devmode = devmode;
+                            }
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => dlg.properties = None,
+                    }
+                }
+                let enabled = !dlg.printer.is_empty() && dlg.properties.is_none();
                 if ui
                     .add_enabled(enabled, egui::Button::new(t!("print.properties")))
                     .clicked()
-                    && let Some(devmode) =
-                        winprint::printer_properties(&dlg.printer, &dlg.devmode, true)
                 {
-                    dlg.devmode = devmode;
+                    dlg.properties = open_properties(ui.ctx(), &dlg.printer, &dlg.devmode);
                 }
             });
             ui.end_row();
@@ -193,7 +226,10 @@ fn print_ui(
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
         ui.horizontal(|ui| {
             let print = egui::Button::new(t!("print.print"));
-            if ui.add_enabled(!dlg.printer.is_empty(), print).clicked() {
+            if ui
+                .add_enabled(!dlg.printer.is_empty() && dlg.properties.is_none(), print)
+                .clicked()
+            {
                 request = Some(Request::Print);
             }
             if ui.button(t!("print.cancel")).clicked() {

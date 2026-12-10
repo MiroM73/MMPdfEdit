@@ -392,18 +392,31 @@ impl PdfBackend for PdfiumBackend {
     }
 
     #[cfg(windows)]
+    fn open_print(
+        doc: DocId,
+        settings: &crate::print::PrintSettings,
+    ) -> Result<super::PrintOpened, PdfError> {
+        use super::winprint::{PrintSession, render_page_fn};
+        let render = render_page_fn()
+            .ok_or_else(|| PdfError::Failed("the PDF library cannot print".into()))?;
+        PrintSession::start(settings, doc, render).map(|s| super::PrintOpened(Some(Box::new(s))))
+    }
+
+    #[cfg(windows)]
     fn print_start(
         &mut self,
         id: PrintId,
         doc: DocId,
         settings: &crate::print::PrintSettings,
+        opened: super::PrintOpened,
     ) -> Result<(), PdfError> {
-        use super::winprint::{PrintSession, render_page_fn};
+        // Dropping `opened` (the document is gone, the copy fails) cancels the job in the spooler.
+        let session = opened
+            .0
+            .ok_or_else(|| PdfError::Failed("the printer was not opened".into()))?;
         if !self.docs.contains_key(&doc) {
             return Err(PdfError::NoSuchTarget);
         }
-        let render = render_page_fn()
-            .ok_or_else(|| PdfError::Failed("the PDF library cannot print".into()))?;
         // PDFium draws form fields only through the form-fill layer, never with the page: a
         // document with a form is printed from a copy whose pages are flattened (the fields
         // become page content). Without "Print annotations" the copy first loses all but the
@@ -417,11 +430,10 @@ impl PdfBackend for PdfiumBackend {
         } else {
             None
         };
-        let session = PrintSession::start(settings, doc, render)?;
         if let Some(copy) = copy {
             self.print_copies.insert(id, (copy, settings.annotations));
         }
-        self.prints.insert(id, session);
+        self.prints.insert(id, *session);
         Ok(())
     }
 
@@ -540,6 +552,24 @@ fn keep_widgets(page: &mut PdfPage<'_>) {
         if annotation.annotation_type() != PdfPageAnnotationType::Widget {
             let _ = annotations.delete_annotation(annotation);
         }
+    }
+}
+
+#[cfg(all(test, windows))]
+impl PdfiumBackend {
+    /// A print job started as the service does it: the printer is opened on a thread of its own
+    /// and handed to the backend (#40).
+    pub(super) fn print_start_threaded(
+        &mut self,
+        id: PrintId,
+        doc: DocId,
+        settings: &crate::print::PrintSettings,
+    ) -> Result<(), PdfError> {
+        let job = settings.clone();
+        let opened = std::thread::spawn(move || Self::open_print(doc, &job))
+            .join()
+            .expect("the thread of the printer")?;
+        self.print_start(id, doc, settings, opened)
     }
 }
 
@@ -756,7 +786,7 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
             job_name: "MM PdfEdit test".into(),
             output: Some(out.to_path_buf()),
         };
-        backend.print_start(7, 1, &settings).unwrap();
+        backend.print_start_threaded(7, 1, &settings).unwrap();
         backend.print_page(7, 0).unwrap();
         backend.print_page(7, 1).unwrap();
         backend.print_end(7).unwrap();
@@ -791,7 +821,7 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
             output: Some(aborted.to_path_buf()),
             ..settings
         };
-        backend.print_start(8, 1, &settings).unwrap();
+        backend.print_start_threaded(8, 1, &settings).unwrap();
         backend.print_page(8, 0).unwrap();
         backend.print_abort(8);
         assert!(backend.prints.is_empty());
@@ -845,7 +875,7 @@ trailer<</Root 1 0 R/Size 9>>
                 job_name: "MM PdfEdit test".into(),
                 output: Some(out.to_path_buf()),
             };
-            backend.print_start(9, 1, &settings).unwrap();
+            backend.print_start_threaded(9, 1, &settings).unwrap();
             backend.print_page(9, 0).unwrap();
             backend.print_end(9).unwrap();
             assert!(backend.print_copies.is_empty());
@@ -918,7 +948,7 @@ trailer<</Root 1 0 R/Size 9>>
             job_name: "MM PdfEdit devmode test".into(),
             output: Some(out.to_path_buf()),
         };
-        backend.print_start(9, 1, &settings).unwrap();
+        backend.print_start_threaded(9, 1, &settings).unwrap();
         // Page 2 of the sample file is the landscape page turned by 90 degrees: portrait.
         backend.print_page(9, 1).unwrap();
         backend.print_end(9).unwrap();
