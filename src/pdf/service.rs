@@ -172,6 +172,15 @@ impl PdfService {
         cancel
     }
 
+    /// Asks whether a page has comments (see [`Request::AnnotCount`]).
+    pub fn annotation_count(&self, doc: DocId, page: usize) {
+        self.send(
+            Request::AnnotCount { doc, page },
+            Priority::Normal,
+            CancelToken::default(),
+        );
+    }
+
     /// Asks for a piece of the text of a page (see [`Request::CopyText`]).
     pub fn copy_text(
         &self,
@@ -525,6 +534,11 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             doc: *doc,
             page: *page,
             result: b.page_text(*doc, *page),
+        }),
+        Request::AnnotCount { doc, page } => Some(Response::AnnotCount {
+            doc: *doc,
+            page: *page,
+            result: b.annotation_count(*doc, *page),
         }),
         Request::CopyText {
             doc,

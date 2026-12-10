@@ -74,6 +74,8 @@ impl DocView {
         self.caret = None;
         self.reveal = None;
         self.pick_waiting = None;
+        self.comment_pages.clear();
+        self.count_waiting = None;
         // The view stays on the page it was on (that page, wherever it went).
         let last = self.pages.len().saturating_sub(1);
         self.current = page(self.current).unwrap_or(self.current).min(last);

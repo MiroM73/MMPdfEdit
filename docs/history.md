@@ -166,6 +166,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
   pages (45 MB) adds 45 MB for the import set and a 45 MB update while it is written. Copying pages is not what costs, so #64
   stays in *Later* (its ideas: no own copy of the base in `IncrementalDocument`, PDFium reading the file). Note for the
   recovery copy (#62): a large inserted set makes every snapshot large.
+- 2026-12-10: **Phase 2 closed** (v0.5.1): #70 – a Hand click asks the worker whether the page has comments (`Request::AnnotCount`)
+  before it reads the file for the list; #67 – a pointer press takes the position where the button went down
+  (`press_origin`); the bug itself was never reproduced (live attempts with a one-line page, slow and fast drags).
 - 2026-12-10: **Replies and review states** (#69): Reply and Set state (Accepted / Rejected / Cancelled / Completed) in the
   Comments pane, written as `/IRT` replies; verified in the running program, saved dictionary read back.
 - 2026-12-10: **Print filled forms** (#41): a document with a form prints from a flattened copy (PDFium draws fields only

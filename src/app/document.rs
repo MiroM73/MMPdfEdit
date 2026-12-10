@@ -65,6 +65,11 @@ pub(in crate::app) struct DocView {
     pub edit: crate::editing::DocEdit,
     /// A click of the Hand tool that waits for the Comments pane's list of the file (#68).
     pub pick_waiting: Option<crate::tools::PagePos>,
+    /// Whether a page has comments, as far as it was asked (#70): a click on a page without any
+    /// does not read the file.
+    pub comment_pages: HashMap<usize, bool>,
+    /// A click that waits for that answer.
+    pub count_waiting: Option<crate::tools::PagePos>,
     /// The document has form fields to fill (#15): their list is read from the file at once.
     pub has_form: bool,
 }
@@ -299,6 +304,8 @@ impl DocView {
             revisions: HashMap::new(),
             edit: Default::default(),
             pick_waiting: None,
+            comment_pages: HashMap::new(),
+            count_waiting: None,
             has_form: false,
         }
     }
@@ -454,6 +461,9 @@ impl App {
                 Response::Thumbnail { spec, result } => self.thumb_rendered(ctx, spec, result),
                 Response::Outline { doc, result } => self.outline_received(doc, result),
                 Response::PageText { doc, page, result } => self.text_received(doc, page, result),
+                Response::AnnotCount { doc, page, result } => {
+                    self.annotation_counted(doc, page, result)
+                }
                 Response::CopiedText {
                     doc,
                     copy,

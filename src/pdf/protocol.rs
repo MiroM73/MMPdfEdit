@@ -65,6 +65,13 @@ pub enum Request {
         doc: DocId,
         page: usize,
     },
+    /// Whether a page has comments on it (annotations that are not links, popups or form fields):
+    /// a click of the Hand tool reads the whole file for the list of comments only when it has
+    /// (#70).
+    AnnotCount {
+        doc: DocId,
+        page: usize,
+    },
     /// The text of the characters `from..=to` of a page and the rectangles of its lines, for copying
     /// or marking a selection that spans more pages than the UI keeps; one job per page, `copy` is
     /// the id of the copy.
@@ -177,6 +184,7 @@ impl Request {
             Self::Render(spec) | Self::Thumbnail(spec) => Some(spec.doc),
             Self::Outline { doc }
             | Self::PageText { doc, .. }
+            | Self::AnnotCount { doc, .. }
             | Self::CopyText { doc, .. }
             | Self::Find { doc, .. } => Some(*doc),
             _ => None,
@@ -211,6 +219,12 @@ pub enum Response {
         doc: DocId,
         page: usize,
         result: Result<PageText, PdfError>,
+    },
+    AnnotCount {
+        doc: DocId,
+        page: usize,
+        /// How many comments the page has.
+        result: Result<usize, PdfError>,
     },
     CopiedText {
         doc: DocId,
@@ -280,6 +294,11 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
             result: Err(error),
         }),
         Request::PageText { doc, page } => Some(Response::PageText {
+            doc: *doc,
+            page: *page,
+            result: Err(error),
+        }),
+        Request::AnnotCount { doc, page } => Some(Response::AnnotCount {
             doc: *doc,
             page: *page,
             result: Err(error),

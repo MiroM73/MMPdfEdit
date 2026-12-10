@@ -580,3 +580,22 @@ fn inserting_pages_in_the_worker_and_after_a_cache_trim() {
     assert_eq!(width_of(&backend, 1, 4), 130.0);
     let _ = std::fs::remove_file(&path);
 }
+
+/// A page without comments is told so without reading the file (#70); one with a text box says 1.
+#[test]
+fn a_page_says_whether_it_has_comments() {
+    let _engine = lock_engine();
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    let temp = Temp::new("count");
+    backend.open(1, &temp.0, None).unwrap();
+    assert_eq!(backend.annotation_count(1, 0), Ok(0));
+    assert!(backend.annotation_count(1, 5).is_err());
+    backend
+        .edit_install(1, load_file(&temp.0, None).unwrap())
+        .unwrap();
+    backend.edit(1, &add("x")).unwrap();
+    assert_eq!(backend.annotation_count(1, 0), Ok(1));
+    backend.close(1);
+}

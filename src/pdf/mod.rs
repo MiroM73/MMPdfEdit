@@ -181,6 +181,12 @@ pub trait PdfBackend {
     /// without text (a scan).
     fn page_text(&mut self, doc: DocId, page: usize) -> Result<text::PageText, PdfError>;
 
+    /// How many comments a page has: annotations that are not links, popups or form fields.
+    /// Without an answer of its own a backend says "some", so the list is read.
+    fn annotation_count(&mut self, _doc: DocId, _page: usize) -> Result<usize, PdfError> {
+        Ok(1)
+    }
+
     /// Starts a print job of an open document: opens the printer and the document in the spooler.
     /// The pages follow with [`print_page`](Self::print_page), the end with
     /// [`print_end`](Self::print_end) (or [`print_abort`](Self::print_abort)).

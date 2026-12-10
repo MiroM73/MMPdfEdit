@@ -63,8 +63,7 @@ Released in v0.1.0; the open issues below are left for when they fit or start to
 | #59 | Status bar: long messages run under the page navigation and zoom controls | done |
 
 ## Phase 2 – writing and page order
-The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0.5.0). The phase is **not** closed: #67 and #70
-(small bugs / speed of the first click) and the form follow-ups #75–#77 are open.
+The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0.5.0). With #67 and #70 (v0.5.1) the phase is done; the form follow-ups #75–#77 stay open as later work.
 
 | Issue | What | Status |
 |-------|------|--------|
@@ -72,10 +71,10 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #14 | Incremental save of standard annotations, Save / Save As (plan: `docs/issues/13-save.md`; release after it) | done |
 | #13 | Highlight, Underline, Strikeout, Sticky Note + Comments pane (plan: `docs/issues/12-markup-annotations.md`) | done |
 | #66 | Underline / Strikeout on text that runs downwards on screen: one line along the text | done |
-| #67 | Highlight tool: a drag from the first character of a line leaves it out | open |
+| #67 | Highlight tool: a drag from the first character of a line leaves it out | done (v0.5.1; never reproduced, the press now uses the position where the button went down) |
 | #68 | Comments: pick and delete comments with the Hand tool too | done |
 | #69 | Comments: reply to a comment and set a review state | done (v0.5.0) |
-| #70 | Hand tool: the first click reads the whole file for the list of comments, also on a page without any | open |
+| #70 | Hand tool: the first click reads the whole file for the list of comments, also on a page without any | done (v0.5.1) |
 | #15 | Fill existing forms (values written as `/V` + generated `/AP` by the edit session; plan: `docs/issues/14-forms.md`) | done (v0.5.0) |
 | #75 | Forms: multi-select list boxes, visible combo arrow, keyboard use of buttons | open |
 | #76 | Forms: JavaScript of a form (format, validate, calculate) | open |

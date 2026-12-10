@@ -217,8 +217,15 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
     let mut events = Vec::new();
     let shift = ui.input(|i| i.modifiers.shift);
     let scale = pages.first().map_or(1.0, |p| p.scale);
+    // Where the button went down, not where the pointer is when the frame is handled: a quick
+    // drag has moved on by then, and a drag from the first character of a line would start at the
+    // second (#67).
+    let pressed_at = ui
+        .input(|i| i.pointer.press_origin())
+        .filter(|pos| response.rect.contains(*pos) && response.hover_pos().is_some())
+        .or_else(|| response.hover_pos());
     if ui.input(|i| i.pointer.primary_pressed())
-        && let Some(pos) = response.hover_pos()
+        && let Some(pos) = pressed_at
     {
         events.push(PointerEvent {
             kind: PointerKind::Press,

@@ -370,6 +370,27 @@ impl PdfBackend for PdfiumBackend {
         text
     }
 
+    fn annotation_count(&mut self, doc: DocId, page: usize) -> Result<usize, PdfError> {
+        let document = self.docs.get(&doc).ok_or(PdfError::NoSuchTarget)?;
+        let page = document
+            .pages()
+            .get(i32::try_from(page).map_err(|_| PdfError::NoSuchTarget)?)
+            .map_err(|_| PdfError::NoSuchTarget)?;
+        let count = page
+            .annotations()
+            .iter()
+            .filter(|a| {
+                !matches!(
+                    a.annotation_type(),
+                    PdfPageAnnotationType::Link
+                        | PdfPageAnnotationType::Popup
+                        | PdfPageAnnotationType::Widget
+                )
+            })
+            .count();
+        Ok(count)
+    }
+
     #[cfg(windows)]
     fn print_start(
         &mut self,

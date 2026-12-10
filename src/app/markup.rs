@@ -107,9 +107,49 @@ impl App {
     /// file is asked for and the click is resolved when it is there (`comments_frame`), so the
     /// file is not prepared for editing.
     pub(in crate::app) fn pick_listed(&mut self, at: PagePos) {
-        if let Some(doc) = self.doc_mut() {
-            doc.pick_waiting = Some(at);
+        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+            return;
+        };
+        // Whether the page has comments at all is cheap to ask; the list reads the whole file.
+        if doc.pane.comments == CommentList::Unknown {
+            match doc.comment_pages.get(&at.page) {
+                Some(false) => return,
+                Some(true) => {}
+                None => {
+                    doc.count_waiting = Some(at);
+                    self.pdf.annotation_count(doc.id, at.page);
+                    return;
+                }
+            }
         }
+        doc.pick_waiting = Some(at);
         self.want_comments();
+    }
+
+    /// The answer to "does this page have comments": the click that waited for it goes on with
+    /// the list of the file, or ends.
+    pub(in crate::app) fn annotation_counted(
+        &mut self,
+        id: DocId,
+        page: usize,
+        result: Result<usize, PdfError>,
+    ) {
+        let Some(doc) = self
+            .tabs
+            .iter_mut()
+            .filter_map(|t| t.doc.as_mut())
+            .find(|d| d.id == id)
+        else {
+            return;
+        };
+        // A failed question is "some": the list answers it.
+        let some = result.map_or(true, |n| n > 0);
+        doc.comment_pages.insert(page, some);
+        if doc.count_waiting.is_some_and(|at| at.page == page) {
+            let at = doc.count_waiting.take();
+            if some && let Some(at) = at {
+                self.pick_listed(at);
+            }
+        }
     }
 }

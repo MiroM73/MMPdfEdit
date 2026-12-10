@@ -799,6 +799,12 @@ The plan is in `docs/issues/12-markup-annotations.md`.
   still shown); time in local time; `/M` is the time of the session's change only while the value differs from
   the file (undo back to the file shows the file's time).
 
+### Hand click on a page without comments (issue #70)
+
+`App::pick_listed` first asks `Request::AnnotCount` (`PdfBackend::annotation_count`: annotations that are not links,
+popups or widgets; the default says 1) and keeps the answer per page in `DocView::comment_pages`; the list of the file
+(`want_comments`) is read only for a page that has comments. Form documents read it at open anyway (#15).
+
 ### Replies and review states (issue #69)
 
 - `StickyNote::state` (`/State`, empty for a plain note) and `StickyNote::parent` (the key of the annotation a **new**
