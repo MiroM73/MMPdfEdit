@@ -265,3 +265,126 @@ fn signatures_are_counted() {
     let plain = saved(super::tests::document(1, 0));
     assert_eq!(clean(&plain, None, None).unwrap().signatures, 0);
 }
+
+/// Three pages of a tagged file: the structure element of each has a text of its own, the one of
+/// page 2 a secret.
+fn tagged() -> Vec<u8> {
+    let mut doc = super::tests::document(3, 0);
+    let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    let tree = doc.new_object_id();
+    let top = doc.new_object_id();
+    let mut kids = Vec::new();
+    for (n, page) in pages.iter().enumerate() {
+        let mut element = dictionary! {
+            "Type" => "StructElem", "S" => "Figure", "P" => top, "Pg" => *page, "K" => 0,
+            "Alt" => Object::string_literal(format!("ALT-{}", n + 1)),
+        };
+        if n == 1 {
+            element.set("ActualText", Object::string_literal("TAG-SECRET"));
+        }
+        kids.push(Object::Reference(doc.add_object(element)));
+        doc.get_dictionary_mut(*page)
+            .unwrap()
+            .set("StructParents", n as i64);
+    }
+    let parents: Vec<Object> = kids
+        .iter()
+        .enumerate()
+        .flat_map(|(n, kid)| [Object::Integer(n as i64), Object::Array(vec![kid.clone()])])
+        .collect();
+    doc.objects.insert(
+        top,
+        dictionary! { "Type" => "StructElem", "S" => "Document", "P" => tree, "K" => kids }.into(),
+    );
+    doc.objects.insert(
+        tree,
+        dictionary! {
+            "Type" => "StructTreeRoot", "K" => top,
+            "ParentTree" => dictionary! { "Nums" => parents },
+        }
+        .into(),
+    );
+    let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    let mut catalog = doc.catalog().unwrap().clone();
+    catalog.set("StructTreeRoot", tree);
+    doc.objects.insert(root, Object::Dictionary(catalog));
+    saved(doc)
+}
+
+#[test]
+fn the_structure_of_a_deleted_page_is_not_in_the_cleaned_copy() {
+    let base = tagged();
+    let mut s = session(&base, None);
+    s.apply_pages(&PageOp::Delete { pages: vec![1] }).unwrap();
+    let file = whole(&mut s);
+    // A plain save keeps it.
+    assert!(holds(&file, "TAG-SECRET"));
+    for (name, out) in [
+        ("cleaned", clean(&file, None, None).unwrap().bytes),
+        (
+            "extracted",
+            clean(&base, None, Some(&[0, 2])).unwrap().bytes,
+        ),
+    ] {
+        assert!(!holds(&out, "TAG-SECRET"), "{name} copy has the secret");
+        assert!(!holds(&out, "ALT-2"), "{name} copy has the alt text");
+        assert!(holds(&out, "ALT-1") && holds(&out, "ALT-3"), "{name}");
+        // The document element lists the two that are left.
+        let doc = Document::load_mem(&out).unwrap();
+        let tree = doc.catalog().unwrap().get(b"StructTreeRoot").unwrap();
+        let tree = doc.dereference(tree).unwrap().1.as_dict().unwrap();
+        let top = doc.dereference(tree.get(b"K").unwrap()).unwrap().1;
+        let kids = top
+            .as_dict()
+            .unwrap()
+            .get(b"K")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(kids.len(), 2, "{name}");
+        assert_eq!(session(&out, None).page_count(), 2, "{name}");
+    }
+}
+
+#[test]
+fn a_structure_tree_that_loops_or_has_nothing_kept_does_not_hang_or_lose_what_stays() {
+    // Everything of the tree stays when no page goes.
+    let base = tagged();
+    let out = clean(&base, None, None).unwrap().bytes;
+    assert!(holds(&out, "TAG-SECRET") && holds(&out, "ALT-1"));
+    // An element that is its own child.
+    let mut doc = Document::load_mem(&base).unwrap();
+    let element = doc
+        .objects
+        .iter()
+        .find(|(_, o)| matches!(o, Object::Dictionary(d) if d.has(b"ActualText")))
+        .map(|(&id, _)| id)
+        .unwrap();
+    doc.get_dictionary_mut(element)
+        .unwrap()
+        .set("K", vec![Object::Reference(element)]);
+    let out = clean(&saved(doc), None, Some(&[0])).unwrap().bytes;
+    assert_eq!(session(&out, None).page_count(), 1);
+}
+
+#[test]
+fn an_element_with_content_on_a_kept_page_stays_with_its_text() {
+    // The element of page 2 also marks content on page 3 (a figure that runs over a page break).
+    let mut doc = Document::load_mem(&tagged()).unwrap();
+    let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    let element = doc
+        .objects
+        .iter()
+        .find(|(_, o)| matches!(o, Object::Dictionary(d) if d.has(b"ActualText")))
+        .map(|(&id, _)| id)
+        .unwrap();
+    doc.get_dictionary_mut(element).unwrap().set(
+        "K",
+        vec![
+            Object::Integer(0),
+            dictionary! { "Type" => "MCR", "Pg" => pages[2], "MCID" => 1 }.into(),
+        ],
+    );
+    let out = clean(&saved(doc), None, Some(&[0, 2])).unwrap().bytes;
+    assert!(holds(&out, "TAG-SECRET"), "it still describes page 3");
+}

@@ -36,8 +36,9 @@ document is not changed and stays as it was (a document with unsaved changes is 
 - **Signatures** cannot survive: the copy is written again, so the signed bytes are gone. The copy is made
   first and, when the file has signatures, the program **asks before it writes anything** (how many would be
   invalid); *No* leaves nothing behind. The original file is not touched either way.
-- A **tagged PDF** keeps the structure elements of deleted pages with their own text (`/ActualText`, `/Alt`):
-  a known limit (#74).
+- In a **tagged PDF** a structure element whose page is gone and that has no content or child element left on a
+  kept page is removed with its own text (`/ActualText`, `/Alt`, `/E`, `/T`); an element that still describes
+  something on a kept page stays with its text.
 - The copy needs memory for the document about three times (the file, its objects, the copy): a very large
   scan takes a moment and is made on a thread of its own.
 - A damaged file (its table had to be rebuilt) is refused: what was left behind cannot be told apart.

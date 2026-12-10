@@ -6,7 +6,7 @@
 //! Pure and independent of the engine: `bytes` is the file as it stands now (the base followed by
 //! the update of a session, which lopdf reads across `/Prev`).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId, SaveOptions};
 
@@ -20,6 +20,9 @@ const LISTS: [&[u8]; 4] = [b"Kids", b"Annots", b"Fields", b"K"];
 
 /// How deep a tree of form fields may be before it counts as a cycle.
 const MAX_FIELD_DEPTH: usize = 64;
+
+/// How deep the structure tree of a tagged PDF may be before it counts as a cycle.
+const MAX_STRUCT_DEPTH: usize = 256;
 
 /// A cleaned copy.
 #[derive(Debug, PartialEq)]
@@ -68,6 +71,7 @@ pub fn clean(
 
     let mut dead = dead_objects(&doc, &pages);
     empty_fields(&doc, &mut dead);
+    dead_structure(&doc, &mut dead);
     for object in doc.objects.values_mut() {
         scrub(object, &dead, b"");
     }
@@ -250,6 +254,124 @@ fn field_is_gone(doc: &Document, id: ObjectId, dead: &mut HashSet<ObjectId>, dep
         dead.insert(id);
     }
     !left
+}
+
+/// The structure elements of a tagged PDF that have nothing left to describe: an element whose page
+/// is gone and whose content and child elements are all gone too (#74). It may carry text of its
+/// own (`/ActualText`, `/Alt`, `/E`, `/T`) that would otherwise stay in the copy.
+fn dead_structure(doc: &Document, dead: &mut HashSet<ObjectId>) {
+    let Some(root) = doc
+        .catalog()
+        .ok()
+        .and_then(|catalog| catalog.get(b"StructTreeRoot").ok())
+        .and_then(|root| match root {
+            Object::Reference(id) => doc.get_dictionary(*id).ok(),
+            other => other.as_dict().ok(),
+        })
+    else {
+        return;
+    };
+    let mut memo = HashMap::new();
+    for item in children(doc, root) {
+        if let Object::Reference(id) = item {
+            element_is_gone(doc, id, None, dead, &mut memo, 0);
+        }
+    }
+}
+
+/// The items of the `/K` of a structure element or of the tree root, one by one.
+fn children(doc: &Document, dict: &Dictionary) -> Vec<Object> {
+    match dict.get(b"K") {
+        Ok(Object::Array(items)) => items.clone(),
+        Ok(Object::Reference(id)) => match doc.get_object(*id) {
+            Ok(Object::Array(items)) => items.clone(),
+            Ok(_) => vec![Object::Reference(*id)],
+            Err(_) => Vec::new(),
+        },
+        Ok(other) => vec![other.clone()],
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Whether the structure element `id` is gone: its page is, and so is everything below it. A gone
+/// element is added to `dead`. `page` is the page of the element above (`/Pg` is inherited by the
+/// content of the elements below). What cannot be told is kept.
+fn element_is_gone(
+    doc: &Document,
+    id: ObjectId,
+    page: Option<ObjectId>,
+    dead: &mut HashSet<ObjectId>,
+    memo: &mut HashMap<ObjectId, bool>,
+    depth: usize,
+) -> bool {
+    if dead.contains(&id) {
+        return true;
+    }
+    if let Some(&known) = memo.get(&id) {
+        return known;
+    }
+    if depth >= MAX_STRUCT_DEPTH {
+        return false;
+    }
+    // A cycle meets itself here and is kept.
+    memo.insert(id, false);
+    let Ok(dict) = doc.get_dictionary(id) else {
+        return false;
+    };
+    let page = dict
+        .get(b"Pg")
+        .ok()
+        .and_then(|pg| pg.as_reference().ok())
+        .or(page);
+    let page_gone = page.is_some_and(|page| dead.contains(&page));
+    let items = children(doc, dict);
+    let mut all_gone = if items.is_empty() { page_gone } else { true };
+    // Every child is visited: one that stays does not keep the others from being found gone.
+    for item in &items {
+        let item_gone = match item {
+            // A marked content id: the content is on the page of the element.
+            Object::Integer(_) => page_gone,
+            Object::Reference(kid) => match doc.get_dictionary(*kid) {
+                Ok(kid_dict) => match kid_dict.get(b"Type").and_then(Object::as_name) {
+                    Ok(b"MCR") => reference_is_gone(kid_dict.get(b"Pg"), page, dead),
+                    Ok(b"OBJR") => {
+                        let object = kid_dict.get(b"Obj").ok();
+                        object.is_some_and(|object| gone(object, dead))
+                            || reference_is_gone(kid_dict.get(b"Pg"), page, dead)
+                    }
+                    _ => element_is_gone(doc, *kid, page, dead, memo, depth + 1),
+                },
+                Err(_) => false,
+            },
+            Object::Dictionary(inline) => match inline.get(b"Type").and_then(Object::as_name) {
+                Ok(b"MCR") => reference_is_gone(inline.get(b"Pg"), page, dead),
+                Ok(b"OBJR") => {
+                    inline.get(b"Obj").is_ok_and(|object| gone(object, dead))
+                        || reference_is_gone(inline.get(b"Pg"), page, dead)
+                }
+                _ => false,
+            },
+            _ => false,
+        };
+        all_gone &= item_gone;
+    }
+    memo.insert(id, all_gone);
+    if all_gone {
+        dead.insert(id);
+    }
+    all_gone
+}
+
+/// Whether the page of a content item is gone: its own `/Pg`, else the one of its element.
+fn reference_is_gone(
+    own: Result<&Object, lopdf::Error>,
+    inherited: Option<ObjectId>,
+    dead: &HashSet<ObjectId>,
+) -> bool {
+    match own.ok().and_then(|pg| pg.as_reference().ok()).or(inherited) {
+        Some(page) => dead.contains(&page),
+        None => false,
+    }
 }
 
 fn gone(object: &Object, dead: &HashSet<ObjectId>) -> bool {

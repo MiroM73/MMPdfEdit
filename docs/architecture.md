@@ -942,7 +942,10 @@ Issue #60 says "warn first": the thread cleans in memory, and when there are sig
 `CopyEvent::Signed` and **waits** for the answer of the UI (`rfd::MessageDialog`, Yes / No) before it writes
 anything. A form field whose widgets are all gone is dead too (`empty_fields`, bottom-up), or its `/V` would stay
 reachable from `/Fields`; `Names` / `Nums` are not lists (their pairs stay pairs, a dead destination becomes
-`[null /Fit]`).
+`[null /Fit]`). In a tagged PDF a structure element is dead too when its page is dead and every content item and child
+element below it is (`dead_structure` / `element_is_gone`, #74): bottom-up with the page inherited from the element
+above, every child visited (one that stays must not hide the others), memoised per element, depth-capped; an element
+with a marked-content reference on a kept page stays with its `/ActualText` / `/Alt`.
 `app/saving.rs`: a `Job` with `derive` is not a save: after the worker's `Snapshot` (base + tail + the password
 of an encrypted file, `Secret` with a redacted `Debug`; a document that was never edited carries its path and
 stamp instead, and the thread reads the file – never the PDF worker) a thread concatenates, cleans and writes the new file with `save::write`
