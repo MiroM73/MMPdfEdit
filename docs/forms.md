@@ -40,6 +40,5 @@ printed. Measured with "Microsoft Print to PDF" (test `form_fields_print_without
   calculation order `/AcroForm /CO`) is marked: the status bar shows **⚠ Scripts are not run** as long as the
   document is shown (hover: what it means), and says so once when the document is opened. Recognising the common
   Acrobat patterns without a script engine is #78; an embedded engine is not planned (size and safety).
-- A document whose permissions forbid *filling in forms* (and annotations) is shown read-only. Page turns made in
-  the program make the fields of that page read-only (their positions are those of the file).
+- A document whose permissions forbid *filling in forms* (and annotations) is shown read-only.
 - XFA forms (Adobe LiveCycle) are not supported.

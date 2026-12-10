@@ -1020,7 +1020,7 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
 - **Scripts notice** (#76): `form::has_scripts` (pure; only for a file that has an `/AcroForm`) looks for `/Names /JavaScript`, a catalog `/AA`, a non-empty `/AcroForm /CO`, any dictionary with `/S /JavaScript` and any widget with `/AA`. `list_file` stores the result in `Listing::scripts`; `comments_listed` sets `DocView::scripts` (kept, also when the session's list replaces the file's) and says it once with `info`; `status_messages` draws the persistent marker.
 - **Apply rules** (`EditSession::apply`): a field is never deleted or added, only `value`, `checked` and `font`
   change (`Field::same_widget`), a text longer than `/MaxLen` or a choice that is not listed (not editable combo) is
-  refused, a drawn value needs its font. A page turned in the session makes its widgets `View` like any annotation.
+  refused, a drawn value needs its font. A page turned in the session does not stop fields (#77): the entry keeps the place of the file's page, `EditSession::field_shown` gives the rect in the geometry of the page as shown (`annotations()` and the `Applied` answer), `apply` puts the entry's rect on an incoming field before comparing (also an undo from before a turn) and skips the turn check for fields, since the write never uses the place.
 - **Writing** (`edit/fields.rs`, `form_ap.rs`): `tail()` writes a changed widget as its dictionary with a new `/AS`
   (buttons; a missing on-state stream is drawn by `check_mark`) or `/AP /N` (text, combo, list: the embedded font of
   `appearance.rs`, `/DA` size or auto fit, `/Q`, `/MK` colours, border width, multi-line wrapping, comb cells,

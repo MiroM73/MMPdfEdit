@@ -676,12 +676,33 @@ impl EditSession {
                 let page = self.view_of(e.page)?;
                 let mut listed = e.listed(key)?;
                 listed.annot.set_page(page);
-                if self.state.turn_of(e.page) != e.turn {
+                if matches!(listed.annot, Annot::Field(_)) {
+                    // A field is only filled, its place is never written: it is shown where the
+                    // turned page has it (#77).
+                    listed.annot = self.field_shown(e, listed.annot);
+                } else if self.state.turn_of(e.page) != e.turn {
                     listed.access = Access::View;
                 }
                 Some(listed)
             })
             .collect()
+    }
+
+    /// A field of the file where the page as shown has it: its `/Rect` in the geometry of the page
+    /// turned in this session (an entry keeps the place on the page of the file).
+    fn field_shown(&self, entry: &Entry, annot: Annot) -> Annot {
+        let Annot::Field(mut field) = annot else {
+            return annot;
+        };
+        let rect = entry
+            .slot
+            .as_ref()
+            .and_then(|s| s.dict.get(b"Rect").ok())
+            .and_then(|o| parse::rectangle(self.inc.get_prev_documents(), o));
+        if let Some(rect) = rect {
+            field.rect = self.shown_geometry(entry.page).rect_to_view(rect);
+        }
+        Annot::Field(field)
     }
 
     /// Who made an annotation and when it was changed last, as the update writes it.
@@ -753,10 +774,19 @@ impl EditSession {
         if let Some(annot) = after.as_mut() {
             annot.set_page(slot);
         }
+        // The UI knows a field where the shown page has it (#77, also an undo from before a turn);
+        // the entry keeps the place of the file.
+        if let (Some(Annot::Field(now)), Some(Annot::Field(have))) =
+            (after.as_mut(), entry.and_then(|e| e.current.as_ref()))
+        {
+            now.rect = have.rect;
+        }
         // The positions of an annotation are those of its page as it was turned when it was made:
         // on a page turned otherwise it can only be looked at. (An undo meets the page as it was
         // when the step was made.)
+        // (A field is no such annotation: its place is never written.)
         if entry.is_some_and(|e| self.state.turn_of(slot) != e.turn)
+            && !matches!(original, Some(Annot::Field(_)))
             && entry.is_none_or(|e| e.current.as_ref() != after.as_ref())
         {
             return Err(EditError::NotEditable);
@@ -873,7 +903,10 @@ impl EditSession {
         let shown = |annot: Option<Annot>| {
             annot.map(|mut a| {
                 a.set_page(page);
-                a
+                match self.entries.get(&key) {
+                    Some(e) => self.field_shown(e, a),
+                    None => a,
+                }
             })
         };
         Ok(Applied {

@@ -414,3 +414,42 @@ fn scripts_of_a_form_are_found() {
         .set("CO", vec![Object::Reference(widget)]);
     assert!(crate::pdf::form::has_scripts(&doc));
 }
+
+/// #77: the fields of a page turned in the session are shown where the turned page has them, stay
+/// fillable, and the value is written for the file's page; undo across the turn works.
+#[test]
+fn fields_of_a_turned_page_are_filled_where_the_page_shows_them() {
+    let mut s = session(&form(false), None);
+    let (key, upright) = named(&s, "name").remove(0);
+    let turn = |quarters| PageOp::Rotate {
+        pages: vec![0],
+        quarters,
+    };
+    s.apply_pages(&turn(1)).unwrap();
+    let listed = s.annotations().into_iter().find(|l| l.key == key).unwrap();
+    assert_eq!(listed.access, Access::Full, "a field stays fillable");
+    let Annot::Field(turned) = &listed.annot else {
+        panic!("{listed:?}");
+    };
+    // The page is 300 x 200 (crop 280 x 180) upright, 180 x 280 turned: the box moved.
+    assert_ne!(turned.rect, upright.rect);
+    assert!(
+        turned.rect.x1 <= 180.5 && turned.rect.y1 <= 280.5,
+        "{turned:?}"
+    );
+    // Filled with the rect the UI has (the turned one); the answer is in that frame too.
+    let done = s.apply(Some(key), Some(with_value(turned, "Ann"))).unwrap();
+    let Some(Annot::Field(after)) = &done.after else {
+        panic!("{done:?}");
+    };
+    assert_eq!((after.rect, after.value.as_str()), (turned.rect, "Ann"));
+    // Turned back, the same field is where the file has it; an undo with the old rect works.
+    s.apply_pages(&turn(-1)).unwrap();
+    s.apply(Some(key), done.before.clone()).unwrap();
+    s.apply(Some(key), done.after.clone()).unwrap();
+    let bytes = whole(&mut s);
+    let (doc, _) = read_document(&bytes, None).unwrap();
+    assert_eq!(value_of(&doc, "name").as_deref(), Some("Ann"));
+    let after = session(&bytes, None);
+    assert_eq!(named(&after, "name")[0].1.rect, upright.rect);
+}
