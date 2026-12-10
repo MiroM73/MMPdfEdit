@@ -8,7 +8,9 @@
 //! A page that came from another file has no label here; it continues the label of the page before
 //! it (a decimal 1 when it is the first page), so a tree never has a hole.
 
-use lopdf::{Dictionary, Document, Object, StringFormat};
+use std::collections::HashSet;
+
+use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat};
 
 /// How deep a number tree may be before it counts as damaged (a cycle).
 const MAX_DEPTH: usize = 16;
@@ -145,7 +147,7 @@ pub fn read(doc: &Document) -> Result<Option<Vec<Range>>, ()> {
         return Ok(None);
     };
     let mut entries: Vec<(i64, Dictionary)> = Vec::new();
-    collect(doc, root, 0, &mut entries)?;
+    collect(doc, root, 0, &mut HashSet::new(), &mut entries)?;
     entries.sort_by_key(|(index, _)| *index);
     entries.dedup_by_key(|(index, _)| *index);
     let mut ranges = Vec::with_capacity(entries.len());
@@ -186,9 +188,17 @@ fn collect(
     doc: &Document,
     node: &Object,
     depth: usize,
+    seen: &mut HashSet<ObjectId>,
     out: &mut Vec<(i64, Dictionary)>,
 ) -> Result<(), ()> {
     if depth > MAX_DEPTH {
+        return Err(());
+    }
+    // A number tree is a tree: a node that is reached twice (a cycle, or a file that makes the walk
+    // exponential) is damaged.
+    if let Object::Reference(id) = node
+        && !seen.insert(*id)
+    {
         return Err(());
     }
     let node = deref(doc, node)?.as_dict().map_err(|_| ())?;
@@ -208,7 +218,7 @@ fn collect(
     }
     if let Ok(kids) = node.get(b"Kids") {
         for kid in deref(doc, kids)?.as_array().map_err(|_| ())? {
-            collect(doc, kid, depth + 1, out)?;
+            collect(doc, kid, depth + 1, seen, out)?;
         }
     }
     Ok(())
@@ -429,6 +439,18 @@ mod tests {
             Object::Dictionary(dictionary! { "Kids" => vec![Object::Reference(looped)] }),
         );
         catalog.set("PageLabels", Object::Reference(looped));
+        doc.objects.insert(root, Object::Dictionary(catalog));
+        assert_eq!(read(&doc), Err(()));
+    }
+
+    #[test]
+    fn a_node_that_is_reached_twice_is_damaged() {
+        let mut doc = catalog_with(Object::Null);
+        let leaf = doc.add_object(dictionary! { "Nums" => Vec::<Object>::new() });
+        let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+        let mut catalog = doc.catalog().unwrap().clone();
+        let twice = vec![Object::Reference(leaf), Object::Reference(leaf)];
+        catalog.set("PageLabels", dictionary! { "Kids" => twice });
         doc.objects.insert(root, Object::Dictionary(catalog));
         assert_eq!(read(&doc), Err(()));
     }

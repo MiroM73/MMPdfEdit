@@ -100,7 +100,18 @@ pub(super) fn modern(mut doc: Document) -> Vec<u8> {
 }
 
 pub(super) fn encrypted(aes256: bool, user: &str, permissions: Permissions) -> Vec<u8> {
+    encrypted_with(aes256, user, permissions, |_| {})
+}
+
+/// As `encrypted`; `prepare` changes the plain document before it is encrypted.
+pub(super) fn encrypted_with(
+    aes256: bool,
+    user: &str,
+    permissions: Permissions,
+    prepare: impl FnOnce(&mut Document),
+) -> Vec<u8> {
     let mut doc = document(2, 0);
+    prepare(&mut doc);
     let key = [9u8; 32];
     let filter: Arc<dyn CryptFilter> = if aes256 {
         Arc::new(Aes256CryptFilter)
