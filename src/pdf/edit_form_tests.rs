@@ -453,3 +453,134 @@ fn fields_of_a_turned_page_are_filled_where_the_page_shows_them() {
     let after = session(&bytes, None);
     assert_eq!(named(&after, "name")[0].1.rect, upright.rect);
 }
+
+/// #77: a widget turned against its page (`/MK /R`) is fillable; its appearance is drawn upright
+/// in a box with the sides swapped and turned by `/Matrix`.
+#[test]
+fn a_rotated_widget_gets_a_turned_appearance() {
+    for (turn, matrix, swapped) in [
+        (90, [0.0, 1.0, -1.0, 0.0, 180.0, 0.0], true),
+        (180, [-1.0, 0.0, 0.0, -1.0, 180.0, 25.0], false),
+        (270, [0.0, -1.0, 1.0, 0.0, 0.0, 25.0], true),
+    ] {
+        let (mut doc, _) = read_document(&form(false), None).unwrap();
+        let widget = doc
+            .objects
+            .iter()
+            .find_map(|(id, o)| {
+                let d = o.as_dict().ok()?;
+                (d.get(b"T").ok()? == &Object::string_literal("name")).then_some(*id)
+            })
+            .unwrap();
+        doc.get_object_mut(widget)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("MK", dictionary! { "R" => turn });
+        let mut s = session(&saved(doc), None);
+        let (key, field) = named(&s, "name").remove(0);
+        // The text field is 180 x 25.
+        s.apply(Some(key), Some(with_value(&field, "Ann"))).unwrap();
+        let bytes = whole(&mut s);
+        let (doc, _) = read_document(&bytes, None).unwrap();
+        let ap = node(&doc, "name")
+            .get(b"AP")
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .get(b"N")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+        let stream = doc.get_object(ap).unwrap().as_stream().unwrap();
+        let numbers = |key: &[u8]| -> Vec<f32> {
+            stream
+                .dict
+                .get(key)
+                .unwrap()
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|o| o.as_float().unwrap())
+                .collect()
+        };
+        assert_eq!(numbers(b"Matrix"), matrix, "turn {turn}");
+        let bbox = numbers(b"BBox");
+        let want = if swapped {
+            [0.0, 0.0, 25.0, 180.0]
+        } else {
+            [0.0, 0.0, 180.0, 25.0]
+        };
+        assert_eq!(bbox, want, "turn {turn}");
+        assert_eq!(value_of(&doc, "name").as_deref(), Some("Ann"));
+    }
+}
+
+/// #77: a widget with `/MK /R` on a page the file turns by the same angle reads upright and starts
+/// where the text starts (`/Q` 0: the left end of the box on the screen). What PDFium draws of the
+/// filled value is compared with the box the session lists: a wrong `/Matrix` lays the text on
+/// its side (too tall), a flipped one starts at the other end.
+#[test]
+fn a_rotated_widget_on_a_turned_page_reads_upright() {
+    for (angle, rect) in [
+        (90, [30, 20, 55, 180]),
+        (180, [30, 20, 200, 45]),
+        (270, [30, 20, 55, 180]),
+    ] {
+        let (mut doc, _) = read_document(&form(false), None).unwrap();
+        let page = doc.get_pages()[&1];
+        let widget = doc
+            .objects
+            .iter()
+            .find_map(|(id, o)| {
+                let d = o.as_dict().ok()?;
+                (d.get(b"T").ok()? == &Object::string_literal("name")).then_some(*id)
+            })
+            .unwrap();
+        doc.get_object_mut(page)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Rotate", angle);
+        let dict = doc.get_object_mut(widget).unwrap().as_dict_mut().unwrap();
+        dict.set(
+            "Rect",
+            rect.iter().map(|&v| v.into()).collect::<Vec<Object>>(),
+        );
+        dict.set("MK", dictionary! { "R" => angle });
+        dict.set("Q", 0);
+        let base = saved(doc);
+        let mut s = session(&base, None);
+        let (key, field) = named(&s, "name").remove(0);
+        s.apply(Some(key), Some(with_value(&field, "Hi"))).unwrap();
+        let bytes = whole(&mut s);
+        let (Some(before), Some(after)) = (look(&base, None, 0), look(&bytes, None, 0)) else {
+            return;
+        };
+        let width = 600;
+        let scale = width as f32 / s.view_size(0).unwrap().0;
+        let (box_x0, box_x1) = (field.rect.x0 * scale, field.rect.x1 * scale);
+        let (mut x0, mut x1, mut y0, mut y1) = (usize::MAX, 0, usize::MAX, 0);
+        for (i, (a, b)) in after
+            .drawn
+            .chunks(4)
+            .zip(before.drawn.chunks(4))
+            .enumerate()
+        {
+            if a[0] < 100 && b[0] >= 100 {
+                let (x, y) = (i % width, i / width);
+                (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+            }
+        }
+        assert!(x1 > x0, "{angle}: the value is drawn");
+        assert!(
+            (x1 - x0) > (y1 - y0),
+            "{angle}: wider than tall: {x0}..{x1} x {y0}..{y1}"
+        );
+        let span = box_x1 - box_x0;
+        assert!(
+            x0 as f32 >= box_x0 - 2.0 && (x0 as f32) < box_x0 + span * 0.3,
+            "{angle}: starts at the left end of {box_x0}..{box_x1}, not at {x0}"
+        );
+    }
+}

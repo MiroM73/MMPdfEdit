@@ -1004,7 +1004,7 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
   as the annotations (`scan` numbers widgets too, so `list_file` and `EditSession::load` agree). `Field::group` is
   the object number of the terminal field node: widgets of one field share it. `/FT /Ff /V /DA /Q /Opt /MaxLen` are
   inherited up `/Parent`; the on-state of a button is a key of `/AP /N` (never assumed `Yes`). Push buttons and
-  signatures get no entry; read-only, rotated widgets (`/MK /R`), streams as values are
+  signatures get no entry; read-only widgets and streams as values are
   `Access::View`. `Annot::Field` is not a comment: `DocEdit::comments()` and the pane's list skip it, `hit_in` never
   hits it.
 - **Multi-select list boxes** (#75): `FieldKind::List { multi }` + `Field::selected` (sorted indexes, so two choices with
@@ -1018,6 +1018,7 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
   second click area (above the field's) that opens `choices_menu`.
 - **Keyboard on buttons** (#75): check boxes and radio buttons are focusable click areas (egui: Space / Enter on the focused widget is a click); `tab_order` includes them, a focused button takes Tab with a focus lock filter and passes it on through `tabbed`, the next stop being an editor (`begin_field`) or a button (`request_focus`). `layer` notes the pass in `button_focus_id()` so the viewer does not scroll the page on that Space.
 - **Scripts notice** (#76): `form::has_scripts` (pure; only for a file that has an `/AcroForm`) looks for `/Names /JavaScript`, a catalog `/AA`, a non-empty `/AcroForm /CO`, any dictionary with `/S /JavaScript` and any widget with `/AA`. `list_file` stores the result in `Listing::scripts`; `comments_listed` sets `DocView::scripts` (kept, also when the session's list replaces the file's) and says it once with `info`; `status_messages` draws the persistent marker.
+- **Rotated widgets** (#77, `/MK /R`): `form::widget_turn` reads 0 / 90 / 180 / 270; `fields.rs` draws the appearance (`form_ap::appearance`, `check_mark`) upright in a box of the widget's size with the sides swapped for 90 / 270 and `form_ap::turn_appearance` sets the `/Matrix` ([0 1 -1 0 w 0], [-1 0 0 -1 w h], [0 -1 1 0 0 h]; counterclockwise). Check: the test renders a field on pages with `/Rotate` 90 / 180 / 270 and the same `/MK /R` and asserts the text is wider than tall and starts at the left end of the box on the screen (swapping two matrices fails it; mutation-checked). The egui editor is not turned (egui cannot turn a `TextEdit`), like on a page turned in the session.
 - **Apply rules** (`EditSession::apply`): a field is never deleted or added, only `value`, `checked` and `font`
   change (`Field::same_widget`), a text longer than `/MaxLen` or a choice that is not listed (not editable combo) is
   refused, a drawn value needs its font. A page turned in the session does not stop fields (#77): the entry keeps the place of the file's page, `EditSession::field_shown` gives the rect in the geometry of the page as shown (`annotations()` and the `Applied` answer), `apply` puts the entry's rect on an incoming field before comparing (also an undo from before a turn) and skips the turn check for fields, since the write never uses the place.

@@ -271,15 +271,6 @@ pub fn widget(
         }
         _ => return None,
     };
-    // A widget turned against its page (`/MK /R`) is drawn rotated: only looked at.
-    let turned = get(doc, dict, b"MK")
-        .and_then(|o| o.as_dict().ok())
-        .and_then(|mk| get(doc, mk, b"R"))
-        .and_then(|o| number(doc, o))
-        .is_some_and(|r| r as i64 % 360 != 0);
-    if turned {
-        access = Access::View;
-    }
     let name = chain
         .iter()
         .rev()
@@ -303,6 +294,20 @@ pub fn widget(
         font: String::new(),
     };
     Some((Annot::Field(field), access))
+}
+
+/// How far a widget is turned against its page, `/MK /R`: 0, 90, 180 or 270 degrees
+/// counterclockwise (anything else is no turn). Its appearance then needs a `/Matrix`.
+pub fn widget_turn(doc: &Document, dict: &Dictionary) -> u16 {
+    let turn = get(doc, dict, b"MK")
+        .and_then(|o| o.as_dict().ok())
+        .and_then(|mk| get(doc, mk, b"R"))
+        .and_then(|o| number(doc, o))
+        .map_or(0, |r| (r as i64).rem_euclid(360));
+    match turn {
+        90 | 180 | 270 => turn as u16,
+        _ => 0,
+    }
 }
 
 /// What the appearance of a text or choice field is drawn with, read from the file when it is

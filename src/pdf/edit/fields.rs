@@ -48,7 +48,15 @@ impl EditSession {
             .ok()
             .and_then(|o| parse::rectangle(prev, o))
             .ok_or(EditError::NoSuchTarget)?;
-        let size = (rect.width(), rect.height());
+        // A widget turned against its page (`/MK /R`) is drawn upright in a box with the sides
+        // swapped (90 / 270) and turned by the `/Matrix` of the appearance (#77).
+        let turn = form::widget_turn(prev, &dict);
+        let rect_size = (rect.width(), rect.height());
+        let size = if turn % 180 == 90 {
+            (rect_size.1, rect_size.0)
+        } else {
+            rect_size
+        };
         // `/I` of a list box that allows several choices.
         let mut indexes: Option<Object> = None;
         let value = match &field.kind {
@@ -67,6 +75,7 @@ impl EditSession {
                     .is_some_and(|n| n.has(on.as_bytes()));
                 if field.checked && !drawn {
                     let mark = form_ap::check_mark(update, size);
+                    form_ap::turn_appearance(update, mark, turn, rect_size);
                     let mut normal = dictionary! {};
                     normal.set(on.as_bytes().to_vec(), mark);
                     let mut ap = dictionary! { "N" => normal };
@@ -97,6 +106,7 @@ impl EditSession {
                     .get(&field.font)
                     .ok_or_else(|| EditError::UnknownFont(field.font.clone()))?;
                 let ap = form_ap::appearance(update, field, &look, size, font, embedded);
+                form_ap::turn_appearance(update, ap, turn, rect_size);
                 dict.set("AP", dictionary! { "N" => ap });
                 // Rich text of another program would be shown instead of the value.
                 dict.remove(b"RV");

@@ -32,13 +32,24 @@ flattened (the fields become page content). With *Print annotations* off the cop
 fields, so the fields print either way, the comments only with it on. The highlight of *Highlight Fields* is never
 printed. Measured with "Microsoft Print to PDF" (test `form_fields_print_without_the_comments`).
 
+## Turned pages and turned widgets
+
+- **A page turned in the program** (Organize → Rotate) keeps its fields fillable: they are drawn and clicked where the
+  turned page has them, the value is written for the page of the file.
+- **A widget turned against its page** (`/MK /R` 90 / 180 / 270, typical of landscape forms whose page has `/Rotate`) is
+  filled like any other; its appearance is written upright in a box with the sides swapped and turned by the `/Matrix`
+  of the appearance stream, so PDFium draws the text along the widget (the sign convention is that of the PDF specification and checked by tests that render it for 90 / 180 / 270). On a page where the text lies
+  upright on the screen (`/Rotate` equal to `/MK /R`) the editor matches; when the text lies on its side, the editor box
+  of the typing and the drop-down button of a combo box stay screen-aligned over it (the text is drawn right once it is accepted).
+
 ## What is not done
 
-- Read-only fields, signature fields and push buttons are shown, not changed. A field turned against its page (`/MK /R`) is shown only.
+- Read-only fields, signature fields and push buttons are shown, not changed.
 - JavaScript of a form (format, keystroke, validate and calculate scripts) is not run: a calculated field keeps what
   the file says. A form that has such scripts (document-level JavaScript, a widget's `/AA`, a JavaScript action, a
   calculation order `/AcroForm /CO`) is marked: the status bar shows **⚠ Scripts are not run** as long as the
   document is shown (hover: what it means), and says so once when the document is opened. Recognising the common
   Acrobat patterns without a script engine is #78; an embedded engine is not planned (size and safety).
 - A document whose permissions forbid *filling in forms* (and annotations) is shown read-only.
-- XFA forms (Adobe LiveCycle) are not supported.
+- XFA forms (Adobe LiveCycle) are not supported: PDFium does not support XFA, so such a document shows what its AcroForm
+  fallback says (often "please open this file in Adobe Reader"). Documented limit; detecting it is #79 (later).

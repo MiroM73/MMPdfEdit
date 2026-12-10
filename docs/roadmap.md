@@ -63,7 +63,7 @@ Released in v0.1.0; the leftovers #40, #51 and #52 were done in v0.5.2.
 | #59 | Status bar: long messages run under the page navigation and zoom controls | done |
 
 ## Phase 2 – writing and page order (done, released in v0.5.1)
-The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0.5.0). With #67 and #70 (v0.5.1) the phase is done; the form follow-ups #75–#77 and #71–#74 are the last open items; the rest of the form ideas moved to *Later* (#78, #79).
+The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0.5.0). With #67 and #70 (v0.5.1) the phase is done; the form follow-ups #75–#77 are done and #72 is the last open item; the rest of the form ideas moved to *Later* (#78, #79).
 
 | Issue | What | Status |
 |-------|------|--------|
@@ -77,8 +77,8 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #70 | Hand tool: the first click reads the whole file for the list of comments, also on a page without any | done (v0.5.1) |
 | #15 | Fill existing forms (values written as `/V` + generated `/AP` by the edit session; plan: `docs/issues/14-forms.md`) | done (v0.5.0) |
 | #75 | Forms: multi-select list boxes, visible combo arrow, keyboard use of buttons, fields with Select Text | done – follow-up of #15 |
-| #76 | Forms: tell the user that a form has scripts the program does not run | open – follow-up of #15 |
-| #77 | Forms: rotated widgets and fields of turned pages | open – follow-up of #15 |
+| #76 | Forms: tell the user that a form has scripts the program does not run | done – follow-up of #15 |
+| #77 | Forms: rotated widgets and fields of turned pages | done – follow-up of #15 |
 | #41 | Printing: filled form fields on paper (flattened print copy instead of `FPDF_FFLDraw`) | done (v0.5.0) |
 | #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate (plan: `docs/issues/15-page-organisation.md`) | done (v0.4.0) |
 | #60 | Save a cleaned copy without deleted and replaced content | done (v0.4.0) |

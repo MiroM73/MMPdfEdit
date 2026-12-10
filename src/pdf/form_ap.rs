@@ -303,3 +303,21 @@ pub fn check_mark(doc: &mut Document, (width, height): (f32, f32)) -> ObjectId {
         content.into_bytes(),
     ))
 }
+
+/// Turns the appearance stream `id` of a widget by its `/MK /R` (`turn`, counterclockwise): the
+/// stream is drawn upright in a box with the sides of the widget swapped (90 / 270) and its
+/// `/Matrix` carries it into the widget's `/Rect` of `w` x `h` (ISO 32000-1 12.5.5).
+pub fn turn_appearance(doc: &mut Document, id: ObjectId, turn: u16, (w, h): (f32, f32)) {
+    let matrix: [f32; 6] = match turn {
+        90 => [0.0, 1.0, -1.0, 0.0, w, 0.0],
+        180 => [-1.0, 0.0, 0.0, -1.0, w, h],
+        270 => [0.0, -1.0, 1.0, 0.0, 0.0, h],
+        _ => return,
+    };
+    if let Some(Object::Stream(stream)) = doc.objects.get_mut(&id) {
+        stream.dict.set(
+            "Matrix",
+            matrix.iter().map(|&v| Object::from(v)).collect::<Vec<_>>(),
+        );
+    }
+}
