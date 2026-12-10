@@ -532,8 +532,10 @@ HDC printing and page handles).
 - **Tests:** pure range / sequence / placement tests; a service test with the mock; a Windows-only end-to-end test
   (`prints_into_a_pdf_through_the_print_driver`) prints two pages through "Microsoft Print to PDF" into a temp file
   and renders the result (skipped without the driver or `pdfium.dll`).
-- **Not done / not verified:** the live form-fill layer (`FPDF_FFLDraw`) is not drawn on paper (saved widget
-  appearances print with `FPDF_ANNOT`); a driver's own dialogs (`StartDocW` Save box on the worker, Properties on the UI thread) block their thread; `--print` without a dialog is #11 (it reuses
+- **Forms (#41):** `FPDF_RenderPage` never draws widgets (PDFium leaves them to `FPDF_FFLDraw`), so a document with an
+  AcroForm is printed from `print_copies` (the shown composite reopened, per job): pages flattened page by page,
+  first stripped of all but widgets when *Print annotations* is off.
+- **Not done / not verified:** a driver's own dialogs (`StartDocW` Save box on the worker, Properties on the UI thread) block their thread; `--print` without a dialog is #11 (it reuses
   `PrintSettings`).
 
 ## Command line and file association (issue #11)

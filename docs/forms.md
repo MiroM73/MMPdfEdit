@@ -22,6 +22,14 @@ Everything is undoable (Ctrl+Z / Ctrl+Y) until saved, and saved with Ctrl+S like
 document that is not prepared for editing: the first change reads the file (a message in the status bar), the click
 waits for it.
 
+## Printing
+
+File → Print prints the filled values (the copy is made from the document as shown, with the changes not saved yet). PDFium draws form fields only through
+its form-fill layer, never with the page, so a document with a form is printed from a copy of itself whose pages are
+flattened (the fields become page content). With *Print annotations* off the copy first loses everything but the
+fields, so the fields print either way, the comments only with it on. The highlight of *Highlight Fields* is never
+printed. Measured with "Microsoft Print to PDF" (test `form_fields_print_without_the_comments`).
+
 ## What is not done
 
 - Read-only fields, signature fields and push buttons are shown, not changed. Lists that allow several choices are

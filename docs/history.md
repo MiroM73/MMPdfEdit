@@ -166,6 +166,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   pages (45 MB) adds 45 MB for the import set and a 45 MB update while it is written. Copying pages is not what costs, so #64
   stays in *Later* (its ideas: no own copy of the base in `IncrementalDocument`, PDFium reading the file). Note for the
   recovery copy (#62): a large inserted set makes every snapshot large.
+- 2026-12-10: **Print filled forms** (#41): a document with a form prints from a flattened copy (PDFium draws fields only
+  through the form-fill layer), the fields also with *Print annotations* off; test with Microsoft Print to PDF.
 - 2026-12-10: **Forms** (#15): text, check box, radio, combo and list fields are filled on the page (Hand tool), Tab between
   fields, View → Highlight Fields, undo, save. Values live in the edit session, not in PDFium's form-fill layer (it is
   reopened after every change): a widget is an `Annot::Field` entry, written as `/V` on the field node, `/AS` or a

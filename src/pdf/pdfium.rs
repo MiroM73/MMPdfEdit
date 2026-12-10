@@ -44,6 +44,10 @@ pub struct PdfiumBackend {
     /// The running print jobs (Windows only, see `winprint.rs`).
     #[cfg(windows)]
     prints: HashMap<PrintId, super::winprint::PrintSession>,
+    /// The copy of a document that a print job without comments draws from: the form fields
+    /// stay, everything else is taken off its pages as they are printed (#41).
+    #[cfg(windows)]
+    print_copies: HashMap<PrintId, (PdfDocument<'static>, bool)>,
 }
 
 /// PDFium keeps the decoded images, fonts and page data of every page that was touched until the
@@ -160,6 +164,8 @@ impl PdfiumBackend {
             reopens: 0,
             #[cfg(windows)]
             prints: HashMap::new(),
+            #[cfg(windows)]
+            print_copies: HashMap::new(),
         }
     }
 
@@ -377,7 +383,23 @@ impl PdfBackend for PdfiumBackend {
         }
         let render = render_page_fn()
             .ok_or_else(|| PdfError::Failed("the PDF library cannot print".into()))?;
+        // PDFium draws form fields only through the form-fill layer, never with the page: a
+        // document with a form is printed from a copy whose pages are flattened (the fields
+        // become page content). Without "Print annotations" the copy first loses all but the
+        // widgets (Acrobat prints the fields then too).
+        let with_form = self.docs.get(&doc).is_some_and(|d| {
+            d.form()
+                .is_some_and(|f| f.form_type() == PdfFormType::Acrobat)
+        });
+        let copy = if with_form {
+            Some(self.print_copy(doc)?)
+        } else {
+            None
+        };
         let session = PrintSession::start(settings, doc, render)?;
+        if let Some(copy) = copy {
+            self.print_copies.insert(id, (copy, settings.annotations));
+        }
         self.prints.insert(id, session);
         Ok(())
     }
@@ -385,11 +407,21 @@ impl PdfBackend for PdfiumBackend {
     #[cfg(windows)]
     fn print_page(&mut self, id: PrintId, page: usize) -> Result<(), PdfError> {
         let session = self.prints.get_mut(&id).ok_or(PdfError::NoSuchTarget)?;
-        let document = self.docs.get(&session.doc).ok_or(PdfError::NoSuchTarget)?;
-        let page = document
+        let document = match self.print_copies.get(&id) {
+            Some((copy, _)) => copy,
+            None => self.docs.get(&session.doc).ok_or(PdfError::NoSuchTarget)?,
+        };
+        let mut page = document
             .pages()
             .get(i32::try_from(page).map_err(|_| PdfError::NoSuchTarget)?)
             .map_err(|_| PdfError::NoSuchTarget)?;
+        if let Some((_, annotations)) = self.print_copies.get(&id) {
+            if !annotations {
+                keep_widgets(&mut page);
+            }
+            page.flatten()
+                .map_err(|e| PdfError::Failed(format!("the form fields cannot be printed: {e}")))?;
+        }
         // SAFETY: the handle belongs to `page`, which is alive, of the library this session's
         // render function comes from; we are on the worker thread.
         unsafe {
@@ -403,6 +435,7 @@ impl PdfBackend for PdfiumBackend {
 
     #[cfg(windows)]
     fn print_end(&mut self, id: PrintId) -> Result<(), PdfError> {
+        self.print_copies.remove(&id);
         self.prints
             .remove(&id)
             .ok_or(PdfError::NoSuchTarget)?
@@ -412,6 +445,7 @@ impl PdfBackend for PdfiumBackend {
     #[cfg(windows)]
     fn print_abort(&mut self, id: PrintId) {
         // Dropping the session aborts the document.
+        self.print_copies.remove(&id);
         self.prints.remove(&id);
     }
 
@@ -455,11 +489,36 @@ impl PdfBackend for PdfiumBackend {
 
     fn close(&mut self, doc: DocId) {
         #[cfg(windows)]
-        self.prints.retain(|_, p| p.doc != doc);
+        {
+            let gone: Vec<PrintId> = self
+                .prints
+                .iter()
+                .filter(|(_, p)| p.doc == doc)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in gone {
+                self.print_copies.remove(&id);
+            }
+            self.prints.retain(|_, p| p.doc != doc);
+        }
         self.docs.remove(&doc);
         self.sources.remove(&doc);
         self.edits.remove(&doc);
         self.pictures.forget(doc);
+    }
+}
+
+/// Takes every annotation but the form fields off a page of a print copy.
+#[cfg(windows)]
+fn keep_widgets(page: &mut PdfPage<'_>) {
+    let annotations = page.annotations_mut();
+    for index in (0..annotations.len()).rev() {
+        let Ok(annotation) = annotations.get(index) else {
+            continue;
+        };
+        if annotation.annotation_type() != PdfPageAnnotationType::Widget {
+            let _ = annotations.delete_annotation(annotation);
+        }
     }
 }
 
@@ -715,6 +774,87 @@ trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><
         backend.print_page(8, 0).unwrap();
         backend.print_abort(8);
         assert!(backend.prints.is_empty());
+    }
+
+    /// A form field prints with and without "Print annotations" (#41); a comment only with it. A
+    /// black text field and a yellow highlight are printed through "Microsoft Print to PDF" and the
+    /// result is looked at. Skipped without the driver or `pdfium.dll`.
+    #[cfg(windows)]
+    #[test]
+    fn form_fields_print_without_the_comments() {
+        use crate::print::{PrintSettings, Scaling};
+        const DRIVER: &str = "Microsoft Print to PDF";
+        const FORM: &str = "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[5 0 R]>>>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Annots[5 0 R 7 0 R]>>endobj
+5 0 obj<</Type/Annot/Subtype/Widget/FT/Tx/T(a)/V(x)/F 4/Rect[10 10 90 90]/AP<</N 6 0 R>>>>endobj
+6 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 80 80]/Length 24>>stream
+0 0 0 rg 0 0 80 80 re f
+endstream
+endobj
+7 0 obj<</Type/Annot/Subtype/Highlight/F 4/Rect[110 10 190 90]/QuadPoints[110 90 190 90 110 10 190 10]/C[1 1 0]/AP<</N 8 0 R>>>>endobj
+8 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 80 80]/Length 24>>stream
+1 1 0 rg 0 0 80 80 re f
+endstream
+endobj
+trailer<</Root 1 0 R/Size 9>>
+";
+        let _engine = lock_engine();
+        let path = write_temp("print-form-in", FORM);
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            return;
+        };
+        if !crate::pdf::winprint::list_printers()
+            .iter()
+            .any(|p| p == DRIVER)
+        {
+            eprintln!("skipped, no {DRIVER}");
+            return;
+        }
+        backend.open(1, &path, None).unwrap();
+        for (annotations, comment) in [(true, true), (false, false)] {
+            let out = TempPdf::new(&format!("print-form-out-{annotations}"));
+            let settings = PrintSettings {
+                printer: DRIVER.into(),
+                devmode: Vec::new(),
+                scaling: Scaling::Fit,
+                annotations,
+                auto_rotate: true,
+                job_name: "MM PdfEdit test".into(),
+                output: Some(out.to_path_buf()),
+            };
+            backend.print_start(9, 1, &settings).unwrap();
+            backend.print_page(9, 0).unwrap();
+            backend.print_end(9).unwrap();
+            assert!(backend.print_copies.is_empty());
+            let info = backend.open(2, &out, None).unwrap();
+            let (w, h) = (
+                info.pages[0].width as u32 / 4,
+                info.pages[0].height as u32 / 4,
+            );
+            let spec = RenderSpec {
+                doc: 2,
+                page: 0,
+                width: w,
+                height: h,
+                tile: Tile { x: 0, y: 0, w, h },
+                dark: Default::default(),
+                revision: 0,
+            };
+            let bitmap = backend.render(&spec).unwrap();
+            let count =
+                |keep: &dyn Fn(&[u8]) -> bool| bitmap.rgba.chunks(4).filter(|p| keep(p)).count();
+            let black = count(&|p| p[0] < 60 && p[1] < 60 && p[2] < 60);
+            let yellow = count(&|p| p[0] > 200 && p[1] > 200 && p[2] < 80);
+            assert!(black > 100, "annotations {annotations}: no field ({black})");
+            assert_eq!(
+                yellow > 100,
+                comment,
+                "annotations {annotations}: {yellow} yellow"
+            );
+            backend.close(2);
+        }
     }
 
     /// The `DEVMODE` path: the driver's defaults are changed to landscape (`dmOrientation`), sent

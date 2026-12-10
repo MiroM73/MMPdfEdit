@@ -11,6 +11,7 @@ use pdfium_render::prelude::*;
 
 use super::PdfiumBackend;
 use crate::pdf::DocId;
+use crate::pdf::PdfError;
 use crate::pdf::annot::Annot;
 use crate::pdf::edit::{
     EditError, EditInfo, EditOp, EditSession, Edited, Listing, Loaded, PageOp, Snapshot,
@@ -114,6 +115,22 @@ impl PdfiumBackend {
         self.pdfium
             .load_pdf_from_reader(reader, password)
             .map_err(engine)
+    }
+
+    /// The document as it is shown, opened again for printing the form fields without the
+    /// comments (#41). From memory when it has an edit session, else from its file.
+    #[cfg(windows)]
+    pub(super) fn print_copy(&self, doc: DocId) -> Result<PdfDocument<'static>, PdfError> {
+        let failed = |e: PdfiumError| PdfError::Failed(e.to_string());
+        if let Some(editing) = self.edits.get(&doc) {
+            return self
+                .load_composite(doc, editing.session.base(), editing.tail.clone())
+                .map_err(|e| PdfError::Failed(format!("{e:?}")));
+        }
+        let source = self.sources.get(&doc).ok_or(PdfError::NoSuchTarget)?;
+        self.pdfium
+            .load_pdf_from_file(&source.path, source.password.as_deref())
+            .map_err(failed)
     }
 
     pub(super) fn install_session(
