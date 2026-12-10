@@ -62,7 +62,7 @@ Released in v0.1.0; the open issues below are left for when they fit or start to
 | #58 | Opening a file on an unreachable share blocks the PDF worker for ~20 s (all tabs stop loading) | done |
 | #59 | Status bar: long messages run under the page navigation and zoom controls | done |
 
-## Phase 2 – writing and page order
+## Phase 2 – writing and page order (done, released in v0.5.1)
 The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0.5.0). With #67 and #70 (v0.5.1) the phase is done; the form follow-ups #75–#77 stay open as later work.
 
 | Issue | What | Status |
