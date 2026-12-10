@@ -36,7 +36,7 @@ pub use clean::clean;
 pub use import::{ImportSet, Source};
 pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};
-use scan::scan;
+use scan::{Scanner, scan};
 use write::{
     SkipWriter, comment_dictionary, dictionary_of, markup_dictionary, note_dictionary, pdf_date,
 };
@@ -615,23 +615,33 @@ impl EditSession {
                 import::shifted(object.clone(), offset),
             );
         }
+        // The annotations that came with the pages are numbered like those of a file (#72): the
+        // walk reads them from a little document of the set's own objects.
+        let mut reading = Document::new();
+        reading.objects = std::mem::take(&mut objects);
+        let mut scanner = Scanner::new(self.next_key);
         for page in &set.pages {
             let slot = self.pages.len();
             let dict = import::shifted_dict(page.dict.clone(), offset);
+            let annots: Vec<Object> = dict
+                .get(b"Annots")
+                .ok()
+                .and_then(|o| o.as_array().ok())
+                .cloned()
+                .unwrap_or_default();
+            scanner.page(&reading, slot, page.geometry, &annots);
             self.pages.push(Page {
                 id: (page.id.0 + offset, page.id.1),
                 geometry: page.geometry,
-                annots: dict
-                    .get(b"Annots")
-                    .ok()
-                    .and_then(|o| o.as_array().ok())
-                    .cloned()
-                    .unwrap_or_default(),
+                annots,
                 array: None,
             });
             self.inserted.insert(slot, dict);
             slots.push(slot);
         }
+        objects = std::mem::take(&mut reading.objects);
+        self.next_key = scanner.next_key;
+        self.entries.extend(scanner.finish());
         let mut next = self.state.clone();
         next.order.splice(at..at, slots.iter().copied());
         self.pools.push(Pool { slots, objects });
@@ -1057,6 +1067,15 @@ impl EditSession {
         update.max_id = update.max_id.max(self.reserved);
         // A hybrid file's extra table belongs to its own section only.
         update.trailer.remove(b"XRefStm");
+        // What the inserted pages need (a set whose pages are all away is not written). First: a
+        // comment of theirs that was changed is written over its object from here on.
+        for pool in &self.pools {
+            if pool.slots.iter().any(|&slot| self.view_of(slot).is_some()) {
+                for (&id, object) in &pool.objects {
+                    update.set_object(id, object.clone());
+                }
+            }
+        }
         let fonts = self.embed_fonts(&mut update, &written)?;
         let mut ids = BTreeMap::new();
         // The field nodes a widget's `/V` is written to.
@@ -1132,14 +1151,6 @@ impl EditSession {
         if rebuilt_tree {
             self.write_tree(&mut update, &mut dicts)?;
             self.write_labels(&mut update);
-        }
-        // What the inserted pages need (a set whose pages are all away is not written).
-        for pool in &self.pools {
-            if pool.slots.iter().any(|&slot| self.view_of(slot).is_some()) {
-                for (&id, object) in &pool.objects {
-                    update.set_object(id, object.clone());
-                }
-            }
         }
         for (&slot, &turn) in &self.state.turn {
             let degrees = self.pages[slot].geometry.rotate.plus(turn).degrees();

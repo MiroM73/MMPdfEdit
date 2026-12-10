@@ -35,7 +35,7 @@ pick the commands of the Organize tab work on the page in view. The last page of
   page is turned back; comments typed after the turn belong to the turned page and can. (Their position is
   that of the page as it was turned when they were made.)
 - Inserted pages bring their text, pictures, fonts and comments; links, form fields and bookmarks of the other
-  file are not carried. The comments that came with a page are drawn but cannot be listed or changed (#72).
+  file are not carried. The comments that came with a page are listed in the Comments pane and can be changed, replied to and deleted like those of the file, with their replies linked; the popup windows of the other file's comments are not carried (the text lives in the comment itself).
 - A source file that needs a password (user password) is asked for in the Insert Pages window: after the first
   refusal a **Password** field appears; a wrong password says so. The password goes only to the reading thread, is not
   saved or logged, and is forgotten when the window is closed or another file is chosen.

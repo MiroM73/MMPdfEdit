@@ -63,7 +63,7 @@ Released in v0.1.0; the leftovers #40, #51 and #52 were done in v0.5.2.
 | #59 | Status bar: long messages run under the page navigation and zoom controls | done |
 
 ## Phase 2 – writing and page order (done, released in v0.5.1)
-The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0.5.0). With #67 and #70 (v0.5.1) the phase is done; the form follow-ups #75–#77 are done and #72 is the last open item; the rest of the form ideas moved to *Later* (#78, #79).
+The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0.5.0). With #67 and #70 (v0.5.1) the phase is done; the follow-ups #72 and #75–#77 are done; the rest of the form ideas moved to *Later* (#78, #79).
 
 | Issue | What | Status |
 |-------|------|--------|
@@ -86,7 +86,7 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #62 | Recover unsaved changes after a crash or when Windows ends the session | done |
 | #63 | Measure editing setup time and memory on a large scan | done (synthetic files) |
 | #71 | Page operations: keep page labels (`/PageLabels`) with their pages | done – follow-up of #16 |
-| #72 | Inserted pages: list and edit the comments that came with them | open – follow-up of #16 |
+| #72 | Inserted pages: list and edit the comments that came with them | done – follow-up of #16 |
 | #73 | Insert Pages: ask for the password of a protected source file | done – follow-up of #16 |
 | #74 | Cleaned copy: structure elements of deleted pages keep their `/ActualText` and `/Alt` | done – follow-up of #60 |
 

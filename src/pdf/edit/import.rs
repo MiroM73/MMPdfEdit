@@ -6,7 +6,7 @@
 //! are collected, and these are numbered `1..=n`. The session only adds the offset it reserves
 //! (`EditSession::insert_set`), so the worker never parses the other file.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lopdf::{Dictionary, Object, ObjectId};
 
@@ -25,9 +25,9 @@ const PAGE_ONLY_HERE: [&[u8]; 6] = [
     b"PieceInfo",
 ];
 
-/// What of an annotation refers to other objects of its file.
-const ANNOTATION_ONLY_HERE: [&[u8]; 6] =
-    [b"P", b"Popup", b"IRT", b"Parent", b"StructParent", b"AA"];
+/// What of an annotation refers to other objects of its file. (`/IRT` stays when the annotation it
+/// replies to goes along too.)
+const ANNOTATION_ONLY_HERE: [&[u8]; 5] = [b"P", b"Popup", b"Parent", b"StructParent", b"AA"];
 
 /// Annotations that are not carried over: they need what the other file has (a link's target, a
 /// field of its form, a popup of a comment that is not carried).
@@ -158,7 +158,7 @@ impl Source {
             for key in PAGE_ONLY_HERE {
                 dict.remove(key);
             }
-            let annots = carried_annotations(doc, &dict);
+            let annots = carried_annotations(doc, &dict, &mut copy);
             dict.remove(b"Annots");
             if !annots.is_empty() {
                 dict.set("Annots", annots);
@@ -180,8 +180,10 @@ impl Source {
     }
 }
 
-/// The annotations of a page that go along, each as a dictionary of its own (not yet numbered).
-fn carried_annotations(doc: &lopdf::Document, page: &Dictionary) -> Vec<Object> {
+/// The annotations of a page that go along (not yet numbered). One that is an object of its own
+/// stays one, so a reply can name it (`/IRT`, #72) and the session can write it again; one written
+/// directly into `/Annots` is cut off from its file here.
+fn carried_annotations(doc: &lopdf::Document, page: &Dictionary, copy: &mut Copy) -> Vec<Object> {
     let list = page
         .get(b"Annots")
         .ok()
@@ -196,8 +198,12 @@ fn carried_annotations(doc: &lopdf::Document, page: &Dictionary) -> Vec<Object> 
             if NOT_CARRIED.contains(&kind) {
                 return None;
             }
+            if let Ok(id) = object.as_reference() {
+                copy.carried.insert(id);
+                return Some(Object::Reference(id));
+            }
             let mut dict = dict.clone();
-            for key in ANNOTATION_ONLY_HERE {
+            for key in ANNOTATION_ONLY_HERE.into_iter().chain([&b"IRT"[..]]) {
                 dict.remove(key);
             }
             Some(Object::Dictionary(dict))
@@ -214,6 +220,8 @@ struct Copy {
     /// Objects of the other file that are numbered but not copied yet.
     queue: Vec<ObjectId>,
     objects: BTreeMap<ObjectId, Object>,
+    /// The annotations that go along as objects of their own.
+    carried: HashSet<ObjectId>,
 }
 
 impl Copy {
@@ -271,7 +279,22 @@ impl Copy {
     fn finish(&mut self, doc: &lopdf::Document) {
         while let Some(old) = self.queue.pop() {
             let new = self.map[&old];
-            let object = doc.get_object(old).cloned().unwrap_or(Object::Null);
+            let mut object = doc.get_object(old).cloned().unwrap_or(Object::Null);
+            if self.carried.contains(&old)
+                && let Object::Dictionary(dict) = &mut object
+            {
+                for key in ANNOTATION_ONLY_HERE {
+                    dict.remove(key);
+                }
+                // A reply to an annotation that stays behind would pull it in.
+                let parent_goes = dict
+                    .get(b"IRT")
+                    .and_then(|o| o.as_reference())
+                    .is_ok_and(|p| self.carried.contains(&p));
+                if !parent_goes {
+                    dict.remove(b"IRT");
+                }
+            }
             let object = self.rewrite(doc, object);
             self.objects.insert(new, object);
         }

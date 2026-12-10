@@ -353,3 +353,102 @@ fn a_file_with_a_user_password_is_imported_with_it_and_a_wrong_one_is_told_apart
         }
     }
 }
+
+/// The source of `source`, with a note, a reply to it and the note's popup added to page 2.
+fn source_with_comments() -> Vec<u8> {
+    let mut doc = source(false);
+    let page = doc.get_pages()[&2];
+    let note = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Text", "Name" => "Note",
+        "Rect" => vec![100.into(), 100.into(), 118.into(), 118.into()],
+        "Contents" => Object::string_literal("parent"),
+        "T" => Object::string_literal("Ann"),
+    });
+    let reply = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Text", "Name" => "Note",
+        "Rect" => vec![100.into(), 100.into(), 118.into(), 118.into()],
+        "Contents" => Object::string_literal("answer"),
+        "IRT" => note, "RT" => "R",
+    });
+    let popup = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Popup", "Parent" => note,
+        "Rect" => vec![120.into(), 100.into(), 220.into(), 160.into()],
+    });
+    doc.get_object_mut(note)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("Popup", popup);
+    let annots = doc
+        .get_object_mut(page)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .get_mut(b"Annots")
+        .unwrap()
+        .as_array_mut()
+        .unwrap();
+    annots.extend([note, reply, popup].map(Object::Reference));
+    saved(doc)
+}
+
+/// #72: the comments of an inserted page are listed like those of a file, with their reply linked;
+/// they can be changed and deleted, and the result is written.
+#[test]
+fn the_comments_of_an_inserted_page_are_listed_and_editable() {
+    let other = source_with_comments();
+    let set = set_of(&other, &[1]);
+    let base = saved(document(1, 0));
+    let mut s = session(&base, None);
+    let before = s.annotations().len();
+    s.apply_pages(&insert(&set, 1)).unwrap();
+    // The square, the note and the reply (links and popups do not go along).
+    let listed: Vec<_> = s
+        .annotations()
+        .into_iter()
+        .filter(|l| l.annot.page() == 1)
+        .collect();
+    assert_eq!(listed.len(), 3, "{listed:?}");
+    assert_eq!(s.annotations().len(), before + 3);
+    let comment = |c: &str| listed.iter().find(|l| l.annot.comment() == c).unwrap();
+    let (parent, answer) = (comment("parent"), comment("answer"));
+    assert_eq!(answer.meta.parent, Some(parent.key));
+    assert_eq!(parent.meta.author, "Ann");
+    assert_ne!(answer.access, Access::View);
+
+    // Delete the reply, undo it, change the other comment, delete the square.
+    let gone = s.apply(Some(answer.key), None).unwrap();
+    assert_eq!(s.annot_count(1), 2);
+    s.apply(Some(answer.key), gone.before).unwrap();
+    assert_eq!(s.annot_count(1), 3);
+    let Annot::Note(note) = &parent.annot else {
+        panic!("{parent:?}");
+    };
+    let edited = Annot::Note(crate::pdf::annot::StickyNote {
+        comment: "changed".into(),
+        ..note.clone()
+    });
+    s.apply(Some(parent.key), Some(edited)).unwrap();
+    let square = comment("a comment");
+    s.apply(Some(square.key), None).unwrap();
+
+    let bytes = whole(&mut s);
+    let again = session(&bytes, None);
+    let now: Vec<_> = again
+        .annotations()
+        .into_iter()
+        .filter(|l| l.annot.page() == 1)
+        .collect();
+    let mut texts: Vec<&str> = now.iter().map(|l| l.annot.comment()).collect();
+    texts.sort_unstable();
+    assert_eq!(texts, ["answer", "changed"], "{now:?}");
+    let reply = now.iter().find(|l| l.annot.comment() == "answer").unwrap();
+    let parent = now.iter().find(|l| l.annot.comment() == "changed").unwrap();
+    assert_eq!(
+        reply.meta.parent,
+        Some(parent.key),
+        "the reply is still linked"
+    );
+    // Nothing of the source file's pages came along.
+    assert!(!holds(&bytes, "UNIQUE-1") && !holds(&bytes, "UNIQUE-3"));
+}

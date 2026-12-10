@@ -908,7 +908,7 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   Password field and passes it only to that thread – a wrong one is `EditError::WrongPassword`, #73) and produce an `ImportSet`: the chosen pages with the inheritable keys written onto
   them (all four explicit, a missing `/CropBox` = the media box, so the root they go below cannot change them),
   what ties them to their file cut off **before** the objects are collected (`/Parent`, `/StructParents`, `/B`,
-  `/AA`; Link / Widget / Popup annotations; `/P`, `/Popup`, `/IRT` of the others; a reference to a page, a page
+  `/AA`; Link / Widget / Popup annotations; `/P`, `/Popup`, `/Parent` of the others – an annotation that is an object of the file stays an object of the set, with `/IRT` kept when the annotation it replies to goes along too, else cut (#72); a reference to a page, a page
   tree node or the catalog becomes null, so a stray reference cannot pull the whole file in), numbered `1..=size`.
   The session only adds an offset (`EditSession::inserted_state`): object numbers are **reserved** for the session
   (`reserved`, starting at the file's highest number), the page gets a slot after those of the file, its
@@ -916,7 +916,7 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   shown. `tail()` raises `update.max_id` to `reserved` right after `new_from_prev`, before fonts and annotations
   take numbers. `PageOp::Insert` carries the set, `PageOp::Blank` makes a one-object set the size of the page it
   follows as shown; undo / redo are `Set(state)` like every page operation (slots are never reused, so redo is
-  byte-identical). The UI shows the first page that came (`pages_answered`).
+  byte-identical). The UI shows the first page that came (`pages_answered`). The annotations that came are numbered by the same code as a file's: `scan::Scanner::page` reads them from a small `Document` made of the set's shifted objects (`inserted_state`), so they have keys, replies linked (`Meta::parent`) and entries whose `Slot::id` is the shifted object of the pool. `tail()` writes the pools **before** the annotations, so a changed comment overwrites its pool object.
 
 ## Cleaned copy and extracted pages (issue #60, #16)
 
