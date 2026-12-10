@@ -28,6 +28,7 @@ use crate::pdf::markup;
 mod clean;
 mod fields;
 mod import;
+mod labels;
 mod pages;
 mod scan;
 mod write;
@@ -1089,6 +1090,7 @@ impl EditSession {
         }
         if rebuilt_tree {
             self.write_tree(&mut update, &mut dicts)?;
+            self.write_labels(&mut update);
         }
         // What the inserted pages need (a set whose pages are all away is not written).
         for pool in &self.pools {
@@ -1160,6 +1162,41 @@ impl EditSession {
         dict.set("Count", self.state.order.len() as i64);
         update.set_object(root, dict);
         Ok(())
+    }
+
+    /// Writes the page labels for the pages as they are now (#71): every page keeps the label it
+    /// had, a page from another file continues the one before it. A file without labels stays
+    /// without; a tree that cannot be read is dropped (labels that are wrong are worse than none).
+    fn write_labels(&self, update: &mut Document) {
+        let prev = self.inc.get_prev_documents();
+        let Some(root) = prev
+            .trailer
+            .get(b"Root")
+            .ok()
+            .and_then(|root| root.as_reference().ok())
+        else {
+            return;
+        };
+        let Ok(mut catalog) = prev.get_dictionary(root).cloned() else {
+            return;
+        };
+        match labels::read(prev) {
+            Ok(None) => return,
+            Ok(Some(old)) => {
+                let order: Vec<Option<usize>> = self
+                    .state
+                    .order
+                    .iter()
+                    .map(|&slot| (slot < self.base_pages).then_some(slot))
+                    .collect();
+                let ranges = labels::relabel(&old, &order);
+                catalog.set("PageLabels", labels::write(&ranges));
+            }
+            Err(()) => {
+                catalog.remove(b"PageLabels");
+            }
+        }
+        update.set_object(root, catalog);
     }
 
     /// One subset per font, shared by the annotations that use it.
@@ -1242,3 +1279,7 @@ mod recovery_tests;
 #[cfg(test)]
 #[path = "edit_form_tests.rs"]
 mod form_tests;
+
+#[cfg(test)]
+#[path = "edit_label_tests.rs"]
+mod label_tests;

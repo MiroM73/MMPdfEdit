@@ -866,6 +866,11 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   `page_of` / `annot_count` / `view_size` speak view indexes, `apply` ignores the page of an old value for an
   existing key (a new annotation names a view page and is converted), so annotation steps made before a move
   still undo. A deleted page's annotations are not listed and cannot be applied until the page comes back.
+- **Page labels** (`pdf/edit/labels.rs`, #71): `/PageLabels` is keyed by page *index*, so `relabel(old, order)` computes the
+  ranges for the new order (pure; each page keeps its label, merged into runs of consecutive numbers; a page of another
+  file continues the one before it). `EditSession::write_labels` rewrites the catalog next to `write_tree` (only when the
+  order changed; no labels → nothing written; unreadable tree → `/PageLabels` removed); `clean::keep_labels` does the
+  same for Extract Pages. Rotate alone never touches the catalog.
 - **Turned pages:** the positions of an annotation are those of the page as turned when it was made
   (`Entry::turn`; 0 for the file's). It is editable only while the page has that turn (`Access::View`
   otherwise), so a step is always applied in the frame it was made in (the history is linear, a page step is

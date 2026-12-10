@@ -63,6 +63,7 @@ pub fn clean(
     }
     if keep.is_some() {
         flatten(&mut doc, &pages)?;
+        keep_labels(&mut doc, keep.unwrap_or_default());
     }
 
     let mut dead = dead_objects(&doc, &pages);
@@ -136,6 +137,27 @@ fn flatten(doc: &mut Document, pages: &[ObjectId]) -> Result<(), EditError> {
     dict.set("Count", pages.len() as i64);
     doc.objects.insert(root, Object::Dictionary(dict));
     Ok(())
+}
+
+/// The labels of the kept pages follow them (#71): `keep` are the indexes in the file as it was read.
+/// A tree that cannot be read is dropped; a file without labels stays without.
+fn keep_labels(doc: &mut Document, keep: &[usize]) {
+    let ranges = match super::labels::read(doc) {
+        Ok(None) => return,
+        Ok(Some(old)) => {
+            let order: Vec<Option<usize>> = keep.iter().map(|&page| Some(page)).collect();
+            Some(super::labels::write(&super::labels::relabel(&old, &order)))
+        }
+        Err(()) => None,
+    };
+    if let Ok(catalog) = doc.catalog_mut() {
+        match ranges {
+            Some(tree) => catalog.set("PageLabels", tree),
+            None => {
+                catalog.remove(b"PageLabels");
+            }
+        }
+    }
 }
 
 /// The pages that are not among `pages` and the annotations that no page of `pages` shows: nothing

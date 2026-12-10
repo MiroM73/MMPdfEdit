@@ -27,7 +27,10 @@ pick the commands of the Organize tab work on the page in view. The last page of
   [cleaned copy](saving.md#cleaned-copy) is made.
 - A **bookmark or link to a page that was deleted** stops working; those to pages that were only moved or
   turned follow them.
-- Page labels (`/PageLabels`, "i, ii, 1, 2 …") are not renumbered (#71).
+- **Page labels** (`/PageLabels`, "i, ii, 1, 2 …") travel with their pages: after a delete, move or extract every page keeps
+  the label it had (deleting "ii" leaves "i, iii"). A page inserted from another file continues the label of the page
+  before it. A file without labels gets none; a label tree that cannot be read is dropped. The page box of this program
+  still shows plain numbers 1, 2, 3 …; other viewers show the labels.
 - A page turned here can be looked at but its **comments made before the turn cannot be changed** until the
   page is turned back; comments typed after the turn belong to the turned page and can. (Their position is
   that of the page as it was turned when they were made.)
