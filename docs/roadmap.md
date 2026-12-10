@@ -53,8 +53,8 @@ Released in v0.1.0; the open issues below are left for when they fit or start to
 | #48 | Find: join words divided by a hyphen at a line end | done |
 | #49 | Find: search with regular expressions | done |
 | #50 | Find: search speed is limited by the frame rate | done |
-| #51 | Dark pages: cropped (clipped) pictures keep their whole box un-inverted | open |
-| #52 | Copy of a long selection is limited by the frame rate | open |
+| #51 | Dark pages: cropped (clipped) pictures keep their whole box un-inverted | done (v0.5.2) |
+| #52 | Copy of a long selection is limited by the frame rate | done (v0.5.2) |
 | #53 | Copy: a hyphen at a line end is copied as the control character U+0002 | done |
 | #54 | Find: regular expressions with Whole words or very many hits can be slow | done |
 | #56 | Printing: cancelling before the job started leaves an orphaned print session | done |

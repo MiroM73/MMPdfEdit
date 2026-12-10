@@ -1512,6 +1512,100 @@ trailer<</Root 1 0 R/Size 11>>
         assert_eq!(px(&turned, 50, 150), black, "rotated page: paper");
     }
 
+    /// A 200 x 100 picture of which a clip path shows the left quarter (page 1), and the same inside
+    /// a form whose `/BBox` is the left quarter (page 2) and one that a `/Matrix` moves 100 to the
+    /// right (page 3).
+    const CLIPPED_IMAGE_PDF: &str = "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R 5 0 R 10 0 R]/Count 3>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 4 0 R/Resources<</XObject<</Im0 6 0 R>>>>>>endobj
+4 0 obj<</Length 58>>stream
+q 0 0 50 100 re W n 200 0 0 100 0 0 cm /Im0 Do Q
+endstream
+endobj
+5 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 8 0 R/Resources<</XObject<</A 7 0 R>>>>>>endobj
+6 0 obj<</Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/ASCIIHexDecode/Length 7>>stream
+FFC8C8>
+endstream
+endobj
+7 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 50 100]/Resources<</XObject<</Im0 6 0 R>>>>/Length 33>>stream
+q 200 0 0 100 0 0 cm /Im0 Do Q
+endstream
+endobj
+8 0 obj<</Length 9>>stream
+/A Do
+endstream
+endobj
+9 0 obj<</Type/XObject/Subtype/Form/BBox[0 0 50 100]/Matrix[1 0 0 1 100 0]/Resources<</XObject<</Im0 6 0 R>>>>/Length 33>>stream
+q 200 0 0 100 0 0 cm /Im0 Do Q
+endstream
+endobj
+10 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents 11 0 R/Resources<</XObject<</A 9 0 R>>>>>>endobj
+11 0 obj<</Length 9>>stream
+/A Do
+endstream
+endobj
+trailer<</Root 1 0 R/Size 12>>
+%%EOF
+";
+
+    /// Needs `pdfium.dll` (skipped without it): only the visible part of a cropped picture keeps its
+    /// colour, whether a clip path or the box of a form crops it (#51).
+    #[test]
+    fn dark_pages_keep_only_the_visible_part_of_a_cropped_picture() {
+        let _engine = lock_engine();
+        let path = write_temp("clipped", CLIPPED_IMAGE_PDF);
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            eprintln!("skipped, no PDFium");
+            return;
+        };
+        backend.open(1, &path, None).unwrap();
+        let pink = [255, 200, 200, 255];
+        let black = [0, 0, 0, 255];
+        for (page, what) in [(0, "clip path"), (1, "form box")] {
+            let b = backend
+                .render(&RenderSpec {
+                    doc: 1,
+                    page,
+                    width: 200,
+                    height: 100,
+                    tile: Tile {
+                        x: 0,
+                        y: 0,
+                        w: 200,
+                        h: 100,
+                    },
+                    dark: Dark::KeepImages,
+                    revision: 0,
+                })
+                .unwrap();
+            let px = |x: usize, y: usize| b.rgba[(y * 200 + x) * 4..][..4].to_vec();
+            assert_eq!(px(25, 50), pink, "{what}: the visible part");
+            assert_eq!(px(150, 50), black, "{what}: the hidden part is paper");
+        }
+        // The form is moved 100 to the right by its matrix: the picture shows at 100..150.
+        let b = backend
+            .render(&RenderSpec {
+                doc: 1,
+                page: 2,
+                width: 200,
+                height: 100,
+                tile: Tile {
+                    x: 0,
+                    y: 0,
+                    w: 200,
+                    h: 100,
+                },
+                dark: Dark::KeepImages,
+                revision: 0,
+            })
+            .unwrap();
+        let px = |x: usize, y: usize| b.rgba[(y * 200 + x) * 4..][..4].to_vec();
+        assert_eq!(px(125, 50), pink, "moved form box: the visible part");
+        assert_eq!(px(50, 50), black, "moved form box: left of it");
+        assert_eq!(px(175, 50), black, "moved form box: right of it");
+    }
+
     /// Needs `pdfium.dll` (skipped without it): the outline tree with pages, a document without an
     /// outline, and a damaged outline with a cycle that must end.
     #[test]

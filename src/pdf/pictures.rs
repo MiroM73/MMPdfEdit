@@ -128,6 +128,19 @@ impl Walk {
             (q.x3(), q.y3()),
             (q.x4(), q.y4()),
         ];
+        // What a clip path cuts away is not the picture: a cropped photo keeps only its visible
+        // part (#51). The clip is in the space of the bounds, the form's own for an object in a
+        // form, and its box includes that of the form's `/BBox`.
+        if let Some(clip) = clip_path_boxes(image) {
+            let mut area = corners.map(|c| (c.0.value, c.1.value));
+            for rect in clip {
+                match cut(area, rect) {
+                    Some(cut) => area = cut,
+                    None => return,
+                }
+            }
+            corners = area.map(|c| (PdfPoints::new(c.0), PdfPoints::new(c.1)));
+        }
         for matrix in self.forms.iter().rev() {
             for corner in &mut corners {
                 *corner = matrix.apply_to_points(corner.0, corner.1);
@@ -142,6 +155,59 @@ impl Walk {
             top: ys.into_iter().fold(f32::NEG_INFINITY, f32::max),
         });
     }
+}
+
+/// The boxes (left, bottom, right, top) of the paths that clip an object; `None` when it has no
+/// clip path.
+fn clip_path_boxes(object: &PdfPageObject) -> Option<Vec<[f32; 4]>> {
+    let clip = object.get_clip_path()?;
+    let mut out = Vec::new();
+    for index in 0..clip.len() {
+        let Ok(segments) = clip.get(index) else {
+            continue;
+        };
+        let mut rect = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        let mut any = false;
+        for segment in segments.iter() {
+            let (x, y) = segment.point();
+            rect = [
+                rect[0].min(x.value),
+                rect[1].min(y.value),
+                rect[2].max(x.value),
+                rect[3].max(y.value),
+            ];
+            any = true;
+        }
+        // An empty path clips everything away in PDF, but one PDFium could not read must not hide
+        // a picture: it is left out.
+        if any {
+            out.push(rect);
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// The part of the quadrilateral `area` inside `clip` (left, bottom, right, top). A box that lies
+/// inside it is left as it is (it may be turned); one that is cut becomes the rectangle of what is
+/// left. `None` when nothing is left.
+fn cut(area: [(f32, f32); 4], clip: [f32; 4]) -> Option<[(f32, f32); 4]> {
+    let xs = area.map(|c| c.0);
+    let ys = area.map(|c| c.1);
+    let left = xs.into_iter().fold(f32::INFINITY, f32::min);
+    let right = xs.into_iter().fold(f32::NEG_INFINITY, f32::max);
+    let bottom = ys.into_iter().fold(f32::INFINITY, f32::min);
+    let top = ys.into_iter().fold(f32::NEG_INFINITY, f32::max);
+    if clip[0] <= left && clip[1] <= bottom && clip[2] >= right && clip[3] >= top {
+        return Some(area);
+    }
+    let (l, b) = (left.max(clip[0]), bottom.max(clip[1]));
+    let (r, t) = (right.min(clip[2]), top.min(clip[3]));
+    (l < r && b < t).then_some([(l, t), (r, t), (r, b), (l, b)])
 }
 
 /// The pictures as rectangles of the tile `spec` asks for (tile pixels). The boxes are converted
@@ -188,6 +254,25 @@ mod tests {
             top: 1.0,
         };
         vec![one; n]
+    }
+
+    #[test]
+    fn a_picture_is_cut_to_its_clip() {
+        let area = [(0.0, 100.0), (200.0, 100.0), (200.0, 0.0), (0.0, 0.0)];
+        assert_eq!(
+            cut(area, [-5.0, -5.0, 300.0, 300.0]),
+            Some(area),
+            "inside: as it is"
+        );
+        assert_eq!(
+            cut(area, [0.0, 0.0, 50.0, 100.0]),
+            Some([(0.0, 100.0), (50.0, 100.0), (50.0, 0.0), (0.0, 0.0)])
+        );
+        assert_eq!(
+            cut(area, [300.0, 0.0, 400.0, 100.0]),
+            None,
+            "nothing visible"
+        );
     }
 
     #[test]

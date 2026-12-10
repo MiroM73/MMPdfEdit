@@ -390,7 +390,8 @@ HDC printing and page handles).
   word; Shift+click selects from the start of the selection, or from the last click (`DocView::caret`).
   Ctrl+C (`Event::Copy`, not while a text box has the focus) and the menu call `App::start_copy`: when the text
   of every selected page is cached it is copied at once, else a `CopyJob` sends one `Request::CopyText` per page
-  (`COPY_WINDOW` = 16 at a time; the answers go through the UI, so that is also the pages per frame), shows the
+  (`COPY_WINDOW` = 64 at a time, `Priority::Background` like the search, so tiles and thumbnails overtake them; the
+  answers go through the UI, so the window is also the pages per frame, #52), shows the
   progress in the status bar and fills the clipboard with the last answer. Pages are joined with `\r\n`
   (`text::join_pages`), as the lines inside a page are. A new copy replaces the running one, closing the tab
   drops it, an unreadable page is reported, an empty result leaves the clipboard alone. Measured: 1500 pages in
@@ -493,8 +494,9 @@ HDC printing and page handles).
 - **Pictures inside Form XObjects** (#36): the walk descends into form objects (at most 16 levels and 100 000 objects
   inside forms per page). PDFium gives the bounds of a child in the space of its form (the form's `/Matrix` already
   applied), so the four corners go through the matrices of the surrounding form objects, innermost first.
-  Known limits: clipping (a clip path or the `/BBox` of a form) is not looked at, so the whole box of a cropped
-  picture stays un-inverted (#51).
+  A picture is cut to the boxes of the clip paths PDFium reports for it (`clip_path_boxes`, `cut`; the path points are in
+  the space of the bounds, which includes the `/BBox` of a surrounding form) before the form matrices are applied (#51).
+  Known limit: a clip path that is not a rectangle clips by its bounding box only.
 - **Cache** (#35): the walk runs once per page, not once per tile: `PictureCache` in the backend keeps the boxes per
   (document, page). They are in page space, so one entry serves every zoom; only the conversion to tile pixels is done
   per tile. A document's entries go with `close` (a reopen by `trim_caches` keeps them: same file), and the whole
