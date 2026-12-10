@@ -15,7 +15,7 @@ pub(in crate::app) fn message(error: &EditError) -> String {
         EditError::Forbidden => t!("edit.error.forbidden"),
         EditError::Changed => t!("edit.error.changed"),
         EditError::Damaged | EditError::Unreadable(_) => t!("edit.error.damaged"),
-        EditError::Encrypted => t!("edit.error.encrypted"),
+        EditError::Encrypted | EditError::WrongPassword => t!("edit.error.encrypted"),
         EditError::Mismatch => t!("edit.error.mismatch"),
         EditError::Printing => t!("edit.error.printing"),
         EditError::PagesForbidden => t!("edit.error.pages_forbidden"),

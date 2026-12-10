@@ -904,7 +904,8 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
 - **Thumbnails pane** (`panes/thumbnails.rs`): `PaneState::selected` / `anchor`; Ctrl / Shift click, a right click
   menu, the Delete key while the pointer is over the pane; the operation goes into `DocEdit::request_pages`.
 - **Inserted and blank pages** (`pdf/edit/import.rs`, #16 step 3): `Source::open` / `take` run on a thread of their
-  own (`app/dialogs/insert.rs`) and produce an `ImportSet`: the chosen pages with the inheritable keys written onto
+  own (`app/dialogs/insert.rs`; a file with a user password is refused with `EditError::Encrypted`, the window then shows a
+  Password field and passes it only to that thread – a wrong one is `EditError::WrongPassword`, #73) and produce an `ImportSet`: the chosen pages with the inheritable keys written onto
   them (all four explicit, a missing `/CropBox` = the media box, so the root they go below cannot change them),
   what ties them to their file cut off **before** the objects are collected (`/Parent`, `/StructParents`, `/B`,
   `/AA`; Link / Widget / Popup annotations; `/P`, `/Popup`, `/IRT` of the others; a reference to a page, a page

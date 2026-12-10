@@ -91,6 +91,8 @@ pub enum EditError {
     Damaged,
     /// The file is encrypted and could not be decrypted.
     Encrypted,
+    /// The password given for an encrypted file is not one of its passwords.
+    WrongPassword,
     /// The font of a changed annotation is not available.
     UnknownFont(String),
     Font(FontError),
@@ -121,6 +123,7 @@ impl fmt::Display for EditError {
             Self::Unreadable(e) => write!(f, "the file cannot be read for editing: {e}"),
             Self::Damaged => f.write_str("the file is damaged (no usable cross-reference table)"),
             Self::Encrypted => f.write_str("the encrypted file cannot be edited"),
+            Self::WrongPassword => f.write_str("the password does not open the file"),
             Self::UnknownFont(name) => write!(f, "the font {name} is not available"),
             Self::Font(e) => write!(f, "the font cannot be embedded: {e:?}"),
             Self::NoSuchTarget => f.write_str("no such annotation or page"),
@@ -208,8 +211,10 @@ fn read_document(bytes: &[u8], password: Option<&str>) -> Result<(Document, bool
         Some(p) => LoadOptions::with_password(p),
         None => LoadOptions::default(),
     };
-    let doc = Document::load_mem_with_options(bytes, options)
-        .map_err(|e| EditError::Unreadable(e.to_string()))?;
+    let doc = Document::load_mem_with_options(bytes, options).map_err(|e| match e {
+        lopdf::Error::InvalidPassword => EditError::WrongPassword,
+        e => EditError::Unreadable(e.to_string()),
+    })?;
     // The strings of an encrypted file may not be readable.
     if doc.is_encrypted() {
         return Err(EditError::Encrypted);

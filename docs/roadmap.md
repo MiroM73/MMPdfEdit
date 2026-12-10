@@ -87,7 +87,7 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #63 | Measure editing setup time and memory on a large scan | done (synthetic files) |
 | #71 | Page operations: keep page labels (`/PageLabels`) with their pages | done – follow-up of #16 |
 | #72 | Inserted pages: list and edit the comments that came with them | open – follow-up of #16 |
-| #73 | Insert Pages: ask for the password of a protected source file | open – follow-up of #16 |
+| #73 | Insert Pages: ask for the password of a protected source file | done – follow-up of #16 |
 | #74 | Cleaned copy: structure elements of deleted pages keep their `/ActualText` and `/Alt` | open – follow-up of #60 |
 
 ## Phase 3 – scans and security

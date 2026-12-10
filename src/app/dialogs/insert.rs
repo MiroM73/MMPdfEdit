@@ -54,6 +54,17 @@ pub(in crate::app) struct InsertDialog {
     place: Place,
     error: Option<String>,
     reading: Option<Reading>,
+    /// The file asked for a password (shown after the first refusal, #73). Never saved or logged.
+    password: String,
+    ask_password: bool,
+}
+
+impl InsertDialog {
+    /// The password is not kept longer than the file it belongs to.
+    fn forget_password(&mut self) {
+        self.password.clear();
+        self.ask_password = false;
+    }
 }
 
 enum Request {
@@ -63,9 +74,9 @@ enum Request {
 }
 
 /// Reads the file and takes the pages (all of them when `range` is empty).
-fn read_pages(path: &Path, range: &str) -> Result<ImportSet, Failure> {
+fn read_pages(path: &Path, range: &str, password: Option<&str>) -> Result<ImportSet, Failure> {
     let bytes = std::fs::read(path).map_err(|e| Failure::Io(e.to_string()))?;
-    let source = Source::open(&bytes, None).map_err(Failure::Edit)?;
+    let source = Source::open(&bytes, password).map_err(Failure::Edit)?;
     let count = source.count();
     let pages = if range.trim().is_empty() {
         (0..count).collect()
@@ -79,6 +90,7 @@ fn message(failure: &Failure) -> String {
     match failure {
         Failure::Io(e) => t!("insert.err.read", error = e),
         Failure::Edit(EditError::Encrypted) => t!("insert.err.password"),
+        Failure::Edit(EditError::WrongPassword) => t!("insert.err.wrong_password"),
         Failure::Edit(e) => t!("insert.err.unreadable", error = format!("{e:?}")),
         Failure::Range(e) => match e {
             RangeError::Empty => t!("print.err.empty"),
@@ -132,10 +144,14 @@ impl App {
                 if let Some(path) = dialog.pick_file() {
                     dlg.path = Some(path);
                     dlg.error = None;
+                    dlg.forget_password();
                 }
             }
             Some(Request::Insert) => self.start_reading(ctx, &mut dlg),
-            Some(Request::Close) => self.insert_win.close(),
+            Some(Request::Close) => {
+                dlg.forget_password();
+                self.insert_win.close();
+            }
             None => {}
         }
         self.insert_dlg = dlg;
@@ -148,10 +164,12 @@ impl App {
         let (tx, rx) = channel();
         let repaint = ctx.clone();
         let range = dlg.range_text.clone();
+        // Only the reading thread gets the password.
+        let password = dlg.ask_password.then(|| dlg.password.clone());
         let spawned = std::thread::Builder::new()
             .name("pdf-import".into())
             .spawn(move || {
-                let _ = tx.send(read_pages(&path, &range));
+                let _ = tx.send(read_pages(&path, &range, password.as_deref()));
                 repaint.request_repaint();
             });
         match spawned {
@@ -184,8 +202,19 @@ impl App {
             return;
         };
         match result {
-            Err(failure) => self.insert_dlg.error = Some(message(&failure)),
+            Err(failure) => {
+                let dlg = &mut self.insert_dlg;
+                if matches!(
+                    failure,
+                    Failure::Edit(EditError::Encrypted | EditError::WrongPassword)
+                ) {
+                    dlg.ask_password = true;
+                    dlg.password.clear();
+                }
+                dlg.error = Some(message(&failure));
+            }
             Ok(set) => {
+                self.insert_dlg.forget_password();
                 // The document the pages were meant for may be gone, or another one is shown.
                 let Some(doc) = self.doc().filter(|d| d.id == reading.doc) else {
                     self.insert_dlg.error = Some(t!("insert.err.moved"));
@@ -249,6 +278,20 @@ fn insert_ui(
                     .desired_width(200.0),
             );
             ui.end_row();
+
+            if dlg.ask_password {
+                ui.label(t!("insert.password"));
+                let field = ui.add_enabled(
+                    !busy,
+                    egui::TextEdit::singleline(&mut dlg.password)
+                        .password(true)
+                        .desired_width(200.0),
+                );
+                if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    request = Some(Request::Insert);
+                }
+                ui.end_row();
+            }
 
             ui.label(t!("insert.place"));
             ui.add_enabled_ui(!busy, |ui| {

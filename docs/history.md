@@ -177,6 +177,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   fields of turned pages; recognising Acrobat format / calculate patterns became #78 and XFA became #79 (both *Later*).
 - 2026-12-10: **Page labels travel with their pages** (#71): `pdf/edit/labels.rs` rebuilds `/PageLabels` for the new order after a
   delete / move / insert and for Extract Pages; unit tests of the pure function and session tests read the labels back.
+- 2026-12-10: **Insert Pages asks for a password** (#73): `EditError::WrongPassword` (lopdf `InvalidPassword`), a Password field in
+  the window after the first refusal; verified in the running program (refusal, wrong password, right password → 5 pages).
 - 2026-12-10: **Replies and review states** (#69): Reply and Set state (Accepted / Rejected / Cancelled / Completed) in the
   Comments pane, written as `/IRT` replies; verified in the running program, saved dictionary read back.
 - 2026-12-10: **Print filled forms** (#41): a document with a form prints from a flattened copy (PDFium draws fields only

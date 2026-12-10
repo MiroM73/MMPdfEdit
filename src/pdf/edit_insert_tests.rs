@@ -319,3 +319,37 @@ fn a_file_that_needs_a_password_is_not_imported() {
         Err(EditError::Encrypted)
     );
 }
+
+#[test]
+fn a_file_with_a_user_password_is_imported_with_it_and_a_wrong_one_is_told_apart() {
+    for aes256 in [false, true] {
+        let other = tests::encrypted(aes256, "user", Permissions::all());
+        let take = |password| ImportSet::from_file(&other, password, &[0]).map(|set| set.len());
+        assert_eq!(take(None), Err(EditError::Encrypted), "aes256 {aes256}");
+        assert_eq!(
+            take(Some("wrong")),
+            Err(EditError::WrongPassword),
+            "aes256 {aes256}"
+        );
+        assert_eq!(take(Some("user")), Ok(1), "aes256 {aes256}");
+        // Into a plain and into an encrypted target; the target's key encrypts what comes in.
+        let set = ImportSet::from_file(&other, Some("user"), &[0, 1]).unwrap();
+        for target in [
+            saved(document(2, 0)),
+            tests::encrypted(aes256, "heslo", Permissions::all()),
+        ] {
+            let password = target
+                .windows(8)
+                .any(|w| w == b"/Encrypt")
+                .then_some("heslo");
+            let mut s = session(&target, password);
+            s.apply_pages(&PageOp::Insert {
+                set: Arc::new(set.clone()),
+                at: 1,
+            })
+            .unwrap();
+            let bytes = whole(&mut s);
+            assert_eq!(session(&bytes, password).page_count(), 4, "aes256 {aes256}");
+        }
+    }
+}
