@@ -154,6 +154,19 @@ pub fn note_rect(geometry: PageGeometry, rect: TextRect) -> UserRect {
     UserRect::new(x, y - height, x + width, y)
 }
 
+/// An appearance that draws nothing: the reply of a comment is listed, not shown on the page.
+pub fn empty_appearance(doc: &mut Document) -> ObjectId {
+    doc.add_object(compressed(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Form",
+            "BBox" => vec![0.into(), 0.into(), 1.into(), 1.into()],
+            "Resources" => lopdf::Dictionary::new(),
+        },
+        Vec::new(),
+    ))
+}
+
 /// Adds the appearance stream of a note to `doc`: a speech bubble with three lines of text.
 pub fn note_appearance(doc: &mut Document, note: &StickyNote) -> ObjectId {
     let (width, height) = (note.rect.x1 - note.rect.x0, note.rect.y1 - note.rect.y0);

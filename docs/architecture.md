@@ -799,6 +799,17 @@ The plan is in `docs/issues/12-markup-annotations.md`.
   still shown); time in local time; `/M` is the time of the session's change only while the value differs from
   the file (undo back to the file shows the file's time).
 
+### Replies and review states (issue #69)
+
+- `StickyNote::state` (`/State`, empty for a plain note) and `StickyNote::parent` (the key of the annotation a **new**
+  note replies to; `apply` copies it to `Meta::parent` when the entry is created and ignores it afterwards).
+- `tail()` turns `meta.parent` into an object number (`ids` of the same update, or the slot id of an existing parent)
+  and writes `/IRT`, `/RT /R` (+ `/StateModel (Review)` and `/State`) with an empty appearance
+  (`markup::empty_appearance`): a reply is listed, not drawn. Replies read from a file keep their dictionary.
+- `CommentOp::Reply` (opens the comment field, `Waiting::Place`) and `CommentOp::SetState` (an ordinary change);
+  `Row::review` is the state of the newest child that has one. `/RT /Group` replies are still shown as replies.
+- Not tried against PDF-XChange's own layout (no reply made there); the keys follow the PDF specification.
+
 ## Saving (issue #14)
 
 The user's view is in `docs/saving.md`.

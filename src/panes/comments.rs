@@ -13,7 +13,7 @@ use eframe::egui;
 
 use super::{CommentList, PaneAction, PaneContext, SidePane};
 use crate::editing::{COLORS, CommentOp, CommentRef, Phase, commentable, recolorable};
-use crate::pdf::annot::{Access, Annot, MarkupKind};
+use crate::pdf::annot::{Access, Annot, MarkupKind, REVIEW_STATES};
 use crate::pdf::edit::{AnnotKey, EditError};
 use crate::t;
 
@@ -46,6 +46,8 @@ pub struct Row {
     pub access: Access,
     pub author: String,
     pub modified: String,
+    /// The review state of its last reply that sets one (empty: none).
+    pub review: String,
 }
 
 /// The comments in the order of the pane: by page, top to bottom, each followed by its replies
@@ -90,6 +92,15 @@ pub fn rows<'a>(comments: impl Iterator<Item = CommentRef<'a>>) -> Vec<Row> {
                 access: c.access,
                 author: c.meta.author.clone(),
                 modified: c.meta.modified.clone(),
+                review: children
+                    .get(&c.key)
+                    .and_then(|list| {
+                        list.iter().rev().find_map(|r| match r.annot {
+                            Annot::Note(n) if !n.state.is_empty() => Some(n.state.clone()),
+                            _ => None,
+                        })
+                    })
+                    .unwrap_or_default(),
             });
             if let Some(list) = children.get(&c.key) {
                 stack.extend(list.iter().rev().map(|r| (*r, depth + 1)));
@@ -171,10 +182,22 @@ fn kind(row: &Row) -> String {
             MarkupKind::Underline => t!("comments.kind.underline"),
             MarkupKind::StrikeOut => t!("comments.kind.strikeout"),
         },
+        Annot::Note(n) if !n.state.is_empty() => state_name(&n.state),
         Annot::Note(_) if row.depth > 0 => t!("comments.kind.reply"),
         Annot::Note(_) => t!("comments.kind.note"),
         Annot::Other(o) => o.subtype.clone(),
         Annot::Field(f) => f.name.clone(),
+    }
+}
+
+/// The name of a review state.
+fn state_name(state: &str) -> String {
+    match state {
+        "Accepted" => t!("comments.state.accepted"),
+        "Rejected" => t!("comments.state.rejected"),
+        "Cancelled" => t!("comments.state.cancelled"),
+        "Completed" => t!("comments.state.completed"),
+        other => other.to_owned(),
     }
 }
 
@@ -331,6 +354,12 @@ impl Comments {
                         ),
                     };
                     ui.strong(kind(row));
+                    if !row.review.is_empty() {
+                        ui.label(
+                            egui::RichText::new(format!("[{}]", state_name(&row.review)))
+                                .color(visuals.hyperlink_color),
+                        );
+                    }
                     if !row.author.is_empty() {
                         ui.label(&row.author);
                     }
@@ -423,6 +452,19 @@ impl Comments {
                     }
                 }
             }
+            if ready && ui.button(t!("comments.reply")).clicked() {
+                op = Some(CommentOp::Reply(row.key));
+            }
+            if ready {
+                ui.menu_button(t!("comments.state"), |ui| {
+                    for state in REVIEW_STATES {
+                        if ui.button(state_name(state)).clicked() {
+                            op = Some(CommentOp::SetState(row.key, state));
+                            ui.close();
+                        }
+                    }
+                });
+            }
             match row.access {
                 Access::View => {
                     ui.weak(t!("comments.read_only"));
@@ -464,6 +506,8 @@ mod tests {
             rect: rect(y),
             color: [255, 255, 0],
             comment: String::new(),
+            state: String::new(),
+            parent: None,
         })
     }
 
@@ -473,6 +517,32 @@ mod tests {
             modified: modified.into(),
             parent,
         }
+    }
+
+    #[test]
+    fn a_comment_shows_the_last_review_state_of_its_replies() {
+        let state = |name: &str| match note(0, 5.0) {
+            Annot::Note(n) => Annot::Note(StickyNote {
+                state: name.into(),
+                ..n
+            }),
+            other => other,
+        };
+        let annots = [
+            (1, note(0, 5.0), meta(None, "")),
+            (2, state("Accepted"), meta(Some(1), "D:2025")),
+            (3, state("Completed"), meta(Some(1), "D:2026")),
+            (4, note(0, 5.0), meta(Some(1), "D:2027")),
+        ];
+        let refs = annots.iter().map(|(key, annot, meta)| CommentRef {
+            key: *key,
+            annot,
+            access: Access::Full,
+            meta,
+        });
+        let rows = rows(refs);
+        assert_eq!(rows[0].review, "Completed");
+        assert!(rows[1..].iter().all(|r| r.review.is_empty()));
     }
 
     #[test]

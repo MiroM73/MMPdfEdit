@@ -1121,3 +1121,47 @@ fn an_upright_text_box_on_a_turned_page_can_only_be_deleted() {
 
 #[path = "markup_tests.rs"]
 mod markup_writing;
+
+/// A reply with a review state (#69): written with `/IRT`, `/RT`, `/State` and `/StateModel`, read
+/// back under its parent, and undone and redone.
+#[test]
+fn a_reply_with_a_review_state_is_written_and_read_back() {
+    use crate::pdf::annot::StickyNote;
+    let sticky = |comment: &str| StickyNote {
+        page: 0,
+        rect: rect(30.0, 40.0, 50.0, 58.0),
+        color: [255, 220, 0],
+        comment: comment.into(),
+        state: String::new(),
+        parent: None,
+    };
+    let base = by_hand("", &[], 0);
+    let mut s = session(&base, None);
+    let parent = s
+        .apply(None, Some(Annot::Note(sticky("question"))))
+        .unwrap();
+    let reply = StickyNote {
+        parent: Some(parent.key),
+        state: "Accepted".into(),
+        ..sticky("")
+    };
+    let applied = s.apply(None, Some(Annot::Note(reply))).unwrap();
+    assert_eq!(s.meta_of(applied.key).unwrap().parent, Some(parent.key));
+    s.revert(std::slice::from_ref(&applied));
+    s.apply(Some(applied.key), applied.after.clone()).unwrap();
+    let bytes = whole(&mut s);
+
+    let again = session(&bytes, None);
+    let listed = again.annotations();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[1].meta.parent, Some(listed[0].key));
+    let Annot::Note(StickyNote { state, .. }) = &listed[1].annot else {
+        panic!("a note")
+    };
+    assert_eq!(state, "Accepted");
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("/IRT") && text.contains("/StateModel"));
+    if let (Some(before), Some(after)) = (look(&base, None, 0), look(&bytes, None, 0)) {
+        assert_eq!(after.annots, before.annots + 2);
+    }
+}

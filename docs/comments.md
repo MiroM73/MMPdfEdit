@@ -35,6 +35,10 @@ opens its menu.
 
 ## The Comments pane
 
+- **Reply** (picked comment) adds a reply and opens its text; **Set state** adds a reply that sets a review state
+  (Accepted, Rejected, Cancelled, Completed). A comment shows the state of its last such reply in brackets after its
+  name, the reply itself is named by its state. Replies are not drawn on the page (an empty appearance) and are
+  written as other readers do: `/IRT`, `/RT /R`, and `/StateModel /Review` + `/State` for a state.
 - Comments are grouped by page, top to bottom; **replies** stand under the comment they answer. Every row shows
   the colour, the kind, the author and the time (in local time).
 - A click on a row shows the comment on its page and picks it (it is outlined on the page).

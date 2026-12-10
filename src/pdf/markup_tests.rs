@@ -31,6 +31,8 @@ fn sticky(rect: TextRect) -> Annot {
         rect,
         color: [255, 220, 0],
         comment: "a note\nof two lines".into(),
+        state: String::new(),
+        parent: None,
     })
 }
 
@@ -598,6 +600,8 @@ fn only_new_annotations_get_the_author() {
             },
             color: [255, 238, 88],
             comment: comment.into(),
+            state: String::new(),
+            parent: None,
         })
     };
     for author in ["Ján Novák", ""] {

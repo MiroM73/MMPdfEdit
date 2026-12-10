@@ -53,6 +53,10 @@ pub enum CommentOp {
     /// Delete it with its replies.
     Delete(AnnotKey),
     Recolor(AnnotKey, [u8; 3]),
+    /// A new reply to it, its comment opened in the pane (#69).
+    Reply(AnnotKey),
+    /// A new reply that sets a review state (one of `REVIEW_STATES`) on it.
+    SetState(AnnotKey, &'static str),
 }
 
 /// A comment being written in the pane. It becomes one change when the field is left.
@@ -249,6 +253,8 @@ impl DocEdit {
             }
             CommentOp::Delete(key) => self.delete_comment(key),
             CommentOp::Recolor(key, color) => self.recolor(key, color),
+            CommentOp::Reply(key) => self.reply(key, ""),
+            CommentOp::SetState(key, state) => self.reply(key, state),
         }
     }
 
@@ -495,6 +501,8 @@ impl DocEdit {
             rect: moved_on(at, 0.0, 0.0, click.size),
             color: click.color,
             comment: String::new(),
+            state: String::new(),
+            parent: None,
         };
         let change = Change {
             key: None,
@@ -584,6 +592,33 @@ impl DocEdit {
     }
 
     /// Gives marked text or a note another colour.
+    /// Adds a reply to a comment; with a `state` it is a review state (shown, not written out).
+    fn reply(&mut self, parent: AnnotKey, state: &str) {
+        let Some(latest) = self.latest(parent) else {
+            return;
+        };
+        if matches!(latest, Annot::Field(_)) {
+            return;
+        }
+        let note = StickyNote {
+            page: latest.page(),
+            rect: latest.bounds(),
+            color: latest.color().unwrap_or([255, 220, 0]),
+            comment: String::new(),
+            state: state.to_owned(),
+            parent: Some(parent),
+        };
+        let change = Change {
+            key: None,
+            after: Some(Annot::Note(note)),
+        };
+        if state.is_empty() {
+            self.push_apply(vec![change], super::Waiting::Place);
+        } else {
+            self.change_group(vec![change]);
+        }
+    }
+
     pub fn recolor(&mut self, key: AnnotKey, color: [u8; 3]) {
         let Some(access) = self.notes.get(&key).map(|n| n.access) else {
             return;

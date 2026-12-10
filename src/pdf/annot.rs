@@ -203,7 +203,16 @@ pub struct StickyNote {
     pub rect: TextRect,
     pub color: [u8; 3],
     pub comment: String,
+    /// The review state a reply sets (`/State` of the `Review` model, e.g. "Accepted"); empty for
+    /// a note and a plain reply.
+    pub state: String,
+    /// The annotation a **new** note replies to (#69). Only read when the note is added: of one
+    /// that exists, the session knows its parent (`Meta::parent`).
+    pub parent: Option<u64>,
 }
+
+/// The review states of a reply (`/StateModel /Review`).
+pub const REVIEW_STATES: [&str; 4] = ["Accepted", "Rejected", "Cancelled", "Completed"];
 
 /// A comment of a kind the program does not draw: shapes, ink, stamps ...
 #[derive(Clone, Debug, PartialEq)]

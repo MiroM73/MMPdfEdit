@@ -431,6 +431,8 @@ pub fn annotation(
                 rect: shown_at(geometry, rect, flags),
                 color: color(YELLOW),
                 comment: comment(),
+                state: text(doc, dict, b"State").unwrap_or_default(),
+                parent: None,
             };
             (Annot::Note(note), Access::Full)
         }

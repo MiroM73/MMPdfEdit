@@ -842,6 +842,12 @@ impl EditSession {
                         access: Access::Full,
                         meta: Meta {
                             author: self.author.clone(),
+                            parent: match after.as_ref() {
+                                Some(Annot::Note(note)) => {
+                                    note.parent.filter(|p| self.entries.contains_key(p))
+                                }
+                                _ => None,
+                            },
                             ..Meta::default()
                         },
                         name: format!("mm-{nanos:x}-{key}"),
@@ -1044,8 +1050,22 @@ impl EditSession {
                     markup_dictionary(entry, markup, page, ap, rect)
                 }
                 Annot::Note(note) => {
-                    let ap = markup::note_appearance(&mut update, note);
-                    note_dictionary(entry, note, page, ap)
+                    // A reply is not drawn (readers list it); its parent is named by object.
+                    let parent = entry
+                        .meta
+                        .parent
+                        .filter(|_| entry.slot.is_none())
+                        .and_then(|p| {
+                            ids.get(&p)
+                                .copied()
+                                .or_else(|| self.entries.get(&p)?.slot.as_ref()?.id)
+                        });
+                    let ap = if parent.is_some() {
+                        markup::empty_appearance(&mut update)
+                    } else {
+                        markup::note_appearance(&mut update, note)
+                    };
+                    note_dictionary(entry, note, page, ap, parent)
                 }
                 // `apply` lets only its comment change.
                 Annot::Other(_) => return Err(EditError::NotEditable),

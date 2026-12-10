@@ -98,6 +98,7 @@ pub(super) fn note_dictionary(
     note: &StickyNote,
     page: &PageRef,
     ap: ObjectId,
+    parent: Option<ObjectId>,
 ) -> Dictionary {
     let mut dict = start(entry, page);
     // A review state or another icon would not match the appearance.
@@ -107,6 +108,15 @@ pub(super) fn note_dictionary(
     set_subject(&mut dict, entry, "Sticky Note");
     let flags = dict.get(b"F").and_then(Object::as_i64).unwrap_or(0);
     dict.set("F", flags | NOTE_FLAGS);
+    if let Some(parent) = parent {
+        // A reply of a new annotation: `/RT /R` is a reply (not a group member).
+        dict.set("IRT", parent);
+        dict.set("RT", "R");
+        if !note.state.is_empty() {
+            dict.set("StateModel", Object::string_literal("Review"));
+            dict.set("State", Object::string_literal(note.state.as_str()));
+        }
+    }
     dict.set("Rect", rect_array(note_rect(page.geometry, note.rect)));
     dict.set("Name", "Comment");
     dict.set("C", colour_array(note.color));
