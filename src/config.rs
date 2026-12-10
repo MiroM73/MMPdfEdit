@@ -53,6 +53,8 @@ pub struct Config {
     pub dark_start: bool,
     /// ... and the pictures keep their colours (the last choice, also while dark pages are off).
     pub dark_keep_images: bool,
+    /// Form fields are drawn on a coloured background (View → Highlight Fields, #15).
+    pub highlight_fields: bool,
     /// Memory of the cache of rendered page tiles (textures), in MB.
     pub tile_cache_mb: u32,
     /// Memory of the cache of the thumbnails (textures) of one document, in MB.
@@ -178,6 +180,7 @@ impl Default for Config {
             zoom_percent: 100.0,
             dark_start: false,
             dark_keep_images: false,
+            highlight_fields: true,
             tile_cache_mb: 128,
             thumb_cache_mb: 32,
             ribbon_tab: "home".into(),

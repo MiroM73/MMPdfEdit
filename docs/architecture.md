@@ -952,3 +952,41 @@ The user's view is in `docs/saving.md`; the plan is `docs/issues/61-recovery.md`
   touches atomics. Verified by sending both messages to the test window (the record appeared in about a second
   instead of 4 s, the process stayed alive); a real shutdown was not tried.
 - **Settings**: `Config::recovery` (default on), turned off -> `recovery_turned_off` removes the records.
+
+## Forms (issue #15)
+
+The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
+
+- **Decision: values live in the edit session.** PDFium's form-fill layer keeps typed values only in its own
+  environment, and the document is reopened from memory after every change (and by the cache trim, and recovery),
+  so it would lose them. Input is done in egui; PDFium only renders `/V` + `/AP`. Undo, saved state, Save, recovery
+  (the tail bytes) and printing then follow from the annotation code.
+- **Model** (`pdf/annot.rs`, `pdf/form.rs`): a widget is `Annot::Field(Field)` with one key from the same numbering
+  as the annotations (`scan` numbers widgets too, so `list_file` and `EditSession::load` agree). `Field::group` is
+  the object number of the terminal field node: widgets of one field share it. `/FT /Ff /V /DA /Q /Opt /MaxLen` are
+  inherited up `/Parent`; the on-state of a button is a key of `/AP /N` (never assumed `Yes`). Push buttons and
+  signatures get no entry; read-only, multi-select lists, rotated widgets (`/MK /R`), streams as values are
+  `Access::View`. `Annot::Field` is not a comment: `DocEdit::comments()` and the pane's list skip it, `hit_in` never
+  hits it.
+- **Apply rules** (`EditSession::apply`): a field is never deleted or added, only `value`, `checked` and `font`
+  change (`Field::same_widget`), a text longer than `/MaxLen` or a choice that is not listed (not editable combo) is
+  refused, a drawn value needs its font. A page turned in the session makes its widgets `View` like any annotation.
+- **Writing** (`edit/fields.rs`, `form_ap.rs`): `tail()` writes a changed widget as its dictionary with a new `/AS`
+  (buttons; a missing on-state stream is drawn by `check_mark`) or `/AP /N` (text, combo, list: the embedded font of
+  `appearance.rs`, `/DA` size or auto fit, `/Q`, `/MK` colours, border width, multi-line wrapping, comb cells,
+  password dots), and `/V` on the field node (`form::parent_node`: the parent when the widget has no `/T`, else the
+  widget itself). The parent dictionary is read from the base and written once per node. A button field's `/V` is
+  the on-state of the checked widget of the group, else `/Off`. `/RV` is dropped. The font of an `Annot::Field`
+  (`Annot::font`) goes through the same replacement / loading as the font of a text box (`take_outbox`).
+- **Permissions:** `pdfium_edit.rs` allows a request whose changes are all fields with the *fill forms* permission
+  (`PdfPermissions::form_fill_bit`, vendor patch: bit 9 or bit 6), anything else needs the annotation permission;
+  the list read from a file marks fields / comments `View` by the same rule.
+- **UI state** (`editing/fields.rs`): `FieldOp::Toggle` / `Set` become one group of changes (all widgets of the field
+  that end up different: a radio group, widgets with the same on-state turn on together, a check box of several
+  widgets); `request_field` queues with the stamp of the list like the pane's actions (`Queued::Field`). The text
+  being typed is a `FieldDraft` in `DocEdit` (counts as unsaved, sent by `finish_all`).
+- **On the page** (`app/forms.rs`): the fields come from the session when it is ready, else from the list the
+  Comments pane reads (`App::want_form_fields` asks for it when `DocInfo::has_form`, PDFium's form type). With the
+  Hand tool every editable field is a click area (`ui.interact`), the editor is an egui `TextEdit` over an opaque
+  rectangle of the paper colour; Tab order is `tab_order` (page, y, x). Highlight is an egui rectangle, so it is
+  never printed and needs no new tiles (`Config::highlight_fields`).

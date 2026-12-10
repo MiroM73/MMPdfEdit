@@ -104,6 +104,7 @@ impl App {
             self.no_document_view(ui);
             return;
         }
+        self.want_form_fields();
         let avail = ui.available_size();
         let ppp = ui.ctx().pixels_per_point();
 
@@ -284,6 +285,12 @@ impl App {
         let locked = self.print_job.as_ref().is_some_and(|j| j.doc() == doc.id);
         let note_color = self.cfg.note_color;
         let editor = &mut self.typing.editor;
+        let form_look = forms::FormLook {
+            highlight: self.cfg.highlight_fields,
+            font: self.cfg.type_font.clone(),
+            paper,
+            enabled: tool.drag_scrolls() && !locked,
+        };
         let out = area.show_viewport(ui, |ui, viewport| {
             // A drag scrolls the view (the scroll area takes it); a click is the tool's.
             let sense = if tool.drag_scrolls() {
@@ -404,6 +411,7 @@ impl App {
                 },
             );
             search::text_layer(doc, ui, &on_screen_pages, tool.uses_text(), pdf);
+            forms::layer(ui, doc, &on_screen_pages, &form_look);
             let listed = match &doc.pane.comments {
                 crate::panes::CommentList::Loaded(listing)
                     if doc.edit.phase != crate::editing::Phase::Ready =>

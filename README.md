@@ -31,6 +31,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   colour, delete it; an optional author name (Preferences)
 - [organize](docs/organize.md) (Organize tab, Thumbnails pane): rotate, delete, move (drag), insert pages of
   another PDF, blank page, extract pages; picking several in Thumbnails, undoable until saved
+- [forms](docs/forms.md) (Hand tool): fill text fields, check boxes, radio buttons, combo and list boxes of
+  AcroForms, Tab between fields, *Highlight Fields*; undoable and saved with the document
 - cleaned copy (Home → Cleaned Copy…): the document written again without deleted pages, comments, text and
   old revisions, see [saving](docs/saving.md)
 - [saving](docs/saving.md): Save (Ctrl+S) and Save As (Ctrl+Shift+S); changes are appended to
@@ -55,6 +57,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [Typewriter](docs/typewriter.md)
 - [Comments](docs/comments.md)
 - [Organizing pages](docs/organize.md)
+- [Filling forms](docs/forms.md)
 - [Command line and file association](docs/command-line.md)
 - [Development: tests, checks, CI](docs/development.md)
 - [Making a release](docs/releasing.md)

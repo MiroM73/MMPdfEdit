@@ -28,6 +28,7 @@ impl App {
             can_undo: self.doc().is_some_and(|d| d.edit.can_undo()),
             can_redo: self.doc().is_some_and(|d| d.edit.can_redo()),
             dark_pages: self.tabs.get(self.active).is_some_and(|t| t.dark.is_on()),
+            highlight_fields: self.cfg.highlight_fields,
             dark_keep_images: self
                 .tabs
                 .get(self.active)
@@ -74,6 +75,10 @@ impl App {
             Action::ContinuousScroll => self.set_continuous(true),
             Action::DarkPages => self.toggle_dark_pages(),
             Action::DarkKeepImages => self.toggle_dark_keep_images(),
+            Action::HighlightFields => {
+                self.cfg.highlight_fields = !self.cfg.highlight_fields;
+                self.cfg_dirty = true;
+            }
             Action::NextPage => self.go_relative(1),
             Action::PrevPage => self.go_relative(-1),
             Action::FirstPage => self.go_to_page(0),

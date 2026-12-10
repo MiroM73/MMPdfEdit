@@ -11,6 +11,8 @@ pub mod appearance;
 pub mod dark;
 pub mod edit;
 mod edit_parse;
+pub(crate) mod form;
+mod form_ap;
 pub mod markup;
 pub mod pdfium;
 mod pictures;
@@ -66,6 +68,8 @@ pub struct PageSize {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DocInfo {
     pub pages: Vec<PageSize>,
+    /// The document has an AcroForm (form fields to fill, #15).
+    pub has_form: bool,
 }
 
 /// One entry of the outline (bookmarks) of a document. `page` is 0-based; it is `None` when the

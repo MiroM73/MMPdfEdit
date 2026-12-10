@@ -283,6 +283,9 @@ impl PdfBackend for PdfiumBackend {
                     .map_err(|e| PdfError::Open(e.to_string()))
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let has_form = document
+            .form()
+            .is_some_and(|f| f.form_type() == PdfFormType::Acrobat);
         self.pictures.forget(doc);
         self.docs.insert(doc, document);
         self.sources.insert(
@@ -296,7 +299,7 @@ impl PdfBackend for PdfiumBackend {
                 baseline: process_memory().unwrap_or(0),
             },
         );
-        Ok(DocInfo { pages })
+        Ok(DocInfo { pages, has_form })
     }
 
     fn render(&mut self, spec: &RenderSpec) -> Result<Bitmap, PdfError> {

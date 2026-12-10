@@ -137,6 +137,7 @@ pub enum Action {
     FindPrev,
     DarkPages,
     DarkKeepImages,
+    HighlightFields,
 }
 
 /// What the enabled / checked predicates may look at. Extended as features need it.
@@ -174,6 +175,8 @@ pub struct CommandState {
     /// pictures keep their colours then.
     pub dark_pages: bool,
     pub dark_keep_images: bool,
+    /// Form fields are shown on a coloured background (#15).
+    pub highlight_fields: bool,
 }
 
 /// Where a keyboard shortcut works.
@@ -332,6 +335,10 @@ fn is_dark_keep_images(s: &CommandState) -> bool {
 
 fn has_dark_pages(s: &CommandState) -> bool {
     s.has_document && s.dark_pages
+}
+
+fn is_highlight_fields(s: &CommandState) -> bool {
+    s.highlight_fields
 }
 
 fn is_side_pane_visible(s: &CommandState) -> bool {
@@ -733,6 +740,17 @@ pub const COMMANDS: &[Command] = &[
         has_dark_pages,
         Some(is_dark_keep_images),
         Action::DarkKeepImages,
+    ),
+    cmd(
+        "view.highlight_fields",
+        "menu.view.highlight_fields",
+        "forms",
+        Tab::View,
+        "group.page_display",
+        None,
+        has_document,
+        Some(is_highlight_fields),
+        Action::HighlightFields,
     ),
     cmd(
         "view.side_pane",

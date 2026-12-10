@@ -1,0 +1,374 @@
+//! Tests of the form fields of an edit session (#15): how a file is read, what a filled value
+//! writes, and what PDFium shows of it. The tests that render are skipped without `pdfium.dll`.
+
+use lopdf::{Document, Object, Stream, dictionary};
+
+use super::tests::{document, font, look, saved, session, whole};
+use super::*;
+use crate::pdf::annot::{Field, FieldKind};
+
+const SLOVAK: &str = "Čťľňĺŕôžšď";
+
+/// A page of 300 x 200 (crop box 10 10 290 190) with a text field, a check box, two radio buttons of
+/// one field and a combo box.
+fn form(read_only: bool) -> Vec<u8> {
+    let mut doc = document(1, 0);
+    let stream = |doc: &mut Document, content: &str| {
+        doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 20.into(), 20.into()],
+            },
+            content.as_bytes().to_vec(),
+        ))
+    };
+    let boxed = |a: i64, b: i64, c: i64, d: i64| -> Vec<Object> {
+        vec![a.into(), b.into(), c.into(), d.into()]
+    };
+    let text = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Widget", "FT" => "Tx",
+        "T" => Object::string_literal("name"),
+        "Ff" => if read_only { 1 } else { 0 },
+        "DA" => Object::string_literal("/Helv 12 Tf 0 g"),
+        "MaxLen" => 20,
+        "Rect" => boxed(20, 150, 200, 175),
+        "MK" => dictionary! { "BC" => vec![0.into()] },
+    });
+    let (yes, off) = (stream(&mut doc, "0 0 20 20 re f"), stream(&mut doc, ""));
+    let check = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Widget", "FT" => "Btn",
+        "T" => Object::string_literal("agree"), "AS" => "Off",
+        "AP" => dictionary! { "N" => dictionary! { "Yes" => yes, "Off" => off } },
+        "Rect" => boxed(20, 100, 40, 120),
+    });
+    let radio = doc.new_object_id();
+    let kid = |doc: &mut Document, state: &str, x: i64| {
+        let (on, off) = (stream(doc, "0 0 20 20 re f"), stream(doc, ""));
+        let mut normal = dictionary! { "Off" => off };
+        normal.set(state, on);
+        doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Widget", "Parent" => radio, "AS" => "Off",
+            "AP" => dictionary! { "N" => normal },
+            "Rect" => boxed(x, 60, x + 20, 80),
+        })
+    };
+    let (a, b) = (kid(&mut doc, "A", 20), kid(&mut doc, "B", 60));
+    doc.objects.insert(
+        radio,
+        dictionary! {
+            "FT" => "Btn", "Ff" => 32768, "T" => Object::string_literal("shape"),
+            "V" => "Off", "Kids" => vec![a.into(), b.into()],
+        }
+        .into(),
+    );
+    let combo = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Widget", "FT" => "Ch", "Ff" => 131_072,
+        "T" => Object::string_literal("colour"),
+        "Opt" => vec![
+            Object::string_literal("Red"),
+            vec![Object::string_literal("g"), Object::string_literal("Green")].into(),
+        ],
+        "DA" => Object::string_literal("/Helv 0 Tf 0 g"),
+        "Rect" => boxed(100, 100, 200, 120),
+    });
+    let fields: Vec<Object> = [text, check, radio, combo].map(Object::from).to_vec();
+    let widgets: Vec<Object> = [text, check, a, b, combo].map(Object::from).to_vec();
+    let page = doc.get_pages()[&1];
+    doc.get_object_mut(page)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("Annots", widgets);
+    let acro = doc.add_object(dictionary! { "Fields" => fields });
+    let catalog = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    doc.get_object_mut(catalog)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("AcroForm", acro);
+    saved(doc)
+}
+
+fn fields(session: &EditSession) -> Vec<(AnnotKey, Field)> {
+    session
+        .annotations()
+        .into_iter()
+        .filter_map(|l| match l.annot {
+            Annot::Field(f) => Some((l.key, f)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn named(session: &EditSession, name: &str) -> Vec<(AnnotKey, Field)> {
+    fields(session)
+        .into_iter()
+        .filter(|(_, f)| f.name == name)
+        .collect()
+}
+
+/// The dictionary with `/T` `name` in a file.
+fn node(doc: &Document, name: &str) -> Dictionary {
+    doc.objects
+        .values()
+        .filter_map(|o| o.as_dict().ok())
+        .find(|d| {
+            d.get(b"T")
+                .ok()
+                .and_then(|t| lopdf::decode_text_string(t).ok())
+                .as_deref()
+                == Some(name)
+        })
+        .unwrap_or_else(|| panic!("no field {name}"))
+        .clone()
+}
+
+fn value_of(doc: &Document, name: &str) -> Option<String> {
+    let v = node(doc, name).get(b"V").ok()?.clone();
+    match v {
+        Object::Name(n) => Some(String::from_utf8_lossy(&n).into_owned()),
+        other => lopdf::decode_text_string(&other).ok(),
+    }
+}
+
+fn with_value(field: &Field, value: &str) -> Annot {
+    Annot::Field(Field {
+        value: value.into(),
+        font: font().name().into(),
+        ..field.clone()
+    })
+}
+
+#[test]
+fn the_fields_of_a_file_are_listed_with_their_widgets() {
+    let s = session(&form(false), None);
+    let all = fields(&s);
+    assert_eq!(all.len(), 5, "{all:?}");
+    let (_, text) = &named(&s, "name")[0];
+    assert!(matches!(
+        text.kind,
+        FieldKind::Text {
+            max_len: Some(20),
+            ..
+        }
+    ));
+    let radio = named(&s, "shape");
+    assert_eq!(radio.len(), 2);
+    assert_eq!(radio[0].1.group, radio[1].1.group);
+    assert_ne!(radio[0].1.group, text.group);
+    assert!(
+        matches!(&radio[1].1.kind, FieldKind::Radio { on, clear: true } if on == "B"),
+        "{:?}",
+        radio[1].1.kind
+    );
+    let combo = &named(&s, "colour")[0].1;
+    let FieldKind::Combo { choices, .. } = &combo.kind else {
+        panic!("{combo:?}");
+    };
+    assert_eq!(choices.len(), 2);
+    assert_eq!(choices[1].label, "Green");
+    // A widget is not a comment.
+    assert!(
+        s.annotations()
+            .iter()
+            .all(|l| matches!(l.annot, Annot::Field(_)))
+    );
+}
+
+#[test]
+fn a_read_only_field_is_only_shown() {
+    let mut s = session(&form(true), None);
+    let (key, field) = named(&s, "name").remove(0);
+    assert_eq!(
+        s.annotations()
+            .iter()
+            .find(|l| l.key == key)
+            .unwrap()
+            .access,
+        Access::View
+    );
+    assert_eq!(
+        s.apply(Some(key), Some(with_value(&field, "x")))
+            .unwrap_err(),
+        EditError::NotEditable
+    );
+}
+
+#[test]
+fn a_field_cannot_be_deleted_changed_in_kind_or_overfilled() {
+    let mut s = session(&form(false), None);
+    let (key, field) = named(&s, "name").remove(0);
+    assert_eq!(
+        s.apply(Some(key), None).unwrap_err(),
+        EditError::NotEditable
+    );
+    let mut moved = field.clone();
+    moved.name = "other".into();
+    assert_eq!(
+        s.apply(Some(key), Some(Annot::Field(moved))).unwrap_err(),
+        EditError::NotEditable
+    );
+    assert_eq!(
+        s.apply(Some(key), Some(with_value(&field, &"x".repeat(21))))
+            .unwrap_err(),
+        EditError::NotEditable
+    );
+    assert!(
+        s.apply(Some(key), Some(with_value(&field, &"x".repeat(20))))
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_text_value_is_written_with_its_appearance() {
+    let mut s = session(&form(false), None);
+    let (key, field) = named(&s, "name").remove(0);
+    s.apply(Some(key), Some(with_value(&field, SLOVAK)))
+        .unwrap();
+    let bytes = whole(&mut s);
+    let doc = Document::load_mem(&bytes).unwrap();
+    assert_eq!(value_of(&doc, "name").as_deref(), Some(SLOVAK));
+    // Read again, the value is the one that was written.
+    let again = session(&bytes, None);
+    assert_eq!(named(&again, "name")[0].1.value, SLOVAK);
+    // The appearance draws it: dark pixels in the rectangle of the field that were not there.
+    let (Some(before), Some(after)) = (look(&form(false), None, 0), look(&bytes, None, 0)) else {
+        return;
+    };
+    let dark = |seen: &[u8]| {
+        let width = 600;
+        let scale = 600.0 / 280.0;
+        // View: x from the left of the crop box, y from the top (190 - 175 .. 190 - 150).
+        let (x0, x1) = ((30.0 * scale) as usize, (200.0 * scale) as usize);
+        let (y0, y1) = ((18.0 * scale) as usize, (38.0 * scale) as usize);
+        (y0..y1)
+            .flat_map(|y| (x0..x1).map(move |x| (x, y)))
+            .filter(|&(x, y)| seen[(y * width + x) * 4] < 100)
+            .count()
+    };
+    assert!(dark(&after.drawn) > dark(&before.drawn) + 50);
+}
+
+#[test]
+fn going_back_to_the_file_gives_an_empty_update() {
+    let mut s = session(&form(false), None);
+    let (key, field) = named(&s, "name").remove(0);
+    let done = s.apply(Some(key), Some(with_value(&field, "Ann"))).unwrap();
+    assert!(!s.tail().unwrap().bytes.is_empty());
+    s.apply(Some(key), done.before).unwrap();
+    assert!(s.tail().unwrap().bytes.is_empty());
+}
+
+#[test]
+fn a_check_box_switches_its_state() {
+    let mut s = session(&form(false), None);
+    let (key, field) = named(&s, "agree").remove(0);
+    assert!(!field.checked);
+    let on = Annot::Field(Field {
+        checked: true,
+        ..field
+    });
+    s.apply(Some(key), Some(on)).unwrap();
+    let bytes = whole(&mut s);
+    let doc = Document::load_mem(&bytes).unwrap();
+    assert_eq!(value_of(&doc, "agree").as_deref(), Some("Yes"));
+    assert_eq!(
+        node(&doc, "agree").get(b"AS").unwrap().as_name().unwrap(),
+        b"Yes"
+    );
+    assert!(named(&session(&bytes, None), "agree")[0].1.checked);
+}
+
+#[test]
+fn a_radio_button_sets_the_value_of_its_field() {
+    let mut s = session(&form(false), None);
+    let radio = named(&s, "shape");
+    let (a, b) = (&radio[0], &radio[1]);
+    let checked = |f: &Field, on: bool| {
+        Annot::Field(Field {
+            checked: on,
+            ..f.clone()
+        })
+    };
+    let changes = [
+        Change {
+            key: Some(b.0),
+            after: Some(checked(&b.1, true)),
+        },
+        Change {
+            key: Some(a.0),
+            after: Some(checked(&a.1, false)),
+        },
+    ];
+    s.apply_group(&changes).unwrap();
+    let bytes = whole(&mut s);
+    let doc = Document::load_mem(&bytes).unwrap();
+    assert_eq!(value_of(&doc, "shape").as_deref(), Some("B"));
+    let again = named(&session(&bytes, None), "shape");
+    assert!(!again[0].1.checked && again[1].1.checked);
+}
+
+#[test]
+fn a_combo_box_takes_a_listed_choice_only() {
+    let mut s = session(&form(false), None);
+    let (key, field) = named(&s, "colour").remove(0);
+    assert_eq!(
+        s.apply(Some(key), Some(with_value(&field, "nothing")))
+            .unwrap_err(),
+        EditError::NotEditable
+    );
+    s.apply(Some(key), Some(with_value(&field, "g"))).unwrap();
+    let bytes = whole(&mut s);
+    let doc = Document::load_mem(&bytes).unwrap();
+    assert_eq!(value_of(&doc, "colour").as_deref(), Some("g"));
+}
+
+#[test]
+fn a_value_needs_its_font() {
+    let mut s = session(&form(false), None);
+    let (key, field) = named(&s, "name").remove(0);
+    let without = Annot::Field(Field {
+        value: "x".into(),
+        font: "Missing".into(),
+        ..field
+    });
+    assert!(matches!(
+        s.apply(Some(key), Some(without)).unwrap_err(),
+        EditError::UnknownFont(_)
+    ));
+}
+
+/// A multi-line and a comb text field are drawn too: PDFium shows dark pixels in the field.
+#[test]
+fn multiline_and_comb_values_are_drawn() {
+    for (flags, value) in [(4096, "first\nsecond"), (1 << 24, "ABC")] {
+        let mut doc = Document::load_mem(&form(false)).unwrap();
+        let text = doc
+            .objects
+            .iter()
+            .find(|(_, o)| o.as_dict().is_ok_and(|d| d.has(b"MaxLen")))
+            .map(|(id, _)| *id)
+            .unwrap();
+        doc.get_object_mut(text)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Ff", flags);
+        let base = saved(doc);
+        let mut s = session(&base, None);
+        let (key, field) = named(&s, "name").remove(0);
+        s.apply(Some(key), Some(with_value(&field, value))).unwrap();
+        let bytes = whole(&mut s);
+        let (Some(before), Some(after)) = (look(&base, None, 0), look(&bytes, None, 0)) else {
+            return;
+        };
+        let changed = before
+            .drawn
+            .iter()
+            .zip(&after.drawn)
+            .filter(|(a, b)| a != b)
+            .count();
+        assert!(changed > 200, "{flags}: {changed} bytes differ");
+        assert_eq!(named(&session(&bytes, None), "name")[0].1.value, value);
+    }
+}

@@ -22,9 +22,9 @@ const DEFAULT_MEDIA: UserRect = UserRect {
 };
 
 // Annotation flags (ISO 32000-1, table 165).
-const HIDDEN: i64 = 2;
+pub(crate) const HIDDEN: i64 = 2;
 const NO_ROTATE: i64 = 16;
-const NO_VIEW: i64 = 32;
+pub(crate) const NO_VIEW: i64 = 32;
 const READ_ONLY: i64 = 64;
 const LOCKED: i64 = 128;
 const LOCKED_CONTENTS: i64 = 512;
@@ -34,11 +34,11 @@ pub fn resolve<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a Object> 
     doc.dereference(object).ok().map(|(_, o)| o)
 }
 
-fn get<'a>(doc: &'a Document, dict: &'a Dictionary, key: &[u8]) -> Option<&'a Object> {
+pub(crate) fn get<'a>(doc: &'a Document, dict: &'a Dictionary, key: &[u8]) -> Option<&'a Object> {
     resolve(doc, dict.get(key).ok()?).filter(|o| !matches!(o, Object::Null))
 }
 
-fn number(doc: &Document, object: &Object) -> Option<f32> {
+pub(crate) fn number(doc: &Document, object: &Object) -> Option<f32> {
     match resolve(doc, object)? {
         Object::Integer(v) => Some(*v as f32),
         Object::Real(v) => Some(*v as f32),
@@ -46,12 +46,12 @@ fn number(doc: &Document, object: &Object) -> Option<f32> {
     }
 }
 
-fn numbers(doc: &Document, object: &Object) -> Option<Vec<f32>> {
+pub(crate) fn numbers(doc: &Document, object: &Object) -> Option<Vec<f32>> {
     let array = resolve(doc, object)?.as_array().ok()?;
     array.iter().map(|o| number(doc, o)).collect()
 }
 
-fn rectangle(doc: &Document, object: &Object) -> Option<UserRect> {
+pub(crate) fn rectangle(doc: &Document, object: &Object) -> Option<UserRect> {
     match numbers(doc, object)?[..] {
         [a, b, c, d] => Some(UserRect::new(a, b, c, d)),
         _ => None,
@@ -83,7 +83,7 @@ pub fn page_geometry(doc: &Document, page: &Dictionary) -> PageGeometry {
     PageGeometry::new(media, crop, rotate)
 }
 
-fn text(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<String> {
+pub(crate) fn text(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<String> {
     lopdf::decode_text_string(get(doc, dict, key)?).ok()
 }
 
@@ -97,7 +97,7 @@ fn byte(v: f32) -> u8 {
 }
 
 /// A colour array: grey, RGB or CMYK. An empty one means "no colour".
-fn colour(values: &[f32]) -> Option<[u8; 3]> {
+pub(crate) fn colour(values: &[f32]) -> Option<[u8; 3]> {
     match *values {
         [g] => Some([byte(g); 3]),
         [r, g, b] => Some([byte(r), byte(g), byte(b)]),

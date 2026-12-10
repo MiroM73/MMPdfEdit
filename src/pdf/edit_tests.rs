@@ -784,6 +784,7 @@ fn every_kind_of_comment_is_listed() {
                 },
                 Annot::Note(_) => "note",
                 Annot::Other(o) => &o.subtype,
+                Annot::Field(_) => "field",
             };
             (kind, l.access)
         })

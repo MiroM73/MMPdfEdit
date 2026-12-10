@@ -14,6 +14,8 @@ The files of `src/` and the conventions of the code.
 | `src/pdf/annot.rs` | text annotations: their data, view <-> PDF user space (page box, rotation), line breaks (pure, tested) |
 | `src/pdf/appearance.rs` (tests: `appearance_tests.rs`) | the embedded font subset and the appearance stream of a text annotation (`lopdf` objects) |
 | `src/pdf/edit.rs`, `edit/scan.rs`, `edit/write.rs`, `edit_parse.rs` (tests: `edit_tests.rs`) | the edit session: comment annotations of a file, changes written as one incremental update (`lopdf`) |
+| `src/pdf/form.rs`, `form_ap.rs`, `edit/fields.rs` (tests: `edit_form_tests.rs`) | form fields (#15): reading the field tree, the appearance stream of a value, writing `/V` / `/AS` / `/AP` into the update |
+| `src/editing/fields.rs`, `src/app/forms.rs` | what a click or typing does with a field (`FieldOp`, grouped widgets, draft); the fields on the page (egui) |
 | `src/pdf/markup.rs` (tests: `markup_tests.rs`, a child of `edit_tests.rs`) | appearance streams and geometry of highlights, underlines, strikeouts and notes |
 | `src/pdf/protocol.rs`, `src/pdf/pdfium_edit.rs` | requests / answers of the PDF worker; showing an edited document from memory |
 | `src/view.rs` | zoom, page layout, visible tiles (pure, tested) |

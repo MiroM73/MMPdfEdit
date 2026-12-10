@@ -131,9 +131,9 @@ impl App {
             let op = match out {
                 Out::Apply { changes } => {
                     let mut fonts: Vec<Font> = Vec::new();
-                    let notes = changes.iter().filter_map(|c| c.after.as_ref()?.as_text());
-                    for note in notes {
-                        if let Loaded::Ready(font) = self.typing.font(ctx, &note.font)
+                    let names = changes.iter().filter_map(|c| c.after.as_ref()?.font());
+                    for name in names.filter(|n| !n.is_empty()) {
+                        if let Loaded::Ready(font) = self.typing.font(ctx, name)
                             && !fonts.iter().any(|f| f.name() == font.name())
                         {
                             fonts.push(font);
@@ -243,6 +243,14 @@ impl App {
             doc.pane.comments = CommentList::Loading;
             self.listing = Some(doc.id);
             self.pdf.list_annotations(doc.id);
+        }
+    }
+
+    /// A document with form fields needs the list of them before it has a session, so the first
+    /// click on a field is known (#15). The file is read the way the Comments pane reads it.
+    pub(in crate::app) fn want_form_fields(&mut self) {
+        if self.doc().is_some_and(|d| d.has_form) {
+            self.want_comments();
         }
     }
 

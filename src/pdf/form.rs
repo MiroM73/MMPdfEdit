@@ -1,0 +1,293 @@
+//! Reading the form fields of a file (#15): the widgets on a page, with the field they belong to.
+//! Pure: `lopdf` objects in, plain data out. What a value looks like on the page is in
+//! `form_ap.rs`, writing it is in `edit.rs`.
+//!
+//! A field is a tree: the keys `/FT /Ff /V /DA /Q /Opt /MaxLen` are inherited from the nodes above
+//! a widget, its name is the `/T`s from the root joined with dots. A widget that has no `/T` is
+//! only the look of its parent (the terminal field node); one that has one is a field itself.
+
+use lopdf::{Dictionary, Document, Object, ObjectId};
+
+use crate::pdf::annot::{Access, Annot, Choice, Field, FieldKind, PageGeometry};
+use crate::pdf::edit_parse::{HIDDEN, NO_VIEW, get, number, numbers, rectangle, text};
+
+/// How far the `/Parent` chain of a field is followed; a damaged file may contain a cycle.
+const MAX_DEPTH: usize = 32;
+
+// Field flags (ISO 32000-1, tables 221, 226, 228, 230).
+const READ_ONLY: i64 = 1;
+const MULTILINE: i64 = 1 << 12;
+const PASSWORD: i64 = 1 << 13;
+const NO_TOGGLE_TO_OFF: i64 = 1 << 14;
+const RADIO: i64 = 1 << 15;
+const PUSH_BUTTON: i64 = 1 << 16;
+const COMBO: i64 = 1 << 17;
+const EDIT: i64 = 1 << 18;
+const MULTI_SELECT: i64 = 1 << 21;
+const COMB: i64 = 1 << 24;
+
+/// The name of the state of a check box or radio button that is "off".
+pub const OFF: &str = "Off";
+
+/// The widget and the nodes above it, the widget first.
+pub fn chain<'a>(doc: &'a Document, dict: &'a Dictionary) -> Vec<&'a Dictionary> {
+    let mut nodes = vec![dict];
+    let mut node = dict;
+    for _ in 0..MAX_DEPTH {
+        match get(doc, node, b"Parent").and_then(|o| o.as_dict().ok()) {
+            Some(parent) => {
+                nodes.push(parent);
+                node = parent;
+            }
+            None => break,
+        }
+    }
+    nodes
+}
+
+/// The value of `key` at the nearest node that has it.
+pub fn inherited<'a>(
+    doc: &'a Document,
+    chain: &[&'a Dictionary],
+    key: &[u8],
+) -> Option<&'a Object> {
+    chain.iter().find_map(|node| get(doc, node, key))
+}
+
+/// The object of the field node a widget belongs to: the widget itself when it has a name or no
+/// parent (`None` then: the caller knows its own object), else the parent.
+pub fn parent_node(dict: &Dictionary) -> Option<ObjectId> {
+    if dict.has(b"T") {
+        return None;
+    }
+    dict.get(b"Parent").ok()?.as_reference().ok()
+}
+
+fn flags(doc: &Document, chain: &[&Dictionary]) -> i64 {
+    inherited(doc, chain, b"Ff")
+        .and_then(|o| number(doc, o))
+        .map_or(0, |v| v as i64)
+}
+
+/// The on-state of a button: the name in `/AP /N` that is not Off.
+fn on_state(doc: &Document, widget: &Dictionary) -> Option<String> {
+    let ap = get(doc, widget, b"AP")?.as_dict().ok()?;
+    let normal = get(doc, ap, b"N")?.as_dict().ok()?;
+    normal
+        .iter()
+        .map(|(name, _)| String::from_utf8_lossy(name).into_owned())
+        .find(|name| name != OFF)
+}
+
+fn choices(doc: &Document, chain: &[&Dictionary]) -> Vec<Choice> {
+    let Some(options) = inherited(doc, chain, b"Opt").and_then(|o| o.as_array().ok()) else {
+        return Vec::new();
+    };
+    let string = |o: &Object| {
+        let object = crate::pdf::edit_parse::resolve(doc, o)?;
+        lopdf::decode_text_string(object).ok()
+    };
+    options
+        .iter()
+        .filter_map(|option| {
+            let option = crate::pdf::edit_parse::resolve(doc, option)?;
+            match option {
+                Object::Array(pair) => Some(Choice {
+                    export: string(pair.first()?)?,
+                    label: string(pair.get(1)?)?,
+                }),
+                other => {
+                    let text = lopdf::decode_text_string(other).ok()?;
+                    Some(Choice {
+                        export: text.clone(),
+                        label: text,
+                    })
+                }
+            }
+        })
+        .collect()
+}
+
+/// Reads a widget annotation: its field and what may be done with it. `None` for what the program
+/// does not fill: push buttons, signatures, hidden widgets. `id` is the object of `dict`;
+/// `fallback_group` names a field whose node has no object (a widget written directly into
+/// `/Annots`).
+pub fn widget(
+    doc: &Document,
+    dict: &Dictionary,
+    id: Option<ObjectId>,
+    fallback_group: u64,
+    page: usize,
+    geometry: PageGeometry,
+) -> Option<(Annot, Access)> {
+    let f = get(doc, dict, b"F")
+        .and_then(|o| o.as_i64().ok())
+        .unwrap_or(0);
+    if f & (HIDDEN | NO_VIEW) != 0 {
+        return None;
+    }
+    let rect = rectangle(doc, dict.get(b"Rect").ok()?)?;
+    let chain = chain(doc, dict);
+    let ff = flags(doc, &chain);
+    let field_type = inherited(doc, &chain, b"FT")?.as_name().ok()?;
+    let mut access = if ff & READ_ONLY != 0 {
+        Access::View
+    } else {
+        Access::Full
+    };
+    let value = inherited(doc, &chain, b"V");
+    let mut value_text = String::new();
+    let mut checked = false;
+    let kind = match field_type {
+        b"Tx" => {
+            match value {
+                Some(Object::String(..)) => {
+                    value_text = lopdf::decode_text_string(value?).unwrap_or_default();
+                }
+                // A value that is a stream, and anything else we cannot show.
+                Some(Object::Name(_) | Object::Stream(_) | Object::Array(_)) => {
+                    access = Access::View;
+                }
+                _ => {}
+            }
+            let max_len = inherited(doc, &chain, b"MaxLen")
+                .and_then(|o| number(doc, o))
+                .filter(|n| *n > 0.0)
+                .map(|n| n as usize);
+            FieldKind::Text {
+                multiline: ff & MULTILINE != 0,
+                password: ff & PASSWORD != 0,
+                comb: ff & COMB != 0 && max_len.is_some() && ff & (MULTILINE | PASSWORD) == 0,
+                max_len,
+            }
+        }
+        b"Btn" => {
+            if ff & PUSH_BUTTON != 0 {
+                return None;
+            }
+            let on = on_state(doc, dict).unwrap_or_else(|| "Yes".into());
+            let state = get(doc, dict, b"AS").and_then(|o| o.as_name().ok());
+            checked = match state {
+                Some(name) => name != OFF.as_bytes(),
+                None => value
+                    .and_then(|o| o.as_name().ok())
+                    .is_some_and(|name| name == on.as_bytes()),
+            };
+            if ff & RADIO != 0 {
+                FieldKind::Radio {
+                    on,
+                    clear: ff & NO_TOGGLE_TO_OFF == 0,
+                }
+            } else {
+                FieldKind::Check { on }
+            }
+        }
+        b"Ch" => {
+            match value {
+                Some(Object::String(..)) => {
+                    value_text = lopdf::decode_text_string(value?).unwrap_or_default();
+                }
+                Some(Object::Array(_) | Object::Stream(_)) => access = Access::View,
+                _ => {}
+            }
+            let choices = choices(doc, &chain);
+            if ff & COMBO != 0 {
+                FieldKind::Combo {
+                    choices,
+                    editable: ff & EDIT != 0,
+                }
+            } else {
+                if ff & MULTI_SELECT != 0 {
+                    access = Access::View;
+                }
+                FieldKind::List { choices }
+            }
+        }
+        _ => return None,
+    };
+    // A widget turned against its page (`/MK /R`) is drawn rotated: only looked at.
+    let turned = get(doc, dict, b"MK")
+        .and_then(|o| o.as_dict().ok())
+        .and_then(|mk| get(doc, mk, b"R"))
+        .and_then(|o| number(doc, o))
+        .is_some_and(|r| r as i64 % 360 != 0);
+    if turned {
+        access = Access::View;
+    }
+    let name = chain
+        .iter()
+        .rev()
+        .filter_map(|node| text(doc, node, b"T"))
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(".");
+    let group = match parent_node(dict) {
+        Some(parent) => u64::from(parent.0),
+        None => id.map_or(fallback_group, |id| u64::from(id.0)),
+    };
+    let field = Field {
+        page,
+        rect: geometry.rect_to_view(rect),
+        name,
+        group,
+        kind,
+        value: value_text,
+        checked,
+        font: String::new(),
+    };
+    Some((Annot::Field(field), access))
+}
+
+/// What the appearance of a text or choice field is drawn with, read from the file when it is
+/// written.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look {
+    /// 0 = fit to the height of the field.
+    pub size: f32,
+    pub color: [u8; 3],
+    /// `/Q`: 0 left, 1 centred, 2 right.
+    pub align: u8,
+    pub background: Option<[u8; 3]>,
+    pub border: Option<[u8; 3]>,
+    pub border_width: f32,
+}
+
+/// The look of the widget `dict`; `acro` is the `/AcroForm` dictionary (its `/DA` is the default).
+pub fn look(doc: &Document, dict: &Dictionary, acro: Option<&Dictionary>) -> Look {
+    let chain = chain(doc, dict);
+    let da = inherited(doc, &chain, b"DA")
+        .or_else(|| acro.and_then(|a| get(doc, a, b"DA")))
+        .and_then(|o| lopdf::decode_text_string(o).ok())
+        .unwrap_or_default();
+    let style = crate::pdf::edit_parse::default_appearance(&da);
+    let align = inherited(doc, &chain, b"Q")
+        .or_else(|| acro.and_then(|a| get(doc, a, b"Q")))
+        .and_then(|o| number(doc, o))
+        .map_or(0, |q| q as u8);
+    let mk = get(doc, dict, b"MK").and_then(|o| o.as_dict().ok());
+    let colour = |key: &[u8]| {
+        let values = numbers(doc, get(doc, mk?, key)?)?;
+        crate::pdf::edit_parse::colour(&values)
+    };
+    // Without `/BS` a border is one point wide (a shown border needs `/MK /BC`).
+    let border_width = get(doc, dict, b"BS")
+        .and_then(|o| o.as_dict().ok())
+        .and_then(|bs| get(doc, bs, b"W"))
+        .and_then(|o| number(doc, o))
+        .unwrap_or(1.0);
+    let border = colour(b"BC");
+    Look {
+        size: style.size.unwrap_or(0.0),
+        color: style.color.unwrap_or([0, 0, 0]),
+        align: align.min(2),
+        background: colour(b"BG"),
+        border_width: if border.is_some() { border_width } else { 0.0 },
+        border,
+    }
+}
+
+/// The `/AcroForm` dictionary of the catalog.
+pub fn acro_form(doc: &Document) -> Option<&Dictionary> {
+    let catalog = doc.catalog().ok()?;
+    get(doc, catalog, b"AcroForm")?.as_dict().ok()
+}

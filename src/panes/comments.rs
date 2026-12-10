@@ -174,6 +174,7 @@ fn kind(row: &Row) -> String {
         Annot::Note(_) if row.depth > 0 => t!("comments.kind.reply"),
         Annot::Note(_) => t!("comments.kind.note"),
         Annot::Other(o) => o.subtype.clone(),
+        Annot::Field(f) => f.name.clone(),
     }
 }
 
@@ -207,12 +208,16 @@ impl SidePane for Comments {
         } else {
             match &ctx.state.comments {
                 CommentList::Loaded(listing) => {
-                    let refs = listing.annots.iter().map(|l| CommentRef {
-                        key: l.key,
-                        annot: &l.annot,
-                        access: l.access,
-                        meta: &l.meta,
-                    });
+                    let refs = listing
+                        .annots
+                        .iter()
+                        .filter(|l| !matches!(l.annot, Annot::Field(_)))
+                        .map(|l| CommentRef {
+                            key: l.key,
+                            annot: &l.annot,
+                            access: l.access,
+                            meta: &l.meta,
+                        });
                     (rows(refs), Some(listing.stamp))
                 }
                 CommentList::Failed(error) => {

@@ -79,6 +79,8 @@ pub(super) enum Queued {
     Pick(usize, f32, f32),
     /// An operation on the pages (#16).
     Pages(PageOp),
+    /// Filling a form field (#15), on the list read from the file `stamp`.
+    Field(super::FieldOp, Stamp),
 }
 
 /// A click of the Sticky Note tool.
@@ -119,7 +121,7 @@ pub fn hit_in<'a>(
                 Annot::Note(note) if parent.is_none() => inside(note.rect, x, y).then_some(0),
                 Annot::Markup(m) => m.quads.iter().any(|q| inside(q.rect, x, y)).then_some(1),
                 Annot::Other(o) => inside(o.rect, x, y).then_some(2),
-                Annot::Note(_) | Annot::Text(_) => None,
+                Annot::Note(_) | Annot::Text(_) | Annot::Field(_) => None,
             }?;
             let b = annot.bounds();
             Some(((rank, (b.x1 - b.x0) * (b.y1 - b.y0)), key))
@@ -168,12 +170,15 @@ pub fn recolorable(annot: &Annot, access: Access) -> bool {
 impl DocEdit {
     /// The annotations of the document as the worker has them now.
     pub fn comments(&self) -> impl Iterator<Item = CommentRef<'_>> {
-        self.notes.iter().map(|(&key, n)| CommentRef {
-            key,
-            annot: &n.annot,
-            access: n.access,
-            meta: &n.meta,
-        })
+        self.notes
+            .iter()
+            .filter(|(_, n)| !matches!(n.annot, Annot::Field(_)))
+            .map(|(&key, n)| CommentRef {
+                key,
+                annot: &n.annot,
+                access: n.access,
+                meta: &n.meta,
+            })
     }
 
     /// Does `op` now, or once the session is ready. `stamp` is the file the key was listed from
@@ -207,6 +212,8 @@ impl DocEdit {
                 Queued::Add(annots) => self.add(annots),
                 Queued::NoteClick(click) => self.note_click(click),
                 Queued::Pick(page, x, y) => self.pick(self.hit_comment(page, x, y)),
+                Queued::Field(op, stamp) if stamp == self.stamp => self.run_field(op),
+                Queued::Field(..) => dropped += 1,
                 Queued::Pages(op) => {
                     self.request_pages(op);
                 }
@@ -312,7 +319,7 @@ impl DocEdit {
             Annot::Markup(m) => m.comment.clone_from(&draft.text),
             Annot::Note(n) => n.comment.clone_from(&draft.text),
             Annot::Other(o) => o.comment.clone_from(&draft.text),
-            Annot::Text(_) => return,
+            Annot::Text(_) | Annot::Field(_) => return,
         }
         draft.committed = Some(draft.text.clone());
         let key = draft.key;
@@ -591,7 +598,7 @@ impl DocEdit {
         match &mut after {
             Annot::Markup(m) => m.color = color,
             Annot::Note(n) => n.color = color,
-            Annot::Text(_) | Annot::Other(_) => return,
+            Annot::Text(_) | Annot::Other(_) | Annot::Field(_) => return,
         }
         if Some(&after) != self.latest(key) {
             self.change(Some(key), Some(after));

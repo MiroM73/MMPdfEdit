@@ -22,9 +22,11 @@ use lopdf::{
 use crate::pdf::annot::{Access, Annot, PageGeometry};
 use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance};
 use crate::pdf::edit_parse as parse;
+use crate::pdf::form_ap;
 use crate::pdf::markup;
 
 mod clean;
+mod fields;
 mod import;
 mod pages;
 mod scan;
@@ -754,6 +756,10 @@ impl EditSession {
         if entry.is_some_and(|e| e.access == Access::View) && after != original {
             return Err(EditError::NotEditable);
         }
+        // A form field is filled, never deleted.
+        if after.is_none() && matches!(original, Some(Annot::Field(_))) {
+            return Err(EditError::NotEditable);
+        }
         // Going back to the base needs no font and changes nothing.
         if let Some(annot) = after.as_mut().filter(|a| original.as_ref() != Some(*a)) {
             let page = annot.page();
@@ -771,7 +777,13 @@ impl EditSession {
             let same_kind = original
                 .as_ref()
                 .is_none_or(|o| std::mem::discriminant(o) == std::mem::discriminant(&*annot));
-            if !allowed || !same_kind {
+            // A field keeps its place and kind: only its value changes.
+            let field_ok = match (&*annot, original.as_ref()) {
+                (Annot::Field(now), Some(Annot::Field(was))) => now.same_widget(was),
+                (Annot::Field(_), _) => false,
+                _ => true,
+            };
+            if !allowed || !same_kind || !field_ok {
                 return Err(EditError::NotEditable);
             }
             match annot {
@@ -792,6 +804,16 @@ impl EditSession {
                 }
                 Annot::Note(note) if note.rect.is_empty() => return Err(EditError::NoSuchTarget),
                 Annot::Markup(_) | Annot::Note(_) => {}
+                Annot::Field(field) => {
+                    if !field_value_fits(field) {
+                        return Err(EditError::NotEditable);
+                    }
+                    let needs_font =
+                        form_ap::is_drawn(field) && !form_ap::drawn_text(field).is_empty();
+                    if needs_font && !self.fonts.contains_key(&field.font) {
+                        return Err(EditError::UnknownFont(field.font.clone()));
+                    }
+                }
                 // Never drawn by us.
                 Annot::Other(_) if !comment_only => return Err(EditError::NotEditable),
                 Annot::Other(_) => {}
@@ -989,6 +1011,8 @@ impl EditSession {
         update.trailer.remove(b"XRefStm");
         let fonts = self.embed_fonts(&mut update, &written)?;
         let mut ids = BTreeMap::new();
+        // The field nodes a widget's `/V` is written to.
+        let mut nodes: BTreeMap<ObjectId, Dictionary> = BTreeMap::new();
         for &key in &written {
             let entry = &self.entries[&key];
             let id = match entry.slot.as_ref().and_then(|s| s.id) {
@@ -1004,6 +1028,9 @@ impl EditSession {
             // Compared with the base: the update is built against it.
             let redraw = entry.original.as_ref().is_none_or(|o| !o.same_look(annot));
             let dict = match annot {
+                Annot::Field(field) => {
+                    self.field_dictionary(&mut update, entry, field, &fonts, &mut nodes)?
+                }
                 Annot::Text(note) => {
                     let font = &self.fonts[&note.font];
                     let rotate = page.geometry.rotate;
@@ -1024,6 +1051,9 @@ impl EditSession {
                 Annot::Other(_) => return Err(EditError::NotEditable),
             };
             update.set_object(ids[&key], dict);
+        }
+        for (id, node) in nodes {
+            update.set_object(id, node);
         }
 
         // The page dictionaries that change, by slot.
@@ -1120,6 +1150,18 @@ impl EditSession {
     ) -> Result<HashMap<String, EmbeddedFont>, EditError> {
         let mut uses: BTreeMap<&str, FontUse> = BTreeMap::new();
         for key in written {
+            if let Some(Annot::Field(field)) = &self.entries[key].current
+                && form_ap::is_drawn(field)
+            {
+                let font = self
+                    .fonts
+                    .get(&field.font)
+                    .ok_or_else(|| EditError::UnknownFont(field.font.clone()))?;
+                uses.entry(&field.font)
+                    .or_insert_with(|| FontUse::new(font))
+                    .add(&form_ap::drawn_text(field));
+                continue;
+            }
             let Some(Annot::Text(note)) = &self.entries[key].current else {
                 continue;
             };
@@ -1137,6 +1179,23 @@ impl EditSession {
                 Ok((name.to_owned(), embedded))
             })
             .collect()
+    }
+}
+
+/// Whether the value of a field is one the field can hold.
+fn field_value_fits(field: &crate::pdf::annot::Field) -> bool {
+    use crate::pdf::annot::FieldKind;
+    match &field.kind {
+        FieldKind::Text { max_len, .. } => {
+            max_len.is_none_or(|max| field.value.chars().count() <= max)
+        }
+        FieldKind::Combo { choices, editable } => {
+            *editable || field.value.is_empty() || choices.iter().any(|c| c.export == field.value)
+        }
+        FieldKind::List { choices } => {
+            field.value.is_empty() || choices.iter().any(|c| c.export == field.value)
+        }
+        FieldKind::Check { .. } | FieldKind::Radio { .. } => true,
     }
 }
 
@@ -1159,3 +1218,7 @@ mod clean_tests;
 #[cfg(test)]
 #[path = "edit_recovery_tests.rs"]
 mod recovery_tests;
+
+#[cfg(test)]
+#[path = "edit_form_tests.rs"]
+mod form_tests;

@@ -14,11 +14,13 @@ use crate::pdf::edit::{
 use crate::undo::{Cost, UndoStack};
 
 mod comments;
+mod fields;
 mod textbox;
 pub use comments::{
     COLORS, CommentDraft, CommentOp, CommentRef, NoteClick, commentable, markups, recolorable,
 };
 use comments::{Moving, Queued};
+pub use fields::{FieldDraft, FieldOp};
 pub use textbox::{Active, Handle, Restyle, Style};
 
 /// A change to ask of the worker.
@@ -48,6 +50,7 @@ impl Cost for Step {
             Some(Annot::Markup(m)) => m.comment.len() + std::mem::size_of_val(&m.quads[..]),
             Some(Annot::Note(note)) => note.comment.len(),
             Some(Annot::Other(other)) => other.comment.len() + other.subtype.len(),
+            Some(Annot::Field(field)) => field.value.len() + field.font.len(),
             None => 0,
         };
         let changes: usize = self
@@ -129,6 +132,8 @@ pub struct DocEdit {
     picked: Option<AnnotKey>,
     /// The comment being written in the pane.
     comment: Option<CommentDraft>,
+    /// The text being typed into a form field on the page (#15).
+    field_draft: Option<FieldDraft>,
     /// The comment field of this annotation is to get the focus (a note was placed, or Edit
     /// comment was chosen on the page): the shell shows the Comments pane, the pane takes it.
     pub focus_comment: Option<AnnotKey>,
@@ -176,6 +181,7 @@ impl Default for DocEdit {
             queued: Vec::new(),
             picked: None,
             comment: None,
+            field_draft: None,
             focus_comment: None,
             moving: None,
             swallow_note: false,
@@ -189,11 +195,11 @@ impl Default for DocEdit {
 /// The font a change gets instead of its own (see [`DocEdit::take_outbox`]).
 fn replacement(
     waiting: &Waiting,
-    note: &FreeText,
+    font: &str,
     replace: impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
     matches!(waiting, Waiting::Change(_))
-        .then(|| replace(&note.font))
+        .then(|| replace(font))
         .flatten()
 }
 
@@ -207,10 +213,10 @@ impl DocEdit {
         for (mut out, waiting) in std::mem::take(&mut self.outbox) {
             if let Out::Apply { changes } = &mut out {
                 for change in changes {
-                    if let Some(Annot::Text(note)) = &mut change.after
-                        && let Some(font) = replacement(&waiting, note, &replace)
+                    if let Some(name) = change.after.as_mut().and_then(Annot::font_mut)
+                        && let Some(font) = replacement(&waiting, name, &replace)
                     {
-                        note.font = font;
+                        *name = font;
                     }
                 }
             }
@@ -233,9 +239,13 @@ impl DocEdit {
             let Out::Apply { changes } = out else {
                 continue;
             };
-            for note in changes.iter().filter_map(|c| c.after.as_ref()?.as_text()) {
-                let replaced = replacement(waiting, note, &replace);
-                fonts.push(replaced.unwrap_or_else(|| note.font.clone()));
+            for name in changes.iter().filter_map(|c| c.after.as_ref()?.font()) {
+                // A field that was never filled has no font.
+                if name.is_empty() {
+                    continue;
+                }
+                let replaced = replacement(waiting, name, &replace);
+                fonts.push(replaced.unwrap_or_else(|| name.to_owned()));
             }
         }
         fonts
@@ -267,7 +277,12 @@ impl DocEdit {
 
     /// There are changes that were not sent yet.
     pub fn has_outbox(&self) -> bool {
-        !self.outbox.is_empty()
+        !self.outbox.is_empty() || self.field_waits()
+    }
+
+    /// A form field was filled before the session was there: its change is not made yet.
+    fn field_waits(&self) -> bool {
+        self.queued.iter().any(|q| matches!(q, Queued::Field(..)))
     }
 
     pub fn note(&self, key: AnnotKey) -> Option<&FreeText> {
@@ -347,13 +362,19 @@ impl DocEdit {
                 .notes
                 .iter()
                 .any(|(key, n)| self.saved.notes.get(key) != Some(&n.annot));
-        typed || self.comment_unsaved() || on_its_way || differs
+        typed
+            || self.comment_unsaved()
+            || self.field_unsaved()
+            || self.field_waits()
+            || on_its_way
+            || differs
     }
 
     /// Sends what is being written (Save, Print, closing): the text box being typed, and the
     /// comment of the pane, which stays open.
     pub fn finish_all(&mut self) {
         self.finish_typing();
+        self.finish_field();
         self.commit_comment();
     }
 
@@ -372,11 +393,13 @@ impl DocEdit {
     /// Forgets everything that waited for the session (it could not be read).
     pub fn drop_queued(&mut self) {
         self.queued.clear();
+        self.field_draft = None;
     }
 
     /// Something waits for the session.
     pub fn has_queued(&self) -> bool {
-        !self.queued.is_empty()
+        // A text typed into a field needs the session as much as a click does (#15).
+        !self.queued.is_empty() || (self.phase != Phase::Ready && self.field_draft.is_some())
     }
 
     /// Remembers a click for when the session is ready (the last one only).
@@ -398,6 +421,12 @@ impl DocEdit {
                 let after = c.after.as_ref()?;
                 if let Some(text) = after.as_text() {
                     return Some(text.text.as_str());
+                }
+                // What was typed into a field.
+                if let Annot::Field(field) = after {
+                    let old = c.key.and_then(|k| self.latest(k));
+                    let new = !matches!(old, Some(Annot::Field(f)) if f.value == field.value);
+                    return (new && !field.value.is_empty()).then_some(field.value.as_str());
                 }
                 let before = c.key.and_then(|k| self.latest(k));
                 let new = before.is_none_or(|b| b.comment() != after.comment());
@@ -493,7 +522,7 @@ impl DocEdit {
 
     /// Nothing is on its way: the history is complete.
     pub fn settled(&self) -> bool {
-        self.waiting.is_empty() && self.outbox.is_empty()
+        self.waiting.is_empty() && self.outbox.is_empty() && !self.field_waits()
     }
 
     /// How many bytes the history may keep (`Config::undo_budget_mb`).

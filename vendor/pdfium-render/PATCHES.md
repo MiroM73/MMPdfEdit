@@ -9,3 +9,5 @@ Only `src/`, `Cargo.toml`, `build.rs` and the licence were copied (no `include/`
   `can_add_or_modify_text_annotations()` returns an error for AES-256 files (security handler revision 5 / 6),
   and the typewriter must know whether it may annotate them (issue #12).
 - `src/lib.rs`: `#![allow(warnings)]`, so the build output only shows our own warnings.
+- `src/pdf/document/permissions.rs`: `PdfPermissions::form_fill_bit()` added: filling form fields is allowed by
+  "fill in forms" (bit 9) or by the annotation bit (issue #15).

@@ -1,0 +1,33 @@
+# Filling forms
+
+The user's view of #15 (fill existing forms) and #41 (printing the filled values). Internals: *Forms* in
+[architecture](architecture.md).
+
+## Using a form
+
+A document with an AcroForm shows its fields on a tinted background (**View → Highlight Fields**, on by default,
+remembered). With the **Hand** tool (the other tools use the pointer for themselves):
+
+- **Text field:** click, type. Enter (or a click elsewhere) accepts, Esc throws the text away, **Tab** /
+  **Shift+Tab** go to the next / previous field that takes typing (by page, top to bottom, left to right). A
+  multi-line field takes Enter as a new line and is accepted by a click elsewhere or Tab. A password field shows
+  dots, a field with a length limit stops at it. Any characters work, also `č ť ľ ň`: the value is drawn with the
+  font of the Typewriter style bar (Comment → Typewriter; not the field's own font), embedded in the file.
+- **Check box / radio button:** click. Radio buttons of one field turn each other off; one that the file marks
+  *no toggle to off* stays on.
+- **Combo box / list box:** click opens its choices. An *editable* combo box takes typing; its choices are in the
+  right-click menu.
+
+Everything is undoable (Ctrl+Z / Ctrl+Y) until saved, and saved with Ctrl+S like comments. The fields work on a
+document that is not prepared for editing: the first change reads the file (a message in the status bar), the click
+waits for it.
+
+## What is not done
+
+- Read-only fields, signature fields and push buttons are shown, not changed. Lists that allow several choices are
+  shown only. A field turned against its page (`/MK /R`) is shown only.
+- JavaScript of a form (format, keystroke, validate and calculate scripts) is not run: a calculated field keeps what
+  the file says.
+- A document whose permissions forbid *filling in forms* (and annotations) is shown read-only. Page turns made in
+  the program make the fields of that page read-only (their positions are those of the file).
+- XFA forms (Adobe LiveCycle) are not supported.

@@ -59,6 +59,7 @@ menu.view.single_page = Jedna strana
 menu.view.continuous = Súvislé posúvanie
 menu.view.dark_pages = Tmavé strany
 menu.view.dark_keep_images = Ponechať obrázky
+menu.view.highlight_fields = Zvýrazniť polia
 menu.view.next_page = Nasledujúca strana
 menu.view.prev_page = Predchádzajúca strana
 menu.view.first_page = Prvá strana

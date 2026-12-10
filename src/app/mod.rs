@@ -16,6 +16,7 @@ mod engine;
 mod findall;
 mod findbar;
 mod folderfind;
+mod forms;
 mod markup;
 mod native_window;
 mod organize;

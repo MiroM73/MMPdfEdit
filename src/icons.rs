@@ -105,6 +105,7 @@ const ICONS: &[(&str, &str)] = &[
     ("clean_copy", include_str!("../assets/icons/file-check.svg")),
     ("dark_pages", include_str!("../assets/icons/moon.svg")),
     ("keep_images", include_str!("../assets/icons/photo.svg")),
+    ("forms", include_str!("../assets/icons/forms.svg")),
 ];
 
 fn table() -> &'static HashMap<&'static str, Arc<[u8]>> {

@@ -25,6 +25,8 @@ pub(super) struct Editing {
     checked: HashSet<usize>,
     /// What the permissions of the file allow.
     may_annotate: bool,
+    /// The permissions allow filling form fields (#15), which the annotation bit also does.
+    may_fill: bool,
     may_assemble: bool,
 }
 
@@ -136,9 +138,12 @@ impl PdfiumBackend {
         }
         let document = self.docs.get(&doc).ok_or(EditError::NoSuchTarget)?;
         let permissions = document.permissions();
-        let (may_annotate, may_assemble) =
-            (permissions.annotation_bit(), permissions.assemble_bit());
-        if !may_annotate && !may_assemble {
+        let (may_annotate, may_assemble, may_fill) = (
+            permissions.annotation_bit(),
+            permissions.assemble_bit(),
+            permissions.form_fill_bit(),
+        );
+        if !may_annotate && !may_assemble && !may_fill {
             return Err(EditError::Forbidden);
         }
         let session = loaded.session;
@@ -157,6 +162,7 @@ impl PdfiumBackend {
                 tail,
                 checked: HashSet::new(),
                 may_annotate,
+                may_fill,
                 may_assemble,
             },
         );
@@ -174,8 +180,17 @@ impl PdfiumBackend {
         let document = self.docs.get(&doc).ok_or(EditError::NoSuchTarget)?;
         let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
         // Not even hiding a box: nothing of it is shown that could change.
-        if !editing.may_annotate && matches!(op, EditOp::Apply { .. }) {
-            return Err(EditError::Forbidden);
+        // Filling a form is allowed by its own permission, everything else needs the annotation one.
+        if let EditOp::Apply { changes, .. } = op {
+            let fills = |c: &crate::pdf::edit::Change| matches!(c.after, Some(Annot::Field(_)));
+            let allowed = if changes.iter().all(fills) {
+                editing.may_fill
+            } else {
+                editing.may_annotate
+            };
+            if !allowed {
+                return Err(EditError::Forbidden);
+            }
         }
         let session = &mut editing.session;
 
@@ -358,8 +373,15 @@ impl PdfiumBackend {
         }
         let mut listing = listing;
         // Offered, every change would be refused.
-        if !document.permissions().annotation_bit() {
-            for listed in &mut listing.annots {
+        let permissions = document.permissions();
+        let (may_annotate, may_fill) = (permissions.annotation_bit(), permissions.form_fill_bit());
+        for listed in &mut listing.annots {
+            let allowed = if matches!(listed.annot, Annot::Field(_)) {
+                may_fill
+            } else {
+                may_annotate
+            };
+            if !allowed {
                 listed.access = crate::pdf::annot::Access::View;
             }
         }

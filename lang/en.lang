@@ -59,6 +59,7 @@ menu.view.single_page = Single Page
 menu.view.continuous = Continuous Scrolling
 menu.view.dark_pages = Dark Pages
 menu.view.dark_keep_images = Keep Pictures
+menu.view.highlight_fields = Highlight Fields
 menu.view.next_page = Next Page
 menu.view.prev_page = Previous Page
 menu.view.first_page = First Page

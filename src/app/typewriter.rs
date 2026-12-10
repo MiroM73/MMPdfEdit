@@ -66,7 +66,9 @@ impl App {
     /// Everything of the typewriter that is not a window: called every frame, before the panels.
     pub(in crate::app) fn typewriter_frame(&mut self, ctx: &egui::Context) {
         let active_tool = self.cfg.tool == "typewriter";
-        self.read_fonts(ctx, active_tool);
+        // A form is filled with the same fonts (#15).
+        let forms = self.doc().is_some_and(|d| d.has_form);
+        self.read_fonts(ctx, active_tool || forms);
         self.typing.loaded.receive();
         self.refresh_style(ctx);
         self.apply_choice(ctx);

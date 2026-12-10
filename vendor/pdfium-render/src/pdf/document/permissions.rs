@@ -83,6 +83,14 @@ impl<'a> PdfPermissions<'a> {
             .contains(FpdfPermissions::CAN_ANNOTATE_AND_FORM_FILL_BIT_6)
     }
 
+    /// MM PdfEdit patch: may form fields be filled in (#15): "fill in forms" (bit 9) or the
+    /// "add or modify annotations" bit, which includes it. Also right for AES-256 files.
+    pub fn form_fill_bit(&self) -> bool {
+        let permissions = self.get_permissions_bits();
+        permissions.contains(FpdfPermissions::V3_CAN_FORM_FILL_BIT_9)
+            || permissions.contains(FpdfPermissions::CAN_ANNOTATE_AND_FORM_FILL_BIT_6)
+    }
+
     /// MM PdfEdit patch: may pages be inserted, rotated or deleted. Like the method of the same
     /// meaning below, but also for the security handlers of revision 5 and 6 (AES-256): from
     /// revision 3 on the "assemble" bit allows it, and so does "modify" (bit 4); revision 2 has

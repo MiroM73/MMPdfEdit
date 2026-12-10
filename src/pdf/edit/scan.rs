@@ -7,6 +7,7 @@ use lopdf::{Document, ObjectId};
 
 use super::{AnnotKey, EditError, Entry, Meta, Page, Slot};
 use crate::pdf::edit_parse as parse;
+use crate::pdf::form;
 
 /// How many replies to replies are followed; more is a damaged file (or a cycle).
 const MAX_REPLY_DEPTH: usize = 64;
@@ -36,10 +37,20 @@ pub(super) fn scan(doc: &Document) -> Result<(Vec<Page>, BTreeMap<AnnotKey, Entr
             let Some(dict) = parse::resolve(doc, object).and_then(|o| o.as_dict().ok()) else {
                 continue;
             };
-            let Some(parsed) = parse::annotation(doc, dict, index, geometry) else {
+            let object_id = object.as_reference().ok();
+            let is_widget =
+                dict.get(b"Subtype").and_then(|o| o.as_name()).ok() == Some(&b"Widget"[..]);
+            let parsed = if is_widget {
+                // A widget written directly into `/Annots` has no object to name its field by.
+                let fallback = (1 << 40) | ((index as u64) << 20) | at as u64;
+                form::widget(doc, dict, object_id, fallback, index, geometry)
+                    .map(|(annot, access)| parse::Parsed { annot, access })
+            } else {
+                parse::annotation(doc, dict, index, geometry)
+            };
+            let Some(parsed) = parsed else {
                 continue;
             };
-            let object_id = object.as_reference().ok();
             if let Some(object_id) = object_id {
                 keys.insert(object_id, next_key);
             }

@@ -1,0 +1,386 @@
+//! What filling a form does with the changes of a document (#15): a click on a check box or
+//! radio button, a value typed into a field. A widget is an entry of the session like an
+//! annotation, so the history, the outbox and the saved state of `DocEdit` are used as they are; what
+//! is new is that widgets of one field change together.
+
+use super::{DocEdit, Phase, Queued};
+use crate::pdf::annot::{Access, Annot, Field, FieldKind};
+use crate::pdf::edit::{AnnotKey, Change, Stamp};
+
+/// What is done to a field.
+#[derive(Clone, Debug, PartialEq)]
+pub enum FieldOp {
+    /// Click on a check box or radio button.
+    Toggle(AnnotKey),
+    /// A text or a choice is the value now; `font` draws it (see `Field::font`).
+    Set {
+        key: AnnotKey,
+        value: String,
+        font: String,
+    },
+}
+
+impl DocEdit {
+    /// A widget with the value last asked for, and what may be done with it.
+    pub fn field(&self, key: AnnotKey) -> Option<(&Field, Access)> {
+        match self.latest(key)? {
+            Annot::Field(field) => Some((field, self.notes.get(&key)?.access)),
+            _ => None,
+        }
+    }
+
+    /// The widgets of the field `group`.
+    fn widgets_of(&self, group: u64) -> Vec<(AnnotKey, Field)> {
+        self.notes
+            .keys()
+            .filter_map(|&key| {
+                let (field, access) = self.field(key)?;
+                (field.group == group && access == Access::Full).then(|| (key, field.clone()))
+            })
+            .collect()
+    }
+
+    /// Does `op` now, or once the session is ready. `stamp` is the file the key was listed from
+    /// (`None` when it came from the session), see [`DocEdit::request`].
+    pub fn request_field(&mut self, op: FieldOp, stamp: Option<Stamp>) {
+        match (self.phase, stamp) {
+            (Phase::Ready, None) => self.run_field(op),
+            (Phase::Ready, Some(stamp)) if stamp == self.stamp => self.run_field(op),
+            (Phase::Ready, Some(_)) | (_, None) => {}
+            (_, Some(stamp)) => {
+                // The last value typed into a field is the one that counts.
+                if let FieldOp::Set { key, .. } = &op {
+                    self.queued.retain(
+                        |q| !matches!(q, Queued::Field(FieldOp::Set { key: k, .. }, _) if k == key),
+                    );
+                }
+                self.queued.push(Queued::Field(op, stamp));
+            }
+        }
+    }
+
+    pub(super) fn run_field(&mut self, op: FieldOp) {
+        if self.phase != Phase::Ready {
+            return;
+        }
+        let changes = match &op {
+            FieldOp::Toggle(key) => self.toggle(*key),
+            FieldOp::Set { key, value, font } => self.set_value(*key, value, font),
+        };
+        if !changes.is_empty() {
+            self.change_group(changes);
+        }
+    }
+
+    /// The changes of a click on a check box or radio button: every widget of the field that
+    /// ends up in another state.
+    fn toggle(&self, key: AnnotKey) -> Vec<Change> {
+        let Some((clicked, Access::Full)) = self.field(key) else {
+            return Vec::new();
+        };
+        let siblings = self.widgets_of(clicked.group);
+        let wanted = |widget: &Field| match (&clicked.kind, &widget.kind) {
+            (FieldKind::Check { .. }, _) => !clicked.checked,
+            (FieldKind::Radio { on, clear }, FieldKind::Radio { on: here, .. }) => {
+                if clicked.checked {
+                    // Turned off again, unless the field never lets go of its choice.
+                    !*clear && here == on
+                } else {
+                    here == on
+                }
+            }
+            _ => widget.checked,
+        };
+        if !matches!(
+            clicked.kind,
+            FieldKind::Check { .. } | FieldKind::Radio { .. }
+        ) {
+            return Vec::new();
+        }
+        siblings
+            .into_iter()
+            .filter_map(|(key, widget)| {
+                let checked = wanted(&widget);
+                (checked != widget.checked).then_some(Change {
+                    key: Some(key),
+                    after: Some(Annot::Field(Field { checked, ..widget })),
+                })
+            })
+            .collect()
+    }
+
+    /// The changes of a new value of a text or choice field: every widget of the field.
+    fn set_value(&self, key: AnnotKey, value: &str, font: &str) -> Vec<Change> {
+        let Some((field, Access::Full)) = self.field(key) else {
+            return Vec::new();
+        };
+        if matches!(
+            field.kind,
+            FieldKind::Check { .. } | FieldKind::Radio { .. }
+        ) {
+            return Vec::new();
+        }
+        self.widgets_of(field.group)
+            .into_iter()
+            .filter(|(_, widget)| widget.value != value)
+            .map(|(key, widget)| Change {
+                key: Some(key),
+                after: Some(Annot::Field(Field {
+                    value: value.to_owned(),
+                    font: font.to_owned(),
+                    ..widget
+                })),
+            })
+            .collect()
+    }
+}
+
+/// A text being typed into a field of the page. It becomes one change when the field is left;
+/// Save, Print and closing send it too ([`DocEdit::finish_all`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FieldDraft {
+    pub key: AnnotKey,
+    pub text: String,
+    /// The font the value will be drawn with.
+    font: String,
+    /// The file the key was listed from (`None`: the session).
+    stamp: Option<Stamp>,
+}
+
+impl DocEdit {
+    /// Starts typing into a field, which first ends the typing into another one.
+    pub fn begin_field(&mut self, key: AnnotKey, text: String, font: &str, stamp: Option<Stamp>) {
+        self.finish_field();
+        self.field_draft = Some(FieldDraft {
+            key,
+            text,
+            font: font.to_owned(),
+            stamp,
+        });
+    }
+
+    pub fn field_draft(&mut self) -> Option<&mut FieldDraft> {
+        self.field_draft.as_mut()
+    }
+
+    /// Sends the text typed into a field and ends the typing.
+    pub fn finish_field(&mut self) {
+        if let Some(draft) = self.field_draft.take() {
+            let op = FieldOp::Set {
+                key: draft.key,
+                value: draft.text,
+                font: draft.font,
+            };
+            self.request_field(op, draft.stamp);
+        }
+    }
+
+    /// Ends the typing and throws the text away.
+    pub fn cancel_field(&mut self) {
+        self.field_draft = None;
+    }
+
+    /// A field is being typed into and says something new.
+    pub(super) fn field_unsaved(&self) -> bool {
+        self.field_draft.as_ref().is_some_and(|d| {
+            self.field(d.key)
+                .is_none_or(|(field, _)| field.value != d.text)
+        })
+    }
+
+    /// Every widget of the document with the values last asked for (the session is ready).
+    pub fn all_fields(&self) -> Vec<(AnnotKey, Field, Access)> {
+        self.notes
+            .keys()
+            .filter_map(|&key| {
+                let (field, access) = self.field(key)?;
+                Some((key, field.clone(), access))
+            })
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::editing::Out;
+    use crate::pdf::annot::Choice;
+    use crate::pdf::edit::{EditInfo, Listed, Meta};
+    use crate::pdf::text::TextRect;
+
+    fn widget(group: u64, kind: FieldKind, checked: bool, value: &str) -> Annot {
+        Annot::Field(Field {
+            page: 0,
+            rect: TextRect {
+                x0: 0.0,
+                y0: 0.0,
+                x1: 20.0,
+                y1: 20.0,
+            },
+            name: format!("f{group}"),
+            group,
+            kind,
+            value: value.into(),
+            checked,
+            font: String::new(),
+        })
+    }
+
+    fn radio(group: u64, on: &str, checked: bool, clear: bool) -> Annot {
+        widget(
+            group,
+            FieldKind::Radio {
+                on: on.into(),
+                clear,
+            },
+            checked,
+            "",
+        )
+    }
+
+    fn ready(annots: Vec<(AnnotKey, Annot, Access)>) -> DocEdit {
+        let mut edit = DocEdit::default();
+        edit.ready(EditInfo {
+            annots: annots
+                .into_iter()
+                .map(|(key, annot, access)| Listed {
+                    key,
+                    annot,
+                    access,
+                    meta: Meta::default(),
+                })
+                .collect(),
+            ..EditInfo::default()
+        });
+        edit
+    }
+
+    /// The keys and states of the changes of the only request in the outbox.
+    fn sent(edit: &mut DocEdit) -> Vec<(AnnotKey, bool)> {
+        let mut outs = edit.take_outbox(|_| None);
+        assert_eq!(outs.len(), 1, "{outs:?}");
+        let Out::Apply { changes } = outs.remove(0) else {
+            panic!("not a change");
+        };
+        changes
+            .iter()
+            .map(|c| match &c.after {
+                Some(Annot::Field(f)) => (c.key.unwrap(), f.checked),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_radio_button_turns_the_others_of_its_field_off_in_one_step() {
+        let mut edit = ready(vec![
+            (1, radio(7, "A", true, true), Access::Full),
+            (2, radio(7, "B", false, true), Access::Full),
+            (3, radio(8, "A", false, true), Access::Full),
+        ]);
+        edit.request_field(FieldOp::Toggle(2), None);
+        assert_eq!(sent(&mut edit), vec![(1, false), (2, true)]);
+    }
+
+    #[test]
+    fn radio_buttons_with_the_same_state_turn_on_together() {
+        let mut edit = ready(vec![
+            (1, radio(7, "A", false, true), Access::Full),
+            (2, radio(7, "B", false, true), Access::Full),
+            (3, radio(7, "A", false, true), Access::Full),
+        ]);
+        edit.request_field(FieldOp::Toggle(3), None);
+        assert_eq!(sent(&mut edit), vec![(1, true), (3, true)]);
+    }
+
+    #[test]
+    fn the_checked_radio_button_goes_off_unless_the_field_forbids_it() {
+        let mut edit = ready(vec![(1, radio(7, "A", true, true), Access::Full)]);
+        edit.request_field(FieldOp::Toggle(1), None);
+        assert_eq!(sent(&mut edit), vec![(1, false)]);
+        let mut edit = ready(vec![(1, radio(7, "A", true, false), Access::Full)]);
+        edit.request_field(FieldOp::Toggle(1), None);
+        assert!(edit.take_outbox(|_| None).is_empty());
+    }
+
+    #[test]
+    fn a_check_box_of_several_widgets_changes_them_all() {
+        let check = |checked| widget(5, FieldKind::Check { on: "Yes".into() }, checked, "");
+        let mut edit = ready(vec![
+            (1, check(false), Access::Full),
+            (2, check(false), Access::Full),
+        ]);
+        edit.request_field(FieldOp::Toggle(1), None);
+        assert_eq!(sent(&mut edit), vec![(1, true), (2, true)]);
+    }
+
+    #[test]
+    fn a_read_only_field_is_not_changed() {
+        let mut edit = ready(vec![(1, radio(7, "A", false, true), Access::View)]);
+        edit.request_field(FieldOp::Toggle(1), None);
+        assert!(edit.take_outbox(|_| None).is_empty());
+    }
+
+    #[test]
+    fn a_value_goes_to_every_widget_of_its_field_with_the_font() {
+        let text = || FieldKind::Text {
+            multiline: false,
+            password: false,
+            comb: false,
+            max_len: None,
+        };
+        let mut edit = ready(vec![
+            (1, widget(5, text(), false, "old"), Access::Full),
+            (2, widget(5, text(), false, "old"), Access::Full),
+            (3, widget(6, text(), false, "other"), Access::Full),
+        ]);
+        let op = |value: &str| FieldOp::Set {
+            key: 1,
+            value: value.into(),
+            font: "Arial".into(),
+        };
+        edit.request_field(op("old"), None);
+        assert!(edit.take_outbox(|_| None).is_empty(), "nothing changes");
+        edit.request_field(op("new"), None);
+        let outs = edit.take_outbox(|_| None);
+        let Out::Apply { changes } = &outs[0] else {
+            panic!();
+        };
+        let values: Vec<_> = changes
+            .iter()
+            .map(|c| match &c.after {
+                Some(Annot::Field(f)) => (c.key.unwrap(), f.value.clone(), f.font.clone()),
+                _ => panic!(),
+            })
+            .collect();
+        assert_eq!(
+            values,
+            vec![
+                (1, "new".into(), "Arial".into()),
+                (2, "new".into(), "Arial".into())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_click_before_the_session_waits_for_it_and_a_draft_counts_as_unsaved() {
+        let mut edit = DocEdit::default();
+        let stamp = Some((10, std::time::SystemTime::UNIX_EPOCH));
+        edit.request_field(FieldOp::Toggle(1), Some(stamp));
+        assert!(edit.has_queued());
+        let choice = || Choice {
+            export: "a".into(),
+            label: "A".into(),
+        };
+        let combo = FieldKind::Combo {
+            choices: vec![choice()],
+            editable: true,
+        };
+        let mut edit = ready(vec![(1, widget(5, combo, false, ""), Access::Full)]);
+        assert!(!edit.unsaved());
+        edit.begin_field(1, "typed".into(), "Arial", None);
+        assert!(edit.unsaved());
+        edit.finish_all();
+        assert_eq!(edit.take_outbox(|_| None).len(), 1);
+    }
+}

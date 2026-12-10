@@ -65,6 +65,8 @@ pub(in crate::app) struct DocView {
     pub edit: crate::editing::DocEdit,
     /// A click of the Hand tool that waits for the Comments pane's list of the file (#68).
     pub pick_waiting: Option<crate::tools::PagePos>,
+    /// The document has form fields to fill (#15): their list is read from the file at once.
+    pub has_form: bool,
 }
 
 impl DocView {
@@ -297,6 +299,7 @@ impl DocView {
             revisions: HashMap::new(),
             edit: Default::default(),
             pick_waiting: None,
+            has_form: false,
         }
     }
 }
@@ -509,6 +512,7 @@ impl App {
                 let cache = self.cfg.tile_cache_mb as usize * 1024 * 1024;
                 let thumbs = self.cfg.thumb_cache_mb as usize * 1024 * 1024;
                 let mut doc = DocView::new(id, info.pages, cache, thumbs);
+                doc.has_form = info.has_form;
                 doc.edit.restored = tab.restored.is_some();
                 if tab.page > 0 {
                     doc.goto = Some(tab.page.min(doc.pages.len().saturating_sub(1)));

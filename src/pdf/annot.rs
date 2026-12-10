@@ -174,6 +174,8 @@ pub enum Annot {
     Markup(Markup),
     Note(StickyNote),
     Other(Other),
+    /// A widget of a form field (#15). Not a comment: the Comments pane does not list it.
+    Field(Field),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,6 +215,91 @@ pub struct Other {
     pub comment: String,
 }
 
+/// One choice of a combo box or list box.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    /// What `/V` holds.
+    pub export: String,
+    /// What is shown.
+    pub label: String,
+}
+
+/// What a form field is and how it behaves (#15).
+#[derive(Clone, Debug, PartialEq)]
+pub enum FieldKind {
+    Text {
+        multiline: bool,
+        password: bool,
+        /// Comb: one character per cell of `/MaxLen` equal cells.
+        comb: bool,
+        max_len: Option<usize>,
+    },
+    /// `on` is the name of its on-state in `/AP /N`.
+    Check {
+        on: String,
+    },
+    /// `clear`: the checked button can be turned off (no *NoToggleToOff*).
+    Radio {
+        on: String,
+        clear: bool,
+    },
+    Combo {
+        choices: Vec<Choice>,
+        editable: bool,
+    },
+    List {
+        choices: Vec<Choice>,
+    },
+}
+
+/// A widget of a form field. Widgets of one field share `name`, `group` and their value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Field {
+    /// 0-based.
+    pub page: usize,
+    /// In view coordinates.
+    pub rect: TextRect,
+    /// The fully qualified name, e.g. `form.address.street`.
+    pub name: String,
+    /// The field it belongs to: widgets that share it are one field.
+    pub group: u64,
+    pub kind: FieldKind,
+    /// Text of a text field, export value of a choice; unused for buttons.
+    pub value: String,
+    /// Check box and radio button: this widget is on.
+    pub checked: bool,
+    /// PostScript name of the font the value is drawn with when it is written. Not part of
+    /// what the file says, so only a new value sets it.
+    pub font: String,
+}
+
+impl Field {
+    /// The text a combo box shows for its value (its label), or the value itself.
+    pub fn shown_text(&self) -> &str {
+        match &self.kind {
+            FieldKind::Combo { choices, .. } | FieldKind::List { choices } => choices
+                .iter()
+                .find(|c| c.export == self.value)
+                .map_or(self.value.as_str(), |c| c.label.as_str()),
+            _ => &self.value,
+        }
+    }
+
+    /// A text or choice field: its value is drawn with a font of ours.
+    pub fn draws_text(&self) -> bool {
+        !matches!(self.kind, FieldKind::Check { .. } | FieldKind::Radio { .. })
+    }
+
+    /// Whether `other` is the same widget with at most another value.
+    pub fn same_widget(&self, other: &Field) -> bool {
+        self.page == other.page
+            && self.rect == other.rect
+            && self.name == other.name
+            && self.group == other.group
+            && self.kind == other.kind
+    }
+}
+
 impl Annot {
     /// 0-based.
     pub fn page(&self) -> usize {
@@ -221,6 +308,7 @@ impl Annot {
             Self::Markup(markup) => markup.page,
             Self::Note(note) => note.page,
             Self::Other(other) => other.page,
+            Self::Field(field) => field.page,
         }
     }
 
@@ -231,6 +319,7 @@ impl Annot {
             Self::Markup(markup) => markup.page = page,
             Self::Note(note) => note.page = page,
             Self::Other(other) => other.page = page,
+            Self::Field(field) => field.page = page,
         }
     }
 
@@ -241,6 +330,7 @@ impl Annot {
             Self::Markup(markup) => &markup.comment,
             Self::Note(note) => &note.comment,
             Self::Other(other) => &other.comment,
+            Self::Field(_) => "",
         }
     }
 
@@ -254,6 +344,7 @@ impl Annot {
                 Self::Markup(markup) => markup.comment.clear(),
                 Self::Note(note) => note.comment.clear(),
                 Self::Other(other) => other.comment.clear(),
+                Self::Field(_) => {}
             }
             annot
         };
@@ -266,6 +357,7 @@ impl Annot {
             Self::Text(text) => text.rect,
             Self::Note(note) => note.rect,
             Self::Other(other) => other.rect,
+            Self::Field(field) => field.rect,
             Self::Markup(markup) => {
                 let mut quads = markup.quads.iter();
                 let first = quads.next().map(|q| q.rect).unwrap_or_default();
@@ -285,7 +377,24 @@ impl Annot {
             Self::Text(text) => Some(text.color),
             Self::Markup(markup) => Some(markup.color),
             Self::Note(note) => Some(note.color),
-            Self::Other(_) => None,
+            Self::Other(_) | Self::Field(_) => None,
+        }
+    }
+
+    /// The font its value is drawn with: a text box or a field that shows text.
+    pub fn font(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) => Some(&text.font),
+            Self::Field(field) if field.draws_text() => Some(&field.font),
+            _ => None,
+        }
+    }
+
+    pub fn font_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Self::Text(text) => Some(&mut text.font),
+            Self::Field(field) if field.draws_text() => Some(&mut field.font),
+            _ => None,
         }
     }
 
@@ -293,7 +402,7 @@ impl Annot {
     pub fn as_text(&self) -> Option<&FreeText> {
         match self {
             Self::Text(text) => Some(text),
-            Self::Markup(_) | Self::Note(_) | Self::Other(_) => None,
+            Self::Markup(_) | Self::Note(_) | Self::Other(_) | Self::Field(_) => None,
         }
     }
 }

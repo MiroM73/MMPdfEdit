@@ -94,7 +94,7 @@ impl Font {
         (&self.data, self.index)
     }
 
-    fn face(&self) -> Face<'_> {
+    pub(crate) fn face(&self) -> Face<'_> {
         // The same bytes and index were parsed in `new`.
         Face::parse(&self.data, self.index).expect("the font was checked when it was loaded")
     }
@@ -316,7 +316,7 @@ pub struct EmbeddedFont {
 impl EmbeddedFont {
     /// `text` as the hexadecimal string of a `Tj` operator. Characters that were not
     /// [added](FontUse::add) show as missing.
-    fn encode(&self, face: &Face, text: &str) -> String {
+    pub(crate) fn encode(&self, face: &Face, text: &str) -> String {
         let mut hex = String::new();
         for c in text.chars().flat_map(shown) {
             let cid = self.cids.get(&glyph(face, c)).copied().unwrap_or(0);
