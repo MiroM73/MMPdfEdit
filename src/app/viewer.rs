@@ -291,7 +291,8 @@ impl App {
             highlight: self.cfg.highlight_fields,
             font: self.cfg.type_font.clone(),
             paper,
-            enabled: tool.drag_scrolls() && !locked,
+            // The fields work with the Hand tool and with Select Text, like in PDF-XChange (#75).
+            enabled: (tool.drag_scrolls() || tool.id() == "select_text") && !locked,
         };
         let out = area.show_viewport(ui, |ui, viewport| {
             // A drag scrolls the view (the scroll area takes it); a click is the tool's.

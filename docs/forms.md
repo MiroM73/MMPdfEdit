@@ -6,7 +6,8 @@ The user's view of #15 (fill existing forms) and #41 (printing the filled values
 ## Using a form
 
 A document with an AcroForm shows its fields on a tinted background (**View → Highlight Fields**, on by default,
-remembered). With the **Hand** tool (the other tools use the pointer for themselves):
+remembered). With the **Hand** tool or **Select Text** (the default tool of PDF-XChange Editor works the same way; the other tools use the pointer
+for themselves):
 
 - **Text field:** click, type. Enter (or a click elsewhere) accepts, Esc throws the text away, **Tab** /
   **Shift+Tab** go to the next / previous field (by page, top to bottom, left to right): a field that takes typing opens its editor, a check box or radio button gets a focus frame and **Space** (or Enter) toggles it. A
