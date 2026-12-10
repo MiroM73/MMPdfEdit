@@ -579,16 +579,19 @@ fn dates_are_written_in_universal_time() {
 #[test]
 #[ignore]
 fn probe_session() {
-    let Ok(path) = std::env::var("PROBE_PDF") else {
-        return;
-    };
     let memory = || crate::pdf::pdfium::process_memory().unwrap_or(0) / 1_048_576;
+    let bytes = match (std::env::var("PROBE_PDF"), std::env::var("PROBE_SYNTH_MB")) {
+        (Ok(path), _) => std::fs::read(path).unwrap(),
+        // A scan-like file: 300 pages of incompressible data (#64).
+        (_, Ok(mb)) => synthetic_scan(300, mb.parse::<usize>().unwrap() << 20),
+        _ => return,
+    };
     let before = memory();
     let start = std::time::Instant::now();
-    let bytes = std::fs::read(path).unwrap();
     println!("read {} bytes in {:?}", bytes.len(), start.elapsed());
     let start = std::time::Instant::now();
     let mut s = session(&bytes, None);
+    let copy = bytes.clone();
     drop(bytes);
     println!(
         "session: {:?}, +{} MB, {} pages",
@@ -600,6 +603,65 @@ fn probe_session() {
     let start = std::time::Instant::now();
     let tail = s.tail().unwrap();
     println!("update: {:?}, {} bytes", start.elapsed(), tail.bytes.len());
+    // Copying pages (#16): a third of the pages again, from the same file.
+    if let Ok(n) = std::env::var("PROBE_INSERT") {
+        let n: usize = n.parse().unwrap();
+        let after_session = memory();
+        let start = std::time::Instant::now();
+        let pages: Vec<usize> = (0..n).collect();
+        let set = Arc::new(ImportSet::from_file(&copy, None, &pages).unwrap());
+        println!(
+            "import set of {n} pages: {:?}, +{} MB",
+            start.elapsed(),
+            memory().saturating_sub(after_session)
+        );
+        let before_op = memory();
+        s.apply_pages(&PageOp::Insert { set, at: 0 }).unwrap();
+        let start = std::time::Instant::now();
+        let tail = s.tail().unwrap();
+        println!(
+            "insert + update: {:?}, {} bytes, +{} MB (session +{} MB)",
+            start.elapsed(),
+            tail.bytes.len(),
+            memory().saturating_sub(before_op),
+            after_session.saturating_sub(before)
+        );
+    }
+}
+
+/// `pages` pages that each hold one incompressible stream, `total` bytes in all.
+fn synthetic_scan(pages: usize, total: usize) -> Vec<u8> {
+    let mut doc = document(0, 0);
+    let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    let tree = doc
+        .get_dictionary(root)
+        .unwrap()
+        .get(b"Pages")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    let mut kids = Vec::new();
+    let mut seed = 0x1234_5678_9abc_def0u64;
+    for _ in 0..pages {
+        let data: Vec<u8> = (0..total / pages)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed as u8
+            })
+            .collect();
+        let content = doc.add_object(Stream::new(Dictionary::new(), data));
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => tree, "Contents" => content,
+            "MediaBox" => vec![0.into(), 0.into(), 600.into(), 800.into()],
+        });
+        kids.push(Object::Reference(page));
+    }
+    let node = doc.get_dictionary_mut(tree).unwrap();
+    node.set("Count", pages as i64);
+    node.set("Kids", kids);
+    saved(doc)
 }
 
 /// The rule the worker applies to encrypted files: the annotation bit as PDFium reports it, which

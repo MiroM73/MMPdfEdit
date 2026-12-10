@@ -84,7 +84,6 @@ live in PDFium's form-fill layer, page operations were planned "through PDFium")
 | #61 | Typewriter: font files are read on the UI thread | done |
 | #62 | Recover unsaved changes after a crash or when Windows ends the session | done |
 | #63 | Measure editing setup time and memory on a large scan | done (synthetic files) |
-| #64 | Reduce the memory an edited document takes | open |
 
 ## Phase 3 – scans and security
 | Issue | What | Status |
@@ -104,6 +103,7 @@ live in PDFium's form-fill layer, page operations were planned "through PDFium")
 | Issue | What | Status |
 |-------|------|--------|
 | #27 | Run PDFium in a separate process (a crash or hang affects only one document) | open |
+| #64 | Reduce the memory an edited document takes (measured after #16: copying pages is not what costs) | later |
 | #55 | Find: some regular expressions are still quadratic, long pages searched only in part (bounded since #54) | open |
 
 Facing and split views, rotate view, Word / Excel export, more annotation types, signatures,

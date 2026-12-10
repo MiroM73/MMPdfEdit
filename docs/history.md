@@ -161,6 +161,12 @@ What was done when (one line per issue / release) and the open ideas of the owne
   unsaved until Save. `WM_QUERYENDSESSION` is answered, the copies are written at once and Windows is asked to wait
   (block reason, at most 10 s). Preferences → Documents turns it off. Verified: kill → offer → Recover → Save, and the
   two messages sent to the running window.
+- 2026-12-10: **#64 measured after #16** (`PROBE_SYNTH_MB=130 PROBE_INSERT=100 cargo test --release probe_session -- --ignored --nocapture`,
+  synthetic scan, 300 pages, 130 MiB): the session takes +298 MB (130 MB of it the copy of the file the probe keeps); inserting 100
+  pages (45 MB) adds 45 MB for the import set and a 45 MB update while it is written. Copying pages is not what costs, so #64
+  stays in *Later* (its ideas: no own copy of the base in `IncrementalDocument`, PDFium reading the file). Note for the
+  recovery copy (#62): a large inserted set makes every snapshot large.
+
 ## Open ideas
 
 - _(none yet)_
