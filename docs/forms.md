@@ -9,7 +9,7 @@ A document with an AcroForm shows its fields on a tinted background (**View → 
 remembered). With the **Hand** tool (the other tools use the pointer for themselves):
 
 - **Text field:** click, type. Enter (or a click elsewhere) accepts, Esc throws the text away, **Tab** /
-  **Shift+Tab** go to the next / previous field that takes typing (by page, top to bottom, left to right). A
+  **Shift+Tab** go to the next / previous field (by page, top to bottom, left to right): a field that takes typing opens its editor, a check box or radio button gets a focus frame and **Space** (or Enter) toggles it. A
   multi-line field takes Enter as a new line and is accepted by a click elsewhere or Tab. A password field shows
   dots, a field with a length limit stops at it. Any characters work, also `č ť ľ ň`: the value is drawn with the
   font of the Typewriter style bar (Comment → Typewriter; not the field's own font), embedded in the file.

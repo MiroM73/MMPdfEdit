@@ -1016,6 +1016,7 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
 - **Combo box button** (`app/forms.rs`, #75): the arrow PDFium draws lies under the egui overlay, so `layer` paints its own
   drop-down button (`arrow_rect` / `paint_arrow`) over the right end of every combo box; on an editable one it is a
   second click area (above the field's) that opens `choices_menu`.
+- **Keyboard on buttons** (#75): check boxes and radio buttons are focusable click areas (egui: Space / Enter on the focused widget is a click); `tab_order` includes them, a focused button takes Tab with a focus lock filter and passes it on through `tabbed`, the next stop being an editor (`begin_field`) or a button (`request_focus`). `layer` notes the pass in `button_focus_id()` so the viewer does not scroll the page on that Space.
 - **Apply rules** (`EditSession::apply`): a field is never deleted or added, only `value`, `checked` and `font`
   change (`Field::same_widget`), a text longer than `/MaxLen` or a choice that is not listed (not editable combo) is
   refused, a drawn value needs its font. A page turned in the session makes its widgets `View` like any annotation.

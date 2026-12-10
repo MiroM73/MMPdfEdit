@@ -21,6 +21,18 @@ const HIGHLIGHT: egui::Color32 = egui::Color32::from_rgba_premultiplied(18, 28, 
 /// The size of the text of a field that says nothing about it, in points of the page.
 const TEXT_SIZE: f32 = 12.0;
 
+/// Where `layer` notes the pass in which a check box or radio button of a form had the keyboard
+/// focus: Space belongs to it then, not to the page scroll of the viewer.
+pub(in crate::app) fn button_focus_id() -> egui::Id {
+    egui::Id::unique("form-button-focus")
+}
+
+/// Whether a check box or radio button of a form has the keyboard focus (as of the last passes).
+pub(in crate::app) fn button_has_focus(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<u64>(button_focus_id()))
+        .is_some_and(|pass| ctx.cumulative_pass_nr() <= pass + 2)
+}
+
 /// The drop-down button on the right end of a combo box (#75).
 fn arrow_rect(screen: egui::Rect) -> egui::Rect {
     let width = screen.height().clamp(10.0, 22.0).min(screen.width() / 2.0);
@@ -83,8 +95,9 @@ fn known(doc: &DocView) -> (Fields, Option<Stamp>) {
     }
 }
 
-/// The editable fields that take typing, in the order Tab goes through them: by page, then from
-/// top to bottom and left to right.
+/// The editable fields Tab goes through, in the order: by page, then from top to bottom and left to
+/// right. Fields that take typing and buttons (check boxes, radio buttons; Space toggles the one that
+/// has the focus, #75).
 fn tab_order(fields: &Fields) -> Vec<AnnotKey> {
     let mut typed: Vec<_> = fields
         .iter()
@@ -92,7 +105,10 @@ fn tab_order(fields: &Fields) -> Vec<AnnotKey> {
             *access == Access::Full
                 && matches!(
                     f.kind,
-                    FieldKind::Text { .. } | FieldKind::Combo { editable: true, .. }
+                    FieldKind::Text { .. }
+                        | FieldKind::Combo { editable: true, .. }
+                        | FieldKind::Check { .. }
+                        | FieldKind::Radio { .. }
                 )
         })
         .collect();
@@ -396,6 +412,35 @@ pub(in crate::app) fn layer(
                     if response.clicked() {
                         doc.edit.request_field(FieldOp::Toggle(key), stamp);
                     }
+                    if response.has_focus() {
+                        let pass = ui.ctx().cumulative_pass_nr();
+                        ui.data_mut(|d| d.insert_temp(button_focus_id(), pass));
+                        // Space (or Enter) is a click for egui; Tab is ours, so it follows `tab_order`.
+                        ui.memory_mut(|m| {
+                            m.set_focus_lock_filter(
+                                id,
+                                egui::EventFilter {
+                                    tab: true,
+                                    ..Default::default()
+                                },
+                            );
+                        });
+                        let (next, back) = ui.input_mut(|i| {
+                            (
+                                i.consume_key(egui::Modifiers::NONE, egui::Key::Tab),
+                                i.consume_key(egui::Modifiers::SHIFT, egui::Key::Tab),
+                            )
+                        });
+                        if next || back {
+                            tabbed = Some((key, if back { -1 } else { 1 }));
+                        }
+                        ui.painter().rect_stroke(
+                            screen.expand(1.0),
+                            0.0,
+                            egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
+                            egui::StrokeKind::Outside,
+                        );
+                    }
                 }
                 FieldKind::Text { .. } | FieldKind::Combo { editable: true, .. } => {
                     if response.clicked() {
@@ -432,8 +477,18 @@ pub(in crate::app) fn layer(
         && let Some(next) = neighbour(&order, from, step)
         && let Some((_, field, _)) = fields.iter().find(|(k, ..)| *k == next)
     {
-        doc.edit
-            .begin_field(next, field.value.clone(), &look.font, stamp);
+        if matches!(
+            field.kind,
+            FieldKind::Check { .. } | FieldKind::Radio { .. }
+        ) {
+            // The next stop is a button: it takes the keyboard focus (Space toggles it).
+            let id = ui.scope_id().with(("form-field", doc.id, next));
+            doc.edit.finish_field();
+            ui.memory_mut(|m| m.request_focus(id));
+        } else {
+            doc.edit
+                .begin_field(next, field.value.clone(), &look.font, stamp);
+        }
         ui.ctx().request_repaint();
     }
 }
@@ -478,6 +533,12 @@ mod tests {
         ];
         let order = tab_order(&fields);
         assert_eq!(order, vec![4, 3, 2, 1]);
+        // A check box is a stop too.
+        let mut with_box = fields.clone();
+        let mut check = text(0, 30.0, 10.0);
+        check.kind = FieldKind::Check { on: "Yes".into() };
+        with_box.push((6, check, Access::Full));
+        assert_eq!(tab_order(&with_box), vec![4, 3, 6, 2, 1]);
         assert_eq!(neighbour(&order, 1, 1), Some(4));
         assert_eq!(neighbour(&order, 4, -1), Some(1));
         assert_eq!(neighbour(&order, 3, 1), Some(2));

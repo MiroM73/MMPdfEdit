@@ -186,6 +186,8 @@ impl App {
         // Keys and the wheel at the edge of the page. In single page mode pushing on past the end
         // of the page turns it (like PDF-XChange); the keys also scroll when nothing is typed.
         let typing = ui.ctx().text_edit_focused();
+        // Space toggles the check box or radio button that has the focus; it does not scroll then.
+        let space_free = !forms::button_has_focus(ui.ctx());
         let over = ui.rect_contains_pointer(ui.max_rect());
         let (key_dx, key_dy, wheel, edge) = ui.input(|i| {
             let mut edge = 0i32;
@@ -212,7 +214,7 @@ impl App {
                 if i.key_pressed(egui::Key::End) && i.modifiers.is_none() {
                     edge = 1;
                 }
-                if i.key_pressed(egui::Key::Space) {
+                if space_free && i.key_pressed(egui::Key::Space) {
                     let screen = avail.y * 0.9;
                     dy += if i.modifiers.shift { -screen } else { screen };
                 }
