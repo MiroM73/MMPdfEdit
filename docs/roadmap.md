@@ -63,9 +63,8 @@ Released in v0.1.0; the open issues below are left for when they fit or start to
 | #59 | Status bar: long messages run under the page navigation and zoom controls | done |
 
 ## Phase 2 – writing and page order
-#12 and #14 are implemented; both released in v0.2.0. #15 and #16 have **no plan yet**: write it with the advisor now that #14 has landed and the edit
-session API exists – #15 and #16 conflict with the write path (PDFium never edits the document: form values
-live in PDFium's form-fill layer, page operations were planned "through PDFium").
+The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0.5.0). The phase is **not** closed: #67 and #70
+(small bugs / speed of the first click) and the form follow-ups #75–#77 are open.
 
 | Issue | What | Status |
 |-------|------|--------|
@@ -75,10 +74,13 @@ live in PDFium's form-fill layer, page operations were planned "through PDFium")
 | #66 | Underline / Strikeout on text that runs downwards on screen: one line along the text | done |
 | #67 | Highlight tool: a drag from the first character of a line leaves it out | open |
 | #68 | Comments: pick and delete comments with the Hand tool too | done |
-| #69 | Comments: reply to a comment and set a review state | open |
+| #69 | Comments: reply to a comment and set a review state | done (v0.5.0) |
 | #70 | Hand tool: the first click reads the whole file for the list of comments, also on a page without any | open |
-| #15 | Fill existing forms | open – plan needed (write-path conflict) |
-| #41 | Printing: draw the live form-fill layer (`FPDF_FFLDraw`) on paper (moved from phase 1: needs #15) | open – after #15 |
+| #15 | Fill existing forms (values written as `/V` + generated `/AP` by the edit session; plan: `docs/issues/14-forms.md`) | done (v0.5.0) |
+| #75 | Forms: multi-select list boxes, visible combo arrow, keyboard use of buttons | open |
+| #76 | Forms: JavaScript of a form (format, validate, calculate) | open |
+| #77 | Forms: rotated widgets, XFA forms, fields of turned pages | open |
+| #41 | Printing: filled form fields on paper (flattened print copy instead of `FPDF_FFLDraw`) | done (v0.5.0) |
 | #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate (plan: `docs/issues/15-page-organisation.md`) | done (v0.4.0) |
 | #60 | Save a cleaned copy without deleted and replaced content | done (v0.4.0) |
 | #61 | Typewriter: font files are read on the UI thread | done |
