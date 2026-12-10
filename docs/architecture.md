@@ -1036,6 +1036,6 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
   being typed is a `FieldDraft` in `DocEdit` (counts as unsaved, sent by `finish_all`).
 - **On the page** (`app/forms.rs`): the fields come from the session when it is ready, else from the list the
   Comments pane reads (`App::want_form_fields` asks for it when `DocInfo::has_form`, PDFium's form type). With the
-  Hand tool every editable field is a click area (`ui.interact`), the editor is an egui `TextEdit` over an opaque
+  Hand tool or Select Text (`FormLook::enabled`, #75; PDF-XChange fills with both) every editable field is a click area (`ui.interact`), the editor is an egui `TextEdit` over an opaque
   rectangle of the paper colour; Tab order is `tab_order` (page, y, x). Highlight is an egui rectangle, so it is
   never printed and needs no new tiles (`Config::highlight_fields`).

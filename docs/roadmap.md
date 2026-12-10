@@ -76,7 +76,7 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #69 | Comments: reply to a comment and set a review state | done (v0.5.0) |
 | #70 | Hand tool: the first click reads the whole file for the list of comments, also on a page without any | done (v0.5.1) |
 | #15 | Fill existing forms (values written as `/V` + generated `/AP` by the edit session; plan: `docs/issues/14-forms.md`) | done (v0.5.0) |
-| #75 | Forms: multi-select list boxes, visible combo arrow, keyboard use of buttons | open – follow-up of #15 |
+| #75 | Forms: multi-select list boxes, visible combo arrow, keyboard use of buttons, fields with Select Text | done – follow-up of #15 |
 | #76 | Forms: tell the user that a form has scripts the program does not run | open – follow-up of #15 |
 | #77 | Forms: rotated widgets and fields of turned pages | open – follow-up of #15 |
 | #41 | Printing: filled form fields on paper (flattened print copy instead of `FPDF_FFLDraw`) | done (v0.5.0) |
