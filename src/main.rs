@@ -14,6 +14,7 @@ mod console;
 mod editing;
 mod elevation;
 mod endsession;
+mod enhance;
 mod export;
 mod fileassoc;
 mod folderscan;

@@ -102,6 +102,7 @@ impl App {
             Action::ExportImages => self.open_export_dialog(),
             Action::Ocr => self.open_ocr_dialog(),
             Action::Scan => self.open_scan_dialog(),
+            Action::Enhance => self.open_enhance_dialog(),
             Action::Find => self.open_find(),
             Action::FindNext => self.find_step(true),
             Action::FindPrev => self.find_step(false),

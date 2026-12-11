@@ -16,6 +16,44 @@ pub struct ToolWindowState {
     pub size: Option<[f32; 2]>,
 }
 
+/// What Convert → Enhance Scans… does (#18).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EnhanceSettings {
+    pub crop_edges: bool,
+    pub deskew: bool,
+    pub auto_levels: bool,
+    pub despeckle: bool,
+    pub brightness: i32,
+    pub contrast: i32,
+    /// The colour mode of the result (0 colour, 1 grey, 2 black and white).
+    pub mode: u8,
+    /// The black and white level is found automatically (else `threshold`).
+    pub auto_threshold: bool,
+    pub threshold: u8,
+    pub quality: u8,
+    /// The resolution the pages are drawn at: 150, 200 or 300.
+    pub dpi: u32,
+}
+
+impl Default for EnhanceSettings {
+    fn default() -> Self {
+        Self {
+            crop_edges: true,
+            deskew: true,
+            auto_levels: true,
+            despeckle: false,
+            brightness: 0,
+            contrast: 0,
+            mode: 0,
+            auto_threshold: true,
+            threshold: 128,
+            quality: 85,
+            dpi: 200,
+        }
+    }
+}
+
 /// Where Find looks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -132,6 +170,9 @@ pub struct Config {
     pub ocr_language: String,
     pub ocr_output: u8,
     pub scan_window: ToolWindowState,
+    /// Enhance Scans (#18): what is done and the window.
+    pub enhance: EnhanceSettings,
+    pub enhance_window: ToolWindowState,
     /// Scan (#17): the scanner (its WIA id), the resolution, the colour mode (0 colour, 1 grey,
     /// 2 black and white), the JPEG quality, where the pages go (0 a new document, 1 the end of the
     /// open one, 2 after the page in view) and the folder of the last new document.
@@ -253,6 +294,8 @@ impl Default for Config {
             ocr_language: String::new(),
             ocr_output: 0,
             scan_window: ToolWindowState::default(),
+            enhance: EnhanceSettings::default(),
+            enhance_window: ToolWindowState::default(),
             scan_device: String::new(),
             scan_dpi: 300,
             scan_mode: 0,

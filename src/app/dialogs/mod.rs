@@ -2,6 +2,7 @@
 
 mod about;
 mod assoc;
+mod enhance;
 mod export;
 mod find_results;
 mod insert;
@@ -13,6 +14,7 @@ mod scan;
 mod security;
 mod unsaved;
 
+pub(in crate::app) use enhance::{ENHANCE_REVISION, EnhanceDialog};
 pub(in crate::app) use export::{EXPORT_REVISION, ExportDialog};
 pub(in crate::app) use insert::InsertDialog;
 pub(in crate::app) use ocr::{OCR_REVISION, OcrDialog};

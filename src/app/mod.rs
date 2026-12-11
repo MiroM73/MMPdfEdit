@@ -82,6 +82,8 @@ pub struct App {
     export_dlg: dialogs::ExportDialog,
     ocr_win: native_window::ToolWindow,
     ocr_dlg: dialogs::OcrDialog,
+    enhance_win: native_window::ToolWindow,
+    enhance_dlg: dialogs::EnhanceDialog,
     scan_win: native_window::ToolWindow,
     scan_dlg: dialogs::ScanDialog,
     security_dlg: dialogs::SecurityDialog,
@@ -182,6 +184,8 @@ impl App {
             export_dlg: dialogs::ExportDialog::default(),
             ocr_win: native_window::ToolWindow::new("ocr"),
             ocr_dlg: dialogs::OcrDialog::default(),
+            enhance_win: native_window::ToolWindow::new("enhance"),
+            enhance_dlg: dialogs::EnhanceDialog::default(),
             scan_win: native_window::ToolWindow::new("scan"),
             scan_dlg: dialogs::ScanDialog::default(),
             security_dlg: dialogs::SecurityDialog::default(),
@@ -390,6 +394,7 @@ impl eframe::App for App {
         self.export_window(&ctx);
         self.ocr_window(&ctx);
         self.scan_window(&ctx);
+        self.enhance_window(&ctx);
         self.assoc_window(&ctx);
         self.find_results_window(&ctx);
         self.update_window(&ctx);

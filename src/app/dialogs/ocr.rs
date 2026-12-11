@@ -23,7 +23,7 @@ pub(in crate::app) const OCR_REVISION: u32 = u32::MAX - 1;
 const MAX_WAITING: usize = 2;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Which {
+pub(super) enum Which {
     #[default]
     All,
     Current,
@@ -100,7 +100,7 @@ enum Request {
     Close,
 }
 
-fn range_message(e: &RangeError) -> String {
+pub(super) fn range_message(e: &RangeError) -> String {
     match e {
         RangeError::Empty => t!("print.err.empty"),
         RangeError::Syntax(part) => t!("print.err.syntax", part = part),

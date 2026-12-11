@@ -24,5 +24,28 @@ Every page is as large on paper as the scanned area is at the resolution the sca
 without the white margin of the glass. Colour and grey pages are stored as JPEG, black and white ones as 1 bit per pixel
 (deflate). Settings (scanner, resolution, paper size, mode, quality, target, window position) are remembered.
 
-Not in this version: document feeder (ADF) and duplex scanning, crop / deskew (issue #18), OCR of the new pages
+Not in this version: document feeder (ADF) and duplex scanning, OCR of the new pages
 (Convert → OCR…, issue #20), TWAIN. Internals: [architecture](architecture.md#scanning-issue-17).
+
+## Enhance scans (Convert → Enhance Scans…)
+
+Cleans up scanned pages of the open document (any document, not only the ones scanned here). Choose the pages
+(*All*, *The page in view*, or a range such as `1-3, 7`) and the steps:
+
+- **Crop the dark edges of the scan** – the dark border a scanner lid leaves is cut off; the page gets smaller.
+  A picture that is dark all over is not touched.
+- **Straighten a skewed page** – finds the tilt (up to ±7°) from the lines of text and turns the page; the
+  corners are filled with white.
+- **Automatic levels** – the paper becomes white and the ink black (a page without contrast is left alone).
+- **Remove specks** – a 3 x 3 median; in black and white, black dots of a pixel or two.
+- **Brightness / Contrast** – sliders, −100 … 100.
+- **Colour mode** – *Colour*, *Grey* or *Black and white* (Otsu level, or a *Black and white level* of your own),
+  the **JPEG quality** and the **resolution** the pages are drawn at (150, 200 or 300 dpi).
+
+*Preview* draws the page in view (or the first chosen one) at 100 dpi and shows it before and after. *Enhance*
+draws every chosen page, enhances it on a thread of its own (with progress and *Cancel*) and **replaces** the page
+with the enhanced picture. The page becomes a picture: its text layer (OCR too – run OCR again afterwards), links,
+form fields and comments are gone (what the view showed of them, comments and filled fields, is part of the
+picture). Each run of consecutive pages is two steps of *Undo* (the new pages are inserted, then the old ones are
+deleted). The document is marked as changed; nothing is written before *Save*. Settings are remembered.
+Internals: [architecture](architecture.md#enhancing-scans-issue-18).

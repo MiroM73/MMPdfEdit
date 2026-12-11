@@ -1139,3 +1139,30 @@ Scan area (#83): `ScanSettings::area` is the size in 1/1000 inch (`scan::area_mi
 `XEXTENT/YEXTENT = scan::area_pixels(area, dpi)` (after the resolution, limited by `WIA_IPS_MAX_HORIZONTAL/VERTICAL_SIZE`);
 the write errors are ignored and the decoded picture is **always** cut to the wanted size by `scan::crop_top_left`, so
 a device that ignores the extents still delivers the right page.
+
+## Enhancing scans (issue #18)
+
+`enhance.rs` is pure and works on `scan::ScanImage` (RGB): `enhance(image, &Options)` runs, in this order,
+`crop_dark_edges` (rows / columns from the outside with an average luma <= 90, at most a third of a side, plus a rim of
+`dpi/100` px; a side that is dark for the whole third is not a border), `skew_angle` + `rotate` (the angle in ±7° that
+maximises the sum of squares of the row counts of the dark pixels, coarse 0.5° then 0.05°, on at most ~1000 px; bilinear,
+same canvas, white corners; `rotate` and `skew_angle` use the same rotation, so `rotate(img, skew_angle(img))` straightens),
+a 256-entry lookup table (auto levels = black at the 0.5 % and white at the 98 % luma percentile, then contrast / brightness;
+skipped when the range is < 40), `median3` (colour / grey) or Otsu / manual threshold + `remove_specks` (8-connected black
+groups of at most `(dpi/150)^2` pixels). Plain Rust: no `image` crate (the issue named it; the program has no raster crate).
+
+The window (`app/dialogs/enhance.rs`, `ToolWindow` "enhance", settings in `Config::enhance` = `EnhanceSettings`) works like OCR:
+the pages are drawn in strips by the PDF worker (`ENHANCE_REVISION = u32::MAX - 2`, routed in `document.rs`), put together
+as `PageImage` and sent to a thread (`pdf-enhance`, at most `MAX_WAITING` pictures in flight) that builds a `ScanImage`, calls
+`enhance` and `scan::encode_page` (JPEG / 1-bit). *Preview* (`preview` job) draws one page at 100 dpi and answers two
+thumbnails (`scan::thumbnail_to`) shown as textures. PDFium draws the page with annotations and form data, so they become
+part of the picture; the page is replaced, so its text layer, links and annotations go.
+
+The replacement has no page operation of its own: `replacement_steps` makes, for each run of consecutive chosen pages (last
+run first, so the numbers of earlier runs stay valid), `PageOp::Insert` (the new pages from `ImportSet::from_scans` before
+the run) and `PageOp::Delete` (the originals, now behind them) – two undo steps per run. The edit session takes one page
+operation at a time (`EditSession::request_pages` refuses while one is in flight), so `Replacing` sends one `Step` per frame
+and waits until the page count of the document equals the step's `after` (every step changes the count); a count that is
+neither `before` nor `after`, or 30 s of waiting, stops the run with `enhance.err.replace`. PDFium's `trim_caches` reopens an
+edited document from memory (`reopen_edited`), so the unsaved replacement survives it. A page whose picture would be too large
+is drawn at a lower resolution (`ocr::dpi_for`).

@@ -147,6 +147,11 @@ impl PageImage {
         &self.rgb
     }
 
+    /// The RGB bytes, row after row, given away.
+    pub fn into_rgb(self) -> Vec<u8> {
+        self.rgb
+    }
+
     /// The picture as a file. `quality` (1-100) is for JPEG only.
     pub fn encode(&self, format: Format, quality: u8) -> Result<Vec<u8>, ExportError> {
         let failed = |e: String| ExportError::Encode(e);

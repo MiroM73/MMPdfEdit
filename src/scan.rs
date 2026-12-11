@@ -357,7 +357,7 @@ pub fn decode_bmp(data: &[u8], fallback_dpi: f32) -> Result<ScanImage, String> {
 }
 
 /// The grey level (0..=255) of an RGB pixel (Rec. 601, in integers).
-fn luma(p: &[u8; 3]) -> u8 {
+pub(crate) fn luma(p: &[u8; 3]) -> u8 {
     ((u32::from(p[0]) * 299 + u32::from(p[1]) * 587 + u32::from(p[2]) * 114) / 1000) as u8
 }
 
@@ -512,8 +512,13 @@ fn thumbnail_in(image: &ScanImage, mode: ColorMode) -> (u32, u32, Vec<u8>) {
 
 /// A box-filtered reduction of the picture, at most `THUMB_SIDE` on a side.
 pub fn thumbnail(image: &ScanImage) -> (u32, u32, Vec<u8>) {
+    thumbnail_to(image, THUMB_SIDE)
+}
+
+/// A box-filtered reduction of the picture, at most `side` on a side.
+pub fn thumbnail_to(image: &ScanImage, side: u32) -> (u32, u32, Vec<u8>) {
     let longest = image.width.max(image.height).max(1);
-    let step = longest.div_ceil(THUMB_SIDE).max(1);
+    let step = longest.div_ceil(side.max(1)).max(1);
     let (tw, th) = (image.width.div_ceil(step), image.height.div_ceil(step));
     let mut out = Vec::with_capacity((tw * th * 3) as usize);
     for ty in 0..th {
