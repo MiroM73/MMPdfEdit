@@ -40,6 +40,19 @@ jpeg-encoder = "0.7"
 # Add when needed (versions as used in RusTrace / MM PortLens):
 #   egui_plot = "0.38"   memmap2 = "0.9"   encoding_rs = "0.8"
 
+# Windows.Media.Ocr (#20): the OCR engine of Windows. The exception to "no binding crate" in CLAUDE.md
+# is for the COM / WinRT parts only.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+    "Win32_System_WinRT",
+] }
+
 [profile.release]
 opt-level = 3
 lto = "thin"

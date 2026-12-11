@@ -80,6 +80,8 @@ pub struct App {
     security_win: native_window::ToolWindow,
     export_win: native_window::ToolWindow,
     export_dlg: dialogs::ExportDialog,
+    ocr_win: native_window::ToolWindow,
+    ocr_dlg: dialogs::OcrDialog,
     security_dlg: dialogs::SecurityDialog,
     insert_dlg: dialogs::InsertDialog,
     /// The Default app window: the state of the registration while it is open.
@@ -176,6 +178,8 @@ impl App {
             security_win: native_window::ToolWindow::new("security"),
             export_win: native_window::ToolWindow::new("export"),
             export_dlg: dialogs::ExportDialog::default(),
+            ocr_win: native_window::ToolWindow::new("ocr"),
+            ocr_dlg: dialogs::OcrDialog::default(),
             security_dlg: dialogs::SecurityDialog::default(),
             insert_dlg: dialogs::InsertDialog::default(),
             assoc: None,
@@ -380,6 +384,7 @@ impl eframe::App for App {
         self.insert_window(&ctx);
         self.security_window(&ctx);
         self.export_window(&ctx);
+        self.ocr_window(&ctx);
         self.assoc_window(&ctx);
         self.find_results_window(&ctx);
         self.update_window(&ctx);

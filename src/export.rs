@@ -46,6 +46,8 @@ pub enum Target {
     Image(Format),
     /// The text of the pages (`.txt`).
     Text,
+    /// A copy of the document with the recognised text of its pages as an invisible layer (#20).
+    Ocr,
 }
 
 impl Target {
@@ -53,6 +55,7 @@ impl Target {
     pub fn parse(name: &str) -> Option<Target> {
         match name.trim().to_ascii_lowercase().as_str() {
             "txt" | "text" => Some(Target::Text),
+            "ocr" => Some(Target::Ocr),
             other => Format::parse(other).map(Target::Image),
         }
     }
@@ -138,8 +141,8 @@ impl PageImage {
         }
     }
 
-    /// The RGB bytes, row after row.
-    #[cfg(test)]
+    /// The RGB bytes, row after row (read by the OCR engine of Windows and by the tests).
+    #[cfg(any(windows, test))]
     pub fn rgb(&self) -> &[u8] {
         &self.rgb
     }

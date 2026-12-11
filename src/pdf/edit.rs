@@ -29,13 +29,16 @@ mod clean;
 mod fields;
 mod import;
 mod labels;
+mod ocrlayer;
 mod pages;
 mod scan;
 mod security;
 mod write;
 #[cfg(test)]
 pub use clean::clean;
+#[cfg(test)]
 pub use clean::clean_with;
+pub use clean::rewrite;
 pub use import::{ImportSet, Source};
 pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};

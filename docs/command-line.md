@@ -11,7 +11,8 @@ mmpdfedit [OPTIONS] [FILE]...
 | `--print` | (cannot be combined with `--page`) print the FILEs **without a window** on the default printer (all pages, 1 copy, with the print options saved in Preferences) and exit |
 | `--printer NAME` | with `--print`: print on this printer |
 | `--output FILE` | with `--print` and one FILE: print into this file instead of to a printer (what the tests use; a "print to file" driver then asks nothing). With `--convert`: the **folder** of the pictures (made when missing; default: the folder of the file) or the `.txt` file |
-| `--convert FORMAT` | (cannot be combined with `--print`) write the pages of the FILEs **without a window**: `png` or `jpg` = a picture per page, `txt` = the text of the pages (a form feed between pages); with `--page N` only that page |
+| `--convert FORMAT` | (cannot be combined with `--print`) write the pages of the FILEs **without a window**: `png` or `jpg` = a picture per page, `txt` = the text of the pages (a form feed between pages), `ocr` = a copy `<name> (searchable).pdf` (or the `--output` file) with the text of the pages recognised by the OCR of Windows as an invisible layer; with `--page N` only that page |
+| `--ocr-lang TAG` | with `--convert ocr`: the language (tag of an installed OCR language, e.g. `sk`, `en-US`; default: the language of the system, else the first installed) |
 | `--dpi N` | with `--convert png|jpg`: the resolution, 36–1200 (default 150); a page that would have more than 150 megapixels is refused |
 | `--lang CODE` | UI language for this run only (not saved) |
 | `--help`, `-h`, `-?`, `/?` | the help |

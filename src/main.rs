@@ -23,6 +23,9 @@ mod i18n;
 mod icon;
 mod icons;
 mod instance;
+mod ocr;
+#[cfg(windows)]
+mod ocr_windows;
 mod pagelabels;
 mod panes;
 mod pdf;
@@ -193,6 +196,7 @@ fn command_line(cfg: &config::Config) -> Startup {
             page: opts.page,
             dpi: opts.dpi.unwrap_or(export::DEFAULT_DPI),
             output: opts.output,
+            ocr_language: opts.ocr_lang,
         };
         match cliconvert::run(&job) {
             Ok(report) => {

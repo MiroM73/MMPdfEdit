@@ -102,7 +102,7 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 ## Phase 4 – OCR and conversion
 | Issue | What | Status |
 |-------|------|--------|
-| #20 | `OcrEngine` trait + Windows OCR; searchable text layer; extract text to clipboard / `.txt` | open |
+| #20 | `OcrEngine` trait + Windows OCR; searchable text layer; extract text to clipboard / `.txt` | done |
 | #21 | Export pages as images; `--convert` | done (`--convert ocr`: #20) |
 | #22 | Optional Tesseract engine | open |
 

@@ -707,6 +707,10 @@ pub(crate) fn page_labels(document: &PdfDocument) -> Vec<String> {
 }
 
 #[cfg(test)]
+#[path = "pdfium_ocr_tests.rs"]
+mod ocr_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::pdf::Tile;

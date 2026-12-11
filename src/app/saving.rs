@@ -10,7 +10,8 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use crate::app::document::{lexical_key, path_key};
 use crate::app::*;
 use crate::editing::{Phase, Saved};
-use crate::pdf::edit::{EditError, Security, Snapshot, Stamp, clean_with};
+use crate::ocr::OcrPage;
+use crate::pdf::edit::{EditError, Security, Snapshot, Stamp, rewrite};
 use crate::save::{self, Content, SaveError};
 
 /// One save on its way.
@@ -32,6 +33,8 @@ struct Derive {
     keep: Option<Vec<usize>>,
     /// What the copy gets for passwords and permissions (#19).
     security: Security,
+    /// The recognised pages whose text is added (#20).
+    layers: Vec<(usize, OcrPage)>,
 }
 
 /// Why a copy could not be made.
@@ -102,7 +105,8 @@ enum CopyEvent {
     /// The copy is ready but the file had signatures that it cannot keep: the thread waits for the
     /// answer (write it or not).
     Signed(usize),
-    Done(Result<(), CopyFailure>),
+    /// How many pages kept their own text instead of getting a recognised one (#20).
+    Done(Result<usize, CopyFailure>),
 }
 
 /// Reads the document again, writes it without what is not reachable from its pages and puts it
@@ -115,6 +119,7 @@ fn start_cleaning(
     snapshot: Snapshot,
     keep: Option<Vec<usize>>,
     security: Security,
+    layers: Vec<(usize, OcrPage)>,
 ) -> (Receiver<CopyEvent>, Sender<bool>) {
     let (tx, rx) = channel();
     let (answer, asked) = channel();
@@ -136,8 +141,9 @@ fn start_cleaning(
                     bytes.extend_from_slice(&snapshot.base);
                     bytes.extend_from_slice(&snapshot.tail);
                 }
-                let cleaned = clean_with(&bytes, password, keep.as_deref(), &security)
+                let cleaned = rewrite(&bytes, password, keep.as_deref(), &security, &layers)
                     .map_err(CopyFailure::Clean)?;
+                let skipped = cleaned.ocr_skipped;
                 drop(bytes);
                 if cleaned.signatures > 0 {
                     let _ = tx.send(CopyEvent::Signed(cleaned.signatures));
@@ -147,7 +153,7 @@ fn start_cleaning(
                     }
                 }
                 save::write(&target, &Content::Bytes(cleaned.bytes), None)
-                    .map(drop)
+                    .map(|_| skipped)
                     .map_err(CopyFailure::Save)
             };
             let _ = tx.send(CopyEvent::Done(made()));
@@ -349,6 +355,7 @@ impl App {
                 snapshot,
                 derive.keep.clone(),
                 derive.security.clone(),
+                derive.layers.clone(),
             );
             job.stage = Stage::Cleaning(rx, answer);
             return;
@@ -443,7 +450,12 @@ impl App {
                 continue;
             }
             let message = match result {
-                Ok(()) => t!("copy.done", path = job.target.display()),
+                Ok(0) => t!("copy.done", path = job.target.display()),
+                Ok(skipped) => t!(
+                    "copy.done_skipped",
+                    path = job.target.display(),
+                    count = skipped
+                ),
                 Err(CopyFailure::Cancelled) => t!("copy.cancelled"),
                 Err(CopyFailure::Clean(EditError::Damaged)) => t!("copy.error.damaged"),
                 Err(CopyFailure::Clean(EditError::Changed)) => t!("save.error.changed"),
@@ -486,6 +498,18 @@ impl App {
         title: &str,
         name: &str,
     ) -> bool {
+        self.start_copy_with(keep, security, Vec::new(), title, name)
+    }
+
+    /// [`start_copy_of`](Self::start_copy_of) that also writes the recognised text of pages (#20).
+    pub(in crate::app) fn start_copy_with(
+        &mut self,
+        keep: Option<Vec<usize>>,
+        security: Security,
+        layers: Vec<(usize, OcrPage)>,
+        title: &str,
+        name: &str,
+    ) -> bool {
         self.finish_typing();
         let Some(tab) = self.tabs.get(self.active) else {
             return false;
@@ -523,7 +547,11 @@ impl App {
             target,
             save_as: false,
             stage: Stage::Ask,
-            derive: Some(Derive { keep, security }),
+            derive: Some(Derive {
+                keep,
+                security,
+                layers,
+            }),
         });
         self.info(t!("copy.working"));
         true

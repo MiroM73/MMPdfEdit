@@ -468,6 +468,9 @@ impl App {
                 {
                     self.export_tile(ctx, spec, result)
                 }
+                Response::Rendered { spec, result } if spec.revision == dialogs::OCR_REVISION => {
+                    self.ocr_tile(ctx, spec, result)
+                }
                 Response::Rendered { spec, result } => self.tile_rendered(ctx, spec, result),
                 Response::Thumbnail { spec, result } => self.thumb_rendered(ctx, spec, result),
                 Response::Outline { doc, result } => self.outline_received(doc, result),

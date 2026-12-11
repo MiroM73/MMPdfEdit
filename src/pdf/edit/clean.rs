@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId, SaveOptions};
 
+use super::ocrlayer::{Layers, add_text_layer};
 use super::pages::{inherited_raw, tree_root};
 use super::security::{Security, authorise, target_state};
 use super::{EditError, read_document};
@@ -31,6 +32,8 @@ pub struct Cleaned {
     pub bytes: Vec<u8>,
     /// How many signatures the file had: writing it again made them invalid.
     pub signatures: usize,
+    /// Pages that had text already and got no text layer (#20).
+    pub ocr_skipped: usize,
 }
 
 /// The file `bytes` written again without anything the pages shown now do not reach. `keep` names
@@ -47,11 +50,24 @@ pub fn clean(
 
 /// [`clean`] that also changes the passwords and permissions of the file (#19): `security` says
 /// what the copy gets. Only the owner password may change them: it is checked first.
+#[cfg(test)]
 pub fn clean_with(
     bytes: &[u8],
     password: Option<&str>,
     keep: Option<&[usize]>,
     security: &Security,
+) -> Result<Cleaned, EditError> {
+    rewrite(bytes, password, keep, security, &[])
+}
+
+/// The whole rewrite: [`clean_with`] that also puts the invisible text of recognised pages on
+/// their pages (#20, `layers`, pages as shown).
+pub fn rewrite(
+    bytes: &[u8],
+    password: Option<&str>,
+    keep: Option<&[usize]>,
+    security: &Security,
+    layers: &Layers,
 ) -> Result<Cleaned, EditError> {
     authorise(bytes, security)?;
     let (mut doc, damaged) = read_document(bytes, password)?;
@@ -67,6 +83,7 @@ pub fn clean_with(
             _ => false,
         })
         .count();
+    let ocr_skipped = add_text_layer(&mut doc, layers)?;
     let shown: Vec<ObjectId> = doc.get_pages().into_values().collect();
     let pages: Vec<ObjectId> = match keep {
         Some(keep) => keep
@@ -119,6 +136,7 @@ pub fn clean_with(
     Ok(Cleaned {
         bytes: out,
         signatures,
+        ocr_skipped,
     })
 }
 

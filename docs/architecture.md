@@ -954,6 +954,25 @@ stamp instead, and the thread reads the file – never the PDF worker) a thread 
 decompressed stream** (also as UTF-16 and as hexadecimal digits, which is how comments are stored) for text of a
 deleted page, a deleted comment, a form field value and a typed-then-deleted box.
 
+## OCR (issue #20)
+
+`ocr.rs` is pure: `OcrWord/Line/Page` (boxes in picture pixels), `OcrEngine` (`languages`, blocking `recognize`),
+`dpi_for` (300 dpi, lowered so the longer side stays within 10 000 px, the limit of Windows.Media.Ocr),
+`default_language`. `ocr_windows.rs` (Windows only; the `windows` crate is allowed for WinRT) joins the MTA, converts
+RGB to BGRA and blocks on `RecognizeAsync`; it offers only languages whose OCR pack is installed. The window
+(`dialogs/ocr.rs`) draws pages by strips like Export Images (`OCR_REVISION = u32::MAX - 1`), sends each picture to one
+`pdf-ocr` thread, and collects `(page, OcrPage)`; a changed page count aborts. Output: a derived copy
+(`start_copy_with`, `Derive.layers`), clipboard, or `.txt` (UTF-8 with BOM).
+
+`pdf/edit/ocrlayer.rs::add_text_layer` runs inside `rewrite` (so encryption is kept and the file is read and written
+once): the original content is wrapped in `q … Q`, the layer is a stream with `3 Tr` text, one word per `Tm` with
+`Tz` fitting the box (the matrix includes the page rotation and crop box via `PageGeometry`). The font is a simple
+Type1 with a made-up BaseFont, all widths 500, `/Differences` mapping every code to glyph `H` (PDFium drops a rotated
+text object whose glyphs have no box) and a `/ToUnicode` for the real characters; more than 255 distinct characters
+start another font. A name that is taken in the resources is avoided; inherited resources are copied onto the page.
+Pages that already show text (`Tj/TJ`) are skipped and counted (`Cleaned.ocr_skipped`). Known limit: the OCR still runs
+for such pages (they are only skipped when writing).
+
 ## Export of pages as pictures (issue #21)
 
 `export.rs` is pure: `page_pixels(points, dpi)` (rounds, refuses more than `MAX_PIXELS` = 150 Mpx), `strips` (full-width

@@ -1,4 +1,4 @@
-//! `--convert png|jpg|txt` (#21): writes the pages of PDF files as pictures or as text without a
+//! `--convert png|jpg|txt|ocr` (#21, #20): writes the pages of PDF files as pictures or as text without a
 //! window. The same PDF worker as the window is used; the pictures are rendered in strips and put
 //! together by `export.rs`.
 //!
@@ -23,6 +23,8 @@ pub struct Job {
     /// Pictures: the folder (default: the folder of the file). Text: the `.txt` file (default: next
     /// to the PDF).
     pub output: Option<PathBuf>,
+    /// `--convert ocr`: the language tag (default: the first installed).
+    pub ocr_language: Option<String>,
 }
 
 /// Converts the files one after another. `Ok` = the report, `Err` = the message for the first
@@ -81,6 +83,7 @@ fn convert_file(pdf: &mut PdfService, file: &Path, job: &Job) -> Result<usize, S
     let result = match job.target {
         Target::Image(format) => write_images(pdf, doc, &info, &pages, &stem, file, job, format),
         Target::Text => write_text(pdf, doc, &pages, &stem, file, job),
+        Target::Ocr => write_ocr(pdf, doc, &info, &pages, &stem, file, job),
     };
     pdf.close(doc);
     result
@@ -180,5 +183,78 @@ fn write_text(
             .join(format!("{stem}.txt"))
     });
     std::fs::write(&target, text).map_err(|e| e.to_string())?;
+    Ok(1)
+}
+
+/// Recognises the pages and writes a copy of the file with their text as an invisible layer.
+fn write_ocr(
+    pdf: &PdfService,
+    doc: u64,
+    info: &DocInfo,
+    pages: &[usize],
+    stem: &str,
+    file: &Path,
+    job: &Job,
+) -> Result<usize, String> {
+    use crate::ocr;
+    let engine = ocr::system_engine().ok_or_else(|| t!("cli.convert.no_ocr"))?;
+    let languages = engine.languages();
+    let language = match &job.ocr_language {
+        Some(tag) => languages
+            .iter()
+            .find(|l| l.tag.eq_ignore_ascii_case(tag))
+            .map(|l| l.tag.clone())
+            .ok_or_else(|| t!("cli.convert.ocr_language", language = tag))?,
+        None => ocr::default_language(&languages, &crate::i18n::system_language())
+            .ok_or_else(|| t!("cli.convert.no_ocr"))?,
+    };
+    let mut layers = Vec::new();
+    for &page in pages {
+        let size = info.pages[page];
+        let dpi = ocr::dpi_for(size.width, size.height);
+        let (width, height) =
+            export::page_pixels(size.width, size.height, dpi).map_err(|e| format!("{e:?}"))?;
+        let mut image = PageImage::new(width, height);
+        for tile in export::strips(width, height) {
+            let spec = RenderSpec {
+                doc,
+                page,
+                width,
+                height,
+                tile,
+                dark: crate::pdf::dark::Dark::Off,
+                revision: 0,
+            };
+            pdf.render(spec, Priority::Normal);
+            let bitmap = loop {
+                match next(pdf)? {
+                    Response::Rendered { spec: s, result } if s == spec => {
+                        break result.map_err(failed)?;
+                    }
+                    _ => {}
+                }
+            };
+            image.put(tile, &bitmap);
+        }
+        layers.push((page, engine.recognize(&image, &language)?));
+    }
+    let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+    let cleaned = crate::pdf::edit::rewrite(
+        &bytes,
+        None,
+        None,
+        &crate::pdf::edit::Security::Keep,
+        &layers,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    let target = job.output.clone().unwrap_or_else(|| {
+        file.parent()
+            .unwrap_or_else(|| Path::new(""))
+            .join(format!("{stem} (searchable).pdf"))
+    });
+    if target == file {
+        return Err(t!("cli.convert.same_file"));
+    }
+    std::fs::write(&target, cleaned.bytes).map_err(|e| e.to_string())?;
     Ok(1)
 }

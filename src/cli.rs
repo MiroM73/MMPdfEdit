@@ -30,6 +30,8 @@ pub struct Options {
     pub convert: Option<crate::export::Target>,
     /// `--dpi N`: the resolution of the pictures of `--convert`.
     pub dpi: Option<u32>,
+    /// `--ocr-lang TAG`: the language of `--convert ocr` (default: the first installed).
+    pub ocr_lang: Option<String>,
     /// UI language for this run only (not saved).
     pub lang: Option<String>,
     pub help: bool,
@@ -121,6 +123,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
                 | "--output"
                 | "--convert"
                 | "--dpi"
+                | "--ocr-lang"
                 | "--lang"
                 | crate::update::AFTER_UPDATE_ARG
         );
@@ -164,6 +167,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
                         .ok_or(CliError::InvalidDpi(value))?,
                 );
             }
+            "--ocr-lang" => o.ocr_lang = Some(value),
             "--printer" => o.printer = Some(value),
             "--output" => o.output = Some(PathBuf::from(value)),
             "--lang" => o.lang = Some(value),
@@ -188,6 +192,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
     }
     if o.dpi.is_some() && o.convert.is_none() {
         return Err(CliError::NeedsConvert("--dpi".into()));
+    }
+    if o.ocr_lang.is_some() && o.convert != Some(crate::export::Target::Ocr) {
+        return Err(CliError::NeedsConvert("--ocr-lang".into()));
     }
     if o.files.is_empty() && !o.help && !o.version {
         for (set, name) in [
@@ -225,11 +232,15 @@ pub fn check_lang(value: &str, available: &[String]) -> Result<String, CliError>
 /// its description are separated by a tab (message box) instead of padding (console).
 pub fn help_text(languages: &str, tabs: bool) -> String {
     let meta = |key: &str| format!("<{}>", t!(key));
-    let opts: [(String, String); 10] = [
+    let opts: [(String, String); 11] = [
         ("--page <N>".into(), t!("cli.opt.page")),
         ("--print".into(), t!("cli.opt.print")),
-        ("--convert <png|jpg|txt>".into(), t!("cli.opt.convert")),
+        ("--convert <png|jpg|txt|ocr>".into(), t!("cli.opt.convert")),
         ("--dpi <N>".into(), t!("cli.opt.dpi")),
+        (
+            format!("--ocr-lang {}", meta("cli.meta.name")),
+            t!("cli.opt.ocr_lang"),
+        ),
         (
             format!("--printer {}", meta("cli.meta.name")),
             t!("cli.opt.printer"),

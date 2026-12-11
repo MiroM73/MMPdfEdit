@@ -36,7 +36,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - cleaned copy (Home → Cleaned Copy…): the document written again without deleted pages, comments, text and
   old revisions, see [saving](docs/saving.md)
 - export pages as pictures (Convert → Export Images…: PNG / JPEG, any pages and resolution) and
-  `--convert png|jpg|txt` on the command line, see [command line](docs/command-line.md)
+  `--convert png|jpg|txt|ocr` on the command line, see [command line](docs/command-line.md)
 - security (Protect → Security Properties…): set, change or remove the password to open and the permissions
   (AES-256) in a new file, see [saving](docs/saving.md)
 - [saving](docs/saving.md): Save (Ctrl+S) and Save As (Ctrl+Shift+S); changes are appended to

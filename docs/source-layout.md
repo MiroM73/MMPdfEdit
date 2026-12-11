@@ -47,6 +47,7 @@ The files of `src/` and the conventions of the code.
 | `src/app/typewriter.rs`, `texteditor.rs`, `typebar.rs` | typewriter in the program: fonts and style; the editor on the page; the style bar, and the colour bar of the markup and Sticky Note tools |
 | `src/save.rs` | writing a file safely: temporary file, stamp check, replace (tested) |
 | `src/app/saving.rs`, `dialogs/unsaved.rs` | Save, Save As, and asking before unsaved changes are closed |
+| `src/ocr.rs`, `src/ocr_windows.rs`, `src/pdf/edit/ocrlayer.rs`, `src/app/dialogs/ocr.rs` | OCR (#20): `OcrEngine` trait + result types (pure), the Windows.Media.Ocr engine, the invisible text layer, the OCR window |
 | `src/export.rs`, `src/cliconvert.rs`, `src/app/dialogs/export.rs` | pages as pictures (#21): strips, PNG / JPEG encoders (pure, tested); `--convert`; the Export Images window |
 | `src/pdf/edit/security.rs` (tests: `edit_security_tests.rs`), `src/app/dialogs/security.rs` | change / remove the passwords and permissions (#19): AES-256 state with a random key, owner check; the Security Properties window |
 | `src/app/markup.rs` | comments on the page: keys of the picked comment, Edit comment from its menu, showing the Comments pane for a comment to write |
