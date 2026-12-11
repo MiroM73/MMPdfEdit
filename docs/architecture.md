@@ -864,6 +864,13 @@ The user's view is in `docs/saving.md`.
   The UI then updates the tab (`path`, `lexical`, `canonical`), recent files, `edit.stamp` and the session, and tells
   the service (`PdfService::relocated`). Blocked (with a hint) when the document has unsaved changes, is recovered,
   saved, printed or not open yet (`relocate_blocked`); `DocTab::relocating` guards the time in between.
+  **#92 additions:** *Close Other Tabs / to the Right* are `App::request_close_tabs` (`saving.rs`, `Then::CloseTabs`
+  through the same `Closing` machinery as closing the window, the clicked tab is re-activated afterwards; refused while
+  another closing question is open). *Tab Title Style* is `tabs::TitleStyle` + `tab_label` (`Config::tab_title`).
+  *Copy File* / *Move to Trash* live in `shellfile.rs` (`CF_HDROP` block, `SHFileOperationW` with
+  `FOF_ALLOWUNDO | FOF_WANTNUKEWARNING`; 64-bit Windows only, stubs elsewhere). Trash closes the tab, sends
+  `Request::Release` (answered by `Response::Released` after the worker closed the document) and only then moves the file
+  (`App::trashing`); on failure the file is opened again.
   **Duplicate** = `start_copy_full(.., open = true)`: the copy-with-changes path of *Save a Cleaned Copy*, opened in a
   tab when written (the one-tab-per-file rule stays). **Properties** (`PdfBackend::properties`, `Response::Properties`)
   reads the Info entries, version and file size on the worker; dates through `fileinfo::pdf_date_text`; read-only

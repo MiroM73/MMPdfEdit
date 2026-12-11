@@ -173,6 +173,16 @@ impl PdfService {
         );
     }
 
+    /// Asks for an answer ([`Response::Released`]) once the engine has let go of the file of a
+    /// closed document: the file can then be moved to the Recycle Bin.
+    pub fn release(&self, doc: DocId) {
+        self.send(
+            Request::Release { doc },
+            Priority::High,
+            CancelToken::default(),
+        );
+    }
+
     /// The answer to [`relocate`](Self::relocate) came: the file of the document is `path` now
     /// (the service keeps the path for the jobs that read the file on a thread of their own).
     pub fn relocated(&self, doc: DocId, path: PathBuf) {
@@ -685,6 +695,10 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
         Request::Close { doc } => {
             b.close(*doc);
             None
+        }
+        Request::Release { doc } => {
+            b.close(*doc);
+            Some(Response::Released { doc: *doc })
         }
         Request::Edit { doc, op } => Some(Response::Edited {
             doc: *doc,

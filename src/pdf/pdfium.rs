@@ -305,6 +305,11 @@ impl PdfBackend for PdfiumBackend {
             document.permissions().print_bit(),
             document.permissions().copy_bit(),
         );
+        let title = document
+            .metadata()
+            .get(PdfDocumentMetadataTagType::Title)
+            .map(|t| t.value().trim().to_owned())
+            .unwrap_or_default();
         self.pictures.forget(doc);
         self.docs.insert(doc, document);
         self.sources.insert(
@@ -325,6 +330,7 @@ impl PdfBackend for PdfiumBackend {
             may_print,
             may_copy,
             labels,
+            title,
         })
     }
 

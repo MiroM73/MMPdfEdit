@@ -72,6 +72,8 @@ pub(in crate::app) struct DocView {
     pub count_waiting: Option<crate::tools::PagePos>,
     /// The document has form fields to fill (#15): their list is read from the file at once.
     pub has_form: bool,
+    /// The title of the document information; empty when there is none (tab title style, #92).
+    pub title: String,
     /// The form has scripts the program does not run (#76); the status bar marks it.
     pub scripts: bool,
     /// The form is an XFA form the program does not show (#79); the status bar marks it.
@@ -317,6 +319,7 @@ impl DocView {
             comment_pages: HashMap::new(),
             count_waiting: None,
             has_form: false,
+            title: String::new(),
             scripts: false,
             xfa: false,
             print_denied: false,
@@ -489,6 +492,7 @@ impl App {
                 Response::Outline { doc, result } => self.outline_received(doc, result),
                 Response::Properties { doc, result } => self.properties_received(doc, result),
                 Response::Relocated { doc, to, result } => self.relocated(doc, to, result),
+                Response::Released { doc } => self.released(doc),
                 Response::PageText { doc, page, result } => self.text_received(doc, page, result),
                 Response::AnnotCount { doc, page, result } => {
                     self.annotation_counted(doc, page, result)
@@ -552,6 +556,7 @@ impl App {
                 let thumbs = self.cfg.thumb_cache_mb as usize * 1024 * 1024;
                 let mut doc = DocView::new(id, info.pages, cache, thumbs);
                 doc.has_form = info.has_form;
+                doc.title = info.title;
                 let xfa = info.xfa;
                 doc.xfa = xfa;
                 doc.print_denied = !info.may_print;

@@ -108,6 +108,8 @@ pub struct Config {
     /// "underline", "strikeout" or "sticky_note"
     /// (`tools::Tool::id`).
     pub tool: String,
+    /// What a tab shows: "file" (file name), "title" (document title) or "both" (#92).
+    pub tab_title: String,
     /// Typewriter: the font (PostScript name; empty = Calibri, Arial or the first one), the size
     /// in points and the colour of new text boxes.
     pub type_font: String,
@@ -258,6 +260,7 @@ impl Default for Config {
             side_pane_active: "thumbnails".into(),
             side_pane_width: 190.0,
             tool: "hand".into(),
+            tab_title: "file".into(),
             type_font: String::new(),
             type_size: 12.0,
             type_color: [0, 0, 0],

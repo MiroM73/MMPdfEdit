@@ -103,6 +103,8 @@ pub struct DocInfo {
     pub may_copy: bool,
     /// The label of every page (`/PageLabels`, #80); empty when no page has one of its own.
     pub labels: Vec<String>,
+    /// The title of the document information (`/Info /Title`); empty when there is none (#92).
+    pub title: String,
 }
 
 /// One entry of the outline (bookmarks) of a document. `page` is 0-based; it is `None` when the

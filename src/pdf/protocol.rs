@@ -152,6 +152,11 @@ pub enum Request {
         doc: DocId,
         to: PathBuf,
     },
+    /// Like `Close`, but answered ([`Response::Released`]): the file of the document is let go of
+    /// by then (Move to Trash, #92).
+    Release {
+        doc: DocId,
+    },
     Close {
         doc: DocId,
     },
@@ -232,6 +237,8 @@ pub enum Response {
         doc: DocId,
         result: Result<DocProperties, PdfError>,
     },
+    /// The document is closed and its file is not held by the engine any more.
+    Released { doc: DocId },
     /// The file was moved to `to`; `Ok` holds its stamp.
     Relocated {
         doc: DocId,
@@ -380,6 +387,7 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
             doc: *doc,
             result: Err(EditError::Engine(error.to_string())),
         }),
+        Request::Release { doc } => Some(Response::Released { doc: *doc }),
         Request::PrintAbort { .. } | Request::Moved { .. } | Request::Close { .. } => None,
     }
 }

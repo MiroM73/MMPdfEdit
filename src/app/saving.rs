@@ -61,6 +61,12 @@ enum Stage {
 #[derive(Clone)]
 pub(in crate::app) enum Then {
     CloseTab(DocId),
+    /// Several tabs (Close Other Tabs, Close Tabs to the Right, #92): the documents that have
+    /// something to lose. `keep` (`DocTab::lexical`) is the tab to show again afterwards.
+    CloseTabs {
+        ids: Vec<DocId>,
+        keep: Option<String>,
+    },
     CloseWindow,
     /// An update was installed: start it and close the window.
     Restart(PathBuf),
@@ -639,6 +645,58 @@ impl App {
         }
     }
 
+    /// Closes the tabs `indices` (Close Other Tabs, Close Tabs to the Right): what has nothing to
+    /// lose goes at once, the documents with unsaved changes are asked about one by one (Cancel
+    /// keeps them). `keep` is the tab to show again when it is over (the question shows the
+    /// documents it is about).
+    pub(in crate::app) fn request_close_tabs(&mut self, indices: &[usize], keep: Option<usize>) {
+        if self.saving.closing.is_some() {
+            // A question is open: it would be replaced and its tabs forgotten.
+            self.info(t!("tabmenu.closing_busy"));
+            return;
+        }
+        let keep = keep
+            .and_then(|i| self.tabs.get(i))
+            .map(|t| t.lexical.clone());
+        let (mut docless, mut ids) = (Vec::new(), Vec::new());
+        for &index in indices {
+            let Some(tab) = self.tabs.get_mut(index) else {
+                continue;
+            };
+            match tab.doc.as_mut() {
+                Some(doc) => {
+                    doc.edit.finish_all();
+                    ids.push(doc.id);
+                }
+                None => docless.push(index),
+            }
+        }
+        // From the end, so the indices that are left stay right.
+        docless.sort_unstable_by(|a, b| b.cmp(a));
+        for index in docless {
+            self.close_tab(index);
+        }
+        let (lossy, easy): (Vec<DocId>, Vec<DocId>) =
+            ids.into_iter().partition(|id| self.would_lose(*id));
+        for id in easy {
+            if let Some(index) = self.tab_of(id) {
+                self.close_tab(index);
+            }
+        }
+        if lossy.is_empty() {
+            self.show_tab_of(keep.as_deref());
+        } else {
+            self.start_closing(Then::CloseTabs { ids: lossy, keep });
+        }
+    }
+
+    /// Shows the tab whose `DocTab::lexical` is `key`.
+    fn show_tab_of(&mut self, key: Option<&str>) {
+        if let Some(index) = key.and_then(|k| self.tabs.iter().position(|t| t.matches(k))) {
+            self.activate_tab(index);
+        }
+    }
+
     fn closing_window(&self) -> bool {
         let then = self.saving.closing.as_ref().map(|c| &c.then);
         matches!(then, Some(Then::CloseWindow | Then::Restart(_)))
@@ -716,19 +774,21 @@ impl App {
         let Some(closing) = &self.saving.closing else {
             return;
         };
-        let only = match closing.then {
-            Then::CloseTab(id) => Some(id),
-            _ => None,
+        // The documents the closing is about; the whole program asks about every one.
+        let only: Option<Vec<DocId>> = match &closing.then {
+            Then::CloseTab(id) => Some(vec![*id]),
+            Then::CloseTabs { ids, .. } => Some(ids.clone()),
+            Then::CloseWindow | Then::Restart(_) => None,
         };
-        let waiting = match only {
-            Some(id) => self.saving.busy(id),
+        let waiting = match &only {
+            Some(ids) => ids.iter().any(|id| self.saving.busy(*id)),
             None => !self.saving.jobs.is_empty(),
         };
         let next = self
             .tabs
             .iter()
             .filter_map(|t| t.doc.as_ref())
-            .filter(|d| only.is_none_or(|id| id == d.id))
+            .filter(|d| only.as_ref().is_none_or(|ids| ids.contains(&d.id)))
             .find(|d| !closing.discarded.contains(&d.id) && d.edit.unsaved())
             .map(|d| d.id);
         let asked = closing.asking;
@@ -760,6 +820,14 @@ impl App {
                 if let Some(index) = self.tab_of(id) {
                     self.close_tab(index);
                 }
+            }
+            Then::CloseTabs { ids, keep } => {
+                for id in ids {
+                    if let Some(index) = self.tab_of(id) {
+                        self.close_tab(index);
+                    }
+                }
+                self.show_tab_of(keep.as_deref());
             }
             Then::CloseWindow => {
                 self.saving.allow_close = true;

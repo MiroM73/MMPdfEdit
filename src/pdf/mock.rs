@@ -53,6 +53,7 @@ impl PdfBackend for MockBackend {
             may_print: true,
             may_copy: true,
             labels: Vec::new(),
+            title: String::new(),
         })
     }
 

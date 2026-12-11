@@ -39,6 +39,7 @@ mod scan;
 #[cfg(windows)]
 mod scan_wia;
 mod session;
+mod shellfile;
 mod tilecache;
 mod tools;
 mod undo;

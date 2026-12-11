@@ -106,6 +106,8 @@ pub struct App {
     rename_win: native_window::ToolWindow,
     properties: Option<tabmenu::PropertiesState>,
     properties_win: native_window::ToolWindow,
+    /// Documents closed for Move to Trash: the file is moved when the worker let go of it (#92).
+    trashing: Vec<(DocId, PathBuf)>,
     print_dlg: printing::PrintDialog,
     print_job: Option<printing::PrintJob>,
     /// The document whose comments are being read for the Comments pane (one at a time).
@@ -211,6 +213,7 @@ impl App {
             rename_win: native_window::ToolWindow::new("rename"),
             properties: None,
             properties_win: native_window::ToolWindow::new("props"),
+            trashing: Vec::new(),
             print_dlg: printing::PrintDialog::default(),
             print_job: None,
             listing: None,

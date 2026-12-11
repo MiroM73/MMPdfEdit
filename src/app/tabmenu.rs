@@ -3,6 +3,7 @@
 //! (not the active one); `run_tab_command` carries it out.
 
 use crate::app::document::{lexical_key, path_key};
+use crate::app::tabs::{CloseSet, TitleStyle, tabs_to_close};
 use crate::app::*;
 use crate::pdf::DocProperties;
 use crate::pdf::fileinfo;
@@ -14,9 +15,17 @@ pub(in crate::app) enum TabCmd {
     Rename,
     Move,
     Close,
+    /// Close Other Tabs / Close Tabs to the Right (#92).
+    CloseOthers,
+    CloseRight,
     Duplicate,
+    /// Tab Title Style: the choice made.
+    TitleStyle(TitleStyle),
     CopyName,
+    /// The file itself on the clipboard (Explorer can paste it).
+    CopyFile,
     OpenFolder,
+    MoveToTrash,
     Properties,
 }
 
@@ -60,62 +69,89 @@ impl App {
 
     /// The entries of the menu of the tab `index`.
     pub(in crate::app) fn tab_menu(&self, ui: &mut egui::Ui, index: usize) -> Option<TabCmd> {
-        let mut chosen = None;
         let blocked = self.relocate_blocked(index);
-        let has_doc = self.tabs.get(index).is_some_and(|t| t.doc.is_some());
-        let has_file = self.tabs.get(index).is_some_and(|t| t.path.is_file());
-        let mut item =
-            |ui: &mut egui::Ui, cmd: TabCmd, key: &str, enabled: bool, why: &Option<String>| {
+        let tab = self.tabs.get(index);
+        let has_doc = tab.is_some_and(|t| t.doc.is_some());
+        let unsaved = tab
+            .and_then(|t| t.doc.as_ref())
+            .is_some_and(|d| d.edit.unsaved());
+        let others = self.tabs.len() > 1;
+        let right = index + 1 < self.tabs.len();
+        let not_open = Some(t!("tabmenu.not_open"));
+        let windows_only = (!crate::shellfile::SUPPORTED).then(|| t!("tabmenu.windows_only"));
+        // The file of a document that is not open is not asked for on this thread (#57).
+        let copy_why = windows_only
+            .clone()
+            .or_else(|| unsaved.then(|| t!("tabmenu.save_first")))
+            .or_else(|| (!has_doc).then(|| t!("tabmenu.not_open")));
+        let trash_why = windows_only.or_else(|| blocked.clone());
+        let item =
+            |ui: &mut egui::Ui, cmd: TabCmd, key: &str, why: &Option<String>| -> Option<TabCmd> {
+                let enabled = why.is_none();
                 let response = ui.add_enabled(enabled, egui::Button::new(t!(key)));
                 let response = match why {
-                    Some(why) if !enabled => response.on_disabled_hover_text(why.as_str()),
-                    _ => response,
+                    Some(why) => response.on_disabled_hover_text(why.as_str()),
+                    None => response,
                 };
                 if response.clicked() {
-                    chosen = Some(cmd);
                     ui.close();
+                    return Some(cmd);
                 }
+                None
             };
-        item(
-            ui,
-            TabCmd::Rename,
-            "tabmenu.rename",
-            blocked.is_none(),
-            &blocked,
-        );
-        item(
-            ui,
-            TabCmd::Move,
-            "tabmenu.move",
-            blocked.is_none(),
-            &blocked,
-        );
+        let mut chosen = None;
+        let mut pick = |c: Option<TabCmd>| chosen = c.or(chosen);
+        pick(item(ui, TabCmd::Rename, "tabmenu.rename", &blocked));
+        pick(item(ui, TabCmd::Move, "tabmenu.move", &blocked));
         ui.separator();
-        item(ui, TabCmd::Close, "tabmenu.close", true, &None);
-        item(
+        pick(item(ui, TabCmd::Close, "tabmenu.close", &None));
+        let none_to_close = Some(t!("tabmenu.no_other"));
+        pick(item(
+            ui,
+            TabCmd::CloseOthers,
+            "tabmenu.close_others",
+            &(if others { None } else { none_to_close.clone() }),
+        ));
+        pick(item(
+            ui,
+            TabCmd::CloseRight,
+            "tabmenu.close_right",
+            &(if right { None } else { none_to_close }),
+        ));
+        pick(item(
             ui,
             TabCmd::Duplicate,
             "tabmenu.duplicate",
-            has_doc,
-            &Some(t!("tabmenu.not_open")),
-        );
+            &(if has_doc { None } else { not_open.clone() }),
+        ));
         ui.separator();
-        item(ui, TabCmd::CopyName, "tabmenu.copy_name", true, &None);
-        item(
+        let current = TitleStyle::from_id(&self.cfg.tab_title);
+        let mut style = None;
+        ui.menu_button(t!("tabmenu.title_style"), |ui| {
+            for s in TitleStyle::ALL {
+                if ui.selectable_label(s == current, t!(s.label())).clicked() {
+                    style = Some(TabCmd::TitleStyle(s));
+                    ui.close();
+                }
+            }
+        });
+        pick(style);
+        pick(item(ui, TabCmd::CopyName, "tabmenu.copy_name", &None));
+        pick(item(ui, TabCmd::CopyFile, "tabmenu.copy_file", &copy_why));
+        pick(item(
             ui,
             TabCmd::OpenFolder,
             "tabmenu.open_folder",
-            has_file,
-            &None,
-        );
+            &(if has_doc { None } else { not_open.clone() }),
+        ));
         ui.separator();
-        item(
+        pick(item(ui, TabCmd::MoveToTrash, "tabmenu.trash", &trash_why));
+        pick(item(
             ui,
             TabCmd::Properties,
             "tabmenu.properties",
-            has_doc,
-            &Some(t!("tabmenu.not_open")),
-        );
+            &(if has_doc { None } else { not_open }),
+        ));
         chosen
     }
 
@@ -131,6 +167,23 @@ impl App {
         let path = tab.path.clone();
         match cmd {
             TabCmd::Close => self.request_close_tab(index),
+            TabCmd::CloseOthers => {
+                let set = tabs_to_close(CloseSet::Others, self.tabs.len(), index);
+                self.request_close_tabs(&set, Some(index));
+            }
+            TabCmd::CloseRight => {
+                let set = tabs_to_close(CloseSet::Right, self.tabs.len(), index);
+                self.request_close_tabs(&set, Some(index));
+            }
+            TabCmd::TitleStyle(style) => {
+                self.cfg.tab_title = style.id().to_owned();
+                self.cfg_dirty = true;
+            }
+            TabCmd::CopyFile => match crate::shellfile::copy_file_to_clipboard(&path) {
+                Ok(()) => self.info(t!("tabmenu.file_copied")),
+                Err(e) => self.info(t!("tabmenu.copy_failed", error = e)),
+            },
+            TabCmd::MoveToTrash => self.trash_tab(index),
             TabCmd::CopyName => ctx.copy_text(path.to_string_lossy().into_owned()),
             TabCmd::OpenFolder => {
                 if let Err(e) = reveal(&path) {
@@ -185,6 +238,61 @@ impl App {
                 });
                 self.pdf.properties(id);
                 self.properties_win.open();
+            }
+        }
+    }
+
+    /// Tab menu → Move to Trash: asks, closes the tab and, once the worker let go of the file,
+    /// sends it to the Recycle Bin (a file that PDFium holds open cannot be moved).
+    fn trash_tab(&mut self, index: usize) {
+        if self.relocate_blocked(index).is_some() {
+            return;
+        }
+        let Some(tab) = self.tabs.get(index) else {
+            return;
+        };
+        let Some(id) = tab.doc.as_ref().map(|d| d.id) else {
+            return;
+        };
+        let path = tab.path.clone();
+        let go = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title(t!("tabmenu.trash_title"))
+            .set_description(t!("tabmenu.trash_text", path = path.display()))
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show()
+            == rfd::MessageDialogResult::Yes;
+        if !go {
+            return;
+        }
+        self.close_tab(index);
+        self.trashing.push((id, path));
+        self.pdf.release(id);
+    }
+
+    /// The worker has let go of the file of a closed document: the file goes to the Recycle Bin.
+    /// When that fails or is cancelled the document is opened again.
+    pub(in crate::app) fn released(&mut self, doc: DocId) {
+        let Some(at) = self.trashing.iter().position(|(id, _)| *id == doc) else {
+            return;
+        };
+        let (_, path) = self.trashing.remove(at);
+        match crate::shellfile::move_to_recycle_bin(&path) {
+            Ok(crate::shellfile::Trashed::Done) => {
+                let key = lexical_key(&path);
+                self.cfg
+                    .recent_files
+                    .retain(|p| lexical_key(Path::new(p)) != key);
+                self.cfg_dirty = true;
+                self.info(t!("tabmenu.trashed", path = path.display()));
+            }
+            Ok(crate::shellfile::Trashed::Cancelled) => {
+                self.open_file_at(path, true, None);
+                self.info(t!("tabmenu.trash_cancelled"));
+            }
+            Err(e) => {
+                self.open_file_at(path, true, None);
+                self.info(t!("tabmenu.trash_failed", error = e));
             }
         }
     }

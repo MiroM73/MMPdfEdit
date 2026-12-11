@@ -34,7 +34,79 @@ fn active_after_move(active: usize, from: usize, to: usize) -> usize {
     }
 }
 
+/// What a tab shows as its name (tab menu → Tab Title Style, #92).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum TitleStyle {
+    File,
+    Title,
+    Both,
+}
+
+impl TitleStyle {
+    pub const ALL: [TitleStyle; 3] = [TitleStyle::File, TitleStyle::Title, TitleStyle::Both];
+
+    /// The value kept in `Config::tab_title` (unknown = the file name).
+    pub fn from_id(id: &str) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|s| s.id() == id)
+            .unwrap_or(TitleStyle::File)
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            TitleStyle::File => "file",
+            TitleStyle::Title => "title",
+            TitleStyle::Both => "both",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TitleStyle::File => "tabmenu.style.file",
+            TitleStyle::Title => "tabmenu.style.title",
+            TitleStyle::Both => "tabmenu.style.both",
+        }
+    }
+}
+
+/// The name of a tab: the file name, the document title or both. A document without a title (or
+/// not opened yet) shows the file name.
+pub(in crate::app) fn tab_label(style: TitleStyle, file: &str, title: &str) -> String {
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    match style {
+        _ if title.is_empty() => file.to_owned(),
+        TitleStyle::File => file.to_owned(),
+        TitleStyle::Title => title,
+        TitleStyle::Both => format!("{title} ({file})"),
+    }
+}
+
+/// Which tabs a menu command closes, as indices of the strip order (not the sorted list).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum CloseSet {
+    Others,
+    Right,
+}
+
+pub(in crate::app) fn tabs_to_close(set: CloseSet, count: usize, clicked: usize) -> Vec<usize> {
+    match set {
+        CloseSet::Others => (0..count).filter(|&i| i != clicked).collect(),
+        CloseSet::Right => (clicked + 1..count).collect(),
+    }
+}
+
 impl App {
+    /// The name the tab `index` shows in the strip and in the sorted list.
+    pub(in crate::app) fn tab_label_of(&self, index: usize) -> String {
+        let style = TitleStyle::from_id(&self.cfg.tab_title);
+        let Some(tab) = self.tabs.get(index) else {
+            return String::new();
+        };
+        let title = tab.doc.as_ref().map_or("", |d| d.title.as_str());
+        tab_label(style, &tab.name(), title)
+    }
+
     /// Shows the tab `index`; the tab left frees its textures.
     pub(in crate::app) fn activate_tab(&mut self, index: usize) {
         if index >= self.tabs.len() || index == self.active {
@@ -125,7 +197,7 @@ impl App {
             .tabs
             .iter()
             .enumerate()
-            .map(|(i, t)| (i, t.name()))
+            .map(|(i, _)| (i, self.tab_label_of(i)))
             .collect();
         sorted.sort_by_cached_key(|(_, name)| name.to_lowercase());
         // The scroll bar takes its own row instead of floating over the tab names.
@@ -179,7 +251,7 @@ impl App {
                         let mut rects = Vec::new();
                         let mut dragged = None;
                         for (i, tab) in self.tabs.iter().enumerate() {
-                            let mut name = tab.name();
+                            let mut name = self.tab_label_of(i);
                             if name.chars().count() > 28 {
                                 name = name.chars().take(27).collect::<String>() + "…";
                             }
@@ -455,6 +527,33 @@ impl App {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn a_tab_shows_the_file_name_the_title_or_both() {
+        let name = "scan 3.pdf";
+        assert_eq!(tab_label(TitleStyle::File, name, "Report"), name);
+        assert_eq!(tab_label(TitleStyle::Title, name, "Report"), "Report");
+        assert_eq!(
+            tab_label(TitleStyle::Both, name, "Report"),
+            "Report (scan 3.pdf)"
+        );
+        // No title (or only blanks): the file name; a title over several lines is one line.
+        assert_eq!(tab_label(TitleStyle::Title, name, "  \n "), name);
+        assert_eq!(tab_label(TitleStyle::Both, name, ""), name);
+        assert_eq!(tab_label(TitleStyle::Title, name, "A\r\n  B\tC"), "A B C");
+        for style in TitleStyle::ALL {
+            assert_eq!(TitleStyle::from_id(style.id()), style);
+        }
+        assert_eq!(TitleStyle::from_id("nonsense"), TitleStyle::File);
+    }
+
+    #[test]
+    fn the_menu_closes_tabs_by_strip_order() {
+        assert_eq!(tabs_to_close(CloseSet::Others, 4, 1), [0, 2, 3]);
+        assert_eq!(tabs_to_close(CloseSet::Right, 4, 1), [2, 3]);
+        assert!(tabs_to_close(CloseSet::Right, 4, 3).is_empty());
+        assert!(tabs_to_close(CloseSet::Others, 1, 0).is_empty());
+    }
 
     #[test]
     fn the_active_tab_follows_its_document_when_tabs_move() {
