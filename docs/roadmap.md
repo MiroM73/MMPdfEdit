@@ -62,8 +62,8 @@ Released in v0.1.0; the leftovers #40, #51 and #52 were done in v0.5.2.
 | #58 | Opening a file on an unreachable share blocks the PDF worker for ~20 s (all tabs stop loading) | done |
 | #59 | Status bar: long messages run under the page navigation and zoom controls | done |
 
-## Phase 2 – writing and page order (done, released in v0.5.1 and v0.6.0)
-The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0.5.0). With #67 and #70 (v0.5.1) the phase is done; the follow-ups #72 and #75–#77 are done (v0.6.0), #79 too; the rest of the form ideas moved to *Later* (#78).
+## Phase 2 – writing and page order (done, released in v0.5.1, v0.6.0 and v0.7.0)
+The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0.5.0). With #67 and #70 (v0.5.1) the phase is done; the follow-ups #72 and #75–#77 are done (v0.6.0), #79 too (v0.7.0); the rest of the form ideas moved to *Later* (#78).
 
 | Issue | What | Status |
 |-------|------|--------|
@@ -79,7 +79,7 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #75 | Forms: multi-select list boxes, visible combo arrow, keyboard use of buttons, fields with Select Text | done – follow-up of #15 |
 | #76 | Forms: tell the user that a form has scripts the program does not run | done – follow-up of #15 |
 | #77 | Forms: rotated widgets and fields of turned pages | done – follow-up of #15 |
-| #79 | Forms: XFA forms – detect and tell the user (rendering is not planned) | done – follow-up of #15 |
+| #79 | Forms: XFA forms – detect and tell the user (rendering is not planned) | done (v0.7.0) – follow-up of #15 |
 | #41 | Printing: filled form fields on paper (flattened print copy instead of `FPDF_FFLDraw`) | done (v0.5.0) |
 | #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate (plan: `docs/issues/15-page-organisation.md`) | done (v0.4.0) |
 | #60 | Save a cleaned copy without deleted and replaced content | done (v0.4.0) |
@@ -96,14 +96,14 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 |-------|------|--------|
 | #17 | Scanner acquisition (WIA) into a PDF | open – cannot be checked without a scanner; owner to say which scanners (WIA / TWAIN) |
 | #18 | Enhance scans: deskew, edge crop, contrast, threshold | open |
-| #19 | Password: change / remove security | done |
-| #81 | Honour the print and copy permissions of protected documents | done |
+| #19 | Password: change / remove security | done (v0.7.0) |
+| #81 | Honour the print and copy permissions of protected documents | done (v0.7.0) |
 
 ## Phase 4 – OCR and conversion
 | Issue | What | Status |
 |-------|------|--------|
-| #20 | `OcrEngine` trait + Windows OCR; searchable text layer; extract text to clipboard / `.txt`; `--convert ocr` | done (OCR also runs for pages that already have text; they are only skipped when writing) |
-| #21 | Export pages as images; `--convert` | done (`--convert ocr`: #20) |
+| #20 | `OcrEngine` trait + Windows OCR; searchable text layer; extract text to clipboard / `.txt`; `--convert ocr` | done (v0.7.0; OCR also runs for pages that already have text; they are only skipped when writing) |
+| #21 | Export pages as images; `--convert` | done (v0.7.0) |
 | #22 | Optional Tesseract engine | open – waiting for the owner: how to ship a third-party binary and language data (size, licence, updates) |
 
 ## Later / ideas
