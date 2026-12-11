@@ -523,6 +523,20 @@ impl DocEdit {
         true
     }
 
+    /// The slot id of the page at the view index `page`. A document whose session is not there
+    /// yet is as the file has it: the slot is the index.
+    pub fn slot_of(&self, page: usize) -> crate::pdf::edit::PageId {
+        self.pages.order.get(page).copied().unwrap_or(page)
+    }
+
+    /// Where the page with the slot id `slot` is now; `None` when it was deleted.
+    pub fn view_of_slot(&self, slot: crate::pdf::edit::PageId) -> Option<usize> {
+        if self.pages.order.is_empty() {
+            return Some(slot);
+        }
+        self.pages.order.iter().position(|&s| s == slot)
+    }
+
     /// Asks for new document information (#91). `false`: refused, something is on its way.
     pub fn request_info(&mut self, fields: InfoFields) -> bool {
         self.finish_all();

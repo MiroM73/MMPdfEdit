@@ -147,3 +147,70 @@ fn replacing_runs_of_pages_keeps_the_order_and_is_undone_step_by_step() {
     }
     assert_eq!(s.page_state().order, original);
 }
+
+fn replace(targets: &[(PageId, usize)], count: usize) -> PageOp {
+    PageOp::Replace {
+        targets: targets.to_vec(),
+        set: Arc::new(ImportSet::from_scans(pages(ColorMode::Grey, count))),
+    }
+}
+
+/// #90: the new pages stand where the old ones were, in one step that undo takes back.
+#[test]
+fn replacing_pages_keeps_the_order_in_one_step() {
+    let base = saved(document(4, 0));
+    let mut s = session(&base, None);
+    let change = s.apply_pages(&replace(&[(1, 0), (2, 1)], 2)).unwrap();
+    assert_eq!(s.page_count(), 4);
+    let order = s.page_state().order.clone();
+    assert_eq!((order[0], order[3]), (0, 3));
+    assert!(order[1] >= 4 && order[2] == order[1] + 1);
+    let bytes = whole(&mut s);
+    assert_eq!(Document::load_mem(&bytes).unwrap().get_pages().len(), 4);
+    if let Some(seen) = look(&bytes, None, 1) {
+        // The size of the scan (72 x 96 points), not the 300 x 200 of the page it replaced.
+        assert!((seen.size.0 - 72.0).abs() < 0.5, "{:?}", seen.size);
+    }
+    s.apply_pages(&PageOp::Set(change.before)).unwrap();
+    assert!(!s.is_dirty() && s.tail().unwrap().bytes.is_empty());
+}
+
+/// A page that was moved meanwhile is replaced where it is now; one that is gone is skipped.
+#[test]
+fn a_replaced_page_is_found_by_its_slot() {
+    let base = saved(document(4, 0));
+    let mut s = session(&base, None);
+    s.apply_pages(&PageOp::Move {
+        pages: vec![1],
+        to: 4,
+    })
+    .unwrap();
+    s.apply_pages(&PageOp::Delete { pages: vec![0] }).unwrap();
+    // The state is now [2, 3, 1]; slot 0 is gone, slot 1 is the last page.
+    s.apply_pages(&replace(&[(0, 0), (1, 1)], 2)).unwrap();
+    let order = s.page_state().order.clone();
+    assert_eq!(order[..2], [2, 3]);
+    assert!(order[2] >= 4);
+    // Every target gone: refused, nothing changes.
+    let before = s.page_state().clone();
+    assert!(s.apply_pages(&replace(&[(0, 0)], 1)).is_err());
+    assert_eq!(s.page_state(), &before);
+}
+
+/// The turn of the old page does not travel to the picture, and undo / redo stay valid.
+#[test]
+fn a_replacement_drops_the_turn_and_survives_undo_and_redo() {
+    let base = saved(document(2, 0));
+    let mut s = session(&base, None);
+    s.apply_pages(&PageOp::Rotate {
+        pages: vec![0],
+        quarters: 1,
+    })
+    .unwrap();
+    let change = s.apply_pages(&replace(&[(0, 0)], 1)).unwrap();
+    assert!(s.page_state().turn.is_empty());
+    s.apply_pages(&PageOp::Set(change.before.clone())).unwrap();
+    assert_eq!(s.page_state().turn.get(&0), Some(&90));
+    s.apply_pages(&PageOp::Set(change.after)).unwrap();
+    assert!(s.page_state().turn.is_empty());
+}

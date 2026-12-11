@@ -1192,11 +1192,14 @@ as `PageImage` and sent to a thread (`pdf-enhance`, at most `MAX_WAITING` pictur
 thumbnails (`scan::thumbnail_to`) shown as textures. PDFium draws the page with annotations and form data, so they become
 part of the picture; the page is replaced, so its text layer, links and annotations go.
 
-The replacement has no page operation of its own: `replacement_steps` makes, for each run of consecutive chosen pages (last
-run first, so the numbers of earlier runs stay valid), `PageOp::Insert` (the new pages from `ImportSet::from_scans` before
-the run) and `PageOp::Delete` (the originals, now behind them) – two undo steps per run. The edit session takes one page
-operation at a time (`EditSession::request_pages` refuses while one is in flight), so `Replacing` sends one `Step` per frame
-and waits until the page count of the document equals the step's `after` (every step changes the count); a count that is
-neither `before` nor `after`, or 30 s of waiting, stops the run with `enhance.err.replace`. PDFium's `trim_caches` reopens an
+The replacement is one `PageOp::Replace { targets: Vec<(PageId, usize)>, set }` (#90, `EditSession::replaced_state`):
+`inserted_state` takes the enhanced pages into the session as new slots, and each target slot's place in `order` is taken
+by its new slot – one `PageChange`, one undo step, the order stays. The old slot's turn is dropped (the picture is the page
+as shown) and its annotations go with it. `EditSession::replaced` maps a new slot to the file page it stands for, so
+`write_labels` gives it the old page's label (also when it starts a label range). The job names pages by slot id
+(`DocEdit::slot_of` / `view_of_slot`; the index while the session is not there yet), so a page moved while the pictures are
+made is drawn where it is now and a deleted one is skipped. `Replacing` sends the op when the session takes it
+(`request_pages`) and waits until `pages_pending` is false; an unchanged `DocEdit::revision` means it was refused
+(`enhance.err.replace`), as does 30 s of waiting. PDFium's `trim_caches` reopens an
 edited document from memory (`reopen_edited`), so the unsaved replacement survives it. A page whose picture would be too large
 is drawn at a lower resolution (`ocr::dpi_for`).

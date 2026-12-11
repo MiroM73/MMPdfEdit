@@ -2,11 +2,10 @@
 //! worker (strips, as for OCR, marked with `ENHANCE_REVISION`), put together, and enhanced on a
 //! thread of their own (`enhance.rs`: crop the dark edges, deskew, levels, despeckle, black and
 //! white). *Preview* does the same for one page at a low resolution and shows it before / after.
-//! The result replaces the pages: each run of chosen pages is a `PageOp::Insert` of the enhanced
-//! pictures followed by a `PageOp::Delete` of the originals (two undo steps per run), sent one at
-//! a time because the edit session takes one page operation at once.
+//! The result replaces the pages in one `PageOp::Replace` (#90): one undo step, the order and the
+//! labels stay. The chosen pages are named by slot id, so pages moved or deleted meanwhile are
+//! found where they are (or skipped).
 
-use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
@@ -17,7 +16,7 @@ use crate::config::EnhanceSettings;
 use crate::enhance::{self, Options};
 use crate::export::{self, PageImage};
 use crate::pdf::dark::Dark;
-use crate::pdf::edit::{ImportSet, PageOp};
+use crate::pdf::edit::{ImportSet, PageId, PageOp};
 use crate::pdf::service::Priority;
 use crate::pdf::{RenderSpec, Tile};
 use crate::print::parse_range;
@@ -46,7 +45,9 @@ type Worker = (Sender<(usize, PageImage)>, Receiver<Answer>);
 
 struct Job {
     doc: DocId,
-    total: usize,
+    /// The chosen pages by slot id (see `DocEdit::slot_of`); `pages` holds where they were when
+    /// last looked up.
+    slots: Vec<PageId>,
     pages: Vec<usize>,
     at: usize,
     width: u32,
@@ -65,18 +66,12 @@ struct Job {
     error: Option<String>,
 }
 
-/// One page operation of the replacement and the page counts around it.
-struct Step {
-    op: PageOp,
-    before: usize,
-    after: usize,
-}
-
-/// The replacement that is being sent, operation after operation.
+/// The replacement that is being sent.
 struct Replacing {
     doc: DocId,
-    steps: VecDeque<Step>,
-    sent: bool,
+    op: PageOp,
+    /// The revision of the document's edits when the operation was sent.
+    sent: Option<u64>,
     count: usize,
     since: std::time::Instant,
 }
@@ -176,39 +171,21 @@ fn spawn_worker(
     Some((to_worker, from_worker))
 }
 
-/// The replacement of the pages as page operations: for each run of consecutive pages (the last
-/// run first, so that the numbers of the earlier ones stay) the enhanced pages are inserted before
-/// the run and the originals, which moved behind them, are deleted.
-fn replacement_steps(total: usize, mut done: Vec<(usize, ScannedPage)>) -> VecDeque<Step> {
-    done.sort_by_key(|(page, _)| *page);
-    let mut runs: Vec<Vec<(usize, ScannedPage)>> = Vec::new();
-    for item in done {
-        match runs.last_mut() {
-            Some(run) if run.last().is_some_and(|(p, _)| p + 1 == item.0) => run.push(item),
-            _ => runs.push(vec![item]),
-        }
+/// The replacement of the pages as one operation: `done` holds the index into the job's pages
+/// and the enhanced page.
+fn replace_op(slots: &[PageId], done: Vec<(usize, ScannedPage)>) -> PageOp {
+    let mut done = done;
+    done.sort_by_key(|(at, _)| *at);
+    let targets = done
+        .iter()
+        .enumerate()
+        .map(|(k, (at, _))| (slots[*at], k))
+        .collect();
+    let pages = done.into_iter().map(|(_, page)| page).collect();
+    PageOp::Replace {
+        targets,
+        set: Arc::new(ImportSet::from_scans(pages)),
     }
-    let mut steps = VecDeque::new();
-    for run in runs.into_iter().rev() {
-        let (start, n) = (run[0].0, run.len());
-        let pages = run.into_iter().map(|(_, page)| page).collect();
-        steps.push_back(Step {
-            op: PageOp::Insert {
-                set: Arc::new(ImportSet::from_scans(pages)),
-                at: start,
-            },
-            before: total,
-            after: total + n,
-        });
-        steps.push_back(Step {
-            op: PageOp::Delete {
-                pages: (start + n..start + 2 * n).collect(),
-            },
-            before: total + n,
-            after: total,
-        });
-    }
-    steps
 }
 
 impl App {
@@ -307,11 +284,12 @@ impl App {
             self.enhance_dlg.error = Some(t!("enhance.err.thread"));
             return;
         };
-        let (id, total) = (doc.id, doc.pages.len());
+        let id = doc.id;
+        let slots: Vec<PageId> = pages.iter().map(|&p| doc.edit.slot_of(p)).collect();
         self.enhance_dlg.error = None;
         self.enhance_dlg.job = Some(Job {
             doc: id,
-            total,
+            slots,
             pages,
             at: 0,
             width: 0,
@@ -376,25 +354,36 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(100));
             return;
         }
-        let page = job.pages[job.at];
         if job.strips.is_empty() {
-            let Some(size) = self
+            // The page is where its slot is now (it may have been moved); one that is gone is
+            // skipped.
+            let slot = job.slots[job.at];
+            let doc = self
                 .tabs
                 .iter()
                 .filter_map(|t| t.doc.as_ref())
-                .find(|d| d.id == job.doc)
-                .filter(|d| d.pages.len() == job.total)
-                .and_then(|d| d.pages.get(page).copied())
-            else {
+                .find(|d| d.id == job.doc);
+            let Some(doc) = doc else {
                 self.enhance_dlg.job = None;
                 self.enhance_dlg.error = Some(t!("export.err.moved"));
+                return;
+            };
+            let Some(view) = doc.edit.view_of_slot(slot) else {
+                job.at += 1;
+                ctx.request_repaint();
+                return;
+            };
+            job.pages[job.at] = view;
+            let Some(size) = doc.pages.get(view).copied() else {
+                job.at += 1;
+                ctx.request_repaint();
                 return;
             };
             // Never above what a picture may be (very large pages are drawn coarser).
             job.dpi = job.dpi.min(crate::ocr::dpi_for(size.width, size.height));
             let Ok((w, h)) = export::page_pixels(size.width, size.height, job.dpi) else {
                 self.enhance_dlg.job = None;
-                self.enhance_dlg.error = Some(t!("enhance.err.large", page = page + 1));
+                self.enhance_dlg.error = Some(t!("enhance.err.large", page = view + 1));
                 return;
             };
             (job.width, job.height) = (w, h);
@@ -402,6 +391,7 @@ impl App {
             job.strip = 0;
             job.image = PageImage::new(w, h);
         }
+        let page = job.pages[job.at];
         let spec = RenderSpec {
             doc: job.doc,
             page,
@@ -445,7 +435,7 @@ impl App {
         job.strip += 1;
         if job.strip >= job.strips.len() {
             let image = std::mem::replace(&mut job.image, PageImage::new(1, 1));
-            if job.to_worker.send((spec.page, image)).is_ok() {
+            if job.to_worker.send((job.at, image)).is_ok() {
                 job.waiting += 1;
             }
             job.at += 1;
@@ -475,28 +465,23 @@ impl App {
             }
             return;
         }
-        let still_same = self
-            .tabs
-            .iter()
-            .filter_map(|t| t.doc.as_ref())
-            .any(|d| d.id == job.doc && d.pages.len() == job.total);
-        if !still_same {
+        if job.done.is_empty() {
             self.enhance_dlg.error = Some(t!("export.err.moved"));
             return;
         }
         let count = job.done.len();
         self.enhance_dlg.replacing = Some(Replacing {
             doc: job.doc,
-            steps: replacement_steps(job.total, job.done),
-            sent: false,
+            op: replace_op(&job.slots, job.done),
+            sent: None,
             count,
             since: std::time::Instant::now(),
         });
         ctx.request_repaint();
     }
 
-    /// Sends the next page operation of the replacement when the one before has been answered
-    /// (every operation changes the number of pages, which tells that it was).
+    /// Sends the replacement when the session takes it, then waits for the answer (the revision
+    /// of the document's edits moves on when it was done; a refusal does not move it).
     fn enhance_replace_step(&mut self, ctx: &egui::Context) {
         let Some(mut replacing) = self.enhance_dlg.replacing.take() else {
             return;
@@ -505,33 +490,32 @@ impl App {
             self.enhance_dlg.error = Some(t!("export.err.moved"));
             return;
         };
-        let len = doc.pages.len();
-        loop {
-            let Some(step) = replacing.steps.front() else {
-                let count = replacing.count;
-                self.info(t!("enhance.done", count = count));
-                self.enhance_win.close();
-                return;
-            };
-            if replacing.sent && len == step.after {
-                replacing.steps.pop_front();
-                replacing.sent = false;
-                continue;
-            }
-            if replacing.sent {
-                // Still on its way (or refused: that does not come back, so stop waiting).
-                if len != step.before || replacing.since.elapsed().as_secs() > 30 {
+        match replacing.sent {
+            None => {
+                if doc.edit.request_pages(replacing.op.clone()) {
+                    replacing.sent = Some(doc.edit.revision);
+                    replacing.since = std::time::Instant::now();
+                } else if replacing.since.elapsed().as_secs() > 30 {
                     self.enhance_dlg.error = Some(t!("enhance.err.replace"));
                     return;
                 }
-            } else if len != step.before {
-                self.enhance_dlg.error = Some(t!("enhance.err.replace"));
-                return;
-            } else if doc.edit.request_pages(step.op.clone()) {
-                replacing.sent = true;
-                replacing.since = std::time::Instant::now();
             }
-            break;
+            Some(revision) => {
+                if !doc.edit.pages_pending() {
+                    if doc.edit.revision == revision {
+                        self.enhance_dlg.error = Some(t!("enhance.err.replace"));
+                    } else {
+                        let count = replacing.count;
+                        self.info(t!("enhance.done", count = count));
+                        self.enhance_win.close();
+                    }
+                    return;
+                }
+                if replacing.since.elapsed().as_secs() > 30 {
+                    self.enhance_dlg.error = Some(t!("enhance.err.replace"));
+                    return;
+                }
+            }
         }
         ctx.request_repaint_after(Duration::from_millis(50));
         self.enhance_dlg.replacing = Some(replacing);
@@ -728,20 +712,13 @@ mod tests {
     }
 
     #[test]
-    fn each_run_of_pages_is_inserted_and_then_deleted_last_run_first() {
-        let done = vec![(5, page()), (1, page()), (2, page())];
-        let steps: Vec<Step> = replacement_steps(8, done).into();
-        assert_eq!(steps.len(), 4);
-        let shape = |s: &Step| match &s.op {
-            PageOp::Insert { at, .. } => (true, vec![*at], s.before, s.after),
-            PageOp::Delete { pages } => (false, pages.clone(), s.before, s.after),
-            _ => unreachable!(),
+    fn the_replacement_names_the_pages_by_slot_in_the_order_of_the_job() {
+        let done = vec![(2, page()), (0, page()), (1, page())];
+        // The job's pages were slots 7, 3 and 9.
+        let PageOp::Replace { targets, set } = replace_op(&[7, 3, 9], done) else {
+            unreachable!()
         };
-        // The run {5}: insert before 5 (8 -> 9 pages), delete the original, now page 6.
-        assert_eq!(shape(&steps[0]), (true, vec![5], 8, 9));
-        assert_eq!(shape(&steps[1]), (false, vec![6], 9, 8));
-        // The run {1, 2}: insert before 1 (8 -> 10), delete the originals, now pages 3 and 4.
-        assert_eq!(shape(&steps[2]), (true, vec![1], 8, 10));
-        assert_eq!(shape(&steps[3]), (false, vec![3, 4], 10, 8));
+        assert_eq!(targets, vec![(7, 0), (3, 1), (9, 2)]);
+        assert_eq!(set.len(), 3);
     }
 }

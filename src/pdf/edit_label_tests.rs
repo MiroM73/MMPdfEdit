@@ -163,3 +163,25 @@ fn the_catalog_of_an_encrypted_file_is_written_encrypted_once() {
         assert_eq!(ranges[0].first, 2, "aes256 {aes256}");
     }
 }
+
+/// #90: a replaced page keeps its label, also when it starts a range.
+#[test]
+fn a_replaced_page_keeps_its_label() {
+    use crate::scan::{ColorMode, ScanImage, encode_page};
+    let image = ScanImage {
+        width: 4,
+        height: 4,
+        dpi_x: 150.0,
+        dpi_y: 150.0,
+        rgb: vec![255; 48],
+    };
+    let page = encode_page(&image, ColorMode::Grey, 80).unwrap();
+    let mut s = session(&numbered(), None);
+    // The page "1" (it starts the decimal range) and the page "ii".
+    s.apply_pages(&PageOp::Replace {
+        targets: vec![(3, 0), (1, 1)],
+        set: Arc::new(ImportSet::from_scans(vec![page.clone(), page])),
+    })
+    .unwrap();
+    assert_eq!(shown(&whole(&mut s)), ["i", "ii", "iii", "1", "2"]);
+}

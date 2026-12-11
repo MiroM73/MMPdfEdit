@@ -279,6 +279,16 @@ pub enum PageOp {
         pages: Vec<usize>,
         to: usize,
     },
+    /// Puts the page `k` of `set` where the page with the slot id `slot` is, for each target
+    /// `(slot, k)` (#90): the order, the labels and the other pages stay, and it is one step of
+    /// the history. A target whose page was deleted meanwhile is skipped; the pages are named by
+    /// slot so that reordering while the pictures are made does no harm. The annotations of the
+    /// old page stay with it (they go away with it) and so does its turn: the picture is the
+    /// page as it was shown.
+    Replace {
+        targets: Vec<(PageId, usize)>,
+        set: Arc<ImportSet>,
+    },
     /// Puts the pages of `set` before page `at` (`at` = the count: at the end).
     Insert {
         set: Arc<ImportSet>,
@@ -493,6 +503,9 @@ pub struct EditSession {
     /// The document information as the file has it, and as it is now (#91).
     base_info: InfoFields,
     info: InfoFields,
+    /// The slot of a page that replaced another (#90) → the slot of the page of the file it
+    /// stands for, so that it keeps the label.
+    replaced: BTreeMap<PageId, PageId>,
 }
 
 impl fmt::Debug for EditSession {
@@ -542,6 +555,7 @@ impl EditSession {
             author: String::new(),
             info: base_info.clone(),
             base_info,
+            replaced: BTreeMap::new(),
         })
     }
 
@@ -621,6 +635,7 @@ impl EditSession {
             PageOp::Delete { pages } => self.state.deleted(pages),
             PageOp::Move { pages, to } => self.state.moved(pages, *to),
             PageOp::Insert { set, at } => self.inserted_state(set, *at),
+            PageOp::Replace { targets, set } => self.replaced_state(targets, set),
             PageOp::Blank { at } => {
                 let from = self.state.order.get(at.saturating_sub(1)).copied();
                 let (width, height) = from
@@ -637,6 +652,36 @@ impl EditSession {
             before,
             after: next,
         })
+    }
+
+    /// The state of a [`PageOp::Replace`]: the new pages take the places of the old ones.
+    fn replaced_state(
+        &mut self,
+        targets: &[(PageId, usize)],
+        set: &ImportSet,
+    ) -> Option<PageState> {
+        let shown = self.state.len();
+        let target_of = |slot: PageId| targets.iter().find(|t| t.0 == slot).map(|t| t.1);
+        // Nothing to do (every page is gone) or a page of the set that does not exist.
+        if !targets.iter().any(|t| self.state.order.contains(&t.0))
+            || targets.iter().any(|t| t.1 >= set.pages.len())
+        {
+            return None;
+        }
+        let mut next = self.inserted_state(set, shown)?;
+        let fresh: Vec<PageId> = next.order.split_off(shown);
+        for place in &mut next.order {
+            if let Some(k) = target_of(*place) {
+                let old = *place;
+                *place = fresh[k];
+                next.turn.remove(&old);
+                // A page that stands for a page of the file has its label; a replaced
+                // replacement stands for the same one.
+                let origin = self.replaced.get(&old).copied().unwrap_or(old);
+                self.replaced.insert(*place, origin);
+            }
+        }
+        Some(next)
     }
 
     /// The state with the pages of `set` before page `at`; the set is taken into the session.
@@ -1290,7 +1335,10 @@ impl EditSession {
                     .state
                     .order
                     .iter()
-                    .map(|&slot| (slot < self.base_pages).then_some(slot))
+                    .map(|&slot| {
+                        let slot = self.replaced.get(&slot).copied().unwrap_or(slot);
+                        (slot < self.base_pages).then_some(slot)
+                    })
                     .collect();
                 let ranges = labels::relabel(&old, &order);
                 catalog.set("PageLabels", labels::write(&ranges));
