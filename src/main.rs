@@ -24,6 +24,7 @@ mod i18n;
 mod icon;
 mod icons;
 mod instance;
+mod motion;
 mod ocr;
 #[cfg(windows)]
 mod ocr_windows;

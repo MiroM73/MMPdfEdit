@@ -123,7 +123,7 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
   the issue (section *To discuss with the advisor*) and summarised at the end of this file.
 - Every issue also follows the procedure at the top of this file.
 
-## Phase 5 – Everyday polish (in progress)
+## Phase 5 – Everyday polish (done; moving a tab into its own window moved to #130)
 Small things the owner found while using the program, and the follow-ups of #87 / #90.
 
 | Order | Issue | What | Approach | Advisor | Status |
@@ -135,7 +135,7 @@ Small things the owner found while using the program, and the follow-ups of #87 
 | 1 | #91 | Edit Title / Author / Subject / Keywords in Document Properties | new `EditOp` writing `/Info` (+ XMP when present), UTF-16BE strings, one Undo step | yes – encrypted / signed files, XMP | done |
 | 2 | #90 | Enhance Scans: one undo step, keep annotations, survive page reordering | `PageOp::Replace` keeps page slots; the window names pages by identity, not by index | yes – page-slot identity | done (annotations: dropped knowingly) |
 | 3 | #92 | Tab menu: close others / to the right, tab title style, copy file, move to trash | reuse `dialogs/unsaved.rs`; *Move to New Window* waits for #86 | no | done |
-| 4 | #86 | Animate moving a tab; drop it outside the strip as a new window | egui animation for the reorder first; the detach needs a second OS window of the program (shared with #114) | yes – multi-window architecture | open |
+| 4 | #86 | Animate moving a tab (reorder) | gap slides open, ghost, Escape, setting, reduce motion | no | done; detaching into a window split off as #130 (needs the multi-window architecture, with #114) |
 
 ## Phase 6 – Links and bookmarks
 A reader that does not follow links is missing the most visible basic function, so **#93 comes first**.

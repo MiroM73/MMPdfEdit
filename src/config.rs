@@ -150,6 +150,8 @@ pub struct Config {
     /// Tool windows (settings, About, ...) are OS windows that can leave the main window; off = they
     /// stay inside it.
     pub separate_windows: bool,
+    /// Animate the move of a tab and the like (#86); the Windows "reduce motion" setting wins.
+    pub animations: bool,
     pub preferences_window: ToolWindowState,
     /// When to look for a new version, the time of the last check (Unix seconds) and the version
     /// the user does not want to be told about.
@@ -282,6 +284,7 @@ impl Default for Config {
             restore_session: true,
             single_instance: true,
             separate_windows: true,
+            animations: true,
             preferences_window: ToolWindowState::default(),
             update_when: UpdateCheck::Start,
             update_last_check: 0,

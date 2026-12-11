@@ -33,6 +33,7 @@ impl PrefCategory {
                 "prefs.language",
                 "prefs.theme",
                 "prefs.separate_windows",
+                "prefs.animations",
                 "lang.reload",
                 "update.when",
             ],
@@ -201,6 +202,13 @@ impl App {
                 self.cfg_dirty = true;
             }
             ui.weak(t!("prefs.separate_windows.hint"));
+            if ui
+                .checkbox(&mut self.cfg.animations, t!("prefs.animations"))
+                .changed()
+            {
+                self.cfg_dirty = true;
+            }
+            ui.weak(t!("prefs.animations.hint"));
         });
         section(ui, "prefs.sec.updates", |ui| self.update_when_ui(ui));
     }

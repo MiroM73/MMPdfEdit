@@ -48,6 +48,9 @@ struct Job {
     /// The chosen pages by slot id (see `DocEdit::slot_of`); `pages` holds where they were when
     /// last looked up.
     slots: Vec<PageId>,
+    /// The page structure of the document when the strip being waited for was asked: a page
+    /// operation drops the requests of the worker without an answer, so the strip is asked again.
+    seen: Option<crate::pdf::edit::PageState>,
     pages: Vec<usize>,
     at: usize,
     width: u32,
@@ -290,6 +293,7 @@ impl App {
         self.enhance_dlg.job = Some(Job {
             doc: id,
             slots,
+            seen: None,
             pages,
             at: 0,
             width: 0,
@@ -348,6 +352,18 @@ impl App {
             return;
         }
         if job.asked {
+            let now = self
+                .tabs
+                .iter()
+                .filter_map(|t| t.doc.as_ref())
+                .find(|d| d.id == job.doc)
+                .map(|d| &d.edit.pages);
+            if now.is_some_and(|p| job.seen.as_ref() != Some(p)) {
+                // The pages were reorganised: ask again for this page (found by its slot).
+                job.asked = false;
+                job.strips.clear();
+                ctx.request_repaint();
+            }
             return;
         }
         if job.waiting >= MAX_WAITING {
@@ -402,6 +418,12 @@ impl App {
             revision: ENHANCE_REVISION,
         };
         job.asked = true;
+        job.seen = self
+            .tabs
+            .iter()
+            .filter_map(|t| t.doc.as_ref())
+            .find(|d| d.id == job.doc)
+            .map(|d| d.edit.pages.clone());
         self.pdf.render(spec, Priority::Normal);
     }
 

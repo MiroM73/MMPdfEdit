@@ -135,6 +135,10 @@ pub struct App {
     scroll_to_active_tab: bool,
     /// Text typed into the Show Sorted Tabs list to narrow it down.
     tab_filter: String,
+    /// The tab being dragged in the strip, and where the tabs were when the drag began (#86).
+    tab_drag: Option<tabs::TabDrag>,
+    /// Where the tabs were drawn in the last frame.
+    tab_rects: Vec<egui::Rect>,
     /// Text typed into the filter of the Recent Files list (cleared when the list closes).
     recent_filter: String,
     /// Which recent files are gone, and the last frame the list was shown in.
@@ -231,6 +235,8 @@ impl App {
             session_structure_changed: false,
             scroll_to_active_tab: true,
             tab_filter: String::new(),
+            tab_drag: None,
+            tab_rects: Vec::new(),
             recent_filter: String::new(),
             recent_check: crate::recent::ExistCheck::default(),
             recent_shown: 0,

@@ -21,6 +21,25 @@ fn filter_tabs<'a>(sorted: &'a [(usize, String)], filter: &str) -> Vec<&'a (usiz
         .collect()
 }
 
+/// A tab being dragged in the strip (#86).
+pub(in crate::app) struct TabDrag {
+    pub from: usize,
+    /// Left and right edge of every tab when the drag began (nothing is shifted yet).
+    edges: Vec<(f32, f32)>,
+    /// Escape was pressed: the drop changes nothing.
+    cancelled: bool,
+}
+
+/// Where the dragged tab `from` goes when released at `x`: its index among the tabs after the
+/// move, i.e. the number of the other tabs whose middle is left of the pointer.
+fn drag_target(edges: &[(f32, f32)], from: usize, x: f32) -> usize {
+    edges
+        .iter()
+        .enumerate()
+        .filter(|&(i, &(left, right))| i != from && (left + right) / 2.0 < x)
+        .count()
+}
+
 /// The index of the active tab after the tab `from` was moved to `to` (it stays the same document).
 fn active_after_move(active: usize, from: usize, to: usize) -> usize {
     if active == from {
@@ -249,8 +268,40 @@ impl App {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let mut rects = Vec::new();
-                        let mut dragged = None;
+                        // Where the dragged tab would go (the gap opens there), #86.
+                        let mut target = None;
+                        let animate =
+                            self.cfg.animations && !crate::motion::system_reduces_motion();
+                        let gap_of = |ui: &egui::Ui, k: usize, open: f32| {
+                            let id = ui.scope_id().with(("tab_gap", k));
+                            let time = if animate { 0.12 } else { 0.0 };
+                            ui.ctx().animate_value_with_time(id, open, time)
+                        };
+                        let dragging = self.tab_drag.as_ref().filter(|d| !d.cancelled);
+                        if let Some(d) = dragging
+                            && let Some(x) = ui.input(|i| i.pointer.interact_pos()).map(|p| p.x)
+                        {
+                            target = Some(drag_target(&d.edges, d.from, x));
+                        }
+                        // The index of the tab the gap stands before (`tabs.len()`: at the end).
+                        let slot = match (&self.tab_drag, target) {
+                            (Some(d), Some(g)) => Some(if g < d.from { g } else { g + 1 }),
+                            _ => None,
+                        };
+                        let gap_width = self
+                            .tab_drag
+                            .as_ref()
+                            .and_then(|d| d.edges.get(d.from))
+                            .map_or(0.0, |&(l, r)| r - l + 4.0);
+                        let mut stopped = None;
                         for (i, tab) in self.tabs.iter().enumerate() {
+                            if self.tab_drag.is_some() {
+                                let open = if slot == Some(i) { gap_width } else { 0.0 };
+                                let w = gap_of(ui, i, open);
+                                if w > 0.5 {
+                                    ui.add_space(w);
+                                }
+                            }
                             let mut name = self.tab_label_of(i);
                             if name.chars().count() > 28 {
                                 name = name.chars().take(27).collect::<String>() + "…";
@@ -258,12 +309,72 @@ impl App {
                             if tab.error.is_some() {
                                 name = format!("⚠ {name}");
                             }
-                            let label = egui::Button::new(tab.marked_name(name))
+                            let held = self
+                                .tab_drag
+                                .as_ref()
+                                .is_some_and(|d| d.from == i && !d.cancelled);
+                            let label = egui::Button::new(tab.marked_name(name.clone()))
                                 .selected(i == self.active)
                                 .sense(egui::Sense::click_and_drag());
+                            // The tab that is held leaves a faint trace; the ghost follows the pointer.
                             let r = ui
-                                .add(label)
+                                .scope(|ui| {
+                                    if held {
+                                        ui.set_opacity(0.3);
+                                    }
+                                    ui.add(label)
+                                })
+                                .inner
                                 .on_hover_text(tab.path.to_string_lossy().as_ref());
+                            if held && let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                                let ghost = egui::Rect::from_center_size(
+                                    egui::pos2(pos.x, r.rect.center().y),
+                                    r.rect.size(),
+                                );
+                                let painter = ui.ctx().layer_painter(egui::LayerId::new(
+                                    egui::Order::Tooltip,
+                                    ui.scope_id().with("tab_ghost"),
+                                ));
+                                let visuals = ui.visuals();
+                                painter.rect(
+                                    ghost.translate(egui::vec2(1.0, 2.0)),
+                                    4.0,
+                                    egui::Color32::from_black_alpha(70),
+                                    egui::Stroke::NONE,
+                                    egui::StrokeKind::Outside,
+                                );
+                                painter.rect(
+                                    ghost,
+                                    4.0,
+                                    visuals.widgets.active.bg_fill.gamma_multiply(0.9),
+                                    visuals.widgets.active.bg_stroke,
+                                    egui::StrokeKind::Inside,
+                                );
+                                painter.text(
+                                    ghost.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    &name,
+                                    egui::TextStyle::Button.resolve(ui.style()),
+                                    visuals.widgets.active.fg_stroke.color,
+                                );
+                            }
+                            if r.drag_started() {
+                                let edges = self
+                                    .tab_rects
+                                    .iter()
+                                    .map(|r| (r.left(), r.right()))
+                                    .collect::<Vec<_>>();
+                                if edges.len() == self.tabs.len() {
+                                    self.tab_drag = Some(TabDrag {
+                                        from: i,
+                                        edges,
+                                        cancelled: false,
+                                    });
+                                }
+                            }
+                            if r.dragged() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                            }
                             if to_active && i == self.active {
                                 // A new, switched or moved tab is brought into view.
                                 r.scroll_to_me(Some(egui::Align::Center));
@@ -280,7 +391,7 @@ impl App {
                                 }
                             });
                             if r.drag_stopped() {
-                                dragged = Some(i);
+                                stopped = Some(i);
                             }
                             rects.push(r.rect);
                             let x = ui
@@ -291,16 +402,32 @@ impl App {
                             }
                             ui.add_space(4.0);
                         }
-                        if let (Some(from), Some(pos)) =
-                            (dragged, ui.input(|i| i.pointer.interact_pos()))
-                        {
-                            // The tab under the pointer when the drag ended.
-                            let to = rects
-                                .iter()
-                                .position(|r| pos.x < r.right())
-                                .unwrap_or(rects.len() - 1);
-                            moved = Some((from, to));
+                        if self.tab_drag.is_some() && slot == Some(self.tabs.len()) {
+                            let w = gap_of(ui, self.tabs.len(), gap_width);
+                            ui.add_space(w);
                         }
+                        // Escape takes the tab back to its place (only while one is held).
+                        if let Some(d) = self.tab_drag.as_mut()
+                            && !d.cancelled
+                            && ui.input_mut(|i| {
+                                i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
+                            })
+                        {
+                            d.cancelled = true;
+                        }
+                        if let Some(from) = stopped {
+                            let cancelled = self.tab_drag.as_ref().is_none_or(|d| d.cancelled);
+                            if let (false, Some(to)) = (cancelled, target) {
+                                moved = Some((from, to));
+                            }
+                            self.tab_drag = None;
+                            // No gap is left behind for the next drag.
+                            for k in 0..=self.tabs.len() {
+                                let id = ui.scope_id().with(("tab_gap", k));
+                                ui.ctx().animate_value_with_time(id, 0.0, 0.0);
+                            }
+                        }
+                        self.tab_rects = rects;
                     });
                 });
         });
@@ -527,6 +654,20 @@ impl App {
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn a_dragged_tab_goes_before_the_first_tab_whose_middle_is_right_of_the_pointer() {
+        let edges = [(0.0, 100.0), (104.0, 204.0), (208.0, 308.0), (312.0, 412.0)];
+        // Tab 1 is held: the others are 0, 2, 3 and the result counts those left of the pointer.
+        assert_eq!(drag_target(&edges, 1, 10.0), 0);
+        assert_eq!(drag_target(&edges, 1, 40.0), 0);
+        assert_eq!(drag_target(&edges, 1, 120.0), 1);
+        assert_eq!(drag_target(&edges, 1, 300.0), 2);
+        assert_eq!(drag_target(&edges, 1, 900.0), 3);
+        // Over its own place: it stays.
+        assert_eq!(drag_target(&edges, 0, 40.0), 0);
+        assert_eq!(drag_target(&edges, 3, 400.0), 3);
+    }
 
     #[test]
     fn a_tab_shows_the_file_name_the_title_or_both() {

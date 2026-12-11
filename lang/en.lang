@@ -693,3 +693,5 @@ tabmenu.trash_failed = The file could not be moved to the Recycle Bin: {error}
 tabmenu.windows_only = This works on Windows only.
 props.apply = Apply
 props.apply_hint = Change a value to enable this.
+prefs.animations = Animate moving tabs
+prefs.animations.hint = Off when Windows is set to reduce motion.

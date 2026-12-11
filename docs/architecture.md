@@ -871,6 +871,13 @@ The user's view is in `docs/saving.md`.
   `FOF_ALLOWUNDO | FOF_WANTNUKEWARNING`; 64-bit Windows only, stubs elsewhere). Trash closes the tab, sends
   `Request::Release` (answered by `Response::Released` after the worker closed the document) and only then moves the file
   (`App::trashing`); on failure the file is opened again.
+- **Tab drag** (#86, `app/tabs.rs`): `TabDrag` is made when a drag starts, from the tab rectangles of the last frame
+  (`App::tab_rects`, nothing shifted yet). `drag_target` (pure) counts the other tabs whose middle is left of the pointer;
+  a gap of the held tab's width is opened before the tab at that index, every gap width animated with
+  `animate_value_with_time` (0.12 s; 0 when `Config::animations` is off or `motion::system_reduces_motion()` – Windows
+  "Animation effects" off). The held tab is drawn faint in place and a ghost follows the pointer on a tooltip-order layer;
+  the cursor is Grabbing; Escape (consumed only while dragging) sets `cancelled`, the drop then moves nothing. Idle: no
+  repaint request after the gaps are closed (0 ms CPU in 3 s measured). Detaching a tab into a window is #130.
 - **Document information** (#91, `pdf/edit/info.rs`): `EditOp::Info(InfoFields)` → `EditSession::apply_info` keeps the
   current and the file's values; `tail()` writes `/Info` (same object when indirect, else a new one named by the
   trailer) and, when the catalog has `/Metadata`, the packet (dc:title / dc:creator / dc:description / pdf:Keywords /
