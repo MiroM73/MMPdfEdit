@@ -1062,6 +1062,9 @@ fn the_document_information_is_a_step_of_the_history() {
     edit.undo();
     run(&mut edit, &mut session);
     assert!(edit.unsaved());
+    edit.redo();
+    run(&mut edit, &mut session);
+    assert!(!edit.unsaved(), "the saved values again");
     // The same values are no step.
     let (mut edit, mut session) = ready_of(1);
     assert!(edit.request_info(InfoFields::default()));

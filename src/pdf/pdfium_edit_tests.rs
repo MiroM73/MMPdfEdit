@@ -622,3 +622,36 @@ fn the_labels_follow_the_pages_of_an_operation() {
     assert_eq!(edited.reorganised.unwrap().labels, ["ii", "iii", "1", "2"]);
     let _ = std::fs::remove_file(&path);
 }
+
+/// The document information goes through the worker (#91): the engine shows it afterwards and the
+/// saved bytes hold it.
+#[test]
+fn the_document_information_is_edited_through_the_engine() {
+    use crate::pdf::edit::InfoFields;
+    let _engine = lock_engine();
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    let temp = Temp::new("info");
+    backend.open(7, &temp.0, None).unwrap();
+    backend
+        .edit_install(7, load_file(&temp.0, None).unwrap())
+        .unwrap();
+    let fields = InfoFields {
+        title: "Žltý kôň".into(),
+        author: "Ján".into(),
+        ..Default::default()
+    };
+    let edited = backend.edit(7, &EditOp::Info(fields.clone())).unwrap();
+    let change = edited.info.expect("the change is answered");
+    assert_eq!(change.after, fields);
+    let shown = backend.properties(7).unwrap();
+    assert_eq!(
+        (shown.title.as_str(), shown.author.as_str()),
+        ("Žltý kôň", "Ján")
+    );
+    assert!(!backend.snapshot(7).unwrap().tail.is_empty());
+    // Back to the file's values: no tail.
+    backend.edit(7, &EditOp::Info(change.before)).unwrap();
+    assert!(backend.snapshot(7).unwrap().tail.is_empty());
+}
