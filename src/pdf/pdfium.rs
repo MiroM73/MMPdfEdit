@@ -13,10 +13,11 @@ use pdfium_render::prelude::*;
 use super::PrintId;
 
 use super::{
-    Bitmap, DocId, DocInfo, MAX_OUTLINE_DEPTH, MAX_OUTLINE_ITEMS, OutlineItem, PageSize,
-    PdfBackend, PdfError, RenderSpec,
+    Bitmap, DocId, DocInfo, DocProperties, MAX_OUTLINE_DEPTH, MAX_OUTLINE_ITEMS, OutlineItem,
+    PageSize, PdfBackend, PdfError, RenderSpec,
     dark::{self, Dark},
     edit::{self, EditError, EditInfo, EditOp, Edited, Snapshot, Stamp, file_stamp},
+    fileinfo,
     pictures::{self, PictureCache},
     text::{MAX_PAGE_CHARS, PageText, TextChar, TextDir, TextRect},
 };
@@ -537,6 +538,82 @@ impl PdfBackend for PdfiumBackend {
             self.docs.insert(doc, document);
             self.pictures.forget(doc);
         }
+    }
+
+    fn properties(&mut self, doc: DocId) -> Result<DocProperties, PdfError> {
+        let document = self.docs.get(&doc).ok_or(PdfError::NoSuchTarget)?;
+        let meta = document.metadata();
+        let text = |tag| {
+            meta.get(tag)
+                .map(|t| t.value().trim().to_owned())
+                .unwrap_or_default()
+        };
+        let date = |tag| {
+            let raw = text(tag);
+            fileinfo::pdf_date_text(&raw).unwrap_or(raw)
+        };
+        let version = match document.version() {
+            PdfDocumentVersion::Pdf1_0 => "1.0".to_owned(),
+            PdfDocumentVersion::Pdf1_1 => "1.1".to_owned(),
+            PdfDocumentVersion::Pdf1_2 => "1.2".to_owned(),
+            PdfDocumentVersion::Pdf1_3 => "1.3".to_owned(),
+            PdfDocumentVersion::Pdf1_4 => "1.4".to_owned(),
+            PdfDocumentVersion::Pdf1_5 => "1.5".to_owned(),
+            PdfDocumentVersion::Pdf1_6 => "1.6".to_owned(),
+            PdfDocumentVersion::Pdf1_7 => "1.7".to_owned(),
+            // PDFium numbers later versions as 20, 21 … (2.0 = 20).
+            PdfDocumentVersion::Other(n) if n >= 10 => format!("{}.{}", n / 10, n % 10),
+            _ => String::new(),
+        };
+        let file_size = self
+            .sources
+            .get(&doc)
+            .and_then(|s| std::fs::metadata(&s.path).ok())
+            .map(|m| m.len());
+        Ok(DocProperties {
+            title: text(PdfDocumentMetadataTagType::Title),
+            author: text(PdfDocumentMetadataTagType::Author),
+            subject: text(PdfDocumentMetadataTagType::Subject),
+            keywords: text(PdfDocumentMetadataTagType::Keywords),
+            creator: text(PdfDocumentMetadataTagType::Creator),
+            producer: text(PdfDocumentMetadataTagType::Producer),
+            created: date(PdfDocumentMetadataTagType::CreationDate),
+            modified: date(PdfDocumentMetadataTagType::ModificationDate),
+            version,
+            file_size,
+        })
+    }
+
+    fn relocate(&mut self, doc: DocId, to: &Path) -> Result<Stamp, PdfError> {
+        let source = self.sources.get(&doc).ok_or(PdfError::NoSuchTarget)?;
+        let (from, password) = (source.path.clone(), source.password.clone());
+        #[cfg(windows)]
+        if self.prints.values().any(|p| p.doc == doc) {
+            return Err(PdfError::Failed("the document is being printed".into()));
+        }
+        // PDFium reads the file as it goes and keeps it open: let go of it. An edited document is
+        // shown from memory, so it is made from memory again.
+        let edited = self.edits.contains_key(&doc);
+        if edited {
+            self.reopen_edited(doc);
+        } else {
+            self.docs.remove(&doc);
+        }
+        let moved = fileinfo::move_file(&from, to);
+        if !edited {
+            let now = if moved.is_ok() { to } else { &from };
+            if let Ok(document) = self.pdfium.load_pdf_from_file(now, password.as_deref()) {
+                self.docs.insert(doc, document);
+                self.pictures.forget(doc);
+            }
+        }
+        moved.map_err(|e| PdfError::Failed(e.to_string()))?;
+        let stamp = file_stamp(to);
+        if let Some(source) = self.sources.get_mut(&doc) {
+            source.path = to.to_path_buf();
+            source.stamp = stamp;
+        }
+        Ok(stamp)
     }
 
     fn close(&mut self, doc: DocId) {
@@ -1376,6 +1453,34 @@ trailer<</Root 1 0 R/Size 6>>
         assert_eq!(info.labels, ["i", "ii", "A-1"]);
         let plain = write_temp("labels-none", MINIMAL_PDF);
         assert!(backend.open(2, &plain, None).unwrap().labels.is_empty());
+    }
+
+    /// Needs `pdfium.dll` (skipped without it): the file of an open document can be renamed
+    /// (Windows does not rename a file that is open), the document is read from the new place and
+    /// a target that exists is refused (#87).
+    #[test]
+    fn the_file_of_an_open_document_is_moved() {
+        let _engine = lock_engine();
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            eprintln!("skipped, no PDFium");
+            return;
+        };
+        let from = write_temp("reloc-from", MINIMAL_PDF);
+        let to = TempPdf::new("reloc-to");
+        let other = write_temp("reloc-other", MINIMAL_PDF);
+        backend.open(1, &from, None).unwrap();
+        assert!(backend.relocate(1, &other).is_err());
+        assert!(from.exists());
+        let stamp = backend.relocate(1, &to).unwrap();
+        assert_eq!(stamp, file_stamp(&to));
+        assert!(!from.exists() && to.exists());
+        // Still shown, now from the new file.
+        let page = backend.outline(1).map(|o| o.len());
+        assert_eq!(page, Ok(0));
+        let props = backend.properties(1).unwrap();
+        assert_eq!(props.file_size, Some(MINIMAL_PDF.len() as u64));
+        assert_eq!(props.title, "");
+        assert_eq!(backend.relocate(2, &from), Err(PdfError::NoSuchTarget));
     }
 
     #[test]

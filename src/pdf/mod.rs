@@ -11,6 +11,7 @@ pub mod appearance;
 pub mod dark;
 pub mod edit;
 mod edit_parse;
+pub mod fileinfo;
 pub(crate) mod form;
 mod form_ap;
 pub mod markup;
@@ -66,6 +67,8 @@ pub mod mock;
 
 use std::fmt;
 use std::path::Path;
+
+pub use fileinfo::DocProperties;
 
 use crate::print::PrintSettings;
 
@@ -285,6 +288,19 @@ pub trait PdfBackend {
 
     /// The document is in `path` now (Save, Save As): `stamp` is that file.
     fn moved(&mut self, _doc: DocId, _path: &std::path::Path, _stamp: edit::Stamp) {}
+
+    /// The properties of an open document: the information entries, the version, the size of the
+    /// file (#87).
+    fn properties(&mut self, _doc: DocId) -> Result<DocProperties, PdfError> {
+        Err(PdfError::NoSuchTarget)
+    }
+
+    /// Moves the file of a document (rename, move to another folder) and goes on reading it
+    /// from the new place; the file is let go of first, because Windows does not rename a file
+    /// that is open. Answers the stamp of the file at `to` (#87).
+    fn relocate(&mut self, _doc: DocId, _to: &Path) -> Result<edit::Stamp, PdfError> {
+        Err(PdfError::NoSuchTarget)
+    }
 
     /// Forgets the document and frees its memory.
     fn close(&mut self, doc: DocId);

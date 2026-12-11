@@ -2,6 +2,7 @@
 
 mod about;
 mod assoc;
+mod docprops;
 mod enhance;
 mod export;
 mod find_results;

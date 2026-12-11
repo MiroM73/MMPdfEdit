@@ -28,6 +28,7 @@ mod search;
 mod selection;
 mod sidepane;
 mod statusbar;
+mod tabmenu;
 mod tabs;
 mod texteditor;
 mod typebar;
@@ -100,6 +101,11 @@ pub struct App {
     /// The Default app window: the state of the registration while it is open.
     assoc: Option<crate::fileassoc::Info>,
     assoc_win: native_window::ToolWindow,
+    /// The windows of the tab menu (#87): the new name of a file, the properties of a document.
+    rename: Option<tabmenu::RenameState>,
+    rename_win: native_window::ToolWindow,
+    properties: Option<tabmenu::PropertiesState>,
+    properties_win: native_window::ToolWindow,
     print_dlg: printing::PrintDialog,
     print_job: Option<printing::PrintJob>,
     /// The document whose comments are being read for the Comments pane (one at a time).
@@ -201,6 +207,10 @@ impl App {
             insert_dlg: dialogs::InsertDialog::default(),
             assoc: None,
             assoc_win: native_window::ToolWindow::new("assoc"),
+            rename: None,
+            rename_win: native_window::ToolWindow::new("rename"),
+            properties: None,
+            properties_win: native_window::ToolWindow::new("props"),
             print_dlg: printing::PrintDialog::default(),
             print_job: None,
             listing: None,
@@ -402,6 +412,8 @@ impl eframe::App for App {
         self.scan_window(&ctx);
         self.enhance_window(&ctx);
         self.assoc_window(&ctx);
+        self.rename_window(&ctx);
+        self.properties_window(&ctx);
         self.find_results_window(&ctx);
         self.update_window(&ctx);
         self.poll_update(&ctx);

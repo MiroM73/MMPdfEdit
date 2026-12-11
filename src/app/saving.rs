@@ -35,6 +35,8 @@ struct Derive {
     security: Security,
     /// The recognised pages whose text is added (#20).
     layers: Vec<(usize, OcrPage)>,
+    /// The copy is opened in a tab when it is written (Duplicate Tab, #87).
+    open: bool,
 }
 
 /// Why a copy could not be made.
@@ -449,6 +451,7 @@ impl App {
                 self.security_failed(error);
                 continue;
             }
+            let opened = result.is_ok() && job.derive.as_ref().is_some_and(|d| d.open);
             let message = match result {
                 Ok(0) => t!("copy.done", path = job.target.display()),
                 Ok(skipped) => t!(
@@ -463,6 +466,9 @@ impl App {
                 Err(CopyFailure::Save(error)) => failure(&error),
             };
             self.info(message);
+            if opened {
+                self.open_file_at(job.target, true, None);
+            }
         }
     }
 
@@ -510,6 +516,30 @@ impl App {
         title: &str,
         name: &str,
     ) -> bool {
+        self.start_copy_full(keep, security, layers, title, name, false)
+    }
+
+    /// Tab menu → Duplicate: a copy of the document with its changes, opened as a tab.
+    pub(in crate::app) fn duplicate_active(&mut self) {
+        self.start_copy_full(
+            None,
+            Security::Keep,
+            Vec::new(),
+            "dialog.duplicate",
+            "dialog.copy_name",
+            true,
+        );
+    }
+
+    fn start_copy_full(
+        &mut self,
+        keep: Option<Vec<usize>>,
+        security: Security,
+        layers: Vec<(usize, OcrPage)>,
+        title: &str,
+        name: &str,
+        open: bool,
+    ) -> bool {
         self.finish_typing();
         let Some(tab) = self.tabs.get(self.active) else {
             return false;
@@ -551,6 +581,7 @@ impl App {
                 keep,
                 security,
                 layers,
+                open,
             }),
         });
         self.info(t!("copy.working"));

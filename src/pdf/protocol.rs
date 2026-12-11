@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 
 use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded, Snapshot, Stamp};
 use super::text::{Copied, Matcher, PageFound, PageText};
-use super::{Bitmap, DocId, DocInfo, OutlineItem, PdfError, PrintId, PrintOpened, RenderSpec};
+use super::{
+    Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PdfError, PrintId, PrintOpened, RenderSpec,
+};
 use crate::print::PrintSettings;
 
 /// Cancels a queued job: the worker skips it when it is cancelled before it started.
@@ -141,6 +143,15 @@ pub enum Request {
         path: PathBuf,
         stamp: Stamp,
     },
+    /// The properties of the document (answer: [`Response::Properties`]).
+    Properties {
+        doc: DocId,
+    },
+    /// Move the file of the document to `to` (answer: [`Response::Relocated`]).
+    Relocate {
+        doc: DocId,
+        to: PathBuf,
+    },
     Close {
         doc: DocId,
     },
@@ -216,6 +227,16 @@ pub enum Response {
     Outline {
         doc: DocId,
         result: Result<Vec<OutlineItem>, PdfError>,
+    },
+    Properties {
+        doc: DocId,
+        result: Result<DocProperties, PdfError>,
+    },
+    /// The file was moved to `to`; `Ok` holds its stamp.
+    Relocated {
+        doc: DocId,
+        to: PathBuf,
+        result: Result<Stamp, PdfError>,
     },
     PageText {
         doc: DocId,
@@ -293,6 +314,15 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
         }),
         Request::Outline { doc } => Some(Response::Outline {
             doc: *doc,
+            result: Err(error),
+        }),
+        Request::Properties { doc } => Some(Response::Properties {
+            doc: *doc,
+            result: Err(error),
+        }),
+        Request::Relocate { doc, to } => Some(Response::Relocated {
+            doc: *doc,
+            to: to.clone(),
             result: Err(error),
         }),
         Request::PageText { doc, page } => Some(Response::PageText {

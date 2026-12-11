@@ -167,13 +167,12 @@ pub fn decide(
     }
 }
 
-/// The first extension not opened by MMPdfEdit, as text for a message: the program name or the
-/// path of another copy (None = all extensions are ours).
-pub fn first_not_ours(exts: &[(&'static str, ExtStatus)]) -> Option<String> {
+/// The name of the other program (or copy) that opens an extension instead of MMPdfEdit, for a
+/// message. `None` when MMPdfEdit opens them all, or when no program is set (nothing to name).
+pub fn other_program(exts: &[(&'static str, ExtStatus)]) -> Option<String> {
     exts.iter().find_map(|(_, s)| match s {
-        ExtStatus::Ours => None,
         ExtStatus::Other(p) | ExtStatus::OtherCopy(p) => Some(p.clone()),
-        ExtStatus::None => Some("-".to_owned()),
+        ExtStatus::Ours | ExtStatus::None => None,
     })
 }
 
@@ -704,13 +703,10 @@ mod tests {
     }
 
     #[test]
-    fn first_not_ours_names_the_other_program() {
-        assert_eq!(first_not_ours(&[(".pdf", ExtStatus::Ours)]), None);
+    fn other_program_names_the_other_program() {
+        assert_eq!(other_program(&[(".pdf", ExtStatus::Ours)]), None);
         let other = [(".pdf", ExtStatus::Other("PDF-XChange Editor".into()))];
-        assert_eq!(
-            first_not_ours(&other).as_deref(),
-            Some("PDF-XChange Editor")
-        );
+        assert_eq!(other_program(&other).as_deref(), Some("PDF-XChange Editor"));
     }
 
     #[test]

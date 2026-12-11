@@ -188,6 +188,8 @@ pub struct Config {
     pub scan_custom_w: f32,
     pub scan_custom_h: f32,
     pub assoc_window: ToolWindowState,
+    pub rename_window: ToolWindowState,
+    pub properties_window: ToolWindowState,
     pub find_results_window: ToolWindowState,
     pub unsaved_window: ToolWindowState,
     /// Keep a recovery copy of unsaved changes (#62); it holds content of the documents.
@@ -306,6 +308,8 @@ impl Default for Config {
             scan_custom_w: 100.0,
             scan_custom_h: 150.0,
             assoc_window: ToolWindowState::default(),
+            rename_window: ToolWindowState::default(),
+            properties_window: ToolWindowState::default(),
             find_results_window: ToolWindowState::default(),
             unsaved_window: ToolWindowState::default(),
             recovery: true,

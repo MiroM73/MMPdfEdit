@@ -121,6 +121,8 @@ pub(in crate::app) struct DocTab {
     /// the original.
     pub read_from: Option<PathBuf>,
     pub restored: Option<recover::Restored>,
+    /// The file is being moved or renamed (#87).
+    pub relocating: bool,
 }
 
 /// The state of the password form of a tab.
@@ -149,6 +151,7 @@ impl DocTab {
             password: None,
             read_from: None,
             restored: None,
+            relocating: false,
         }
     }
 
@@ -484,6 +487,8 @@ impl App {
                 Response::Rendered { spec, result } => self.tile_rendered(ctx, spec, result),
                 Response::Thumbnail { spec, result } => self.thumb_rendered(ctx, spec, result),
                 Response::Outline { doc, result } => self.outline_received(doc, result),
+                Response::Properties { doc, result } => self.properties_received(doc, result),
+                Response::Relocated { doc, to, result } => self.relocated(doc, to, result),
                 Response::PageText { doc, page, result } => self.text_received(doc, page, result),
                 Response::AnnotCount { doc, page, result } => {
                     self.annotation_counted(doc, page, result)

@@ -164,6 +164,33 @@ impl PdfService {
         );
     }
 
+    /// Asks for the properties of an open document (answer: [`Response::Properties`]).
+    pub fn properties(&self, doc: DocId) {
+        self.send(
+            Request::Properties { doc },
+            Priority::Normal,
+            CancelToken::default(),
+        );
+    }
+
+    /// The answer to [`relocate`](Self::relocate) came: the file of the document is `path` now
+    /// (the service keeps the path for the jobs that read the file on a thread of their own).
+    pub fn relocated(&self, doc: DocId, path: PathBuf) {
+        if let Some(source) = self.sources.borrow_mut().get_mut(&doc) {
+            source.0 = path;
+        }
+    }
+
+    /// Moves the file of an open document (rename, move): answer [`Response::Relocated`]. The
+    /// worker lets go of the file, moves it and reads it from the new place.
+    pub fn relocate(&self, doc: DocId, to: PathBuf) {
+        self.send(
+            Request::Relocate { doc, to },
+            Priority::High,
+            CancelToken::default(),
+        );
+    }
+
     /// Asks for the text of a page (Normal priority: the user is selecting or looking at hits).
     pub fn page_text(&self, doc: DocId, page: usize) -> CancelToken {
         let cancel = CancelToken::default();
@@ -587,6 +614,15 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
         Request::Outline { doc } => Some(Response::Outline {
             doc: *doc,
             result: b.outline(*doc),
+        }),
+        Request::Properties { doc } => Some(Response::Properties {
+            doc: *doc,
+            result: b.properties(*doc),
+        }),
+        Request::Relocate { doc, to } => Some(Response::Relocated {
+            doc: *doc,
+            to: to.clone(),
+            result: b.relocate(*doc, to),
         }),
         Request::PageText { doc, page } => Some(Response::PageText {
             doc: *doc,

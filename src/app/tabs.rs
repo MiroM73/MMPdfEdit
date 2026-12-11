@@ -119,6 +119,7 @@ impl App {
         let mut select = None;
         let mut close = None;
         let mut moved = None;
+        let mut menu = None;
         // All tabs in alphabetical order (the strip itself keeps the opening order).
         let mut sorted: Vec<(usize, String)> = self
             .tabs
@@ -201,6 +202,11 @@ impl App {
                             if r.middle_clicked() {
                                 close = Some(i);
                             }
+                            r.context_menu(|ui| {
+                                if let Some(cmd) = self.tab_menu(ui, i) {
+                                    menu = Some((i, cmd));
+                                }
+                            });
                             if r.drag_stopped() {
                                 dragged = Some(i);
                             }
@@ -226,7 +232,9 @@ impl App {
                     });
                 });
         });
-        if let Some(i) = close {
+        if let Some((i, cmd)) = menu {
+            self.run_tab_command(ui.ctx(), i, cmd);
+        } else if let Some(i) = close {
             self.request_close_tab(i);
         } else if let Some((from, to)) = moved {
             self.move_tab(from, to);

@@ -116,7 +116,7 @@ impl App {
             Some(true) => {
                 let res = fileassoc::register(&t!("assoc.type_name"));
                 self.info(match res {
-                    Ok(()) => match fileassoc::first_not_ours(&fileassoc::info().exts) {
+                    Ok(()) => match fileassoc::other_program(&fileassoc::info().exts) {
                         None => t!("assoc.registered"),
                         Some(other) => {
                             // Windows keeps the user's earlier choice: lead to the real switch.

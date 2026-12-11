@@ -856,6 +856,18 @@ The user's view is in `docs/saving.md`.
   temporary file is renamed into place, or kept and named in the message.
 - **Moved** (`PdfService::moved`): after a write the service and the worker learn path and stamp. A document
   that is not edited is reopened from the new file; an edited one is in memory.
+- **Tab menu** (#87, `app/tabmenu.rs`, `dialogs/docprops.rs`, `pdf/fileinfo.rs`): right click on a tab returns a
+  `TabCmd` for *that* tab, run after the strip is drawn. **Rename / Move** are a worker job (`PdfService::relocate`,
+  `PdfBackend::relocate`, `Response::Relocated`): PDFium keeps a file it reads open and Windows does not rename an
+  open file, so the worker drops the document, `fileinfo::move_file` renames (copy + delete across drives, never over
+  an existing file) and the document is read from the new place again (an edited one is re-made from memory first).
+  The UI then updates the tab (`path`, `lexical`, `canonical`), recent files, `edit.stamp` and the session, and tells
+  the service (`PdfService::relocated`). Blocked (with a hint) when the document has unsaved changes, is recovered,
+  saved, printed or not open yet (`relocate_blocked`); `DocTab::relocating` guards the time in between.
+  **Duplicate** = `start_copy_full(.., open = true)`: the copy-with-changes path of *Save a Cleaned Copy*, opened in a
+  tab when written (the one-tab-per-file rule stays). **Properties** (`PdfBackend::properties`, `Response::Properties`)
+  reads the Info entries, version and file size on the worker; dates through `fileinfo::pdf_date_text`; read-only
+  (editing: #91). Open folder uses `explorer /select,"<path>"` through `raw_arg` (quoting by hand).
 - **Closing** (`app/saving.rs`, `dialogs/unsaved.rs`): `request_close_tab` is for the user's paths, `close_tab`
   stays for internal ones (tabs without a document). `guard_window_close` cancels the viewport's close request
   while something is unsaved or being written; the updater restarts through the same flow. `advance_closing`
