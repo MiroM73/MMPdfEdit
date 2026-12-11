@@ -63,8 +63,10 @@ of the file would be invalid and the program asks first). The file may not be a 
   first field; the password that opens the file is not enough, also for a file that opens without a password (only
   restrictions): its owner password is still asked for. The window opens again with a message when it was wrong.
 - The permissions are honoured by the readers that respect them. This program respects annotations, form filling and
-  page operations when it opens such a file, **not yet printing and copying** (#81). A password to open is what really
-  keeps others out.
+  page operations, **printing** (File → Print and `--print` are refused) and **copying text and pictures** (Ctrl+C,
+  Export Images, `--convert png|jpg|txt`) when it opens such a file; a document opened with its owner password is
+  not restricted. Searching stays allowed, "print in high quality" is not told apart from "print", and the OCR
+  (Convert → OCR…) and the searchable copy are not blocked. A password to open is what really keeps others out.
 - Nothing is stored: the passwords live in the window and in the thread that writes the file and are wiped when the
   window is closed or the copy starts.
 

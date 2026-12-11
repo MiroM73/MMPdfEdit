@@ -300,6 +300,10 @@ impl PdfBackend for PdfiumBackend {
             )
         });
         let labels = page_labels(&document);
+        let (may_print, may_copy) = (
+            document.permissions().print_bit(),
+            document.permissions().copy_bit(),
+        );
         self.pictures.forget(doc);
         self.docs.insert(doc, document);
         self.sources.insert(
@@ -317,6 +321,8 @@ impl PdfBackend for PdfiumBackend {
             pages,
             has_form,
             xfa,
+            may_print,
+            may_copy,
             labels,
         })
     }
@@ -870,6 +876,30 @@ trailer<</Root 1 0 R/Size 6>>
         backend.open(6, &path, None).unwrap();
         let permissions = backend.docs.get(&6).unwrap().permissions();
         assert!(permissions.annotation_bit());
+        // Printing and copying (#81), also with AES-256: allowed by default, forbidden when
+        // switched off, everything allowed again with the owner password.
+        let no_print_copy = clean_with(
+            &plain,
+            None,
+            None,
+            &security(
+                "",
+                Some((
+                    "",
+                    "majitel",
+                    Permissions::all() - Permissions::PRINTABLE - Permissions::COPYABLE,
+                )),
+            ),
+        )
+        .unwrap()
+        .bytes;
+        let path = make("sec-no-print", &no_print_copy);
+        let info = backend.open(7, &path, None).unwrap();
+        assert!(!info.may_print && !info.may_copy);
+        let info = backend.open(8, &path, Some("majitel")).unwrap();
+        assert!(info.may_print && info.may_copy);
+        let info = backend.open(9, &make("sec-plain", &plain), None).unwrap();
+        assert!(info.may_print && info.may_copy);
     }
 
     /// Needs `pdfium.dll` (skipped without it): no password and a wrong one are reported as

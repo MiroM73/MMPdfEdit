@@ -83,6 +83,20 @@ impl<'a> PdfPermissions<'a> {
             .contains(FpdfPermissions::CAN_ANNOTATE_AND_FORM_FILL_BIT_6)
     }
 
+    /// MM PdfEdit patch (#81): the "print" bit (3). With the owner password PDFium reports every
+    /// permission as granted. Also right for AES-256 files.
+    pub fn print_bit(&self) -> bool {
+        self.get_permissions_bits()
+            .contains(FpdfPermissions::CAN_PRINT_BIT_3)
+    }
+
+    /// MM PdfEdit patch (#81): the "copy text and graphics" bit (5). The accessibility bit (10) is
+    /// not a reason to allow copying.
+    pub fn copy_bit(&self) -> bool {
+        self.get_permissions_bits()
+            .contains(FpdfPermissions::CAN_EXTRACT_TEXT_AND_GRAPHICS_BIT_5)
+    }
+
     /// MM PdfEdit patch: may form fields be filled in (#15): "fill in forms" (bit 9) or the
     /// "add or modify annotations" bit, which includes it. Also right for AES-256 files.
     pub fn form_fill_bit(&self) -> bool {

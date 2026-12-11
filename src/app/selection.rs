@@ -200,6 +200,10 @@ impl App {
         let Some(doc) = self.doc() else {
             return;
         };
+        if doc.copy_denied {
+            self.info(t!("status.copy_denied"));
+            return;
+        }
         let Some(selection) = doc.selection else {
             return;
         };

@@ -555,3 +555,6 @@ cli.opt.ocr_lang = jazyk pre --convert ocr (značka nainštalovaného jazyka OCR
 cli.convert.no_ocr = Nie je nainštalovaný žiadny jazyk OCR.
 cli.convert.ocr_language = Jazyk OCR "{language}" nie je nainštalovaný.
 cli.convert.same_file = Kópia s vyhľadateľným textom by prepísala samotný súbor: zadajte iný --output.
+status.copy_denied = Oprávnenia tohto dokumentu nedovoľujú kopírovať jeho text.
+print.err.denied = Oprávnenia tohto dokumentu nedovoľujú jeho tlač.
+convert.err.denied = Oprávnenia tohto dokumentu nedovoľujú získať jeho text alebo obrázky.

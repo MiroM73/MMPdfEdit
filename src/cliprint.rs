@@ -80,7 +80,14 @@ fn print_file(
     let pages = loop {
         match next(pdf)? {
             Response::Unavailable(e) => return Err(e),
-            Response::Opened { doc: d, result, .. } if d == doc => break result?.pages.len(),
+            Response::Opened { doc: d, result, .. } if d == doc => {
+                let info = result?;
+                if !info.may_print {
+                    pdf.close(doc);
+                    return Err(PdfError::Failed(t!("print.err.denied")));
+                }
+                break info.pages.len();
+            }
             _ => {}
         }
     };

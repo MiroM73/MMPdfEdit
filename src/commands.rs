@@ -171,6 +171,9 @@ pub struct CommandState {
     pub can_save: bool,
     /// The permissions of the document allow changing its pages (#16).
     pub pages_allowed: bool,
+    /// The permissions of the document forbid printing / copying (#81).
+    pub print_denied: bool,
+    pub copy_denied: bool,
     /// There is a change to undo / redo.
     pub can_undo: bool,
     pub can_redo: bool,
@@ -257,7 +260,12 @@ fn has_document(s: &CommandState) -> bool {
 
 /// Printing needs a document and the Windows print system.
 fn can_print(s: &CommandState) -> bool {
-    s.has_document && cfg!(windows)
+    s.has_document && cfg!(windows) && !s.print_denied
+}
+
+/// Pictures of the pages are "copying text and graphics" (#81).
+fn can_export(s: &CommandState) -> bool {
+    s.has_document && !s.copy_denied
 }
 
 fn has_tab(s: &CommandState) -> bool {
@@ -449,7 +457,7 @@ pub const COMMANDS: &[Command] = &[
         Tab::Convert,
         "group.export",
         None,
-        has_document,
+        can_export,
         None,
         Action::ExportImages,
     ),

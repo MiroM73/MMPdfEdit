@@ -50,6 +50,8 @@ impl PdfBackend for MockBackend {
             ],
             has_form: false,
             xfa: false,
+            may_print: true,
+            may_copy: true,
             labels: Vec::new(),
         })
     }

@@ -24,6 +24,8 @@ impl App {
             can_save: self
                 .doc()
                 .is_some_and(|d| d.edit.unsaved() && !self.saving.busy(d.id)),
+            print_denied: self.doc().is_some_and(|d| d.print_denied),
+            copy_denied: self.doc().is_some_and(|d| d.copy_denied),
             pages_allowed: self.doc().is_some_and(|d| d.edit.pages_allowed),
             can_undo: self.doc().is_some_and(|d| d.edit.can_undo()),
             can_redo: self.doc().is_some_and(|d| d.edit.can_redo()),

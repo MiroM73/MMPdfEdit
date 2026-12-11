@@ -94,6 +94,10 @@ pub struct DocInfo {
     pub has_form: bool,
     /// The form is an XFA form (Adobe LiveCycle), which this program cannot show (#79).
     pub xfa: bool,
+    /// The permissions of the file allow printing and copying text and pictures (#81); the owner
+    /// password allows everything.
+    pub may_print: bool,
+    pub may_copy: bool,
     /// The label of every page (`/PageLabels`, #80); empty when no page has one of its own.
     pub labels: Vec<String>,
 }

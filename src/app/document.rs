@@ -76,6 +76,9 @@ pub(in crate::app) struct DocView {
     pub scripts: bool,
     /// The form is an XFA form the program does not show (#79); the status bar marks it.
     pub xfa: bool,
+    /// The permissions of the file forbid printing / copying (#81).
+    pub print_denied: bool,
+    pub copy_denied: bool,
 }
 
 impl DocView {
@@ -313,6 +316,8 @@ impl DocView {
             has_form: false,
             scripts: false,
             xfa: false,
+            print_denied: false,
+            copy_denied: false,
         }
     }
 }
@@ -539,6 +544,8 @@ impl App {
                 doc.has_form = info.has_form;
                 let xfa = info.xfa;
                 doc.xfa = xfa;
+                doc.print_denied = !info.may_print;
+                doc.copy_denied = !info.may_copy;
                 doc.pane.labels = info.labels;
                 doc.edit.restored = tab.restored.is_some();
                 if tab.page > 0 {

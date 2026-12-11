@@ -555,3 +555,6 @@ cli.opt.ocr_lang = language of --convert ocr (the tag of an installed OCR langua
 cli.convert.no_ocr = No OCR language is installed.
 cli.convert.ocr_language = The OCR language "{language}" is not installed.
 cli.convert.same_file = The searchable copy would replace the file itself: give another --output.
+status.copy_denied = The permissions of this document do not allow copying its text.
+print.err.denied = The permissions of this document do not allow printing it.
+convert.err.denied = The permissions of this document do not allow extracting its text or pictures.
