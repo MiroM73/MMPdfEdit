@@ -56,6 +56,12 @@ impl App {
                 .on_hover_text(t!("status.form_scripts"));
             ui.separator();
         }
+        // An XFA form (#79): the program shows its AcroForm fallback.
+        if self.doc().is_some_and(|d| d.xfa) {
+            ui.add(egui::Label::new(t!("status.xfa_short")).truncate())
+                .on_hover_text(t!("status.form_xfa"));
+            ui.separator();
+        }
         let message = self.status_info.as_ref().map(|(s, _)| s.as_str());
         let warning = self.elevated.then(|| t!("warn.elevated"));
         // A message and the warning that do not fit side by side: the warning becomes an icon.

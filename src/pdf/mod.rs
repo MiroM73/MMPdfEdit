@@ -92,6 +92,8 @@ pub struct DocInfo {
     pub pages: Vec<PageSize>,
     /// The document has an AcroForm (form fields to fill, #15).
     pub has_form: bool,
+    /// The form is an XFA form (Adobe LiveCycle), which this program cannot show (#79).
+    pub xfa: bool,
     /// The label of every page (`/PageLabels`, #80); empty when no page has one of its own.
     pub labels: Vec<String>,
 }

@@ -62,8 +62,8 @@ Released in v0.1.0; the leftovers #40, #51 and #52 were done in v0.5.2.
 | #58 | Opening a file on an unreachable share blocks the PDF worker for ~20 s (all tabs stop loading) | done |
 | #59 | Status bar: long messages run under the page navigation and zoom controls | done |
 
-## Phase 2 – writing and page order (done, released in v0.5.1)
-The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0.5.0). With #67 and #70 (v0.5.1) the phase is done; the follow-ups #72 and #75–#77 are done; the rest of the form ideas moved to *Later* (#78, #79).
+## Phase 2 – writing and page order (done, released in v0.5.1 and v0.6.0)
+The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0.5.0). With #67 and #70 (v0.5.1) the phase is done; the follow-ups #72 and #75–#77 are done (v0.6.0), #79 too; the rest of the form ideas moved to *Later* (#78).
 
 | Issue | What | Status |
 |-------|------|--------|
@@ -79,6 +79,7 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #75 | Forms: multi-select list boxes, visible combo arrow, keyboard use of buttons, fields with Select Text | done – follow-up of #15 |
 | #76 | Forms: tell the user that a form has scripts the program does not run | done – follow-up of #15 |
 | #77 | Forms: rotated widgets and fields of turned pages | done – follow-up of #15 |
+| #79 | Forms: XFA forms – detect and tell the user (rendering is not planned) | done – follow-up of #15 |
 | #41 | Printing: filled form fields on paper (flattened print copy instead of `FPDF_FFLDraw`) | done (v0.5.0) |
 | #16 | Page organisation: insert, delete, extract, move (drag in Thumbnails), rotate (plan: `docs/issues/15-page-organisation.md`) | done (v0.4.0) |
 | #60 | Save a cleaned copy without deleted and replaced content | done (v0.4.0) |
@@ -110,7 +111,6 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #27 | Run PDFium in a separate process (a crash or hang affects only one document) | open |
 | #64 | Reduce the memory an edited document takes (measured after #16: copying pages is not what costs) | later |
 | #78 | Forms: common Acrobat format and calculate scripts without a script engine (split off #76) | later |
-| #79 | Forms: XFA forms – detect, tell the user, maybe render (split off #77) | later |
 | #80 | Page box and Thumbnails: show page labels ("iii" instead of 3) | done |
 | #55 | Find: some regular expressions are still quadratic, long pages searched only in part (bounded since #54) | open |
 

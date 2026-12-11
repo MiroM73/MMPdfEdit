@@ -52,4 +52,5 @@ printed. Measured with "Microsoft Print to PDF" (test `form_fields_print_without
   Acrobat patterns without a script engine is #78; an embedded engine is not planned (size and safety).
 - A document whose permissions forbid *filling in forms* (and annotations) is shown read-only.
 - XFA forms (Adobe LiveCycle) are not supported: PDFium does not support XFA, so such a document shows what its AcroForm
-  fallback says (often "please open this file in Adobe Reader"). Documented limit; detecting it is #79 (later).
+  fallback says (often "please open this file in Adobe Reader"). Documented limit; the program recognises such a document and says so: the status bar shows **⚠ XFA form** (hover: what it means) and the
+  same is told once when the document is opened (#79). Rendering the XFA layout is not planned.

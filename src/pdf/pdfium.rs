@@ -292,6 +292,13 @@ impl PdfBackend for PdfiumBackend {
         let has_form = document
             .form()
             .is_some_and(|f| f.form_type() == PdfFormType::Acrobat);
+        // PDFium reports an XFA form from `/AcroForm /XFA` alone (also in a build without XFA).
+        let xfa = document.form().is_some_and(|f| {
+            matches!(
+                f.form_type(),
+                PdfFormType::XfaFull | PdfFormType::XfaForeground
+            )
+        });
         let labels = page_labels(&document);
         self.pictures.forget(doc);
         self.docs.insert(doc, document);
@@ -309,6 +316,7 @@ impl PdfBackend for PdfiumBackend {
         Ok(DocInfo {
             pages,
             has_form,
+            xfa,
             labels,
         })
     }
@@ -730,6 +738,35 @@ trailer<</Root 1 0 R/Size 6>>
 trailer<</Root 1 0 R/Size 5/Encrypt 4 0 R/ID[<000102030405060708090A0B0C0D0E0F><000102030405060708090A0B0C0D0E0F>]>>
 %%EOF
 ";
+
+    /// A form with an `/AcroForm /XFA` entry (#79); PDFium rebuilds the missing cross-reference table.
+    const XFA_PDF: &str = "%PDF-1.7
+1 0 obj<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[]/XFA[(template) 5 0 R]>>>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]>>endobj
+5 0 obj<</Length 6>>stream
+<xdp/>
+endstream endobj
+trailer<</Root 1 0 R/Size 6>>
+%%EOF
+";
+
+    /// Needs `pdfium.dll` (skipped without it): an XFA form is recognised, a plain file is not.
+    #[test]
+    fn xfa_form_is_recognised() {
+        let _engine = lock_engine();
+        let mut backend = match PdfiumBackend::load() {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("skipped, no PDFium: {e}");
+                return;
+            }
+        };
+        let xfa = write_temp("xfa", XFA_PDF);
+        assert!(backend.open(1, &xfa, None).unwrap().xfa);
+        let plain = write_temp("plain-xfa", MINIMAL_PDF);
+        assert!(!backend.open(2, &plain, None).unwrap().xfa);
+    }
 
     /// Needs `pdfium.dll` (skipped without it): no password and a wrong one are reported as
     /// `PdfError::Password`, the right one (user or owner) opens the file.

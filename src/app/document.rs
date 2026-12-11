@@ -74,6 +74,8 @@ pub(in crate::app) struct DocView {
     pub has_form: bool,
     /// The form has scripts the program does not run (#76); the status bar marks it.
     pub scripts: bool,
+    /// The form is an XFA form the program does not show (#79); the status bar marks it.
+    pub xfa: bool,
 }
 
 impl DocView {
@@ -310,6 +312,7 @@ impl DocView {
             count_waiting: None,
             has_form: false,
             scripts: false,
+            xfa: false,
         }
     }
 }
@@ -526,6 +529,8 @@ impl App {
                 let thumbs = self.cfg.thumb_cache_mb as usize * 1024 * 1024;
                 let mut doc = DocView::new(id, info.pages, cache, thumbs);
                 doc.has_form = info.has_form;
+                let xfa = info.xfa;
+                doc.xfa = xfa;
                 doc.pane.labels = info.labels;
                 doc.edit.restored = tab.restored.is_some();
                 if tab.page > 0 {
@@ -538,6 +543,9 @@ impl App {
                 if restored {
                     // The records of its changes and Save need the session.
                     self.prepare_session(id);
+                }
+                if xfa {
+                    self.info(t!("status.form_xfa"));
                 }
                 return;
             }
