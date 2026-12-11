@@ -62,6 +62,15 @@ pub fn base_title() -> String {
     format!("MM PdfEdit v{}", env!("CARGO_PKG_VERSION"))
 }
 
+/// Window title: the program first (it stays readable when a long document name is cut off),
+/// then the active document.
+pub fn window_title(document: Option<String>) -> String {
+    match document {
+        Some(name) => format!("{} – {name}", base_title()),
+        None => base_title(),
+    }
+}
+
 pub struct App {
     cfg: Config,
     /// Settings changed since the last write.
@@ -334,10 +343,7 @@ impl App {
 
     /// The window title names the active document.
     fn update_title(&mut self, ctx: &egui::Context) {
-        let title = match self.tabs.get(self.active) {
-            Some(tab) => format!("{} – {}", tab.marked_name(tab.name()), base_title()),
-            None => base_title(),
-        };
+        let title = window_title(self.tabs.get(self.active).map(|t| t.marked_name(t.name())));
         if title != self.title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
             self.title = title;
@@ -413,5 +419,17 @@ impl eframe::App for App {
         self.save_config(true);
         self.save_session_at_exit();
         self.recovery_exit();
+    }
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::*;
+
+    #[test]
+    fn the_program_name_comes_before_the_document() {
+        assert_eq!(window_title(None), base_title());
+        let t = window_title(Some("a long name.pdf".into()));
+        assert_eq!(t, format!("{} – a long name.pdf", base_title()));
     }
 }

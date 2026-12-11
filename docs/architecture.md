@@ -568,6 +568,10 @@ HDC printing and page handles).
   worker. A password-protected file is an error (no prompt). Not Windows: a clean error.
 - **`src/fileassoc.rs`** (from RusTrace): pure registry-value builder + `classify` / `decide` (tested everywhere) and
   the `unsafe extern "system"` advapi32 / shell32 calls (`os` module, Windows); a stub `other` module keeps the UI
+  code free of `cfg`. After *Set as the default app* the window re-reads the state (`first_not_ours`): when Windows
+  keeps another program (its `UserChoice` cannot be replaced) the message says so and the Windows settings page is
+  opened; the state is re-read every 2 s while the window is open; a warning is shown when running elevated.
+  The window title is `window_title` (program first, then the active document).
   code free of `cfg`. `src/app/dialogs/assoc.rs` is the tool window (`Config::assoc_window`); the command is
   `help.default_app` (enabled on Windows only). The registry test works in `HKCU\Software\MMPdfEditTest-<pid>` and
   removes it.

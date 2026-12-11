@@ -31,6 +31,7 @@ impl App {
         let before = state.clone();
         let mut action = None;
         let mut settings_err = None;
+        let elevated = self.elevated;
         window.show(ctx, native, &spec, &mut state, |ui| {
             ui.add(egui::Label::new(t!("assoc.intro")).wrap());
             ui.add_space(6.0);
@@ -71,6 +72,13 @@ impl App {
                 ui.add_space(4.0);
                 ui.colored_label(ORANGE, t!("assoc.other_copy", command = cmd));
             }
+            if elevated {
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(egui::RichText::new(t!("assoc.elevated")).color(ORANGE))
+                        .wrap(),
+                );
+            }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 if ui.button(format!("✔ {}", t!("assoc.register"))).clicked() {
@@ -108,7 +116,16 @@ impl App {
             Some(true) => {
                 let res = fileassoc::register(&t!("assoc.type_name"));
                 self.info(match res {
-                    Ok(()) => t!("assoc.registered"),
+                    Ok(()) => match fileassoc::first_not_ours(&fileassoc::info().exts) {
+                        None => t!("assoc.registered"),
+                        Some(other) => {
+                            // Windows keeps the user's earlier choice: lead to the real switch.
+                            if let Err(e) = fileassoc::open_default_apps_settings() {
+                                settings_err = Some(e.to_string());
+                            }
+                            t!("assoc.registered_other", prog = other)
+                        }
+                    },
                     Err(e) => t!("assoc.failed", error = e),
                 });
             }
@@ -129,8 +146,22 @@ impl App {
         }
         self.cfg.assoc_window = state;
         // Keep the state while the window is open (refreshed after a change).
-        self.assoc = window.is_open().then(|| {
-            if action.is_some() {
+        let open = window.is_open();
+        // The user switches the default in the Windows settings: re-read the state now and then.
+        let stale = open && {
+            thread_local!(static LAST: std::cell::Cell<f64> = const { std::cell::Cell::new(0.0) });
+            let now = ctx.input(|i| i.time);
+            ctx.request_repaint_after(Duration::from_secs(2));
+            LAST.with(|last| {
+                let stale = now - last.get() >= 2.0;
+                if stale || action.is_some() {
+                    last.set(now);
+                }
+                stale
+            })
+        };
+        self.assoc = open.then(|| {
+            if action.is_some() || stale {
                 fileassoc::info()
             } else {
                 info
