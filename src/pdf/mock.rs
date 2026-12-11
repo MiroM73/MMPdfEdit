@@ -157,6 +157,7 @@ impl PdfBackend for MockBackend {
             reorganised: None,
             pages: vec![0],
             meta: Vec::new(),
+            info: None,
         })
     }
 

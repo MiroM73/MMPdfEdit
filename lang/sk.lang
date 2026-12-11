@@ -691,3 +691,5 @@ tabmenu.trashed = Súbor bol presunutý do Koša: {path}
 tabmenu.trash_cancelled = Súbor sa nepresunul; je znova otvorený.
 tabmenu.trash_failed = Súbor sa nepodarilo presunúť do Koša: {error}
 tabmenu.windows_only = Funguje len vo Windows.
+props.apply = Použiť
+props.apply_hint = Zmeň niektorú hodnotu.

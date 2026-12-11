@@ -871,6 +871,13 @@ The user's view is in `docs/saving.md`.
   `FOF_ALLOWUNDO | FOF_WANTNUKEWARNING`; 64-bit Windows only, stubs elsewhere). Trash closes the tab, sends
   `Request::Release` (answered by `Response::Released` after the worker closed the document) and only then moves the file
   (`App::trashing`); on failure the file is opened again.
+- **Document information** (#91, `pdf/edit/info.rs`): `EditOp::Info(InfoFields)` → `EditSession::apply_info` keeps the
+  current and the file's values; `tail()` writes `/Info` (same object when indirect, else a new one named by the
+  trailer) and, when the catalog has `/Metadata`, the packet (dc:title / dc:creator / dc:description / pdf:Keywords /
+  xmp:ModifyDate, element or attribute form; the stream is written without a filter). The worker reads the document
+  again (`rebuild`), the answer `Edited::info` (an `InfoChange` with base / before / after) is a `Step` of the history
+  (`Step::info`); `DocEdit::info` is `None` while it equals the file's, so undoing everything is clean again.
+  The Properties window re-asks the worker after an answer and the tab title (`DocView::title`) follows.
   **Duplicate** = `start_copy_full(.., open = true)`: the copy-with-changes path of *Save a Cleaned Copy*, opened in a
   tab when written (the one-tab-per-file rule stays). **Properties** (`PdfBackend::properties`, `Response::Properties`)
   reads the Info entries, version and file size on the worker; dates through `fileinfo::pdf_date_text`; read-only

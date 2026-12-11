@@ -691,3 +691,5 @@ tabmenu.trashed = The file was moved to the Recycle Bin: {path}
 tabmenu.trash_cancelled = The file was not moved; it is open again.
 tabmenu.trash_failed = The file could not be moved to the Recycle Bin: {error}
 tabmenu.windows_only = This works on Windows only.
+props.apply = Apply
+props.apply_hint = Change a value to enable this.

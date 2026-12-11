@@ -28,6 +28,7 @@ use crate::pdf::markup;
 mod clean;
 mod fields;
 mod import;
+mod info;
 mod labels;
 mod ocrlayer;
 mod pages;
@@ -41,6 +42,7 @@ pub use clean::clean;
 pub use clean::clean_with;
 pub use clean::rewrite;
 pub use import::{ImportSet, Source};
+pub use info::{InfoChange, InfoFields};
 pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};
 use scan::{Scanner, scan};
@@ -328,6 +330,8 @@ pub enum EditOp {
     },
     /// See [`EditSession::hide`].
     Hide(Option<AnnotKey>),
+    /// See [`EditSession::apply_info`] (#91).
+    Info(InfoFields),
 }
 
 /// What a request did.
@@ -341,6 +345,8 @@ pub struct Edited {
     pub pages: Vec<usize>,
     /// Author and time of the annotations the changes left.
     pub meta: Vec<(AnnotKey, Meta)>,
+    /// Set by [`EditOp::Info`].
+    pub info: Option<Box<InfoChange>>,
 }
 
 /// A password on its way from the worker to the thread that reads the file again; it is never
@@ -484,6 +490,9 @@ pub struct EditSession {
     certified: bool,
     /// `/T` of the annotations made from now on.
     author: String,
+    /// The document information as the file has it, and as it is now (#91).
+    base_info: InfoFields,
+    info: InfoFields,
 }
 
 impl fmt::Debug for EditSession {
@@ -507,6 +516,7 @@ impl EditSession {
             return Err(EditError::Damaged);
         }
         let certified = parse::certified_against_annotations(&doc);
+        let base_info = info::read(&doc);
         let (pages, entries) = scan(&doc)?;
         // New annotations are numbered after those of the file.
         let next_key = entries.keys().next_back().map_or(1, |key| key + 1);
@@ -530,7 +540,20 @@ impl EditSession {
             next_key,
             certified,
             author: String::new(),
+            info: base_info.clone(),
+            base_info,
         })
+    }
+
+    /// Changes the document information (#91). Applying `before` of the answer undoes it.
+    pub fn apply_info(&mut self, new: &InfoFields) -> InfoChange {
+        let after = new.cleaned();
+        let before = std::mem::replace(&mut self.info, after.clone());
+        InfoChange {
+            base: self.base_info.clone(),
+            before,
+            after,
+        }
     }
 
     /// The file as it was read.
@@ -751,7 +774,9 @@ impl EditSession {
     /// Whether anything differs from the base.
     #[cfg(test)] // the UI compares with what was saved last (`editing.rs`)
     pub fn is_dirty(&self) -> bool {
-        self.pages_changed() || self.entries.values().any(|e| e.current != e.original)
+        self.pages_changed()
+            || self.info != self.base_info
+            || self.entries.values().any(|e| e.current != e.original)
     }
 
     /// Leaves one annotation out of the updates (its text is being edited on screen), or none.
@@ -1075,7 +1100,13 @@ impl EditSession {
         // The pages differ from the file: another set or order needs a new tree, a turn only the
         // page.
         let rebuilt_tree = !self.state.order.iter().copied().eq(0..self.base_pages);
-        if written.is_empty() && touched.is_empty() && !rebuilt_tree && self.state.turn.is_empty() {
+        let info_changed = self.info != self.base_info;
+        if written.is_empty()
+            && touched.is_empty()
+            && !rebuilt_tree
+            && self.state.turn.is_empty()
+            && !info_changed
+        {
             return Ok(Tail::default());
         }
 
@@ -1175,6 +1206,9 @@ impl EditSession {
         }
         for (slot, dict) in dicts {
             update.set_object(self.pages[slot].id, dict);
+        }
+        if info_changed {
+            info::write(&mut update, self.inc.get_prev_documents(), &self.info);
         }
 
         self.inc.new_document = update;
@@ -1336,6 +1370,10 @@ fn field_value_fits(field: &crate::pdf::annot::Field) -> bool {
 #[cfg(test)]
 #[path = "edit_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "edit_info_tests.rs"]
+mod info_tests;
 
 #[cfg(test)]
 #[path = "edit_page_tests.rs"]

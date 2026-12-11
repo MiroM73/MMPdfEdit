@@ -1,7 +1,10 @@
 //! The windows of the tab menu (#87): Rename and Document Properties (tool windows).
 
+use crate::app::edits::message;
 use crate::app::native_window::{ToolSpec, ToolWindow};
+use crate::app::tabmenu::PropertiesState;
 use crate::app::*;
+use crate::editing::Phase;
 use crate::pdf::fileinfo;
 
 impl App {
@@ -57,7 +60,7 @@ impl App {
     }
 
     pub(in crate::app) fn properties_window(&mut self, ctx: &egui::Context) {
-        let Some(state) = self.properties.take() else {
+        let Some(mut state) = self.properties.take() else {
             return;
         };
         let native = self.cfg.separate_windows && !ctx.embed_viewports();
@@ -71,6 +74,7 @@ impl App {
         let mut geometry = std::mem::take(&mut self.cfg.properties_window);
         let before = geometry.clone();
         let mut open_folder = false;
+        let mut apply = false;
         window.show(ctx, native, &spec, &mut geometry, |ui| {
             let name = state
                 .path
@@ -100,10 +104,12 @@ impl App {
                         Some(Ok(p)) => {
                             let size = p.file_size.map(size_text).unwrap_or_default();
                             row(ui, &t!("props.file_size"), &size);
-                            row(ui, &t!("props.title_field"), &p.title);
-                            row(ui, &t!("props.author"), &p.author);
-                            row(ui, &t!("props.subject"), &p.subject);
-                            row(ui, &t!("props.keywords"), &p.keywords);
+                            if let Some(f) = state.fields.as_mut() {
+                                edit_row(ui, &t!("props.title_field"), &mut f.title);
+                                edit_row(ui, &t!("props.author"), &mut f.author);
+                                edit_row(ui, &t!("props.subject"), &mut f.subject);
+                                edit_row(ui, &t!("props.keywords"), &mut f.keywords);
+                            }
                             row(ui, &t!("props.producer"), &p.producer);
                             row(ui, &t!("props.application"), &p.creator);
                             row(ui, &t!("props.version"), &p.version);
@@ -122,7 +128,28 @@ impl App {
                         row(ui, &t!("props.page_size"), &fileinfo::page_size_text(w, h));
                     }
                 });
+            if let (Some(Ok(p)), Some(f)) = (&state.result, &state.fields) {
+                let same = f.cleaned()
+                    == crate::pdf::edit::InfoFields {
+                        title: p.title.clone(),
+                        author: p.author.clone(),
+                        subject: p.subject.clone(),
+                        keywords: p.keywords.clone(),
+                    };
+                ui.add_space(6.0);
+                apply = ui
+                    .add_enabled(
+                        !same && state.queued.is_none(),
+                        egui::Button::new(t!("props.apply")),
+                    )
+                    .on_disabled_hover_text(t!("props.apply_hint"))
+                    .clicked();
+            }
         });
+        if apply && let Some(fields) = state.fields.clone() {
+            self.apply_info(&mut state, fields);
+        }
+        self.send_queued_info(&mut state);
         if open_folder
             && let Some(dir) = state.path.parent()
             && let Err(e) = open::that_detached(dir)
@@ -136,6 +163,59 @@ impl App {
         self.properties = window.is_open().then_some(state);
         self.properties_win = window;
     }
+}
+
+impl App {
+    /// Properties → Apply: asks for the new entries; a document that is not prepared for editing
+    /// yet is prepared first (the request goes when it is ready).
+    fn apply_info(&mut self, state: &mut PropertiesState, fields: crate::pdf::edit::InfoFields) {
+        let id = state.doc;
+        let Some(doc) = self.doc_by_id(id) else {
+            return;
+        };
+        if let Some(error) = doc.edit.failure.as_ref() {
+            let text = message(error);
+            self.info(text);
+            return;
+        }
+        if !doc.edit.pages_allowed {
+            self.info(t!("edit.error.pages_forbidden"));
+            return;
+        }
+        if doc.edit.phase == Phase::Ready {
+            if !doc.edit.request_info(fields) {
+                self.info(t!("edit.error.busy"));
+            }
+        } else {
+            state.queued = Some(fields);
+            self.prepare_session(id);
+        }
+    }
+
+    fn send_queued_info(&mut self, state: &mut PropertiesState) {
+        if state.queued.is_none() {
+            return;
+        }
+        let Some(doc) = self.doc_by_id(state.doc) else {
+            state.queued = None;
+            return;
+        };
+        if let Some(error) = doc.edit.failure.as_ref() {
+            let text = message(error);
+            state.queued = None;
+            self.info(text);
+        } else if doc.edit.phase == Phase::Ready
+            && let Some(fields) = state.queued.take()
+        {
+            doc.edit.request_info(fields);
+        }
+    }
+}
+
+fn edit_row(ui: &mut egui::Ui, label: &str, value: &mut String) {
+    ui.label(egui::RichText::new(label).weak());
+    ui.add(egui::TextEdit::singleline(value).desired_width(260.0));
+    ui.end_row();
 }
 
 fn size_text(bytes: u64) -> String {

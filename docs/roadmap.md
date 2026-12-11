@@ -132,7 +132,7 @@ Small things the owner found while using the program, and the follow-ups of #87 
 | – | #84 | Default app: the message told success while Windows kept the other program | re-read the state, open the Windows settings, refresh while the window is open | no | done (not released yet) |
 | – | #88 | Context menu on the document page | menu built from the command registry (`PAGE_MENU`) | no | done (not released yet) |
 | – | #87 | Context menu on the tab of an open document | worker `relocate` for Rename / Move; Duplicate = copy + open; read-only Properties | yes (done) | done (not released yet) |
-| 1 | #91 | Edit Title / Author / Subject / Keywords in Document Properties | new `EditOp` writing `/Info` (+ XMP when present), UTF-16BE strings, one Undo step | yes – encrypted / signed files, XMP | open |
+| 1 | #91 | Edit Title / Author / Subject / Keywords in Document Properties | new `EditOp` writing `/Info` (+ XMP when present), UTF-16BE strings, one Undo step | yes – encrypted / signed files, XMP | done |
 | 2 | #90 | Enhance Scans: one undo step, keep annotations, survive page reordering | `PageOp::Replace` keeps page slots; the window names pages by identity, not by index | yes – page-slot identity | open |
 | 3 | #92 | Tab menu: close others / to the right, tab title style, copy file, move to trash | reuse `dialogs/unsaved.rs`; *Move to New Window* waits for #86 | no | done |
 | 4 | #86 | Animate moving a tab; drop it outside the strip as a new window | egui animation for the reorder first; the detach needs a second OS window of the program (shared with #114) | yes – multi-window architecture | open |

@@ -82,6 +82,7 @@ fn run(edit: &mut DocEdit, session: &mut EditSession) {
                     reorganised: None,
                     pages: vec![0],
                     meta,
+                    info: None,
                 }
             }),
             Out::Hide(key) => {
@@ -91,6 +92,7 @@ fn run(edit: &mut DocEdit, session: &mut EditSession) {
                     reorganised: None,
                     pages: vec![0],
                     meta: Vec::new(),
+                    info: None,
                 })
             }
             Out::Pages(op) => session.apply_pages(&op).map(|change| Edited {
@@ -98,6 +100,11 @@ fn run(edit: &mut DocEdit, session: &mut EditSession) {
                 reorganised: Some(session.reorganised(change)),
                 pages: Vec::new(),
                 meta: Vec::new(),
+                info: None,
+            }),
+            Out::Info(fields) => Ok(Edited {
+                info: Some(Box::new(session.apply_info(&fields))),
+                ..Edited::default()
             }),
         };
         edit.answered(&result);
@@ -113,6 +120,7 @@ fn hides(edit: &mut DocEdit) -> Vec<Out> {
             reorganised: None,
             pages: vec![0],
             meta: Vec::new(),
+            info: None,
         }));
     }
     out
@@ -1032,6 +1040,36 @@ fn first_page(edit: &DocEdit) -> Option<usize> {
 }
 
 #[test]
+fn the_document_information_is_a_step_of_the_history() {
+    use crate::pdf::edit::InfoFields;
+    let (mut edit, mut session) = ready_of(1);
+    let new = InfoFields {
+        title: "T".into(),
+        ..Default::default()
+    };
+    assert!(edit.request_info(new.clone()));
+    run(&mut edit, &mut session);
+    assert!(edit.unsaved() && edit.can_undo());
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert!(!edit.unsaved(), "undoing everything is clean again");
+    edit.redo();
+    run(&mut edit, &mut session);
+    assert!(edit.unsaved());
+    // Saved: undoing is a change of the file again.
+    edit.mark_saved(edit.current(), None);
+    assert!(!edit.unsaved());
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert!(edit.unsaved());
+    // The same values are no step.
+    let (mut edit, mut session) = ready_of(1);
+    assert!(edit.request_info(InfoFields::default()));
+    run(&mut edit, &mut session);
+    assert!(!edit.unsaved() && !edit.can_undo());
+}
+
+#[test]
 fn a_page_operation_is_a_step_of_the_history_and_makes_the_document_unsaved() {
     let (mut edit, mut session) = ready_of(3);
     assert!(!edit.unsaved());
@@ -1098,6 +1136,7 @@ fn a_page_operation_is_not_taken_while_another_is_on_its_way() {
         reorganised: Some(session.reorganised(change)),
         pages: Vec::new(),
         meta: Vec::new(),
+        info: None,
     }));
     assert!(session.annotations().is_empty());
 }

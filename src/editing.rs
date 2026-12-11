@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use crate::pdf::annot::{Access, Annot, FreeText};
 use crate::pdf::edit::{
-    AnnotKey, Applied, Change, EditError, EditInfo, Edited, Meta, PageChange, PageOp, PageState,
-    Reorganised, Stamp,
+    AnnotKey, Applied, Change, EditError, EditInfo, Edited, InfoChange, InfoFields, Meta,
+    PageChange, PageOp, PageState, Reorganised, Stamp,
 };
 use crate::undo::{Cost, UndoStack};
 
@@ -33,6 +33,8 @@ pub enum Out {
     Hide(Option<AnnotKey>),
     /// An operation on the pages (#16).
     Pages(PageOp),
+    /// The document information (#91).
+    Info(InfoFields),
 }
 
 /// One step of the history: what a group of changes did, or what a page operation did (then
@@ -41,6 +43,8 @@ pub enum Out {
 pub struct Step {
     pub changes: Vec<Applied>,
     pub pages: Option<PageChange>,
+    /// A change of the document information (#91).
+    pub info: Option<InfoChange>,
 }
 
 impl Cost for Step {
@@ -62,7 +66,13 @@ impl Cost for Step {
             let state = |s: &PageState| s.order.len() * 8 + s.turn.len() * 16;
             state(&p.before) + state(&p.after)
         });
-        std::mem::size_of::<Step>() + changes + pages
+        let info = self.info.as_ref().map_or(0, |i| {
+            let size = |f: &InfoFields| {
+                f.title.len() + f.author.len() + f.subject.len() + f.keywords.len()
+            };
+            size(&i.before) + size(&i.after) + size(&i.base)
+        });
+        std::mem::size_of::<Step>() + changes + pages + info
     }
 }
 
@@ -76,6 +86,8 @@ enum Waiting {
     Hide,
     /// An operation on the pages, made by the user.
     Pages,
+    /// A change of the document information, made by the user.
+    Info,
     /// A sticky note placed on the page: its comment is opened in the pane when it is there.
     Place,
 }
@@ -118,6 +130,8 @@ pub struct DocEdit {
     saved: Saved,
     /// The pages as the worker has them (#16).
     pub pages: PageState,
+    /// The document information when it differs from the file's (#91).
+    info: Option<InfoFields>,
     /// The permissions of the file allow changing its pages (known once the session is ready).
     pub pages_allowed: bool,
     /// The last answer was the answer to a page operation: the document forgets what it waited
@@ -155,6 +169,7 @@ pub struct DocEdit {
 pub struct Saved {
     notes: BTreeMap<AnnotKey, Annot>,
     pages: PageState,
+    info: Option<InfoFields>,
 }
 
 /// How much memory the history of one document may take.
@@ -175,6 +190,7 @@ impl Default for DocEdit {
             outbox: Vec::new(),
             saved: Saved::default(),
             pages: PageState::default(),
+            info: None,
             pages_allowed: true,
             pages_answered: false,
             stamp: None,
@@ -222,7 +238,7 @@ impl DocEdit {
             }
             let keys = match &out {
                 Out::Apply { changes } => changes.iter().filter_map(|c| c.key).collect(),
-                Out::Hide(_) | Out::Pages(_) => Vec::new(),
+                Out::Hide(_) | Out::Pages(_) | Out::Info(_) => Vec::new(),
             };
             self.sent_keys.push_back(keys);
             self.waiting.push_back(waiting);
@@ -331,6 +347,7 @@ impl DocEdit {
                 .map(|(&key, n)| (key, n.annot.clone()))
                 .collect(),
             pages: self.pages.clone(),
+            info: self.info.clone(),
         }
     }
 
@@ -358,6 +375,7 @@ impl DocEdit {
         let differs = self.restored
             || self.notes.len() != self.saved.notes.len()
             || self.pages != self.saved.pages
+            || self.info != self.saved.info
             || self
                 .notes
                 .iter()
@@ -464,7 +482,7 @@ impl DocEdit {
     fn changing(&self, key: AnnotKey) -> bool {
         let queued = self.outbox.iter().any(|(out, _)| match out {
             Out::Apply { changes } => changes.iter().any(|c| c.key == Some(key)),
-            Out::Hide(_) | Out::Pages(_) => false,
+            Out::Hide(_) | Out::Pages(_) | Out::Info(_) => false,
         });
         queued || self.sent_keys.iter().any(|keys| keys.contains(&key))
     }
@@ -502,6 +520,16 @@ impl DocEdit {
             return false;
         }
         self.outbox.push((Out::Pages(op), Waiting::Pages));
+        true
+    }
+
+    /// Asks for new document information (#91). `false`: refused, something is on its way.
+    pub fn request_info(&mut self, fields: InfoFields) -> bool {
+        self.finish_all();
+        if self.phase != Phase::Ready || !self.settled_but_typing() {
+            return false;
+        }
+        self.outbox.push((Out::Info(fields), Waiting::Info));
         true
     }
 
@@ -546,6 +574,11 @@ impl DocEdit {
         }
         if let Some(step) = self.history.pop_undo() {
             self.deselect();
+            if let Some(change) = &step.info {
+                let out = Out::Info(change.before.clone());
+                self.outbox.push((out, Waiting::Undo(step)));
+                return;
+            }
             if let Some(change) = &step.pages {
                 let op = PageOp::Set(change.before.clone());
                 self.outbox.push((Out::Pages(op), Waiting::Undo(step)));
@@ -570,6 +603,11 @@ impl DocEdit {
         }
         if let Some(step) = self.history.pop_redo() {
             self.deselect();
+            if let Some(change) = &step.info {
+                let out = Out::Info(change.after.clone());
+                self.outbox.push((out, Waiting::Redo(step)));
+                return;
+            }
             if let Some(change) = &step.pages {
                 let op = PageOp::Set(change.after.clone());
                 self.outbox.push((Out::Pages(op), Waiting::Redo(step)));
@@ -615,6 +653,22 @@ impl DocEdit {
             return None;
         };
         self.revision += 1;
+        if let Some(change) = &edited.info {
+            self.info = (change.after != change.base).then(|| change.after.clone());
+            match waiting {
+                Some(Waiting::Undo(step)) => self.history.push_redo(step),
+                Some(Waiting::Redo(step)) => self.history.push_undo(step),
+                Some(Waiting::Info) if change.before != change.after => {
+                    self.history.push(Step {
+                        changes: Vec::new(),
+                        pages: None,
+                        info: Some((**change).clone()),
+                    });
+                }
+                _ => {}
+            }
+            return None;
+        }
         if let Some(done) = &edited.reorganised {
             self.reorganised(done);
             match waiting {
@@ -623,6 +677,7 @@ impl DocEdit {
                 Some(Waiting::Pages) => self.history.push(Step {
                     changes: Vec::new(),
                     pages: Some(done.change.clone()),
+                    info: None,
                 }),
                 _ => {}
             }
@@ -654,6 +709,7 @@ impl DocEdit {
                     self.history.push(Step {
                         changes,
                         pages: None,
+                        info: None,
                     });
                 }
                 // A new box stays selected, to move or restyle it.
@@ -665,7 +721,7 @@ impl DocEdit {
                     self.active = Active::Selected(one.key);
                 }
             }
-            Some(Waiting::Hide | Waiting::Pages) | None => {}
+            Some(Waiting::Hide | Waiting::Pages | Waiting::Info) | None => {}
         }
         // Not on redo: only a note just placed takes the focus.
         if placed && let [one] = &edited.applied[..] {

@@ -195,6 +195,9 @@ impl PdfiumBackend {
         if let EditOp::Pages(pages) = op {
             return self.apply_page_op(doc, pages);
         }
+        if let EditOp::Info(fields) = op {
+            return self.apply_info_op(doc, fields);
+        }
         let document = self.docs.get(&doc).ok_or(EditError::NoSuchTarget)?;
         let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
         // Not even hiding a box: nothing of it is shown that could change.
@@ -215,7 +218,7 @@ impl PdfiumBackend {
         // The pages the request is about. An annotation is on the page the session says: the page
         // of an old value may be stale after the pages were moved.
         let mut pages: Vec<usize> = match op {
-            EditOp::Pages(_) => Vec::new(),
+            EditOp::Pages(_) | EditOp::Info(_) => Vec::new(),
             EditOp::Apply { changes, .. } => changes
                 .iter()
                 .filter_map(|c| {
@@ -255,7 +258,7 @@ impl PdfiumBackend {
                 }
             }
             EditOp::Hide(key) => (Vec::new(), session.hide(*key)),
-            EditOp::Pages(_) => return Err(EditError::NoSuchTarget),
+            EditOp::Pages(_) | EditOp::Info(_) => return Err(EditError::NoSuchTarget),
         };
         if let Some(page) = hidden_before.and_then(|k| session.page_of(k))
             && !pages.contains(&page)
@@ -282,6 +285,31 @@ impl PdfiumBackend {
             reorganised: None,
             pages,
             meta,
+            info: None,
+        })
+    }
+
+    /// Changes the document information (#91); the engine reads the document again so that its
+    /// own answers (properties) show the new values.
+    fn apply_info_op(
+        &mut self,
+        doc: DocId,
+        fields: &crate::pdf::edit::InfoFields,
+    ) -> Result<Edited, EditError> {
+        let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
+        if !editing.may_assemble {
+            return Err(EditError::PagesForbidden);
+        }
+        let change = editing.session.apply_info(fields);
+        if let Err(error) = self.rebuild(doc, &[]) {
+            if let Some(editing) = self.edits.get_mut(&doc) {
+                editing.session.apply_info(&change.before);
+            }
+            return Err(error);
+        }
+        Ok(Edited {
+            info: Some(Box::new(change)),
+            ..Edited::default()
         })
     }
 
@@ -330,6 +358,7 @@ impl PdfiumBackend {
             reorganised: Some(reorganised),
             pages: Vec::new(),
             meta: Vec::new(),
+            info: None,
         })
     }
 

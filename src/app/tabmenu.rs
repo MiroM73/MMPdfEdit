@@ -46,6 +46,10 @@ pub(in crate::app) struct PropertiesState {
     pub page_size: Option<(f32, f32)>,
     /// `None` until the worker answers.
     pub result: Option<Result<DocProperties, String>>,
+    /// The four entries as typed (#91); filled when the answer arrives.
+    pub fields: Option<crate::pdf::edit::InfoFields>,
+    /// Apply was pressed before the document was ready for editing: sent when it is.
+    pub queued: Option<crate::pdf::edit::InfoFields>,
 }
 
 impl App {
@@ -235,6 +239,8 @@ impl App {
                     pages: doc.pages.len(),
                     page_size: doc.pages.first().map(|p| (p.width, p.height)),
                     result: None,
+                    fields: None,
+                    queued: None,
                 });
                 self.pdf.properties(id);
                 self.properties_win.open();
@@ -373,6 +379,14 @@ impl App {
         if let Some(state) = self.properties.as_mut()
             && state.doc == doc
         {
+            if let Ok(p) = &result {
+                state.fields = Some(crate::pdf::edit::InfoFields {
+                    title: p.title.clone(),
+                    author: p.author.clone(),
+                    subject: p.subject.clone(),
+                    keywords: p.keywords.clone(),
+                });
+            }
             state.result = Some(result.map_err(|e| e.to_string()));
         }
     }

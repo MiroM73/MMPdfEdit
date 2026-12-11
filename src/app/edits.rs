@@ -148,6 +148,7 @@ impl App {
                 }
                 Out::Hide(key) => EditOp::Hide(key),
                 Out::Pages(op) => EditOp::Pages(op),
+                Out::Info(fields) => EditOp::Info(fields),
             };
             self.pdf.edit(doc, op);
         }
@@ -303,8 +304,14 @@ impl App {
         let Some(doc) = self.doc_by_id(id) else {
             return;
         };
+        let mut reread = false;
         match result {
             Ok(edited) => {
+                let title = edited.info.as_ref().map(|c| c.after.title.clone());
+                if let Some(title) = title {
+                    doc.title = title;
+                    reread = true;
+                }
                 for page in edited.pages {
                     doc.page_changed(page);
                 }
@@ -317,6 +324,9 @@ impl App {
                 }
                 None => self.info(message(&error)),
             },
+        }
+        if reread && self.properties.as_ref().is_some_and(|p| p.doc == id) {
+            self.pdf.properties(id);
         }
         ctx.request_repaint();
     }
