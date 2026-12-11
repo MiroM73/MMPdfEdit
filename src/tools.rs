@@ -149,6 +149,8 @@ pub enum ToolAction {
     EditComment(AnnotKey),
     /// Pick the comment at this point once the Comments pane's list of the file is read (Hand).
     PickListed(PagePos),
+    /// Run a command of the registry (the page menu, #88).
+    Command(crate::commands::Action),
 }
 
 /// Converts a position on a page to the screen (`None` = the page is not in view); supplied by the

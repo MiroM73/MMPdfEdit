@@ -119,6 +119,7 @@ impl App {
         }
 
         let view_mode = self.view_mode();
+        let commands = self.command_state();
         let zoom_mode = self.zoom_mode();
         let dark = self.tabs.get(self.active).map_or(Dark::Off, |t| t.dark);
         // What a blank page looks like until its tiles arrive (the inverted white).
@@ -411,6 +412,7 @@ impl App {
                     style,
                     note_color,
                     locked,
+                    commands: &commands,
                 },
             );
             search::text_layer(doc, ui, &on_screen_pages, tool.uses_text(), pdf);
@@ -480,6 +482,7 @@ impl App {
             Some(tools::ToolAction::Mark(kind)) => self.start_mark(kind),
             Some(tools::ToolAction::EditComment(key)) => self.edit_comment(key),
             Some(tools::ToolAction::PickListed(at)) => self.pick_listed(at),
+            Some(tools::ToolAction::Command(command)) => self.run_action(ui.ctx(), command),
             None => {}
         }
     }

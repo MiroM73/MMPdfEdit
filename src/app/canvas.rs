@@ -55,6 +55,82 @@ pub(in crate::app) struct ToolSettings<'a> {
     pub note_color: [u8; 3],
     /// The document is being printed.
     pub locked: bool,
+    /// What the commands of the registry may look at (for the page menu).
+    pub commands: &'a crate::commands::CommandState,
+}
+
+/// Which menu a right click opened (kept until the menu is closed).
+#[derive(Clone, Copy, PartialEq)]
+enum Menu {
+    None,
+    /// The menu of the tool for what was clicked (a comment, the selected text …).
+    Tool,
+    /// The menu of the page (#88).
+    Page,
+}
+
+/// The commands of the page menu, `None` = a separator; every entry is a command of the registry,
+/// so its label, shortcut and state are the ones of the ribbon. Only commands the program has.
+const PAGE_MENU: &[Option<Action>] = &[
+    Some(Action::HandTool),
+    Some(Action::SelectTextTool),
+    None,
+    Some(Action::SelectAll),
+    Some(Action::SelectPage),
+    None,
+    Some(Action::FirstPage),
+    Some(Action::PrevPage),
+    Some(Action::NextPage),
+    Some(Action::LastPage),
+    None,
+    Some(Action::Print),
+    Some(Action::Find),
+];
+
+/// The context menu of a page: tools, copy, select, go to, print, find. Returns the command
+/// chosen. Commands that do not apply are grayed, not hidden.
+fn page_menu(
+    ui: &mut egui::Ui,
+    state: &crate::commands::CommandState,
+    can_copy: bool,
+) -> Option<ToolAction> {
+    let mut chosen = None;
+    let entry = |ui: &mut egui::Ui, action: Action| -> Option<ToolAction> {
+        let c = crate::commands::COMMANDS
+            .iter()
+            .find(|c| c.action == action)?;
+        let mut button =
+            egui::Button::new(t!(c.label)).selected(c.checked.is_some_and(|f| f(state)));
+        if let Some(s) = c.shortcut {
+            button = button.shortcut_text(ui.ctx().format_shortcut(&s));
+        }
+        if ui.add_enabled((c.enabled)(state), button).clicked() {
+            ui.close();
+            return Some(ToolAction::Command(action));
+        }
+        None
+    };
+    for item in PAGE_MENU {
+        match item {
+            Some(Action::SelectAll) => {
+                // Copy belongs to the selection, so it stands in front of the selecting commands.
+                let copy =
+                    egui::Button::new(t!("menu.copy")).shortcut_text(ui.ctx().format_shortcut(
+                        &egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::C),
+                    ));
+                if ui.add_enabled(can_copy, copy).clicked() {
+                    chosen = Some(ToolAction::Copy);
+                    ui.close();
+                }
+                chosen = entry(ui, Action::SelectAll).or(chosen);
+            }
+            Some(action) => chosen = entry(ui, *action).or(chosen),
+            None => {
+                ui.separator();
+            }
+        }
+    }
+    chosen
 }
 
 /// Feeds the tool with what the pointer did on the canvas this frame and shows its menu and cursor.
@@ -116,11 +192,26 @@ pub(in crate::app) fn tool_layer(
         if !on && let Some(at) = at {
             tool.menu_missed(at, &mut ctx);
         }
-        ui.data_mut(|d| d.insert_temp(flag, on));
+        // The menu of the tool wins; a click on a page that hit nothing opens the page menu.
+        let menu = if on {
+            Menu::Tool
+        } else if at.is_some() {
+            Menu::Page
+        } else {
+            Menu::None
+        };
+        ui.data_mut(|d| d.insert_temp(flag, menu));
     }
     let mut action = ctx.action.take();
-    if ui.data(|d| d.get_temp::<bool>(flag)).unwrap_or(false) && tool.has_menu(&ctx) {
-        response.context_menu(|ui| action = tool.menu(ui, &mut ctx));
+    match ui.data(|d| d.get_temp::<Menu>(flag)).unwrap_or(Menu::None) {
+        Menu::Tool if tool.has_menu(&ctx) => {
+            response.context_menu(|ui| action = tool.menu(ui, &mut ctx));
+        }
+        Menu::Page => {
+            let copy = ctx.selection.is_some() && !settings.commands.copy_denied;
+            response.context_menu(|ui| action = page_menu(ui, settings.commands, copy));
+        }
+        _ => {}
     }
     action
 }
@@ -302,5 +393,22 @@ mod tests {
         assert_eq!(at(215.0), Some(1));
         assert_eq!(at(900.0), Some(1));
         assert_eq!(nearest(&[], egui::pos2(0.0, 0.0)), None);
+    }
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::*;
+
+    #[test]
+    fn every_entry_of_the_page_menu_is_a_command() {
+        for action in PAGE_MENU.iter().flatten() {
+            assert!(
+                crate::commands::COMMANDS
+                    .iter()
+                    .any(|c| c.action == *action),
+                "{action:?} has no command"
+            );
+        }
     }
 }

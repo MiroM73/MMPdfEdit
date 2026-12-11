@@ -107,7 +107,11 @@ HDC printing and page handles).
   turns the egui pointer into `PointerEvent`s in page coordinates (points, origin top left): `Press`, then one
   of `DoubleClick` / `Click` / `Drag`, each with the Shift state; a drag is measured on the page in view nearest
   to the pointer (also in the gap between pages), and a drag at the edge of the view scrolls the pages
-  (`scroll_at_edge`). A menu entry the application has to carry out is returned as a `ToolAction`. The
+  (`scroll_at_edge`). A right click that hits nothing of the tool opens the **page menu** (#88, `PAGE_MENU` in
+  `canvas.rs`): tools, Copy, Select All / Page, First / Previous / Next / Last Page, Print, Find – every entry is a
+  command of the registry (label, shortcut, enabled / checked state), returned as `ToolAction::Command`. A click on a
+  comment that is not known yet opens the page menu first (the list is asked for), the comment menu the next time.
+  A menu entry the application has to carry out is returned as a `ToolAction`. The
   tool changes the document through `ToolContext` (page texts, `Selection`, caret). The selection belongs to the
   `DocView` and is painted by `search::text_layer` whatever the tool. A new tool is a `Tool` in
   `tools::all` plus a command; the viewer does not change. **Panes** (`src/panes/`): `SidePane` with a
