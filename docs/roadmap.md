@@ -104,11 +104,11 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 |-------|------|--------|
 | #20 | `OcrEngine` trait + Windows OCR; searchable text layer; extract text to clipboard / `.txt`; `--convert ocr` | done (v0.7.0; OCR also runs for pages that already have text; they are only skipped when writing) |
 | #21 | Export pages as images; `--convert` | done (v0.7.0) |
-| #22 | Optional Tesseract engine | open – waiting for the owner: how to ship a third-party binary and language data (size, licence, updates) |
 
 ## Later / ideas
 | Issue | What | Status |
 |-------|------|--------|
+| #22 | Optional Tesseract engine – postponed until OCR is needed on Linux; notes and the download design are in the issue | later |
 | #27 | Run PDFium in a separate process (a crash or hang affects only one document) | open |
 | #64 | Reduce the memory an edited document takes (measured after #16: copying pages is not what costs) | later |
 | #78 | Forms: common Acrobat format and calculate scripts without a script engine (split off #76) | later |
