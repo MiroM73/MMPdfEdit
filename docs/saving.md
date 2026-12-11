@@ -60,9 +60,11 @@ of the file would be invalid and the program asks first). The file may not be a 
   reader as the owner's). A file that has only a password to open takes it as the permissions password too.
 - **Remove all security**: no passwords, no restrictions.
 - **A file that is protected already** can be changed only with its **permissions (owner) password**, typed into the
-  first field; the password that opens the file is not enough. The window opens again with a message when it was wrong.
-- The permissions are honoured by the readers that respect them (this program does for annotations, form filling and
-  page operations); a password to open is what really keeps others out.
+  first field; the password that opens the file is not enough, also for a file that opens without a password (only
+  restrictions): its owner password is still asked for. The window opens again with a message when it was wrong.
+- The permissions are honoured by the readers that respect them. This program respects annotations, form filling and
+  page operations when it opens such a file, **not yet printing and copying** (#81). A password to open is what really
+  keeps others out.
 - Nothing is stored: the passwords live in the window and in the thread that writes the file and are wiped when the
   window is closed or the copy starts.
 

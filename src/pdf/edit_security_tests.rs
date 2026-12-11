@@ -188,3 +188,57 @@ fn every_file_gets_a_key_of_its_own() {
     assert_ne!(a, b);
     let _: Document = read_document(&a, Some("heslo")).unwrap().0;
 }
+
+/// A file that opens without a password (restrictions only) still has an owner: lopdf decrypts it
+/// at once, and the check must not be skipped for that reason.
+#[test]
+fn a_file_that_opens_without_a_password_is_changed_by_its_owner_only() {
+    for aes256 in [true, false] {
+        let base = encrypted_with(
+            aes256,
+            "",
+            Permissions::all() - Permissions::ANNOTABLE,
+            |_| {},
+        );
+        for current in ["", "nie", "user"] {
+            assert_eq!(
+                rewrite(&base, None, &remove(current)).err(),
+                Some(EditError::OwnerPassword),
+                "aes256: {aes256}, {current:?}"
+            );
+            assert_eq!(
+                rewrite(&base, None, &set("nove", "majitel", Permissions::all())).err(),
+                Some(EditError::OwnerPassword),
+                "aes256: {aes256}"
+            );
+        }
+        let out = rewrite(&base, None, &remove("owner")).unwrap();
+        assert!(
+            !protection(&out, None).unwrap().protected,
+            "aes256: {aes256}"
+        );
+    }
+    // The same file made here.
+    let made = rewrite(
+        &plain(),
+        None,
+        &set("", "majitel", Permissions::all() - Permissions::ANNOTABLE),
+    )
+    .unwrap();
+    assert_eq!(
+        rewrite(&made, None, &remove("")).err(),
+        Some(EditError::OwnerPassword)
+    );
+    assert!(rewrite(&made, None, &remove("majitel")).is_ok());
+}
+
+#[test]
+fn a_restriction_is_not_void_because_both_passwords_are_one() {
+    let allowed = Permissions::all() - Permissions::PRINTABLE;
+    assert_eq!(
+        rewrite(&plain(), None, &set("same", "same", allowed)).err(),
+        Some(EditError::OwnerRequired)
+    );
+    // Nothing forbidden: one password for both is fine.
+    assert!(rewrite(&plain(), None, &set("same", "same", Permissions::all())).is_ok());
+}

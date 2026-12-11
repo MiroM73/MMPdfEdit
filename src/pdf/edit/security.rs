@@ -73,6 +73,9 @@ impl NewSecurity {
                 return Err(EditError::OwnerRequired);
             }
             new.owner = new.open.clone();
+        } else if forbids && new.owner == new.open {
+            // Whoever opens the file would be its owner: the restrictions would mean nothing.
+            return Err(EditError::OwnerRequired);
         }
         Ok(new)
     }
@@ -120,16 +123,22 @@ pub(super) fn authorise(bytes: &[u8], security: &Security) -> Result<(), EditErr
     if let Some(new) = &change.new {
         new.check()?;
     }
-    // Loaded without a password the file stays encrypted, which is what the check needs.
-    let doc = Document::load_mem(bytes).map_err(|e| EditError::Unreadable(e.to_string()))?;
-    if doc.is_encrypted()
-        && doc
-            .authenticate_owner_password(&change.current_owner)
-            .is_err()
-    {
-        return Err(EditError::OwnerPassword);
+    let mut doc = Document::load_mem(bytes).map_err(|e| EditError::Unreadable(e.to_string()))?;
+    // lopdf tries the empty password while it loads: a file that opens without a password (only
+    // restrictions) comes back decrypted, without its /Encrypt. It is put back from the state
+    // that was read, so the owner password can be checked against it all the same.
+    if !doc.is_encrypted() {
+        let Some(state) = doc.encryption_state.clone() else {
+            return Ok(());
+        };
+        let dictionary = state
+            .encode()
+            .map_err(|e| EditError::Unreadable(e.to_string()))?;
+        let id = doc.add_object(dictionary);
+        doc.trailer.set("Encrypt", id);
     }
-    Ok(())
+    doc.authenticate_owner_password(&change.current_owner)
+        .map_err(|_| EditError::OwnerPassword)
 }
 
 /// What a file allows its readers and whether it asks for a password.

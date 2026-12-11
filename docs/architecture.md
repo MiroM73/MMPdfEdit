@@ -960,12 +960,15 @@ deleted page, a deleted comment, a form field value and a typed-then-deleted box
 can change: `Security::Keep` (the encryption state read, as before), or `Security::Change(SecurityChange { current_owner,
 new })` with `new: None` = remove, `Some(NewSecurity { open, owner, permissions })` = set / change.
 
-1. `authorise` runs first: the file is loaded **without** a password (lopdf keeps it encrypted then) and
-   `authenticate_owner_password(current_owner)` must succeed – the open password does not count. A file that is not
-   encrypted has no owner to ask. `NewSecurity::check` is called there too (and by the window before the file dialog).
+1. `authorise` runs first: the file is loaded **without** a password and `authenticate_owner_password(current_owner)`
+   must succeed – the open password does not count. lopdf tries the empty password while loading, so a file that opens
+   without one (restrictions only) comes back already decrypted, without `/Encrypt`: the dictionary is put back from
+   `EncryptionState::encode()` before the check (skipping it was a hole: anyone could strip the restrictions with an empty
+   field). A file that was never encrypted has no owner to ask. `NewSecurity::check` is called there too (and by the window before the file dialog).
 2. `check`: an empty owner password is refused when something is forbidden or when there is no open password either
    (every reader accepts the empty string as the owner password, which would defeat the restriction); a file with only
-   an open password takes it as the owner password. `COPYABLE_FOR_ACCESSIBILITY` is always set.
+   an open password takes it as the owner password; the same word for both together with a restriction is refused too
+   (the open password would be the owner's). `COPYABLE_FOR_ACCESSIBILITY` is always set.
 3. `NewSecurity::state` builds an `EncryptionVersion::V5` (AES-256, R6) state; the **file key is 32 bytes from
    `getrandom`** (the OS), the salts lopdf takes itself. V4 is not offered: its key comes from the trailer `/ID`, which a
    file may lack. After `read_document` the in-memory document is decrypted, so *remove* just writes it without a state.
