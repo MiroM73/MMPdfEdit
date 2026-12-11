@@ -110,3 +110,40 @@ fn a_turned_scanned_page_is_shown_turned() {
         assert!((seen.size.0 - 96.0).abs() < 0.5 && (seen.size.1 - 72.0).abs() < 0.5);
     }
 }
+
+/// Enhance Scans (#18) replaces pages as an insertion of the new pages before a run and a deletion of
+/// the originals behind them, the last run first. Each replacement sits where its original was and
+/// every step is undone by its `before` state.
+#[test]
+fn replacing_runs_of_pages_keeps_the_order_and_is_undone_step_by_step() {
+    let base = saved(document(8, 0));
+    let mut s = session(&base, None);
+    let original = s.page_state().order.clone();
+    assert_eq!(original.len(), 8);
+    let new = |n: usize| Arc::new(ImportSet::from_scans(pages(ColorMode::Colour, n)));
+    let ops = [
+        PageOp::Insert { set: new(1), at: 5 },
+        PageOp::Delete { pages: vec![6] },
+        PageOp::Insert { set: new(2), at: 1 },
+        PageOp::Delete { pages: vec![3, 4] },
+    ];
+    let mut changes = Vec::new();
+    for op in &ops {
+        changes.push(s.apply_pages(op).unwrap());
+    }
+    let order = s.page_state().order.clone();
+    assert_eq!(order.len(), 8);
+    for i in [0, 3, 4, 6, 7] {
+        assert_eq!(order[i], original[i], "page {i} is the original");
+    }
+    for i in [1, 2, 5] {
+        assert!(!original.contains(&order[i]), "page {i} is a new one");
+        // The new pages are as large as the picture on paper.
+        let (w, h) = s.view_size(i).unwrap();
+        assert!((w - 72.0).abs() < 0.5 && (h - 96.0).abs() < 0.5);
+    }
+    for change in changes.iter().rev() {
+        s.apply_pages(&PageOp::Set(change.before.clone())).unwrap();
+    }
+    assert_eq!(s.page_state().order, original);
+}

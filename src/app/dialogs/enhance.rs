@@ -252,15 +252,17 @@ impl App {
         match request {
             Some(Request::Start) => self.enhance_start(ctx, false),
             Some(Request::Preview) => self.enhance_start(ctx, true),
+            // Only the drawing and enhancing stops: once the replacement has begun it goes on to
+            // the end (stopped between an insertion and its deletion it would leave both pages).
             Some(Request::Cancel) => {
                 self.enhance_dlg.job = None;
-                self.enhance_dlg.replacing = None;
                 self.info(t!("enhance.cancelled"));
             }
             Some(Request::Close) => {
                 self.enhance_dlg.job = None;
-                self.enhance_dlg.replacing = None;
-                self.enhance_win.close();
+                if self.enhance_dlg.replacing.is_none() {
+                    self.enhance_win.close();
+                }
             }
             None => {}
         }
@@ -657,7 +659,14 @@ fn enhance_ui(
     }
     ui.horizontal(|ui| {
         if busy {
-            if ui.button(t!("export.cancel")).clicked() {
+            // Not while the pages are being replaced (see `enhance_window`).
+            if ui
+                .add_enabled(
+                    dlg.replacing.is_none(),
+                    egui::Button::new(t!("export.cancel")),
+                )
+                .clicked()
+            {
                 request = Some(Request::Cancel);
             }
         } else {
@@ -674,7 +683,13 @@ fn enhance_ui(
                 request = Some(Request::Start);
             }
         }
-        if ui.button(t!("insert.close")).clicked() {
+        if ui
+            .add_enabled(
+                dlg.replacing.is_none(),
+                egui::Button::new(t!("insert.close")),
+            )
+            .clicked()
+        {
             request = Some(Request::Close);
         }
     });
