@@ -54,6 +54,98 @@ impl ColorMode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScanSettings {
     pub dpi: u32,
+    /// The size of the area to scan, from the top left corner of the glass, in 1/1000 inch
+    /// (`None`: the whole glass).
+    pub area: Option<(u32, u32)>,
+}
+
+/// The paper sizes of the Scan window; the number is what `Config::scan_paper` keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Paper {
+    #[default]
+    Whole,
+    A4,
+    A5,
+    Letter,
+    Legal,
+    Custom,
+}
+
+impl Paper {
+    pub const ALL: [Paper; 6] = [
+        Self::Whole,
+        Self::A4,
+        Self::A5,
+        Self::Letter,
+        Self::Legal,
+        Self::Custom,
+    ];
+
+    pub fn from_number(n: u8) -> Self {
+        Self::ALL.get(usize::from(n)).copied().unwrap_or_default()
+    }
+
+    pub fn number(self) -> u8 {
+        Self::ALL.iter().position(|p| *p == self).unwrap_or(0) as u8
+    }
+
+    /// The size in millimetres (portrait); `custom` is used for `Custom`, `None` for the whole glass.
+    pub fn size_mm(self, custom: (f32, f32)) -> Option<(f32, f32)> {
+        match self {
+            Self::Whole => None,
+            Self::A4 => Some((210.0, 297.0)),
+            Self::A5 => Some((148.0, 210.0)),
+            Self::Letter => Some((215.9, 279.4)),
+            Self::Legal => Some((215.9, 355.6)),
+            Self::Custom => Some(custom),
+        }
+    }
+}
+
+/// The scan area of a paper size in 1/1000 inch, never above the glass (`glass` in the same unit,
+/// `None` when the device does not tell). A size that is zero or negative means the whole glass.
+pub fn area_mil(
+    paper: Paper,
+    custom_mm: (f32, f32),
+    glass: Option<(u32, u32)>,
+) -> Option<(u32, u32)> {
+    let (w, h) = paper.size_mm(custom_mm)?;
+    if !(w >= 1.0 && h >= 1.0) {
+        return None;
+    }
+    let mil = |mm: f32| (mm / 25.4 * 1000.0).round() as u32;
+    let (mut w, mut h) = (mil(w), mil(h));
+    if let Some((gw, gh)) = glass {
+        w = w.min(gw);
+        h = h.min(gh);
+    }
+    Some((w, h))
+}
+
+/// The size of an area in pixels at `dpi` (at least 1 on a side).
+pub fn area_pixels(area: (u32, u32), dpi: u32) -> (u32, u32) {
+    let px = |mil: u32| (u64::from(mil) * u64::from(dpi) / 1000).max(1) as u32;
+    (px(area.0), px(area.1))
+}
+
+/// The top left `width` x `height` pixels of the picture (the picture itself when it is not larger).
+/// A device that ignores the area it was given still delivers the right page this way.
+pub fn crop_top_left(image: ScanImage, width: u32, height: u32) -> ScanImage {
+    let (w, h) = (width.min(image.width), height.min(image.height));
+    if (w, h) == (image.width, image.height) {
+        return image;
+    }
+    let mut rgb = Vec::with_capacity(w as usize * h as usize * 3);
+    for y in 0..h as usize {
+        let from = y * image.width as usize * 3;
+        rgb.extend_from_slice(&image.rgb[from..from + w as usize * 3]);
+    }
+    ScanImage {
+        width: w,
+        height: h,
+        rgb,
+        ..image
+    }
 }
 
 /// A picture as the device delivered it: RGB, rows from the top, with the resolution it really has.
@@ -676,5 +768,34 @@ mod tests {
         assert_eq!(w, 2 * h);
         assert_eq!(rgb.len(), (w * h * 3) as usize);
         assert_eq!(&rgb[..3], &[10, 20, 30]);
+    }
+
+    #[test]
+    fn a_paper_size_gives_the_area_on_the_glass() {
+        assert_eq!(area_mil(Paper::Whole, (0.0, 0.0), None), None);
+        // A4 = 8268 x 11693 thousandths of an inch.
+        assert_eq!(area_mil(Paper::A4, (0.0, 0.0), None), Some((8268, 11693)));
+        // The glass is the limit.
+        assert_eq!(
+            area_mil(Paper::Legal, (0.0, 0.0), Some((8500, 11700))),
+            Some((8500, 11700))
+        );
+        assert_eq!(
+            area_mil(Paper::Custom, (100.0, 150.0), None),
+            Some((3937, 5906))
+        );
+        assert_eq!(area_mil(Paper::Custom, (0.0, 150.0), None), None);
+        assert_eq!(area_pixels((8268, 11693), 300), (2480, 3507));
+        assert_eq!(Paper::from_number(Paper::A5.number()), Paper::A5);
+        assert_eq!(Paper::from_number(99), Paper::Whole);
+    }
+
+    #[test]
+    fn the_top_left_of_a_picture_is_cut_out() {
+        let image = picture(4, 3, |x, y| [x as u8, y as u8, 0]);
+        let cut = crop_top_left(image.clone(), 2, 2);
+        assert_eq!((cut.width, cut.height), (2, 2));
+        assert_eq!(cut.rgb, vec![0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0]);
+        assert_eq!(crop_top_left(image.clone(), 10, 10), image);
     }
 }

@@ -19,8 +19,8 @@ use windows::Win32::System::Com::*;
 use windows::core::{BSTR, HRESULT, Interface, implement};
 
 use crate::scan::{
-    ScanCaps, ScanControl, ScanDevice, ScanError, ScanImage, ScanSettings, Scanner, decode_bmp,
-    dpis_of_range,
+    ScanCaps, ScanControl, ScanDevice, ScanError, ScanImage, ScanSettings, Scanner, area_pixels,
+    crop_top_left, decode_bmp, dpis_of_range,
 };
 
 pub struct WiaScanner;
@@ -75,6 +75,10 @@ fn read(ps: &IWiaPropertyStorage, id: u32) -> Option<PROPVARIANT> {
 
 fn read_text(ps: &IWiaPropertyStorage, id: u32) -> Option<String> {
     BSTR::try_from(&read(ps, id)?).ok().map(|b| b.to_string())
+}
+
+fn read_i32(ps: &IWiaPropertyStorage, id: u32) -> Option<i32> {
+    i32::try_from(&read(ps, id)?).ok()
 }
 
 fn write_i32(ps: &IWiaPropertyStorage, id: u32, value: i32) -> windows::core::Result<()> {
@@ -288,6 +292,27 @@ impl Scanner for WiaScanner {
             .map_err(|e| failed(format!("resolution: {}", message(e))))?;
         write_i32(&ps, WIA_IPS_YRES, dpi)
             .map_err(|e| failed(format!("resolution: {}", message(e))))?;
+        // The area (#83): the device is asked for it, and what it ignores is cut off below. The
+        // position is written first and the glass is never exceeded.
+        let wanted = settings.area.map(|area| {
+            let glass = (
+                read_i32(&ps, WIA_IPS_MAX_HORIZONTAL_SIZE),
+                read_i32(&ps, WIA_IPS_MAX_VERTICAL_SIZE),
+            );
+            let area = match glass {
+                (Some(w), Some(h)) if w > 0 && h > 0 => {
+                    (area.0.min(w as u32), area.1.min(h as u32))
+                }
+                _ => area,
+            };
+            area_pixels(area, settings.dpi)
+        });
+        if let Some((w, h)) = wanted {
+            let _ = write_i32(&ps, WIA_IPS_XPOS, 0);
+            let _ = write_i32(&ps, WIA_IPS_YPOS, 0);
+            let _ = write_i32(&ps, WIA_IPS_XEXTENT, i32::try_from(w).unwrap_or(i32::MAX));
+            let _ = write_i32(&ps, WIA_IPS_YEXTENT, i32::try_from(h).unwrap_or(i32::MAX));
+        }
         // Colour is what the device always has; a device that does not say so is left as it is.
         let _ = write_i32(&ps, WIA_IPA_DATATYPE, DATATYPE_COLOUR);
         let transfer = item
@@ -316,6 +341,10 @@ impl Scanner for WiaScanner {
         let data = stream_bytes(&stream).map_err(failed)?;
         drop(stream);
         control.percent.store(100, Ordering::Relaxed);
-        decode_bmp(&data, settings.dpi as f32).map_err(failed)
+        let image = decode_bmp(&data, settings.dpi as f32).map_err(failed)?;
+        Ok(match wanted {
+            Some((w, h)) => crop_top_left(image, w, h),
+            None => image,
+        })
     }
 }

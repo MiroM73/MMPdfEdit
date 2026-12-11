@@ -68,6 +68,8 @@ struct Choice {
     mode: u8,
     quality: u8,
     target: u8,
+    paper: u8,
+    custom: (f32, f32),
 }
 
 fn mode_name(mode: ColorMode) -> String {
@@ -75,6 +77,17 @@ fn mode_name(mode: ColorMode) -> String {
         ColorMode::Colour => t!("scan.mode.colour"),
         ColorMode::Grey => t!("scan.mode.grey"),
         ColorMode::BlackWhite => t!("scan.mode.bw"),
+    }
+}
+
+fn paper_name(paper: scan::Paper) -> String {
+    match paper {
+        scan::Paper::Whole => t!("scan.paper.whole"),
+        scan::Paper::A4 => "A4 (210 × 297 mm)".to_owned(),
+        scan::Paper::A5 => "A5 (148 × 210 mm)".to_owned(),
+        scan::Paper::Letter => "Letter (8.5 × 11 in)".to_owned(),
+        scan::Paper::Legal => "Legal (8.5 × 14 in)".to_owned(),
+        scan::Paper::Custom => t!("scan.paper.custom"),
     }
 }
 
@@ -152,6 +165,11 @@ impl App {
             return;
         };
         let (device, dpi) = (self.cfg.scan_device.clone(), self.cfg.scan_dpi);
+        let area = scan::area_mil(
+            scan::Paper::from_number(self.cfg.scan_paper),
+            (self.cfg.scan_custom_w, self.cfg.scan_custom_h),
+            None,
+        );
         let (mode, quality) = (
             ColorMode::from_number(self.cfg.scan_mode),
             self.cfg.scan_quality,
@@ -173,7 +191,7 @@ impl App {
             .name("scan-page".into())
             .spawn(move || {
                 let result = scanner
-                    .scan(&device, ScanSettings { dpi }, &shared)
+                    .scan(&device, ScanSettings { dpi, area }, &shared)
                     .and_then(|image| {
                         shared.percent.store(100, Ordering::Relaxed);
                         scan::encode_page(&image, mode, quality).map_err(ScanError::Failed)
@@ -318,6 +336,8 @@ impl App {
             mode: self.cfg.scan_mode,
             quality: self.cfg.scan_quality,
             target: self.cfg.scan_target,
+            paper: self.cfg.scan_paper,
+            custom: (self.cfg.scan_custom_w, self.cfg.scan_custom_h),
         };
         let before_choice = choice.clone();
         let mut request = None;
@@ -335,6 +355,8 @@ impl App {
         self.cfg.scan_mode = choice.mode;
         self.cfg.scan_quality = choice.quality;
         self.cfg.scan_target = choice.target;
+        self.cfg.scan_paper = choice.paper;
+        (self.cfg.scan_custom_w, self.cfg.scan_custom_h) = choice.custom;
         self.scan_dlg = dlg;
         if device_changed && !self.cfg.scan_device.is_empty() {
             let device = self.cfg.scan_device.clone();
@@ -528,6 +550,38 @@ fn scan_ui(
                             ui.selectable_value(&mut choice.dpi, d, t!("scan.dpi", dpi = d));
                         }
                     });
+            });
+            ui.end_row();
+
+            ui.label(t!("scan.paper"));
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!busy, |ui| {
+                    egui::ComboBox::from_id_salt("scan_paper")
+                        .selected_text(paper_name(scan::Paper::from_number(choice.paper)))
+                        .show_ui(ui, |ui| {
+                            for paper in scan::Paper::ALL {
+                                ui.selectable_value(
+                                    &mut choice.paper,
+                                    paper.number(),
+                                    paper_name(paper),
+                                );
+                            }
+                        });
+                    if scan::Paper::from_number(choice.paper) == scan::Paper::Custom {
+                        let range = 10.0..=1000.0;
+                        ui.add(
+                            egui::DragValue::new(&mut choice.custom.0)
+                                .range(range.clone())
+                                .suffix(" mm"),
+                        );
+                        ui.label("×");
+                        ui.add(
+                            egui::DragValue::new(&mut choice.custom.1)
+                                .range(range)
+                                .suffix(" mm"),
+                        );
+                    }
+                });
             });
             ui.end_row();
 

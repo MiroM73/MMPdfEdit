@@ -1133,3 +1133,9 @@ The window (`app/dialogs/scan.rs`, `ToolWindow` "scan", state in `Config::scan_*
 page (encoded, a few MB) is kept in the window with its preview texture until *Create* / *Add*; cancelling the file dialog or a
 write error keeps it. *Create* writes through `save::write` (`Content::Bytes`) and opens the file as a tab; *Add* issues
 `PageOp::Insert` (`Place::End` / `Place::After`). Where there is no backend (Linux) the command is disabled.
+
+Scan area (#83): `ScanSettings::area` is the size in 1/1000 inch (`scan::area_mil` from `scan::Paper` and the custom size in
+`Config::scan_paper` / `scan_custom_w` / `scan_custom_h`). `scan_wia.rs` writes `WIA_IPS_XPOS/YPOS = 0` and
+`XEXTENT/YEXTENT = scan::area_pixels(area, dpi)` (after the resolution, limited by `WIA_IPS_MAX_HORIZONTAL/VERTICAL_SIZE`);
+the write errors are ignored and the decoded picture is **always** cut to the wanted size by `scan::crop_top_left`, so
+a device that ignores the extents still delivers the right page.

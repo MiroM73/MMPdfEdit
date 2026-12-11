@@ -141,6 +141,11 @@ pub struct Config {
     pub scan_quality: u8,
     pub scan_target: u8,
     pub scan_folder: String,
+    /// Scan area (#83): the paper size (0 whole glass, 1 A4, 2 A5, 3 Letter, 4 Legal, 5 custom) and
+    /// the custom size in millimetres.
+    pub scan_paper: u8,
+    pub scan_custom_w: f32,
+    pub scan_custom_h: f32,
     pub assoc_window: ToolWindowState,
     pub find_results_window: ToolWindowState,
     pub unsaved_window: ToolWindowState,
@@ -254,6 +259,9 @@ impl Default for Config {
             scan_quality: 85,
             scan_target: 0,
             scan_folder: String::new(),
+            scan_paper: 0,
+            scan_custom_w: 100.0,
+            scan_custom_h: 150.0,
             assoc_window: ToolWindowState::default(),
             find_results_window: ToolWindowState::default(),
             unsaved_window: ToolWindowState::default(),

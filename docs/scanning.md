@@ -17,9 +17,12 @@ no flatbed); TWAIN is not used.
    - **Add to the end of the open document** / **Insert after the page in view** – *Add the pages* puts them into
      the open document like *Organize → Insert Pages*: undoable, saved with the document.
 
-Every page is as large on paper as the scanned area is at the resolution the scanner reports; the whole
-glass is scanned (a Canon MG6150 gives 2550 x 3504 px at 300 dpi = 612 x 841 pt, a little more than A4). Colour and grey pages are stored as JPEG, black and white ones as 1 bit per pixel
-(deflate). Settings (scanner, resolution, mode, quality, target, window position) are remembered.
+Every page is as large on paper as the scanned area is at the resolution the scanner reports. **Paper size**
+(#83): *Whole glass* (a Canon MG6150 gives 2550 x 3504 px at 300 dpi = 612 x 841 pt, a little more than A4), *A4*,
+*A5*, *Letter*, *Legal* or a *Custom size* in millimetres. The area starts in the top left corner of the glass
+(where most flatbeds mark the paper) and is never larger than the glass; a page placed there is scanned
+without the white margin of the glass. Colour and grey pages are stored as JPEG, black and white ones as 1 bit per pixel
+(deflate). Settings (scanner, resolution, paper size, mode, quality, target, window position) are remembered.
 
 Not in this version: document feeder (ADF) and duplex scanning, crop / deskew (issue #18), OCR of the new pages
 (Convert → OCR…, issue #20), TWAIN. Internals: [architecture](architecture.md#scanning-issue-17).
