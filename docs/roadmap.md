@@ -98,7 +98,6 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #18 | Enhance scans: deskew, edge crop, contrast, threshold | open |
 | #19 | Password: change / remove security | done (v0.7.0) |
 | #81 | Honour the print and copy permissions of protected documents | done (v0.7.0) |
-| #82 | Scan: use the document feeder (ADF) and duplex | open – needs a scanner with a feeder |
 | #83 | Scan: paper size / scan area instead of the whole glass | open |
 
 ## Phase 4 – OCR and conversion (done, released in v0.7.0; the Tesseract engine #22 moved to *Later*)
@@ -115,6 +114,7 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #64 | Reduce the memory an edited document takes (measured after #16: copying pages is not what costs) | later |
 | #78 | Forms: common Acrobat format and calculate scripts without a script engine (split off #76) | later |
 | #80 | Page box and Thumbnails: show page labels ("iii" instead of 3) | done |
+| #82 | Scan: use the document feeder (ADF) and duplex – needs a scanner with a feeder to be checked | later |
 | #55 | Find: some regular expressions are still quadratic, long pages searched only in part (bounded since #54) | open |
 
 Facing and split views, rotate view, Word / Excel export, more annotation types, signatures,
