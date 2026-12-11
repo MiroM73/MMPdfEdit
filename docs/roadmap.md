@@ -91,10 +91,10 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #73 | Insert Pages: ask for the password of a protected source file | done – follow-up of #16 |
 | #74 | Cleaned copy: structure elements of deleted pages keep their `/ActualText` and `/Alt` | done – follow-up of #60 |
 
-## Phase 3 – scans and security
+## Phase 3 – scans and security (#17, #19, #81 done and released in v0.7.0 / v0.8.0; #18 open)
 | Issue | What | Status |
 |-------|------|--------|
-| #17 | Scanner acquisition (WIA) into a PDF | done – WIA only (the owner's Canon MG6150 is a WSD device); flatbed, one page at a time |
+| #17 | Scanner acquisition (WIA) into a PDF | done (v0.8.0) – WIA only (the owner's Canon MG6150 is a WSD device); flatbed, one page at a time, turn pages in the preview |
 | #18 | Enhance scans: deskew, edge crop, contrast, threshold | open |
 | #19 | Password: change / remove security | done (v0.7.0) |
 | #81 | Honour the print and copy permissions of protected documents | done (v0.7.0) |
