@@ -50,8 +50,15 @@ windows = { version = "0.62", features = [
     "Graphics_Imaging",
     "Media_Ocr",
     "Storage_Streams",
+    "Win32_Devices_ImageAcquisition",
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
     "Win32_System_WinRT",
 ] }
+# The `#[implement]` macro (the WIA transfer callback, #17) names this crate itself.
+windows-core = "0.62"
 
 [profile.release]
 opt-level = 3

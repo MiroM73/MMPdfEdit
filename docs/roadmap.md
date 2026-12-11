@@ -94,10 +94,12 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 ## Phase 3 – scans and security
 | Issue | What | Status |
 |-------|------|--------|
-| #17 | Scanner acquisition (WIA) into a PDF | open – cannot be checked without a scanner; owner to say which scanners (WIA / TWAIN) |
+| #17 | Scanner acquisition (WIA) into a PDF | done – WIA only (the owner's Canon MG6150 is a WSD device); flatbed, one page at a time |
 | #18 | Enhance scans: deskew, edge crop, contrast, threshold | open |
 | #19 | Password: change / remove security | done (v0.7.0) |
 | #81 | Honour the print and copy permissions of protected documents | done (v0.7.0) |
+| #82 | Scan: use the document feeder (ADF) and duplex | open – needs a scanner with a feeder |
+| #83 | Scan: paper size / scan area instead of the whole glass | open |
 
 ## Phase 4 – OCR and conversion (done, released in v0.7.0; the Tesseract engine #22 moved to *Later*)
 | Issue | What | Status |

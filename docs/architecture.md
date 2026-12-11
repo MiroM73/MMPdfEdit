@@ -1106,3 +1106,30 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
   Hand tool or Select Text (`FormLook::enabled`, #75; PDF-XChange fills with both) every editable field is a click area (`ui.interact`), the editor is an egui `TextEdit` over an opaque
   rectangle of the paper colour; Tab order is `tab_order` (page, y, x). Highlight is an egui rectangle, so it is
   never printed and needs no new tiles (`Config::highlight_fields`).
+
+## Scanning (issue #17)
+
+`scan.rs` is pure: `Scanner` (`devices`, `caps`, blocking `scan(device, settings, &Arc<ScanControl>)`), `ScanControl`
+(percent written by the backend, cancel flag written by the window), `decode_bmp` (with / without the file header, 1 / 4 / 8 /
+24 / 32 bits, bottom-up and top-down, padded rows, the dpi of the header with a fallback, size limits), `to_grey`,
+`otsu_threshold`, `to_black_white` (1 bit, 1 = white), `dpis_of_range`, `pick_dpi`, `encode_page` (colour / grey JPEG with
+`jpeg-encoder`, black and white zlib 1-bit) and a thumbnail drawn in the mode of the page. The grey / black and white modes
+are **always made here**, from a colour scan: the real device accepts only colour and only the listed dpi.
+
+`scan_wia.rs` (Windows) is the only COM code. Every call joins an STA on its own thread (`Apartment` guard, `CoUninitialize`
+on drop) and keeps every interface inside the call. It picks the child item of category `WIA_CATEGORY_FLATBED`, reads the dpi
+list (`GetPropertyAttributes`: `WIA_PROP_LIST` = `[count, nominal, values…]` or `WIA_PROP_RANGE`), writes XRES / YRES (the value
+must be listed) and the colour datatype, and runs `IWiaTransfer::Download` with an `#[implement]` callback: `GetNextStream`
+gives a `CreateStreamOnHGlobal` stream, `TransferCallback` stores the percent and returns `S_FALSE` after a cancel (`Download`
+then still returns `Ok`, so the cancel flag decides). The bytes are decoded straight from the stream.
+`windows-core` is a direct dependency only because `#[implement]` names it.
+
+`pdf/edit/scanpage.rs`: `ImportSet::from_scans` builds one page per picture (page `3i+1`, content `3i+2`, image XObject
+`3i+3`, `/DCTDecode` or 1-bit `/FlateDecode`, size = pixels / dpi * 72 pt) – the set goes through `PageOp::Insert` like any
+imported page. `into_pdf` writes the same set as a file of its own (catalog, page tree) for a new document.
+
+The window (`app/dialogs/scan.rs`, `ToolWindow` "scan", state in `Config::scan_*`) starts a short-lived thread per task
+(list the devices, ask the caps, scan + encode one page) that answers over a channel; the window never touches COM. A scanned
+page (encoded, a few MB) is kept in the window with its preview texture until *Create* / *Add*; cancelling the file dialog or a
+write error keeps it. *Create* writes through `save::write` (`Content::Bytes`) and opens the file as a tab; *Add* issues
+`PageOp::Insert` (`Place::End` / `Place::After`). Where there is no backend (Linux) the command is disabled.

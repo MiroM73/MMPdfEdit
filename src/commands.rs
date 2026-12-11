@@ -135,6 +135,7 @@ pub enum Action {
     Security,
     ExportImages,
     Ocr,
+    Scan,
     Find,
     FindNext,
     FindPrev,
@@ -266,6 +267,11 @@ fn can_print(s: &CommandState) -> bool {
 /// Pictures of the pages are "copying text and graphics" (#81).
 fn can_export(s: &CommandState) -> bool {
     s.has_document && !s.copy_denied
+}
+
+/// Scanning needs a scanner backend: WIA, so Windows.
+fn can_scan(_: &CommandState) -> bool {
+    cfg!(windows)
 }
 
 fn has_tab(s: &CommandState) -> bool {
@@ -471,6 +477,17 @@ pub const COMMANDS: &[Command] = &[
         has_document,
         None,
         Action::Ocr,
+    ),
+    cmd(
+        "convert.scan",
+        "convert.scan",
+        "scan",
+        Tab::Convert,
+        "group.scan",
+        None,
+        can_scan,
+        None,
+        Action::Scan,
     ),
     cmd(
         "file.print",

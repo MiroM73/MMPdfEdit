@@ -37,6 +37,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   old revisions, see [saving](docs/saving.md)
 - export pages as pictures (Convert → Export Images…: PNG / JPEG, any pages and resolution) and
   `--convert png|jpg|txt|ocr` on the command line, see [command line](docs/command-line.md)
+- [scanning](docs/scanning.md) (Convert → Scan…, Windows WIA): scan page after page in colour, grey or black
+  and white into a new PDF or into the open document
 - security (Protect → Security Properties…): set, change or remove the password to open and the permissions
   (AES-256) in a new file, see [saving](docs/saving.md)
 - [saving](docs/saving.md): Save (Ctrl+S) and Save As (Ctrl+Shift+S); changes are appended to

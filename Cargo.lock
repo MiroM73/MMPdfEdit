@@ -2234,6 +2234,7 @@ dependencies = [
  "sys-locale",
  "ttf-parser",
  "windows",
+ "windows-core",
  "winresource",
 ]
 

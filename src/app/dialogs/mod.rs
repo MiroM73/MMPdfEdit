@@ -9,6 +9,7 @@ mod ocr;
 mod preferences;
 mod print;
 mod recovery;
+mod scan;
 mod security;
 mod unsaved;
 
@@ -16,6 +17,7 @@ pub(in crate::app) use export::{EXPORT_REVISION, ExportDialog};
 pub(in crate::app) use insert::InsertDialog;
 pub(in crate::app) use ocr::{OCR_REVISION, OcrDialog};
 pub(in crate::app) use preferences::PrefCategory;
+pub(in crate::app) use scan::ScanDialog;
 pub(in crate::app) use security::SecurityDialog;
 mod update;
 pub(in crate::app) use update::UpdateState;

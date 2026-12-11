@@ -34,6 +34,9 @@ mod print;
 mod recent;
 mod recovery;
 mod save;
+mod scan;
+#[cfg(windows)]
+mod scan_wia;
 mod session;
 mod tilecache;
 mod tools;

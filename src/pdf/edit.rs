@@ -32,6 +32,7 @@ mod labels;
 mod ocrlayer;
 mod pages;
 mod scan;
+mod scanpage;
 mod security;
 mod write;
 #[cfg(test)]
@@ -1343,6 +1344,10 @@ mod page_tests;
 #[cfg(test)]
 #[path = "edit_insert_tests.rs"]
 mod insert_tests;
+
+#[cfg(test)]
+#[path = "edit_scanpage_tests.rs"]
+mod scanpage_tests;
 
 #[cfg(test)]
 #[path = "edit_clean_tests.rs"]

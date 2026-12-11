@@ -100,19 +100,24 @@ impl App {
         }
     }
 
-    /// Asks the worker for an operation on the pages of the active document.
-    pub(in crate::app) fn request_pages(&mut self, op: PageOp) {
+    /// Asks the worker for an operation on the pages of the active document. Says whether the
+    /// request was sent (a refusal is told to the user).
+    pub(in crate::app) fn request_pages(&mut self, op: PageOp) -> bool {
         if self.printing_active() {
             self.info(t!("edit.error.printing"));
-            return;
+            return false;
         }
         let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
-            return;
+            return false;
         };
         if !doc.edit.pages_allowed {
             self.info(t!("edit.error.pages_forbidden"));
+            false
         } else if !doc.edit.request_pages(op) {
             self.info(t!("edit.error.busy"));
+            false
+        } else {
+            true
         }
     }
 

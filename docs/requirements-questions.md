@@ -184,7 +184,7 @@ The application icon itself stays drawn in code.
 
 ### Still open (to settle when the feature comes)
 - Typewriter details: fonts, font size, colour, default style, keeping the text editable.
-- Which scanners the owner has (WIA vs. TWAIN) – before the scanning issue.
+- ~~Which scanners the owner has (WIA vs. TWAIN)~~ – settled with #17: Canon MG6150 over WSD, WIA only.
 - Exact `--convert` formats.
 
 ## Design review (Opus, 2026-12-06) – outcome

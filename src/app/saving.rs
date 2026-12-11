@@ -287,7 +287,7 @@ impl App {
     }
 
     /// Another tab shows `path`, or another document is being saved there.
-    fn open_elsewhere(&self, path: &Path) -> bool {
+    pub(in crate::app) fn open_elsewhere(&self, path: &Path) -> bool {
         let key = lexical_key(path);
         (0..self.tabs.len()).any(|i| i != self.active && self.is_tab_file(i, path))
             || self
