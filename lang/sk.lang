@@ -602,3 +602,5 @@ scan.err.write = Súbor sa nepodarilo zapísať: {error}
 scan.err.build = Dokument sa nepodarilo vytvoriť: {error}
 scan.err.moved = Nie je otvorený dokument, do ktorého by sa strany pridali.
 scan.writing = Zapisuje sa dokument…
+scan.turn_left = Otočiť doľava
+scan.turn_right = Otočiť doprava

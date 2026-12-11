@@ -341,6 +341,8 @@ pub struct ScannedPage {
     pub dpi: f32,
     pub data: PageData,
     pub bytes: Vec<u8>,
+    /// The page is shown turned clockwise by this many degrees (0, 90, 180, 270): `/Rotate`.
+    pub turn: u16,
     /// A small RGB picture for the list (`THUMB_SIDE` at most on a side).
     pub thumb: (u32, u32, Vec<u8>),
 }
@@ -388,6 +390,7 @@ pub fn encode_page(image: &ScanImage, mode: ColorMode, quality: u8) -> Result<Sc
         dpi,
         data,
         bytes,
+        turn: 0,
         thumb: thumbnail_in(image, mode),
     })
 }
@@ -437,6 +440,26 @@ pub fn thumbnail(image: &ScanImage) -> (u32, u32, Vec<u8>) {
         }
     }
     (tw, th, out)
+}
+
+/// An RGB picture turned clockwise by `degrees` (a multiple of 90).
+pub fn rotate_rgb(w: u32, h: u32, rgb: &[u8], degrees: u16) -> (u32, u32, Vec<u8>) {
+    let (w, h) = (w as usize, h as usize);
+    let (nw, nh) = if degrees % 180 == 90 { (h, w) } else { (w, h) };
+    let mut out = vec![0u8; rgb.len()];
+    for y in 0..h {
+        for x in 0..w {
+            let (nx, ny) = match degrees % 360 {
+                90 => (h - 1 - y, x),
+                180 => (w - 1 - x, h - 1 - y),
+                270 => (y, w - 1 - x),
+                _ => (x, y),
+            };
+            let (from, to) = ((y * w + x) * 3, (ny * nw + nx) * 3);
+            out[to..to + 3].copy_from_slice(&rgb[from..from + 3]);
+        }
+    }
+    (nw as u32, nh as u32, out)
 }
 
 /// The size of a page on paper, in points.
@@ -633,6 +656,16 @@ mod tests {
         assert_eq!(bw.bytes[0], 0x78); // zlib header
         assert_eq!(page_points(1275, 1752, 150.0), (612.0, 840.96));
         assert_eq!(colour.dpi, 150.0);
+    }
+
+    #[test]
+    fn a_picture_turns_clockwise() {
+        // 2 x 1: A B  ->  90 degrees: A over B (1 x 2).
+        let rgb = [1, 1, 1, 2, 2, 2];
+        assert_eq!(rotate_rgb(2, 1, &rgb, 90), (1, 2, vec![1, 1, 1, 2, 2, 2]));
+        assert_eq!(rotate_rgb(2, 1, &rgb, 180), (2, 1, vec![2, 2, 2, 1, 1, 1]));
+        assert_eq!(rotate_rgb(2, 1, &rgb, 270), (1, 2, vec![2, 2, 2, 1, 1, 1]));
+        assert_eq!(rotate_rgb(2, 1, &rgb, 0), (2, 1, rgb.to_vec()));
     }
 
     #[test]

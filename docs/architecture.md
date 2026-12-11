@@ -1126,7 +1126,7 @@ then still returns `Ok`, so the cancel flag decides). The bytes are decoded stra
 
 `pdf/edit/scanpage.rs`: `ImportSet::from_scans` builds one page per picture (page `3i+1`, content `3i+2`, image XObject
 `3i+3`, `/DCTDecode` or 1-bit `/FlateDecode`, size = pixels / dpi * 72 pt) – the set goes through `PageOp::Insert` like any
-imported page. `into_pdf` writes the same set as a file of its own (catalog, page tree) for a new document.
+imported page; `ScannedPage::turn` (0/90/180/270, set by the turn buttons in the window, which turn the preview with `scan::rotate_rgb`) becomes the page's `/Rotate` and geometry. `into_pdf` writes the same set as a file of its own (catalog, page tree) for a new document.
 
 The window (`app/dialogs/scan.rs`, `ToolWindow` "scan", state in `Config::scan_*`) starts a short-lived thread per task
 (list the devices, ask the caps, scan + encode one page) that answers over a channel; the window never touches COM. A scanned

@@ -53,6 +53,8 @@ enum Request {
     Scan,
     Cancel,
     Remove(usize),
+    /// Turn a page clockwise by 90 degrees (+1) or back (-1).
+    Turn(usize, i32),
     Clear,
     Finish,
     Close,
@@ -349,6 +351,16 @@ impl App {
             Some(Request::Remove(i)) if i < self.scan_dlg.pages.len() && !self.scan_dlg.writing => {
                 self.scan_dlg.pages.remove(i);
             }
+            Some(Request::Turn(i, quarters)) if !self.scan_dlg.writing => {
+                if let Some(entry) = self.scan_dlg.pages.get_mut(i) {
+                    entry.page.turn =
+                        ((i32::from(entry.page.turn) + 90 * quarters).rem_euclid(360)) as u16;
+                    let (w, h, rgb) = &entry.page.thumb;
+                    let (w, h, rgb) = scan::rotate_rgb(*w, *h, rgb, entry.page.turn);
+                    let image = egui::ColorImage::from_rgb([w as usize, h as usize], &rgb);
+                    entry.thumb.set(image, egui::TextureOptions::LINEAR);
+                }
+            }
             Some(Request::Clear) => self.scan_dlg.pages.clear(),
             Some(Request::Finish) => self.scan_finish(),
             Some(Request::Close) => {
@@ -602,9 +614,25 @@ fn scan_ui(
                             entry.page.height,
                             entry.page.dpi.round()
                         ));
-                        if ui.small_button(t!("scan.remove")).clicked() {
-                            request = Some(Request::Remove(i));
-                        }
+                        ui.horizontal(|ui| {
+                            if ui
+                                .small_button("⟲")
+                                .on_hover_text(t!("scan.turn_left"))
+                                .clicked()
+                            {
+                                request = Some(Request::Turn(i, -1));
+                            }
+                            if ui
+                                .small_button("⟳")
+                                .on_hover_text(t!("scan.turn_right"))
+                                .clicked()
+                            {
+                                request = Some(Request::Turn(i, 1));
+                            }
+                            if ui.small_button(t!("scan.remove")).clicked() {
+                                request = Some(Request::Remove(i));
+                            }
+                        });
                     });
                 });
             }

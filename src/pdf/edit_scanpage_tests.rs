@@ -88,3 +88,25 @@ fn scanned_pages_are_inserted_into_a_document_and_undone() {
     s.apply_pages(&PageOp::Set(change.after)).unwrap();
     assert_eq!(s.page_count(), 4);
 }
+
+#[test]
+fn a_turned_scanned_page_is_shown_turned() {
+    let mut page = encode_page(&picture(150, 200, 150.0), ColorMode::Grey, 80).unwrap();
+    page.turn = 90;
+    let bytes = ImportSet::from_scans(vec![page]).into_pdf().unwrap();
+    let doc = Document::load_mem(&bytes).unwrap();
+    let id = *doc.get_pages().values().next().unwrap();
+    assert_eq!(
+        doc.get_dictionary(id)
+            .unwrap()
+            .get(b"Rotate")
+            .unwrap()
+            .as_i64()
+            .unwrap(),
+        90
+    );
+    if let Some(seen) = look(&bytes, None, 0) {
+        // 72 x 96 pt turned: 96 wide, 72 high.
+        assert!((seen.size.0 - 96.0).abs() < 0.5 && (seen.size.1 - 72.0).abs() < 0.5);
+    }
+}

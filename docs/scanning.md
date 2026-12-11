@@ -10,7 +10,7 @@ no flatbed); TWAIN is not used.
    **JPEG quality**. The scanner is always asked for a colour picture and the program makes grey or black and white
    itself (many scanners offer only colour); black and white uses the threshold of Otsu's method.
 3. Put a page on the glass and press **Scan a page**. A progress bar and *Cancel* are shown, then the page appears
-   in the list with a preview. Press the button again for the next page; *Remove* drops a page, *Clear all* all.
+   in the list with a preview. Press the button again for the next page; *Remove* drops a page, *Clear all* all, the turn buttons ⟲ ⟳ turn a page by 90° (the page is shown turned, `/Rotate`; the picture is not changed).
 4. Choose where the pages go:
    - **A new document** – *Create the document…* asks for the file (`Scan <date> <time>.pdf`, in the folder of
      the last scan) and opens it in a new tab. When the file dialog is cancelled the scanned pages stay in the window.

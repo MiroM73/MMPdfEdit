@@ -602,3 +602,5 @@ scan.err.write = The file could not be written: {error}
 scan.err.build = The document could not be made: {error}
 scan.err.moved = There is no open document to add the pages to.
 scan.writing = Writing the document…
+scan.turn_left = Turn left
+scan.turn_right = Turn right

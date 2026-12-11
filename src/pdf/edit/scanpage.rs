@@ -52,7 +52,7 @@ impl ImportSet {
             let rect = vec![0.into(), 0.into(), w.into(), h.into()];
             dict.set("MediaBox", rect.clone());
             dict.set("CropBox", rect);
-            dict.set("Rotate", 0);
+            dict.set("Rotate", i64::from(scan.turn));
             dict.set("Resources", resources);
             dict.set("Contents", Object::Reference(content_id));
             pages.push(ImportedPage {
@@ -66,7 +66,7 @@ impl ImportSet {
                         y1: h,
                     },
                     None,
-                    Rotation::None,
+                    Rotation::from_degrees(i64::from(scan.turn)),
                 ),
             });
         }
