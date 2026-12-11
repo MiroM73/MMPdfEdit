@@ -94,17 +94,17 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 ## Phase 3 – scans and security
 | Issue | What | Status |
 |-------|------|--------|
-| #17 | Scanner acquisition (WIA) into a PDF | open |
+| #17 | Scanner acquisition (WIA) into a PDF | open – cannot be checked without a scanner; owner to say which scanners (WIA / TWAIN) |
 | #18 | Enhance scans: deskew, edge crop, contrast, threshold | open |
 | #19 | Password: change / remove security | done |
-| #81 | Honour the print and copy permissions of protected documents | open |
+| #81 | Honour the print and copy permissions of protected documents | open – blocks the next release |
 
 ## Phase 4 – OCR and conversion
 | Issue | What | Status |
 |-------|------|--------|
-| #20 | `OcrEngine` trait + Windows OCR; searchable text layer; extract text to clipboard / `.txt` | done |
+| #20 | `OcrEngine` trait + Windows OCR; searchable text layer; extract text to clipboard / `.txt`; `--convert ocr` | done (OCR also runs for pages that already have text; they are only skipped when writing) |
 | #21 | Export pages as images; `--convert` | done (`--convert ocr`: #20) |
-| #22 | Optional Tesseract engine | open |
+| #22 | Optional Tesseract engine | open – waiting for the owner: how to ship a third-party binary and language data (size, licence, updates) |
 
 ## Later / ideas
 | Issue | What | Status |
