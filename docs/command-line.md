@@ -10,7 +10,9 @@ mmpdfedit [OPTIONS] [FILE]...
 | `--page N` | show page `N` (the first page is 1, clamped to the page count) of the **first** FILE; also when that file is already open in a tab, and when the file is handed to a running window |
 | `--print` | (cannot be combined with `--page`) print the FILEs **without a window** on the default printer (all pages, 1 copy, with the print options saved in Preferences) and exit |
 | `--printer NAME` | with `--print`: print on this printer |
-| `--output FILE` | with `--print` and one FILE: print into this file instead of to a printer (what the tests use; a "print to file" driver then asks nothing) |
+| `--output FILE` | with `--print` and one FILE: print into this file instead of to a printer (what the tests use; a "print to file" driver then asks nothing). With `--convert`: the **folder** of the pictures (made when missing; default: the folder of the file) or the `.txt` file |
+| `--convert FORMAT` | (cannot be combined with `--print`) write the pages of the FILEs **without a window**: `png` or `jpg` = a picture per page, `txt` = the text of the pages (a form feed between pages); with `--page N` only that page |
+| `--dpi N` | with `--convert png|jpg`: the resolution, 36–1200 (default 150); a page that would have more than 150 megapixels is refused |
 | `--lang CODE` | UI language for this run only (not saved) |
 | `--help`, `-h`, `-?`, `/?` | the help |
 | `--version`, `-V` | the version |
@@ -32,7 +34,12 @@ mmpdfedit report.pdf --page 12
 mmpdfedit invoice.pdf --print
 mmpdfedit invoice.pdf --print --printer "HP LaserJet"
 mmpdfedit invoice.pdf --print --printer "Microsoft Print to PDF" --output invoice-copy.pdf
+mmpdfedit scan.pdf --convert png --dpi 200 --output pictures     # pictures\scan-01.png, scan-02.png, ...
+mmpdfedit report.pdf --convert txt --page 3 --output page3.txt
 ```
+
+`--convert` ends the run like `--print`: no message box, exit code 0 / 1 (error: the file cannot be opened – also a
+password-protected one –, no such page, page too large for the dpi) / 2 (invalid command line).
 
 ## Default app for PDF files (Windows)
 

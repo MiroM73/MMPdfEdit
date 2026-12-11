@@ -2,6 +2,7 @@
 
 mod about;
 mod assoc;
+mod export;
 mod find_results;
 mod insert;
 mod preferences;
@@ -10,6 +11,7 @@ mod recovery;
 mod security;
 mod unsaved;
 
+pub(in crate::app) use export::{EXPORT_REVISION, ExportDialog};
 pub(in crate::app) use insert::InsertDialog;
 pub(in crate::app) use preferences::PrefCategory;
 pub(in crate::app) use security::SecurityDialog;

@@ -1,0 +1,184 @@
+//! `--convert png|jpg|txt` (#21): writes the pages of PDF files as pictures or as text without a
+//! window. The same PDF worker as the window is used; the pictures are rendered in strips and put
+//! together by `export.rs`.
+//!
+//! Nothing here may wait for a click: errors (also a password protected file) end the run with a
+//! message on the console and a non-zero exit code.
+
+use std::path::{Path, PathBuf};
+
+use crate::export::{self, ExportError, Format, PageImage, Target};
+use crate::pdf::pdfium::PdfiumBackend;
+use crate::pdf::service::{PdfService, Priority, Response};
+use crate::pdf::{DocInfo, PdfError, RenderSpec};
+use crate::t;
+
+/// What to write and where.
+pub struct Job {
+    pub files: Vec<PathBuf>,
+    pub target: Target,
+    /// The page (1-based) to write; `None`: every page.
+    pub page: Option<usize>,
+    pub dpi: u32,
+    /// Pictures: the folder (default: the folder of the file). Text: the `.txt` file (default: next
+    /// to the PDF).
+    pub output: Option<PathBuf>,
+}
+
+/// Converts the files one after another. `Ok` = the report, `Err` = the message for the first
+/// file that failed (the files before it were written).
+pub fn run(job: &Job) -> Result<String, String> {
+    let mut pdf = PdfService::start(PdfiumBackend::load, || {});
+    let mut report = Vec::new();
+    for file in &job.files {
+        let name = file.file_name().map_or_else(
+            || file.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let written = convert_file(&mut pdf, file, job)
+            .map_err(|e| t!("cli.convert.failed", file = name, error = e))?;
+        report.push(t!("cli.convert.done", file = name, count = written));
+    }
+    Ok(report.join("\n"))
+}
+
+fn next(pdf: &PdfService) -> Result<Response, String> {
+    pdf.recv()
+        .ok_or_else(|| "the PDF worker stopped".to_owned())
+}
+
+fn failed(error: PdfError) -> String {
+    match error {
+        PdfError::Password => t!("cli.convert.password"),
+        other => format!("{other:?}"),
+    }
+}
+
+/// Opens the file, writes what the job asks for and returns how many files were written.
+fn convert_file(pdf: &mut PdfService, file: &Path, job: &Job) -> Result<usize, String> {
+    let doc = pdf.open(file.to_path_buf(), None);
+    let info = loop {
+        match next(pdf)? {
+            Response::Unavailable(e) => return Err(failed(e)),
+            Response::Opened { doc: d, result, .. } if d == doc => break result.map_err(failed)?,
+            _ => {}
+        }
+    };
+    let pages: Vec<usize> = match job.page {
+        Some(n) if n <= info.pages.len() => vec![n - 1],
+        Some(n) => {
+            return Err(t!(
+                "cli.convert.no_page",
+                page = n,
+                count = info.pages.len()
+            ));
+        }
+        None => (0..info.pages.len()).collect(),
+    };
+    let stem = file
+        .file_stem()
+        .map_or_else(|| "document".into(), |s| s.to_string_lossy().into_owned());
+    let result = match job.target {
+        Target::Image(format) => write_images(pdf, doc, &info, &pages, &stem, file, job, format),
+        Target::Text => write_text(pdf, doc, &pages, &stem, file, job),
+    };
+    pdf.close(doc);
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_images(
+    pdf: &PdfService,
+    doc: u64,
+    info: &DocInfo,
+    pages: &[usize],
+    stem: &str,
+    file: &Path,
+    job: &Job,
+    format: Format,
+) -> Result<usize, String> {
+    let folder = job
+        .output
+        .clone()
+        .unwrap_or_else(|| file.parent().map(Path::to_path_buf).unwrap_or_default());
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    for &page in pages {
+        let size = info.pages[page];
+        let (width, height) =
+            export::page_pixels(size.width, size.height, job.dpi).map_err(|e| match e {
+                ExportError::TooLarge { width, height } => {
+                    t!(
+                        "cli.convert.too_large",
+                        page = page + 1,
+                        width = width,
+                        height = height
+                    )
+                }
+                ExportError::Encode(e) => e,
+            })?;
+        let mut image = PageImage::new(width, height);
+        for tile in export::strips(width, height) {
+            let spec = RenderSpec {
+                doc,
+                page,
+                width,
+                height,
+                tile,
+                dark: crate::pdf::dark::Dark::Off,
+                revision: 0,
+            };
+            pdf.render(spec, Priority::Normal);
+            let bitmap = loop {
+                match next(pdf)? {
+                    Response::Rendered { spec: s, result } if s == spec => {
+                        break result.map_err(failed)?;
+                    }
+                    _ => {}
+                }
+            };
+            image.put(tile, &bitmap);
+        }
+        let bytes = image
+            .encode(format, export::DEFAULT_QUALITY)
+            .map_err(|e| format!("{e:?}"))?;
+        let name = export::file_name(stem, page, info.pages.len(), format);
+        std::fs::write(folder.join(name), bytes).map_err(|e| e.to_string())?;
+    }
+    Ok(pages.len())
+}
+
+fn write_text(
+    pdf: &PdfService,
+    doc: u64,
+    pages: &[usize],
+    stem: &str,
+    file: &Path,
+    job: &Job,
+) -> Result<usize, String> {
+    let mut text = String::new();
+    for (n, &page) in pages.iter().enumerate() {
+        pdf.page_text(doc, page);
+        let page_text = loop {
+            match next(pdf)? {
+                Response::PageText {
+                    doc: d,
+                    page: p,
+                    result,
+                } if d == doc && p == page => break result.map_err(failed)?,
+                _ => {}
+            }
+        };
+        if n > 0 {
+            // A form feed between the pages, like `pdftotext`.
+            text.push('\u{c}');
+        }
+        text.push_str(&page_text.all_text());
+    }
+    let target = job.output.clone().unwrap_or_else(|| {
+        file.parent()
+            .unwrap_or_else(|| Path::new(""))
+            .join(format!("{stem}.txt"))
+    });
+    std::fs::write(&target, text).map_err(|e| e.to_string())?;
+    Ok(1)
+}

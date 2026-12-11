@@ -25,6 +25,11 @@ pub struct Options {
     pub printer: Option<String>,
     /// `--output FILE`: print into this file instead of to a printer (needs `--print`).
     pub output: Option<PathBuf>,
+    /// `--convert FORMAT`: write pages as pictures (`png`, `jpg`) or the text of the pages (`txt`)
+    /// of the FILEs without a window and exit (#21).
+    pub convert: Option<crate::export::Target>,
+    /// `--dpi N`: the resolution of the pictures of `--convert`.
+    pub dpi: Option<u32>,
     /// UI language for this run only (not saved).
     pub lang: Option<String>,
     pub help: bool,
@@ -46,6 +51,13 @@ pub enum CliError {
     },
     NeedsFile(String),
     NeedsPrint(String),
+    /// `--convert` with a format that is not `png`, `jpg` or `txt`.
+    InvalidFormat(String),
+    /// `--dpi` that is not a number in the range of the export.
+    InvalidDpi(String),
+    /// `--dpi` without `--convert`, or `--convert` with `--print`.
+    NeedsConvert(String),
+    ConvertWithPrint,
     /// `--page` with `--print`: the whole document would be printed.
     PageWithPrint,
     /// `--output` with more than one FILE: every file would overwrite the previous one.
@@ -65,6 +77,10 @@ impl CliError {
             }
             CliError::NeedsFile(o) => t!("cli.error.needs_file", option = o),
             CliError::NeedsPrint(o) => t!("cli.error.needs_print", option = o),
+            CliError::InvalidFormat(v) => t!("cli.error.format", value = v),
+            CliError::InvalidDpi(v) => t!("cli.error.dpi", value = v),
+            CliError::NeedsConvert(o) => t!("cli.error.needs_convert", option = o),
+            CliError::ConvertWithPrint => t!("cli.error.convert_print"),
             CliError::PageWithPrint => t!("cli.error.page_print"),
             CliError::OutputNeedsOneFile => t!("cli.error.output_one_file"),
         };
@@ -100,7 +116,13 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
         };
         let takes_value = matches!(
             name.as_str(),
-            "--page" | "--printer" | "--output" | "--lang" | crate::update::AFTER_UPDATE_ARG
+            "--page"
+                | "--printer"
+                | "--output"
+                | "--convert"
+                | "--dpi"
+                | "--lang"
+                | crate::update::AFTER_UPDATE_ARG
         );
         let value = if takes_value {
             match inline {
@@ -127,6 +149,21 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
                 );
             }
             "--print" => o.print = true,
+            "--convert" => {
+                o.convert = Some(
+                    crate::export::Target::parse(&value).ok_or(CliError::InvalidFormat(value))?,
+                );
+            }
+            "--dpi" => {
+                o.dpi = Some(
+                    value
+                        .trim()
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|d| crate::export::DPI_RANGE.contains(d))
+                        .ok_or(CliError::InvalidDpi(value))?,
+                );
+            }
             "--printer" => o.printer = Some(value),
             "--output" => o.output = Some(PathBuf::from(value)),
             "--lang" => o.lang = Some(value),
@@ -137,18 +174,27 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
             _ => return Err(CliError::UnknownOption(name)),
         }
     }
+    if o.print && o.convert.is_some() {
+        return Err(CliError::ConvertWithPrint);
+    }
     if !o.print {
-        for (set, name) in [
-            (o.printer.is_some(), "--printer"),
-            (o.output.is_some(), "--output"),
-        ] {
-            if set {
-                return Err(CliError::NeedsPrint(name.into()));
-            }
+        if o.printer.is_some() {
+            return Err(CliError::NeedsPrint("--printer".into()));
+        }
+        // `--output` names the file or folder of `--convert` too.
+        if o.output.is_some() && o.convert.is_none() {
+            return Err(CliError::NeedsPrint("--output".into()));
         }
     }
+    if o.dpi.is_some() && o.convert.is_none() {
+        return Err(CliError::NeedsConvert("--dpi".into()));
+    }
     if o.files.is_empty() && !o.help && !o.version {
-        for (set, name) in [(o.page.is_some(), "--page"), (o.print, "--print")] {
+        for (set, name) in [
+            (o.page.is_some(), "--page"),
+            (o.print, "--print"),
+            (o.convert.is_some(), "--convert"),
+        ] {
             if set {
                 return Err(CliError::NeedsFile(name.into()));
             }
@@ -179,9 +225,11 @@ pub fn check_lang(value: &str, available: &[String]) -> Result<String, CliError>
 /// its description are separated by a tab (message box) instead of padding (console).
 pub fn help_text(languages: &str, tabs: bool) -> String {
     let meta = |key: &str| format!("<{}>", t!(key));
-    let opts: [(String, String); 8] = [
+    let opts: [(String, String); 10] = [
         ("--page <N>".into(), t!("cli.opt.page")),
         ("--print".into(), t!("cli.opt.print")),
+        ("--convert <png|jpg|txt>".into(), t!("cli.opt.convert")),
+        ("--dpi <N>".into(), t!("cli.opt.dpi")),
         (
             format!("--printer {}", meta("cli.meta.name")),
             t!("cli.opt.printer"),
@@ -215,6 +263,7 @@ pub fn help_text(languages: &str, tabs: bool) -> String {
     s.push_str(&t!("cli.example"));
     s.push_str("\nmmpdfedit report.pdf --page 12");
     s.push_str("\nmmpdfedit invoice.pdf --print");
+    s.push_str("\nmmpdfedit scan.pdf --convert png --dpi 200 --output pictures");
     s
 }
 
@@ -298,6 +347,52 @@ mod tests {
         assert_eq!(
             p(&["a.pdf", "--page", "2", "--page", "4"]).unwrap().page,
             Some(4)
+        );
+    }
+
+    #[test]
+    fn convert_takes_a_format_a_page_a_dpi_and_an_output() {
+        use crate::export::{Format, Target};
+        let o = p(&[
+            "a.pdf",
+            "--convert",
+            "PNG",
+            "--dpi",
+            "200",
+            "--output",
+            "pics",
+        ])
+        .unwrap();
+        assert_eq!(o.convert, Some(Target::Image(Format::Png)));
+        assert_eq!((o.dpi, o.output), (Some(200), Some(PathBuf::from("pics"))));
+        let o = p(&["a.pdf", "--convert=txt", "--page", "2"]).unwrap();
+        assert_eq!((o.convert, o.page), (Some(Target::Text), Some(2)));
+        assert_eq!(
+            p(&["a.pdf", "--convert", "gif"]),
+            Err(CliError::InvalidFormat("gif".into()))
+        );
+        for bad in ["0", "9999", "x"] {
+            assert_eq!(
+                p(&["a.pdf", "--convert", "png", "--dpi", bad]),
+                Err(CliError::InvalidDpi(bad.into()))
+            );
+        }
+        assert_eq!(
+            p(&["a.pdf", "--dpi", "100"]),
+            Err(CliError::NeedsConvert("--dpi".into()))
+        );
+        assert_eq!(
+            p(&["a.pdf", "--convert", "png", "--print"]),
+            Err(CliError::ConvertWithPrint)
+        );
+        assert_eq!(
+            p(&["--convert", "png"]),
+            Err(CliError::NeedsFile("--convert".into()))
+        );
+        // `--output` without `--print` or `--convert` stays an error.
+        assert_eq!(
+            p(&["a.pdf", "--output", "x"]),
+            Err(CliError::NeedsPrint("--output".into()))
         );
     }
 

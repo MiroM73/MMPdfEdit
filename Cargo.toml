@@ -35,6 +35,8 @@ lopdf = { version = "0.48", default-features = false }
 getrandom = "0.4"
 ttf-parser = "0.25"
 subsetter = { version = "0.2", default-features = false }
+png = "0.18"
+jpeg-encoder = "0.7"
 # Add when needed (versions as used in RusTrace / MM PortLens):
 #   egui_plot = "0.38"   memmap2 = "0.9"   encoding_rs = "0.8"
 

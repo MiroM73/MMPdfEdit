@@ -172,6 +172,11 @@ impl PageText {
         out
     }
 
+    /// The whole text of the page (the text of a copy of every character).
+    pub fn all_text(&self) -> String {
+        self.text_between(0, self.chars.len().saturating_sub(1))
+    }
+
     /// The index of the character nearest to the point (a character with a box only), if any is
     /// within `max_distance` points.
     pub fn char_at(&self, x: f32, y: f32, max_distance: f32) -> Option<usize> {

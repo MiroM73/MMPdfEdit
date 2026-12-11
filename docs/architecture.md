@@ -954,6 +954,22 @@ stamp instead, and the thread reads the file – never the PDF worker) a thread 
 decompressed stream** (also as UTF-16 and as hexadecimal digits, which is how comments are stored) for text of a
 deleted page, a deleted comment, a form field value and a typed-then-deleted box.
 
+## Export of pages as pictures (issue #21)
+
+`export.rs` is pure: `page_pixels(points, dpi)` (rounds, refuses more than `MAX_PIXELS` = 150 Mpx), `strips` (full-width
+rows of at most ~6 Mpx, so no request is bigger than a viewer tile of a large page), `PageImage` (RGB, filled with the
+strips, `encode` to PNG with the `png` crate or JPEG with `jpeg-encoder`), `file_name` (the number has as many digits as
+the document has pages). Both front ends drive the same pieces:
+
+- `cliconvert.rs` (`--convert png|jpg|txt`): the blocking loop of `cliprint.rs` – open, render the strips one by one,
+  write; `txt` asks `Request::PageText` per page and writes `PageText::all_text` with a form feed between pages.
+- `app/dialogs/export.rs` (Convert → Export Images…): a job in `ExportDialog` renders **one strip at a time** with
+  `RenderSpec::revision == EXPORT_REVISION`, which `Response::Rendered` hands to `App::export_tile` instead of the tile
+  cache of the viewer (the viewer never uses that revision). A finished page is encoded and written on a thread of its own
+  (at most two wait at once), the strip after it is asked meanwhile. Cancel / closing the window drops the job; a strip
+  that arrives later is not wanted any more (`asked` + page + tile are compared). Pages are as shown (page operations
+  of the session included), dark pages are never applied.
+
 ## Passwords and permissions (issue #19)
 
 `pdf/edit/security.rs` is pure. `clean_with(bytes, password, keep, &Security)` is `clean` with a third thing the copy

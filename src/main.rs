@@ -6,6 +6,7 @@
 
 mod app;
 mod cli;
+mod cliconvert;
 mod cliprint;
 mod commands;
 mod config;
@@ -13,6 +14,7 @@ mod console;
 mod editing;
 mod elevation;
 mod endsession;
+mod export;
 mod fileassoc;
 mod folderscan;
 mod fonts;
@@ -182,6 +184,26 @@ fn command_line(cfg: &config::Config) -> Startup {
             cli::show_message(&t!("cli.title.error"), &msg, &msg, true);
         }
         std::process::exit(2)
+    }
+    if let Some(target) = opts.convert {
+        console::attach_console();
+        let job = cliconvert::Job {
+            files: opts.files,
+            target,
+            page: opts.page,
+            dpi: opts.dpi.unwrap_or(export::DEFAULT_DPI),
+            output: opts.output,
+        };
+        match cliconvert::run(&job) {
+            Ok(report) => {
+                console::out(&report);
+                std::process::exit(0)
+            }
+            Err(e) => {
+                console::err(&e);
+                std::process::exit(1)
+            }
+        }
     }
     if opts.print {
         // Unattended: messages go to the console it was started from, never to a message box.

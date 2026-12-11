@@ -463,6 +463,11 @@ impl App {
                         self.apply_pending_hit();
                     }
                 }
+                Response::Rendered { spec, result }
+                    if spec.revision == dialogs::EXPORT_REVISION =>
+                {
+                    self.export_tile(ctx, spec, result)
+                }
                 Response::Rendered { spec, result } => self.tile_rendered(ctx, spec, result),
                 Response::Thumbnail { spec, result } => self.thumb_rendered(ctx, spec, result),
                 Response::Outline { doc, result } => self.outline_received(doc, result),
