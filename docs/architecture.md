@@ -954,6 +954,31 @@ stamp instead, and the thread reads the file – never the PDF worker) a thread 
 decompressed stream** (also as UTF-16 and as hexadecimal digits, which is how comments are stored) for text of a
 deleted page, a deleted comment, a form field value and a typed-then-deleted box.
 
+## Passwords and permissions (issue #19)
+
+`pdf/edit/security.rs` is pure. `clean_with(bytes, password, keep, &Security)` is `clean` with a third thing the copy
+can change: `Security::Keep` (the encryption state read, as before), or `Security::Change(SecurityChange { current_owner,
+new })` with `new: None` = remove, `Some(NewSecurity { open, owner, permissions })` = set / change.
+
+1. `authorise` runs first: the file is loaded **without** a password (lopdf keeps it encrypted then) and
+   `authenticate_owner_password(current_owner)` must succeed – the open password does not count. A file that is not
+   encrypted has no owner to ask. `NewSecurity::check` is called there too (and by the window before the file dialog).
+2. `check`: an empty owner password is refused when something is forbidden or when there is no open password either
+   (every reader accepts the empty string as the owner password, which would defeat the restriction); a file with only
+   an open password takes it as the owner password. `COPYABLE_FOR_ACCESSIBILITY` is always set.
+3. `NewSecurity::state` builds an `EncryptionVersion::V5` (AES-256, R6) state; the **file key is 32 bytes from
+   `getrandom`** (the OS), the salts lopdf takes itself. V4 is not offered: its key comes from the trailer `/ID`, which a
+   file may lack. After `read_document` the in-memory document is decrypted, so *remove* just writes it without a state.
+4. The rest is the cleaned-copy path (`prune_objects`, plain table for an encrypted file). `Passwords` never reach a
+   `Debug` (`Security` prints only whether something is set).
+
+`app/dialogs/security.rs` is the window (a `ToolWindow`, state in `Config::security_window`): password fields are
+`password(true)` with an `id_salt` that changes when the passwords are wiped (the undo history of a text edit would hold
+them). Apply → `App::start_copy_of(None, security, …)` (the same file dialog, `Derive::security`, thread and
+signature question as a cleaned copy); `CopyFailure::Clean(OwnerPassword | OwnerRequired)` reopens the window with the
+message (`security_failed`). The document itself (PDFium, session, recovery) is not touched – there is no "change the open
+file in place", which would mean reloading the PDFium document, the session and `Source::password`.
+
 ## Recovery of unsaved changes (issue #62)
 
 The user's view is in `docs/saving.md`; the plan is `docs/issues/61-recovery.md`.

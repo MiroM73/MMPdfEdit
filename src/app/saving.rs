@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use crate::app::document::{lexical_key, path_key};
 use crate::app::*;
 use crate::editing::{Phase, Saved};
-use crate::pdf::edit::{EditError, Snapshot, Stamp, clean};
+use crate::pdf::edit::{EditError, Security, Snapshot, Stamp, clean_with};
 use crate::save::{self, Content, SaveError};
 
 /// One save on its way.
@@ -30,6 +30,8 @@ struct Job {
 struct Derive {
     /// The pages (as shown) that make the copy; `None`: all of them.
     keep: Option<Vec<usize>>,
+    /// What the copy gets for passwords and permissions (#19).
+    security: Security,
 }
 
 /// Why a copy could not be made.
@@ -112,6 +114,7 @@ fn start_cleaning(
     target: PathBuf,
     snapshot: Snapshot,
     keep: Option<Vec<usize>>,
+    security: Security,
 ) -> (Receiver<CopyEvent>, Sender<bool>) {
     let (tx, rx) = channel();
     let (answer, asked) = channel();
@@ -133,8 +136,8 @@ fn start_cleaning(
                     bytes.extend_from_slice(&snapshot.base);
                     bytes.extend_from_slice(&snapshot.tail);
                 }
-                let cleaned =
-                    clean(&bytes, password, keep.as_deref()).map_err(CopyFailure::Clean)?;
+                let cleaned = clean_with(&bytes, password, keep.as_deref(), &security)
+                    .map_err(CopyFailure::Clean)?;
                 drop(bytes);
                 if cleaned.signatures > 0 {
                     let _ = tx.send(CopyEvent::Signed(cleaned.signatures));
@@ -340,8 +343,13 @@ impl App {
         let stamp = doc.edit.stamp;
         let job = &mut self.saving.jobs[at];
         if let Some(derive) = &job.derive {
-            let (rx, answer) =
-                start_cleaning(ctx, job.target.clone(), snapshot, derive.keep.clone());
+            let (rx, answer) = start_cleaning(
+                ctx,
+                job.target.clone(),
+                snapshot,
+                derive.keep.clone(),
+                derive.security.clone(),
+            );
             job.stage = Stage::Cleaning(rx, answer);
             return;
         }
@@ -426,6 +434,14 @@ impl App {
             }
         }
         for (job, result) in done {
+            // The password of the owner was wrong: the window of #19 asks again.
+            if let Err(CopyFailure::Clean(
+                error @ (EditError::OwnerPassword | EditError::OwnerRequired),
+            )) = &result
+            {
+                self.security_failed(error);
+                continue;
+            }
             let message = match result {
                 Ok(()) => t!("copy.done", path = job.target.display()),
                 Err(CopyFailure::Cancelled) => t!("copy.cancelled"),
@@ -441,30 +457,46 @@ impl App {
     /// File → Save a Cleaned Copy…: the whole document again as a new file, without what was
     /// deleted or replaced (#60).
     pub(in crate::app) fn save_cleaned_copy(&mut self) {
-        self.start_copy_of(None, "dialog.clean_copy", "dialog.clean_name");
+        self.start_copy_of(
+            None,
+            Security::Keep,
+            "dialog.clean_copy",
+            "dialog.clean_name",
+        );
     }
 
     /// Organize → Extract Pages…: the picked pages (else the page in view) as a file of their own.
     pub(in crate::app) fn extract_pages(&mut self) {
         let pages = self.page_targets();
         if !pages.is_empty() {
-            self.start_copy_of(Some(pages), "dialog.extract", "dialog.extract_name");
+            self.start_copy_of(
+                Some(pages),
+                Security::Keep,
+                "dialog.extract",
+                "dialog.extract_name",
+            );
         }
     }
 
     /// Asks where the copy goes and starts it; the document and its tab stay as they are.
-    fn start_copy_of(&mut self, keep: Option<Vec<usize>>, title: &str, name: &str) {
+    pub(in crate::app) fn start_copy_of(
+        &mut self,
+        keep: Option<Vec<usize>>,
+        security: Security,
+        title: &str,
+        name: &str,
+    ) -> bool {
         self.finish_typing();
         let Some(tab) = self.tabs.get(self.active) else {
-            return;
+            return false;
         };
         let Some(doc) = tab.doc.as_ref() else {
-            return;
+            return false;
         };
         let (id, phase) = (doc.id, doc.edit.phase);
         if phase == Phase::Preparing || self.saving.busy(id) {
             self.info(t!("save.busy"));
-            return;
+            return false;
         }
         let source = tab.path.clone();
         let mut dialog = rfd::FileDialog::new()
@@ -476,12 +508,12 @@ impl App {
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
         dialog = dialog.set_file_name(format!("{}.pdf", t!(name, name = stem)));
         let Some(target) = dialog.save_file() else {
-            return;
+            return false;
         };
         // Not over a document that is open (its own file included).
         if self.open_elsewhere(&target) || self.is_tab_file(self.active, &target) {
             self.info(t!("save.error.open"));
-            return;
+            return false;
         }
         if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
             doc.edit.finish_all();
@@ -491,9 +523,10 @@ impl App {
             target,
             save_as: false,
             stage: Stage::Ask,
-            derive: Some(Derive { keep }),
+            derive: Some(Derive { keep, security }),
         });
         self.info(t!("copy.working"));
+        true
     }
 
     fn saved(&mut self, job: Job, stamp: Stamp) {

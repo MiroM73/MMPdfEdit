@@ -2212,6 +2212,7 @@ dependencies = [
  "eframe",
  "egui_extras",
  "flate2",
+ "getrandom 0.4.3",
  "lopdf",
  "open",
  "pdfium-render",

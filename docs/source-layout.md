@@ -47,6 +47,7 @@ The files of `src/` and the conventions of the code.
 | `src/app/typewriter.rs`, `texteditor.rs`, `typebar.rs` | typewriter in the program: fonts and style; the editor on the page; the style bar, and the colour bar of the markup and Sticky Note tools |
 | `src/save.rs` | writing a file safely: temporary file, stamp check, replace (tested) |
 | `src/app/saving.rs`, `dialogs/unsaved.rs` | Save, Save As, and asking before unsaved changes are closed |
+| `src/pdf/edit/security.rs` (tests: `edit_security_tests.rs`), `src/app/dialogs/security.rs` | change / remove the passwords and permissions (#19): AES-256 state with a random key, owner check; the Security Properties window |
 | `src/app/markup.rs` | comments on the page: keys of the picked comment, Edit comment from its menu, showing the Comments pane for a comment to write |
 | `src/app/engine.rs` | running commands, shortcuts, the command state |
 | `src/print.rs`, `src/pdf/winprint.rs`, `src/app/printing.rs`, `src/app/dialogs/print.rs` | printing: pure page range / copies / placement on the paper (tested); Win32 printer list, device context and print session; the job state and progress; the Print window |

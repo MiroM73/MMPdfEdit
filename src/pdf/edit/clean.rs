@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use lopdf::{Dictionary, Document, Object, ObjectId, SaveOptions};
 
 use super::pages::{inherited_raw, tree_root};
+use super::security::{Security, authorise, target_state};
 use super::{EditError, read_document};
 
 /// What of an array holds elements that are *removed* when they name something that is gone (a list
@@ -35,11 +36,24 @@ pub struct Cleaned {
 /// The file `bytes` written again without anything the pages shown now do not reach. `keep` names
 /// the pages (0-based, in the order they are to have) that make the copy, `None` keeps them all.
 /// An encrypted file stays encrypted with the same passwords and permissions; `password` opens it.
+#[cfg(test)]
 pub fn clean(
     bytes: &[u8],
     password: Option<&str>,
     keep: Option<&[usize]>,
 ) -> Result<Cleaned, EditError> {
+    clean_with(bytes, password, keep, &Security::Keep)
+}
+
+/// [`clean`] that also changes the passwords and permissions of the file (#19): `security` says
+/// what the copy gets. Only the owner password may change them: it is checked first.
+pub fn clean_with(
+    bytes: &[u8],
+    password: Option<&str>,
+    keep: Option<&[usize]>,
+    security: &Security,
+) -> Result<Cleaned, EditError> {
+    authorise(bytes, security)?;
     let (mut doc, damaged) = read_document(bytes, password)?;
     if damaged {
         // What a rebuilt table found cannot be told from what was left behind.
@@ -82,7 +96,7 @@ pub fn clean(
     doc.prune_objects();
     doc.renumber_objects();
 
-    let encrypted = doc.encryption_state.clone();
+    let encrypted = target_state(security, doc.encryption_state.as_ref())?;
     let mut out = Vec::new();
     let written = match &encrypted {
         Some(state) => {

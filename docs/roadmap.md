@@ -96,7 +96,7 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 |-------|------|--------|
 | #17 | Scanner acquisition (WIA) into a PDF | open |
 | #18 | Enhance scans: deskew, edge crop, contrast, threshold | open |
-| #19 | Password: change / remove security | open |
+| #19 | Password: change / remove security | done |
 
 ## Phase 4 – OCR and conversion
 | Issue | What | Status |

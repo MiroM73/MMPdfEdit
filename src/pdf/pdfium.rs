@@ -768,6 +768,106 @@ trailer<</Root 1 0 R/Size 6>>
         assert!(!backend.open(2, &plain, None).unwrap().xfa);
     }
 
+    /// Needs `pdfium.dll` (skipped without it): PDFium reads what #19 writes - the passwords of an
+    /// AES-256 file (also with diacritics), restrictions without a password (annotations forbidden), and a file without
+    /// security after Remove.
+    #[test]
+    fn pdfium_reads_the_security_that_was_set() {
+        use crate::pdf::edit::{NewSecurity, Security, SecurityChange, clean_with};
+        use lopdf::{Document, Permissions, dictionary};
+        let _engine = lock_engine();
+        let mut backend = match PdfiumBackend::load() {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("skipped, no PDFium: {e}");
+                return;
+            }
+        };
+        let mut doc = Document::with_version("1.7");
+        let pages = doc.new_object_id();
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages, "MediaBox" => vec![0.into(), 0.into(), 200.into(), 100.into()],
+        });
+        doc.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+        );
+        let root = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", root);
+        let mut plain = Vec::new();
+        doc.save_to(&mut plain).unwrap();
+        let security = |current: &str, new: Option<(&str, &str, Permissions)>| {
+            Security::Change(SecurityChange {
+                current_owner: current.into(),
+                new: new.map(|(open, owner, permissions)| NewSecurity {
+                    open: open.into(),
+                    owner: owner.into(),
+                    permissions,
+                }),
+            })
+        };
+        let make = |name: &str, bytes: &[u8]| {
+            let path = TempPdf::new(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        // Passwords to open.
+        let locked = clean_with(
+            &plain,
+            None,
+            None,
+            &security("", Some(("heslo-ščť", "majiteľ", Permissions::all()))),
+        )
+        .unwrap()
+        .bytes;
+        let path = make("sec-locked", &locked);
+        assert_eq!(
+            backend.open(1, &path, None).unwrap_err(),
+            PdfError::Password
+        );
+        assert_eq!(
+            backend.open(2, &path, Some("zle")).unwrap_err(),
+            PdfError::Password
+        );
+        assert_eq!(
+            backend
+                .open(3, &path, Some("heslo-ščť"))
+                .unwrap()
+                .pages
+                .len(),
+            1
+        );
+        assert_eq!(
+            backend.open(4, &path, Some("majiteľ")).unwrap().pages.len(),
+            1
+        );
+        // Restrictions only: opens without a password, copying is forbidden.
+        let restricted = clean_with(
+            &plain,
+            None,
+            None,
+            &security(
+                "",
+                Some(("", "majitel", Permissions::all() - Permissions::ANNOTABLE)),
+            ),
+        )
+        .unwrap()
+        .bytes;
+        let path = make("sec-restricted", &restricted);
+        backend.open(5, &path, None).unwrap();
+        let permissions = backend.docs.get(&5).unwrap().permissions();
+        assert!(!permissions.annotation_bit());
+        assert!(permissions.assemble_bit());
+        // Remove: no password, no restriction.
+        let opened = clean_with(&restricted, None, None, &security("majitel", None))
+            .unwrap()
+            .bytes;
+        let path = make("sec-removed", &opened);
+        backend.open(6, &path, None).unwrap();
+        let permissions = backend.docs.get(&6).unwrap().permissions();
+        assert!(permissions.annotation_bit());
+    }
+
     /// Needs `pdfium.dll` (skipped without it): no password and a wrong one are reported as
     /// `PdfError::Password`, the right one (user or owner) opens the file.
     #[test]

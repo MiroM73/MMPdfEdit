@@ -77,6 +77,8 @@ pub struct App {
     /// The Print window, what it edits, the running print job and the next job id.
     print_win: native_window::ToolWindow,
     insert_win: native_window::ToolWindow,
+    security_win: native_window::ToolWindow,
+    security_dlg: dialogs::SecurityDialog,
     insert_dlg: dialogs::InsertDialog,
     /// The Default app window: the state of the registration while it is open.
     assoc: Option<crate::fileassoc::Info>,
@@ -169,6 +171,8 @@ impl App {
             pref_search: String::new(),
             print_win: native_window::ToolWindow::new("print"),
             insert_win: native_window::ToolWindow::new("insert"),
+            security_win: native_window::ToolWindow::new("security"),
+            security_dlg: dialogs::SecurityDialog::default(),
             insert_dlg: dialogs::InsertDialog::default(),
             assoc: None,
             assoc_win: native_window::ToolWindow::new("assoc"),
@@ -370,6 +374,7 @@ impl eframe::App for App {
         self.preferences_window(&ctx);
         self.print_window(&ctx);
         self.insert_window(&ctx);
+        self.security_window(&ctx);
         self.assoc_window(&ctx);
         self.find_results_window(&ctx);
         self.update_window(&ctx);

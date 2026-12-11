@@ -44,6 +44,28 @@ document is not changed and stays as it was (a document with unsaved changes is 
 - A damaged file (its table had to be rebuilt) is refused: what was left behind cannot be told apart.
 - The copy may not go over a file that is open in the program, nor over the document's own file.
 
+## Passwords and permissions
+
+**Protect → Security Properties…** writes the document as it is now (unsaved changes included) to a **new file**
+with other security; the open document is not changed and **Save** does not do this (an appended update would leave
+the old revisions readable with the old password, so the file is written again, like a cleaned copy: the signatures
+of the file would be invalid and the program asks first). The file may not be a file that is open in the program.
+
+- **Protect with passwords and permissions**: a *password to open* (empty: the file opens without one), a
+  *permissions password* and the list of what readers may do (print, print in high quality, copy, change the content,
+  comments, fill in forms, insert / rotate / delete pages). Every password is typed twice. The file is always
+  **AES-256** (PDF 2.0, revision 6) with a random key; older RC4 / AES-128 files are converted. Passwords with
+  diacritics work.
+- A file that **forbids something** needs a permissions password of its own (an empty one would be taken by every
+  reader as the owner's). A file that has only a password to open takes it as the permissions password too.
+- **Remove all security**: no passwords, no restrictions.
+- **A file that is protected already** can be changed only with its **permissions (owner) password**, typed into the
+  first field; the password that opens the file is not enough. The window opens again with a message when it was wrong.
+- The permissions are honoured by the readers that respect them (this program does for annotations, form filling and
+  page operations); a password to open is what really keeps others out.
+- Nothing is stored: the passwords live in the window and in the thread that writes the file and are wiped when the
+  window is closed or the copy starts.
+
 ## When Save is refused
 
 - another program changed the file since it was opened or saved here,

@@ -7,9 +7,11 @@ mod insert;
 mod preferences;
 mod print;
 mod recovery;
+mod security;
 mod unsaved;
 
 pub(in crate::app) use insert::InsertDialog;
 pub(in crate::app) use preferences::PrefCategory;
+pub(in crate::app) use security::SecurityDialog;
 mod update;
 pub(in crate::app) use update::UpdateState;

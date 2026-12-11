@@ -31,12 +31,16 @@ mod import;
 mod labels;
 mod pages;
 mod scan;
+mod security;
 mod write;
+#[cfg(test)]
 pub use clean::clean;
+pub use clean::clean_with;
 pub use import::{ImportSet, Source};
 pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};
 use scan::{Scanner, scan};
+pub use security::{NewSecurity, Security, SecurityChange};
 use write::{
     SkipWriter, comment_dictionary, dictionary_of, markup_dictionary, note_dictionary, pdf_date,
 };
@@ -93,6 +97,10 @@ pub enum EditError {
     Encrypted,
     /// The password given for an encrypted file is not one of its passwords.
     WrongPassword,
+    /// A password or a restriction cannot be set without an owner password (#19).
+    OwnerRequired,
+    /// The permissions password given is not the owner password of the file (#19).
+    OwnerPassword,
     /// The font of a changed annotation is not available.
     UnknownFont(String),
     Font(FontError),
@@ -124,6 +132,8 @@ impl fmt::Display for EditError {
             Self::Damaged => f.write_str("the file is damaged (no usable cross-reference table)"),
             Self::Encrypted => f.write_str("the encrypted file cannot be edited"),
             Self::WrongPassword => f.write_str("the password does not open the file"),
+            Self::OwnerRequired => f.write_str("an owner password is needed"),
+            Self::OwnerPassword => f.write_str("the password is not the owner password"),
             Self::UnknownFont(name) => write!(f, "the font {name} is not available"),
             Self::Font(e) => write!(f, "the font cannot be embedded: {e:?}"),
             Self::NoSuchTarget => f.write_str("no such annotation or page"),
@@ -1334,6 +1344,10 @@ mod insert_tests;
 #[cfg(test)]
 #[path = "edit_clean_tests.rs"]
 mod clean_tests;
+
+#[cfg(test)]
+#[path = "edit_security_tests.rs"]
+mod security_tests;
 
 #[cfg(test)]
 #[path = "edit_recovery_tests.rs"]
