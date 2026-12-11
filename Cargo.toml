@@ -1,6 +1,6 @@
 [package]
 name = "mmpdfedit"
-version = "0.7.0"
+version = "0.8.0"
 edition = "2024"
 license = "Unlicense"
 description = "A PDF reader and editor modelled on PDF-XChange Editor"
