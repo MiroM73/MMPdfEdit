@@ -100,22 +100,145 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #81 | Honour the print and copy permissions of protected documents | done (v0.7.0) |
 | #83 | Scan: paper size / scan area instead of the whole glass | done (v0.8.1) |
 
-## Phase 4 – OCR and conversion (done, released in v0.7.0; the Tesseract engine #22 moved to *Later*)
+## Phase 4 – OCR and conversion (done, released in v0.7.0; the Tesseract engine #22 moved to phase 11)
 | Issue | What | Status |
 |-------|------|--------|
 | #20 | `OcrEngine` trait + Windows OCR; searchable text layer; extract text to clipboard / `.txt`; `--convert ocr` | done (v0.7.0; OCR also runs for pages that already have text; they are only skipped when writing) |
 | #21 | Export pages as images; `--convert` | done (v0.7.0) |
 
-## Later / ideas
-| Issue | What | Status |
-|-------|------|--------|
-| #22 | Optional Tesseract engine – postponed until OCR is needed on Linux; notes and the download design are in the issue | later |
-| #27 | Run PDFium in a separate process (a crash or hang affects only one document) | open |
-| #64 | Reduce the memory an edited document takes (measured after #16: copying pages is not what costs) | later |
-| #78 | Forms: common Acrobat format and calculate scripts without a script engine (split off #76) | later |
-| #80 | Page box and Thumbnails: show page labels ("iii" instead of 3) | done |
-| #82 | Scan: use the document feeder (ADF) and duplex – needs a scanner with a feeder to be checked | later |
-| #55 | Find: some regular expressions are still quadratic, long pages searched only in part (bounded since #54) | open |
+> ### End of the finished phases = the foundation
+> Phases 1–4 together are the **foundation of a simple but functional PDF reader and editor** with
+> printing, scanning and a few more useful functions (OCR, export of pictures, password handling,
+> forms, page organisation). Everything below builds on it step by step: each phase is a group of
+> features that belong together, can be released on its own and is worth using without the later ones.
+> The order inside a phase is a proposal (reasons in the *Approach* column); the owner decides.
 
-Facing and split views, rotate view, Word / Excel export, more annotation types, signatures,
-Linux / macOS builds.
+## How the new phases are organised
+- Phases 5–13 were agreed with the owner on 2026-12-11 (groups of features that belong together, modelled on the
+  PDF-XChange Editor ribbon). The phases are independent of each other except where a *Depends on* is named; the
+  owner picks the next one. Recommended order: **5 → 6 → 7 → 8 → 9 → 10 → 11 → 12 → 13**, with the reliability
+  issues #27 / #64 / #55 pulled forward whenever a big file or a hostile PDF hurts.
+- **Advisor column:** *yes* = the issue changes the worker protocol, the edit layer, `unsafe` Win32 code or needs a
+  design choice, so it is discussed with the advisor **before** the first code (CLAUDE.md). The questions are in
+  the issue (section *To discuss with the advisor*) and summarised at the end of this file.
+- Every issue also follows the procedure at the top of this file.
+
+## Phase 5 – Everyday polish (in progress)
+Small things the owner found while using the program, and the follow-ups of #87 / #90.
+
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| – | #89 | Window title: program name and version first | `window_title()` | no | done (not released yet) |
+| – | #84 | Default app: the message told success while Windows kept the other program | re-read the state, open the Windows settings, refresh while the window is open | no | done (not released yet) |
+| – | #88 | Context menu on the document page | menu built from the command registry (`PAGE_MENU`) | no | done (not released yet) |
+| – | #87 | Context menu on the tab of an open document | worker `relocate` for Rename / Move; Duplicate = copy + open; read-only Properties | yes (done) | done (not released yet) |
+| 1 | #91 | Edit Title / Author / Subject / Keywords in Document Properties | new `EditOp` writing `/Info` (+ XMP when present), UTF-16BE strings, one Undo step | yes – encrypted / signed files, XMP | open |
+| 2 | #90 | Enhance Scans: one undo step, keep annotations, survive page reordering | `PageOp::Replace` keeps page slots; the window names pages by identity, not by index | yes – page-slot identity | open |
+| 3 | #92 | Tab menu: close others / to the right, tab title style, copy file, move to trash | reuse `dialogs/unsaved.rs`; *Move to New Window* waits for #86 | no | open |
+| 4 | #86 | Animate moving a tab; drop it outside the strip as a new window | egui animation for the reorder first; the detach needs a second OS window of the program (shared with #114) | yes – multi-window architecture | open |
+
+## Phase 6 – Links and bookmarks
+A reader that does not follow links is missing the most visible basic function, so **#93 comes first**.
+
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| 1 | #93 | Follow links (page, URL, file), hand cursor, Back / Forward | worker `page_links`; link click wins over Hand / Select; nothing is executed automatically | yes – tool pipeline, launch safety | open |
+| 2 | #94 | Bookmarks: edit the outline (add, rename, delete, move, indent) | `EditOp::Outline`; pane menu + drag and drop; *Add Bookmark* for the page menu | yes – outline in the edit layer, page ops | open |
+| 3 | #85 | Generate bookmarks automatically (headings by font size, table of contents, per page) | pure analysis on the worker; review window; applies through #94 | yes – heuristics | open (needs #94) |
+| 4 | #95 | Bookmarks: import / export as a text outline, expand / collapse | pure parser / writer; also feeds #85 | no | open (needs #94) |
+| 5 | #96 | Links: create and edit (Add Links tool, links from URLs in the text) | `/Link` annotations through the edit session | no | open (needs #93) |
+
+## Phase 7 – More comment tools
+The Comment tab gets the annotation kinds the owner knows from PDF-XChange. One shape / style base is built once (#97) and reused.
+
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| 1 | #97 | Rectangle, Oval, Line, Arrow | `ShapeKind` enum, shared style bar, appearance streams | yes – shared appearance code | open |
+| 2 | #98 | Pencil (Ink) and eraser | point simplification (pure), `Ink` annotation | no | open (needs #97) |
+| 3 | #99 | Stamps and images | image XObject in the appearance; palette window | yes – image embedding | open |
+| 4 | #101 | Cut / copy / paste / duplicate comments; page menu entries | internal annotation clipboard | no | open |
+| 5 | #100 | Callout and Attach File | `FreeText` callout, `FileAttachment`; attachments never run automatically | no | open (needs #97) |
+| 6 | #102 | Comments pane: filter, sort, summary, XFDF export / import | pure filter + XFDF parser | yes – XFDF import | open |
+
+## Phase 8 – Organize extras
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| 1 | #103 | Replace Pages and Duplicate Pages | on top of `PageOp::Replace` from #90 | no | open (needs #90) |
+| 2 | #107 | Edit page labels (Number Pages) | writer for `/PageLabels` next to the existing parser | no | open |
+| 3 | #104 | Crop Pages (+ remove white margins) | `PageOp::SetBox`; check every place that assumes the media box | yes – media box assumptions | open |
+| 4 | #105 | Split a document, Merge files | copy machinery of the saving code, list window, `--convert` | no | open (merge keeps bookmarks after #94) |
+| 5 | #106 | Header, footer, page numbers, watermark, Bates | page content marks in an optional content group so they can be removed | yes – removable marks, cost on many pages | open |
+
+## Phase 9 – Protect: redaction and signatures
+Highest risk of the roadmap: a wrong redaction or signature is worse than none.
+
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| 1 | #109 | Show and verify digital signatures | CMS verification (crate or CryptoAPI), revisions after signing | yes – crate vs Win32, PAdES level | open |
+| 2 | #108 | Redaction | content-stream rewriting, rasterise what cannot be rewritten, **never** an incremental save, verify afterwards | **yes – whole design first** | open |
+| 3 | #111 | Sanitize document | checklist over the cleaned-copy path (#60) and #91 | no | open (needs #91) |
+| 4 | #110 | Sign a document | incremental update with reserved `/Contents` and `/ByteRange`, CNG signing | **yes – whole flow** | open (needs #109) |
+
+## Phase 10 – Views and user interface
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| 1 | #117 | Shortcuts window, customise shortcuts, quick access toolbar, minimised ribbon | everything is generated from the command registry | no | open |
+| 2 | #115 | Snapshot, Zoom tool, loupe | three `Tool` implementations | no | open |
+| 3 | #112 | Two Pages and Two Pages Continuous (+ cover page) | one layout abstraction that every mode implements | yes – layout abstraction | open |
+| 4 | #113 | Rotate View | view rotation mapped through tools and text | no | open (easier after #112) |
+| 5 | #116 | Full screen and presentation mode | window state + layout switch, keep the screen awake | no | open |
+| 6 | #118 | Share tab: e-mail, copy file, open in the default program | MAPI | no | open |
+| 7 | #114 | Split View and New Window for the same document | several viewports on one `DocView`; shares the multi-window work of #86 | yes | open |
+
+## Phase 11 – Create, optimise, export
+Scanning exists; this phase makes the scanned documents easier to produce and smaller.
+
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| 1 | #119 | Create a PDF from pictures (files, clipboard, scanner) | page size + JPEG pass-through, `--convert images` | no | open |
+| 2 | #120 | Optimise: reduce the file size of scans | presets, downsample / recompress on a thread, cleaned-copy path | yes – codecs, risk to masks | open |
+| 3 | #22 | Optional Tesseract OCR engine (moved here from *Later*) | second `OcrEngine`; matters for Linux and more languages | yes | later → open when wanted |
+| 4 | #82 | Scan: document feeder (ADF) and duplex (moved here from *Later*) | needs a scanner with a feeder to check | no | later → open when a scanner is available |
+| 5 | #121 | Export text as HTML / RTF / Word (.docx) with the text flow | layout analysis on the page text, OCR layer for scans | yes – scope of layout analysis | open |
+
+## Phase 12 – Forms and review
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| 1 | #123 | Form data: import / export (FDF, XFDF, CSV), reset, flatten | pure parsers / writers | no | open |
+| 2 | #122 | Create form fields and edit their properties | new AcroForm structure through the edit layer | yes – field tree, `/DR` fonts | open |
+| 3 | #78 | Common Acrobat formats and calculate scripts without a script engine (moved here from *Later*) | interpreter of the few standard scripts | yes | later → open when wanted |
+| 4 | #124 | Compare Documents | word diff with page alignment; visual mode for scans | yes – alignment, cost | open |
+| 5 | #125 | Measure tools with a calibrated scale | `/Measure` annotations | no | open (needs #97) |
+
+## Phase 13 – Reliability, distribution, maintenance
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| 1 | #126 | Diagnostics: log file, Help → Report a problem | small rolling log, no document content | no | open |
+| 2 | #27 | PDFium in a separate process (crash / hang affects one document) | the `PdfBackend` boundary already speaks in messages; shared memory for bitmaps | **yes – process model** | open (pull forward when crashes hurt) |
+| 3 | #64 | Reduce the memory an edited document takes | read the base from the file (`FILE_SHARE_DELETE`), no second copy in `IncrementalDocument` | yes | open |
+| 4 | #55 | Find: quadratic regular expressions, long pages searched in part | word-boundary rule inside the matcher (`regex-automata`) | yes | open |
+| 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | open |
+| 6 | #128 | Installer and winget / Scoop manifests | per-user installer that keeps the updater (#42) working | yes – installer technology | open |
+| 7 | #129 | Linux build: release archive with `libpdfium.so` | Linux job in the release workflow; unsupported commands disabled with a hint | yes – is it worth it now | open |
+
+## Later / ideas (no issue yet)
+- Accessibility: document language, tag check, reading order, read aloud (Windows speech); accessibility of the program itself.
+- Word / Excel export of tables beyond #121, PDF/A and PDF/UA conversion and checks, JavaScript in forms (a script engine is not planned, #78 covers the common cases).
+- Mobile / macOS builds, cloud services, collaboration.
+
+## To discuss with the advisor (before the first code of each)
+1. **#87 follow-up – Rename of an edited document:** now refused for unsaved changes because the recovery copy holds the old path; is it worth updating the recovery header instead?
+2. **#91 (properties):** `/Info` + XMP in the edit layer, encrypted and signed files, `ModDate`.
+3. **#90 + #103 (Replace Pages):** page-slot identity in `PageOp::Replace`, what happens to annotations, links, labels and the OCR layer; the window must name pages by identity.
+4. **#86 + #114 (tab detach, split view, new window):** one process with several OS windows (`DocView` with several viewports, shared edit session) – the architecture for both at once.
+5. **#93 (links):** where a link click sits in the `Tool` pipeline; launch / URL safety rules.
+6. **#94 / #85 (outline):** representation in the edit layer; page operations versus destinations; heuristics of the generator.
+7. **#97 – #100 (shapes, ink, stamps, attachments):** one appearance-generation design for all kinds; image embedding in the incremental update.
+8. **#104 / #106 (crop, page marks):** every media-box assumption in the code; marks as optional content; cost of touching every page (#64).
+9. **#108 (redaction):** the full design first – rewriting vs. rasterising, proof of removal, why only the cleaned-copy path, what the feature may promise.
+10. **#109 / #110 (signatures):** CMS crate vs. CryptoAPI / CNG, PAdES level, reserved size and `/ByteRange` with the incremental writer, timestamps.
+11. **#112 (two-page view):** a layout abstraction instead of the single-column assumptions of `central_panel`.
+12. **#120 / #121 (optimise, export to Word):** codecs to take; scope of layout analysis.
+13. **#122 (create fields):** writing a new AcroForm structure.
+14. **#27 (separate PDFium process):** one process or one per document, shared-memory bitmaps, what must become serialisable; whether to do it before the big new write features.
+15. **#128 / #129 (installer, Linux):** technology and whether Linux is worth the upkeep now.
