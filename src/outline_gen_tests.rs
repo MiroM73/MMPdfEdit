@@ -239,9 +239,21 @@ fn a_table_of_contents_finds_the_offset_of_its_page_numbers() {
     let verified: Vec<bool> = items.iter().map(|i| i.verified).collect();
     assert_eq!(verified, vec![true, false, true, true, true, true]);
     assert_eq!(items[0].y, 76.0);
-    // The table of contents is no heading of the heading method.
+    // The table of contents is no heading of the heading method, and neither is the title page
+    // before it.
     let headings = generate(&book(), &[], &Options::default(), &no_title);
-    assert!(headings.iter().all(|i| i.page != 1), "{headings:?}");
+    assert!(headings.iter().all(|i| i.page > 1), "{headings:?}");
+    assert_eq!(headings[0].title, "Introduction");
+    let all = generate(
+        &book(),
+        &[],
+        &Options {
+            skip_title: false,
+            ..Options::default()
+        },
+        &no_title,
+    );
+    assert_eq!(all[0].title, "A Book");
 }
 
 #[test]

@@ -38,6 +38,12 @@ pub(in crate::app) struct GenDialog {
     again: bool,
     /// It ran once (after every page was read).
     started: bool,
+    /// Every page read, shared with the threads that generate (built once).
+    all: Option<std::sync::Arc<Vec<PageStyles>>>,
+    /// The pages have no text (a scan): only a bookmark per page can be made.
+    scan: bool,
+    /// A page with text was read.
+    has_text: bool,
     append: bool,
 }
 
@@ -67,14 +73,21 @@ impl GenDialog {
             self.again = true;
             return;
         }
-        let pages: Vec<PageStyles> = self
-            .pages
-            .iter()
-            .map(|p| p.clone().unwrap_or_default())
-            .collect();
+        // Every page read: shared once, not copied for every run.
+        let pages = self
+            .all
+            .get_or_insert_with(|| {
+                let all: Vec<PageStyles> = self
+                    .pages
+                    .iter_mut()
+                    .map(|p| p.take().unwrap_or_default())
+                    .collect();
+                std::sync::Arc::new(all)
+            })
+            .clone();
         let labels = self.labels.clone();
         let mut options = self.options.clone();
-        if !outline_gen::has_text(&pages) {
+        if self.scan {
             options.method = Method::Pages;
         }
         let titles: Vec<String> = (0..pages.len())
@@ -125,6 +138,9 @@ impl App {
             computing: None,
             again: false,
             started: false,
+            all: None,
+            scan: false,
+            has_text: false,
             append: false,
         };
         dialog.fill(&self.pdf);
@@ -150,8 +166,15 @@ impl App {
         }
         dialog.tokens.pop_front();
         // A page that cannot be read has no lines.
-        dialog.pages[page] = Some(result.unwrap_or_default());
+        let styles = result.unwrap_or_default();
+        if !styles.lines.is_empty() {
+            dialog.has_text = true;
+        }
+        dialog.pages[page] = Some(styles);
         dialog.answered += 1;
+        if dialog.read_all() {
+            dialog.scan = !dialog.has_text;
+        }
         dialog.fill(&self.pdf);
     }
 
@@ -193,14 +216,7 @@ impl App {
         let (mut apply, mut close) = (false, false);
         let before_options = state.options.clone();
         let pages = state.pages.len();
-        let scan = state.read_all()
-            && !outline_gen::has_text(
-                &state
-                    .pages
-                    .iter()
-                    .map(|p| p.clone().unwrap_or_default())
-                    .collect::<Vec<_>>(),
-            );
+        let scan = state.scan;
         window.show(ctx, native, &spec, &mut geometry, |ui| {
             if state.stale {
                 ui.colored_label(
@@ -257,9 +273,9 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         if apply {
-            let same = self
-                .doc()
-                .is_some_and(|d| d.id == state.doc && d.edit.pages == state.state);
+            let same = self.doc().is_some_and(|d| {
+                d.id == state.doc && same_pages(&d.edit.pages, &state.state, pages)
+            });
             if same {
                 let nodes = outline_gen::to_tree(&state.items);
                 self.bookmark_request(
@@ -291,6 +307,19 @@ impl App {
         self.bookmark_gen = window.is_open().then_some(state);
         self.bookmark_gen_win = window;
     }
+}
+
+/// The same pages: before the edit session exists the state is empty, which is the pages as the
+/// file has them.
+fn same_pages(a: &PageState, b: &PageState, count: usize) -> bool {
+    let norm = |s: &PageState| {
+        if s.order.is_empty() {
+            PageState::identity(count)
+        } else {
+            s.clone()
+        }
+    };
+    norm(a) == norm(b)
 }
 
 fn options_ui(ui: &mut egui::Ui, options: &mut Options, scan: bool) {

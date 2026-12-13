@@ -96,7 +96,7 @@ bookmarks in a window, where they can be checked before anything changes:
 
 | From | What is found |
 |------|---------------|
-| **Headings** | lines in text larger than the body text, or bold lines of body size that stand on their own; the sizes make the levels (the largest is level 1). Left out: the title of the document (the largest text, once, on the first page – an option), running headers and footers that repeat at the top or bottom of several pages (an option), page numbers, text running sideways in the margin, the table of contents and bold paragraphs |
+| **Headings** | lines in text larger than the body text, or bold lines of body size that stand on their own; the sizes make the levels (the largest is level 1). Left out: the title of the document (the largest text, once, on the first page, and the title pages before the table of contents – an option), running headers and footers that repeat at the top or bottom of several pages (an option), page numbers, text running sideways in the margin, the table of contents and bold paragraphs |
 | **Table of contents** | the lines of the contents pages that end in a page number (after dots or a wide gap); a title that wraps to a second line is one entry, the indentation gives the level. The page is taken from a link over the line when the contents are linked, else from the page labels, else from the offset between printed and real page numbers that most entries agree on (found by looking for the titles on the pages) |
 | **Every page** | "Page 1", "Page 2" … (with the page labels when the document has them). A scan without text offers only this; recognise the text first (Convert → OCR) to find headings |
 

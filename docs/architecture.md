@@ -1338,7 +1338,8 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   (0.5 pt), a candidate is ≥ body + max(1 pt, 10 %) or a bold line of body size (≤ 80 chars) not next to another bold
   line of its size; consecutive candidates of one style close together merge (multi-line heading); sizes within
   0.6 pt are one style, ranked by size then bold; a style with more than 5 lines per page where it occurs is text;
-  the title (largest style, once, page 1) and running lines (top / bottom 8 %, digits normalised, on ≥ 3 pages) are
+  the title (largest style, once, page 1; with *skip title* also everything before the first table-of-contents
+  page – the title pages of a book) and running lines (top / bottom 8 %, digits normalised, on ≥ 3 pages) are
   left out; only `dir == Right`; TOC pages are excluded. Contents – a page among the first 30 with ≥ 5 lines, ≥ 40 %
   of them with a page number after leaders or a gap ≥ 2 × size, numbers mostly growing; wrapped titles joined;
   levels from clustered x0; target from an overlapping #93 link, else the page labels, else the offset most entries
@@ -1347,7 +1348,8 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   kept item before them).
 - **UI** (`dialogs/bookmarks_gen.rs`, a `ToolWindow`, `Config::bookmark_gen_window`, options in `Config::gen_*`):
   16 page jobs at a time like a search, progress; `generate` runs on a thread whenever an option changes (the pages
-  are read once). The pages as they were (`PageState`) are kept: a page operation cancels the reading and marks
+  are read once; they are moved into one `Arc` when the reading ends, and the scan check is made then, not per
+  frame). The pages as they were (`PageState`, an empty order = the file's pages) are kept: a page operation cancels the reading and marks
   the window stale (`bookmark_gen_pages_changed` from `pages_answered`), Apply refuses a changed page state.
   Apply sends `BookmarkRequest::Generated` → `At { slot of the page, y of the heading }` → `TreeOp::Replace` (one
   Undo step, waits for the session like every outline request). Drag and drop in the review list: #131.

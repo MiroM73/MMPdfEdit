@@ -58,6 +58,7 @@ pub struct GenItem {
 }
 
 /// The pages have text at all (a scan without a text layer has none).
+#[cfg(test)]
 pub fn has_text(pages: &[PageStyles]) -> bool {
     pages.iter().any(|p| !p.lines.is_empty())
 }
@@ -198,7 +199,14 @@ fn headings(pages: &[PageStyles], options: &Options) -> Vec<GenItem> {
     } else {
         HashSet::new()
     };
-    let tocs: HashSet<usize> = toc_pages(pages, &running).into_iter().collect();
+    let toc_list = toc_pages(pages, &running);
+    let tocs: HashSet<usize> = toc_list.iter().copied().collect();
+    // Before the table of contents are the title pages: their large text is no heading.
+    let front = if options.skip_title {
+        toc_list.first().copied().unwrap_or(0)
+    } else {
+        0
+    };
     // The size of the body text: the one most characters have.
     let mut weight: HashMap<u32, usize> = HashMap::new();
     for (p, page) in pages.iter().enumerate() {
@@ -229,7 +237,7 @@ fn headings(pages: &[PageStyles], options: &Options) -> Vec<GenItem> {
     }
     let mut cands: Vec<Cand> = Vec::new();
     for (p, page) in pages.iter().enumerate() {
-        if tocs.contains(&p) {
+        if tocs.contains(&p) || p < front {
             continue;
         }
         let lines: Vec<&StyledLine> = content_lines(page, &running).collect();
