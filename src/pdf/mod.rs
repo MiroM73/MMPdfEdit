@@ -110,10 +110,19 @@ pub struct DocInfo {
 
 /// One entry of the outline (bookmarks) of a document. `page` is 0-based; it is `None` when the
 /// entry points nowhere inside the document (no destination, another file, a web address).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct OutlineItem {
     pub title: String,
     pub page: Option<usize>,
+    /// The place on the page to put at the top of the view (view points), when the destination
+    /// names one (#94).
+    pub top: Option<f32>,
+    /// The zoom the destination asks for (1.0 = 100 %).
+    pub zoom: Option<f32>,
+    /// The file shows its children (a positive `/Count`); known from the edit session only.
+    pub open: bool,
+    /// Its action is one the program does not change (web address, launch, script …).
+    pub kept: bool,
     pub children: Vec<OutlineItem>,
 }
 

@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use crate::pdf::annot::{Access, Annot, FreeText};
 use crate::pdf::edit::{
     AnnotKey, Applied, Change, EditError, EditInfo, Edited, InfoChange, InfoFields, Meta,
-    PageChange, PageOp, PageState, Reorganised, Stamp,
+    OutlineChange, OutlineNode, PageChange, PageOp, PageState, Reorganised, Stamp,
 };
 use crate::undo::{Cost, UndoStack};
 
@@ -35,6 +35,8 @@ pub enum Out {
     Pages(PageOp),
     /// The document information (#91).
     Info(InfoFields),
+    /// The whole outline (#94).
+    Outline(Vec<OutlineNode>),
 }
 
 /// One step of the history: what a group of changes did, or what a page operation did (then
@@ -45,6 +47,8 @@ pub struct Step {
     pub pages: Option<PageChange>,
     /// A change of the document information (#91).
     pub info: Option<InfoChange>,
+    /// A change of the outline (#94).
+    pub outline: Option<OutlineChange>,
 }
 
 impl Cost for Step {
@@ -72,8 +76,18 @@ impl Cost for Step {
             };
             size(&i.before) + size(&i.after) + size(&i.base)
         });
-        std::mem::size_of::<Step>() + changes + pages + info
+        let outline = self.outline.as_ref().map_or(0, |o| {
+            tree_bytes(&o.before) + tree_bytes(&o.after) + tree_bytes(&o.base)
+        });
+        std::mem::size_of::<Step>() + changes + pages + info + outline
     }
+}
+
+/// About how much memory an outline takes.
+fn tree_bytes(tree: &[OutlineNode]) -> usize {
+    tree.iter()
+        .map(|n| std::mem::size_of::<OutlineNode>() + n.title.len() + tree_bytes(&n.children))
+        .sum()
 }
 
 /// What an answer of the worker belongs to; the answers arrive in the order of the requests.
@@ -88,6 +102,8 @@ enum Waiting {
     Pages,
     /// A change of the document information, made by the user.
     Info,
+    /// A change of the outline, made by the user (#94).
+    Outline,
     /// A sticky note placed on the page: its comment is opened in the pane when it is there.
     Place,
 }
@@ -132,6 +148,11 @@ pub struct DocEdit {
     pub pages: PageState,
     /// The document information when it differs from the file's (#91).
     info: Option<InfoFields>,
+    /// The outline as the worker has it (#94).
+    pub outline: Vec<OutlineNode>,
+    /// The last answer changed the outline: the Bookmarks pane reads it again. Taken by
+    /// `take_outline_answered`.
+    outline_answered: bool,
     /// The permissions of the file allow changing its pages (known once the session is ready).
     pub pages_allowed: bool,
     /// The last answer was the answer to a page operation: the document forgets what it waited
@@ -170,6 +191,7 @@ pub struct Saved {
     notes: BTreeMap<AnnotKey, Annot>,
     pages: PageState,
     info: Option<InfoFields>,
+    outline: Vec<OutlineNode>,
 }
 
 /// How much memory the history of one document may take.
@@ -191,6 +213,8 @@ impl Default for DocEdit {
             saved: Saved::default(),
             pages: PageState::default(),
             info: None,
+            outline: Vec::new(),
+            outline_answered: false,
             pages_allowed: true,
             pages_answered: false,
             stamp: None,
@@ -238,7 +262,7 @@ impl DocEdit {
             }
             let keys = match &out {
                 Out::Apply { changes } => changes.iter().filter_map(|c| c.key).collect(),
-                Out::Hide(_) | Out::Pages(_) | Out::Info(_) => Vec::new(),
+                Out::Hide(_) | Out::Pages(_) | Out::Info(_) | Out::Outline(_) => Vec::new(),
             };
             self.sent_keys.push_back(keys);
             self.waiting.push_back(waiting);
@@ -317,6 +341,8 @@ impl DocEdit {
         self.stamp = info.stamp;
         self.pages = info.pages;
         self.pages_allowed = info.pages_allowed;
+        self.outline = info.outline;
+        self.outline_answered = true;
         self.restricted = info
             .annots
             .iter()
@@ -348,6 +374,7 @@ impl DocEdit {
                 .collect(),
             pages: self.pages.clone(),
             info: self.info.clone(),
+            outline: self.outline.clone(),
         }
     }
 
@@ -376,6 +403,7 @@ impl DocEdit {
             || self.notes.len() != self.saved.notes.len()
             || self.pages != self.saved.pages
             || self.info != self.saved.info
+            || self.outline != self.saved.outline
             || self
                 .notes
                 .iter()
@@ -482,7 +510,7 @@ impl DocEdit {
     fn changing(&self, key: AnnotKey) -> bool {
         let queued = self.outbox.iter().any(|(out, _)| match out {
             Out::Apply { changes } => changes.iter().any(|c| c.key == Some(key)),
-            Out::Hide(_) | Out::Pages(_) | Out::Info(_) => false,
+            Out::Hide(_) | Out::Pages(_) | Out::Info(_) | Out::Outline(_) => false,
         });
         queued || self.sent_keys.iter().any(|keys| keys.contains(&key))
     }
@@ -547,6 +575,22 @@ impl DocEdit {
         true
     }
 
+    /// Asks for a new outline (#94). `false`: refused, something is on its way.
+    pub fn request_outline(&mut self, tree: Vec<OutlineNode>) -> bool {
+        self.finish_all();
+        if self.phase != Phase::Ready || !self.settled_but_typing() {
+            return false;
+        }
+        self.outbox.push((Out::Outline(tree), Waiting::Outline));
+        true
+    }
+
+    /// The last answer changed the outline (or the session became ready): the Bookmarks pane
+    /// reads it again. Reading it resets it.
+    pub fn take_outline_answered(&mut self) -> bool {
+        std::mem::take(&mut self.outline_answered)
+    }
+
     /// The last answer was that of a page operation (also a refused one): the pictures and
     /// requests that named pages are of no use. Reading it resets it.
     pub fn take_pages_answered(&mut self) -> bool {
@@ -593,6 +637,11 @@ impl DocEdit {
                 self.outbox.push((out, Waiting::Undo(step)));
                 return;
             }
+            if let Some(change) = &step.outline {
+                let out = Out::Outline(change.before.clone());
+                self.outbox.push((out, Waiting::Undo(step)));
+                return;
+            }
             if let Some(change) = &step.pages {
                 let op = PageOp::Set(change.before.clone());
                 self.outbox.push((Out::Pages(op), Waiting::Undo(step)));
@@ -619,6 +668,11 @@ impl DocEdit {
             self.deselect();
             if let Some(change) = &step.info {
                 let out = Out::Info(change.after.clone());
+                self.outbox.push((out, Waiting::Redo(step)));
+                return;
+            }
+            if let Some(change) = &step.outline {
+                let out = Out::Outline(change.after.clone());
                 self.outbox.push((out, Waiting::Redo(step)));
                 return;
             }
@@ -667,6 +721,24 @@ impl DocEdit {
             return None;
         };
         self.revision += 1;
+        if let Some(change) = &edited.outline {
+            self.outline = change.after.clone();
+            self.outline_answered = true;
+            match waiting {
+                Some(Waiting::Undo(step)) => self.history.push_redo(step),
+                Some(Waiting::Redo(step)) => self.history.push_undo(step),
+                Some(Waiting::Outline) if change.before != change.after => {
+                    self.history.push(Step {
+                        changes: Vec::new(),
+                        pages: None,
+                        info: None,
+                        outline: Some((**change).clone()),
+                    });
+                }
+                _ => {}
+            }
+            return None;
+        }
         if let Some(change) = &edited.info {
             self.info = (change.after != change.base).then(|| change.after.clone());
             match waiting {
@@ -677,6 +749,7 @@ impl DocEdit {
                         changes: Vec::new(),
                         pages: None,
                         info: Some((**change).clone()),
+                        outline: None,
                     });
                 }
                 _ => {}
@@ -692,6 +765,7 @@ impl DocEdit {
                     changes: Vec::new(),
                     pages: Some(done.change.clone()),
                     info: None,
+                    outline: None,
                 }),
                 _ => {}
             }
@@ -724,6 +798,7 @@ impl DocEdit {
                         changes,
                         pages: None,
                         info: None,
+                        outline: None,
                     });
                 }
                 // A new box stays selected, to move or restyle it.
@@ -735,7 +810,7 @@ impl DocEdit {
                     self.active = Active::Selected(one.key);
                 }
             }
-            Some(Waiting::Hide | Waiting::Pages | Waiting::Info) | None => {}
+            Some(Waiting::Hide | Waiting::Pages | Waiting::Info | Waiting::Outline) | None => {}
         }
         // Not on redo: only a note just placed takes the focus.
         if placed && let [one] = &edited.applied[..] {

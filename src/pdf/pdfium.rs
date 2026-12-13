@@ -220,17 +220,38 @@ fn map_open_error(e: PdfiumError) -> PdfError {
     }
 }
 
-/// The page a bookmark points to: its own destination, else the destination of a "go to" action.
-/// `None` for anything that is not a page of this document.
-fn bookmark_page(bookmark: &PdfBookmark<'_>, page_count: usize) -> Option<usize> {
-    let from_destination = bookmark.destination().and_then(|d| d.page_index().ok());
-    let index = from_destination.or_else(|| {
-        let action = bookmark.action()?;
-        let local = action.as_local_destination_action()?;
-        local.destination().ok()?.page_index().ok()
-    })?;
-    let index = usize::try_from(index).ok()?;
-    (index < page_count).then_some(index)
+/// The entry of the outline for a bookmark: the page it points to (its own destination, else the
+/// destination of a "go to" action) with the place and zoom of the destination (#94); `None` for
+/// anything that is not a page of this document, `kept` for an action of another kind.
+fn bookmark_item(
+    bookmark: &PdfBookmark<'_>,
+    document: &PdfDocument<'_>,
+    page_count: usize,
+    children: Vec<OutlineItem>,
+) -> OutlineItem {
+    let action = bookmark.action();
+    let local = matches!(action, None | Some(PdfAction::LocalDestination(_)));
+    let dest = bookmark.destination().or_else(|| {
+        action
+            .as_ref()
+            .and_then(|a| a.as_local_destination_action())
+            .and_then(|a| a.destination().ok())
+    });
+    let mut item = OutlineItem {
+        title: bookmark.title().unwrap_or_default(),
+        kept: !local,
+        children,
+        ..OutlineItem::default()
+    };
+    if local
+        && let Some(LinkTarget::Page { page, at, zoom }) =
+            dest.and_then(|d| dest_target(&d, document, page_count))
+    {
+        item.page = Some(page);
+        item.top = at.and_then(|(_, y)| y);
+        item.zoom = zoom;
+    }
+    item
 }
 
 /// A point of the user space of `page` in view coordinates (points, top left of the rotated page,
@@ -325,6 +346,7 @@ fn dest_target(
 /// file ends after `MAX_OUTLINE_ITEMS` entries instead of running for ever.
 fn read_outline_level(
     first: Option<PdfBookmark<'_>>,
+    document: &PdfDocument<'_>,
     page_count: usize,
     depth: usize,
     budget: &mut usize,
@@ -337,15 +359,17 @@ fn read_outline_level(
         }
         *budget -= 1;
         let children = if depth + 1 < MAX_OUTLINE_DEPTH {
-            read_outline_level(bookmark.first_child(), page_count, depth + 1, budget)
+            read_outline_level(
+                bookmark.first_child(),
+                document,
+                page_count,
+                depth + 1,
+                budget,
+            )
         } else {
             Vec::new()
         };
-        items.push(OutlineItem {
-            title: bookmark.title().unwrap_or_default(),
-            page: bookmark_page(&bookmark, page_count),
-            children,
-        });
+        items.push(bookmark_item(&bookmark, document, page_count, children));
         node = bookmark.next_sibling();
     }
     items
@@ -468,10 +492,16 @@ impl PdfBackend for PdfiumBackend {
 
     fn outline(&mut self, doc: DocId) -> Result<Vec<OutlineItem>, PdfError> {
         let document = self.docs.get(&doc).ok_or(PdfError::NoSuchTarget)?;
+        // An edited document shows the outline of its session (#94): the pane edits that tree,
+        // and a damaged outline may be read differently by the engine.
+        if let Some(items) = self.edited_outline(doc) {
+            return Ok(items);
+        }
         let page_count = usize::try_from(document.pages().len()).unwrap_or(0);
         let mut budget = MAX_OUTLINE_ITEMS;
         Ok(read_outline_level(
             document.bookmarks().root(),
+            document,
             page_count,
             0,
             &mut budget,

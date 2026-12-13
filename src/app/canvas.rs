@@ -85,6 +85,8 @@ const PAGE_MENU: &[Option<Action>] = &[
     None,
     Some(Action::Print),
     Some(Action::Find),
+    None,
+    Some(Action::AddBookmark),
 ];
 
 /// The context menu of a page: tools, copy, select, go to, print, find. Returns the command

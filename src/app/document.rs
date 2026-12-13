@@ -89,6 +89,12 @@ pub(in crate::app) struct DocView {
     pub top: crate::pdf::links::ViewPlace,
     /// Show this place in the next frame (a link, Back / Forward).
     pub goto_place: Option<crate::app::links::GotoPlace>,
+    /// A change of the outline asked for before the session was ready, with the outline the
+    /// pane showed then (#94).
+    pub outline_queued: Option<(
+        crate::panes::bookmarks_edit::BookmarkRequest,
+        Vec<crate::pdf::OutlineItem>,
+    )>,
 }
 
 impl DocView {
@@ -337,6 +343,7 @@ impl DocView {
             history: Default::default(),
             top: crate::pdf::links::ViewPlace { page: 0, y: 0.0 },
             goto_place: None,
+            outline_queued: None,
         }
     }
 }
@@ -720,10 +727,12 @@ impl App {
         else {
             return;
         };
-        doc.pane.outline = match result {
-            Ok(items) => OutlineState::Loaded(items),
-            Err(_) => OutlineState::Failed,
+        let Ok(items) = result else {
+            doc.pane.outline = OutlineState::Failed;
+            return;
         };
+        crate::panes::bookmarks_edit::outline_replaced(&mut doc.pane, &items);
+        doc.pane.outline = OutlineState::Loaded(items);
     }
 
     /// Puts a tab into the failed state: its document is closed (the handle may be in a bad state)

@@ -51,6 +51,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - password-protected PDFs: the tab asks for the password (asks again when it is wrong); it is never stored
 - [links](docs/links-and-bookmarks.md) (Hand / Select Text): click to follow a link to a page, a web address (asks first) or
   another PDF; View → Previous / Next View (Alt+Left / Alt+Right)
+- [bookmarks](docs/links-and-bookmarks.md#editing-bookmarks-issue-94): add (Ctrl+Shift+B), rename, delete, move (drag, indent / outdent),
+  set the destination; undoable, saved with the document
 - side panes (F4): Thumbnails (rendered lazily, click to go to the page), Bookmarks (outline tree, expand /
   collapse all, find box) and Comments
 - ribbon (Home, View, ... like PDF-XChange Editor) built from one command registry (no menu bar), status bar with page

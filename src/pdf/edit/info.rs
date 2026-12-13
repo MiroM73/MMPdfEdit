@@ -49,7 +49,8 @@ impl InfoFields {
 }
 
 /// A text string of a file as text: UTF-16BE or UTF-8 with a byte order mark, else
-/// PDFDocEncoding (taken as Latin-1: it differs only in a few punctuation marks).
+/// PDFDocEncoding (lopdf's table: it differs from Latin-1 in 0x18–0x1F and 0x80–0xA0, where
+/// LaTeX writes the dashes and quotes of bookmark titles).
 pub fn decode_text(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         let units: Vec<u16> = rest
@@ -63,7 +64,8 @@ pub fn decode_text(bytes: &[u8]) -> String {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return String::from_utf8_lossy(rest).into_owned();
     }
-    bytes.iter().map(|&b| char::from(b)).collect()
+    let string = Object::String(bytes.to_vec(), StringFormat::Literal);
+    lopdf::decode_text_string(&string).unwrap_or_default()
 }
 
 /// A text string for a file: plain ASCII as it is, anything else as UTF-16BE with a byte order

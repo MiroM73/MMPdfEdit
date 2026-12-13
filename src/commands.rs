@@ -121,6 +121,8 @@ pub enum Action {
     /// Back / Forward through the places the view jumped from (#93).
     NavBack,
     NavForward,
+    /// A bookmark for the place in view (#94).
+    AddBookmark,
     NextTab,
     PrevTab,
     ToggleSidePane,
@@ -291,6 +293,10 @@ fn has_tabs_to_switch(s: &CommandState) -> bool {
 
 fn has_prev_page(s: &CommandState) -> bool {
     s.has_document && s.page > 0
+}
+
+fn can_add_bookmark(s: &CommandState) -> bool {
+    s.has_document && s.pages_allowed
 }
 
 fn can_go_back(s: &CommandState) -> bool {
@@ -898,6 +904,17 @@ pub const COMMANDS: &[Command] = &[
         Action::LastPage,
     )
     .viewer(),
+    cmd(
+        "bookmark.add",
+        "bookmarks.add",
+        "bookmarks",
+        Tab::Bookmarks,
+        "group.bookmarks",
+        key(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::B),
+        can_add_bookmark,
+        None,
+        Action::AddBookmark,
+    ),
     cmd(
         "nav.back",
         "menu.view.back",

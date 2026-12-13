@@ -31,6 +31,9 @@ mod import;
 mod info;
 mod labels;
 mod ocrlayer;
+pub mod outline;
+mod outline_io;
+mod outline_session;
 mod pages;
 mod scan;
 mod scanpage;
@@ -43,6 +46,7 @@ pub use clean::clean_with;
 pub use clean::rewrite;
 pub use import::{ImportSet, Source};
 pub use info::{InfoChange, InfoFields};
+pub use outline::{OutlineChange, OutlineNode};
 pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};
 use scan::{Scanner, scan};
@@ -253,6 +257,8 @@ pub struct EditInfo {
     pub pages: PageState,
     /// The file the session was read from.
     pub stamp: Stamp,
+    /// The outline as the session has it (#94).
+    pub outline: Vec<OutlineNode>,
 }
 
 /// One annotation gets a new value, see [`EditSession::apply`].
@@ -342,6 +348,8 @@ pub enum EditOp {
     Hide(Option<AnnotKey>),
     /// See [`EditSession::apply_info`] (#91).
     Info(InfoFields),
+    /// See [`EditSession::apply_outline`] (#94).
+    Outline(Vec<OutlineNode>),
 }
 
 /// What a request did.
@@ -357,6 +365,8 @@ pub struct Edited {
     pub meta: Vec<(AnnotKey, Meta)>,
     /// Set by [`EditOp::Info`].
     pub info: Option<Box<InfoChange>>,
+    /// Set by [`EditOp::Outline`].
+    pub outline: Option<Box<OutlineChange>>,
 }
 
 /// A password on its way from the worker to the thread that reads the file again; it is never
@@ -506,6 +516,12 @@ pub struct EditSession {
     /// The slot of a page that replaced another (#90) → the slot of the page of the file it
     /// stands for, so that it keeps the label.
     replaced: BTreeMap<PageId, PageId>,
+    /// The outline as the file has it, and as it is now (#94).
+    base_outline: Vec<OutlineNode>,
+    outline: Vec<OutlineNode>,
+    /// What the file has for each outline item by object: an item whose target did not change
+    /// keeps its own `/Dest` / `/A`, an unchanged title its own bytes.
+    base_items: HashMap<ObjectId, outline_io::BaseItem>,
 }
 
 impl fmt::Debug for EditSession {
@@ -531,6 +547,12 @@ impl EditSession {
         let certified = parse::certified_against_annotations(&doc);
         let base_info = info::read(&doc);
         let (pages, entries) = scan(&doc)?;
+        let slot_of: HashMap<ObjectId, PageId> = pages
+            .iter()
+            .enumerate()
+            .map(|(slot, p)| (p.id, slot))
+            .collect();
+        let (base_outline, base_items) = outline_io::read_with_base(&doc, &slot_of, pages.len());
         // New annotations are numbered after those of the file.
         let next_key = entries.keys().next_back().map_or(1, |key| key + 1);
         let base = Arc::new(bytes);
@@ -556,6 +578,9 @@ impl EditSession {
             info: base_info.clone(),
             base_info,
             replaced: BTreeMap::new(),
+            outline: base_outline.clone(),
+            base_outline,
+            base_items,
         })
     }
 
@@ -821,6 +846,7 @@ impl EditSession {
     pub fn is_dirty(&self) -> bool {
         self.pages_changed()
             || self.info != self.base_info
+            || self.outline != self.base_outline
             || self.entries.values().any(|e| e.current != e.original)
     }
 
@@ -1146,11 +1172,20 @@ impl EditSession {
         // page.
         let rebuilt_tree = !self.state.order.iter().copied().eq(0..self.base_pages);
         let info_changed = self.info != self.base_info;
+        // A bookmark of a page that was deleted or replaced needs the outline written again.
+        let outline_changed = self.outline != self.base_outline || {
+            let mut slots = Vec::new();
+            outline::slots(&self.outline, &mut slots);
+            // A destination that names its page by number names another page once they move.
+            let numbered = self.base_items.values().any(|b| b.numbered);
+            rebuilt_tree && (numbered || slots.iter().any(|&s| self.view_of(s).is_none()))
+        };
         if written.is_empty()
             && touched.is_empty()
             && !rebuilt_tree
             && self.state.turn.is_empty()
             && !info_changed
+            && !outline_changed
         {
             return Ok(Tail::default());
         }
@@ -1243,7 +1278,9 @@ impl EditSession {
         }
         if rebuilt_tree {
             self.write_tree(&mut update, &mut dicts)?;
-            self.write_labels(&mut update);
+        }
+        if rebuilt_tree || outline_changed {
+            self.write_catalog(&mut update, rebuilt_tree, outline_changed);
         }
         for (&slot, &turn) in &self.state.turn {
             let degrees = self.pages[slot].geometry.rotate.plus(turn).degrees();
@@ -1315,7 +1352,9 @@ impl EditSession {
     /// Writes the page labels for the pages as they are now (#71): every page keeps the label it
     /// had, a page from another file continues the one before it. A file without labels stays
     /// without; a tree that cannot be read is dropped (labels that are wrong are worse than none).
-    fn write_labels(&self, update: &mut Document) {
+    /// Writes the catalog once with what changed in it: the page labels of a new page order,
+    /// the outline (#94).
+    fn write_catalog(&self, update: &mut Document, labels: bool, outline: bool) {
         let prev = self.inc.get_prev_documents();
         let Some(root) = prev
             .trailer
@@ -1328,8 +1367,35 @@ impl EditSession {
         let Ok(mut catalog) = prev.get_dictionary(root).cloned() else {
             return;
         };
+        if labels {
+            self.write_labels(&mut catalog);
+        }
+        if outline {
+            let page_ref = |slot: PageId| self.slot_shown(slot).map(|s| self.pages[s].id);
+            let unchanged = |slot: PageId| self.view_of(slot).is_some();
+            let same_place = |slot: PageId| self.view_of(slot) == Some(slot);
+            let pages = outline_io::Pages {
+                page_ref: &page_ref,
+                unchanged: &unchanged,
+                same_place: &same_place,
+            };
+            outline_io::write(
+                update,
+                prev,
+                &self.outline,
+                &self.base_items,
+                &pages,
+                &mut catalog,
+            );
+        }
+        update.set_object(root, catalog);
+    }
+
+    /// The page labels of the pages as they are now.
+    fn write_labels(&self, catalog: &mut Dictionary) {
+        let prev = self.inc.get_prev_documents();
         match labels::read(prev) {
-            Ok(None) => return,
+            Ok(None) => {}
             Ok(Some(old)) => {
                 let order: Vec<Option<usize>> = self
                     .state
@@ -1347,7 +1413,6 @@ impl EditSession {
                 catalog.remove(b"PageLabels");
             }
         }
-        update.set_object(root, catalog);
     }
 
     /// One subset per font, shared by the annotations that use it.
@@ -1458,3 +1523,7 @@ pub(crate) mod label_tests;
 #[cfg(test)]
 #[path = "edit_list_tests.rs"]
 mod list_tests;
+
+#[cfg(test)]
+#[path = "edit_outline_tests.rs"]
+mod outline_tests;

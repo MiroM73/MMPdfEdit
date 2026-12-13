@@ -5,6 +5,7 @@
 //! pane remembers per document lives in [`PaneState`].
 
 mod bookmarks;
+pub mod bookmarks_edit;
 mod comments;
 mod thumbnails;
 
@@ -74,6 +75,8 @@ pub struct PaneState {
     pub drag: Option<Vec<usize>>,
     /// The label of every page (#80); empty: the pages are called by their numbers.
     pub labels: Vec<String>,
+    /// The selected bookmark, the one being renamed, what the pane asks for (#94).
+    pub marks: bookmarks_edit::BookmarkEdit,
 }
 
 impl PaneState {
@@ -93,6 +96,7 @@ impl PaneState {
             anchor: None,
             drag: None,
             labels: Vec::new(),
+            marks: Default::default(),
         }
     }
 
@@ -171,6 +175,12 @@ pub struct PaneContext<'a> {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PaneAction {
     GoToPage(usize),
+    /// A bookmark: the page, the place on it to put at the top of the view, the zoom (#94).
+    GoToPlace {
+        page: usize,
+        top: Option<f32>,
+        zoom: Option<f32>,
+    },
     /// Shows a point of a page (view coordinates) near the top of the view.
     GoToPoint {
         page: usize,

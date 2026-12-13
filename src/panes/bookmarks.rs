@@ -6,9 +6,22 @@ use std::collections::HashSet;
 
 use eframe::egui;
 
+use super::bookmarks_edit::{self as edit, Menu};
 use super::{OutlineState, PaneAction, PaneContext, PaneState, SidePane};
 use crate::pdf::OutlineItem;
+use crate::pdf::edit::outline::TreeOp;
 use crate::t;
+
+/// The payload of a bookmark being dragged (its pre-order id).
+struct Dragged(usize);
+
+/// Where a dragged bookmark goes, relative to the row it is dropped on.
+#[derive(Clone, Copy)]
+enum Drop {
+    Before,
+    After,
+    Into,
+}
 
 /// Indent of one level (points) and the size of the expand / collapse arrow.
 const INDENT: f32 = 14.0;
@@ -201,6 +214,12 @@ impl BookmarkFollow {
         }
     }
 
+    /// The outline changed: the current bookmark is worked out again.
+    pub fn reset(&mut self) {
+        self.page = None;
+        self.click = None;
+    }
+
     /// The user clicked a bookmark that leads to `page` (`shown`: the page in view now): highlight
     /// what the view will show there. That may be a child of the clicked bookmark (it comes later
     /// on the same page), so its ancestors are opened to keep the highlight visible.
@@ -233,11 +252,15 @@ impl SidePane for Bookmarks {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut PaneContext<'_>) -> Option<PaneAction> {
         let doc = ctx.doc;
         let page = ctx.current_page;
+        // The outline can be changed: the permissions allow it, the file can be edited and it
+        // is not being printed (#94).
+        let editable = ctx.edit.pages_allowed && ctx.edit.failure.is_none() && !ctx.printing;
         let PaneState {
             outline,
             open,
             filter,
             follow,
+            marks,
             ..
         } = &mut *ctx.state;
         let items = match outline {
@@ -251,6 +274,9 @@ impl SidePane for Bookmarks {
             }
             OutlineState::Loaded(items) if items.is_empty() => {
                 ui.weak(t!("pane.no_bookmarks"));
+                if editable && ui.button(t!("bookmarks.add")).clicked() {
+                    marks.request = Menu::Add.request(None);
+                }
                 return None;
             }
             OutlineState::Loaded(items) => items,
@@ -268,12 +294,46 @@ impl SidePane for Bookmarks {
             if ui.small_button(t!("pane.collapse_all")).clicked() {
                 open.clear();
             }
+            if editable
+                && ui
+                    .small_button("+")
+                    .on_hover_text(t!("bookmarks.add"))
+                    .clicked()
+            {
+                let after = marks.selected.and_then(|id| edit::path_of(items, id));
+                marks.request = Menu::Add.request(after);
+            }
         });
         ui.separator();
         let rows = visible_rows(items, open, filter);
         if rows.is_empty() {
             ui.weak(t!("pane.no_match"));
             return None;
+        }
+        // F2 renames, Delete deletes the selected bookmark, while the pointer is over the pane
+        // and nothing is typed.
+        if editable
+            && marks.rename.is_none()
+            && ui.rect_contains_pointer(ui.max_rect())
+            && !ui.ctx().text_edit_focused()
+            && let Some(id) = marks.selected
+            && let Some(path) = edit::path_of(items, id)
+        {
+            let (f2, delete) = ui.input_mut(|i| {
+                (
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::F2),
+                    i.consume_key(egui::Modifiers::NONE, egui::Key::Delete),
+                )
+            });
+            if f2 && let Some(item) = edit::item_at(items, &path) {
+                marks.rename = Some(edit::Rename {
+                    id,
+                    text: item.title.clone(),
+                    focus: true,
+                });
+            } else if delete {
+                marks.request = Menu::Delete.request(Some(path));
+            }
         }
         // `show_rows` adds the spacing between rows itself; a row made with `ui.horizontal` is at
         // least `interact_size.y` high, so that is the height it has to be given (else the
@@ -283,8 +343,13 @@ impl SidePane for Bookmarks {
             .max(ui.spacing().interact_size.y);
         let tint = ui.visuals().text_color();
         let highlight = ui.visuals().selection.bg_fill;
+        let picked = ui.visuals().widgets.hovered.bg_fill;
         let mut go_to = None;
         let mut toggle = None;
+        let mut chosen: Option<(Menu, usize)> = None;
+        let mut renamed: Option<Option<String>> = None;
+        let mut right = None;
+        let mut dropped: Option<(usize, usize, Drop)> = None;
         let mut area = egui::ScrollArea::vertical()
             .id_salt(("bookmarks", doc))
             .auto_shrink([false, false]);
@@ -298,6 +363,8 @@ impl SidePane for Bookmarks {
             area = area.vertical_scroll_offset(offset.max(0.0));
         }
         let current = follow.current;
+        let selected = marks.selected;
+        let rename = &mut marks.rename;
         area.show_rows(ui, row_height, rows.len(), |ui, range| {
             for row in &rows[range] {
                 let background = ui.painter().add(egui::Shape::Noop);
@@ -314,29 +381,124 @@ impl SidePane for Bookmarks {
                     } else {
                         ui.add_space(ARROW + ui.spacing().button_padding.x * 2.0);
                     }
+                    if let Some(r) = rename.as_mut().filter(|r| r.id == row.id) {
+                        let mut output = egui::TextEdit::singleline(&mut r.text)
+                            .desired_width(f32::INFINITY)
+                            .show(ui);
+                        let edit = output.response.clone();
+                        if std::mem::take(&mut r.focus) {
+                            // The whole title is selected: typing replaces it.
+                            edit.request_focus();
+                            let all = egui::text::CCursorRange::two(
+                                egui::text::CCursor::new(0),
+                                egui::text::CCursor::new(r.text.chars().count()),
+                            );
+                            output.state.cursor.set_char_range(Some(all));
+                            output.state.store(ui.ctx(), edit.id);
+                        }
+                        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                            renamed = Some(None);
+                        } else if edit.lost_focus() {
+                            renamed = Some(Some(r.text.clone()));
+                        }
+                        return;
+                    }
                     let mut text = egui::RichText::new(row.title);
                     if row.page.is_none() {
                         text = text.weak();
                     }
-                    let label = ui.add(egui::Label::new(text).truncate().sense(egui::Sense::CLICK));
-                    if label.clicked() {
-                        match row.page {
-                            Some(page) => go_to = Some(page),
-                            None if row.has_children => toggle = Some(row.id),
-                            None => {}
+                    let sense = if editable {
+                        egui::Sense::click_and_drag()
+                    } else {
+                        egui::Sense::click()
+                    };
+                    let label = ui.add(
+                        egui::Label::new(text)
+                            .truncate()
+                            .selectable(false)
+                            .sense(sense),
+                    );
+                    if editable {
+                        label.dnd_set_drag_payload(Dragged(row.id));
+                    }
+                    if label.double_clicked() && editable {
+                        chosen = Some((Menu::Rename, row.id));
+                    } else if label.clicked() {
+                        go_to = Some(row.id);
+                        if row.page.is_none() && row.has_children {
+                            toggle = Some(row.id);
                         }
+                    }
+                    if label.secondary_clicked() {
+                        right = Some(row.id);
+                    }
+                    if editable {
+                        label.context_menu(|ui| {
+                            let path = edit::path_of(items, row.id);
+                            if let Some(what) = edit::menu(ui, items, path.as_deref()) {
+                                chosen = Some((what, row.id));
+                            }
+                        });
                     }
                     if row.page.is_some() {
                         label.on_hover_cursor(egui::CursorIcon::PointingHand);
                     }
                 });
-                if Some(row.id) == current {
+                // A bookmark dragged over this row: the upper quarter puts it before the row, the
+                // lower quarter after it, the middle makes it the last child.
+                let row_rect = egui::Rect::from_min_max(
+                    line.response.rect.min,
+                    egui::pos2(ui.max_rect().right(), line.response.rect.max.y),
+                );
+                if let Some(dragged) = line.response.dnd_hover_payload::<Dragged>()
+                    && dragged.0 != row.id
+                    && let Some(pos) = ui.ctx().pointer_interact_pos()
+                {
+                    let t = (pos.y - row_rect.top()) / row_rect.height().max(1.0);
+                    let zone = if t < 0.25 {
+                        Drop::Before
+                    } else if t > 0.75 {
+                        Drop::After
+                    } else {
+                        Drop::Into
+                    };
+                    let stroke = egui::Stroke::new(2.0, ui.visuals().selection.stroke.color);
+                    match zone {
+                        Drop::Before => {
+                            ui.painter()
+                                .hline(row_rect.x_range(), row_rect.top(), stroke);
+                        }
+                        Drop::After => {
+                            ui.painter()
+                                .hline(row_rect.x_range(), row_rect.bottom(), stroke);
+                        }
+                        Drop::Into => {
+                            ui.painter().rect_stroke(
+                                row_rect,
+                                2.0,
+                                stroke,
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                    }
+                    if line.response.dnd_release_payload::<Dragged>().is_some() {
+                        dropped = Some((dragged.0, row.id, zone));
+                    }
+                }
+                let fill = if Some(row.id) == selected {
+                    Some(picked)
+                } else if Some(row.id) == current {
+                    Some(highlight)
+                } else {
+                    None
+                };
+                if let Some(fill) = fill {
                     let rect = egui::Rect::from_min_max(
                         line.response.rect.min,
                         egui::pos2(ui.max_rect().right(), line.response.rect.max.y),
                     );
                     ui.painter()
-                        .set(background, egui::Shape::rect_filled(rect, 2.0, highlight));
+                        .set(background, egui::Shape::rect_filled(rect, 2.0, fill));
                 }
             }
         });
@@ -345,10 +507,65 @@ impl SidePane for Bookmarks {
         {
             open.insert(id);
         }
-        if let Some(page) = go_to {
-            follow.clicked(items, open, page, ctx.current_page);
+        if right.is_some() {
+            marks.selected = right;
         }
-        go_to.map(PaneAction::GoToPage)
+        if let Some((from, onto, zone)) = dropped
+            && let (Some(from), Some(mut to)) =
+                (edit::path_of(items, from), edit::path_of(items, onto))
+        {
+            match zone {
+                Drop::Before => {}
+                Drop::After => {
+                    if let Some(last) = to.last_mut() {
+                        *last += 1;
+                    }
+                }
+                Drop::Into => {
+                    let children = edit::item_at(items, &to).map_or(0, |i| i.children.len());
+                    to.push(children);
+                }
+            }
+            marks.request = Some(edit::BookmarkRequest::Tree(TreeOp::MoveTo { from, to }));
+        }
+        if let Some(done) = renamed {
+            if let (Some(title), Some(r)) = (done, marks.rename.as_ref())
+                && let Some(path) = edit::path_of(items, r.id)
+                && edit::item_at(items, &path).is_some_and(|i| i.title != title.trim())
+                && !title.trim().is_empty()
+            {
+                marks.request = Some(edit::BookmarkRequest::Tree(TreeOp::Rename { path, title }));
+            }
+            marks.rename = None;
+        }
+        if let Some((what, id)) = chosen {
+            let path = edit::path_of(items, id);
+            if what != Menu::Add {
+                marks.selected = Some(id);
+            }
+            if what == Menu::Rename {
+                marks.rename = path
+                    .as_deref()
+                    .and_then(|p| edit::item_at(items, p))
+                    .map(|item| edit::Rename {
+                        id,
+                        text: item.title.clone(),
+                        focus: true,
+                    });
+            } else {
+                marks.request = what.request(path);
+            }
+        }
+        let id = go_to?;
+        marks.selected = Some(id);
+        let item = edit::path_of(items, id).and_then(|p| edit::item_at(items, &p).cloned())?;
+        let target = item.page?;
+        follow.clicked(items, open, target, ctx.current_page);
+        Some(PaneAction::GoToPlace {
+            page: target,
+            top: item.top,
+            zoom: item.zoom,
+        })
     }
 }
 
@@ -361,6 +578,7 @@ mod tests {
             title: title.into(),
             page,
             children,
+            ..OutlineItem::default()
         }
     }
 

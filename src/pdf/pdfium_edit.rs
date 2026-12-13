@@ -145,6 +145,7 @@ impl PdfiumBackend {
             pages_allowed,
             pages: session.page_state().clone(),
             stamp,
+            outline: session.outline().to_vec(),
         };
         // Asked twice: the first session stays, it may have changes.
         if let Some(editing) = self.edits.get(&doc) {
@@ -198,6 +199,9 @@ impl PdfiumBackend {
         if let EditOp::Info(fields) = op {
             return self.apply_info_op(doc, fields);
         }
+        if let EditOp::Outline(tree) = op {
+            return self.apply_outline_op(doc, tree);
+        }
         let document = self.docs.get(&doc).ok_or(EditError::NoSuchTarget)?;
         let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
         // Not even hiding a box: nothing of it is shown that could change.
@@ -218,7 +222,7 @@ impl PdfiumBackend {
         // The pages the request is about. An annotation is on the page the session says: the page
         // of an old value may be stale after the pages were moved.
         let mut pages: Vec<usize> = match op {
-            EditOp::Pages(_) | EditOp::Info(_) => Vec::new(),
+            EditOp::Pages(_) | EditOp::Info(_) | EditOp::Outline(_) => Vec::new(),
             EditOp::Apply { changes, .. } => changes
                 .iter()
                 .filter_map(|c| {
@@ -258,7 +262,9 @@ impl PdfiumBackend {
                 }
             }
             EditOp::Hide(key) => (Vec::new(), session.hide(*key)),
-            EditOp::Pages(_) | EditOp::Info(_) => return Err(EditError::NoSuchTarget),
+            EditOp::Pages(_) | EditOp::Info(_) | EditOp::Outline(_) => {
+                return Err(EditError::NoSuchTarget);
+            }
         };
         if let Some(page) = hidden_before.and_then(|k| session.page_of(k))
             && !pages.contains(&page)
@@ -286,6 +292,7 @@ impl PdfiumBackend {
             pages,
             meta,
             info: None,
+            outline: None,
         })
     }
 
@@ -311,6 +318,36 @@ impl PdfiumBackend {
             info: Some(Box::new(change)),
             ..Edited::default()
         })
+    }
+
+    /// Replaces the outline (#94). Changing it needs the permission to assemble the document, as
+    /// the document information does.
+    fn apply_outline_op(
+        &mut self,
+        doc: DocId,
+        tree: &[crate::pdf::edit::OutlineNode],
+    ) -> Result<Edited, EditError> {
+        let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
+        if !editing.may_assemble {
+            return Err(EditError::PagesForbidden);
+        }
+        let change = editing.session.apply_outline(tree)?;
+        if let Err(error) = self.rebuild(doc, &[]) {
+            if let Some(editing) = self.edits.get_mut(&doc) {
+                // `before` was accepted once; taking it back cannot fail.
+                let _ = editing.session.apply_outline(&change.before);
+            }
+            return Err(error);
+        }
+        Ok(Edited {
+            outline: Some(Box::new(change)),
+            ..Edited::default()
+        })
+    }
+
+    /// The outline of an edited document, from its session (#94).
+    pub(super) fn edited_outline(&self, doc: DocId) -> Option<Vec<crate::pdf::OutlineItem>> {
+        self.edits.get(&doc).map(|e| e.session.outline_items())
     }
 
     /// Changes the pages of a document (#16) and shows the result. Everything is taken back when
@@ -359,6 +396,7 @@ impl PdfiumBackend {
             pages: Vec::new(),
             meta: Vec::new(),
             info: None,
+            outline: None,
         })
     }
 

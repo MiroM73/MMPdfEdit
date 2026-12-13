@@ -149,6 +149,7 @@ impl App {
                 Out::Hide(key) => EditOp::Hide(key),
                 Out::Pages(op) => EditOp::Pages(op),
                 Out::Info(fields) => EditOp::Info(fields),
+                Out::Outline(tree) => EditOp::Outline(tree),
             };
             self.pdf.edit(doc, op);
         }

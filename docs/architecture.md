@@ -1249,3 +1249,55 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   but with the point at the **top left** (`goto_point` puts a hit in the upper third). Commands `nav.back` /
   `nav.forward` (Alt+Left / Alt+Right), mouse buttons Extra1 / Extra2 in `handle_shortcuts`. 100 places; cleared by
   page operations.
+
+## Editing the outline (issue #94)
+
+- **Model** (`pdf/edit/outline.rs`, pure): `OutlineNode { title, open, target, origin, children }`; `OutlineTarget::Page
+  { slot, view }` names the page by its **slot** of the session (moving, turning, inserting and undoing a delete keep
+  it right without rewriting anything), `view` is `DestView` in the user space of the file (`/XYZ` with nulls,
+  `/Fit*`); `At { slot, y }` is a new target given as a place of the page *as shown*, which `apply_outline`
+  (`outline_session.rs`) turns into `/XYZ left? top null` through `PageGeometry` (left only on a page turned by a
+  quarter); `Kept` is any other action (URI, launch, JavaScript, named) – shown read-only, written as the file had it.
+  The pane's operations are `TreeOp`s applied by the pure `outline::apply` (add, add child, rename, delete, up / down,
+  indent / outdent, `MoveTo` with the drop place given in the tree as shown, set target); `count_of` / `root_count`
+  give `/Count` (open: +shown below, closed: −shown below when opened, root: all shown).
+- **Reading** (`outline_io::read`, lopdf on the base): `/First` / `/Next` with a visited set, `MAX_OUTLINE_DEPTH` /
+  `MAX_OUTLINE_ITEMS`; `/Dest` or `/A /S /GoTo /D`; names from the `/Names /Dests` name tree (`/Kids`, `/Names`,
+  value array or `<< /D >>`) and the PDF 1.1 catalog `/Dests`; a page object → slot, an integer → slot of that page;
+  anything unresolvable is `None`. `read_with_base` also keeps what the file had per item object (`BaseItem`: target,
+  title, whether the page is given **by number**). Text strings are decoded with lopdf's `decode_text_string`
+  (PDFDocEncoding, not Latin-1: LaTeX writes en dashes as 0x85; this also fixed `info::decode_text` of #91).
+- **Writing** (`tail()` → `write_catalog`): the outline is written when it differs from the base, or when pages were
+  rebuilt and a target's slot is not shown any more. Items read from the file keep their object number and dictionary
+  (colour `/C`, `/F`, `/SE`, unknown keys); `/Parent`, `/Prev`, `/Next`, `/First`, `/Last`, `/Count` are set, `/Title`
+  only when it differs from what was read (an untouched title keeps its bytes, double spaces and PDFDocEncoding
+  included; `clean_title` runs only on Add / Rename). The destination stays as the file had it (a named destination
+  stays named) when the target is unchanged and its page object is still shown – for a destination that names its
+  page **by number**, when the page is still at that position (any page rebuild rewrites the outline of such a
+  file); otherwise `/Dest [page view]` is written and `/A` dropped;
+  a slot that was replaced (#90) maps to its replacement, a deleted one leaves the item **without a target**. An
+  empty tree removes `/Outlines`. **The catalog is written once** (`write_catalog`): page labels of a new order and
+  the outline go into the same dictionary (writing them separately made the second overwrite the first).
+- **Protocol / history:** `EditOp::Outline(tree)` (the whole new tree, needs the assemble permission like #91) →
+  `Edited::outline: OutlineChange { base, before, after }`; `EditInfo::outline` gives the session's tree to the UI
+  (`DocEdit::outline`). `Out::Outline`, `Waiting::Outline`, `Step::outline` mirror Info: undo sends `before`, redo
+  `after`, `Saved::outline` decides *unsaved*. `PdfBackend::outline` answers **from the session** when the document
+  has one (`edited_outline` → `outline_items`: pages as shown, the place on the page in view points, zoom, open,
+  kept; on a page turned by a quarter the place comes from the user x, as in `dest_target`), so the pane shows
+  exactly the tree its paths address; PDFium is asked only for documents without a session
+  (`bookmark_item` now also gives the place and zoom of a destination).
+- **Pane** (`panes/bookmarks.rs`, `bookmarks_edit.rs`): rows keep their pre-order ids; `path_of` / `id_of` map them
+  to tree paths. Selection, inline rename (whole title selected, Enter / focus loss keeps, Esc cancels), F2 / Delete
+  while the pointer is over the pane, the row menu, `+`, drag and drop (`dnd_set_drag_payload`, the drop zone is
+  the upper / lower quarter or the middle of the row). The pane only sets `PaneState::marks.request`
+  (`BookmarkRequest`: `AddHere`, `SetHere`, `Tree(TreeOp)`); `app/bookmarks.rs` turns "here" into `At { slot of
+  DocView::top, y }`, applies the op to `DocEdit::outline` and sends the tree. A request made before the session is
+  ready is queued on the `DocView` with the rows shown then and sent only when `same_shape(session tree, rows)`
+  (on a damaged outline PDFium and lopdf may read different trees; never address the session by a path of the
+  PDFium tree). After an answer the outline is read again (`take_outline_answered`); the selection to make
+  (`pending_select` → `select_after` only once the session answered, so an older outline answer cannot take it)
+  and the open bookmarks (by their title paths, `open_paths` / `open_ids`) are carried over in `outline_replaced`.
+  A bookmark click is `PaneAction::GoToPlace { page, top, zoom }` → `jump_in_document` (Back works from it).
+- **Cleaned copy / Extract Pages** (`clean.rs`): the copy is read with the current outline; `scrub` turns a
+  reference to a page that is not copied into `null` inside the destination array, so the item has no target
+  (no dangling reference). An integer page destination is not renumbered.

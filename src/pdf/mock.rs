@@ -79,6 +79,7 @@ impl PdfBackend for MockBackend {
             title: title.into(),
             page,
             children,
+            ..OutlineItem::default()
         };
         Ok(vec![
             item(
@@ -147,6 +148,7 @@ impl PdfBackend for MockBackend {
             pages_allowed: true,
             pages: loaded.session.page_state().clone(),
             stamp: loaded.stamp,
+            outline: loaded.session.outline().to_vec(),
         })
     }
 
@@ -158,6 +160,7 @@ impl PdfBackend for MockBackend {
             pages: vec![0],
             meta: Vec::new(),
             info: None,
+            outline: None,
         })
     }
 

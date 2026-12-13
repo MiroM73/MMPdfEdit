@@ -83,6 +83,7 @@ fn run(edit: &mut DocEdit, session: &mut EditSession) {
                     pages: vec![0],
                     meta,
                     info: None,
+                    outline: None,
                 }
             }),
             Out::Hide(key) => {
@@ -93,6 +94,7 @@ fn run(edit: &mut DocEdit, session: &mut EditSession) {
                     pages: vec![0],
                     meta: Vec::new(),
                     info: None,
+                    outline: None,
                 })
             }
             Out::Pages(op) => session.apply_pages(&op).map(|change| Edited {
@@ -101,9 +103,14 @@ fn run(edit: &mut DocEdit, session: &mut EditSession) {
                 pages: Vec::new(),
                 meta: Vec::new(),
                 info: None,
+                outline: None,
             }),
             Out::Info(fields) => Ok(Edited {
                 info: Some(Box::new(session.apply_info(&fields))),
+                ..Edited::default()
+            }),
+            Out::Outline(tree) => session.apply_outline(&tree).map(|change| Edited {
+                outline: Some(Box::new(change)),
                 ..Edited::default()
             }),
         };
@@ -121,6 +128,7 @@ fn hides(edit: &mut DocEdit) -> Vec<Out> {
             pages: vec![0],
             meta: Vec::new(),
             info: None,
+            outline: None,
         }));
     }
     out
@@ -1140,6 +1148,7 @@ fn a_page_operation_is_not_taken_while_another_is_on_its_way() {
         pages: Vec::new(),
         meta: Vec::new(),
         info: None,
+        outline: None,
     }));
     assert!(session.annotations().is_empty());
 }
@@ -1152,4 +1161,42 @@ fn a_refused_operation_is_reported_as_answered_and_changes_nothing() {
     assert!(edit.take_pages_answered());
     assert!(!edit.unsaved() && !edit.can_undo());
     assert_eq!(edit.pages, PageState::identity(2));
+}
+
+#[test]
+fn the_outline_is_a_step_of_the_history() {
+    use crate::pdf::edit::outline::{OutlineNode, OutlineTarget};
+    let (mut edit, mut session) = ready_of(2);
+    assert!(
+        edit.take_outline_answered(),
+        "the pane reads the outline of the session"
+    );
+    let tree = vec![OutlineNode::new(
+        "Kapitola",
+        OutlineTarget::At { slot: 1, y: 0.0 },
+    )];
+    assert!(edit.request_outline(tree));
+    // Nothing else while it is on its way.
+    assert!(!edit.request_outline(Vec::new()));
+    run(&mut edit, &mut session);
+    assert!(edit.take_outline_answered());
+    assert!(matches!(
+        edit.outline[0].target,
+        OutlineTarget::Page { slot: 1, .. }
+    ));
+    assert!(edit.unsaved() && edit.can_undo());
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert!(edit.outline.is_empty() && !edit.unsaved());
+    edit.redo();
+    run(&mut edit, &mut session);
+    assert_eq!(edit.outline.len(), 1);
+    edit.mark_saved(edit.current(), None);
+    assert!(!edit.unsaved());
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert!(edit.unsaved());
+    edit.redo();
+    run(&mut edit, &mut session);
+    assert!(!edit.unsaved(), "the saved outline again");
 }

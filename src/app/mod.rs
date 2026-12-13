@@ -8,6 +8,7 @@
 //! - a new window goes into `dialogs/<name>.rs` (+ `mod <name>;` in `dialogs/mod.rs`),
 //! - keep files under ~800 lines.
 
+mod bookmarks;
 mod canvas;
 mod dialogs;
 mod document;
@@ -388,6 +389,7 @@ impl eframe::App for App {
         self.handle_shortcuts(&ctx);
         self.typewriter_frame(&ctx);
         self.comments_frame(&ctx);
+        self.bookmarks_frame();
         self.copy_selection(&ctx);
         self.open_active_tab();
         self.update_title(&ctx);

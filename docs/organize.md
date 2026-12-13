@@ -26,7 +26,8 @@ pick the commands of the Organize tab work on the page in view. The last page of
   [saving](saving.md)). Deleted pages are not shown any more, but **the file still holds them** until a
   [cleaned copy](saving.md#cleaned-copy) is made.
 - A **bookmark or link to a page that was deleted** stops working; those to pages that were only moved or
-  turned follow them.
+  turned follow them. A bookmark of a deleted page stays in the Bookmarks pane without a target (Undo gives it
+  back), see [bookmarks](links-and-bookmarks.md#editing-bookmarks-issue-94).
 - **Page labels** (`/PageLabels`, "i, ii, 1, 2 …") travel with their pages: after a delete, move or extract every page keeps
   the label it had (deleting "ii" leaves "i, iii"). A page inserted from another file continues the label of the page
   before it. A file without labels gets none; a label tree that cannot be read is dropped. The **page box** of the status bar

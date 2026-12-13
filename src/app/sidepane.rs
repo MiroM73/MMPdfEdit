@@ -125,7 +125,11 @@ impl App {
             state.thumb_pending.insert(*spec, self.pdf.thumbnail(*spec));
         }
         state.cancel_unwanted_thumbs(&wanted);
+        self.bookmark_requests();
         match action {
+            Some(PaneAction::GoToPlace { page, top, zoom }) => {
+                self.jump_in_document(page, top.map(|y| (None, Some(y))), zoom);
+            }
             Some(PaneAction::GoToPage(page)) => {
                 // Back returns from a jump of a pane, as from a link (#93).
                 self.remember_place();

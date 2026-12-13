@@ -655,3 +655,59 @@ fn the_document_information_is_edited_through_the_engine() {
     backend.edit(7, &EditOp::Info(change.before)).unwrap();
     assert!(backend.snapshot(7).unwrap().tail.is_empty());
 }
+
+/// The outline goes through the worker (#94): the engine answers the outline of the session,
+/// page numbers follow a page operation, and going back leaves no update.
+#[test]
+fn the_outline_is_edited_through_the_engine() {
+    use crate::pdf::edit::PageOp;
+    use crate::pdf::edit::outline::{OutlineNode, OutlineTarget};
+    let _engine = lock_engine();
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("mmpdfedit-outline-{}.pdf", std::process::id()));
+    std::fs::write(&path, crate::pdf::edit::label_tests::numbered()).unwrap();
+    backend.open(3, &path, None).unwrap();
+    let info = backend
+        .edit_install(3, load_file(&path, None).unwrap())
+        .unwrap();
+    assert!(info.outline.is_empty());
+    let tree = vec![OutlineNode::new(
+        "Štvrtá",
+        OutlineTarget::At { slot: 3, y: 0.0 },
+    )];
+    let edited = backend.edit(3, &EditOp::Outline(tree)).unwrap();
+    let change = edited.outline.expect("the change is answered");
+    let items = backend.outline(3).unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(
+        (items[0].title.as_str(), items[0].page),
+        ("Štvrtá", Some(3))
+    );
+    // The page goes to the front: the bookmark follows it.
+    backend
+        .edit(
+            3,
+            &EditOp::Pages(PageOp::Move {
+                pages: vec![3],
+                to: 0,
+            }),
+        )
+        .unwrap();
+    assert_eq!(backend.outline(3).unwrap()[0].page, Some(0));
+    assert!(!backend.snapshot(3).unwrap().tail.is_empty());
+    backend
+        .edit(
+            3,
+            &EditOp::Pages(PageOp::Set(edited.reorganised.map_or_else(
+                || crate::pdf::edit::PageState::identity(5),
+                |r| r.change.before,
+            ))),
+        )
+        .unwrap();
+    backend.edit(3, &EditOp::Outline(change.before)).unwrap();
+    assert!(backend.snapshot(3).unwrap().tail.is_empty());
+    backend.close(3);
+    let _ = std::fs::remove_file(&path);
+}

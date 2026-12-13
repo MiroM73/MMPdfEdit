@@ -89,6 +89,7 @@ impl App {
             Action::LastPage => self.go_to_page(usize::MAX),
             Action::NavBack => self.nav_back(),
             Action::NavForward => self.nav_forward(),
+            Action::AddBookmark => self.add_bookmark(),
             Action::NextTab => self.switch_tab(true),
             Action::PrevTab => self.switch_tab(false),
             Action::HandTool => self.set_tool("hand"),
