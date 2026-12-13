@@ -15,7 +15,7 @@ do not follow links.
 | a page of the document | the page is shown; when the link names a place on the page, that place is put at the top of the view (and its zoom is taken when it asks for one) |
 | a web address (`http`, `https`) or an e-mail (`mailto`) | the program asks first and shows the full address, then opens it in the default browser / mail program. Preferences → Documents → *Links* can open them without asking or never |
 | any other kind of address (`file:`, `javascript:`, a program's own scheme …) | never opened; the status bar says so |
-| another PDF file (also a relative path next to the document) | opened as a tab; a missing file is reported in the status bar |
+| another PDF file | opened as a tab when it is in the folder of the document (or below it); a file elsewhere (another drive, a network share, `..`) only after a question that shows the path. A missing file is reported by the tab |
 | any other file | **never started**; the program offers to show it in its folder |
 | a script, a form action, anything else | nothing happens; the status bar says the program does not do it |
 

@@ -185,20 +185,25 @@ impl App {
     /// A link to another file: a PDF opens as a tab of this program; any other file is never
     /// started, it can only be shown in its folder.
     fn open_file_link(&mut self, document: &Path, link: &str) {
-        let Some(path) = links::resolve_file(document, link) else {
+        // The file system is not asked here: a share that does not answer would stop the window
+        // (#57 / #58), and even a look sends the user's credentials to that server.
+        let Some((path, inside)) = links::link_file(document, link) else {
             self.info(t!("link.unsupported"));
             return;
         };
         if links::is_pdf(&path) {
-            if path.is_file() {
+            // A missing or unreachable file is reported by the opening itself (#58).
+            let go = inside
+                || rfd::MessageDialog::new()
+                    .set_level(rfd::MessageLevel::Warning)
+                    .set_title(t!("link.file_title"))
+                    .set_description(t!("link.pdf_outside", path = path.display()))
+                    .set_buttons(rfd::MessageButtons::YesNo)
+                    .show()
+                    == rfd::MessageDialogResult::Yes;
+            if go {
                 self.open_file(path, true);
-            } else {
-                self.info(t!("link.missing", path = path.display()));
             }
-            return;
-        }
-        if !path.exists() {
-            self.info(t!("link.missing", path = path.display()));
             return;
         }
         let show = rfd::MessageDialog::new()

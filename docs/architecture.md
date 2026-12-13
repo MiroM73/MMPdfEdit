@@ -1234,9 +1234,14 @@ is drawn at a lower resolution (`ocr::dpi_for`).
 - **Safety rules** (pure, tested): `uri_kind` lets only `http`, `https`, `mailto` (and `www.` without a scheme)
   through; any other scheme is refused before `open::that_detached`, which on Windows would start whatever program
   registered it. `Config::web_links` (Ask / Open / Never, default Ask): the question is an rfd `YesNo` box (Windows'
-  message box ignores custom button labels). A file link is resolved against the folder of the document
-  (`resolve_file`); a `.pdf` opens as a tab, anything else is never started – only *Show in folder*
-  (`tabmenu::reveal`). JavaScript / named / other actions are reported, never run.
+  message box ignores custom button labels). `uri_to_open` percent-encodes `"`, space, `<`, `>`, `^`, `|`, `` ` ``,
+  `{`, `}`, `\` and `'` (`open` 5.4 starts the browser through PowerShell with the address in an environment
+  variable, so nothing breaks out today; the encoding keeps it so with any launcher). A file link is resolved
+  against the folder of the document (`link_file`) **without touching the file system on the UI thread** (a dead
+  share would stop the window for ~20 s, #57 / #58, and even a look sends the user's NTLM credentials to the
+  server): a `.pdf` inside the document's folder opens as a tab at once (the opening reports a missing file), one
+  elsewhere (absolute, UNC, `..`) after a question that shows the path; anything else is never started – only
+  *Show in folder* (`tabmenu::reveal`) after a question. JavaScript / named / other actions are reported, never run.
 - **Back / Forward** (`pdf::links::History`, per `DocView`): places are `ViewPlace { page, y }` (points below the
   top of the page, negative in the gap above it), not scroll offsets, so a zoom change keeps them meaningful. The
   viewer writes `DocView::top` every frame; a link jump, a pane jump (`PaneAction::GoToPage`) push it; Back /

@@ -76,32 +76,65 @@ pub fn uri_kind(uri: &str) -> UriKind {
 }
 
 /// The address to hand to the system for an allowed web address (`www.x` gets `http://`).
+/// Characters a shell or a launcher could take as syntax (quotes, spaces, `<`, `>`, `^`, `|`, …)
+/// are percent-encoded: a valid address has none of them anyway, and none of them can break out
+/// of the argument whatever starts the browser.
 pub fn uri_to_open(uri: &str) -> Option<String> {
     let uri = uri.trim();
-    match uri_kind(uri) {
-        UriKind::Refused => None,
-        _ if uri.to_ascii_lowercase().starts_with("www.") => Some(format!("http://{uri}")),
-        _ => Some(uri.to_string()),
+    let address = match uri_kind(uri) {
+        UriKind::Refused => return None,
+        _ if uri.to_ascii_lowercase().starts_with("www.") => format!("http://{uri}"),
+        _ => uri.to_string(),
+    };
+    let mut out = String::with_capacity(address.len());
+    for c in address.chars() {
+        if matches!(
+            c,
+            '"' | ' ' | '<' | '>' | '^' | '|' | '`' | '{' | '}' | '\\' | '\''
+        ) {
+            out.push_str(&format!("%{:02X}", c as u32));
+        } else {
+            out.push(c);
+        }
     }
+    Some(out)
+}
+
+/// The file a link names and whether it stays inside the folder of the document (a relative
+/// path without `..`). Anything else (another drive, a network share, a path up the tree) is
+/// shown to the user before it is touched: even a look at a file on a share sends the user's
+/// credentials to that server.
+pub fn link_file(document: &Path, link: &str) -> Option<(PathBuf, bool)> {
+    let path = resolve_file(document, link)?;
+    let relative = PathBuf::from(normalised(link));
+    let inside = !relative.has_root()
+        && relative.components().all(|c| {
+            matches!(
+                c,
+                std::path::Component::Normal(_) | std::path::Component::CurDir
+            )
+        });
+    Some((path, inside))
+}
+
+/// A link path with the separators of the system, without a `file:` prefix.
+fn normalised(link: &str) -> String {
+    let link = link.trim();
+    let link = link
+        .strip_prefix("file:///")
+        .or_else(|| link.strip_prefix("file://"))
+        .unwrap_or(link);
+    link.replace('\\', "/")
+        .replace('/', std::path::MAIN_SEPARATOR_STR)
 }
 
 /// The file a link names, found from the folder of the document that holds the link. A `file:`
 /// URL form and `/` separators are accepted; an absolute path stays as it is.
 pub fn resolve_file(document: &Path, link: &str) -> Option<PathBuf> {
-    let mut link = link.trim();
-    if link.is_empty() {
+    if link.trim().is_empty() {
         return None;
     }
-    if let Some(rest) = link
-        .strip_prefix("file:///")
-        .or_else(|| link.strip_prefix("file://"))
-    {
-        link = rest;
-    }
-    let path = PathBuf::from(
-        link.replace('\\', "/")
-            .replace('/', std::path::MAIN_SEPARATOR_STR),
-    );
+    let path = PathBuf::from(normalised(link));
     if path.is_absolute() {
         return Some(path);
     }
@@ -246,6 +279,19 @@ mod tests {
             Some("https://x.sk")
         );
         assert_eq!(uri_to_open("ftp://x.sk"), None);
+        // Nothing can leave the argument; a normal query string stays whole.
+        assert_eq!(
+            uri_to_open("https://x/\"&calc&\"").as_deref(),
+            Some("https://x/%22&calc&%22")
+        );
+        assert_eq!(
+            uri_to_open("https://x/a b|c^d<e>`{}\\'").as_deref(),
+            Some("https://x/a%20b%7Cc%5Ed%3Ce%3E%60%7B%7D%5C%27")
+        );
+        assert_eq!(
+            uri_to_open("https://x.sk/s?a=1&b=2#top").as_deref(),
+            Some("https://x.sk/s?a=1&b=2#top")
+        );
     }
 
     #[test]
@@ -275,6 +321,18 @@ mod tests {
             resolve_file(&doc, "file:///C:/data/z.pdf"),
             Some(PathBuf::from("C:\\data\\z.pdf"))
         );
+        let inside = |link| link_file(&doc, link).map(|(_, inside)| inside);
+        assert_eq!(inside("part 2.pdf"), Some(true));
+        assert_eq!(inside("./sub/y.pdf"), Some(true));
+        assert_eq!(inside("../other/x.pdf"), Some(false));
+        assert_eq!(inside("\\\\server\\share\\x.pdf"), Some(false));
+        assert_eq!(inside("/x.pdf"), Some(false));
+        #[cfg(windows)]
+        {
+            assert_eq!(inside("C:\\x.pdf"), Some(false));
+            assert_eq!(inside("C:x.pdf"), Some(false));
+            assert_eq!(inside("file:///C:/data/z.pdf"), Some(false));
+        }
         assert!(is_pdf(Path::new("a/b.PDF")));
         assert!(!is_pdf(Path::new("a/b.pdf.exe")));
         assert!(!is_pdf(Path::new("a/b")));
