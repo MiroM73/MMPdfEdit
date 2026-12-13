@@ -108,6 +108,9 @@ pub struct App {
     rename_win: native_window::ToolWindow,
     properties: Option<tabmenu::PropertiesState>,
     properties_win: native_window::ToolWindow,
+    /// Bookmarks → Import Bookmarks… (#95).
+    bookmark_import: Option<dialogs::ImportDialog>,
+    bookmark_import_win: native_window::ToolWindow,
     /// Documents closed for Move to Trash: the file is moved when the worker let go of it (#92).
     trashing: Vec<(DocId, PathBuf)>,
     print_dlg: printing::PrintDialog,
@@ -219,6 +222,8 @@ impl App {
             rename_win: native_window::ToolWindow::new("rename"),
             properties: None,
             properties_win: native_window::ToolWindow::new("props"),
+            bookmark_import: None,
+            bookmark_import_win: native_window::ToolWindow::new("bookmarks_import"),
             trashing: Vec::new(),
             print_dlg: printing::PrintDialog::default(),
             print_job: None,
@@ -426,6 +431,7 @@ impl eframe::App for App {
         self.assoc_window(&ctx);
         self.rename_window(&ctx);
         self.properties_window(&ctx);
+        self.bookmark_import_window(&ctx);
         self.find_results_window(&ctx);
         self.update_window(&ctx);
         self.poll_update(&ctx);

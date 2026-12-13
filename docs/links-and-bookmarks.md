@@ -58,3 +58,33 @@ Good to know:
   it its page back.
 - Colour, style and other properties a bookmark has in the file are kept.
 - The permissions of a protected document must allow changing it (as for organizing pages).
+
+## Bookmarks as text (issue #95)
+
+The outline can be written out as text and read back, so it can be prepared in a text editor or
+taken from a table of contents.
+
+| What | How |
+|------|-----|
+| **Copy** the bookmarks as text | Bookmarks → *Copy Bookmarks as Text*, or the right-click menu of the pane |
+| **Export** them into a `.txt` file | Bookmarks → *Export Bookmarks…* |
+| **Import** bookmarks | Bookmarks → *Import Bookmarks…* (also in the empty pane and its menu): type or paste the text, or *Load from a file…*; the window shows how many bookmarks it found and which lines it leaves out and why, before *Import*. With *Add after the existing bookmarks* they are added, else they replace the bookmarks of the document. One Undo step |
+| **Delete all** bookmarks | Bookmarks → *Delete All Bookmarks* (asks first; Undo brings them back) |
+| Expand / collapse all | the buttons of the pane, or its right-click menu |
+
+The format is one bookmark per line: the title, a **Tab** and the page number (as the pages are
+numbered 1, 2, 3 …, not their labels). A line indented more than the one above it is its child; the
+indentation can be tabs or spaces.
+
+```
+Introduction	1
+	Why	2
+		Details	2
+Chapter 2	5
+```
+
+Lines copied from a table of contents work too: `Chapter 3 ........ 45` (dots, or at least two spaces
+before the number; `Windows 11` and `COVID-19` stay titles). A line without a page number becomes a
+bookmark without a target. Lines with a page the document does not have, or with something that is not
+a number after the Tab, are listed and left out. An imported bookmark goes to the top of its page.
+Exported bookmarks that do something else (a web address, another file) come back without that action.

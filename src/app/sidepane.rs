@@ -125,7 +125,7 @@ impl App {
             state.thumb_pending.insert(*spec, self.pdf.thumbnail(*spec));
         }
         state.cancel_unwanted_thumbs(&wanted);
-        self.bookmark_requests();
+        self.bookmark_requests(ui.ctx());
         match action {
             Some(PaneAction::GoToPlace { page, top, zoom }) => {
                 self.jump_in_document(page, top.map(|y| (None, Some(y))), zoom);

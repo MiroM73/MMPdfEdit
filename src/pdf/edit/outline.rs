@@ -178,6 +178,8 @@ pub enum TreeOp {
         path: Vec<usize>,
         target: OutlineTarget,
     },
+    /// A whole new outline (imported, generated, Delete All).
+    Replace(Vec<OutlineNode>),
 }
 
 /// Applies `op` to `tree`.
@@ -320,6 +322,10 @@ pub fn apply(tree: &[OutlineNode], op: &TreeOp) -> Option<Edited> {
         TreeOp::SetTarget { path, target } => {
             node_at_mut(&mut t, path)?.target = target.clone();
             path.clone()
+        }
+        TreeOp::Replace(tree) => {
+            t = tree.clone();
+            if t.is_empty() { Vec::new() } else { vec![0] }
         }
     };
     Some((t, at))

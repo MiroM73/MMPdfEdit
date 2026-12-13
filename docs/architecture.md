@@ -1301,3 +1301,22 @@ is drawn at a lower resolution (`ocr::dpi_for`).
 - **Cleaned copy / Extract Pages** (`clean.rs`): the copy is read with the current outline; `scrub` turns a
   reference to a page that is not copied into `null` inside the destination array, so the item has no target
   (no dangling reference). An integer page destination is not renumbered.
+
+## Bookmarks as text (issue #95)
+
+- **Format** (`src/outline_text.rs`, pure): `export` writes a tab per level, the title (controls and tabs as
+  spaces), a tab and the 1-based page (empty without one), `\n` after every line. `parse(text, pages)` reads it
+  back: the indentation (tab = 4 spaces) is compared with a stack of the indentations on the way to the last
+  bookmark – deeper is a child, equal to an earlier one is its sibling, between two levels belongs under the
+  shallower one (Python-like, so tabs and spaces both work). The page is the part after the last tab; without a
+  tab a trailing number counts only after leaders (`.`, `·`, `…`, `_`) or at least two spaces, so `Windows 11`
+  and `COVID-19` stay titles. Lines with a page out of range or a non-number are reported (`Problem`, 1-based line)
+  and left out; blank lines are skipped. Round trip export → parse → export is tested.
+- **UI:** `BookmarkRequest::Import { bookmarks, append }`, `DeleteAll` (rfd Yes / No, then `TreeOp::Replace(vec![])`),
+  `OpenImport`, `CopyText`, `ExportFile`; commands `bookmark.import` / `export` / `copy_text` / `delete_all` in the
+  Bookmarks tab, the same entries plus Expand / Collapse all in the pane menu (also offered when the outline
+  cannot be edited, except the editing ones). `app/bookmarks.rs` turns imported pages into `At { slot, y: 0 }`
+  through the page order and sends `TreeOp::Replace(existing + new or new)` – so an import before the session is
+  ready waits like any other request. The Import window (`dialogs/bookmarks_import.rs`, a `ToolWindow`,
+  `Config::bookmark_import_window`) re-parses only when the text changed, reads a file as lossy UTF-8, and imports
+  only into the document it was opened for. Export uses the pane's items, so it works without an edit session.

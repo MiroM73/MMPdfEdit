@@ -21,9 +21,23 @@ pub enum BookmarkRequest {
         child: bool,
     },
     /// The bookmark at `path` leads to the place in view now.
-    SetHere { path: Vec<usize> },
+    SetHere {
+        path: Vec<usize>,
+    },
     /// Any other change of the tree.
     Tree(TreeOp),
+    /// Bookmarks read from text (#95), after the ones there are or instead of them.
+    Import {
+        bookmarks: Vec<crate::outline_text::TextBookmark>,
+        append: bool,
+    },
+    /// Delete every bookmark (asks first).
+    DeleteAll,
+    /// Open the Import window.
+    OpenImport,
+    /// The outline as text: to the clipboard, or into a file.
+    CopyText,
+    ExportFile,
 }
 
 /// A title being typed.
@@ -192,7 +206,13 @@ pub fn ids_above(items: &[OutlineItem], path: &[usize]) -> Vec<usize> {
 }
 
 /// The menu of a bookmark (`path`) or of the empty pane (`None`). Returns what was chosen.
-pub fn menu(ui: &mut egui::Ui, items: &[OutlineItem], path: Option<&[usize]>) -> Option<Menu> {
+/// `editable`: the outline may be changed (else only what reads it is offered).
+pub fn menu(
+    ui: &mut egui::Ui,
+    items: &[OutlineItem],
+    path: Option<&[usize]>,
+    editable: bool,
+) -> Option<Menu> {
     let mut chosen = None;
     let mut entry = |ui: &mut egui::Ui, key: &str, enabled: bool, what: Menu| {
         if ui
@@ -203,26 +223,43 @@ pub fn menu(ui: &mut egui::Ui, items: &[OutlineItem], path: Option<&[usize]>) ->
             ui.close();
         }
     };
-    entry(ui, "bookmarks.add", true, Menu::Add);
-    let Some(path) = path else {
-        return chosen;
-    };
-    let (&last, parent) = path.split_last()?;
-    let siblings = if parent.is_empty() {
-        items.len()
-    } else {
-        crate::panes::bookmarks_edit::item_at(items, parent).map_or(0, |p| p.children.len())
-    };
-    entry(ui, "bookmarks.add_child", true, Menu::AddChild);
+    if editable {
+        entry(ui, "bookmarks.add", true, Menu::Add);
+    }
+    if editable && let Some((&last, parent)) = path.and_then(|p| p.split_last()) {
+        let siblings = if parent.is_empty() {
+            items.len()
+        } else {
+            item_at(items, parent).map_or(0, |p| p.children.len())
+        };
+        entry(ui, "bookmarks.add_child", true, Menu::AddChild);
+        ui.separator();
+        entry(ui, "bookmarks.rename", true, Menu::Rename);
+        entry(ui, "bookmarks.set_dest", true, Menu::SetHere);
+        entry(ui, "bookmarks.delete", true, Menu::Delete);
+        ui.separator();
+        entry(ui, "bookmarks.move_up", last > 0, Menu::Up);
+        entry(ui, "bookmarks.move_down", last + 1 < siblings, Menu::Down);
+        entry(ui, "bookmarks.indent", last > 0, Menu::Indent);
+        entry(ui, "bookmarks.outdent", !parent.is_empty(), Menu::Outdent);
+    }
+    if editable {
+        ui.separator();
+    }
+    entry(ui, "pane.expand_all", true, Menu::ExpandAll);
+    entry(ui, "pane.collapse_all", true, Menu::CollapseAll);
     ui.separator();
-    entry(ui, "bookmarks.rename", true, Menu::Rename);
-    entry(ui, "bookmarks.set_dest", true, Menu::SetHere);
-    entry(ui, "bookmarks.delete", true, Menu::Delete);
-    ui.separator();
-    entry(ui, "bookmarks.move_up", last > 0, Menu::Up);
-    entry(ui, "bookmarks.move_down", last + 1 < siblings, Menu::Down);
-    entry(ui, "bookmarks.indent", last > 0, Menu::Indent);
-    entry(ui, "bookmarks.outdent", !parent.is_empty(), Menu::Outdent);
+    entry(ui, "bookmarks.copy_text", true, Menu::CopyText);
+    entry(ui, "bookmarks.export", true, Menu::ExportFile);
+    if editable {
+        entry(ui, "bookmarks.import", true, Menu::Import);
+        entry(
+            ui,
+            "bookmarks.delete_all",
+            !items.is_empty(),
+            Menu::DeleteAll,
+        );
+    }
     chosen
 }
 
@@ -249,6 +286,13 @@ pub enum Menu {
     Down,
     Indent,
     Outdent,
+    /// Done by the pane itself.
+    ExpandAll,
+    CollapseAll,
+    CopyText,
+    ExportFile,
+    Import,
+    DeleteAll,
 }
 
 impl Menu {
@@ -271,6 +315,10 @@ impl Menu {
             (Self::Down, Some(path)) => tree(TreeOp::MoveDown { path }),
             (Self::Indent, Some(path)) => tree(TreeOp::Indent { path }),
             (Self::Outdent, Some(path)) => tree(TreeOp::Outdent { path }),
+            (Self::CopyText, _) => Some(BookmarkRequest::CopyText),
+            (Self::ExportFile, _) => Some(BookmarkRequest::ExportFile),
+            (Self::Import, _) => Some(BookmarkRequest::OpenImport),
+            (Self::DeleteAll, _) => Some(BookmarkRequest::DeleteAll),
             _ => None,
         }
     }

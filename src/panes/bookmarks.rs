@@ -274,8 +274,15 @@ impl SidePane for Bookmarks {
             }
             OutlineState::Loaded(items) if items.is_empty() => {
                 ui.weak(t!("pane.no_bookmarks"));
-                if editable && ui.button(t!("bookmarks.add")).clicked() {
-                    marks.request = Menu::Add.request(None);
+                if editable {
+                    ui.horizontal(|ui| {
+                        if ui.button(t!("bookmarks.add")).clicked() {
+                            marks.request = Menu::Add.request(None);
+                        }
+                        if ui.button(t!("bookmarks.import")).clicked() {
+                            marks.request = Menu::Import.request(None);
+                        }
+                    });
                 }
                 return None;
             }
@@ -432,14 +439,12 @@ impl SidePane for Bookmarks {
                     if label.secondary_clicked() {
                         right = Some(row.id);
                     }
-                    if editable {
-                        label.context_menu(|ui| {
-                            let path = edit::path_of(items, row.id);
-                            if let Some(what) = edit::menu(ui, items, path.as_deref()) {
-                                chosen = Some((what, row.id));
-                            }
-                        });
-                    }
+                    label.context_menu(|ui| {
+                        let path = edit::path_of(items, row.id);
+                        if let Some(what) = edit::menu(ui, items, path.as_deref(), editable) {
+                            chosen = Some((what, row.id));
+                        }
+                    });
                     if row.page.is_some() {
                         label.on_hover_cursor(egui::CursorIcon::PointingHand);
                     }
@@ -543,7 +548,11 @@ impl SidePane for Bookmarks {
             if what != Menu::Add {
                 marks.selected = Some(id);
             }
-            if what == Menu::Rename {
+            if what == Menu::ExpandAll {
+                *open = branch_ids(items);
+            } else if what == Menu::CollapseAll {
+                open.clear();
+            } else if what == Menu::Rename {
                 marks.rename = path
                     .as_deref()
                     .and_then(|p| edit::item_at(items, p))

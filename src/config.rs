@@ -209,6 +209,8 @@ pub struct Config {
     pub assoc_window: ToolWindowState,
     pub rename_window: ToolWindowState,
     pub properties_window: ToolWindowState,
+    /// Bookmarks → Import Bookmarks… (#95).
+    pub bookmark_import_window: ToolWindowState,
     pub find_results_window: ToolWindowState,
     pub unsaved_window: ToolWindowState,
     /// Keep a recovery copy of unsaved changes (#62); it holds content of the documents.
@@ -332,6 +334,7 @@ impl Default for Config {
             assoc_window: ToolWindowState::default(),
             rename_window: ToolWindowState::default(),
             properties_window: ToolWindowState::default(),
+            bookmark_import_window: ToolWindowState::default(),
             find_results_window: ToolWindowState::default(),
             unsaved_window: ToolWindowState::default(),
             recovery: true,

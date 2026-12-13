@@ -52,7 +52,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [links](docs/links-and-bookmarks.md) (Hand / Select Text): click to follow a link to a page, a web address (asks first) or
   another PDF; View → Previous / Next View (Alt+Left / Alt+Right)
 - [bookmarks](docs/links-and-bookmarks.md#editing-bookmarks-issue-94): add (Ctrl+Shift+B), rename, delete, move (drag, indent / outdent),
-  set the destination; undoable, saved with the document
+  set the destination; undoable, saved with the document; import / export as indented text, delete all
 - side panes (F4): Thumbnails (rendered lazily, click to go to the page), Bookmarks (outline tree, expand /
   collapse all, find box) and Comments
 - ribbon (Home, View, ... like PDF-XChange Editor) built from one command registry (no menu bar), status bar with page

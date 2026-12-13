@@ -2,6 +2,7 @@
 
 mod about;
 mod assoc;
+mod bookmarks_import;
 mod docprops;
 mod enhance;
 mod export;
@@ -15,6 +16,7 @@ mod scan;
 mod security;
 mod unsaved;
 
+pub(in crate::app) use bookmarks_import::ImportDialog;
 pub(in crate::app) use enhance::{ENHANCE_REVISION, EnhanceDialog};
 pub(in crate::app) use export::{EXPORT_REVISION, ExportDialog};
 pub(in crate::app) use insert::InsertDialog;
