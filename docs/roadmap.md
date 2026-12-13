@@ -123,15 +123,15 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
   the issue (section *To discuss with the advisor*) and summarised at the end of this file.
 - Every issue also follows the procedure at the top of this file.
 
-## Phase 5 – Everyday polish (done; moving a tab into its own window moved to #130)
+## Phase 5 – Everyday polish (done, released in v0.9.0; moving a tab into its own window moved to #130)
 Small things the owner found while using the program, and the follow-ups of #87 / #90.
 
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
-| – | #89 | Window title: program name and version first | `window_title()` | no | done (not released yet) |
-| – | #84 | Default app: the message told success while Windows kept the other program | re-read the state, open the Windows settings, refresh while the window is open | no | done (not released yet) |
-| – | #88 | Context menu on the document page | menu built from the command registry (`PAGE_MENU`) | no | done (not released yet) |
-| – | #87 | Context menu on the tab of an open document | worker `relocate` for Rename / Move; Duplicate = copy + open; read-only Properties | yes (done) | done (not released yet) |
+| – | #89 | Window title: program name and version first | `window_title()` | no | done (released in v0.9.0) |
+| – | #84 | Default app: the message told success while Windows kept the other program | re-read the state, open the Windows settings, refresh while the window is open | no | done (released in v0.9.0) |
+| – | #88 | Context menu on the document page | menu built from the command registry (`PAGE_MENU`) | no | done (released in v0.9.0) |
+| – | #87 | Context menu on the tab of an open document | worker `relocate` for Rename / Move; Duplicate = copy + open; read-only Properties | yes (done) | done (released in v0.9.0) |
 | 1 | #91 | Edit Title / Author / Subject / Keywords in Document Properties | new `EditOp` writing `/Info` (+ XMP when present), UTF-16BE strings, one Undo step | yes – encrypted / signed files, XMP | done |
 | 2 | #90 | Enhance Scans: one undo step, keep annotations, survive page reordering | `PageOp::Replace` keeps page slots; the window names pages by identity, not by index | yes – page-slot identity | done (annotations: dropped knowingly) |
 | 3 | #92 | Tab menu: close others / to the right, tab title style, copy file, move to trash | reuse `dialogs/unsaved.rs`; *Move to New Window* waits for #86 | no | done |
@@ -188,7 +188,8 @@ Highest risk of the roadmap: a wrong redaction or signature is worse than none.
 | 4 | #113 | Rotate View | view rotation mapped through tools and text | no | open (easier after #112) |
 | 5 | #116 | Full screen and presentation mode | window state + layout switch, keep the screen awake | no | open |
 | 6 | #118 | Share tab: e-mail, copy file, open in the default program | MAPI | no | open |
-| 7 | #114 | Split View and New Window for the same document | several viewports on one `DocView`; shares the multi-window work of #86 | yes | open |
+| 7 | #114 | Split View and New Window for the same document | several viewports on one `DocView`; shares the multi-window work of #130 | yes | open |
+| 8 | #130 | Move a tab into its own window (detach / attach, Move to New Window) | one process with several OS windows; built together with #114 | yes | open (split off #86) |
 
 ## Phase 11 – Create, optimise, export
 Scanning exists; this phase makes the scanned documents easier to produce and smaller.
@@ -230,7 +231,7 @@ Scanning exists; this phase makes the scanned documents easier to produce and sm
 1. **#87 follow-up – Rename of an edited document:** now refused for unsaved changes because the recovery copy holds the old path; is it worth updating the recovery header instead?
 2. **#91 (properties):** `/Info` + XMP in the edit layer, encrypted and signed files, `ModDate`.
 3. **#90 + #103 (Replace Pages):** page-slot identity in `PageOp::Replace`, what happens to annotations, links, labels and the OCR layer; the window must name pages by identity.
-4. **#86 + #114 (tab detach, split view, new window):** one process with several OS windows (`DocView` with several viewports, shared edit session) – the architecture for both at once.
+4. **#130 + #114 (tab detach, split view, new window):** one process with several OS windows (`DocView` with several viewports, shared edit session) – the architecture for both at once.
 5. **#93 (links):** where a link click sits in the `Tool` pipeline; launch / URL safety rules.
 6. **#94 / #85 (outline):** representation in the edit layer; page operations versus destinations; heuristics of the generator.
 7. **#97 – #100 (shapes, ink, stamps, attachments):** one appearance-generation design for all kinds; image embedding in the incremental update.
