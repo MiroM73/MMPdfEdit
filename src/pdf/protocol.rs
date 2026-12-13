@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded, Snapshot, Stamp};
+use super::links::PageLink;
 use super::text::{Copied, Matcher, PageFound, PageText};
 use super::{
     Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PdfError, PrintId, PrintOpened, RenderSpec,
@@ -64,6 +65,11 @@ pub enum Request {
     },
     /// The characters of a page with their boxes (selection, copy, highlighting the hits).
     PageText {
+        doc: DocId,
+        page: usize,
+    },
+    /// The links of a page and where they lead (#93).
+    PageLinks {
         doc: DocId,
         page: usize,
     },
@@ -202,6 +208,7 @@ impl Request {
             Self::Render(spec) | Self::Thumbnail(spec) => Some(spec.doc),
             Self::Outline { doc }
             | Self::PageText { doc, .. }
+            | Self::PageLinks { doc, .. }
             | Self::AnnotCount { doc, .. }
             | Self::CopyText { doc, .. }
             | Self::Find { doc, .. } => Some(*doc),
@@ -249,6 +256,11 @@ pub enum Response {
         doc: DocId,
         page: usize,
         result: Result<PageText, PdfError>,
+    },
+    PageLinks {
+        doc: DocId,
+        page: usize,
+        result: Result<Vec<PageLink>, PdfError>,
     },
     AnnotCount {
         doc: DocId,
@@ -333,6 +345,11 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
             result: Err(error),
         }),
         Request::PageText { doc, page } => Some(Response::PageText {
+            doc: *doc,
+            page: *page,
+            result: Err(error),
+        }),
+        Request::PageLinks { doc, page } => Some(Response::PageLinks {
             doc: *doc,
             page: *page,
             result: Err(error),

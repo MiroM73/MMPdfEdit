@@ -13,3 +13,5 @@ Only `src/`, `Cargo.toml`, `build.rs` and the licence were copied (no `include/`
   "fill in forms" (bit 9) or by the annotation bit (issue #15).
 - `src/pdf/document.rs`: `PdfDocument::page_label(index)` added (`FPDF_GetPageLabel`), so the page box and the
   thumbnails can show the labels of `/PageLabels` (issue #80).
+- `src/pdf/action/launch.rs`, `src/pdf/action/remote_destination.rs`: `file_path()` added (`FPDFAction_GetFilePath`), so a
+  link to another file can name the file (issue #93).

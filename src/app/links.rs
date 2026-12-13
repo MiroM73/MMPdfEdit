@@ -1,0 +1,234 @@
+//! Following links (#93): the links of the pages in view, a click on one, the Back / Forward
+//! history of the view. What is safe to open is decided by the pure rules of `pdf::links`.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use crate::app::document::DocView;
+use crate::app::*;
+use crate::config::WebLinks;
+use crate::pdf::links::{self, LinkTarget, PageLink, UriKind, ViewPlace};
+use crate::tools::PagePos;
+use crate::view::{self, ZoomMode};
+
+/// How far from the current page the links of a page are kept.
+const KEEP_LINK_PAGES: usize = 24;
+
+/// The links of the pages that were asked for, and the pages asked for but not answered yet.
+#[derive(Default)]
+pub(in crate::app) struct LinkCache {
+    pages: HashMap<usize, Vec<PageLink>>,
+    pending: HashSet<usize>,
+}
+
+impl LinkCache {
+    /// The link under a point of a page, when the links of the page are known.
+    pub fn at(&self, at: PagePos) -> Option<&PageLink> {
+        links::link_at(self.pages.get(&at.page)?, at.x, at.y)
+    }
+
+    /// Forgets everything (the pages were renumbered, or a page changed).
+    pub fn clear(&mut self) {
+        self.pages.clear();
+        self.pending.clear();
+    }
+
+    /// Forgets the links of one page (it changed).
+    pub fn forget(&mut self, page: usize) {
+        self.pages.remove(&page);
+    }
+}
+
+/// Asks the worker for the links of a page unless they are known or already asked for.
+pub(in crate::app) fn want_links(doc: &mut DocView, pdf: &PdfService, page: usize) {
+    if !doc.links.pages.contains_key(&page) && doc.links.pending.insert(page) {
+        pdf.page_links(doc.id, page);
+    }
+}
+
+/// The text shown when the pointer is over a link: where it leads.
+pub(in crate::app) fn describe(target: &LinkTarget) -> String {
+    match target {
+        LinkTarget::Page { page, .. } => t!("link.to_page", page = page + 1),
+        LinkTarget::Uri(uri) => uri.clone(),
+        LinkTarget::File { path } => t!("link.to_file", path = path),
+        LinkTarget::Unsupported => t!("link.unsupported"),
+    }
+}
+
+impl App {
+    pub(in crate::app) fn links_received(
+        &mut self,
+        doc_id: DocId,
+        page: usize,
+        result: Result<Vec<PageLink>, PdfError>,
+    ) {
+        let Some(doc) = self
+            .tabs
+            .iter_mut()
+            .filter_map(|t| t.doc.as_mut())
+            .find(|d| d.id == doc_id)
+        else {
+            return;
+        };
+        // An answer for a page that was renumbered meanwhile is not wanted any more.
+        if !doc.links.pending.remove(&page) {
+            return;
+        }
+        // A page whose links cannot be read has none.
+        doc.links.pages.insert(page, result.unwrap_or_default());
+        if doc.links.pages.len() > KEEP_LINK_PAGES * 2 {
+            let current = doc.current;
+            doc.links
+                .pages
+                .retain(|p, _| p.abs_diff(current) <= KEEP_LINK_PAGES || *p == page);
+        }
+    }
+
+    /// A click on a link at `at` of the active document.
+    pub(in crate::app) fn follow_link(&mut self, at: PagePos) {
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let Some(target) = tab
+            .doc
+            .as_ref()
+            .and_then(|d| d.links.at(at))
+            .map(|l| l.target.clone())
+        else {
+            return;
+        };
+        let doc_path = tab.path.clone();
+        match target {
+            LinkTarget::Page { page, at, zoom } => self.jump_in_document(page, at, zoom),
+            LinkTarget::Uri(uri) => self.open_web_link(&uri),
+            LinkTarget::File { path } => self.open_file_link(&doc_path, &path),
+            LinkTarget::Unsupported => self.info(t!("link.unsupported")),
+        }
+    }
+
+    /// Jumps to a page of the active document (a link, a bookmark): the place left is remembered
+    /// for Back. `at` is the point of the page to put at the top left of the view.
+    pub(in crate::app) fn jump_in_document(
+        &mut self,
+        page: usize,
+        at: Option<(Option<f32>, Option<f32>)>,
+        zoom: Option<f32>,
+    ) {
+        if let Some(zoom) = zoom
+            && let Some(tab) = self.tabs.get_mut(self.active)
+        {
+            tab.zoom = ZoomMode::Percent((zoom * 100.0).clamp(view::ZOOM_MIN, view::ZOOM_MAX));
+        }
+        let Some(doc) = self.doc_mut() else { return };
+        doc.history.jumped(doc.top);
+        let (x, y) = at.unwrap_or((None, None));
+        doc.goto_place = Some(GotoPlace { page, x, y });
+    }
+
+    /// The bookmark / thumbnail panes jump to a page: Back returns from there too.
+    pub(in crate::app) fn remember_place(&mut self) {
+        if let Some(doc) = self.doc_mut() {
+            doc.history.jumped(doc.top);
+        }
+    }
+
+    pub(in crate::app) fn nav_back(&mut self) {
+        let Some(doc) = self.doc_mut() else { return };
+        if let Some(to) = doc.history.back(doc.top) {
+            doc.goto_place = Some(GotoPlace::from(to));
+        }
+    }
+
+    pub(in crate::app) fn nav_forward(&mut self) {
+        let Some(doc) = self.doc_mut() else { return };
+        if let Some(to) = doc.history.forward(doc.top) {
+            doc.goto_place = Some(GotoPlace::from(to));
+        }
+    }
+
+    /// A link to a web address: only `http(s)` and `mailto` are ever handed to the system, after
+    /// asking unless the settings say otherwise.
+    fn open_web_link(&mut self, uri: &str) {
+        let Some(address) = links::uri_to_open(uri) else {
+            self.info(t!("link.refused", uri = uri));
+            return;
+        };
+        let open = match self.cfg.web_links {
+            WebLinks::Never => {
+                self.info(t!("link.web_off", uri = address));
+                false
+            }
+            WebLinks::Open => true,
+            WebLinks::Ask => {
+                let kind = links::uri_kind(&address);
+                let text = if kind == UriKind::Mail {
+                    t!("link.ask_mail", uri = address)
+                } else {
+                    t!("link.ask_web", uri = address)
+                };
+                // Standard buttons only: Windows' message box ignores custom labels.
+                rfd::MessageDialog::new()
+                    .set_level(rfd::MessageLevel::Info)
+                    .set_title(t!("link.ask_title"))
+                    .set_description(text)
+                    .set_buttons(rfd::MessageButtons::YesNo)
+                    .show()
+                    == rfd::MessageDialogResult::Yes
+            }
+        };
+        if open && let Err(e) = open::that_detached(&address) {
+            self.info(t!("link.failed", uri = address, error = e));
+        }
+    }
+
+    /// A link to another file: a PDF opens as a tab of this program; any other file is never
+    /// started, it can only be shown in its folder.
+    fn open_file_link(&mut self, document: &Path, link: &str) {
+        let Some(path) = links::resolve_file(document, link) else {
+            self.info(t!("link.unsupported"));
+            return;
+        };
+        if links::is_pdf(&path) {
+            if path.is_file() {
+                self.open_file(path, true);
+            } else {
+                self.info(t!("link.missing", path = path.display()));
+            }
+            return;
+        }
+        if !path.exists() {
+            self.info(t!("link.missing", path = path.display()));
+            return;
+        }
+        let show = rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Warning)
+            .set_title(t!("link.file_title"))
+            .set_description(t!("link.file_text", path = path.display()))
+            .set_buttons(rfd::MessageButtons::YesNo)
+            .show()
+            == rfd::MessageDialogResult::Yes;
+        if show && let Err(e) = super::tabmenu::reveal(&path) {
+            self.info(t!("link.failed", uri = path.display(), error = e));
+        }
+    }
+}
+
+/// Show this place of a page in the next frame: the point `x` / `y` (view coordinates of the
+/// page; `None` = keep the scroll position across / the top of the page) at the top left.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) struct GotoPlace {
+    pub page: usize,
+    pub x: Option<f32>,
+    pub y: Option<f32>,
+}
+
+impl From<ViewPlace> for GotoPlace {
+    fn from(p: ViewPlace) -> Self {
+        Self {
+            page: p.page,
+            x: None,
+            y: Some(p.y),
+        }
+    }
+}

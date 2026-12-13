@@ -40,6 +40,8 @@ impl PrefCategory {
             Self::Documents => &[
                 "prefs.restore_session",
                 "prefs.single_instance",
+                "prefs.sec.links",
+                "prefs.web_links",
                 "prefs.recovery",
                 "prefs.sec.comments",
                 "prefs.comment_author",
@@ -224,6 +226,31 @@ impl App {
                 .changed();
             ui.weak(t!("prefs.restart_hint"));
             self.cfg_dirty |= changed;
+        });
+        section(ui, "prefs.sec.links", |ui| {
+            use crate::config::WebLinks;
+            ui.horizontal(|ui| {
+                ui.label(t!("prefs.web_links"));
+                let key = |v: WebLinks| match v {
+                    WebLinks::Ask => "prefs.web_links.ask",
+                    WebLinks::Open => "prefs.web_links.open",
+                    WebLinks::Never => "prefs.web_links.never",
+                };
+                egui::ComboBox::from_id_salt(egui::Id::unique("pref_web_links"))
+                    .selected_text(t!(key(self.cfg.web_links)))
+                    .show_ui(ui, |ui| {
+                        for v in [WebLinks::Ask, WebLinks::Open, WebLinks::Never] {
+                            if ui
+                                .selectable_label(self.cfg.web_links == v, t!(key(v)))
+                                .clicked()
+                            {
+                                self.cfg.web_links = v;
+                                self.cfg_dirty = true;
+                            }
+                        }
+                    });
+            });
+            ui.weak(t!("prefs.web_links.hint"));
         });
         section(ui, "prefs.sec.recovery", |ui| {
             if ui

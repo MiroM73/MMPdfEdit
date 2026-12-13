@@ -27,6 +27,8 @@ impl App {
             print_denied: self.doc().is_some_and(|d| d.print_denied),
             copy_denied: self.doc().is_some_and(|d| d.copy_denied),
             pages_allowed: self.doc().is_some_and(|d| d.edit.pages_allowed),
+            can_go_back: self.doc().is_some_and(|d| d.history.can_go_back()),
+            can_go_forward: self.doc().is_some_and(|d| d.history.can_go_forward()),
             can_undo: self.doc().is_some_and(|d| d.edit.can_undo()),
             can_redo: self.doc().is_some_and(|d| d.edit.can_redo()),
             dark_pages: self.tabs.get(self.active).is_some_and(|t| t.dark.is_on()),
@@ -85,6 +87,8 @@ impl App {
             Action::PrevPage => self.go_relative(-1),
             Action::FirstPage => self.go_to_page(0),
             Action::LastPage => self.go_to_page(usize::MAX),
+            Action::NavBack => self.nav_back(),
+            Action::NavForward => self.nav_forward(),
             Action::NextTab => self.switch_tab(true),
             Action::PrevTab => self.switch_tab(false),
             Action::HandTool => self.set_tool("hand"),
@@ -140,6 +144,19 @@ impl App {
             if (c.enabled)(&state) && ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
                 self.run_action(ctx, c.action);
             }
+        }
+        // The back / forward buttons of the mouse, as in a web browser (#93).
+        let (back, forward) = ctx.input(|i| {
+            (
+                i.pointer.button_pressed(egui::PointerButton::Extra1),
+                i.pointer.button_pressed(egui::PointerButton::Extra2),
+            )
+        });
+        if back && state.can_go_back {
+            self.nav_back();
+        }
+        if forward && state.can_go_forward {
+            self.nav_forward();
         }
     }
 }

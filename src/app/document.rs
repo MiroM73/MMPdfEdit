@@ -81,6 +81,14 @@ pub(in crate::app) struct DocView {
     /// The permissions of the file forbid printing / copying (#81).
     pub print_denied: bool,
     pub copy_denied: bool,
+    /// The links of the pages near the view (#93).
+    pub links: crate::app::links::LinkCache,
+    /// The places the view jumped away from (links, bookmarks): Back / Forward.
+    pub history: crate::pdf::links::History,
+    /// Where the top of the view is (set every frame by the viewer).
+    pub top: crate::pdf::links::ViewPlace,
+    /// Show this place in the next frame (a link, Back / Forward).
+    pub goto_place: Option<crate::app::links::GotoPlace>,
 }
 
 impl DocView {
@@ -92,6 +100,7 @@ impl DocView {
     /// A page looks different now: it is rendered again (the old pictures stand in meanwhile).
     pub fn page_changed(&mut self, page: usize) {
         *self.revisions.entry(page).or_insert(0) += 1;
+        self.links.forget(page);
         self.pane.thumb_failed.remove(&page);
     }
 }
@@ -324,6 +333,10 @@ impl DocView {
             xfa: false,
             print_denied: false,
             copy_denied: false,
+            links: Default::default(),
+            history: Default::default(),
+            top: crate::pdf::links::ViewPlace { page: 0, y: 0.0 },
+            goto_place: None,
         }
     }
 }
@@ -494,6 +507,7 @@ impl App {
                 Response::Relocated { doc, to, result } => self.relocated(doc, to, result),
                 Response::Released { doc } => self.released(doc),
                 Response::PageText { doc, page, result } => self.text_received(doc, page, result),
+                Response::PageLinks { doc, page, result } => self.links_received(doc, page, result),
                 Response::AnnotCount { doc, page, result } => {
                     self.annotation_counted(doc, page, result)
                 }

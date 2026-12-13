@@ -14,6 +14,7 @@ mod edit_parse;
 pub mod fileinfo;
 pub(crate) mod form;
 mod form_ap;
+pub mod links;
 pub mod markup;
 pub mod pdfium;
 mod pictures;
@@ -215,6 +216,12 @@ pub trait PdfBackend {
     /// The characters of a page with their boxes (see [`text::PageText`]); empty for a page
     /// without text (a scan).
     fn page_text(&mut self, doc: DocId, page: usize) -> Result<text::PageText, PdfError>;
+
+    /// The links of a page with their targets (#93); empty without any. Capped at
+    /// [`links::MAX_PAGE_LINKS`].
+    fn page_links(&mut self, _doc: DocId, _page: usize) -> Result<Vec<links::PageLink>, PdfError> {
+        Ok(Vec::new())
+    }
 
     /// How many comments a page has: annotations that are not links, popups or form fields.
     /// Without an answer of its own a backend says "some", so the list is read.

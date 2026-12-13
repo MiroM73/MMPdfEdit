@@ -17,6 +17,7 @@ mod findall;
 mod findbar;
 mod folderfind;
 mod forms;
+mod links;
 mod markup;
 mod native_window;
 mod organize;

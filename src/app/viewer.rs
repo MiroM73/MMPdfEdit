@@ -137,8 +137,16 @@ impl App {
         let mut layout = Layout::new(&doc.pages, view_mode, doc.current, percent, ppp, avail.x);
         // A hit to show: its page and position are known once the text of the page is here.
         let reveal = doc.take_reveal().or_else(|| doc.goto_point.take());
+        // A link or Back / Forward: a point at the top left of the view (#93).
+        let place = if reveal.is_none() {
+            doc.goto_place.take()
+        } else {
+            None
+        };
         if let Some((page, _, _)) = reveal {
             doc.goto = Some(page);
+        } else if let Some(p) = place {
+            doc.goto = Some(p.page.min(doc.pages.len().saturating_sub(1)));
         } else if let Some(r) = doc.reveal {
             search::want_text(doc, &self.pdf, r.page);
         }
@@ -169,6 +177,16 @@ impl App {
                     x,
                     (prect.min.y + ry * scale - avail.y / 3.0).max(0.0),
                 ));
+            }
+            if let Some(p) = place
+                && let Some(prect) = layout.page_rect(target)
+            {
+                let scale = prect.width() / doc.pages[target].width.max(1.0);
+                let x =
+                    p.x.map_or(doc.scroll.x, |x| (prect.min.x + x * scale).max(0.0));
+                let y =
+                    p.y.map_or(prect.min.y - PAGE_GAP, |y| prect.min.y + y * scale);
+                doc.jump = Some(egui::vec2(x, y.max(0.0)));
             }
         } else if doc.percent > 0.0 && (doc.percent - percent).abs() > 0.01 {
             // Zoom changed: keep the point in the middle of the view in the middle.
@@ -416,6 +434,11 @@ impl App {
                 },
             );
             search::text_layer(doc, ui, &on_screen_pages, tool.uses_text(), pdf);
+            if tool.follows_links() {
+                for p in &on_screen_pages {
+                    links::want_links(doc, pdf, p.page);
+                }
+            }
             forms::layer(ui, doc, &on_screen_pages, &form_look);
             let listed = match &doc.pane.comments {
                 crate::panes::CommentList::Loaded(listing)
@@ -433,6 +456,16 @@ impl App {
             in_view = layout.visible(viewport.min.y, viewport.max.y);
         });
         doc.scroll = out.state.clamped_offset();
+        // Where the top of the view is, for Back (#93).
+        let top_page = layout.page_at(doc.scroll.y);
+        if let Some(prect) = layout.page_rect(top_page) {
+            let scale = prect.width() / doc.pages[top_page].width.max(1.0);
+            doc.top = crate::pdf::links::ViewPlace {
+                page: top_page,
+                // Negative in the gap above the page, so Back returns to exactly this offset.
+                y: (doc.scroll.y - prect.min.y) / scale,
+            };
+        }
         if let Some(target) = jumped_to {
             doc.sticky = Some((target, doc.scroll.y));
         }
@@ -483,6 +516,7 @@ impl App {
             Some(tools::ToolAction::EditComment(key)) => self.edit_comment(key),
             Some(tools::ToolAction::PickListed(at)) => self.pick_listed(at),
             Some(tools::ToolAction::Command(command)) => self.run_action(ui.ctx(), command),
+            Some(tools::ToolAction::FollowLink(at)) => self.follow_link(at),
             None => {}
         }
     }

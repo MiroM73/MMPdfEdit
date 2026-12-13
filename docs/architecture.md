@@ -1210,3 +1210,37 @@ made is drawn where it is now and a deleted one is skipped. `Replacing` sends th
 (`enhance.err.replace`), as does 30 s of waiting. PDFium's `trim_caches` reopens an
 edited document from memory (`reopen_edited`), so the unsaved replacement survives it. A page whose picture would be too large
 is drawn at a lower resolution (`ocr::dpi_for`).
+
+## Links (issue #93)
+
+- **Engine** (`pdf/links.rs`, `PdfiumBackend::read_page_links`): `PageLink { rect, target }`, the rectangle in view
+  coordinates through the same page → device conversion (1/64 pt) as the page text (`to_view`), so rotation and the
+  page box are handled in one place. `LinkTarget`: `Page { page, at, zoom }` (an `/XYZ`, `/FitH`, `/FitV` point is
+  converted on the *target* page; a coordinate the destination leaves out stays `None`, on a page turned by a quarter
+  the user x runs down the view), `Uri`, `File { path }` (`/Launch`, `/GoToR`), `Unsupported`. The **action decides
+  first**: PDFium's `FPDFLink_GetDest` also reports the `/D` of a GoToR action, which is a page of the *other* file.
+  Named destinations (`/Dests` name tree, `/Dest (name)`) are resolved by PDFium. The file path needs
+  `FPDFAction_GetFilePath`, added to the vendored `pdfium-render` (`file_path()`, `PATCHES.md`); PDFium returns it
+  with the separators of the system. At most `MAX_PAGE_LINKS` (5000) per page.
+- **Protocol:** `Request::PageLinks` (Normal, its own job: the Hand tool needs links but never text), page-bound like
+  the text. **UI cache** (`app/links.rs`, `DocView::links`): asked for the pages in view while the tool
+  `follows_links()` (Hand, Select Text), kept for pages within 24 of the current one; `page_changed` forgets a page,
+  a page operation clears everything (indices shift). An answer for a page that is no longer pending is dropped.
+- **Tool pipeline** (`canvas::tool_layer`): for a tool that follows links, a `Click` on a link is taken out of the
+  events and becomes `ToolAction::FollowLink(PagePos)` (the app looks the link up again); Press / Drag still reach the
+  tool, so a drag from a link pans or selects. **The link wins over the Hand's comment pick** (#68 / #70) and works
+  while the document is printed (it changes nothing). Over a link the cursor is `PointingHand` with a tip naming the
+  target (`describe`).
+- **Safety rules** (pure, tested): `uri_kind` lets only `http`, `https`, `mailto` (and `www.` without a scheme)
+  through; any other scheme is refused before `open::that_detached`, which on Windows would start whatever program
+  registered it. `Config::web_links` (Ask / Open / Never, default Ask): the question is an rfd `YesNo` box (Windows'
+  message box ignores custom button labels). A file link is resolved against the folder of the document
+  (`resolve_file`); a `.pdf` opens as a tab, anything else is never started – only *Show in folder*
+  (`tabmenu::reveal`). JavaScript / named / other actions are reported, never run.
+- **Back / Forward** (`pdf::links::History`, per `DocView`): places are `ViewPlace { page, y }` (points below the
+  top of the page, negative in the gap above it), not scroll offsets, so a zoom change keeps them meaningful. The
+  viewer writes `DocView::top` every frame; a link jump, a pane jump (`PaneAction::GoToPage`) push it; Back /
+  Forward and link targets go through `DocView::goto_place` (`GotoPlace`), which the viewer resolves like `goto`
+  but with the point at the **top left** (`goto_point` puts a hit in the upper third). Commands `nav.back` /
+  `nav.forward` (Alt+Left / Alt+Right), mouse buttons Extra1 / Extra2 in `handle_shortcuts`. 100 places; cleared by
+  page operations.

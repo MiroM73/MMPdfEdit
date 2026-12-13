@@ -143,6 +143,26 @@ pub(in crate::app) fn tool_layer(
     pages: &[PageOnScreen],
     settings: &ToolSettings<'_>,
 ) -> Option<ToolAction> {
+    let mut events = events(ui, response, pages);
+    // A link wins over the tool (#93): the click follows it and is not the tool's (a press and a
+    // drag still are, so a drag from a link pans or selects). Following a link changes nothing,
+    // so it works while the document is printed.
+    let mut link_click = None;
+    let mut over_link = None;
+    if tool.follows_links() {
+        events.retain(|e| match (e.kind, e.at) {
+            (PointerKind::Click, Some(at)) if doc.links.at(at).is_some() => {
+                link_click = Some(at);
+                false
+            }
+            _ => true,
+        });
+        over_link = response
+            .hover_pos()
+            .and_then(|pos| under(pages, pos))
+            .and_then(|at| doc.links.at(at))
+            .map(|link| crate::app::links::describe(&link.target));
+    }
     let (text, selection, caret, edit, sizes, listed) = doc.tool_state();
     let locked = settings.locked;
     let mut ctx = ToolContext {
@@ -160,7 +180,7 @@ pub(in crate::app) fn tool_layer(
     // A document being printed must not change.
     let blocked = locked && tool.changes_document();
     if !tool.drag_scrolls() && !blocked {
-        for event in events(ui, response, pages) {
+        for event in events {
             tool.pointer(&event, &mut ctx);
         }
         if response.dragged_by(egui::PointerButton::Primary) {
@@ -168,7 +188,7 @@ pub(in crate::app) fn tool_layer(
         }
     } else if tool.drag_scrolls() && !blocked {
         // A tool whose drag scrolls gets only the clicks (the press may start a scroll).
-        for event in events(ui, response, pages) {
+        for event in events {
             if event.kind == PointerKind::Click {
                 tool.pointer(&event, &mut ctx);
             }
@@ -177,6 +197,11 @@ pub(in crate::app) fn tool_layer(
     let hover = response.hover_pos().and_then(|pos| under(pages, pos));
     let scale = pages.first().map_or(1.0, |p| p.scale);
     if response.hovered()
+        && let Some(target) = &over_link
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        response.clone().on_hover_text_at_pointer(target);
+    } else if response.hovered()
         && let Some(cursor) = tool.cursor_at(hover, scale, ctx.edit)
     {
         ui.ctx().set_cursor_icon(cursor);
@@ -202,7 +227,7 @@ pub(in crate::app) fn tool_layer(
         };
         ui.data_mut(|d| d.insert_temp(flag, menu));
     }
-    let mut action = ctx.action.take();
+    let mut action = link_click.map(ToolAction::FollowLink).or(ctx.action.take());
     match ui.data(|d| d.get_temp::<Menu>(flag)).unwrap_or(Menu::None) {
         Menu::Tool if tool.has_menu(&ctx) => {
             response.context_menu(|ui| action = tool.menu(ui, &mut ctx));

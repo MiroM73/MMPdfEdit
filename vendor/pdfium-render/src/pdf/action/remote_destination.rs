@@ -20,6 +20,32 @@ impl<'a> PdfActionRemoteDestination<'a> {
             lifetime: PhantomData,
         }
     }
+
+    /// The file the action names (`FPDFAction_GetFilePath`, UTF-8), `None` when it has none.
+    /// Added for MM PdfEdit (issue #93).
+    pub fn file_path(&self) -> Option<String> {
+        let length = unsafe {
+            self.bindings()
+                .FPDFAction_GetFilePath(self.handle, std::ptr::null_mut(), 0)
+        };
+        if length == 0 {
+            return None;
+        }
+        let mut buffer = crate::utils::mem::create_byte_buffer(length as usize);
+        let result = unsafe {
+            self.bindings().FPDFAction_GetFilePath(
+                self.handle,
+                buffer.as_mut_ptr() as *mut std::os::raw::c_void,
+                length,
+            )
+        };
+        if result != length {
+            return None;
+        }
+        std::ffi::CString::from_vec_with_nul(buffer)
+            .ok()
+            .and_then(|s| s.into_string().ok())
+    }
 }
 
 impl<'a> PdfActionPrivate<'a> for PdfActionRemoteDestination<'a> {

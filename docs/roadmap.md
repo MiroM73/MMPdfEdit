@@ -142,7 +142,7 @@ A reader that does not follow links is missing the most visible basic function, 
 
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
-| 1 | #93 | Follow links (page, URL, file), hand cursor, Back / Forward | worker `page_links`; link click wins over Hand / Select; nothing is executed automatically | yes – tool pipeline, launch safety | open |
+| 1 | #93 | Follow links (page, URL, file), hand cursor, Back / Forward | worker `page_links`; link click wins over Hand / Select; nothing is executed automatically | yes – tool pipeline, launch safety | done |
 | 2 | #94 | Bookmarks: edit the outline (add, rename, delete, move, indent) | `EditOp::Outline`; pane menu + drag and drop; *Add Bookmark* for the page menu | yes – outline in the edit layer, page ops | open |
 | 3 | #85 | Generate bookmarks automatically (headings by font size, table of contents, per page) | pure analysis on the worker; review window; applies through #94 | yes – heuristics | open (needs #94) |
 | 4 | #95 | Bookmarks: import / export as a text outline, expand / collapse | pure parser / writer; also feeds #85 | no | open (needs #94) |

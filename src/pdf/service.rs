@@ -212,6 +212,17 @@ impl PdfService {
         cancel
     }
 
+    /// Asks for the links of a page (Normal priority, like its text).
+    pub fn page_links(&self, doc: DocId, page: usize) -> CancelToken {
+        let cancel = CancelToken::default();
+        self.send(
+            Request::PageLinks { doc, page },
+            Priority::Normal,
+            cancel.clone(),
+        );
+        cancel
+    }
+
     /// Asks whether a page has comments (see [`Request::AnnotCount`]).
     pub fn annotation_count(&self, doc: DocId, page: usize) {
         self.send(
@@ -638,6 +649,11 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             doc: *doc,
             page: *page,
             result: b.page_text(*doc, *page),
+        }),
+        Request::PageLinks { doc, page } => Some(Response::PageLinks {
+            doc: *doc,
+            page: *page,
+            result: b.page_links(*doc, *page),
         }),
         Request::AnnotCount { doc, page } => Some(Response::AnnotCount {
             doc: *doc,

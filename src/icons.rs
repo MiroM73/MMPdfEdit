@@ -62,6 +62,11 @@ const ICONS: &[(&str, &str)] = &[
         include_str!("../assets/icons/chevrons-down.svg"),
     ),
     ("prev_tab", include_str!("../assets/icons/chevron-left.svg")),
+    ("nav_back", include_str!("../assets/icons/arrow-left.svg")),
+    (
+        "nav_forward",
+        include_str!("../assets/icons/arrow-right.svg"),
+    ),
     (
         "next_tab",
         include_str!("../assets/icons/chevron-right.svg"),

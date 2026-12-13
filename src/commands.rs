@@ -118,6 +118,9 @@ pub enum Action {
     PrevPage,
     FirstPage,
     LastPage,
+    /// Back / Forward through the places the view jumped from (#93).
+    NavBack,
+    NavForward,
     NextTab,
     PrevTab,
     ToggleSidePane,
@@ -176,6 +179,9 @@ pub struct CommandState {
     /// The permissions of the document forbid printing / copying (#81).
     pub print_denied: bool,
     pub copy_denied: bool,
+    /// The view of the document can go back / forward to a place it jumped from (#93).
+    pub can_go_back: bool,
+    pub can_go_forward: bool,
     /// There is a change to undo / redo.
     pub can_undo: bool,
     pub can_redo: bool,
@@ -285,6 +291,14 @@ fn has_tabs_to_switch(s: &CommandState) -> bool {
 
 fn has_prev_page(s: &CommandState) -> bool {
     s.has_document && s.page > 0
+}
+
+fn can_go_back(s: &CommandState) -> bool {
+    s.can_go_back
+}
+
+fn can_go_forward(s: &CommandState) -> bool {
+    s.can_go_forward
 }
 
 fn has_next_page(s: &CommandState) -> bool {
@@ -884,6 +898,28 @@ pub const COMMANDS: &[Command] = &[
         Action::LastPage,
     )
     .viewer(),
+    cmd(
+        "nav.back",
+        "menu.view.back",
+        "nav_back",
+        Tab::View,
+        "group.navigate",
+        key(Modifiers::ALT, Key::ArrowLeft),
+        can_go_back,
+        None,
+        Action::NavBack,
+    ),
+    cmd(
+        "nav.forward",
+        "menu.view.forward",
+        "nav_forward",
+        Tab::View,
+        "group.navigate",
+        key(Modifiers::ALT, Key::ArrowRight),
+        can_go_forward,
+        None,
+        Action::NavForward,
+    ),
     cmd(
         "nav.prev_tab",
         "menu.view.prev_tab",

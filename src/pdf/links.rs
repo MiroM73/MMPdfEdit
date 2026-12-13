@@ -1,0 +1,315 @@
+//! Links of a page (#93): where they are and where they lead, plus the pure rules of following
+//! them (which web addresses may be opened, how a file of a link is found, the Back / Forward
+//! history of the view).
+
+use std::path::{Path, PathBuf};
+
+use super::text::TextRect;
+
+/// How many links of one page are read at most; a hostile file can hold any number.
+pub const MAX_PAGE_LINKS: usize = 5_000;
+
+/// A link on a page: its area in view coordinates (points, top left of the rotated page, y down,
+/// like the page text) and its target.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PageLink {
+    pub rect: TextRect,
+    pub target: LinkTarget,
+}
+
+/// Where a link leads.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LinkTarget {
+    /// A page of the same document (0-based); `at` is the point of the destination to put at the
+    /// top left of the view (view coordinates of that page), `zoom` the zoom it asks for (1.0 =
+    /// 100 %), when the destination names them.
+    Page {
+        page: usize,
+        at: Option<(Option<f32>, Option<f32>)>,
+        zoom: Option<f32>,
+    },
+    /// A web address (`/URI` action).
+    Uri(String),
+    /// Another file (`/Launch` or `/GoToR`), as written in the link (often relative).
+    File { path: String },
+    /// Something the program does not do (JavaScript, named actions, a broken destination …).
+    Unsupported,
+}
+
+/// The link under a point of a page. Links later in `/Annots` are drawn over earlier ones, so on
+/// an overlap the last one wins.
+pub fn link_at(links: &[PageLink], x: f32, y: f32) -> Option<&PageLink> {
+    links.iter().rev().find(|l| {
+        !l.rect.is_empty() && x >= l.rect.x0 && x <= l.rect.x1 && y >= l.rect.y0 && y <= l.rect.y1
+    })
+}
+
+/// What may be done with a web address of a link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UriKind {
+    /// `http`, `https`: opened in the default browser.
+    Web,
+    /// `mailto`: opened in the mail program.
+    Mail,
+    /// Any other scheme (`file:`, `ms-msdt:`, `javascript:` …) is never handed to the system:
+    /// on Windows that would start whatever program registered the scheme.
+    Refused,
+}
+
+/// Sorts a web address of a link. Leading and trailing whitespace is ignored; an address without
+/// a scheme that starts with `www.` counts as a web address (it is opened as `http://…`).
+pub fn uri_kind(uri: &str) -> UriKind {
+    let uri = uri.trim();
+    if uri.chars().any(char::is_control) {
+        return UriKind::Refused;
+    }
+    let lower = uri.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        UriKind::Web
+    } else if lower.starts_with("mailto:") {
+        UriKind::Mail
+    } else if lower.starts_with("www.") && !lower.contains(':') {
+        UriKind::Web
+    } else {
+        UriKind::Refused
+    }
+}
+
+/// The address to hand to the system for an allowed web address (`www.x` gets `http://`).
+pub fn uri_to_open(uri: &str) -> Option<String> {
+    let uri = uri.trim();
+    match uri_kind(uri) {
+        UriKind::Refused => None,
+        _ if uri.to_ascii_lowercase().starts_with("www.") => Some(format!("http://{uri}")),
+        _ => Some(uri.to_string()),
+    }
+}
+
+/// The file a link names, found from the folder of the document that holds the link. A `file:`
+/// URL form and `/` separators are accepted; an absolute path stays as it is.
+pub fn resolve_file(document: &Path, link: &str) -> Option<PathBuf> {
+    let mut link = link.trim();
+    if link.is_empty() {
+        return None;
+    }
+    if let Some(rest) = link
+        .strip_prefix("file:///")
+        .or_else(|| link.strip_prefix("file://"))
+    {
+        link = rest;
+    }
+    let path = PathBuf::from(
+        link.replace('\\', "/")
+            .replace('/', std::path::MAIN_SEPARATOR_STR),
+    );
+    if path.is_absolute() {
+        return Some(path);
+    }
+    let dir = document.parent().unwrap_or(Path::new(""));
+    Some(dir.join(path))
+}
+
+/// Whether a file of a link is a PDF: only those are opened (as a tab of this program); any other
+/// file is never started.
+pub fn is_pdf(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
+/// A place in a document: the page and how far down that page the top of the view is (points).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewPlace {
+    pub page: usize,
+    pub y: f32,
+}
+
+/// How many places Back keeps.
+pub const MAX_HISTORY: usize = 100;
+
+/// The places the view jumped away from (Back) and back from (Forward), like a web browser.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct History {
+    back: Vec<ViewPlace>,
+    forward: Vec<ViewPlace>,
+}
+
+impl History {
+    /// The view jumps away from `from`: it can be returned to; a new jump forgets the way forward.
+    pub fn jumped(&mut self, from: ViewPlace) {
+        if self.back.last() != Some(&from) {
+            self.back.push(from);
+            if self.back.len() > MAX_HISTORY {
+                self.back.remove(0);
+            }
+        }
+        self.forward.clear();
+    }
+
+    /// Goes back from `here`; returns the place to show.
+    pub fn back(&mut self, here: ViewPlace) -> Option<ViewPlace> {
+        let to = self.back.pop()?;
+        self.forward.push(here);
+        Some(to)
+    }
+
+    /// Goes forward from `here` again.
+    pub fn forward(&mut self, here: ViewPlace) -> Option<ViewPlace> {
+        let to = self.forward.pop()?;
+        self.back.push(here);
+        Some(to)
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.back.is_empty()
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        !self.forward.is_empty()
+    }
+
+    /// The pages changed (deleted, moved, inserted): the remembered places mean nothing now.
+    pub fn clear(&mut self) {
+        self.back.clear();
+        self.forward.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(x0: f32, y0: f32, x1: f32, y1: f32, page: usize) -> PageLink {
+        PageLink {
+            rect: TextRect { x0, y0, x1, y1 },
+            target: LinkTarget::Page {
+                page,
+                at: None,
+                zoom: None,
+            },
+        }
+    }
+
+    #[test]
+    fn the_last_link_wins_on_an_overlap() {
+        let links = [
+            link(0.0, 0.0, 100.0, 20.0, 1),
+            link(50.0, 0.0, 150.0, 20.0, 2),
+        ];
+        let target = |x, y| link_at(&links, x, y).map(|l| l.target.clone());
+        assert_eq!(
+            target(10.0, 10.0),
+            Some(LinkTarget::Page {
+                page: 1,
+                at: None,
+                zoom: None
+            })
+        );
+        assert_eq!(
+            target(60.0, 10.0),
+            Some(LinkTarget::Page {
+                page: 2,
+                at: None,
+                zoom: None
+            })
+        );
+        assert_eq!(target(160.0, 10.0), None);
+        assert_eq!(target(60.0, 21.0), None);
+        // An empty rectangle is no link.
+        assert_eq!(link_at(&[link(5.0, 5.0, 5.0, 9.0, 0)], 5.0, 6.0), None);
+    }
+
+    #[test]
+    fn only_web_and_mail_addresses_are_opened() {
+        assert_eq!(uri_kind("https://example.com/a?b"), UriKind::Web);
+        assert_eq!(uri_kind("  HTTP://example.com "), UriKind::Web);
+        assert_eq!(uri_kind("www.example.com"), UriKind::Web);
+        assert_eq!(uri_kind("mailto:a@b.sk"), UriKind::Mail);
+        for bad in [
+            "file:///C:/Windows/System32/calc.exe",
+            "ms-msdt:/id PCWDiagnostic",
+            "javascript:alert(1)",
+            "search-ms:query=x",
+            "\\\\server\\share\\x.exe",
+            "C:\\x.exe",
+            "www.example.com:evil",
+            "https://example.com/\nx",
+            "",
+        ] {
+            assert_eq!(uri_kind(bad), UriKind::Refused, "{bad}");
+        }
+        assert_eq!(
+            uri_to_open("www.example.com").as_deref(),
+            Some("http://www.example.com")
+        );
+        assert_eq!(
+            uri_to_open(" https://x.sk ").as_deref(),
+            Some("https://x.sk")
+        );
+        assert_eq!(uri_to_open("ftp://x.sk"), None);
+    }
+
+    #[test]
+    fn a_file_is_found_next_to_the_document() {
+        let doc = Path::new("docs").join("book").join("main.pdf");
+        assert_eq!(
+            resolve_file(&doc, "part 2.pdf"),
+            Some(Path::new("docs").join("book").join("part 2.pdf"))
+        );
+        assert_eq!(
+            resolve_file(&doc, "../other/x.pdf"),
+            Some(
+                Path::new("docs")
+                    .join("book")
+                    .join("..")
+                    .join("other")
+                    .join("x.pdf")
+            )
+        );
+        assert_eq!(
+            resolve_file(&doc, "sub\\y.pdf"),
+            Some(Path::new("docs").join("book").join("sub").join("y.pdf"))
+        );
+        assert_eq!(resolve_file(&doc, "  "), None);
+        #[cfg(windows)]
+        assert_eq!(
+            resolve_file(&doc, "file:///C:/data/z.pdf"),
+            Some(PathBuf::from("C:\\data\\z.pdf"))
+        );
+        assert!(is_pdf(Path::new("a/b.PDF")));
+        assert!(!is_pdf(Path::new("a/b.pdf.exe")));
+        assert!(!is_pdf(Path::new("a/b")));
+    }
+
+    #[test]
+    fn back_and_forward_walk_the_jumps() {
+        let p = |page| ViewPlace { page, y: 0.0 };
+        let mut h = History::default();
+        assert_eq!(h.back(p(0)), None);
+        h.jumped(p(1)); // 1 -> 5
+        h.jumped(p(5)); // 5 -> 9
+        assert_eq!(h.back(p(9)), Some(p(5)));
+        assert_eq!(h.back(p(5)), Some(p(1)));
+        assert!(!h.can_go_back());
+        assert_eq!(h.forward(p(1)), Some(p(5)));
+        assert_eq!(h.forward(p(5)), Some(p(9)));
+        assert_eq!(h.forward(p(9)), None);
+        // A new jump after going back forgets the way forward.
+        assert_eq!(h.back(p(9)), Some(p(5)));
+        h.jumped(p(5));
+        assert!(!h.can_go_forward());
+        // The same place twice in a row is kept once; the list is bounded.
+        let mut h = History::default();
+        for i in 0..MAX_HISTORY + 20 {
+            h.jumped(p(i));
+            h.jumped(p(i));
+        }
+        let mut n = 0;
+        let mut here = p(999);
+        while let Some(to) = h.back(here) {
+            here = to;
+            n += 1;
+        }
+        assert_eq!(n, MAX_HISTORY);
+        assert_eq!(here, p(20));
+    }
+}

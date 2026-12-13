@@ -59,6 +59,8 @@ impl DocView {
         });
         self.previews.rekey(page);
         self.text.renumber(page);
+        self.links.clear();
+        self.history.clear();
         self.pane.thumb_failed.clear();
         self.pane.labels.clone_from(&done.labels);
         self.pane.last_current = None;
@@ -82,6 +84,7 @@ impl DocView {
         self.current = page(self.current).unwrap_or(self.current).min(last);
         self.goto = Some(self.current);
         self.goto_point = None;
+        self.goto_place = None;
         self.sticky = None;
     }
 }

@@ -49,6 +49,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - printing (Home → Print…, Ctrl+P, Windows): printer and its driver properties, page range, copies, fit / shrink / actual size, annotations; see [printing](docs/printing.md)
 - [command line](docs/command-line.md): `mmpdfedit file.pdf --page N`, `--print` (silent printing), `--lang`; Help → Default app for PDF files (Windows)
 - password-protected PDFs: the tab asks for the password (asks again when it is wrong); it is never stored
+- [links](docs/links-and-bookmarks.md) (Hand / Select Text): click to follow a link to a page, a web address (asks first) or
+  another PDF; View → Previous / Next View (Alt+Left / Alt+Right)
 - side panes (F4): Thumbnails (rendered lazily, click to go to the page), Bookmarks (outline tree, expand /
   collapse all, find box) and Comments
 - ribbon (Home, View, ... like PDF-XChange Editor) built from one command registry (no menu bar), status bar with page
@@ -65,6 +67,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [Comments](docs/comments.md)
 - [Organizing pages](docs/organize.md)
 - [Filling forms](docs/forms.md)
+- [Links and bookmarks](docs/links-and-bookmarks.md)
 - [Command line and file association](docs/command-line.md)
 - [Development: tests, checks, CI](docs/development.md)
 - [Making a release](docs/releasing.md)

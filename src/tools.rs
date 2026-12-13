@@ -151,6 +151,8 @@ pub enum ToolAction {
     PickListed(PagePos),
     /// Run a command of the registry (the page menu, #88).
     Command(crate::commands::Action),
+    /// Follow the link at this point (#93).
+    FollowLink(PagePos),
 }
 
 /// Converts a position on a page to the screen (`None` = the page is not in view); supplied by the
@@ -174,6 +176,12 @@ pub trait Tool {
     /// Whether the tool works with the text: it is then fetched for the pages in view, and Ctrl+C
     /// copies the selection.
     fn uses_text(&self) -> bool {
+        false
+    }
+
+    /// Whether a click on a link follows it (#93): the pointing hand is shown over links and the
+    /// click is not handed to the tool.
+    fn follows_links(&self) -> bool {
         false
     }
 
@@ -347,6 +355,9 @@ impl Tool for HandTool {
     fn drag_scrolls(&self) -> bool {
         true
     }
+    fn follows_links(&self) -> bool {
+        true
+    }
 
     /// Gets only clicks: a press may start a scroll.
     fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
@@ -403,6 +414,9 @@ impl Tool for SelectTextTool {
         Some(CursorIcon::Text)
     }
     fn uses_text(&self) -> bool {
+        true
+    }
+    fn follows_links(&self) -> bool {
         true
     }
 

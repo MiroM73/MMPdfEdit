@@ -418,7 +418,7 @@ impl App {
 }
 
 /// Shows the file in Explorer (selected); other systems open its folder.
-fn reveal(path: &Path) -> std::io::Result<()> {
+pub(in crate::app) fn reveal(path: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

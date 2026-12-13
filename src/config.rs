@@ -67,6 +67,19 @@ pub enum FindScope {
     Folder,
 }
 
+/// What a click on a link to a web address does (#93).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WebLinks {
+    /// Ask before every address (the address is shown).
+    #[default]
+    Ask,
+    /// Open the address in the default browser at once.
+    Open,
+    /// Never open web addresses.
+    Never,
+}
+
 /// How many recently opened files are remembered by default, and the most a setting may ask for.
 pub const DEFAULT_MAX_RECENT_FILES: usize = 15;
 pub const MAX_RECENT_FILES_LIMIT: usize = 100;
@@ -135,6 +148,8 @@ pub struct Config {
     /// Find in a folder: the folder (last used) and whether its subfolders are searched too.
     pub find_folder: String,
     pub find_subfolders: bool,
+    /// What a click on a link to a web address does (#93).
+    pub web_links: WebLinks,
     /// Recently opened files, newest first.
     pub recent_files: Vec<String>,
     /// How many recent files are remembered (0 = none); Preferences → Documents.
@@ -277,6 +292,7 @@ impl Default for Config {
             find_scope: FindScope::Document,
             find_folder: String::new(),
             find_subfolders: true,
+            web_links: WebLinks::Ask,
             recent_files: Vec::new(),
             max_recent_files: DEFAULT_MAX_RECENT_FILES,
             recent_full_path: false,

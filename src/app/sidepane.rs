@@ -126,7 +126,11 @@ impl App {
         }
         state.cancel_unwanted_thumbs(&wanted);
         match action {
-            Some(PaneAction::GoToPage(page)) => self.go_to_page(page),
+            Some(PaneAction::GoToPage(page)) => {
+                // Back returns from a jump of a pane, as from a link (#93).
+                self.remember_place();
+                self.go_to_page(page);
+            }
             Some(PaneAction::GoToPoint { page, x, y }) => {
                 if let Some(doc) = self.doc_mut() {
                     doc.goto_point = Some((page, x, y));

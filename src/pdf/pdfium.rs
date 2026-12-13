@@ -18,6 +18,7 @@ use super::{
     dark::{self, Dark},
     edit::{self, EditError, EditInfo, EditOp, Edited, Snapshot, Stamp, file_stamp},
     fileinfo,
+    links::{LinkTarget, MAX_PAGE_LINKS, PageLink},
     pictures::{self, PictureCache},
     text::{MAX_PAGE_CHARS, PageText, TextChar, TextDir, TextRect},
 };
@@ -232,6 +233,93 @@ fn bookmark_page(bookmark: &PdfBookmark<'_>, page_count: usize) -> Option<usize>
     (index < page_count).then_some(index)
 }
 
+/// A point of the user space of `page` in view coordinates (points, top left of the rotated page,
+/// y down): PDFium's page -> device conversion at 1/64 pt, as for the text.
+fn to_view(page: &PdfPage<'_>, x: PdfPoints, y: PdfPoints) -> Option<(f32, f32)> {
+    let config = PdfRenderConfig::new().set_target_size(
+        (page.width().value * TEXT_SCALE).round() as i32,
+        (page.height().value * TEXT_SCALE).round() as i32,
+    );
+    page.points_to_pixels(x, y, &config)
+        .ok()
+        .map(|(px, py)| (px as f32 / TEXT_SCALE, py as f32 / TEXT_SCALE))
+}
+
+/// Where a link leads (#93): a destination in the document (`/Dest`, named destinations resolved
+/// by PDFium, a GoTo action), a web address or another file. Everything else (JavaScript, named
+/// actions, a page that does not exist) is `Unsupported`. The action decides first: PDFium also
+/// reports the `/D` of a GoToR action as a destination, which is a page of the *other* file.
+fn link_target(link: &PdfLink<'_>, document: &PdfDocument<'_>, page_count: usize) -> LinkTarget {
+    let action = link.action();
+    if matches!(action, None | Some(PdfAction::LocalDestination(_))) {
+        let dest = link.destination().or_else(|| {
+            action
+                .as_ref()
+                .and_then(|a| a.as_local_destination_action())
+                .and_then(|a| a.destination().ok())
+        });
+        return dest
+            .and_then(|dest| dest_target(&dest, document, page_count))
+            .unwrap_or(LinkTarget::Unsupported);
+    }
+    match action {
+        Some(PdfAction::Uri(uri)) => uri.uri().map_or(LinkTarget::Unsupported, LinkTarget::Uri),
+        Some(PdfAction::Launch(launch)) => launch
+            .file_path()
+            .map_or(LinkTarget::Unsupported, |path| LinkTarget::File { path }),
+        Some(PdfAction::RemoteDestination(remote)) => remote
+            .file_path()
+            .map_or(LinkTarget::Unsupported, |path| LinkTarget::File { path }),
+        _ => LinkTarget::Unsupported,
+    }
+}
+
+/// The page of a destination and, for `/XYZ`, `/FitH`, `/FitV`, the point to show at the top left
+/// (converted on the target page; a coordinate the destination leaves out stays `None`).
+fn dest_target(
+    dest: &PdfDestination<'_>,
+    document: &PdfDocument<'_>,
+    page_count: usize,
+) -> Option<LinkTarget> {
+    let index = usize::try_from(dest.page_index().ok()?).ok()?;
+    if index >= page_count {
+        return None;
+    }
+    let (ux, uy, zoom) = match dest.view_settings().ok() {
+        Some(PdfDestinationViewSettings::SpecificCoordinatesAndZoom(x, y, z)) => {
+            (x, y, z.filter(|z| z.is_finite() && *z > 0.0))
+        }
+        Some(PdfDestinationViewSettings::FitPageHorizontallyToWindow(y)) => (None, y, None),
+        Some(PdfDestinationViewSettings::FitPageVerticallyToWindow(x)) => (x, None, None),
+        _ => (None, None, None),
+    };
+    let mut at = None;
+    if ux.is_some() || uy.is_some() {
+        let page = document.pages().get(i32::try_from(index).ok()?).ok()?;
+        let (vx, vy) = to_view(
+            &page,
+            ux.unwrap_or(PdfPoints::ZERO),
+            uy.unwrap_or(page.height()),
+        )?;
+        // On a page turned by a quarter the user x runs down the view.
+        let sideways = matches!(
+            page.rotation(),
+            Ok(PdfPageRenderRotation::Degrees90 | PdfPageRenderRotation::Degrees270)
+        );
+        let (x_known, y_known) = if sideways {
+            (uy.is_some(), ux.is_some())
+        } else {
+            (ux.is_some(), uy.is_some())
+        };
+        at = Some((x_known.then_some(vx), y_known.then_some(vy)));
+    }
+    Some(LinkTarget::Page {
+        page: index,
+        at,
+        zoom,
+    })
+}
+
 /// Reads one level of the outline and, below each entry, its children. The tree is walked with
 /// explicit `first_child` / `next_sibling` steps and one shared `budget`, so a cycle in a damaged
 /// file ends after `MAX_OUTLINE_ITEMS` entries instead of running for ever.
@@ -394,6 +482,12 @@ impl PdfBackend for PdfiumBackend {
         let text = self.read_page_text(doc, page);
         self.trim_caches(doc, page);
         text
+    }
+
+    fn page_links(&mut self, doc: DocId, page: usize) -> Result<Vec<PageLink>, PdfError> {
+        let links = self.read_page_links(doc, page);
+        self.trim_caches(doc, page);
+        links
     }
 
     fn annotation_count(&mut self, doc: DocId, page: usize) -> Result<usize, PdfError> {
@@ -724,6 +818,36 @@ impl PdfiumBackend {
             chars.push(TextChar { ch, rect, dir });
         }
         Ok(PageText { chars })
+    }
+
+    /// The links of a page (#93): their areas through the same page -> device conversion as the
+    /// text, so rotation and the page box are handled alike; a destination point is converted on
+    /// its own page.
+    fn read_page_links(&self, doc: DocId, page: usize) -> Result<Vec<PageLink>, PdfError> {
+        let document = self.docs.get(&doc).ok_or(PdfError::NoSuchTarget)?;
+        let pages = document.pages();
+        let page_count = usize::try_from(pages.len()).unwrap_or(0);
+        let page = pages
+            .get(i32::try_from(page).map_err(|_| PdfError::NoSuchTarget)?)
+            .map_err(|_| PdfError::NoSuchTarget)?;
+        let mut out = Vec::new();
+        for link in page.links().iter().take(MAX_PAGE_LINKS) {
+            let Some(rect) = link.rect().ok().and_then(|b| {
+                let (ax, ay) = to_view(&page, b.left(), b.bottom())?;
+                let (bx, by) = to_view(&page, b.right(), b.top())?;
+                Some(TextRect {
+                    x0: ax.min(bx),
+                    y0: ay.min(by),
+                    x1: ax.max(bx),
+                    y1: ay.max(by),
+                })
+            }) else {
+                continue;
+            };
+            let target = link_target(&link, document, page_count);
+            out.push(PageLink { rect, target });
+        }
+        Ok(out)
     }
 
     /// Drops the caches PDFium built up for `doc` by opening it again, once the process memory
@@ -2086,3 +2210,7 @@ trailer<</Root 1 0 R/Size 5>>
         }
     }
 }
+
+#[cfg(test)]
+#[path = "pdfium_links_tests.rs"]
+mod links_tests;
