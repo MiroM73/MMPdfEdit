@@ -223,6 +223,18 @@ impl PdfService {
         cancel
     }
 
+    /// Asks for the styled lines of a page (Background priority: a whole document is read, and
+    /// tiles must overtake it).
+    pub fn page_styles(&self, doc: DocId, page: usize) -> CancelToken {
+        let cancel = CancelToken::default();
+        self.send(
+            Request::PageStyles { doc, page },
+            Priority::Background,
+            cancel.clone(),
+        );
+        cancel
+    }
+
     /// Asks whether a page has comments (see [`Request::AnnotCount`]).
     pub fn annotation_count(&self, doc: DocId, page: usize) {
         self.send(
@@ -654,6 +666,11 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             doc: *doc,
             page: *page,
             result: b.page_links(*doc, *page),
+        }),
+        Request::PageStyles { doc, page } => Some(Response::PageStyles {
+            doc: *doc,
+            page: *page,
+            result: b.page_styles(*doc, *page),
         }),
         Request::AnnotCount { doc, page } => Some(Response::AnnotCount {
             doc: *doc,

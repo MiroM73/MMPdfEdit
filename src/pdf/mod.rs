@@ -20,6 +20,7 @@ pub mod pdfium;
 mod pictures;
 mod protocol;
 pub mod service;
+pub mod styles;
 pub mod text;
 #[cfg(windows)]
 pub mod winprint;
@@ -225,6 +226,12 @@ pub trait PdfBackend {
     /// The characters of a page with their boxes (see [`text::PageText`]); empty for a page
     /// without text (a scan).
     fn page_text(&mut self, doc: DocId, page: usize) -> Result<text::PageText, PdfError>;
+
+    /// The lines of a page with the size and weight of their text, and its links (#85); empty
+    /// without text.
+    fn page_styles(&mut self, _doc: DocId, _page: usize) -> Result<styles::PageStyles, PdfError> {
+        Ok(styles::PageStyles::default())
+    }
 
     /// The links of a page with their targets (#93); empty without any. Capped at
     /// [`links::MAX_PAGE_LINKS`].

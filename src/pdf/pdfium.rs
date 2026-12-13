@@ -25,6 +25,8 @@ use super::{
 
 #[path = "pdfium_edit.rs"]
 mod editing;
+#[path = "pdfium_styles.rs"]
+mod page_styles;
 
 /// Page points are converted to device units of 1/64 point to keep the precision of PDFium's
 /// integer coordinate conversion.
@@ -512,6 +514,16 @@ impl PdfBackend for PdfiumBackend {
         let text = self.read_page_text(doc, page);
         self.trim_caches(doc, page);
         text
+    }
+
+    fn page_styles(
+        &mut self,
+        doc: DocId,
+        page: usize,
+    ) -> Result<crate::pdf::styles::PageStyles, PdfError> {
+        let styles = self.read_page_styles(doc, page);
+        self.trim_caches(doc, page);
+        styles
     }
 
     fn page_links(&mut self, doc: DocId, page: usize) -> Result<Vec<PageLink>, PdfError> {

@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded, Snapshot, Stamp};
 use super::links::PageLink;
+use super::styles::PageStyles;
 use super::text::{Copied, Matcher, PageFound, PageText};
 use super::{
     Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PdfError, PrintId, PrintOpened, RenderSpec,
@@ -70,6 +71,11 @@ pub enum Request {
     },
     /// The links of a page and where they lead (#93).
     PageLinks {
+        doc: DocId,
+        page: usize,
+    },
+    /// The styled lines of a page, for generating bookmarks (#85).
+    PageStyles {
         doc: DocId,
         page: usize,
     },
@@ -209,6 +215,7 @@ impl Request {
             Self::Outline { doc }
             | Self::PageText { doc, .. }
             | Self::PageLinks { doc, .. }
+            | Self::PageStyles { doc, .. }
             | Self::AnnotCount { doc, .. }
             | Self::CopyText { doc, .. }
             | Self::Find { doc, .. } => Some(*doc),
@@ -261,6 +268,11 @@ pub enum Response {
         doc: DocId,
         page: usize,
         result: Result<Vec<PageLink>, PdfError>,
+    },
+    PageStyles {
+        doc: DocId,
+        page: usize,
+        result: Result<PageStyles, PdfError>,
     },
     AnnotCount {
         doc: DocId,
@@ -350,6 +362,11 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
             result: Err(error),
         }),
         Request::PageLinks { doc, page } => Some(Response::PageLinks {
+            doc: *doc,
+            page: *page,
+            result: Err(error),
+        }),
+        Request::PageStyles { doc, page } => Some(Response::PageStyles {
             doc: *doc,
             page: *page,
             result: Err(error),

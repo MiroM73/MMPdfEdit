@@ -125,6 +125,8 @@ pub enum Action {
     AddBookmark,
     /// Bookmarks as text (#95).
     ImportBookmarks,
+    /// Generate bookmarks from headings, a table of contents or the pages (#85).
+    GenerateBookmarks,
     CopyBookmarks,
     ExportBookmarks,
     DeleteAllBookmarks,
@@ -919,6 +921,17 @@ pub const COMMANDS: &[Command] = &[
         can_add_bookmark,
         None,
         Action::AddBookmark,
+    ),
+    cmd(
+        "bookmark.generate",
+        "bookmarks.generate",
+        "bookmarks",
+        Tab::Bookmarks,
+        "group.bookmarks",
+        None,
+        can_add_bookmark,
+        None,
+        Action::GenerateBookmarks,
     ),
     cmd(
         "bookmark.import",

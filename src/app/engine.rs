@@ -91,6 +91,7 @@ impl App {
             Action::NavForward => self.nav_forward(),
             Action::AddBookmark => self.add_bookmark(ctx),
             Action::ImportBookmarks => self.open_bookmark_import(),
+            Action::GenerateBookmarks => self.open_bookmark_gen(),
             Action::CopyBookmarks => self.copy_bookmarks(ctx),
             Action::ExportBookmarks => self.export_bookmarks(),
             Action::DeleteAllBookmarks => self.bookmark_request(

@@ -1321,3 +1321,33 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   `Config::bookmark_import_window`) re-parses only when the text changed, reads a file as lossy UTF-8, and imports
   only into the document it was opened for. A file is read by `text_of_file`: UTF-8 without its BOM, or UTF-16 LE / BE
   by their BOM (Notepad's "Unicode", the `>` of Windows PowerShell 5.1); bad sequences become U+FFFD. Export uses the pane's items, so it works without an edit session.
+
+## Generating bookmarks (issue #85)
+
+- **Worker** (`pdf/styles.rs` pure, `pdf/pdfium_styles.rs` PDFium): `Request::PageStyles` (Background priority, page
+  bound) → `PageStyles { width, height, lines: Vec<StyledLine>, links }`. Characters go through the page → device
+  conversion of the page text; the **size includes the text matrix** (`unscaled_font_size × |(b, d)|` of the char
+  matrix – `1 Tf` with a `24 0 0 24 Tm` is 24 pt; tested), bold is sampled every 3rd character (weight ≥ 600, a
+  Bold / Black / Heavy / Semibold / Demi font name after the subset prefix, or the force-bold flag; a line is bold at
+  70 %). `build_lines` ends a line at the engine's line break, except when text that **starts with a digit or a
+  small roman numeral** goes on to the right on the same baseline (a right-aligned TOC page number is a separate
+  text object, PDFium breaks before it; restricting it to numbers keeps the two columns of a page apart).
+  `trailing` finds the number at the end of a line (digits, or a valid roman numeral – `roman_value` rejects
+  "Civil"), the gap before it and whether leaders lead to it. Caps: 400 lines per page, 200 chars per line.
+- **Generator** (`src/outline_gen.rs`, pure, tested on hand-made pages): headings – body size = most characters
+  (0.5 pt), a candidate is ≥ body + max(1 pt, 10 %) or a bold line of body size (≤ 80 chars) not next to another bold
+  line of its size; consecutive candidates of one style close together merge (multi-line heading); sizes within
+  0.6 pt are one style, ranked by size then bold; a style with more than 5 lines per page where it occurs is text;
+  the title (largest style, once, page 1) and running lines (top / bottom 8 %, digits normalised, on ≥ 3 pages) are
+  left out; only `dir == Right`; TOC pages are excluded. Contents – a page among the first 30 with ≥ 5 lines, ≥ 40 %
+  of them with a page number after leaders or a gap ≥ 2 × size, numbers mostly growing; wrapped titles joined;
+  levels from clustered x0; target from an overlapping #93 link, else the page labels, else the offset most entries
+  vote for (title found on page printed + k), `verified` when the title was found there. Output: a flat
+  `Vec<GenItem>` with levels; `to_tree` nests by level (no empty parents; unchecked items' children go to the
+  kept item before them).
+- **UI** (`dialogs/bookmarks_gen.rs`, a `ToolWindow`, `Config::bookmark_gen_window`, options in `Config::gen_*`):
+  16 page jobs at a time like a search, progress; `generate` runs on a thread whenever an option changes (the pages
+  are read once). The pages as they were (`PageState`) are kept: a page operation cancels the reading and marks
+  the window stale (`bookmark_gen_pages_changed` from `pages_answered`), Apply refuses a changed page state.
+  Apply sends `BookmarkRequest::Generated` → `At { slot of the page, y of the heading }` → `TreeOp::Replace` (one
+  Undo step, waits for the session like every outline request). Drag and drop in the review list: #131.

@@ -10,6 +10,25 @@ use crate::panes::bookmarks_edit::{self, BookmarkRequest};
 use crate::pdf::OutlineItem;
 use crate::pdf::edit::outline::{self, OutlineNode, OutlineTarget, TreeOp};
 
+/// Generated bookmarks (#85) as nodes of the outline: each goes to its place on its page.
+fn generated(
+    list: &[crate::outline_gen::GenNode],
+    slot_of: &dyn Fn(usize) -> usize,
+) -> Vec<OutlineNode> {
+    list.iter()
+        .map(|n| OutlineNode {
+            children: generated(&n.children, slot_of),
+            ..OutlineNode::new(
+                n.item.title.clone(),
+                OutlineTarget::At {
+                    slot: slot_of(n.item.page),
+                    y: n.item.y,
+                },
+            )
+        })
+        .collect()
+}
+
 /// Bookmarks read from text as nodes of the outline: a page (1-based) becomes the top of that
 /// page, given by its slot.
 fn imported(
@@ -72,6 +91,7 @@ impl App {
         // What only reads the outline (#95).
         match request {
             BookmarkRequest::OpenImport => return self.open_bookmark_import(),
+            BookmarkRequest::OpenGenerate => return self.open_bookmark_gen(),
             BookmarkRequest::CopyText => return self.copy_bookmarks(ctx),
             BookmarkRequest::ExportFile => return self.export_bookmarks(),
             _ => {}
@@ -168,9 +188,26 @@ impl App {
                 tree.extend(imported(&bookmarks, &slot_of));
                 TreeOp::Replace(tree)
             }
+            BookmarkRequest::Generated { nodes, append } => {
+                let slot_of = |page: usize| {
+                    if order.is_empty() {
+                        page
+                    } else {
+                        order.get(page).copied().unwrap_or(page)
+                    }
+                };
+                let mut tree = if append {
+                    doc.edit.outline.clone()
+                } else {
+                    Vec::new()
+                };
+                tree.extend(generated(&nodes, &slot_of));
+                TreeOp::Replace(tree)
+            }
             // Handled above.
             BookmarkRequest::DeleteAll
             | BookmarkRequest::OpenImport
+            | BookmarkRequest::OpenGenerate
             | BookmarkRequest::CopyText
             | BookmarkRequest::ExportFile => return,
         };

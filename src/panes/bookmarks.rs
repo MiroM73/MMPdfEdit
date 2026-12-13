@@ -275,12 +275,16 @@ impl SidePane for Bookmarks {
             OutlineState::Loaded(items) if items.is_empty() => {
                 ui.weak(t!("pane.no_bookmarks"));
                 if editable {
-                    ui.horizontal(|ui| {
+                    // Wrapped: the buttons must not widen the pane.
+                    ui.horizontal_wrapped(|ui| {
                         if ui.button(t!("bookmarks.add")).clicked() {
                             marks.request = Menu::Add.request(None);
                         }
                         if ui.button(t!("bookmarks.import")).clicked() {
                             marks.request = Menu::Import.request(None);
+                        }
+                        if ui.button(t!("bookmarks.generate")).clicked() {
+                            marks.request = Some(edit::BookmarkRequest::OpenGenerate);
                         }
                     });
                 }

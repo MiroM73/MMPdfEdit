@@ -88,3 +88,21 @@ before the number; `Windows 11` and `COVID-19` stay titles). A line without a pa
 bookmark without a target. Lines with a page the document does not have, or with something that is not
 a number after the Tab, are listed and left out. An imported bookmark goes to the top of its page.
 Exported bookmarks that do something else (a web address, another file) come back without that action.
+
+## Generating bookmarks (issue #85)
+
+Bookmarks → *Generate Bookmarks…* (also in the empty Bookmarks pane) reads the pages and proposes
+bookmarks in a window, where they can be checked before anything changes:
+
+| From | What is found |
+|------|---------------|
+| **Headings** | lines in text larger than the body text, or bold lines of body size that stand on their own; the sizes make the levels (the largest is level 1). Left out: the title of the document (the largest text, once, on the first page – an option), running headers and footers that repeat at the top or bottom of several pages (an option), page numbers, text running sideways in the margin, the table of contents and bold paragraphs |
+| **Table of contents** | the lines of the contents pages that end in a page number (after dots or a wide gap); a title that wraps to a second line is one entry, the indentation gives the level. The page is taken from a link over the line when the contents are linked, else from the page labels, else from the offset between printed and real page numbers that most entries agree on (found by looking for the titles on the pages) |
+| **Every page** | "Page 1", "Page 2" … (with the page labels when the document has them). A scan without text offers only this; recognise the text first (Convert → OCR) to find headings |
+
+In the window: the number of levels and the shortest title, the options above; every bookmark has a
+check box (unchecked ones are left out, their children move up), an editable title, its page, and
+↑ ↓ (move), ← → (level) and ✕ (delete). A `?` marks a page that was not confirmed (its title was not
+found on it). *Add Bookmarks* replaces the bookmarks of the document, or adds them after the existing
+ones; it is one Undo step. A bookmark from a heading goes to the heading itself, not only to its page.
+When pages are deleted or moved while the window is open, it asks to generate again.

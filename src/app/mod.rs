@@ -111,6 +111,9 @@ pub struct App {
     /// Bookmarks → Import Bookmarks… (#95).
     bookmark_import: Option<dialogs::ImportDialog>,
     bookmark_import_win: native_window::ToolWindow,
+    /// Bookmarks → Generate Bookmarks… (#85).
+    bookmark_gen: Option<dialogs::GenDialog>,
+    bookmark_gen_win: native_window::ToolWindow,
     /// Documents closed for Move to Trash: the file is moved when the worker let go of it (#92).
     trashing: Vec<(DocId, PathBuf)>,
     print_dlg: printing::PrintDialog,
@@ -224,6 +227,8 @@ impl App {
             properties_win: native_window::ToolWindow::new("props"),
             bookmark_import: None,
             bookmark_import_win: native_window::ToolWindow::new("bookmarks_import"),
+            bookmark_gen: None,
+            bookmark_gen_win: native_window::ToolWindow::new("bookmarks_gen"),
             trashing: Vec::new(),
             print_dlg: printing::PrintDialog::default(),
             print_job: None,
@@ -432,6 +437,7 @@ impl eframe::App for App {
         self.rename_window(&ctx);
         self.properties_window(&ctx);
         self.bookmark_import_window(&ctx);
+        self.bookmark_gen_window(&ctx);
         self.find_results_window(&ctx);
         self.update_window(&ctx);
         self.poll_update(&ctx);

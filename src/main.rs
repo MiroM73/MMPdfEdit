@@ -28,6 +28,7 @@ mod motion;
 mod ocr;
 #[cfg(windows)]
 mod ocr_windows;
+mod outline_gen;
 mod outline_text;
 mod pagelabels;
 mod panes;

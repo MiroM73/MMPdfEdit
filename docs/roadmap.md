@@ -144,7 +144,7 @@ A reader that does not follow links is missing the most visible basic function, 
 |-------|-------|------|----------|---------|--------|
 | 1 | #93 | Follow links (page, URL, file), hand cursor, Back / Forward | worker `page_links`; link click wins over Hand / Select; nothing is executed automatically | yes – tool pipeline, launch safety | done |
 | 2 | #94 | Bookmarks: edit the outline (add, rename, delete, move, indent) | `EditOp::Outline`; pane menu + drag and drop; *Add Bookmark* for the page menu | yes – outline in the edit layer, page ops | done |
-| 3 | #85 | Generate bookmarks automatically (headings by font size, table of contents, per page) | pure analysis on the worker; review window; applies through #94 | yes – heuristics | open (needs #94) |
+| 3 | #85 | Generate bookmarks automatically (headings by font size, table of contents, per page) | pure analysis on the worker; review window; applies through #94 | yes – heuristics | done (drag and drop in the review window: #131) |
 | 4 | #95 | Bookmarks: import / export as a text outline, expand / collapse | pure parser / writer; also feeds #85 | no | done |
 | 5 | #96 | Links: create and edit (Add Links tool, links from URLs in the text) | `/Link` annotations through the edit session | no | open (needs #93) |
 
@@ -190,6 +190,7 @@ Highest risk of the roadmap: a wrong redaction or signature is worse than none.
 | 6 | #118 | Share tab: e-mail, copy file, open in the default program | MAPI | no | open |
 | 7 | #114 | Split View and New Window for the same document | several viewports on one `DocView`; shares the multi-window work of #130 | yes | open |
 | 8 | #130 | Move a tab into its own window (detach / attach, Move to New Window) | one process with several OS windows; built together with #114 | yes | open (split off #86) |
+| 9 | #131 | Generate Bookmarks: drag and drop in the review window | `move_block` of a row with its sub-rows (pure), the zones of the Bookmarks pane | no | open (split off #85) |
 
 ## Phase 11 – Create, optimise, export
 Scanning exists; this phase makes the scanned documents easier to produce and smaller.

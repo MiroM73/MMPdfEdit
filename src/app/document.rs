@@ -515,6 +515,9 @@ impl App {
                 Response::Released { doc } => self.released(doc),
                 Response::PageText { doc, page, result } => self.text_received(doc, page, result),
                 Response::PageLinks { doc, page, result } => self.links_received(doc, page, result),
+                Response::PageStyles { doc, page, result } => {
+                    self.styles_received(doc, page, result)
+                }
                 Response::AnnotCount { doc, page, result } => {
                     self.annotation_counted(doc, page, result)
                 }

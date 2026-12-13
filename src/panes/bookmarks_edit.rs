@@ -31,10 +31,17 @@ pub enum BookmarkRequest {
         bookmarks: Vec<crate::outline_text::TextBookmark>,
         append: bool,
     },
+    /// Generated bookmarks (#85), after the ones there are or instead of them.
+    Generated {
+        nodes: Vec<crate::outline_gen::GenNode>,
+        append: bool,
+    },
     /// Delete every bookmark (asks first).
     DeleteAll,
     /// Open the Import window.
     OpenImport,
+    /// Open the Generate window.
+    OpenGenerate,
     /// The outline as text: to the clipboard, or into a file.
     CopyText,
     ExportFile,

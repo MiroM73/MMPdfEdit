@@ -211,6 +211,13 @@ pub struct Config {
     pub properties_window: ToolWindowState,
     /// Bookmarks → Import Bookmarks… (#95).
     pub bookmark_import_window: ToolWindowState,
+    /// Bookmarks → Generate Bookmarks… (#85): the window and the last options.
+    pub bookmark_gen_window: ToolWindowState,
+    pub gen_method: crate::outline_gen::Method,
+    pub gen_max_levels: u8,
+    pub gen_min_len: u8,
+    pub gen_skip_running: bool,
+    pub gen_skip_title: bool,
     pub find_results_window: ToolWindowState,
     pub unsaved_window: ToolWindowState,
     /// Keep a recovery copy of unsaved changes (#62); it holds content of the documents.
@@ -335,6 +342,12 @@ impl Default for Config {
             rename_window: ToolWindowState::default(),
             properties_window: ToolWindowState::default(),
             bookmark_import_window: ToolWindowState::default(),
+            bookmark_gen_window: ToolWindowState::default(),
+            gen_method: crate::outline_gen::Method::Headings,
+            gen_max_levels: 3,
+            gen_min_len: 2,
+            gen_skip_running: true,
+            gen_skip_title: true,
             find_results_window: ToolWindowState::default(),
             unsaved_window: ToolWindowState::default(),
             recovery: true,
