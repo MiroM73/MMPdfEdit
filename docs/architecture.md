@@ -1319,4 +1319,5 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   through the page order and sends `TreeOp::Replace(existing + new or new)` – so an import before the session is
   ready waits like any other request. The Import window (`dialogs/bookmarks_import.rs`, a `ToolWindow`,
   `Config::bookmark_import_window`) re-parses only when the text changed, reads a file as lossy UTF-8, and imports
-  only into the document it was opened for. Export uses the pane's items, so it works without an edit session.
+  only into the document it was opened for. A file is read by `text_of_file`: UTF-8 without its BOM, or UTF-16 LE / BE
+  by their BOM (Notepad's "Unicode", the `>` of Windows PowerShell 5.1); bad sequences become U+FFFD. Export uses the pane's items, so it works without an edit session.

@@ -65,6 +65,35 @@ pub fn export(items: &[OutlineItem]) -> String {
     out
 }
 
+/// The text of a file: UTF-8 (a byte order mark is dropped), or UTF-16 with its byte order mark
+/// (what Notepad's "Unicode" and the `>` of Windows PowerShell 5.1 write). Bad sequences become
+/// U+FFFD instead of failing.
+pub fn text_of_file(bytes: &[u8]) -> String {
+    let utf16 = |rest: &[u8], big: bool| {
+        let units: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| {
+                if big {
+                    u16::from_be_bytes(*c)
+                } else {
+                    u16::from_le_bytes(*c)
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        utf16(rest, false)
+    } else if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        utf16(rest, true)
+    } else {
+        let rest = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+        String::from_utf8_lossy(rest).into_owned()
+    }
+}
+
 /// How far a line is indented (a tab counts as four spaces).
 fn indent_of(line: &str) -> usize {
     line.chars()
@@ -272,6 +301,22 @@ mod tests {
                 b("D", Some(2), vec![])
             ]
         );
+    }
+
+    #[test]
+    fn files_in_utf8_and_utf16_are_read() {
+        let text = "Úvod\t1\n";
+        let mut bom = vec![0xEF, 0xBB, 0xBF];
+        bom.extend(text.as_bytes());
+        assert_eq!(text_of_file(&bom), text);
+        assert_eq!(text_of_file(text.as_bytes()), text);
+        let mut le = vec![0xFF, 0xFE];
+        le.extend(text.encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(text_of_file(&le), text);
+        let mut be = vec![0xFE, 0xFF];
+        be.extend(text.encode_utf16().flat_map(u16::to_be_bytes));
+        assert_eq!(text_of_file(&be), text);
+        assert_eq!(parse(&text_of_file(&le), 1).bookmarks[0].title, "Úvod");
     }
 
     #[test]

@@ -135,8 +135,7 @@ impl App {
                 .pick_file()
         {
             match std::fs::read(&path) {
-                // A file in another encoding than UTF-8 is read as well as it goes.
-                Ok(bytes) => state.text = String::from_utf8_lossy(&bytes).into_owned(),
+                Ok(bytes) => state.text = outline_text::text_of_file(&bytes),
                 Err(e) => self.info(t!("bookmarks.file_error", error = e)),
             }
         }
