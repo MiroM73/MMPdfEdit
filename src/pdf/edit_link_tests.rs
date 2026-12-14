@@ -107,7 +107,10 @@ fn new_links_are_written_and_read_back_by_both_readers() {
             seen[1].target,
             LinkTarget::Uri("https://example.com/a?b=1&c".into())
         );
-        assert!(matches!(&seen[2].target, LinkTarget::File { path } if path.contains("2.pdf")));
+        let LinkTarget::File { path } = &seen[2].target else {
+            panic!("{:?}", seen[2].target);
+        };
+        assert_eq!(path.replace('\\', "/"), "časť 2.pdf");
     }
 }
 
