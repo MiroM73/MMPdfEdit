@@ -265,11 +265,10 @@ pub struct Parsed {
 }
 
 /// The kinds that are listed but never drawn. Links, form fields and popups are no comments.
-const OTHER_KINDS: [&[u8]; 9] = [
+const OTHER_KINDS: [&[u8]; 8] = [
     b"Polygon",
     b"PolyLine",
     b"Squiggly",
-    b"Ink",
     b"Stamp",
     b"Caret",
     b"FileAttachment",
@@ -435,7 +434,7 @@ pub fn annotation(
             };
             (Annot::Note(note), Access::Full)
         }
-        b"Square" | b"Circle" | b"Line" => {
+        b"Square" | b"Circle" | b"Line" | b"Ink" => {
             let shown = shown_at(geometry, rect, flags);
             let read = shape_ap::read(doc, dict, geometry, shown, flags);
             match read {
@@ -453,7 +452,7 @@ pub fn annotation(
                     };
                     (Annot::Shape(shape), access)
                 }
-                // A line without its ends: listed, never drawn.
+                // A line without its ends, a drawing without strokes: listed, never drawn.
                 None => {
                     let other = Other {
                         page,

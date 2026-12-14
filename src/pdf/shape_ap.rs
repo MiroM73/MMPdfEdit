@@ -36,6 +36,7 @@ pub fn set_entries(dict: &mut Dictionary, page: PageGeometry, shape: &Shape, rec
     // What would describe another look.
     for key in [
         "AS", "BE", "RD", "IC", "IT", "LE", "L", "LL", "LLE", "LLO", "Cap", "CA", "Border",
+        "InkList",
     ] {
         dict.remove(key.as_bytes());
     }
@@ -43,6 +44,7 @@ pub fn set_entries(dict: &mut Dictionary, page: PageGeometry, shape: &Shape, rec
         Geometry::Rectangle(_) => "Square",
         Geometry::Oval(_) => "Circle",
         Geometry::Line { .. } => "Line",
+        Geometry::Ink(_) => "Ink",
     };
     dict.set("Type", "Annot");
     dict.set("Subtype", subtype);
@@ -66,6 +68,20 @@ pub fn set_entries(dict: &mut Dictionary, page: PageGeometry, shape: &Shape, rec
         dict.set("CA", style.opacity);
     }
     match shape.geometry {
+        Geometry::Ink(ref strokes) => {
+            let list: Vec<Object> = strokes
+                .iter()
+                .map(|stroke| {
+                    let numbers: Vec<Object> = stroke
+                        .iter()
+                        .map(|&(x, y)| page.to_user(x, y))
+                        .flat_map(|(x, y)| [Object::from(x), Object::from(y)])
+                        .collect();
+                    Object::Array(numbers)
+                })
+                .collect();
+            dict.set("InkList", list);
+        }
         Geometry::Rectangle(_) | Geometry::Oval(_) => {
             if let Some(fill) = style.fill {
                 dict.set("IC", parts(fill));
@@ -90,6 +106,7 @@ pub fn subject(shape: &Shape) -> &'static str {
         Geometry::Oval(_) => "Oval",
         Geometry::Line { arrow: false, .. } => "Line",
         Geometry::Line { arrow: true, .. } => "Arrow",
+        Geometry::Ink(_) => "Pencil",
     }
 }
 
@@ -120,6 +137,27 @@ pub fn appearance(
         let _ = writeln!(content, "[{} {}] 0 d", num(on), num(off));
     }
     match shape.geometry {
+        Geometry::Ink(ref strokes) => {
+            content.push_str("1 J 1 j\n");
+            for stroke in strokes {
+                let user: Vec<(f32, f32)> =
+                    stroke.iter().map(|&(x, y)| page.to_user(x, y)).collect();
+                let Some(first) = user.first() else {
+                    continue;
+                };
+                let _ = writeln!(content, "{} m", point(first.0, first.1));
+                for [c1, c2, to] in curves(&user) {
+                    let _ = writeln!(
+                        content,
+                        "{} {} {} c",
+                        point(c1.0, c1.1),
+                        point(c2.0, c2.1),
+                        point(to.0, to.1)
+                    );
+                }
+                content.push_str("S\n");
+            }
+        }
         Geometry::Rectangle(r) | Geometry::Oval(r) => {
             let fill = style.fill;
             if let Some(fill) = fill {
@@ -201,6 +239,24 @@ pub fn appearance(
     ))
 }
 
+/// A smooth curve through the points (Catmull-Rom as Bézier curves): for each point after the
+/// first its two control points and itself.
+pub fn curves(points: &[(f32, f32)]) -> impl Iterator<Item = [(f32, f32); 3]> + '_ {
+    let at = |i: usize| points[i.min(points.len() - 1)];
+    (1..points.len()).map(move |i| {
+        let (before, from, to, after) = (at(i.saturating_sub(2)), at(i - 1), at(i), at(i + 1));
+        let c1 = (
+            from.0 + (to.0 - before.0) / 6.0,
+            from.1 + (to.1 - before.1) / 6.0,
+        );
+        let c2 = (
+            to.0 - (after.0 - from.0) / 6.0,
+            to.1 - (after.1 - from.1) / 6.0,
+        );
+        [c1, c2, to]
+    })
+}
+
 fn colour_of(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<[u8; 3]> {
     parse::get(doc, dict, key)
         .and_then(|o| parse::numbers(doc, o))
@@ -233,7 +289,7 @@ fn border(doc: &Document, dict: &Dictionary) -> (f32, bool, bool) {
     }
 }
 
-/// Reads a `/Square`, `/Circle` or `/Line` annotation of the page `page`. The flag tells whether
+/// Reads a `/Square`, `/Circle`, `/Line` or `/Ink` annotation of the page `page`. The flag tells whether
 /// our appearance can draw all it has: when not, only its comment may change. `None` when what
 /// it needs is missing.
 pub fn read(
@@ -303,6 +359,25 @@ pub fn read(
                 && !long(b"LLO")
                 && caption != Some(true);
             Geometry::Line { from, to, arrow }
+        }
+        b"Ink" => {
+            drawable &= intent.is_none();
+            let list = parse::get(doc, dict, b"InkList")?.as_array().ok()?;
+            let strokes = list
+                .iter()
+                .map(|stroke| {
+                    let numbers = parse::numbers(doc, stroke)?;
+                    Some(
+                        numbers
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .map(|&[x, y]| geometry.to_view(x, y))
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect::<Option<Vec<_>>>()?;
+            Geometry::Ink(strokes)
         }
         _ => return None,
     };

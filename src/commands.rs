@@ -104,6 +104,7 @@ pub enum Action {
     StickyNoteTool,
     /// Rectangle, Oval, Line or Arrow (#97).
     ShapeTool(ShapeKind),
+    EraserTool,
     RecentFiles,
     CloseTab,
     Preferences,
@@ -189,8 +190,10 @@ pub struct CommandState {
     pub strikeout: bool,
     /// The Sticky Note tool is active.
     pub sticky_note: bool,
-    /// The shape tool that is active (#97).
+    /// The shape tool that is active (#97, #98).
     pub shape: Option<ShapeKind>,
+    /// The Eraser is active (#98).
+    pub eraser: bool,
     /// The Link tool is active (#96).
     pub link_tool: bool,
     /// View → Show Link Borders is on.
@@ -352,7 +355,8 @@ fn is_hand(s: &CommandState) -> bool {
         || s.strikeout
         || s.sticky_note
         || s.shape.is_some()
-        || s.link_tool)
+        || s.link_tool
+        || s.eraser)
 }
 
 fn is_rectangle(s: &CommandState) -> bool {
@@ -389,6 +393,14 @@ fn is_strikeout(s: &CommandState) -> bool {
 
 fn is_sticky_note(s: &CommandState) -> bool {
     s.sticky_note
+}
+
+fn is_pencil(s: &CommandState) -> bool {
+    s.shape == Some(ShapeKind::Pencil)
+}
+
+fn is_eraser(s: &CommandState) -> bool {
+    s.eraser
 }
 
 fn is_link_tool(s: &CommandState) -> bool {
@@ -750,6 +762,28 @@ pub const COMMANDS: &[Command] = &[
         has_document,
         Some(is_arrow),
         Action::ShapeTool(ShapeKind::Arrow),
+    ),
+    cmd(
+        "tool.pencil",
+        "tool.pencil",
+        "pencil",
+        Tab::Comment,
+        "group.drawing",
+        None,
+        has_document,
+        Some(is_pencil),
+        Action::ShapeTool(ShapeKind::Pencil),
+    ),
+    cmd(
+        "tool.eraser",
+        "tool.eraser",
+        "eraser",
+        Tab::Comment,
+        "group.drawing",
+        None,
+        has_document,
+        Some(is_eraser),
+        Action::EraserTool,
     ),
     cmd(
         "tool.hand",

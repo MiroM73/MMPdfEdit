@@ -351,13 +351,19 @@ impl DocEdit {
 
     /// Deletes an annotation and every reply to it (replies to replies too), as one step.
     pub fn delete_comment(&mut self, key: AnnotKey) {
-        let Some(note) = self.notes.get(&key) else {
-            return;
-        };
-        if note.access == Access::View {
+        self.delete_comments(&[key]);
+    }
+
+    /// Deletes several annotations and their replies as one step; read-only ones stay.
+    pub fn delete_comments(&mut self, keys: &[AnnotKey]) {
+        let mut gone: Vec<AnnotKey> = keys
+            .iter()
+            .copied()
+            .filter(|k| self.notes.get(k).is_some_and(|n| n.access != Access::View))
+            .collect();
+        if gone.is_empty() {
             return;
         }
-        let mut gone = vec![key];
         // Breadth first: the parents were all found before their children are looked for.
         let mut at = 0;
         while at < gone.len() {

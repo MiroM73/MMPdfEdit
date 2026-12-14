@@ -1403,3 +1403,15 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   lets the pick go, so the bar is for what is drawn next. The picked shape is the same `picked` as in the Comments
   pane, so Delete, Escape, the outline and the pane work as for other comments.
 
+## Pencil and Eraser (issue #98)
+
+- A free-hand drawing is `Geometry::Ink(strokes)` of the shapes above, so picking, the style bar, the Comments pane
+  and undo are those of #97. While the button is down the points are sampled (0.5 pt apart); on release each
+  stroke is simplified (Ramer-Douglas-Peucker, 0.4 pt). Written as `/Ink` with `/InkList` and an appearance of
+  smooth curves (Catmull-Rom as Bézier, `shape_ap::curves`) with round ends.
+- **Pencil:** a press draws even over another shape; only the *picked* drawing is moved or resized (its box has the
+  eight handles, the points keep their place in it). A new drawing is not picked, or the next stroke would move it.
+- **Eraser** (`EraserTool`, `DocEdit::erase_*`): the drawings the pointer passes over are collected (the path between
+  two positions is walked every 2 pt) and deleted together on release, as one group.
+- Not done: joining quick strokes into one annotation and pen pressure (both optional in the issue).
+

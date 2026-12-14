@@ -11,6 +11,7 @@ use crate::pdf::edit::{
     AnnotKey, Applied, Change, EditError, EditInfo, Edited, InfoChange, InfoFields, Meta,
     OutlineChange, OutlineNode, PageChange, PageOp, PageState, Reorganised, Stamp,
 };
+use crate::pdf::shape::ShapeKind;
 use crate::undo::{Cost, UndoStack};
 
 mod comments;
@@ -59,7 +60,15 @@ impl Cost for Step {
             Some(Annot::Text(note)) => note.text.len() + note.font.len(),
             Some(Annot::Markup(m)) => m.comment.len() + std::mem::size_of_val(&m.quads[..]),
             Some(Annot::Note(note)) => note.comment.len(),
-            Some(Annot::Shape(shape)) => shape.comment.len(),
+            Some(Annot::Shape(shape)) => {
+                let points = match &shape.geometry {
+                    crate::pdf::shape::Geometry::Ink(strokes) => {
+                        strokes.iter().map(|s| std::mem::size_of_val(&s[..])).sum()
+                    }
+                    _ => 0,
+                };
+                shape.comment.len() + points
+            }
             Some(Annot::Other(other)) => other.comment.len() + other.subtype.len(),
             Some(Annot::Field(field)) => field.value.len() + field.font.len(),
             Some(Annot::Link(link)) => match &link.target {
@@ -185,6 +194,8 @@ pub struct DocEdit {
     moving: Option<Moving>,
     /// A shape being drawn or dragged on the page (#97).
     shaping: Option<shapes::Shaping>,
+    /// The drawings the eraser has passed over while the button is down (#98).
+    erasing: Option<shapes::Erasing>,
     /// The last press of the Sticky Note tool ended writing a comment: its click places no note.
     swallow_note: bool,
     /// The last press closed a box or cleared the selection: its click makes no new box.
@@ -236,6 +247,7 @@ impl Default for DocEdit {
             focus_comment: None,
             moving: None,
             shaping: None,
+            erasing: None,
             swallow_note: false,
             swallow_click: false,
             revision: 0,
@@ -813,10 +825,11 @@ impl DocEdit {
                         outline: None,
                     });
                 }
-                // A new shape stays picked, to move or restyle it.
+                // A new shape stays picked, to move or restyle it. Not a drawing: the next
+                // stroke may start on it.
                 if let [one] = &edited.applied[..]
                     && one.before.is_none()
-                    && matches!(one.after, Some(Annot::Shape(_)))
+                    && matches!(&one.after, Some(Annot::Shape(s)) if s.kind() != ShapeKind::Pencil)
                     && self.comment.is_none()
                 {
                     self.picked = Some(one.key);
@@ -863,6 +876,7 @@ impl DocEdit {
             .collect();
         self.active = Active::Idle;
         self.shaping = None;
+        self.erasing = None;
         if self
             .picked
             .is_some_and(|key| !self.notes.contains_key(&key))

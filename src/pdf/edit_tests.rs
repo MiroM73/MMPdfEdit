@@ -761,7 +761,7 @@ fn comments() -> Vec<u8> {
         // 9: a reply to it.
         "<</Type/Annot/Subtype/Text/Rect[200 160 220 180]/Contents(Reply)/IRT 7 0 R>>",
         // 10: a drawing.
-        "<</Type/Annot/Subtype/Ink/Rect[200 20 260 60]/InkList[[200 20 260 60]]>>",
+        "<</Type/Annot/Subtype/Polygon/Rect[200 20 260 60]/Vertices[200 20 260 60 200 60]>>",
         // 11: locked, 12: its contents locked.
         "<</Type/Annot/Subtype/FreeText/Rect[10 20 100 40]/Contents(fixed)/F 132>>",
         "<</Type/Annot/Subtype/Square/Rect[10 20 100 40]/F 512>>",
@@ -810,7 +810,7 @@ fn every_kind_of_comment_is_listed() {
             ("strikeout", Access::Comment),
             ("note", Access::Full),
             ("note", Access::Full),
-            ("Ink", Access::Comment),
+            ("Polygon", Access::Comment),
             ("text", Access::View),
             ("Rectangle", Access::Delete),
             ("note", Access::Full),

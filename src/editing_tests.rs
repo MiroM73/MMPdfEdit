@@ -9,6 +9,7 @@ use super::*;
 use crate::pdf::PageSize;
 use crate::pdf::appearance::Font;
 use crate::pdf::edit::{EditSession, Listed};
+use crate::pdf::shape::{ShapeKind, ShapeStyle};
 use crate::pdf::text::TextRect;
 
 const PAGE: PageSize = PageSize {
@@ -555,7 +556,7 @@ fn comments() -> EditSession {
         "<</Type/Annot/Subtype/Text/Rect[200 160 220 180]/Contents(Note)>>",
         "<</Type/Annot/Subtype/Text/Rect[200 160 220 180]/Contents(Reply)/IRT 5 0 R>>",
         "<</Type/Annot/Subtype/Text/Rect[200 160 220 180]/Contents(Again)/IRT 6 0 R>>",
-        "<</Type/Annot/Subtype/Ink/Rect[200 20 260 60]/InkList[[200 20 260 60]]/F 68>>",
+        "<</Type/Annot/Subtype/Polygon/Rect[200 20 260 60]/Vertices[200 20 260 60 200 60]/F 68>>",
     ];
     let mut out = b"%PDF-1.6\n".to_vec();
     let mut offsets = Vec::new();
@@ -1199,4 +1200,34 @@ fn the_outline_is_a_step_of_the_history() {
     edit.redo();
     run(&mut edit, &mut session);
     assert!(!edit.unsaved(), "the saved outline again");
+}
+
+/// #98: drawings are made stroke by stroke and the eraser removes those it passes over as one
+/// step; other shapes stay.
+#[test]
+fn the_eraser_removes_the_drawings_it_passes_over() {
+    let (mut edit, mut session) = ready();
+    let style = ShapeStyle::default();
+    let mut draw = |edit: &mut DocEdit, kind, x: f32, y: f32| {
+        edit.shape_press(0, x, y, 3.0, kind, style);
+        edit.shape_drag(0, x + 20.0, y + 20.0, PAGE, false);
+        edit.shape_release();
+        run(edit, &mut session);
+    };
+    draw(&mut edit, ShapeKind::Pencil, 10.0, 10.0);
+    draw(&mut edit, ShapeKind::Pencil, 60.0, 10.0);
+    draw(&mut edit, ShapeKind::Rectangle, 110.0, 10.0);
+    // A new drawing is not picked: the next stroke may start on it.
+    assert_eq!(edit.comments().count(), 3);
+    draw(&mut edit, ShapeKind::Pencil, 15.0, 15.0);
+    assert_eq!(edit.comments().count(), 4);
+    edit.erase_press(0, 0.0, 22.0);
+    edit.erase_to(0, 190.0, 22.0);
+    assert_eq!(edit.erasing().len(), 3, "the rectangle is no drawing");
+    edit.erase_release();
+    run(&mut edit, &mut session);
+    assert_eq!(edit.comments().count(), 1);
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(edit.comments().count(), 4);
 }

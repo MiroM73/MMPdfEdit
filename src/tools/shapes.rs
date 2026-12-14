@@ -1,5 +1,6 @@
-//! Rectangle, Oval, Line and Arrow (#97): drag on the page to draw one; a shape that is there is
-//! picked, moved by dragging it and resized by its handles. One tool type for the four kinds.
+//! Rectangle, Oval, Line, Arrow (#97) and Pencil (#98): drag on the page to draw one; a shape
+//! that is there is picked, moved by dragging it and resized by its handles. One tool type for the
+//! five kinds. The Eraser (#98) removes drawings.
 
 use eframe::egui::{self, Color32, CursorIcon, Painter, Pos2, Rect, Shape as Paint, Stroke};
 
@@ -55,7 +56,7 @@ impl Tool for ShapeTool {
     }
 
     fn cursor_at(&self, at: Option<PagePos>, scale: f32, edit: &DocEdit) -> Option<CursorIcon> {
-        let grab = at.and_then(|p| edit.grab_at(p.page, p.x, p.y, REACH / scale));
+        let grab = at.and_then(|p| edit.grab_at(p.page, p.x, p.y, REACH / scale, self.kind));
         match grab {
             Some((_, grab)) if edit.shaping().is_none() => Some(cursor_of(grab)),
             _ => self.cursor(),
@@ -132,6 +133,75 @@ impl Tool for ShapeTool {
     }
 }
 
+/// Wipes away free-hand drawings: a click or a drag over them.
+#[derive(Default)]
+pub struct EraserTool {
+    /// The comment whose menu is open.
+    menu_key: Option<AnnotKey>,
+}
+
+impl Tool for EraserTool {
+    fn id(&self) -> &'static str {
+        "eraser"
+    }
+
+    fn cursor(&self) -> Option<CursorIcon> {
+        Some(CursorIcon::Crosshair)
+    }
+
+    fn changes_document(&self) -> bool {
+        true
+    }
+
+    fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
+        if matches!(event.kind, PointerKind::Release | PointerKind::Click) {
+            ctx.edit.erase_release();
+            return;
+        }
+        let Some(p) = event.at else {
+            return;
+        };
+        match event.kind {
+            PointerKind::Press => ctx.edit.erase_press(p.page, p.x, p.y),
+            PointerKind::Drag => ctx.edit.erase_to(p.page, p.x, p.y),
+            PointerKind::Click | PointerKind::DoubleClick | PointerKind::Release => {}
+        }
+    }
+
+    fn has_menu(&self, _ctx: &ToolContext) -> bool {
+        self.menu_key.is_some()
+    }
+
+    fn menu_at(&mut self, at: PagePos, ctx: &ToolContext) -> bool {
+        self.menu_key = ctx.edit.hit_comment(at.page, at.x, at.y);
+        self.menu_key.is_some()
+    }
+
+    fn menu(&mut self, ui: &mut egui::Ui, ctx: &mut ToolContext) -> Option<ToolAction> {
+        let key = self.menu_key?;
+        ctx.edit.pick(Some(key));
+        comments::comment_menu(ui, ctx, key)
+    }
+
+    /// The drawings that will go are framed in red.
+    fn paint_overlay(&self, painter: &Painter, to_screen: PageToScreen<'_>, edit: &DocEdit) {
+        for &key in edit.erasing() {
+            let Some((page, r)) = edit.bounds_of(key) else {
+                continue;
+            };
+            let corner = |x, y| to_screen(PagePos { page, x, y });
+            if let (Some(min), Some(max)) = (corner(r.x0, r.y0), corner(r.x1, r.y1)) {
+                painter.rect_stroke(
+                    Rect::from_min_max(min, max),
+                    2.0,
+                    Stroke::new(1.5, Color32::from_rgb(220, 30, 30)),
+                    egui::StrokeKind::Outside,
+                );
+            }
+        }
+    }
+}
+
 /// A shape as it is being drawn: what the file will show, painted by egui.
 fn paint_shape(painter: &Painter, to_screen: PageToScreen<'_>, shape: &Shape) {
     let page = shape.page;
@@ -166,6 +236,12 @@ fn paint_shape(painter: &Painter, to_screen: PageToScreen<'_>, shape: &Shape) {
         Some(Rect::from_min_max(min, max).shrink(inset.max(0.0)))
     };
     match shape.geometry {
+        Geometry::Ink(ref strokes) => {
+            for drawn in strokes {
+                let points: Vec<Pos2> = drawn.iter().filter_map(|&(x, y)| at(x, y)).collect();
+                painter.add(Paint::line(points, stroke));
+            }
+        }
         Geometry::Rectangle(r) => {
             let Some(r) = inner(r) else { return };
             painter.rect_filled(r, 0.0, fill);

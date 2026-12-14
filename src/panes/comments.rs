@@ -191,6 +191,7 @@ fn kind(row: &Row) -> String {
             ShapeKind::Oval => t!("comments.kind.oval"),
             ShapeKind::Line => t!("comments.kind.line"),
             ShapeKind::Arrow => t!("comments.kind.arrow"),
+            ShapeKind::Pencil => t!("comments.kind.pencil"),
         },
         Annot::Other(o) => o.subtype.clone(),
         Annot::Field(f) => f.name.clone(),

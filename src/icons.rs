@@ -31,6 +31,8 @@ const ICONS: &[(&str, &str)] = &[
     ("oval", include_str!("../assets/icons/oval-vertical.svg")),
     ("line", include_str!("../assets/icons/line.svg")),
     ("arrow", include_str!("../assets/icons/arrow-up-right.svg")),
+    ("pencil", include_str!("../assets/icons/pencil.svg")),
+    ("eraser", include_str!("../assets/icons/eraser.svg")),
     ("close", include_str!("../assets/icons/x.svg")),
     ("exit", include_str!("../assets/icons/power.svg")),
     ("zoom_in", include_str!("../assets/icons/zoom-in.svg")),

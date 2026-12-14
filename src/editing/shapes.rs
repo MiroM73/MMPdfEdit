@@ -1,5 +1,5 @@
-//! Drawing and changing shapes on the page (#97): what the pointer does with the Rectangle, Oval,
-//! Line and Arrow tools. A shape is drawn or dragged here and becomes one change when the button
+//! Drawing and changing shapes on the page (#97, #98): what the pointer does with the Rectangle,
+//! Oval, Line, Arrow, Pencil and Eraser tools. A shape is drawn or dragged here and becomes one change when the button
 //! goes up.
 
 use super::{DocEdit, Phase};
@@ -27,6 +27,18 @@ pub(super) enum Shaping {
     },
 }
 
+/// The eraser while the button is down.
+#[derive(Clone, Debug)]
+pub(super) struct Erasing {
+    page: usize,
+    at: Point,
+    keys: Vec<AnnotKey>,
+}
+
+/// How far apart (points) the places are that the eraser looks at between two positions of the
+/// pointer.
+const ERASE_STEP: f32 = 2.0;
+
 impl DocEdit {
     /// A shape and whether it may be drawn again (moved, resized, restyled).
     pub fn shape(&self, key: AnnotKey) -> Option<(&Shape, bool)> {
@@ -49,12 +61,27 @@ impl DocEdit {
 
     /// What of which shape is at a point: a handle of the picked one (within `reach`), else a
     /// shape there that may be changed.
-    pub fn grab_at(&self, page: usize, x: f32, y: f32, reach: f32) -> Option<(AnnotKey, Grab)> {
+    /// The Pencil draws over what is there: only the picked drawing is taken hold of.
+    pub fn grab_at(
+        &self,
+        page: usize,
+        x: f32,
+        y: f32,
+        reach: f32,
+        kind: ShapeKind,
+    ) -> Option<(AnnotKey, Grab)> {
         if let Some((key, shape)) = self.picked_shape()
             && shape.page == page
-            && let Some(grab) = shape.handle_at(x, y, reach)
         {
-            return Some((key, grab));
+            if let Some(grab) = shape.handle_at(x, y, reach) {
+                return Some((key, grab));
+            }
+            if kind == ShapeKind::Pencil && shape.hit(x, y) {
+                return Some((key, Grab::Move));
+            }
+        }
+        if kind == ShapeKind::Pencil {
+            return None;
         }
         let key = self.hit_comment(page, x, y)?;
         let (_, full) = self.shape(key)?;
@@ -75,7 +102,7 @@ impl DocEdit {
     ) {
         self.shaping = None;
         if self.phase == Phase::Ready
-            && let Some((key, grab)) = self.grab_at(page, x, y, reach)
+            && let Some((key, grab)) = self.grab_at(page, x, y, reach, kind)
         {
             self.pick(Some(key));
             if let Some((shape, _)) = self.shape(key) {
@@ -112,9 +139,10 @@ impl DocEdit {
     pub fn shape_drag(&mut self, page: usize, x: f32, y: f32, size: PageSize, keep: bool) {
         let size = (size.width, size.height);
         match &mut self.shaping {
-            Some(Shaping::Drawing { kind, from, now }) if now.page == page => {
-                now.geometry = drawn(*kind, *from, (x, y), size, keep);
-            }
+            Some(Shaping::Drawing { kind, from, now }) if now.page == page => match kind {
+                ShapeKind::Pencil => now.extend_stroke((x, y), size),
+                _ => now.geometry = drawn(*kind, *from, (x, y), size, keep),
+            },
             Some(Shaping::Changing {
                 grab,
                 from,
@@ -131,7 +159,8 @@ impl DocEdit {
     /// The button went up after a drag: the new or changed shape is one change.
     pub fn shape_release(&mut self) {
         match self.shaping.take() {
-            Some(Shaping::Drawing { now, .. }) => {
+            Some(Shaping::Drawing { mut now, .. }) => {
+                now.simplify_strokes();
                 if now.worth_keeping() {
                     self.pick(None);
                     self.add(vec![Annot::Shape(now)]);
@@ -154,6 +183,64 @@ impl DocEdit {
         match self.shaping.as_ref()? {
             Shaping::Drawing { now, .. } | Shaping::Changing { now, .. } => Some(now),
         }
+    }
+
+    /// The button went down with the eraser. Before the edit session is there the click only
+    /// picks, which reads the file.
+    pub fn erase_press(&mut self, page: usize, x: f32, y: f32) {
+        self.erasing = None;
+        if self.phase != Phase::Ready {
+            self.pick_at(page, x, y);
+            return;
+        }
+        self.pick(None);
+        self.erasing = Some(Erasing {
+            page,
+            at: (x, y),
+            keys: Vec::new(),
+        });
+        self.erase_to(page, x, y);
+    }
+
+    /// The eraser moved: the drawings between the last place and this one are marked.
+    pub fn erase_to(&mut self, page: usize, x: f32, y: f32) {
+        let Some(mut erasing) = self.erasing.take() else {
+            return;
+        };
+        if erasing.page == page {
+            let (from, to) = (erasing.at, (x, y));
+            let steps = ((to.0 - from.0).hypot(to.1 - from.1) / ERASE_STEP).ceil() as usize;
+            let drawings: Vec<(AnnotKey, &Shape)> = self
+                .notes
+                .iter()
+                .filter(|(_, n)| n.access != Access::View)
+                .filter_map(|(&key, _)| Some((key, self.shape(key)?.0)))
+                .filter(|(_, s)| s.kind() == ShapeKind::Pencil && s.page == page)
+                .collect();
+            for i in 0..=steps {
+                let t = i as f32 / steps.max(1) as f32;
+                let at = (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t);
+                for (key, drawing) in &drawings {
+                    if !erasing.keys.contains(key) && drawing.hit(at.0, at.1) {
+                        erasing.keys.push(*key);
+                    }
+                }
+            }
+            erasing.at = to;
+        }
+        self.erasing = Some(erasing);
+    }
+
+    /// The button went up: what the eraser passed over goes, as one step.
+    pub fn erase_release(&mut self) {
+        if let Some(erasing) = self.erasing.take() {
+            self.delete_comments(&erasing.keys);
+        }
+    }
+
+    /// The drawings marked by the eraser.
+    pub fn erasing(&self) -> &[AnnotKey] {
+        self.erasing.as_ref().map_or(&[], |e| &e.keys)
     }
 
     /// A choice in the style bar changes the picked shape.

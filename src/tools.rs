@@ -530,6 +530,7 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(MarkupTool::new(MarkupKind::StrikeOut)),
         Box::new(NoteTool::default()),
         Box::new(links::LinkTool::default()),
+        Box::new(shapes::EraserTool::default()),
     ];
     for kind in ShapeKind::ALL {
         tools.push(Box::new(shapes::ShapeTool::new(kind)));

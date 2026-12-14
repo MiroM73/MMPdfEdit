@@ -1,4 +1,5 @@
-//! The shapes of the Comment tab (#97): rectangle, oval, line and arrow. Their data and the
+//! The shapes of the Comment tab: rectangle, oval, line and arrow (#97), and the free-hand
+//! drawing of the Pencil (#98). Their data and the
 //! geometry the program works with (bounds, hit testing, dragging, drawing with Shift). Pure: no
 //! PDF library. What they look like in the file is in `shape_ap.rs`.
 //!
@@ -15,6 +16,10 @@ pub type Point = (f32, f32);
 const HIT_SLOP: f32 = 4.0;
 /// A shape drawn smaller than this (points) is taken as a slip of the hand.
 const MIN_DRAWN: f32 = 4.0;
+/// Points of a free-hand stroke closer than this to the one before are not kept while drawing.
+const SAMPLE_STEP: f32 = 0.5;
+/// How far (points) a simplified stroke may leave the one that was drawn.
+const SIMPLIFY: f32 = 0.4;
 
 /// What a shape tool draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,10 +28,18 @@ pub enum ShapeKind {
     Oval,
     Line,
     Arrow,
+    /// Free-hand drawing (#98).
+    Pencil,
 }
 
 impl ShapeKind {
-    pub const ALL: [ShapeKind; 4] = [Self::Rectangle, Self::Oval, Self::Line, Self::Arrow];
+    pub const ALL: [ShapeKind; 5] = [
+        Self::Rectangle,
+        Self::Oval,
+        Self::Line,
+        Self::Arrow,
+        Self::Pencil,
+    ];
 
     /// The id of its tool (`tools::Tool::id`, kept in `Config::tool`).
     pub fn id(self) -> &'static str {
@@ -35,6 +48,7 @@ impl ShapeKind {
             Self::Oval => "oval",
             Self::Line => "line",
             Self::Arrow => "arrow",
+            Self::Pencil => "pencil",
         }
     }
 
@@ -87,6 +101,56 @@ pub enum Geometry {
         to: Point,
         arrow: bool,
     },
+    /// The strokes of a free-hand drawing.
+    Ink(Vec<Vec<Point>>),
+}
+
+/// The smallest box that holds all points.
+fn tight(strokes: &[Vec<Point>]) -> TextRect {
+    let mut points = strokes.iter().flatten();
+    let first = points.next().copied().unwrap_or_default();
+    let start = TextRect {
+        x0: first.0,
+        y0: first.1,
+        x1: first.0,
+        y1: first.1,
+    };
+    points.fold(start, |r, p| TextRect {
+        x0: r.x0.min(p.0),
+        y0: r.y0.min(p.1),
+        x1: r.x1.max(p.0),
+        y1: r.y1.max(p.1),
+    })
+}
+
+/// The points of a stroke that are needed to draw it (Ramer-Douglas-Peucker): none of the ones
+/// left out was farther than `tolerance` from what is drawn without it.
+pub fn simplify(points: &[Point], tolerance: f32) -> Vec<Point> {
+    let Some(last) = points.len().checked_sub(1) else {
+        return Vec::new();
+    };
+    let mut keep = vec![false; points.len()];
+    keep[0] = true;
+    keep[last] = true;
+    // Spans still to look at (no recursion: a long stroke must not overflow the stack).
+    let mut spans = vec![(0, last)];
+    while let Some((from, to)) = spans.pop() {
+        let farthest = (from + 1..to)
+            .map(|i| (i, distance_to_segment(points[i], points[from], points[to])))
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((i, distance)) = farthest
+            && distance > tolerance
+        {
+            keep[i] = true;
+            spans.push((from, i));
+            spans.push((i, to));
+        }
+    }
+    points
+        .iter()
+        .zip(keep)
+        .filter_map(|(&p, keep)| keep.then_some(p))
+        .collect()
 }
 
 /// The length of the two strokes of an arrow head for a line of this width.
@@ -124,6 +188,7 @@ impl Shape {
             Geometry::Oval(_) => ShapeKind::Oval,
             Geometry::Line { arrow: false, .. } => ShapeKind::Line,
             Geometry::Line { arrow: true, .. } => ShapeKind::Arrow,
+            Geometry::Ink(_) => ShapeKind::Pencil,
         }
     }
 
@@ -132,6 +197,16 @@ impl Shape {
     pub fn bounds(&self) -> TextRect {
         match self.geometry {
             Geometry::Rectangle(r) | Geometry::Oval(r) => r,
+            Geometry::Ink(ref strokes) => {
+                let r = tight(strokes);
+                let pad = self.ink_pad();
+                TextRect {
+                    x0: r.x0 - pad,
+                    y0: r.y0 - pad,
+                    x1: r.x1 + pad,
+                    y1: r.y1 + pad,
+                }
+            }
             Geometry::Line { from, to, arrow } => {
                 let reach = if arrow {
                     arrow_head(self.style.width)
@@ -149,9 +224,15 @@ impl Shape {
         }
     }
 
+    /// How far the `/Rect` of a free-hand drawing reaches beyond its points.
+    fn ink_pad(&self) -> f32 {
+        self.style.width / 2.0 + 1.0
+    }
+
     /// There is nothing to see.
     pub fn is_empty(&self) -> bool {
         match self.geometry {
+            Geometry::Ink(ref strokes) => strokes.iter().all(|s| s.len() < 2),
             Geometry::Rectangle(r) | Geometry::Oval(r) => r.is_empty(),
             Geometry::Line { from, to, .. } => from == to,
         }
@@ -160,6 +241,8 @@ impl Shape {
     /// Whether it is large enough to be what the user meant to draw.
     pub fn worth_keeping(&self) -> bool {
         match self.geometry {
+            // A short stroke is meant too: the dot of an i.
+            Geometry::Ink(_) => !self.is_empty(),
             Geometry::Rectangle(r) | Geometry::Oval(r) => {
                 r.x1 - r.x0 >= MIN_DRAWN && r.y1 - r.y0 >= MIN_DRAWN
             }
@@ -188,13 +271,22 @@ impl Shape {
                 inside(a + slop, b + slop) && (filled || !inside(a - slop, b - slop))
             }
             Geometry::Line { from, to, .. } => distance_to_segment((x, y), from, to) <= slop,
+            Geometry::Ink(ref strokes) => strokes.iter().any(|s| {
+                s.windows(2)
+                    .any(|w| distance_to_segment((x, y), w[0], w[1]) <= slop)
+            }),
         }
     }
 
     /// The handles of a picked shape: what each drags and where it sits.
     pub fn handles(&self) -> Vec<(Grab, Point)> {
-        match self.geometry {
-            Geometry::Rectangle(r) | Geometry::Oval(r) => {
+        let boxed = match self.geometry {
+            Geometry::Ink(_) => Some(self.bounds()),
+            Geometry::Rectangle(r) | Geometry::Oval(r) => Some(r),
+            Geometry::Line { .. } => None,
+        };
+        match boxed {
+            Some(r) => {
                 let pick = |side: i8, a: f32, b: f32| match side {
                     -1 => a,
                     1 => b,
@@ -210,7 +302,10 @@ impl Shape {
                     })
                     .collect()
             }
-            Geometry::Line { from, to, .. } => vec![(Grab::From, from), (Grab::To, to)],
+            None => match self.geometry {
+                Geometry::Line { from, to, .. } => vec![(Grab::From, from), (Grab::To, to)],
+                _ => Vec::new(),
+            },
         }
     }
 
@@ -229,6 +324,9 @@ impl Shape {
         let clamp = |p: Point| (p.0.clamp(0.0, w), p.1.clamp(0.0, h));
         let mut after = self.clone();
         after.geometry = match self.geometry {
+            Geometry::Ink(ref strokes) => {
+                Geometry::Ink(self.stretched(strokes, grab, dx, dy, size))
+            }
             Geometry::Rectangle(r) => Geometry::Rectangle(drag_box(r, grab, dx, dy, size)),
             Geometry::Oval(r) => Geometry::Oval(drag_box(r, grab, dx, dy, size)),
             Geometry::Line { from, to, arrow } => {
@@ -255,6 +353,61 @@ impl Shape {
             }
         };
         after
+    }
+
+    /// The strokes after a handle of their box (or all of it) was dragged: the points keep their
+    /// place in the box.
+    fn stretched(
+        &self,
+        strokes: &[Vec<Point>],
+        grab: Grab,
+        dx: f32,
+        dy: f32,
+        size: (f32, f32),
+    ) -> Vec<Vec<Point>> {
+        let pad = self.ink_pad();
+        let old = tight(strokes);
+        let boxed = drag_box(self.bounds(), grab, dx, dy, size);
+        let scale = |new: f32, old: f32| if old > 0.0 { new.max(0.0) / old } else { 1.0 };
+        let sx = scale(boxed.x1 - boxed.x0 - 2.0 * pad, old.x1 - old.x0);
+        let sy = scale(boxed.y1 - boxed.y0 - 2.0 * pad, old.y1 - old.y0);
+        strokes
+            .iter()
+            .map(|s| {
+                s.iter()
+                    .map(|&(x, y)| {
+                        (
+                            boxed.x0 + pad + (x - old.x0) * sx,
+                            boxed.y0 + pad + (y - old.y0) * sy,
+                        )
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// The pointer went on to `to` while a free-hand stroke is drawn.
+    pub fn extend_stroke(&mut self, to: Point, size: (f32, f32)) {
+        let Geometry::Ink(strokes) = &mut self.geometry else {
+            return;
+        };
+        let to = (to.0.clamp(0.0, size.0), to.1.clamp(0.0, size.1));
+        if let Some(stroke) = strokes.last_mut()
+            && stroke
+                .last()
+                .is_none_or(|p| (p.0 - to.0).hypot(p.1 - to.1) >= SAMPLE_STEP)
+        {
+            stroke.push(to);
+        }
+    }
+
+    /// A finished stroke without the points it does not need.
+    pub fn simplify_strokes(&mut self) {
+        if let Geometry::Ink(strokes) = &mut self.geometry {
+            for stroke in strokes {
+                *stroke = simplify(stroke, SIMPLIFY);
+            }
+        }
     }
 }
 
@@ -306,6 +459,9 @@ pub fn drawn(kind: ShapeKind, start: Point, end: Point, size: (f32, f32), keep: 
     let (w, h) = size;
     let clamp = |p: Point| (p.0.clamp(0.0, w), p.1.clamp(0.0, h));
     let (from, mut to) = (clamp(start), clamp(end));
+    if kind == ShapeKind::Pencil {
+        return Geometry::Ink(vec![vec![from]]);
+    }
     if kind.is_closed() {
         if keep {
             let (dx, dy) = (to.0 - from.0, to.1 - from.1);
@@ -444,6 +600,52 @@ mod tests {
             arrow: true,
         });
         assert!(line.hit(50.0, 52.0) && !line.hit(50.0, 70.0) && !line.hit(120.0, 120.0));
+    }
+
+    #[test]
+    fn a_stroke_is_sampled_simplified_and_hit() {
+        let start = drawn(ShapeKind::Pencil, (10.0, 10.0), (10.0, 10.0), PAGE, false);
+        let mut ink = shape(start);
+        assert!(!ink.worth_keeping(), "a single point");
+        for i in 1..=40 {
+            ink.extend_stroke((10.0 + i as f32, 10.0), PAGE);
+            // Nearer than a sample step: not kept.
+            ink.extend_stroke((10.1 + i as f32, 10.0), PAGE);
+        }
+        ink.extend_stroke((50.0, 500.0), PAGE);
+        let Geometry::Ink(strokes) = &ink.geometry else {
+            panic!("not ink");
+        };
+        assert_eq!(strokes[0].len(), 42);
+        ink.simplify_strokes();
+        assert_eq!(
+            ink.geometry,
+            Geometry::Ink(vec![vec![(10.0, 10.0), (50.0, 10.0), (50.0, 100.0)]])
+        );
+        assert!(ink.hit(30.0, 11.0) && ink.hit(50.0, 60.0) && !ink.hit(30.0, 40.0));
+        assert_eq!(ink.bounds(), rect(8.0, 8.0, 52.0, 102.0));
+        assert!(simplify(&[], 1.0).is_empty());
+    }
+
+    #[test]
+    fn a_drawing_is_moved_and_stretched_by_its_box() {
+        let ink = shape(Geometry::Ink(vec![vec![(10.0, 10.0), (30.0, 20.0)]]));
+        assert_eq!(ink.handles().len(), 8);
+        let moved = ink.dragged(Grab::Move, 5.0, 0.0, PAGE, false);
+        assert_eq!(
+            moved.geometry,
+            Geometry::Ink(vec![vec![(15.0, 10.0), (35.0, 20.0)]])
+        );
+        // The bounds are 8..32 by 8..22: twice as wide inside them.
+        let wide = ink.dragged(Grab::Side { x: 1, y: 0 }, 20.0, 0.0, PAGE, false);
+        assert_eq!(
+            wide.geometry,
+            Geometry::Ink(vec![vec![(10.0, 10.0), (50.0, 20.0)]])
+        );
+        // A level stroke has no height to scale.
+        let level = shape(Geometry::Ink(vec![vec![(10.0, 10.0), (30.0, 10.0)]]));
+        let tall = level.dragged(Grab::Side { x: 0, y: 1 }, 0.0, 30.0, PAGE, false);
+        assert_eq!(tall.geometry, level.geometry);
     }
 
     #[test]

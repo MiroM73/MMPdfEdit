@@ -94,6 +94,7 @@ pub struct ShapeStyles {
     pub oval: ShapeStyle,
     pub line: ShapeStyle,
     pub arrow: ShapeStyle,
+    pub pencil: ShapeStyle,
 }
 
 impl ShapeStyles {
@@ -103,6 +104,7 @@ impl ShapeStyles {
             ShapeKind::Oval => self.oval,
             ShapeKind::Line => self.line,
             ShapeKind::Arrow => self.arrow,
+            ShapeKind::Pencil => self.pencil,
         }
     }
 
@@ -112,6 +114,7 @@ impl ShapeStyles {
             ShapeKind::Oval => &mut self.oval,
             ShapeKind::Line => &mut self.line,
             ShapeKind::Arrow => &mut self.arrow,
+            ShapeKind::Pencil => &mut self.pencil,
         }
     }
 }
@@ -150,7 +153,7 @@ pub struct Config {
     pub side_pane_active: String,
     pub side_pane_width: f32,
     /// The tool of the mouse on the page: "hand", "select_text", "typewriter", "highlight",
-    /// "underline", "strikeout", "sticky_note", "rectangle", "oval", "line" or "arrow"
+    /// "underline", "strikeout", "sticky_note", "rectangle", "oval", "line", "arrow", "pencil" or "eraser"
     /// (`tools::Tool::id`).
     pub tool: String,
     /// What a tab shows: "file" (file name), "title" (document title) or "both" (#92).

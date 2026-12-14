@@ -50,6 +50,20 @@ With nothing picked the bar sets the look of the next shape; each of the four to
 A shape of another program that has something this program cannot draw (a cloudy border, leader lines,
 another line ending ...) keeps its look: only its comment can be changed and it can be deleted.
 
+## Free-hand drawing
+
+Comment → **Pencil** and **Eraser** (group *Draw*).
+
+| To | do this |
+|----|---------|
+| draw | drag on the page; each stroke is a drawing of its own (and one Ctrl+Z) |
+| change the look | the bar under the tabs: colour, width, opacity |
+| move or resize a stroke | click it, then drag it or one of its handles |
+| wipe strokes away | choose the **Eraser** and click or drag over them; one Ctrl+Z brings all of one drag back |
+
+The Eraser removes whole strokes, never a part of one, and only free-hand drawings. A drawing of another
+program with several strokes is one comment and goes as a whole. Pen pressure is not used.
+
 ## The Comments pane
 
 - **Reply** (picked comment) adds a reply and opens its text; **Set state** adds a reply that sets a review state
@@ -63,7 +77,7 @@ another line ending ...) keeps its look: only its comment can be changed and it 
   another row), its **colours** (marked text and notes) and **Delete**. Deleting a comment deletes its replies
   too; one Ctrl+Z brings all of them back.
 - A typewriter text box shows its text; **Edit text** switches to the Typewriter and puts the cursor into it.
-- Comments of kinds this program does not draw (free-hand drawings, polygons, stamps …) can get another comment text and
+- Comments of kinds this program does not draw (polygons, stamps …) can get another comment text and
   can be deleted. Read-only and locked comments are only shown.
 - Right-click a comment on the page (with a marking or the Sticky Note tool) for its colours, Edit comment and
   Delete.

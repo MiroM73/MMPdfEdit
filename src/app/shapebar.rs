@@ -79,7 +79,9 @@ impl App {
                         ui.selectable_value(&mut style.width, width, format!("{width}"));
                     }
                 });
-            ui.checkbox(&mut style.dashed, t!("shapebar.dashed"));
+            if kind != ShapeKind::Pencil {
+                ui.checkbox(&mut style.dashed, t!("shapebar.dashed"));
+            }
             ui.label(t!("shapebar.opacity"));
             let percent = |v: f32| format!("{:.0} %", v * 100.0);
             egui::ComboBox::from_id_salt("shape_opacity")
@@ -91,7 +93,10 @@ impl App {
                     }
                 });
             ui.separator();
-            ui.weak(t!("shapebar.hint"));
+            ui.weak(match kind {
+                ShapeKind::Pencil => t!("shapebar.pencil_hint"),
+                _ => t!("shapebar.hint"),
+            });
         });
         if style == old {
             return;

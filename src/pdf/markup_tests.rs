@@ -177,7 +177,7 @@ fn what_may_be_changed_depends_on_the_access() {
     let dict = |key: AnnotKey| doc.get_dictionary(tail.ids[&key]).unwrap();
     // Only the comment: the other program's drawing and look stay, no appearance is added.
     let ink_dict = dict(ink.key);
-    assert!(ink_dict.has(b"InkList") && !ink_dict.has(b"AP"));
+    assert!(ink_dict.has(b"Vertices") && !ink_dict.has(b"AP"));
     // Redrawn: the old rich text and author stay while the comment does.
     let changed = dict(highlight.key);
     assert_eq!(
@@ -482,6 +482,15 @@ fn shapes_are_drawn_where_they_were_placed() {
                 },
                 None,
             ),
+            // A free-hand V.
+            (
+                Geometry::Ink(vec![vec![
+                    from,
+                    ((area.x0 + area.x1) / 2.0, area.y1),
+                    (area.x1, area.y0),
+                ]]),
+                None,
+            ),
         ];
         for (place, fill) in kinds {
             let Some((_, after)) = write_and_look(rotate, shape(place.clone(), fill)) else {
@@ -504,6 +513,14 @@ fn shapes_are_drawn_where_they_were_placed() {
                         !red(0.0, 0.0, drawn.at(area.x0 + 3.0, area.y0 + 3.0)),
                         "{rotate}: the corner of the box is outside the oval"
                     );
+                }
+                Geometry::Ink(_) => {
+                    assert!(red(0.0, 0.0, drawn.at(mid.0, area.y1)), "{rotate}: the tip");
+                    assert!(
+                        red(0.0, 0.0, drawn.at(area.x1, area.y0)),
+                        "{rotate}: the end"
+                    );
+                    assert!(!red(0.0, 0.0, drawn.at(mid.0, area.y0 + 5.0)), "{rotate}");
                 }
                 Geometry::Line { arrow, .. } => {
                     assert!(red(0.0, 0.0, drawn.at(mid.0, mid.1)), "{rotate}: the line");
