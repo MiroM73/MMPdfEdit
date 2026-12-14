@@ -7,6 +7,8 @@ use crate::pdf::annot::{
     Access, Annot, Border, FreeText, Markup, MarkupKind, Other, PADDING, PageGeometry, Rotation,
     StickyNote, UserRect,
 };
+use crate::pdf::shape::Shape;
+use crate::pdf::shape_ap;
 use crate::pdf::text::{TextDir, TextLine, TextRect};
 
 /// How far the `/Parent` chain of a page is followed; a damaged file may contain a cycle.
@@ -263,10 +265,7 @@ pub struct Parsed {
 }
 
 /// The kinds that are listed but never drawn. Links, form fields and popups are no comments.
-const OTHER_KINDS: [&[u8]; 12] = [
-    b"Line",
-    b"Square",
-    b"Circle",
+const OTHER_KINDS: [&[u8]; 9] = [
     b"Polygon",
     b"PolyLine",
     b"Squiggly",
@@ -435,6 +434,36 @@ pub fn annotation(
                 parent: None,
             };
             (Annot::Note(note), Access::Full)
+        }
+        b"Square" | b"Circle" | b"Line" => {
+            let shown = shown_at(geometry, rect, flags);
+            let read = shape_ap::read(doc, dict, geometry, shown, flags);
+            match read {
+                Some((place, style, drawable)) => {
+                    let shape = Shape {
+                        page,
+                        geometry: place,
+                        style,
+                        comment: comment(),
+                    };
+                    let access = if drawable {
+                        Access::Full
+                    } else {
+                        Access::Comment
+                    };
+                    (Annot::Shape(shape), access)
+                }
+                // A line without its ends: listed, never drawn.
+                None => {
+                    let other = Other {
+                        page,
+                        rect: shown,
+                        subtype: String::from_utf8_lossy(subtype).into_owned(),
+                        comment: comment(),
+                    };
+                    (Annot::Other(other), Access::Comment)
+                }
+            }
         }
         kind if OTHER_KINDS.contains(&kind) => {
             let other = Other {

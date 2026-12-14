@@ -124,6 +124,7 @@ pub fn hit_in<'a>(
             let rank = match annot {
                 Annot::Note(note) if parent.is_none() => inside(note.rect, x, y).then_some(0),
                 Annot::Markup(m) => m.quads.iter().any(|q| inside(q.rect, x, y)).then_some(1),
+                Annot::Shape(s) => s.hit(x, y).then_some(2),
                 Annot::Other(o) => inside(o.rect, x, y).then_some(2),
                 Annot::Note(_) | Annot::Text(_) | Annot::Field(_) | Annot::Link(_) => None,
             }?;
@@ -168,7 +169,7 @@ pub fn commentable(annot: &Annot, access: Access) -> bool {
 
 /// Whether the pane offers colours for an annotation: one we draw.
 pub fn recolorable(annot: &Annot, access: Access) -> bool {
-    access == Access::Full && matches!(annot, Annot::Markup(_) | Annot::Note(_))
+    access == Access::Full && matches!(annot, Annot::Markup(_) | Annot::Note(_) | Annot::Shape(_))
 }
 
 impl DocEdit {
@@ -324,6 +325,7 @@ impl DocEdit {
         match &mut after {
             Annot::Markup(m) => m.comment.clone_from(&draft.text),
             Annot::Note(n) => n.comment.clone_from(&draft.text),
+            Annot::Shape(s) => s.comment.clone_from(&draft.text),
             Annot::Other(o) => o.comment.clone_from(&draft.text),
             Annot::Text(_) | Annot::Field(_) | Annot::Link(_) => return,
         }
@@ -633,6 +635,7 @@ impl DocEdit {
         match &mut after {
             Annot::Markup(m) => m.color = color,
             Annot::Note(n) => n.color = color,
+            Annot::Shape(s) => s.style.color = color,
             Annot::Text(_) | Annot::Other(_) | Annot::Field(_) | Annot::Link(_) => return,
         }
         if Some(&after) != self.latest(key) {

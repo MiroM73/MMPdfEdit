@@ -1,0 +1,173 @@
+//! Drawing and changing shapes on the page (#97): what the pointer does with the Rectangle, Oval,
+//! Line and Arrow tools. A shape is drawn or dragged here and becomes one change when the button
+//! goes up.
+
+use super::{DocEdit, Phase};
+use crate::pdf::PageSize;
+use crate::pdf::annot::{Access, Annot};
+use crate::pdf::edit::AnnotKey;
+use crate::pdf::shape::{Grab, Point, Shape, ShapeKind, ShapeStyle, drawn};
+
+/// A shape under the pointer while the button is down.
+#[derive(Clone, Debug)]
+pub(super) enum Shaping {
+    /// A new one, drawn from `from`.
+    Drawing {
+        kind: ShapeKind,
+        from: Point,
+        now: Shape,
+    },
+    /// One that exists, `grab` of it dragged from `from`.
+    Changing {
+        key: AnnotKey,
+        grab: Grab,
+        from: Point,
+        before: Shape,
+        now: Shape,
+    },
+}
+
+impl DocEdit {
+    /// A shape and whether it may be drawn again (moved, resized, restyled).
+    pub fn shape(&self, key: AnnotKey) -> Option<(&Shape, bool)> {
+        let Annot::Shape(shape) = self.latest(key)? else {
+            return None;
+        };
+        let full = self
+            .notes
+            .get(&key)
+            .is_some_and(|n| n.access == Access::Full);
+        Some((shape, full))
+    }
+
+    /// The picked shape when it may be changed: its handles are shown.
+    pub fn picked_shape(&self) -> Option<(AnnotKey, &Shape)> {
+        let key = self.picked?;
+        let (shape, full) = self.shape(key)?;
+        full.then_some((key, shape))
+    }
+
+    /// What of which shape is at a point: a handle of the picked one (within `reach`), else a
+    /// shape there that may be changed.
+    pub fn grab_at(&self, page: usize, x: f32, y: f32, reach: f32) -> Option<(AnnotKey, Grab)> {
+        if let Some((key, shape)) = self.picked_shape()
+            && shape.page == page
+            && let Some(grab) = shape.handle_at(x, y, reach)
+        {
+            return Some((key, grab));
+        }
+        let key = self.hit_comment(page, x, y)?;
+        let (_, full) = self.shape(key)?;
+        full.then_some((key, Grab::Move))
+    }
+
+    /// The button went down with a shape tool: on a handle or a shape it starts dragging it,
+    /// elsewhere it starts a new one. Before the edit session is there only new ones are drawn
+    /// (they wait for it).
+    pub fn shape_press(
+        &mut self,
+        page: usize,
+        x: f32,
+        y: f32,
+        reach: f32,
+        kind: ShapeKind,
+        style: ShapeStyle,
+    ) {
+        self.shaping = None;
+        if self.phase == Phase::Ready
+            && let Some((key, grab)) = self.grab_at(page, x, y, reach)
+        {
+            self.pick(Some(key));
+            if let Some((shape, _)) = self.shape(key) {
+                let before = shape.clone();
+                self.shaping = Some(Shaping::Changing {
+                    key,
+                    grab,
+                    from: (x, y),
+                    now: before.clone(),
+                    before,
+                });
+            }
+            return;
+        }
+        let style = ShapeStyle {
+            fill: style.fill.filter(|_| kind.is_closed()),
+            ..style
+        };
+        let now = Shape {
+            page,
+            geometry: drawn(kind, (x, y), (x, y), (f32::MAX, f32::MAX), false),
+            style,
+            comment: String::new(),
+        };
+        self.shaping = Some(Shaping::Drawing {
+            kind,
+            from: (x, y),
+            now,
+        });
+    }
+
+    /// The pointer moved with the button down, over `page` of `size`; the shape stays on its
+    /// page. `keep`: Shift is held.
+    pub fn shape_drag(&mut self, page: usize, x: f32, y: f32, size: PageSize, keep: bool) {
+        let size = (size.width, size.height);
+        match &mut self.shaping {
+            Some(Shaping::Drawing { kind, from, now }) if now.page == page => {
+                now.geometry = drawn(*kind, *from, (x, y), size, keep);
+            }
+            Some(Shaping::Changing {
+                grab,
+                from,
+                before,
+                now,
+                ..
+            }) if before.page == page => {
+                *now = before.dragged(*grab, x - from.0, y - from.1, size, keep);
+            }
+            _ => {}
+        }
+    }
+
+    /// The button went up after a drag: the new or changed shape is one change.
+    pub fn shape_release(&mut self) {
+        match self.shaping.take() {
+            Some(Shaping::Drawing { now, .. }) => {
+                if now.worth_keeping() {
+                    self.pick(None);
+                    self.add(vec![Annot::Shape(now)]);
+                }
+            }
+            Some(Shaping::Changing {
+                key, before, now, ..
+            }) if now != before => self.change(Some(key), Some(Annot::Shape(now))),
+            Some(Shaping::Changing { .. }) | None => {}
+        }
+    }
+
+    /// A press without a drag, or Escape: nothing is drawn or moved.
+    pub fn cancel_shape(&mut self) -> bool {
+        self.shaping.take().is_some()
+    }
+
+    /// The shape being drawn or dragged, to paint it over the page.
+    pub fn shaping(&self) -> Option<&Shape> {
+        match self.shaping.as_ref()? {
+            Shaping::Drawing { now, .. } | Shaping::Changing { now, .. } => Some(now),
+        }
+    }
+
+    /// A choice in the style bar changes the picked shape.
+    pub fn restyle_shape(&mut self, key: AnnotKey, style: ShapeStyle) {
+        let Some((shape, true)) = self.shape(key) else {
+            return;
+        };
+        let mut after = shape.clone();
+        after.style = ShapeStyle {
+            fill: style.fill.filter(|_| after.kind().is_closed()),
+            ..style
+        };
+        if &after != shape {
+            self.change(Some(key), Some(Annot::Shape(after)));
+        }
+    }
+}

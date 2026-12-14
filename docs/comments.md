@@ -1,4 +1,4 @@
-# Comments: highlights, notes and the Comments pane
+# Comments: highlights, notes, shapes and the Comments pane
 
 [← Back to README](../README.md)
 
@@ -33,6 +33,23 @@ With the Hand tool a drag still scrolls; the file is read for editing only when 
 document whose comments were not listed yet, the first right click on a comment picks it and the next one
 opens its menu.
 
+## Shapes
+
+Comment → **Rectangle**, **Oval**, **Line**, **Arrow** (group *Shapes*).
+
+| To | do this |
+|----|---------|
+| draw one | drag on the page; with **Shift** a square, a circle, or a line at a multiple of 45° |
+| move it | drag it (its outline or line; a filled shape anywhere) |
+| resize it | pick it and drag a handle (the two ends of a line) |
+| change its look | pick it and use the bar under the tabs: line colour, fill (rectangle, oval), width, dashed, opacity |
+| drop a drag | **Escape** while the button is down |
+| delete it | pick it and press **Delete** |
+
+With nothing picked the bar sets the look of the next shape; each of the four tools remembers its own.
+A shape of another program that has something this program cannot draw (a cloudy border, leader lines,
+another line ending ...) keeps its look: only its comment can be changed and it can be deleted.
+
 ## The Comments pane
 
 - **Reply** (picked comment) adds a reply and opens its text; **Set state** adds a reply that sets a review state
@@ -46,7 +63,7 @@ opens its menu.
   another row), its **colours** (marked text and notes) and **Delete**. Deleting a comment deletes its replies
   too; one Ctrl+Z brings all of them back.
 - A typewriter text box shows its text; **Edit text** switches to the Typewriter and puts the cursor into it.
-- Comments of kinds this program does not draw (drawings, shapes, stamps …) can get another comment text and
+- Comments of kinds this program does not draw (free-hand drawings, polygons, stamps …) can get another comment text and
   can be deleted. Read-only and locked comments are only shown.
 - Right-click a comment on the page (with a marking or the Sticky Note tool) for its colours, Edit comment and
   Delete.

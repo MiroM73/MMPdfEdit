@@ -8,6 +8,8 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::pdf::shape::{ShapeKind, ShapeStyle};
+
 /// What a tool window remembers: the position and inner size of the last one (logical pixels).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -84,6 +86,36 @@ pub enum WebLinks {
 pub const DEFAULT_MAX_RECENT_FILES: usize = 15;
 pub const MAX_RECENT_FILES_LIMIT: usize = 100;
 
+/// The style of each shape tool.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShapeStyles {
+    pub rectangle: ShapeStyle,
+    pub oval: ShapeStyle,
+    pub line: ShapeStyle,
+    pub arrow: ShapeStyle,
+}
+
+impl ShapeStyles {
+    pub fn of(&self, kind: ShapeKind) -> ShapeStyle {
+        match kind {
+            ShapeKind::Rectangle => self.rectangle,
+            ShapeKind::Oval => self.oval,
+            ShapeKind::Line => self.line,
+            ShapeKind::Arrow => self.arrow,
+        }
+    }
+
+    pub fn of_mut(&mut self, kind: ShapeKind) -> &mut ShapeStyle {
+        match kind {
+            ShapeKind::Rectangle => &mut self.rectangle,
+            ShapeKind::Oval => &mut self.oval,
+            ShapeKind::Line => &mut self.line,
+            ShapeKind::Arrow => &mut self.arrow,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -118,7 +150,7 @@ pub struct Config {
     pub side_pane_active: String,
     pub side_pane_width: f32,
     /// The tool of the mouse on the page: "hand", "select_text", "typewriter", "highlight",
-    /// "underline", "strikeout" or "sticky_note"
+    /// "underline", "strikeout", "sticky_note", "rectangle", "oval", "line" or "arrow"
     /// (`tools::Tool::id`).
     pub tool: String,
     /// What a tab shows: "file" (file name), "title" (document title) or "both" (#92).
@@ -134,6 +166,8 @@ pub struct Config {
     pub strikeout_color: [u8; 3],
     /// The colour of new sticky notes.
     pub note_color: [u8; 3],
+    /// How the shape tools draw new shapes (#97), each its own way.
+    pub shapes: ShapeStyles,
     /// Written as the author (`/T`) of new comments; empty: no author (the owner's choice: no
     /// personal data in files unless a name is entered).
     pub comment_author: String,
@@ -298,6 +332,7 @@ impl Default for Config {
             underline_color: [40, 90, 230],
             strikeout_color: [230, 40, 40],
             note_color: [255, 238, 88],
+            shapes: ShapeStyles::default(),
             comment_author: String::new(),
             find_match_case: false,
             find_whole_words: false,

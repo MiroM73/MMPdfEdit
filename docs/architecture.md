@@ -1380,3 +1380,26 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   is ready, skipping any address that overlaps a link of the file or one found before; a page operation stops
   it. *Link Borders* (`Config::link_borders`) draws the rectangles of the #93 link cache, which it then fills
   for the pages in view whatever the tool.
+
+## Shapes (issue #97)
+
+- **Data** (`pdf/shape.rs`, pure): `Annot::Shape(Shape { page, geometry, style, comment })`. `Geometry` is
+  `Rectangle` / `Oval` (a view rectangle, the line runs inside it) or `Line { from, to, arrow }`; `ShapeStyle`
+  (colour, fill, width, dashed, opacity) is shared with the style bar and `Config::shapes` (one per tool). Bounds,
+  hit testing (outline or line, anywhere in a filled box), handles, dragging and the Shift rules are here.
+  `bounds()` of a line is padded (arrow head), so a level line never gives an empty `/Rect`.
+- **File** (`pdf/shape_ap.rs`): `/Square`, `/Circle`, `/Line` with `/C`, `/IC`, `/BS` (`/S /D` + `/D` when
+  dashed), `/CA`, `/L`, `/LE [/None /OpenArrow]`, `/Subj` Rectangle / Oval / Line / Arrow. The appearance is in user
+  space without `/Matrix`, `/BBox` = `/Rect` (as marked text); opacity is an `ExtGState` in the stream, since
+  readers ignore `/CA` when there is an `/AP`. `/CA` is written too, for readers that rebuild it.
+- **Reading:** a shape with something our appearance cannot draw (cloudy `/BE`, `/RD`, beveled / underlined
+  border, no `/C`, leader lines, caption, an `/IT` other than `LineArrow`, other line endings, NoRotate on a turned
+  page) is `Access::Comment`: its dictionary and appearance stay. `/LE [/OpenArrow /None]` is read with the ends
+  exchanged. A `/Line` without `/L` is `Annot::Other`.
+- **On the page** (`tools/shapes.rs`, `editing/shapes.rs`): one `ShapeTool` per kind. Press on a handle of the
+  picked shape or on a shape starts dragging it, elsewhere a new one; while the button is down `Shaping` holds the
+  value and the overlay paints it, release makes one change (a new shape stays picked). A click picks. Before the
+  edit session is ready a new shape is queued (`Queued::Add`), existing ones are only picked. Choosing a shape tool
+  lets the pick go, so the bar is for what is drawn next. The picked shape is the same `picked` as in the Comments
+  pane, so Delete, Escape, the outline and the pane work as for other comments.
+

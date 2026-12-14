@@ -53,6 +53,8 @@ pub(in crate::app) struct ToolSettings<'a> {
     pub style: Option<&'a Style>,
     /// The colour of new sticky notes.
     pub note_color: [u8; 3],
+    /// How the chosen shape tool draws.
+    pub shape_style: crate::pdf::shape::ShapeStyle,
     /// The document is being printed.
     pub locked: bool,
     /// What the commands of the registry may look at (for the page menu).
@@ -176,6 +178,7 @@ pub(in crate::app) fn tool_layer(
         pages: sizes,
         action: None,
         note_color: settings.note_color,
+        shape_style: settings.shape_style,
         locked,
         listed,
     };

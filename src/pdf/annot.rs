@@ -5,6 +5,7 @@
 //! at the top left of the page as it is shown (after `/Rotate`), y down ([`TextRect`]). A PDF file
 //! uses **user space**: y up, before the rotation, with the visible part given by the page boxes
 //! ([`UserRect`]). [`PageGeometry`] converts between them.
+use crate::pdf::shape::Shape;
 use crate::pdf::text::{TextLine, TextRect};
 
 /// Space between the edge of a text box (inside its border) and the text, in points.
@@ -173,6 +174,8 @@ pub enum Annot {
     Text(FreeText),
     Markup(Markup),
     Note(StickyNote),
+    /// A rectangle, oval, line or arrow (#97).
+    Shape(Shape),
     Other(Other),
     /// A widget of a form field (#15). Not a comment: the Comments pane does not list it.
     Field(Field),
@@ -243,7 +246,7 @@ pub struct StickyNote {
 /// The review states of a reply (`/StateModel /Review`).
 pub const REVIEW_STATES: [&str; 4] = ["Accepted", "Rejected", "Cancelled", "Completed"];
 
-/// A comment of a kind the program does not draw: shapes, ink, stamps ...
+/// A comment of a kind the program does not draw: ink, stamps, polygons ...
 #[derive(Clone, Debug, PartialEq)]
 pub struct Other {
     pub page: usize,
@@ -342,6 +345,7 @@ impl Annot {
             Self::Text(text) => text.page,
             Self::Markup(markup) => markup.page,
             Self::Note(note) => note.page,
+            Self::Shape(shape) => shape.page,
             Self::Other(other) => other.page,
             Self::Field(field) => field.page,
             Self::Link(link) => link.page,
@@ -354,6 +358,7 @@ impl Annot {
             Self::Text(text) => text.page = page,
             Self::Markup(markup) => markup.page = page,
             Self::Note(note) => note.page = page,
+            Self::Shape(shape) => shape.page = page,
             Self::Other(other) => other.page = page,
             Self::Field(field) => field.page = page,
             Self::Link(link) => link.page = page,
@@ -366,6 +371,7 @@ impl Annot {
             Self::Text(text) => &text.text,
             Self::Markup(markup) => &markup.comment,
             Self::Note(note) => &note.comment,
+            Self::Shape(shape) => &shape.comment,
             Self::Other(other) => &other.comment,
             Self::Field(_) | Self::Link(_) => "",
         }
@@ -380,6 +386,7 @@ impl Annot {
                 Self::Text(_) => {}
                 Self::Markup(markup) => markup.comment.clear(),
                 Self::Note(note) => note.comment.clear(),
+                Self::Shape(shape) => shape.comment.clear(),
                 Self::Other(other) => other.comment.clear(),
                 Self::Field(_) | Self::Link(_) => {}
             }
@@ -393,6 +400,7 @@ impl Annot {
         match self {
             Self::Text(text) => text.rect,
             Self::Note(note) => note.rect,
+            Self::Shape(shape) => shape.bounds(),
             Self::Other(other) => other.rect,
             Self::Field(field) => field.rect,
             Self::Link(link) => link.rect,
@@ -415,6 +423,7 @@ impl Annot {
             Self::Text(text) => Some(text.color),
             Self::Markup(markup) => Some(markup.color),
             Self::Note(note) => Some(note.color),
+            Self::Shape(shape) => Some(shape.style.color),
             Self::Other(_) | Self::Field(_) | Self::Link(_) => None,
         }
     }
@@ -440,9 +449,12 @@ impl Annot {
     pub fn as_text(&self) -> Option<&FreeText> {
         match self {
             Self::Text(text) => Some(text),
-            Self::Markup(_) | Self::Note(_) | Self::Other(_) | Self::Field(_) | Self::Link(_) => {
-                None
-            }
+            Self::Markup(_)
+            | Self::Note(_)
+            | Self::Shape(_)
+            | Self::Other(_)
+            | Self::Field(_)
+            | Self::Link(_) => None,
         }
     }
 

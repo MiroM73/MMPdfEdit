@@ -29,6 +29,7 @@ mod ribbon;
 mod saving;
 mod search;
 mod selection;
+mod shapebar;
 mod sidepane;
 mod statusbar;
 mod tabmenu;
@@ -49,6 +50,7 @@ use crate::config::{Config, FindScope};
 use crate::pdf::dark::Dark;
 use crate::pdf::pdfium::PdfiumBackend;
 use crate::pdf::service::{PdfService, Response};
+use crate::pdf::shape::ShapeKind;
 use crate::pdf::text::{Matcher, SearchOptions};
 use crate::pdf::{DocId, PdfError};
 use crate::session::Session;
@@ -421,6 +423,8 @@ impl eframe::App for App {
         }
         if self.style_bar_shown() {
             egui::Panel::top("style").show(ui, |ui| self.style_bar(ui));
+        } else if let Some(kind) = self.shape_bar_kind() {
+            egui::Panel::top("shape_bar").show(ui, |ui| self.shape_bar(ui, kind));
         } else if let Some(tool) = self.color_tool() {
             egui::Panel::top("color_bar").show(ui, |ui| self.color_bar(ui, tool));
         }

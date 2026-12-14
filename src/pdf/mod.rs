@@ -20,6 +20,8 @@ pub mod pdfium;
 mod pictures;
 mod protocol;
 pub mod service;
+pub mod shape;
+pub mod shape_ap;
 pub mod styles;
 pub mod text;
 #[cfg(windows)]

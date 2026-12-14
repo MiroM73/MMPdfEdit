@@ -153,7 +153,7 @@ The Comment tab gets the annotation kinds the owner knows from PDF-XChange. One 
 
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
-| 1 | #97 | Rectangle, Oval, Line, Arrow | `ShapeKind` enum, shared style bar, appearance streams | yes – shared appearance code | open |
+| 1 | #97 | Rectangle, Oval, Line, Arrow | `ShapeKind` enum, shared style bar, appearance streams | yes – shared appearance code | done |
 | 2 | #98 | Pencil (Ink) and eraser | point simplification (pure), `Ink` annotation | no | open (needs #97) |
 | 3 | #99 | Stamps and images | image XObject in the appearance; palette window | yes – image embedding | open |
 | 4 | #101 | Cut / copy / paste / duplicate comments; page menu entries | internal annotation clipboard | no | open |

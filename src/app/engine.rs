@@ -21,6 +21,7 @@ impl App {
             underline: self.cfg.tool == "underline",
             strikeout: self.cfg.tool == "strikeout",
             sticky_note: self.cfg.tool == "sticky_note",
+            shape: ShapeKind::from_id(&self.cfg.tool),
             link_tool: self.cfg.tool == "link",
             link_borders: self.cfg.link_borders,
             can_save: self
@@ -64,6 +65,7 @@ impl App {
             Action::UnderlineTool => self.markup_command(MarkupKind::Underline),
             Action::StrikeoutTool => self.markup_command(MarkupKind::StrikeOut),
             Action::StickyNoteTool => self.set_tool("sticky_note"),
+            Action::ShapeTool(kind) => self.set_tool(kind.id()),
             Action::CloseTab => self.request_close_tab(self.active),
             Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::About => self.about.open(),

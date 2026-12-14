@@ -784,3 +784,21 @@ link.props_bad_file = Choose a PDF file.
 link.urls_running = Looking for web addresses in the pages…
 link.urls_done = Links added to web addresses: {count}
 link.urls_stopped = The pages changed: the search for web addresses was stopped.
+
+# Shapes (#97)
+tool.rectangle = Rectangle
+tool.oval = Oval
+tool.line = Line
+tool.arrow = Arrow
+group.shapes = Shapes
+comments.kind.rectangle = Rectangle
+comments.kind.oval = Oval
+comments.kind.line = Line
+comments.kind.arrow = Arrow
+shapebar.color = Line:
+shapebar.fill = Fill:
+shapebar.fill.none = None
+shapebar.width = Width:
+shapebar.dashed = Dashed
+shapebar.opacity = Opacity:
+shapebar.hint = Drag to draw; Shift: square / 45°.

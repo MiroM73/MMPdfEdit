@@ -784,3 +784,21 @@ link.props_bad_file = Vyber PDF súbor.
 link.urls_running = Hľadám webové adresy na stranách…
 link.urls_done = Pridané odkazy na webové adresy: {count}
 link.urls_stopped = Strany sa zmenili: hľadanie webových adries sa zastavilo.
+
+# Shapes (#97)
+tool.rectangle = Obdĺžnik
+tool.oval = Ovál
+tool.line = Čiara
+tool.arrow = Šípka
+group.shapes = Tvary
+comments.kind.rectangle = Obdĺžnik
+comments.kind.oval = Ovál
+comments.kind.line = Čiara
+comments.kind.arrow = Šípka
+shapebar.color = Čiara:
+shapebar.fill = Výplň:
+shapebar.fill.none = Žiadna
+shapebar.width = Hrúbka:
+shapebar.dashed = Prerušovaná
+shapebar.opacity = Krytie:
+shapebar.hint = Ťahaním kresli; Shift: štvorec / 45°.

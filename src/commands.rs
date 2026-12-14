@@ -8,6 +8,8 @@
 
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 
+use crate::pdf::shape::ShapeKind;
+
 /// The ribbon tabs (modelled on PDF-XChange Editor), in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
@@ -100,6 +102,8 @@ pub enum Action {
     UnderlineTool,
     StrikeoutTool,
     StickyNoteTool,
+    /// Rectangle, Oval, Line or Arrow (#97).
+    ShapeTool(ShapeKind),
     RecentFiles,
     CloseTab,
     Preferences,
@@ -185,6 +189,8 @@ pub struct CommandState {
     pub strikeout: bool,
     /// The Sticky Note tool is active.
     pub sticky_note: bool,
+    /// The shape tool that is active (#97).
+    pub shape: Option<ShapeKind>,
     /// The Link tool is active (#96).
     pub link_tool: bool,
     /// View → Show Link Borders is on.
@@ -339,7 +345,29 @@ fn is_select_text(s: &CommandState) -> bool {
 }
 
 fn is_hand(s: &CommandState) -> bool {
-    !(s.select_text || s.typewriter || s.highlight || s.underline || s.strikeout || s.sticky_note)
+    !(s.select_text
+        || s.typewriter
+        || s.highlight
+        || s.underline
+        || s.strikeout
+        || s.sticky_note
+        || s.shape.is_some())
+}
+
+fn is_rectangle(s: &CommandState) -> bool {
+    s.shape == Some(ShapeKind::Rectangle)
+}
+
+fn is_oval(s: &CommandState) -> bool {
+    s.shape == Some(ShapeKind::Oval)
+}
+
+fn is_line(s: &CommandState) -> bool {
+    s.shape == Some(ShapeKind::Line)
+}
+
+fn is_arrow(s: &CommandState) -> bool {
+    s.shape == Some(ShapeKind::Arrow)
 }
 
 fn is_typewriter(s: &CommandState) -> bool {
@@ -677,6 +705,50 @@ pub const COMMANDS: &[Command] = &[
         has_document,
         Some(is_strikeout),
         Action::StrikeoutTool,
+    ),
+    cmd(
+        "tool.rectangle",
+        "tool.rectangle",
+        "rectangle",
+        Tab::Comment,
+        "group.shapes",
+        None,
+        has_document,
+        Some(is_rectangle),
+        Action::ShapeTool(ShapeKind::Rectangle),
+    ),
+    cmd(
+        "tool.oval",
+        "tool.oval",
+        "oval",
+        Tab::Comment,
+        "group.shapes",
+        None,
+        has_document,
+        Some(is_oval),
+        Action::ShapeTool(ShapeKind::Oval),
+    ),
+    cmd(
+        "tool.line",
+        "tool.line",
+        "line",
+        Tab::Comment,
+        "group.shapes",
+        None,
+        has_document,
+        Some(is_line),
+        Action::ShapeTool(ShapeKind::Line),
+    ),
+    cmd(
+        "tool.arrow",
+        "tool.arrow",
+        "arrow",
+        Tab::Comment,
+        "group.shapes",
+        None,
+        has_document,
+        Some(is_arrow),
+        Action::ShapeTool(ShapeKind::Arrow),
     ),
     cmd(
         "tool.hand",

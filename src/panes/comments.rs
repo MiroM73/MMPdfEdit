@@ -15,6 +15,7 @@ use super::{CommentList, PaneAction, PaneContext, SidePane};
 use crate::editing::{COLORS, CommentOp, CommentRef, Phase, commentable, recolorable};
 use crate::pdf::annot::{Access, Annot, MarkupKind, REVIEW_STATES};
 use crate::pdf::edit::{AnnotKey, EditError};
+use crate::pdf::shape::ShapeKind;
 use crate::t;
 
 /// Indent of a reply (points).
@@ -185,6 +186,12 @@ fn kind(row: &Row) -> String {
         Annot::Note(n) if !n.state.is_empty() => state_name(&n.state),
         Annot::Note(_) if row.depth > 0 => t!("comments.kind.reply"),
         Annot::Note(_) => t!("comments.kind.note"),
+        Annot::Shape(s) => match s.kind() {
+            ShapeKind::Rectangle => t!("comments.kind.rectangle"),
+            ShapeKind::Oval => t!("comments.kind.oval"),
+            ShapeKind::Line => t!("comments.kind.line"),
+            ShapeKind::Arrow => t!("comments.kind.arrow"),
+        },
         Annot::Other(o) => o.subtype.clone(),
         Annot::Field(f) => f.name.clone(),
         Annot::Link(_) => String::new(),

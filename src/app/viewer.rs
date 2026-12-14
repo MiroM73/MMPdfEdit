@@ -305,6 +305,9 @@ impl App {
         let style = self.typing.style.as_ref();
         let locked = self.print_job.as_ref().is_some_and(|j| j.doc() == doc.id);
         let note_color = self.cfg.note_color;
+        let shape_style = ShapeKind::from_id(&self.cfg.tool)
+            .map(|kind| self.cfg.shapes.of(kind))
+            .unwrap_or_default();
         let link_borders = self.cfg.link_borders;
         let editor = &mut self.typing.editor;
         let form_look = forms::FormLook {
@@ -430,6 +433,7 @@ impl App {
                 &canvas::ToolSettings {
                     style,
                     note_color,
+                    shape_style,
                     locked,
                     commands: &commands,
                 },

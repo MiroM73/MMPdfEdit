@@ -348,6 +348,13 @@ impl App {
         if self.cfg.tool != id {
             self.cfg.tool = id.to_owned();
             self.cfg_dirty = true;
+            // A shape tool starts with nothing picked: its bar is for what it draws next, not
+            // for the shape drawn before (#97).
+            if ShapeKind::from_id(id).is_some()
+                && let Some(doc) = self.doc_mut()
+            {
+                doc.edit.pick(None);
+            }
         }
     }
 

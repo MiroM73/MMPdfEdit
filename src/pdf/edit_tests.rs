@@ -794,6 +794,7 @@ fn every_kind_of_comment_is_listed() {
                     MarkupKind::StrikeOut => "strikeout",
                 },
                 Annot::Note(_) => "note",
+                Annot::Shape(_) => "Square",
                 Annot::Other(o) => &o.subtype,
                 Annot::Field(_) => "field",
                 Annot::Link(_) => "link",

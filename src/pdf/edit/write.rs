@@ -9,6 +9,8 @@ use lopdf::{Dictionary, Object, ObjectId, StringFormat, dictionary};
 use super::{Entry, PageRef};
 use crate::pdf::annot::{FreeText, Markup, MarkupKind, Rotation, StickyNote, UserRect};
 use crate::pdf::markup::{NOTE_FLAGS, note_rect, quad_points};
+use crate::pdf::shape::Shape;
+use crate::pdf::shape_ap;
 
 /// The dictionary to start from: the original one (keys we do not set are kept) or a new one.
 pub(super) fn start(entry: &Entry, page: &PageRef) -> Dictionary {
@@ -87,6 +89,24 @@ pub(super) fn markup_dictionary(
     dict.set("QuadPoints", quad_points(page.geometry, &markup.quads));
     dict.set("C", colour_array(markup.color));
     set_comment(&mut dict, entry, &markup.comment);
+    dict.set("AP", dictionary! { "N" => ap });
+    dict
+}
+
+/// The dictionary of a shape drawn by `ap`; `rect` is its `shape_ap::rect`.
+pub(super) fn shape_dictionary(
+    entry: &Entry,
+    shape: &Shape,
+    page: &PageRef,
+    ap: ObjectId,
+    rect: UserRect,
+) -> Dictionary {
+    let mut dict = start(entry, page);
+    shape_ap::set_entries(&mut dict, page.geometry, shape, rect);
+    set_subject(&mut dict, entry, shape_ap::subject(shape));
+    let flags = dict.get(b"F").and_then(Object::as_i64).unwrap_or(0);
+    dict.set("F", flags | 4); // printed
+    set_comment(&mut dict, entry, &shape.comment);
     dict.set("AP", dictionary! { "N" => ap });
     dict
 }

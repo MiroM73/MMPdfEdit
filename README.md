@@ -26,7 +26,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - text: Select Text tool (drag, also across pages, double click = word, Shift+click, Select All Ctrl+A / Select Page Ctrl+Shift+A, Ctrl+C, right-click menu), Find bar (Ctrl+F, Enter / F3, hits highlighted, "n of m"; *Match case*, *Whole words*, *Regular expression*; scope: this document, all open documents or the PDF files of a folder, with a results list; a search stops at 10 000 hits), Hand tool
 - [typewriter](docs/typewriter.md) (Comment → Typewriter): text boxes anywhere on a page with an
   installed font, size and colour; move, resize, undo
-- [comments](docs/comments.md) (Comment tab): Highlight, Underline, Strikeout on selected text, Sticky Notes;
+- [comments](docs/comments.md) (Comment tab): Highlight, Underline, Strikeout on selected text, Sticky Notes,
+  Rectangle, Oval, Line and Arrow;
   the Comments pane lists every comment by page with its replies – jump to it, write its comment, change its
   colour, delete it; an optional author name (Preferences)
 - [organize](docs/organize.md) (Organize tab, Thumbnails pane): rotate, delete, move (drag), insert pages of

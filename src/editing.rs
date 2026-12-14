@@ -16,6 +16,7 @@ use crate::undo::{Cost, UndoStack};
 mod comments;
 mod fields;
 mod links;
+mod shapes;
 mod textbox;
 pub use comments::{
     COLORS, CommentDraft, CommentOp, CommentRef, NoteClick, commentable, markups, recolorable,
@@ -58,6 +59,7 @@ impl Cost for Step {
             Some(Annot::Text(note)) => note.text.len() + note.font.len(),
             Some(Annot::Markup(m)) => m.comment.len() + std::mem::size_of_val(&m.quads[..]),
             Some(Annot::Note(note)) => note.comment.len(),
+            Some(Annot::Shape(shape)) => shape.comment.len(),
             Some(Annot::Other(other)) => other.comment.len() + other.subtype.len(),
             Some(Annot::Field(field)) => field.value.len() + field.font.len(),
             Some(Annot::Link(link)) => match &link.target {
@@ -181,6 +183,8 @@ pub struct DocEdit {
     pub focus_comment: Option<AnnotKey>,
     /// A sticky note being dragged to another place.
     moving: Option<Moving>,
+    /// A shape being drawn or dragged on the page (#97).
+    shaping: Option<shapes::Shaping>,
     /// The last press of the Sticky Note tool ended writing a comment: its click places no note.
     swallow_note: bool,
     /// The last press closed a box or cleared the selection: its click makes no new box.
@@ -231,6 +235,7 @@ impl Default for DocEdit {
             field_draft: None,
             focus_comment: None,
             moving: None,
+            shaping: None,
             swallow_note: false,
             swallow_click: false,
             revision: 0,
@@ -808,6 +813,14 @@ impl DocEdit {
                         outline: None,
                     });
                 }
+                // A new shape stays picked, to move or restyle it.
+                if let [one] = &edited.applied[..]
+                    && one.before.is_none()
+                    && matches!(one.after, Some(Annot::Shape(_)))
+                    && self.comment.is_none()
+                {
+                    self.picked = Some(one.key);
+                }
                 // A new box stays selected, to move or restyle it.
                 if let [one] = &edited.applied[..]
                     && one.before.is_none()
@@ -849,6 +862,7 @@ impl DocEdit {
             })
             .collect();
         self.active = Active::Idle;
+        self.shaping = None;
         if self
             .picked
             .is_some_and(|key| !self.notes.contains_key(&key))

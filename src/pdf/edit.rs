@@ -24,6 +24,7 @@ use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance}
 use crate::pdf::edit_parse as parse;
 use crate::pdf::form_ap;
 use crate::pdf::markup;
+use crate::pdf::shape_ap;
 
 mod clean;
 mod fields;
@@ -54,6 +55,7 @@ use scan::{Scanner, scan};
 pub use security::{NewSecurity, Security, SecurityChange};
 use write::{
     SkipWriter, comment_dictionary, dictionary_of, markup_dictionary, note_dictionary, pdf_date,
+    shape_dictionary,
 };
 
 /// Identifies one annotation for the life of a session.
@@ -966,7 +968,8 @@ impl EditSession {
                     return Err(EditError::NoSuchTarget);
                 }
                 Annot::Note(note) if note.rect.is_empty() => return Err(EditError::NoSuchTarget),
-                Annot::Markup(_) | Annot::Note(_) => {}
+                Annot::Shape(shape) if shape.is_empty() => return Err(EditError::NoSuchTarget),
+                Annot::Markup(_) | Annot::Note(_) | Annot::Shape(_) => {}
                 Annot::Field(field) => {
                     if !field_value_fits(field) {
                         return Err(EditError::NotEditable);
@@ -1271,6 +1274,11 @@ impl EditSession {
                         markup::note_appearance(&mut update, note)
                     };
                     note_dictionary(entry, note, page, ap, parent)
+                }
+                Annot::Shape(shape) => {
+                    let rect = shape_ap::rect(page.geometry, shape);
+                    let ap = shape_ap::appearance(&mut update, shape, page.geometry, rect);
+                    shape_dictionary(entry, shape, page, ap, rect)
                 }
                 // `apply` lets only its comment change.
                 Annot::Other(_) => return Err(EditError::NotEditable),

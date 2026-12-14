@@ -16,9 +16,11 @@ use crate::pdf::PageSize;
 use crate::pdf::annot::MarkupKind;
 use crate::pdf::edit::AnnotKey;
 use crate::pdf::edit::Listing;
+use crate::pdf::shape::{ShapeKind, ShapeStyle};
 
 mod comments;
 pub mod links;
+pub mod shapes;
 use crate::pdf::text::{PageText, TextRect};
 use crate::t;
 pub use comments::{MarkupTool, NoteTool, markup_tool_id};
@@ -132,6 +134,8 @@ pub struct ToolContext<'a> {
     pub action: Option<ToolAction>,
     /// The colour of new sticky notes.
     pub note_color: [u8; 3],
+    /// How the chosen shape tool draws new shapes.
+    pub shape_style: ShapeStyle,
     /// The document is being printed: nothing may change.
     pub locked: bool,
     /// The comments the Comments pane read from the file, while the document has no edit session
@@ -517,7 +521,7 @@ fn word_around(text: &PageText, at: usize) -> (usize, usize) {
 
 /// All tools, in the order of the toolbar. The first one is used for an unknown id.
 pub fn all() -> Vec<Box<dyn Tool>> {
-    vec![
+    let mut tools: Vec<Box<dyn Tool>> = vec![
         Box::new(HandTool::default()),
         Box::new(SelectTextTool),
         Box::new(TypewriterTool),
@@ -526,7 +530,11 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(MarkupTool::new(MarkupKind::StrikeOut)),
         Box::new(NoteTool::default()),
         Box::new(links::LinkTool::default()),
-    ]
+    ];
+    for kind in ShapeKind::ALL {
+        tools.push(Box::new(shapes::ShapeTool::new(kind)));
+    }
+    tools
 }
 
 /// The tool with `id` among `tools` (not empty).
@@ -574,6 +582,7 @@ mod tests {
                 pages: &[],
                 action: None,
                 note_color: [0; 3],
+                shape_style: ShapeStyle::default(),
                 locked: false,
                 listed: None,
             };
@@ -628,6 +637,7 @@ mod tests {
                 pages: &[],
                 action: None,
                 note_color: [0; 3],
+                shape_style: ShapeStyle::default(),
                 locked: false,
                 listed: None,
             };
@@ -667,6 +677,7 @@ mod tests {
                 pages: &[],
                 action: None,
                 note_color: [0; 3],
+                shape_style: ShapeStyle::default(),
                 locked: false,
                 listed: None,
             };
@@ -798,6 +809,7 @@ mod tests {
             pages: &[],
             action: None,
             note_color: [0; 3],
+            shape_style: ShapeStyle::default(),
             locked: false,
             listed: None,
         };
