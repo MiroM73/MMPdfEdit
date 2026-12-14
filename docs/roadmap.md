@@ -148,7 +148,7 @@ A reader that does not follow links is missing the most visible basic function, 
 | 4 | #95 | Bookmarks: import / export as a text outline, expand / collapse | pure parser / writer; also feeds #85 | no | done |
 | 5 | #96 | Links: create and edit (Add Links tool, links from URLs in the text) | `/Link` annotations through the edit session | no | done |
 
-## Phase 7 – More comment tools
+## Phase 7 – More comment tools (done, not released yet)
 The Comment tab gets the annotation kinds the owner knows from PDF-XChange. One shape / style base is built once (#97) and reused.
 
 | Order | Issue | What | Approach | Advisor | Status |
