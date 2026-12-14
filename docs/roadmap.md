@@ -137,7 +137,7 @@ Small things the owner found while using the program, and the follow-ups of #87 
 | 3 | #92 | Tab menu: close others / to the right, tab title style, copy file, move to trash | reuse `dialogs/unsaved.rs`; *Move to New Window* waits for #86 | no | done |
 | 4 | #86 | Animate moving a tab (reorder) | gap slides open, ghost, Escape, setting, reduce motion | no | done; detaching into a window split off as #130 (needs the multi-window architecture, with #114) |
 
-## Phase 6 – Links and bookmarks (done, not released yet)
+## Phase 6 – Links and bookmarks (done, released in v0.10.0; drag and drop in the review window of #85 moved to #131)
 A reader that does not follow links is missing the most visible basic function, so **#93 comes first**.
 
 | Order | Issue | What | Approach | Advisor | Status |
