@@ -371,3 +371,123 @@ mod tests {
         assert_eq!(here, p(20));
     }
 }
+
+/// A web address found in the text of a page (#96): the address and the boxes of its lines.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoundUrl {
+    pub uri: String,
+    pub rects: Vec<TextRect>,
+}
+
+/// The web addresses of a page text: `http://`, `https://` and `www.` at the start of a word, up
+/// to a space; punctuation at the end (`.,;:!?` and quotes) and an unbalanced `)` / `]` are not
+/// part of it. An address goes on to the next line only where the engine joined a word divided
+/// at the line end (`LINE_HYPHEN`, dropped). `www.x` becomes `http://www.x`.
+pub fn find_urls(text: &super::text::PageText) -> Vec<FoundUrl> {
+    use super::text::LINE_HYPHEN;
+    let chars = &text.chars;
+    let lower: Vec<char> = chars.iter().map(|c| c.ch.to_ascii_lowercase()).collect();
+    let starts_with = |at: usize, s: &str| {
+        s.chars()
+            .enumerate()
+            .all(|(k, c)| lower.get(at + k) == Some(&c))
+    };
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let word_start =
+            i == 0 || !(lower[i - 1].is_alphanumeric() || matches!(lower[i - 1], '/' | '.' | '@'));
+        let scheme = ["https://", "http://", "www."]
+            .into_iter()
+            .find(|s| starts_with(i, s));
+        let Some(scheme) = scheme.filter(|_| word_start) else {
+            i += 1;
+            continue;
+        };
+        // The characters of the address (indexes into the page), the hyphen marker skipped.
+        let mut taken: Vec<usize> = Vec::new();
+        let mut j = i;
+        while j < chars.len() {
+            let c = chars[j].ch;
+            if c == LINE_HYPHEN {
+                j += 1;
+                continue;
+            }
+            if c.is_whitespace() || c.is_control() || matches!(c, '<' | '>' | '"' | '{' | '}') {
+                break;
+            }
+            taken.push(j);
+            j += 1;
+        }
+        // Punctuation at the end, and brackets that close nothing of the address.
+        while let Some(&last) = taken.last() {
+            let c = chars[last].ch;
+            let text: String = taken.iter().map(|&k| chars[k].ch).collect();
+            let unbalanced = |open: char, close: char| {
+                c == close && text.matches(open).count() < text.matches(close).count()
+            };
+            if matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '\'' | '’' | '”')
+                || unbalanced('(', ')')
+                || unbalanced('[', ']')
+            {
+                taken.pop();
+            } else {
+                break;
+            }
+        }
+        let uri: String = taken.iter().map(|&k| chars[k].ch).collect();
+        // Something after the scheme, with a dot in a www. address.
+        if uri.chars().count() > scheme.len() + 2 && (scheme != "www." || uri[4..].contains('.')) {
+            let (first, last) = (taken[0], *taken.last().unwrap_or(&taken[0]));
+            let rects = text
+                .lines(first, last)
+                .into_iter()
+                .map(|l| l.rect)
+                .collect();
+            let uri = if scheme == "www." {
+                format!("http://{uri}")
+            } else {
+                uri
+            };
+            out.push(FoundUrl { uri, rects });
+        }
+        i = j.max(i + 1);
+    }
+    out
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::*;
+    use crate::pdf::text::sample;
+
+    fn uris(text: &str) -> Vec<String> {
+        find_urls(&sample(text))
+            .into_iter()
+            .map(|f| f.uri)
+            .collect()
+    }
+
+    #[test]
+    fn web_addresses_in_the_text() {
+        assert_eq!(
+            uris("See https://example.com/a?b=1, or www.x.sk. (http://y.org/z_(1)) end."),
+            vec![
+                "https://example.com/a?b=1",
+                "http://www.x.sk",
+                "http://y.org/z_(1)",
+            ]
+        );
+        assert_eq!(
+            uris("mail me: a@www.x.sk, http:// alone, www.nodot"),
+            Vec::<String>::new()
+        );
+        assert_eq!(uris("HTTPS://X.SK!"), vec!["HTTPS://X.SK"]);
+        // Divided at the line end.
+        let joined = format!("https://exam{}ple.com/x", crate::pdf::text::LINE_HYPHEN);
+        assert_eq!(uris(&joined), vec!["https://example.com/x"]);
+        let found = find_urls(&sample("go https://a.sk now"));
+        assert_eq!(found[0].rects.len(), 1);
+        assert_eq!(found[0].rects[0].x0, 30.0);
+    }
+}

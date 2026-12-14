@@ -106,3 +106,17 @@ check box (unchecked ones are left out, their children move up), an editable tit
 found on it). *Add Bookmarks* replaces the bookmarks of the document, or adds them after the existing
 ones; it is one Undo step. A bookmark from a heading goes to the heading itself, not only to its page.
 When pages are deleted or moved while the window is open, it asks to generate again.
+
+## Making and changing links (issue #96)
+
+| What | How |
+|------|-----|
+| **Draw a link** | Comment → *Link*, then drag a rectangle on the page; a window asks where it leads: a page (a chosen page, or the place in view now), a web or e-mail address (only `http`, `https`, `www.`, `mailto:`), or a PDF file (*Browse…*; kept relative to the document's folder when it is in it) |
+| **Change a link** | with the Link tool: click selects it (all links of the page are outlined), drag moves it, drag a corner resizes it, double click opens its window, Delete removes it |
+| **Link the web addresses of the text** | Comment → *Link Web Addresses*: every `http://`, `https://` and `www.` address of every page gets a link, unless a link is already there – running it again adds nothing. Dots, commas and brackets after an address are not part of it |
+| **See where the links are** | View → *Link Borders* outlines every link |
+
+Every change is one Undo step and is saved with the document. A link drawn here has no visible
+frame in other programs. Links that do something the program does not change (a script, starting a
+program) can be moved, resized and deleted, but their action stays. A link marked with quad points
+(some programs make them over several lines of text) can only be deleted.

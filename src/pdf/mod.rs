@@ -233,6 +233,11 @@ pub trait PdfBackend {
         Ok(styles::PageStyles::default())
     }
 
+    /// The web addresses in the text of a page (#96).
+    fn page_urls(&mut self, doc: DocId, page: usize) -> Result<Vec<links::FoundUrl>, PdfError> {
+        Ok(links::find_urls(&self.page_text(doc, page)?))
+    }
+
     /// The links of a page with their targets (#93); empty without any. Capped at
     /// [`links::MAX_PAGE_LINKS`].
     fn page_links(&mut self, _doc: DocId, _page: usize) -> Result<Vec<links::PageLink>, PdfError> {

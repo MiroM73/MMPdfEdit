@@ -21,6 +21,8 @@ impl App {
             underline: self.cfg.tool == "underline",
             strikeout: self.cfg.tool == "strikeout",
             sticky_note: self.cfg.tool == "sticky_note",
+            link_tool: self.cfg.tool == "link",
+            link_borders: self.cfg.link_borders,
             can_save: self
                 .doc()
                 .is_some_and(|d| d.edit.unsaved() && !self.saving.busy(d.id)),
@@ -90,6 +92,18 @@ impl App {
             Action::NavBack => self.nav_back(),
             Action::NavForward => self.nav_forward(),
             Action::AddBookmark => self.add_bookmark(ctx),
+            Action::LinkTool => {
+                self.set_tool("link");
+                // The links of the file are known once it is prepared for editing.
+                if let Some(id) = self.doc().map(|d| d.id) {
+                    self.prepare_session(id);
+                }
+            }
+            Action::LinkUrls => self.start_link_urls(),
+            Action::LinkBorders => {
+                self.cfg.link_borders = !self.cfg.link_borders;
+                self.cfg_dirty = true;
+            }
             Action::ImportBookmarks => self.open_bookmark_import(),
             Action::GenerateBookmarks => self.open_bookmark_gen(),
             Action::CopyBookmarks => self.copy_bookmarks(ctx),

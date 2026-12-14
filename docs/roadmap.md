@@ -137,7 +137,7 @@ Small things the owner found while using the program, and the follow-ups of #87 
 | 3 | #92 | Tab menu: close others / to the right, tab title style, copy file, move to trash | reuse `dialogs/unsaved.rs`; *Move to New Window* waits for #86 | no | done |
 | 4 | #86 | Animate moving a tab (reorder) | gap slides open, ghost, Escape, setting, reduce motion | no | done; detaching into a window split off as #130 (needs the multi-window architecture, with #114) |
 
-## Phase 6 – Links and bookmarks
+## Phase 6 – Links and bookmarks (done, not released yet)
 A reader that does not follow links is missing the most visible basic function, so **#93 comes first**.
 
 | Order | Issue | What | Approach | Advisor | Status |
@@ -146,7 +146,7 @@ A reader that does not follow links is missing the most visible basic function, 
 | 2 | #94 | Bookmarks: edit the outline (add, rename, delete, move, indent) | `EditOp::Outline`; pane menu + drag and drop; *Add Bookmark* for the page menu | yes – outline in the edit layer, page ops | done |
 | 3 | #85 | Generate bookmarks automatically (headings by font size, table of contents, per page) | pure analysis on the worker; review window; applies through #94 | yes – heuristics | done (drag and drop in the review window: #131) |
 | 4 | #95 | Bookmarks: import / export as a text outline, expand / collapse | pure parser / writer; also feeds #85 | no | done |
-| 5 | #96 | Links: create and edit (Add Links tool, links from URLs in the text) | `/Link` annotations through the edit session | no | open (needs #93) |
+| 5 | #96 | Links: create and edit (Add Links tool, links from URLs in the text) | `/Link` annotations through the edit session | no | done |
 
 ## Phase 7 – More comment tools
 The Comment tab gets the annotation kinds the owner knows from PDF-XChange. One shape / style base is built once (#97) and reused.

@@ -518,6 +518,7 @@ impl App {
                 Response::PageStyles { doc, page, result } => {
                     self.styles_received(doc, page, result)
                 }
+                Response::PageUrls { doc, page, result } => self.urls_received(doc, page, result),
                 Response::AnnotCount { doc, page, result } => {
                     self.annotation_counted(doc, page, result)
                 }

@@ -27,25 +27,9 @@ impl EditSession {
         for node in nodes {
             match node.target {
                 OutlineTarget::At { slot, y } => {
-                    if slot >= self.pages.len() {
-                        return Err(EditError::NoSuchTarget);
-                    }
-                    let geometry = self.shown_geometry(slot);
-                    let (x, top) = geometry.to_user(0.0, y.max(0.0));
-                    // On a page turned by a quarter the top of the view is an edge of x.
-                    let left = matches!(
-                        geometry.rotate,
-                        crate::pdf::annot::Rotation::Quarter
-                            | crate::pdf::annot::Rotation::ThreeQuarters
-                    )
-                    .then_some(x);
                     node.target = OutlineTarget::Page {
                         slot,
-                        view: outline::DestView::Xyz {
-                            left,
-                            top: Some(top),
-                            zoom: None,
-                        },
+                        view: self.settle_at(slot, y)?,
                     };
                 }
                 OutlineTarget::Page { slot, .. } if slot >= self.pages.len() => {
@@ -56,6 +40,27 @@ impl EditSession {
             self.settle_targets(&mut node.children)?;
         }
         Ok(())
+    }
+
+    /// A place of a page as shown (`y` view points from its top) as the `/XYZ` view of a
+    /// destination (zoom inherited); shared by bookmarks and links (#94, #96).
+    pub(super) fn settle_at(&self, slot: PageId, y: f32) -> Result<outline::DestView, EditError> {
+        if slot >= self.pages.len() {
+            return Err(EditError::NoSuchTarget);
+        }
+        let geometry = self.shown_geometry(slot);
+        let (x, top) = geometry.to_user(0.0, y.max(0.0));
+        // On a page turned by a quarter the top of the view is an edge of x.
+        let left = matches!(
+            geometry.rotate,
+            crate::pdf::annot::Rotation::Quarter | crate::pdf::annot::Rotation::ThreeQuarters
+        )
+        .then_some(x);
+        Ok(outline::DestView::Xyz {
+            left,
+            top: Some(top),
+            zoom: None,
+        })
     }
 
     /// The page a slot stands for now: itself while it is shown, else the page that replaced it

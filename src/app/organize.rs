@@ -170,6 +170,7 @@ impl App {
         // A copy or a mark of the old numbering would wait for answers that never come.
         self.copy_closed(id);
         self.bookmark_gen_pages_changed(id);
+        self.link_urls_pages_changed(id);
         // A search over all documents must not wait for this one.
         self.find_all_closed(id);
         if active && searching && self.find_open {

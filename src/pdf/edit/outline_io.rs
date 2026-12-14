@@ -102,6 +102,29 @@ pub fn view_objects(view: &DestView) -> Vec<Object> {
     }
 }
 
+/// A destination of the file (an array, or the name of one) as a page slot and its view; the
+/// links of a page use the reader of the outline (#96).
+pub fn resolve_dest(
+    doc: &Document,
+    dest: &Object,
+    slot_of: &HashMap<ObjectId, PageId>,
+    pages: usize,
+) -> Option<(PageId, DestView)> {
+    let mut reader = Reader {
+        doc,
+        slot_of,
+        pages,
+        seen: HashSet::new(),
+        budget: 1,
+        numbered: HashSet::new(),
+        numbering: false,
+    };
+    match reader.dest(dest)? {
+        OutlineTarget::Page { slot, view } => Some((slot, view)),
+        _ => None,
+    }
+}
+
 /// What the file has for one item: its target and title as read, and whether its page is given
 /// by number (a number goes stale when the pages are reordered, a page object does not).
 #[derive(Clone, Debug, PartialEq)]

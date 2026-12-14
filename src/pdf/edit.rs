@@ -19,7 +19,7 @@ use lopdf::{
     Dictionary, Document, IncrementalDocument, LoadOptions, Object, ObjectId, xref::XrefRecovery,
 };
 
-use crate::pdf::annot::{Access, Annot, PageGeometry};
+use crate::pdf::annot::{Access, Annot, LinkDest, PageGeometry};
 use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance};
 use crate::pdf::edit_parse as parse;
 use crate::pdf::form_ap;
@@ -30,6 +30,7 @@ mod fields;
 mod import;
 mod info;
 mod labels;
+mod links;
 mod ocrlayer;
 pub mod outline;
 mod outline_io;
@@ -979,6 +980,21 @@ impl EditSession {
                 // Never drawn by us.
                 Annot::Other(_) if !comment_only => return Err(EditError::NotEditable),
                 Annot::Other(_) => {}
+                Annot::Link(link) => {
+                    if link.rect.is_empty() {
+                        return Err(EditError::NoSuchTarget);
+                    }
+                    match link.target {
+                        LinkDest::At { slot, y } => {
+                            let view = self.settle_at(slot, y)?;
+                            link.target = LinkDest::Page { slot, view };
+                        }
+                        LinkDest::Page { slot, .. } if slot >= self.pages.len() => {
+                            return Err(EditError::NoSuchTarget);
+                        }
+                        _ => {}
+                    }
+                }
             }
         }
         let now = SystemTime::now();
@@ -1258,6 +1274,7 @@ impl EditSession {
                 }
                 // `apply` lets only its comment change.
                 Annot::Other(_) => return Err(EditError::NotEditable),
+                Annot::Link(link) => self.link_dictionary(entry, link, page),
             };
             update.set_object(ids[&key], dict);
         }
@@ -1527,3 +1544,7 @@ mod list_tests;
 #[cfg(test)]
 #[path = "edit_outline_tests.rs"]
 mod outline_tests;
+
+#[cfg(test)]
+#[path = "edit_link_tests.rs"]
+mod link_tests;

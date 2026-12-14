@@ -123,6 +123,10 @@ pub enum Action {
     NavForward,
     /// A bookmark for the place in view (#94).
     AddBookmark,
+    /// The Link tool, links to the web addresses of the text, link borders (#96).
+    LinkTool,
+    LinkUrls,
+    LinkBorders,
     /// Bookmarks as text (#95).
     ImportBookmarks,
     /// Generate bookmarks from headings, a table of contents or the pages (#85).
@@ -181,6 +185,10 @@ pub struct CommandState {
     pub strikeout: bool,
     /// The Sticky Note tool is active.
     pub sticky_note: bool,
+    /// The Link tool is active (#96).
+    pub link_tool: bool,
+    /// View → Show Link Borders is on.
+    pub link_borders: bool,
     /// The document has changes that are not saved (and no save is on its way).
     pub can_save: bool,
     /// The permissions of the document allow changing its pages (#16).
@@ -352,6 +360,14 @@ fn is_strikeout(s: &CommandState) -> bool {
 
 fn is_sticky_note(s: &CommandState) -> bool {
     s.sticky_note
+}
+
+fn is_link_tool(s: &CommandState) -> bool {
+    s.link_tool
+}
+
+fn has_link_borders(s: &CommandState) -> bool {
+    s.link_borders
 }
 
 fn can_save(s: &CommandState) -> bool {
@@ -608,6 +624,28 @@ pub const COMMANDS: &[Command] = &[
         Action::StickyNoteTool,
     ),
     cmd(
+        "tool.link",
+        "tool.link",
+        "link",
+        Tab::Comment,
+        "group.links",
+        None,
+        can_add_bookmark,
+        Some(is_link_tool),
+        Action::LinkTool,
+    ),
+    cmd(
+        "link.add_urls",
+        "link.add_urls",
+        "link_urls",
+        Tab::Comment,
+        "group.links",
+        None,
+        can_add_bookmark,
+        None,
+        Action::LinkUrls,
+    ),
+    cmd(
         "tool.highlight",
         "tool.highlight",
         "highlight",
@@ -851,6 +889,17 @@ pub const COMMANDS: &[Command] = &[
         has_document,
         Some(is_highlight_fields),
         Action::HighlightFields,
+    ),
+    cmd(
+        "view.link_borders",
+        "view.link_borders",
+        "link",
+        Tab::View,
+        "group.page_display",
+        None,
+        always,
+        Some(has_link_borders),
+        Action::LinkBorders,
     ),
     cmd(
         "view.side_pane",

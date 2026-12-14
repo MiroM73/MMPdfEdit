@@ -23,10 +23,10 @@ const DEFAULT_MEDIA: UserRect = UserRect {
 
 // Annotation flags (ISO 32000-1, table 165).
 pub(crate) const HIDDEN: i64 = 2;
-const NO_ROTATE: i64 = 16;
+pub(crate) const NO_ROTATE: i64 = 16;
 pub(crate) const NO_VIEW: i64 = 32;
-const READ_ONLY: i64 = 64;
-const LOCKED: i64 = 128;
+pub(crate) const READ_ONLY: i64 = 64;
+pub(crate) const LOCKED: i64 = 128;
 const LOCKED_CONTENTS: i64 = 512;
 
 /// The object itself, following references. `None` for a dangling one.

@@ -21,6 +21,18 @@ pub(super) struct Scanner {
     keys: HashMap<ObjectId, AnnotKey>,
     replies: Vec<(AnnotKey, ObjectId)>,
     pub(super) next_key: AnnotKey,
+    /// The links of the file (#96), numbered after every other annotation once all pages are
+    /// known (their destinations name pages); `None`: links get no key (inserted pages).
+    links: Option<Vec<PendingLink>>,
+}
+
+/// A link waiting for its key: page slot, place in `/Annots`, object, dictionary, page geometry.
+struct PendingLink {
+    slot: usize,
+    at: usize,
+    id: Option<ObjectId>,
+    dict: lopdf::Dictionary,
+    geometry: PageGeometry,
 }
 
 impl Scanner {
@@ -30,6 +42,7 @@ impl Scanner {
             keys: HashMap::new(),
             replies: Vec::new(),
             next_key,
+            links: None,
         }
     }
 
@@ -46,6 +59,18 @@ impl Scanner {
                 continue;
             };
             let object_id = object.as_reference().ok();
+            if let Some(links) = self.links.as_mut()
+                && dict.get(b"Subtype").and_then(|o| o.as_name()).ok() == Some(&b"Link"[..])
+            {
+                links.push(PendingLink {
+                    slot,
+                    at,
+                    id: object_id,
+                    dict: dict.clone(),
+                    geometry,
+                });
+                continue;
+            }
             let is_widget =
                 dict.get(b"Subtype").and_then(|o| o.as_name()).ok() == Some(&b"Widget"[..]);
             let parsed = if is_widget {
@@ -93,6 +118,38 @@ impl Scanner {
         }
     }
 
+    /// Numbers the links collected by [`Self::page`] (#96), after all other annotations, so the
+    /// keys of comments and fields are those they always had.
+    fn number_links(&mut self, doc: &Document, slot_of: &HashMap<ObjectId, usize>, pages: usize) {
+        for link in self.links.take().unwrap_or_default() {
+            let Some((annot, access)) =
+                super::links::read_link(doc, &link.dict, link.slot, link.geometry, slot_of, pages)
+            else {
+                continue;
+            };
+            let key = self.next_key;
+            self.next_key += 1;
+            self.entries.insert(
+                key,
+                Entry {
+                    page: link.slot,
+                    slot: Some(Slot {
+                        index: link.at,
+                        id: link.id,
+                        dict: link.dict,
+                    }),
+                    original: Some(annot.clone()),
+                    current: Some(annot),
+                    access,
+                    meta: Meta::default(),
+                    name: String::new(),
+                    modified: String::new(),
+                    turn: 0,
+                },
+            );
+        }
+    }
+
     /// Links the replies to their parents; the entries.
     pub(super) fn finish(mut self) -> BTreeMap<AnnotKey, Entry> {
         let parents: HashMap<AnnotKey, AnnotKey> = self
@@ -122,6 +179,7 @@ impl Scanner {
 pub(super) fn scan(doc: &Document) -> Result<(Vec<Page>, BTreeMap<AnnotKey, Entry>), EditError> {
     let mut pages = Vec::new();
     let mut scanner = Scanner::new(1);
+    scanner.links = Some(Vec::new());
     for (index, id) in doc.get_pages().into_values().enumerate() {
         let dict = doc
             .get_dictionary(id)
@@ -143,5 +201,11 @@ pub(super) fn scan(doc: &Document) -> Result<(Vec<Page>, BTreeMap<AnnotKey, Entr
             array,
         });
     }
+    let slot_of: HashMap<ObjectId, usize> = pages
+        .iter()
+        .enumerate()
+        .map(|(slot, p)| (p.id, slot))
+        .collect();
+    scanner.number_links(doc, &slot_of, pages.len());
     Ok((pages, scanner.finish()))
 }

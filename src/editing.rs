@@ -15,6 +15,7 @@ use crate::undo::{Cost, UndoStack};
 
 mod comments;
 mod fields;
+mod links;
 mod textbox;
 pub use comments::{
     COLORS, CommentDraft, CommentOp, CommentRef, NoteClick, commentable, markups, recolorable,
@@ -59,6 +60,12 @@ impl Cost for Step {
             Some(Annot::Note(note)) => note.comment.len(),
             Some(Annot::Other(other)) => other.comment.len() + other.subtype.len(),
             Some(Annot::Field(field)) => field.value.len() + field.font.len(),
+            Some(Annot::Link(link)) => match &link.target {
+                crate::pdf::annot::LinkDest::Uri(s) | crate::pdf::annot::LinkDest::File(s) => {
+                    s.len()
+                }
+                _ => 0,
+            },
             None => 0,
         };
         let changes: usize = self

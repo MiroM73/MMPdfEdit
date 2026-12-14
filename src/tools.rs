@@ -18,7 +18,8 @@ use crate::pdf::edit::AnnotKey;
 use crate::pdf::edit::Listing;
 
 mod comments;
-use crate::pdf::text::PageText;
+pub mod links;
+use crate::pdf::text::{PageText, TextRect};
 use crate::t;
 pub use comments::{MarkupTool, NoteTool, markup_tool_id};
 
@@ -153,6 +154,12 @@ pub enum ToolAction {
     Command(crate::commands::Action),
     /// Follow the link at this point (#93).
     FollowLink(PagePos),
+    /// Open the window of a link (#96): a new one drawn at `rect`, or the link `key`.
+    LinkWindow {
+        key: Option<AnnotKey>,
+        page: usize,
+        rect: TextRect,
+    },
 }
 
 /// Converts a position on a page to the screen (`None` = the page is not in view); supplied by the
@@ -518,6 +525,7 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(MarkupTool::new(MarkupKind::Underline)),
         Box::new(MarkupTool::new(MarkupKind::StrikeOut)),
         Box::new(NoteTool::default()),
+        Box::new(links::LinkTool::default()),
     ]
 }
 

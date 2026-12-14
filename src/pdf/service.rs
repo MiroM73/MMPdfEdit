@@ -235,6 +235,17 @@ impl PdfService {
         cancel
     }
 
+    /// Asks for the web addresses of a page (Background priority).
+    pub fn page_urls(&self, doc: DocId, page: usize) -> CancelToken {
+        let cancel = CancelToken::default();
+        self.send(
+            Request::PageUrls { doc, page },
+            Priority::Background,
+            cancel.clone(),
+        );
+        cancel
+    }
+
     /// Asks whether a page has comments (see [`Request::AnnotCount`]).
     pub fn annotation_count(&self, doc: DocId, page: usize) {
         self.send(
@@ -671,6 +682,11 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             doc: *doc,
             page: *page,
             result: b.page_styles(*doc, *page),
+        }),
+        Request::PageUrls { doc, page } => Some(Response::PageUrls {
+            doc: *doc,
+            page: *page,
+            result: b.page_urls(*doc, *page),
         }),
         Request::AnnotCount { doc, page } => Some(Response::AnnotCount {
             doc: *doc,

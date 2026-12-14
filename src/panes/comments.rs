@@ -187,6 +187,7 @@ fn kind(row: &Row) -> String {
         Annot::Note(_) => t!("comments.kind.note"),
         Annot::Other(o) => o.subtype.clone(),
         Annot::Field(f) => f.name.clone(),
+        Annot::Link(_) => String::new(),
     }
 }
 
@@ -234,7 +235,7 @@ impl SidePane for Comments {
                     let refs = listing
                         .annots
                         .iter()
-                        .filter(|l| !matches!(l.annot, Annot::Field(_)))
+                        .filter(|l| l.annot.is_comment())
                         .map(|l| CommentRef {
                             key: l.key,
                             annot: &l.annot,

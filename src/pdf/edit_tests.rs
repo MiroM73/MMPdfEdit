@@ -149,7 +149,7 @@ pub(super) fn encrypted_with(
 
 /// A file written by hand: a classic table, optionally with free entries at its end, and the
 /// annotations of page 1 given as the source of the `/Annots` value.
-fn by_hand(annots: &str, objects: &[&str], free: usize) -> Vec<u8> {
+pub(super) fn by_hand(annots: &str, objects: &[&str], free: usize) -> Vec<u8> {
     let page = format!("<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]{annots}>>");
     let mut bodies = vec![
         "<</Type/Catalog/Pages 2 0 R>>",
@@ -796,6 +796,7 @@ fn every_kind_of_comment_is_listed() {
                 Annot::Note(_) => "note",
                 Annot::Other(o) => &o.subtype,
                 Annot::Field(_) => "field",
+                Annot::Link(_) => "link",
             };
             (kind, l.access)
         })
@@ -813,8 +814,12 @@ fn every_kind_of_comment_is_listed() {
             ("Square", Access::Delete),
             ("note", Access::Full),
             ("note", Access::Full),
+            // A link gets a key too (#96), after every comment: their keys stay as they were.
+            ("link", Access::Full),
         ]
     );
+    let keys: Vec<AnnotKey> = listed.iter().map(|l| l.key).collect();
+    assert_eq!(keys, (1..=11).collect::<Vec<_>>());
     let first = &listed[0];
     assert_eq!(first.meta.author, "Reviewer");
     assert_eq!(first.meta.modified, "D:20260102030405Z");

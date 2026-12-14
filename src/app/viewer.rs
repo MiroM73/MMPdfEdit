@@ -305,6 +305,7 @@ impl App {
         let style = self.typing.style.as_ref();
         let locked = self.print_job.as_ref().is_some_and(|j| j.doc() == doc.id);
         let note_color = self.cfg.note_color;
+        let link_borders = self.cfg.link_borders;
         let editor = &mut self.typing.editor;
         let form_look = forms::FormLook {
             highlight: self.cfg.highlight_fields,
@@ -434,9 +435,23 @@ impl App {
                 },
             );
             search::text_layer(doc, ui, &on_screen_pages, tool.uses_text(), pdf);
-            if tool.follows_links() {
+            if tool.follows_links() || link_borders {
                 for p in &on_screen_pages {
                     links::want_links(doc, pdf, p.page);
+                }
+            }
+            // View → Show Link Borders (#96).
+            if link_borders {
+                let stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(40, 110, 230));
+                for p in &on_screen_pages {
+                    for link in doc.links.on_page(p.page) {
+                        let r = egui::Rect::from_min_max(
+                            p.rect.min + egui::vec2(link.rect.x0, link.rect.y0) * p.scale,
+                            p.rect.min + egui::vec2(link.rect.x1, link.rect.y1) * p.scale,
+                        );
+                        ui.painter()
+                            .rect_stroke(r, 0.0, stroke, egui::StrokeKind::Inside);
+                    }
                 }
             }
             forms::layer(ui, doc, &on_screen_pages, &form_look);
@@ -517,6 +532,9 @@ impl App {
             Some(tools::ToolAction::PickListed(at)) => self.pick_listed(at),
             Some(tools::ToolAction::Command(command)) => self.run_action(ui.ctx(), command),
             Some(tools::ToolAction::FollowLink(at)) => self.follow_link(at),
+            Some(tools::ToolAction::LinkWindow { key, page, rect }) => {
+                self.open_link_window(key, page, rect)
+            }
             None => {}
         }
     }

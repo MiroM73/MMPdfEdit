@@ -176,6 +176,35 @@ pub enum Annot {
     Other(Other),
     /// A widget of a form field (#15). Not a comment: the Comments pane does not list it.
     Field(Field),
+    /// A link (#96). Not a comment either.
+    Link(LinkAnnot),
+}
+
+/// A link on a page: its area (view coordinates) and where it leads.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinkAnnot {
+    pub page: usize,
+    pub rect: TextRect,
+    pub target: LinkDest,
+}
+
+/// Where a link leads, as the session keeps it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LinkDest {
+    /// A page of the document (its slot in the session) and the view on it, as the file has it.
+    Page {
+        slot: usize,
+        view: crate::pdf::edit::outline::DestView,
+    },
+    /// A new target: a place of the page as shown (`y` in view points), settled by the session
+    /// into `Page` (`/XYZ`, zoom inherited).
+    At { slot: usize, y: f32 },
+    /// A web or mail address (`/URI`).
+    Uri(String),
+    /// Another PDF file (`/GoToR`), as written: relative to the folder of the document.
+    File(String),
+    /// An action this program does not change (JavaScript, launch, named …): kept as it is.
+    Kept,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -315,6 +344,7 @@ impl Annot {
             Self::Note(note) => note.page,
             Self::Other(other) => other.page,
             Self::Field(field) => field.page,
+            Self::Link(link) => link.page,
         }
     }
 
@@ -326,6 +356,7 @@ impl Annot {
             Self::Note(note) => note.page = page,
             Self::Other(other) => other.page = page,
             Self::Field(field) => field.page = page,
+            Self::Link(link) => link.page = page,
         }
     }
 
@@ -336,7 +367,7 @@ impl Annot {
             Self::Markup(markup) => &markup.comment,
             Self::Note(note) => &note.comment,
             Self::Other(other) => &other.comment,
-            Self::Field(_) => "",
+            Self::Field(_) | Self::Link(_) => "",
         }
     }
 
@@ -350,7 +381,7 @@ impl Annot {
                 Self::Markup(markup) => markup.comment.clear(),
                 Self::Note(note) => note.comment.clear(),
                 Self::Other(other) => other.comment.clear(),
-                Self::Field(_) => {}
+                Self::Field(_) | Self::Link(_) => {}
             }
             annot
         };
@@ -364,6 +395,7 @@ impl Annot {
             Self::Note(note) => note.rect,
             Self::Other(other) => other.rect,
             Self::Field(field) => field.rect,
+            Self::Link(link) => link.rect,
             Self::Markup(markup) => {
                 let mut quads = markup.quads.iter();
                 let first = quads.next().map(|q| q.rect).unwrap_or_default();
@@ -383,7 +415,7 @@ impl Annot {
             Self::Text(text) => Some(text.color),
             Self::Markup(markup) => Some(markup.color),
             Self::Note(note) => Some(note.color),
-            Self::Other(_) | Self::Field(_) => None,
+            Self::Other(_) | Self::Field(_) | Self::Link(_) => None,
         }
     }
 
@@ -408,8 +440,16 @@ impl Annot {
     pub fn as_text(&self) -> Option<&FreeText> {
         match self {
             Self::Text(text) => Some(text),
-            Self::Markup(_) | Self::Note(_) | Self::Other(_) | Self::Field(_) => None,
+            Self::Markup(_) | Self::Note(_) | Self::Other(_) | Self::Field(_) | Self::Link(_) => {
+                None
+            }
         }
+    }
+
+    /// Whether it is a comment (the Comments pane lists it, the Hand tool picks it): not a form
+    /// field, not a link.
+    pub fn is_comment(&self) -> bool {
+        !matches!(self, Self::Field(_) | Self::Link(_))
     }
 }
 

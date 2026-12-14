@@ -12,7 +12,14 @@ use crate::pdf::edit::{AnnotKey, Stamp};
 use crate::tools::PagePos;
 
 /// The tools that pick comments on the page.
-const COMMENT_TOOLS: [&str; 5] = ["highlight", "underline", "strikeout", "sticky_note", "hand"];
+const COMMENT_TOOLS: [&str; 6] = [
+    "highlight",
+    "underline",
+    "strikeout",
+    "sticky_note",
+    "hand",
+    "link",
+];
 
 /// The file the keys of the picked comments come from: `None` for the edit session, else the file
 /// the Comments pane listed (an action with them waits for the session, #68).

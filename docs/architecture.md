@@ -1353,3 +1353,30 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   the window stale (`bookmark_gen_pages_changed` from `pages_answered`), Apply refuses a changed page state.
   Apply sends `BookmarkRequest::Generated` → `At { slot of the page, y of the heading }` → `TreeOp::Replace` (one
   Undo step, waits for the session like every outline request). Drag and drop in the review list: #131.
+
+## Making and changing links (issue #96)
+
+- **Model** (`pdf/annot.rs`): `Annot::Link(LinkAnnot { page, rect, target })`, `LinkDest::Page { slot, view }` /
+  `At { slot, y }` (settled by `apply` through `settle_at`, shared with the outline) / `Uri` / `File` (GoToR, the
+  path as written) / `Kept`. `Annot::is_comment()` is false for fields and links: the Comments pane, its listing
+  of the file and the Hand pick leave links out.
+- **Reading** (`edit/scan.rs`, `edit/links.rs`): links are **numbered in a second pass**, after every other
+  annotation of the file (their destinations need every page's slot, and the keys of comments and fields stay
+  those v0.9.0 gave them); inserted pages give their links no key. Destinations go through
+  `outline_io::resolve_dest` (explicit, named, numbered); `/A` GoTo, URI, GoToR are read, anything else is
+  `Kept`. Access: Full, `/QuadPoints` → Delete, read-only / locked → View. Both sides of the page check of the
+  worker count the whole `/Annots`, so keys for links change nothing there.
+- **Writing** (`EditSession::link_dictionary`): starts from the file's dictionary; `/Rect` (through the page
+  geometry) only when the place changed, then `/QuadPoints` is dropped; `/Border [0 0 0]` when there is no
+  border entry (the default would be a black frame); an unchanged target keeps its own `/Dest` / `/A` (a named
+  destination keeps its name), else `/Dest [page view]` without `/A`, `/A URI`, or `/A GoToR` with `/F` (a
+  `/Filespec` with `/UF` for a non-ASCII name) and `/D [0 /Fit]`. An unchanged link is not written at all.
+- **UI:** `editing/links.rs` (`links_on`, `link_at`, `all_links`, `add_links` – queued until the session is
+  ready, `change_link`); the Link tool (`tools/links.rs`: draw / move / corner resize / double click, overlay of
+  every link, Delete through the comment keys – `"link"` is one of the `COMMENT_TOOLS`); choosing it prepares
+  the edit session. `dialogs/link_props.rs` is the target window (a `ToolWindow`). *Link Web Addresses*
+  (`app/link_urls.rs`): `Request::PageUrls` per page (Background, 16 at a time; `PdfBackend::page_urls` =
+  `links::find_urls` over the page text, pure and tested), the links are added as one group once the session
+  is ready, skipping any address that overlaps a link of the file or one found before; a page operation stops
+  it. *Link Borders* (`Config::link_borders`) draws the rectangles of the #93 link cache, which it then fills
+  for the pages in view whatever the tool.

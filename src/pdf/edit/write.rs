@@ -11,7 +11,7 @@ use crate::pdf::annot::{FreeText, Markup, MarkupKind, Rotation, StickyNote, User
 use crate::pdf::markup::{NOTE_FLAGS, note_rect, quad_points};
 
 /// The dictionary to start from: the original one (keys we do not set are kept) or a new one.
-fn start(entry: &Entry, page: &PageRef) -> Dictionary {
+pub(super) fn start(entry: &Entry, page: &PageRef) -> Dictionary {
     match &entry.slot {
         Some(slot) => slot.dict.clone(),
         None => dictionary! {
@@ -48,7 +48,7 @@ fn colour_array(color: [u8; 3]) -> Vec<Object> {
     color.map(|v| Object::Real(f64::from(v) / 255.0)).to_vec()
 }
 
-fn rect_array(r: UserRect) -> Vec<Object> {
+pub(super) fn rect_array(r: UserRect) -> Vec<Object> {
     [r.x0, r.y0, r.x1, r.y1].map(Object::from).to_vec()
 }
 

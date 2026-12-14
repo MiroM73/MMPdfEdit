@@ -125,7 +125,7 @@ pub fn hit_in<'a>(
                 Annot::Note(note) if parent.is_none() => inside(note.rect, x, y).then_some(0),
                 Annot::Markup(m) => m.quads.iter().any(|q| inside(q.rect, x, y)).then_some(1),
                 Annot::Other(o) => inside(o.rect, x, y).then_some(2),
-                Annot::Note(_) | Annot::Text(_) | Annot::Field(_) => None,
+                Annot::Note(_) | Annot::Text(_) | Annot::Field(_) | Annot::Link(_) => None,
             }?;
             let b = annot.bounds();
             Some(((rank, (b.x1 - b.x0) * (b.y1 - b.y0)), key))
@@ -176,7 +176,7 @@ impl DocEdit {
     pub fn comments(&self) -> impl Iterator<Item = CommentRef<'_>> {
         self.notes
             .iter()
-            .filter(|(_, n)| !matches!(n.annot, Annot::Field(_)))
+            .filter(|(_, n)| n.annot.is_comment())
             .map(|(&key, n)| CommentRef {
                 key,
                 annot: &n.annot,
@@ -325,7 +325,7 @@ impl DocEdit {
             Annot::Markup(m) => m.comment.clone_from(&draft.text),
             Annot::Note(n) => n.comment.clone_from(&draft.text),
             Annot::Other(o) => o.comment.clone_from(&draft.text),
-            Annot::Text(_) | Annot::Field(_) => return,
+            Annot::Text(_) | Annot::Field(_) | Annot::Link(_) => return,
         }
         draft.committed = Some(draft.text.clone());
         let key = draft.key;
@@ -393,7 +393,7 @@ impl DocEdit {
     }
 
     /// Adds annotations as one step; queued until the session is ready.
-    fn add(&mut self, annots: Vec<Annot>) {
+    pub(super) fn add(&mut self, annots: Vec<Annot>) {
         if annots.is_empty() {
             return;
         }
@@ -633,7 +633,7 @@ impl DocEdit {
         match &mut after {
             Annot::Markup(m) => m.color = color,
             Annot::Note(n) => n.color = color,
-            Annot::Text(_) | Annot::Other(_) | Annot::Field(_) => return,
+            Annot::Text(_) | Annot::Other(_) | Annot::Field(_) | Annot::Link(_) => return,
         }
         if Some(&after) != self.latest(key) {
             self.change(Some(key), Some(after));

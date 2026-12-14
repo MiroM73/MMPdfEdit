@@ -50,7 +50,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [command line](docs/command-line.md): `mmpdfedit file.pdf --page N`, `--print` (silent printing), `--lang`; Help → Default app for PDF files (Windows)
 - password-protected PDFs: the tab asks for the password (asks again when it is wrong); it is never stored
 - [links](docs/links-and-bookmarks.md) (Hand / Select Text): click to follow a link to a page, a web address (asks first) or
-  another PDF; View → Previous / Next View (Alt+Left / Alt+Right)
+  another PDF; View → Previous / Next View (Alt+Left / Alt+Right); Comment → Link draws and edits links,
+  *Link Web Addresses* links the addresses of the text, View → Link Borders
 - [bookmarks](docs/links-and-bookmarks.md#editing-bookmarks-issue-94): add (Ctrl+Shift+B), rename, delete, move (drag, indent / outdent),
   set the destination; undoable, saved with the document; import / export as indented text, delete all;
   generate them from headings, the table of contents or the pages, with a review before they are added

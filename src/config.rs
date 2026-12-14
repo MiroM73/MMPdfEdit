@@ -213,6 +213,10 @@ pub struct Config {
     pub bookmark_import_window: ToolWindowState,
     /// Bookmarks → Generate Bookmarks… (#85): the window and the last options.
     pub bookmark_gen_window: ToolWindowState,
+    /// The window of a link (#96).
+    pub link_window: ToolWindowState,
+    /// View → Show Link Borders (#96).
+    pub link_borders: bool,
     pub gen_method: crate::outline_gen::Method,
     pub gen_max_levels: u8,
     pub gen_min_len: u8,
@@ -343,6 +347,8 @@ impl Default for Config {
             properties_window: ToolWindowState::default(),
             bookmark_import_window: ToolWindowState::default(),
             bookmark_gen_window: ToolWindowState::default(),
+            link_window: ToolWindowState::default(),
+            link_borders: false,
             gen_method: crate::outline_gen::Method::Headings,
             gen_max_levels: 3,
             gen_min_len: 2,

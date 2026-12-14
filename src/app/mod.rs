@@ -18,6 +18,7 @@ mod findall;
 mod findbar;
 mod folderfind;
 mod forms;
+mod link_urls;
 mod links;
 mod markup;
 mod native_window;
@@ -114,6 +115,11 @@ pub struct App {
     /// Bookmarks → Generate Bookmarks… (#85).
     bookmark_gen: Option<dialogs::GenDialog>,
     bookmark_gen_win: native_window::ToolWindow,
+    /// The window of a link of the Link tool (#96).
+    link_dialog: Option<dialogs::LinkDialog>,
+    link_win: native_window::ToolWindow,
+    /// Comment → Link Web Addresses running over the pages (#96).
+    url_job: Option<link_urls::UrlJob>,
     /// Documents closed for Move to Trash: the file is moved when the worker let go of it (#92).
     trashing: Vec<(DocId, PathBuf)>,
     print_dlg: printing::PrintDialog,
@@ -229,6 +235,9 @@ impl App {
             bookmark_import_win: native_window::ToolWindow::new("bookmarks_import"),
             bookmark_gen: None,
             bookmark_gen_win: native_window::ToolWindow::new("bookmarks_gen"),
+            link_dialog: None,
+            link_win: native_window::ToolWindow::new("link_props"),
+            url_job: None,
             trashing: Vec::new(),
             print_dlg: printing::PrintDialog::default(),
             print_job: None,
@@ -400,6 +409,7 @@ impl eframe::App for App {
         self.typewriter_frame(&ctx);
         self.comments_frame(&ctx);
         self.bookmarks_frame();
+        self.link_urls_frame();
         self.copy_selection(&ctx);
         self.open_active_tab();
         self.update_title(&ctx);
@@ -438,6 +448,7 @@ impl eframe::App for App {
         self.properties_window(&ctx);
         self.bookmark_import_window(&ctx);
         self.bookmark_gen_window(&ctx);
+        self.link_window(&ctx);
         self.find_results_window(&ctx);
         self.update_window(&ctx);
         self.poll_update(&ctx);

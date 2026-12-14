@@ -27,6 +27,11 @@ impl LinkCache {
         links::link_at(self.pages.get(&at.page)?, at.x, at.y)
     }
 
+    /// The links of a page, when they are known.
+    pub fn on_page(&self, page: usize) -> &[PageLink] {
+        self.pages.get(&page).map_or(&[], Vec::as_slice)
+    }
+
     /// Forgets everything (the pages were renumbered, or a page changed).
     pub fn clear(&mut self) {
         self.pages.clear();
