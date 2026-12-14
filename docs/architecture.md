@@ -627,7 +627,7 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
   and reported by `Font::missing`.
 - Tests use the Ubuntu font that egui carries, so they run without installed fonts (Linux CI too).
 - **Types** (`pdf/annot.rs`): session, worker protocol and UI carry `Annot` – `Text(FreeText)`, `Markup`
-  (highlight, underline, strikeout), `Note` (`/Text`) or `Other` (listed, never drawn: squiggly, shapes, ink,
+  (highlight, underline, strikeout), `Note` (`/Text`), `Shape` (#97) or `Other` (listed, never drawn: squiggly, polygons, ink,
   stamps ...) – and `Access`, what may be done with it: `Full`, `Comment`, `Delete`, `View`. A value holds only
   what the user can change; author, date and reply parent are in `Listed::meta`. Code about text boxes alone
   (appearance, editor on the page, style bar) is typed to `FreeText`.

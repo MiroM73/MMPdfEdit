@@ -794,7 +794,7 @@ fn every_kind_of_comment_is_listed() {
                     MarkupKind::StrikeOut => "strikeout",
                 },
                 Annot::Note(_) => "note",
-                Annot::Shape(_) => "Square",
+                Annot::Shape(s) => crate::pdf::shape_ap::subject(s),
                 Annot::Other(o) => &o.subtype,
                 Annot::Field(_) => "field",
                 Annot::Link(_) => "link",
@@ -812,7 +812,7 @@ fn every_kind_of_comment_is_listed() {
             ("note", Access::Full),
             ("Ink", Access::Comment),
             ("text", Access::View),
-            ("Square", Access::Delete),
+            ("Rectangle", Access::Delete),
             ("note", Access::Full),
             ("note", Access::Full),
             // A link gets a key too (#96), after every comment: their keys stay as they were.

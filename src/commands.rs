@@ -351,7 +351,8 @@ fn is_hand(s: &CommandState) -> bool {
         || s.underline
         || s.strikeout
         || s.sticky_note
-        || s.shape.is_some())
+        || s.shape.is_some()
+        || s.link_tool)
 }
 
 fn is_rectangle(s: &CommandState) -> bool {
