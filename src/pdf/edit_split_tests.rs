@@ -8,6 +8,9 @@ use super::split::{by_size, every, from_starts, ranges};
 use super::tests::saved;
 use super::*;
 use crate::print::RangeError;
+use crate::splitmerge::{
+    InputError, MergeError, MergeInput, MergeOptions, Progress, merge, page_count,
+};
 
 /// Five pages (`PART-1` … `PART-5`), a comment on page 2, and bookmarks: "Start" → page 2 with
 /// "Inside" → page 3 below it, "Web" (an address), and "Last: <end>" → page 4.
@@ -337,4 +340,26 @@ fn an_encrypted_source_asks_for_its_password_and_the_parts_stay_encrypted() {
     });
     let owned = clean_with(&book(), None, None, &forbidding).unwrap().bytes;
     assert!(!Splitter::open(&owned, None).unwrap().may_assemble());
+    assert!(!Source::open(&owned, None).unwrap().may_assemble());
+    // Merge refuses it too, or one file merged alone would lose its protection.
+    let path = std::env::temp_dir().join(format!("mmpdfedit-owned-{}.pdf", std::process::id()));
+    std::fs::write(&path, &owned).unwrap();
+    let input = MergeInput {
+        path: path.clone(),
+        ..MergeInput::default()
+    };
+    let refused = |e| matches!(e, InputError::Pdf(EditError::PagesForbidden));
+    assert!(refused(page_count(&input).unwrap_err()));
+    let merged = merge(
+        &[input],
+        MergeOptions::default(),
+        &Progress::default(),
+        &|| {},
+    );
+    std::fs::remove_file(&path).unwrap();
+    assert!(matches!(merged, Err(MergeError::Input(0, e)) if refused_ref(&e)));
+}
+
+fn refused_ref(error: &InputError) -> bool {
+    matches!(error, InputError::Pdf(EditError::PagesForbidden))
 }

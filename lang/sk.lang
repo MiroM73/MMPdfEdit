@@ -241,7 +241,7 @@ cli.meta.code = KÓD
 cli.opt.page = otvorí prvý SÚBOR na strane N (prvá strana je 1)
 cli.opt.print = vytlačí SÚBORy na predvolenej tlačiarni bez otvorenia okna a skončí (kód 0 = vytlačené, 1 = chyba, 2 = neplatný príkazový riadok)
 cli.opt.printer = tlačí na túto tlačiareň namiesto predvolenej (s --print)
-cli.opt.output = s --print: tlačí do tohto súboru namiesto na tlačiareň; s --convert: priečinok obrázkov alebo súbor .txt (jeden SÚBOR)
+cli.opt.output = pri --print: tlačiť do tohto súboru namiesto na tlačiareň (jeden SÚBOR); pri --convert: priečinok obrázkov alebo častí pri split, inak výstupný súbor
 cli.opt.lang = jazyk rozhrania len pre tento beh ({languages})
 cli.opt.help = zobrazí túto pomoc
 cli.opt.version = zobrazí verziu

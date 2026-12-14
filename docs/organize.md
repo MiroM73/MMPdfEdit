@@ -77,7 +77,8 @@ from the disk, so changes of an open document that are not saved are not include
 
 The merged file has the pages with their text, pictures, fonts and comments, as *Insert Pages* brings them.
 **Links, form fields, page labels and web-address bookmarks are not carried** (#145), signatures do
-not come along, and the new file has **no password**, also when a source has one.
+not come along, and the new file has **no password**, also when a source has one. A file
+whose permissions do not allow changing its pages cannot be merged.
 
 ## What is good to know
 

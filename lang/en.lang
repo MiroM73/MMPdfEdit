@@ -241,7 +241,7 @@ cli.meta.code = CODE
 cli.opt.page = open the first FILE at page N (the first page is 1)
 cli.opt.print = print the FILEs on the default printer without opening a window, then exit (exit code 0 = printed, 1 = error, 2 = invalid command line)
 cli.opt.printer = print on this printer instead of the default one (with --print)
-cli.opt.output = with --print: print into this file instead of to a printer; with --convert: the folder of the pictures or the .txt file (one FILE)
+cli.opt.output = with --print: print into this file instead of to a printer (one FILE); with --convert: the folder of the pictures or of the parts of split, else the file to write
 cli.opt.lang = UI language for this run only ({languages})
 cli.opt.help = show this help
 cli.opt.version = show the version

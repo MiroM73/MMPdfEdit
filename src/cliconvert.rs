@@ -8,12 +8,14 @@
 use std::path::{Path, PathBuf};
 
 use crate::export::{self, ExportError, Format, PageImage, Target};
-use crate::pdf::edit::{SplitBy, Splitter};
+use crate::pdf::edit::{EditError, SplitBy, Splitter};
 use crate::pdf::pdfium::PdfiumBackend;
 use crate::pdf::service::{PdfService, Priority, Response};
 use crate::pdf::{DocInfo, PdfError, RenderSpec};
 use crate::save::{self, Content};
-use crate::splitmerge::{self, MergeError, MergeInput, MergeOptions, Progress, SplitSpec};
+use crate::splitmerge::{
+    self, InputError, MergeError, MergeInput, MergeOptions, Progress, SplitSpec,
+};
 use crate::t;
 
 /// What to write and where.
@@ -74,6 +76,14 @@ fn same_file(a: &Path, b: &Path) -> bool {
         )
 }
 
+/// [`splitmerge::pdf_message`] for a console: a password cannot be asked for there.
+fn pdf_text(error: &EditError) -> String {
+    match error {
+        EditError::Encrypted => t!("cli.convert.password"),
+        e => splitmerge::pdf_message(e),
+    }
+}
+
 fn split(job: &Job) -> Result<String, String> {
     let by = job
         .split
@@ -84,8 +94,7 @@ fn split(job: &Job) -> Result<String, String> {
         let name = name_of(file);
         let failed = |e: String| t!("cli.convert.failed", file = name, error = e);
         let bytes = std::fs::read(file).map_err(|e| failed(e.to_string()))?;
-        let splitter =
-            Splitter::open(&bytes, None).map_err(|e| failed(splitmerge::pdf_message(&e)))?;
+        let splitter = Splitter::open(&bytes, None).map_err(|e| failed(pdf_text(&e)))?;
         if !splitter.may_assemble() {
             return Err(failed(t!("split.err.denied")));
         }
@@ -146,7 +155,10 @@ fn merge(job: &Job) -> Result<String, String> {
             MergeError::Input(i, e) => t!(
                 "cli.convert.failed",
                 file = name_of(&inputs[i].path),
-                error = splitmerge::input_message(&e)
+                error = match &e {
+                    InputError::Pdf(e) => pdf_text(e),
+                    other => splitmerge::input_message(other),
+                }
             ),
             other => splitmerge::merge_message(&other),
         },

@@ -3,7 +3,7 @@
 //! and written on threads of their own (`splitmerge`).
 
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use crate::app::document::lexical_key;
@@ -12,6 +12,10 @@ use crate::app::*;
 use crate::pdf::edit::EditError;
 use crate::save::{self, Content};
 use crate::splitmerge::{self, InputError, MergeInput, MergeOptions, Progress};
+
+/// Row ids are never used twice, not even by a later window: egui keeps the undo history of a
+/// text field under its id, and that of a password field holds the password (#73).
+static NEXT_ROW: AtomicU64 = AtomicU64::new(1);
 
 /// What is known of a file in the list.
 enum State {
@@ -42,7 +46,6 @@ struct Running {
 #[derive(Default)]
 pub(in crate::app) struct MergeDialog {
     rows: Vec<Row>,
-    next_id: u64,
     options: MergeOptions,
     error: Option<String>,
     running: Option<Running>,
@@ -82,9 +85,8 @@ fn read(ctx: &egui::Context, path: PathBuf, password: Option<String>) -> State {
 impl MergeDialog {
     fn add(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
         for path in paths {
-            self.next_id += 1;
             self.rows.push(Row {
-                id: self.next_id,
+                id: NEXT_ROW.fetch_add(1, Ordering::Relaxed),
                 state: read(ctx, path.clone(), None),
                 path,
                 range: String::new(),

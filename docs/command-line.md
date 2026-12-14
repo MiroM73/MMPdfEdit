@@ -45,7 +45,7 @@ mmpdfedit cover.pdf text.pdf --convert merge --output book.pdf --file-bookmarks
 ```
 
 `--convert` ends the run like `--print`: no message box, exit code 0 / 1 (error: the file cannot be opened – also a
-password-protected one –, no such page, page too large for the dpi; for `split` a file whose permissions forbid it) / 2 (invalid command line).
+password-protected one –, no such page, page too large for the dpi; for `split` and `merge` a file whose permissions forbid it) / 2 (invalid command line).
 
 ## Default app for PDF files (Windows)
 

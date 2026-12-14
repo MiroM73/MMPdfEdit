@@ -129,7 +129,12 @@ pub enum MergeError {
 
 fn source(input: &MergeInput) -> Result<Source, InputError> {
     let bytes = std::fs::read(&input.path).map_err(InputError::Read)?;
-    Source::open(&bytes, input.password.as_deref()).map_err(InputError::Pdf)
+    let source = Source::open(&bytes, input.password.as_deref()).map_err(InputError::Pdf)?;
+    // As Split: a file whose permissions forbid it is not taken apart.
+    if !source.may_assemble() {
+        return Err(InputError::Pdf(EditError::PagesForbidden));
+    }
+    Ok(source)
 }
 
 /// How many pages a file has (also tells whether it can be read with this password).
@@ -173,6 +178,7 @@ pub fn pdf_message(error: &EditError) -> String {
         EditError::Encrypted => t!("insert.err.password"),
         EditError::WrongPassword => t!("insert.err.wrong_password"),
         EditError::Damaged => t!("split.err.damaged"),
+        EditError::PagesForbidden => t!("split.err.denied"),
         EditError::Changed => t!("save.error.changed"),
         e => t!("insert.err.unreadable", error = format!("{e:?}")),
     }

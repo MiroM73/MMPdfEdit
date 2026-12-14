@@ -187,6 +187,11 @@ impl Source {
         Ok(Self { doc })
     }
 
+    /// Whether the permissions of a protected file allow putting its pages elsewhere.
+    pub fn may_assemble(&self) -> bool {
+        super::split::may_assemble(&self.doc)
+    }
+
     pub fn count(&self) -> usize {
         self.doc.get_pages().len()
     }

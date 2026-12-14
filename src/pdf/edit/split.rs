@@ -237,11 +237,7 @@ impl Splitter {
 
     /// Whether the permissions of an encrypted file allow taking it apart.
     pub fn may_assemble(&self) -> bool {
-        self.doc.encryption_state.as_ref().is_none_or(|state| {
-            state
-                .permissions()
-                .intersects(Permissions::ASSEMBLABLE | Permissions::MODIFIABLE)
-        })
+        may_assemble(&self.doc)
     }
 
     pub fn signatures(&self) -> usize {
@@ -368,6 +364,15 @@ impl Splitter {
         }
         out
     }
+}
+
+/// Whether the permissions of a protected file allow putting its pages elsewhere (Split, Merge).
+pub(super) fn may_assemble(doc: &Document) -> bool {
+    doc.encryption_state.as_ref().is_none_or(|state| {
+        state
+            .permissions()
+            .intersects(Permissions::ASSEMBLABLE | Permissions::MODIFIABLE)
+    })
 }
 
 fn references(object: &Object, out: &mut Vec<ObjectId>) {
