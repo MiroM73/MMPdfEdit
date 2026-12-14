@@ -911,4 +911,4 @@ filter.comments.state = Stav
 filter.comments.color = Farba
 filter.comments.clear = Zrušiť filter
 filter.comments.nothing = Filtru nezodpovedá žiadny komentár.
-comments.kind.attachment = Priložený súbor
+comments.kind.attached = Priložený súbor

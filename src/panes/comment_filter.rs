@@ -55,7 +55,7 @@ pub fn kind_key(annot: &Annot) -> &'static str {
         },
         Annot::Note(_) => "comments.kind.note",
         Annot::Stamp(_) => "comments.kind.stamp",
-        Annot::Attachment(_) => "comments.kind.attachment",
+        Annot::Attachment(_) => "comments.kind.attached",
         Annot::Shape(s) => match s.kind() {
             ShapeKind::Rectangle => "comments.kind.rectangle",
             ShapeKind::Oval => "comments.kind.oval",

@@ -617,7 +617,10 @@ fn entries(items: &[Item]) -> Vec<Entry> {
             }
             Some(Entry {
                 page: item.page,
-                kind: element_of(subtype)?,
+                kind: match item.dict.get(b"IT").and_then(Object::as_name) {
+                    Ok(b"FreeTextCallout") => "callout",
+                    _ => element_of(subtype)?,
+                },
                 author: read(b"T"),
                 text,
                 state_only,

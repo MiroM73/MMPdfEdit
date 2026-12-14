@@ -26,6 +26,7 @@ fn word(name: &str) -> String {
     let key = match name {
         "text" => "comments.kind.note",
         "freetext" => "comments.kind.text",
+        "callout" => "comments.kind.callout",
         "highlight" => "comments.kind.highlight",
         "underline" => "comments.kind.underline",
         "strikeout" => "comments.kind.strikeout",
@@ -34,7 +35,7 @@ fn word(name: &str) -> String {
         "line" => "comments.kind.line",
         "ink" => "comments.kind.pencil",
         "stamp" => "comments.kind.stamp",
-        "fileattachment" => "comments.kind.attachment",
+        "fileattachment" => "comments.kind.attached",
         "Accepted" => "comments.state.accepted",
         "Rejected" => "comments.state.rejected",
         "Cancelled" => "comments.state.cancelled",

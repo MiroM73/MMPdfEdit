@@ -911,4 +911,4 @@ filter.comments.state = State
 filter.comments.color = Colour
 filter.comments.clear = Clear
 filter.comments.nothing = No comment matches the filter.
-comments.kind.attachment = Attached file
+comments.kind.attached = Attached file

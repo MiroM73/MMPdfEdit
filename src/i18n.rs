@@ -321,6 +321,15 @@ mod tests {
     #[test]
     fn builtin_languages_are_complete() {
         let en = parse(BUILTIN[0].1);
+        // A key written twice: the later line would silently win.
+        for (code, text) in BUILTIN {
+            let mut seen = std::collections::HashSet::new();
+            for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
+                if let Some((k, _)) = line.split_once('=') {
+                    assert!(seen.insert(k.trim()), "{code}: key {k} twice");
+                }
+            }
+        }
         for (code, text) in &BUILTIN[1..] {
             let m = parse(text);
             for (k, v) in &en {
