@@ -843,3 +843,14 @@ stamp.received = Received
 stamp.paid = Paid
 stamp.copy = Copy
 stamp.checked = Checked
+
+# Clipboard (#101)
+menu.cut = Cut
+menu.paste = Paste
+menu.delete = Delete
+menu.duplicate = Duplicate
+menu.set_default = Use as default style
+group.clipboard = Clipboard
+clipboard.comment = [Comment]
+clipboard.not_here = This stamp can only be pasted into the document it comes from.
+clipboard.default_set = New comments of this kind will look like this one.

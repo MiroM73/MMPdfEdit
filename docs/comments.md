@@ -87,6 +87,22 @@ Comments**, 2000 pixels unless changed). A JPEG goes in as it is, so the file gr
 saving and opening the file again, keeps its look: it can be moved and resized, not recoloured or made
 see-through. There are no handles for a stamp with the other tools, and no rotating.
 
+## Cut, copy, paste, duplicate
+
+| To | do this |
+|----|---------|
+| copy or cut the picked comment | **Ctrl+C** / **Ctrl+X**, Home → **Clipboard**, or a right click on it |
+| paste it | **Ctrl+V** (middle of the view), or right click on the page → **Paste** (there) |
+| make a second one beside it | right click on it → **Duplicate** |
+| make a text box of text from another program | **Ctrl+V** |
+| let new ones look like this one | right click on it → **Use as default style** |
+
+A copied comment can go to another page and another document; a reply becomes a comment of its own and
+replies are not copied. A stamp that was read from a file can only be pasted into that document.
+Comments the program cannot draw again (other programs' kinds or looks) are not copied. While text is
+selected with a text tool, Ctrl+C copies the text. A short text of the comment goes to the system
+clipboard too: the program recognises its own copy by it.
+
 ## The Comments pane
 
 - **Reply** (picked comment) adds a reply and opens its text; **Set state** adds a reply that sets a review state

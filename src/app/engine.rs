@@ -8,6 +8,7 @@ use crate::view::ZoomMode;
 impl App {
     /// What the enabled predicates of the commands may look at.
     pub(in crate::app) fn command_state(&self) -> CommandState {
+        let [can_cut, can_copy, can_paste, can_delete] = self.clipboard_state();
         CommandState {
             has_document: self.doc().is_some(),
             continuous: self.cfg.view_continuous,
@@ -31,6 +32,10 @@ impl App {
                 .is_some_and(|d| d.edit.unsaved() && !self.saving.busy(d.id)),
             print_denied: self.doc().is_some_and(|d| d.print_denied),
             copy_denied: self.doc().is_some_and(|d| d.copy_denied),
+            can_cut,
+            can_copy,
+            can_paste,
+            can_delete,
             pages_allowed: self.doc().is_some_and(|d| d.edit.pages_allowed),
             can_go_back: self.doc().is_some_and(|d| d.history.can_go_back()),
             can_go_forward: self.doc().is_some_and(|d| d.history.can_go_forward()),
@@ -71,6 +76,10 @@ impl App {
             Action::EraserTool => self.set_tool("eraser"),
             Action::Stamps => self.open_stamps(),
             Action::AddImage => self.add_image(ctx),
+            Action::Cut => self.clip_cut(ctx),
+            Action::Copy => self.clip_copy(ctx),
+            Action::Paste => self.paste_clip(None),
+            Action::Delete => self.clip_delete(),
             Action::CloseTab => self.request_close_tab(self.active),
             Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::About => self.about.open(),

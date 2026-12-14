@@ -6,6 +6,7 @@ use eframe::egui::FontDefinitions;
 
 use super::textbox::MIN_WIDTH;
 use super::*;
+use crate::editing::clipboard;
 use crate::pdf::PageSize;
 use crate::pdf::appearance::Font;
 use crate::pdf::edit::{EditSession, Listed};
@@ -1230,4 +1231,32 @@ fn the_eraser_removes_the_drawings_it_passes_over() {
     edit.undo();
     run(&mut edit, &mut session);
     assert_eq!(edit.comments().count(), 4);
+}
+
+/// #101: a pasted comment is picked, is an Undo step of its own, and a note reply stands alone.
+#[test]
+fn a_pasted_comment_is_picked_and_can_be_undone() {
+    let (mut edit, mut session) = ready();
+    edit.shape_press(
+        0,
+        10.0,
+        10.0,
+        3.0,
+        ShapeKind::Rectangle,
+        ShapeStyle::default(),
+    );
+    edit.shape_drag(0, 40.0, 30.0, PAGE, false);
+    edit.shape_release();
+    run(&mut edit, &mut session);
+    let key = edit.clipboard_target().unwrap();
+    let (_, annot, access) = edit.clipboard_annot(None).unwrap();
+    assert!(clipboard::copyable(annot, access, true));
+    let copy = clipboard::placed_at(annot, 0, (100.0, 50.0), PAGE);
+    edit.paste(copy);
+    run(&mut edit, &mut session);
+    assert_eq!(edit.comments().count(), 2);
+    assert_ne!(edit.clipboard_target(), Some(key), "the copy is picked");
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(edit.comments().count(), 1);
 }

@@ -473,6 +473,7 @@ impl App {
             if tool.edits_text_boxes() {
                 editor.show(ui, &mut doc.edit, &on_screen_pages, dark);
             }
+            doc.view_centre = canvas::centre_of(&on_screen_pages, ui.clip_rect(), doc.current);
             shown_page = layout.most_visible(viewport.min.y, viewport.max.y);
             in_view = layout.visible(viewport.min.y, viewport.max.y);
         });
@@ -533,6 +534,8 @@ impl App {
         }
         match action {
             Some(tools::ToolAction::Copy) => self.start_copy(ui.ctx()),
+            Some(tools::ToolAction::Clip(key, op)) => self.clip_op(ui.ctx(), key, op),
+            Some(tools::ToolAction::PasteAt(at)) => self.paste_clip(Some(at)),
             Some(tools::ToolAction::Mark(kind)) => self.start_mark(kind),
             Some(tools::ToolAction::EditComment(key)) => self.edit_comment(key),
             Some(tools::ToolAction::PickListed(at)) => self.pick_listed(at),

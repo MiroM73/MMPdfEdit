@@ -10,6 +10,7 @@
 
 mod bookmarks;
 mod canvas;
+mod clipboard;
 mod dialogs;
 mod document;
 mod edits;
@@ -88,6 +89,9 @@ pub struct App {
     /// The About and Preferences windows, the category chosen in Preferences and its search box.
     about: native_window::ToolWindow,
     stamps: stamps::StampState,
+    /// The comment that was cut or copied (#101).
+    clip: Option<clipboard::Clip>,
+    pending_text: Option<clipboard::PendingText>,
     preferences: native_window::ToolWindow,
     pref_category: dialogs::PrefCategory,
     pref_search: String,
@@ -214,6 +218,8 @@ impl App {
             last_save: Instant::now(),
             about: native_window::ToolWindow::new("about"),
             stamps: Default::default(),
+            clip: None,
+            pending_text: None,
             preferences: native_window::ToolWindow::new("preferences"),
             pref_category: dialogs::PrefCategory::General,
             pref_search: String::new(),
@@ -415,7 +421,7 @@ impl eframe::App for App {
         self.comments_frame(&ctx);
         self.bookmarks_frame();
         self.link_urls_frame();
-        self.copy_selection(&ctx);
+        self.clipboard_frame(&ctx);
         self.open_active_tab();
         self.update_title(&ctx);
 

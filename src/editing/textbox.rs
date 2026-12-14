@@ -350,6 +350,11 @@ impl DocEdit {
         }
     }
 
+    /// The editor on the page is open: the clipboard keys are its own.
+    pub fn is_typing(&self) -> bool {
+        matches!(self.active, Active::Typing(_))
+    }
+
     pub fn deselect(&mut self) {
         if matches!(self.active, Active::Selected(_) | Active::Dragging { .. }) {
             self.active = Active::Idle;

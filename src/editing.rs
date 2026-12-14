@@ -15,6 +15,7 @@ use crate::pdf::shape::ShapeKind;
 use crate::pdf::stamp::StampLook;
 use crate::undo::{Cost, UndoStack};
 
+pub mod clipboard;
 mod comments;
 mod fields;
 mod links;
@@ -208,6 +209,8 @@ pub struct DocEdit {
     erasing: Option<shapes::Erasing>,
     /// The stamp that is being dragged (#99).
     stamping: Option<stamps::Stamping>,
+    /// The annotation added next is picked, whatever it is (a pasted one).
+    pick_next: bool,
     /// The last press of the Sticky Note tool ended writing a comment: its click places no note.
     swallow_note: bool,
     /// The last press closed a box or cleared the selection: its click makes no new box.
@@ -261,6 +264,7 @@ impl Default for DocEdit {
             shaping: None,
             erasing: None,
             stamping: None,
+            pick_next: false,
             swallow_note: false,
             swallow_click: false,
             revision: 0,
@@ -842,7 +846,8 @@ impl DocEdit {
                 // stroke may start on it.
                 if let [one] = &edited.applied[..]
                     && one.before.is_none()
-                    && (matches!(&one.after, Some(Annot::Shape(s)) if s.kind() != ShapeKind::Pencil)
+                    && (std::mem::take(&mut self.pick_next)
+                        || matches!(&one.after, Some(Annot::Shape(s)) if s.kind() != ShapeKind::Pencil)
                         || matches!(one.after, Some(Annot::Stamp(_))))
                     && self.comment.is_none()
                 {

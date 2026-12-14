@@ -149,14 +149,18 @@ pub struct ToolContext<'a> {
 /// What a tool asks the application to do (chosen in its menu, or done with the mouse).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ToolAction {
-    /// Copy the selection, as Ctrl+C does.
-    Copy,
     /// Mark the selected text.
     Mark(MarkupKind),
     /// Write the comment of an annotation (in the Comments pane).
     EditComment(AnnotKey),
     /// Pick the comment at this point once the Comments pane's list of the file is read (Hand).
     PickListed(PagePos),
+    /// Copy the selection, as Ctrl+C does.
+    Copy,
+    /// An entry of the menu of a comment (#101).
+    Clip(AnnotKey, ClipOp),
+    /// Paste, chosen in the page menu at this point.
+    PasteAt(PagePos),
     /// Run a command of the registry (the page menu, #88).
     Command(crate::commands::Action),
     /// Follow the link at this point (#93).
@@ -167,6 +171,15 @@ pub enum ToolAction {
         page: usize,
         rect: TextRect,
     },
+}
+
+/// What the menu of a comment does with the clipboard and its style.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ClipOp {
+    Cut,
+    Copy,
+    Duplicate,
+    SetDefault,
 }
 
 /// Converts a position on a page to the screen (`None` = the page is not in view); supplied by the

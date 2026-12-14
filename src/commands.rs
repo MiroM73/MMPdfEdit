@@ -107,6 +107,10 @@ pub enum Action {
     EraserTool,
     Stamps,
     AddImage,
+    Cut,
+    Copy,
+    Paste,
+    Delete,
     RecentFiles,
     CloseTab,
     Preferences,
@@ -209,6 +213,11 @@ pub struct CommandState {
     /// The permissions of the document forbid printing / copying (#81).
     pub print_denied: bool,
     pub copy_denied: bool,
+    /// What the clipboard commands can do now (#101).
+    pub can_cut: bool,
+    pub can_copy: bool,
+    pub can_paste: bool,
+    pub can_delete: bool,
     /// The view of the document can go back / forward to a place it jumped from (#93).
     pub can_go_back: bool,
     pub can_go_forward: bool,
@@ -412,6 +421,22 @@ fn is_stamp(s: &CommandState) -> bool {
     s.stamp
 }
 
+fn can_cut(s: &CommandState) -> bool {
+    s.can_cut
+}
+
+fn can_copy(s: &CommandState) -> bool {
+    s.can_copy
+}
+
+fn can_paste(s: &CommandState) -> bool {
+    s.can_paste
+}
+
+fn can_delete(s: &CommandState) -> bool {
+    s.can_delete
+}
+
 fn is_link_tool(s: &CommandState) -> bool {
     s.link_tool
 }
@@ -538,6 +563,53 @@ pub const COMMANDS: &[Command] = &[
         has_document,
         None,
         Action::CleanCopy,
+    ),
+    cmd(
+        "edit.cut",
+        "menu.cut",
+        "cut",
+        Tab::Home,
+        "group.clipboard",
+        key(Modifiers::COMMAND, Key::X),
+        can_cut,
+        None,
+        Action::Cut,
+    )
+    .viewer(),
+    cmd(
+        "edit.copy",
+        "menu.copy",
+        "copy",
+        Tab::Home,
+        "group.clipboard",
+        key(Modifiers::COMMAND, Key::C),
+        can_copy,
+        None,
+        Action::Copy,
+    )
+    .viewer(),
+    cmd(
+        "edit.paste",
+        "menu.paste",
+        "paste",
+        Tab::Home,
+        "group.clipboard",
+        key(Modifiers::COMMAND, Key::V),
+        can_paste,
+        None,
+        Action::Paste,
+    )
+    .viewer(),
+    cmd(
+        "edit.delete",
+        "menu.delete",
+        "trash",
+        Tab::Home,
+        "group.clipboard",
+        None,
+        can_delete,
+        None,
+        Action::Delete,
     ),
     cmd(
         "protect.security",

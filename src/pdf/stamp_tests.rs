@@ -93,7 +93,7 @@ fn a_picture_is_upright_on_turned_pages_and_stays_so_when_moved() {
         let Annot::Stamp(mut moved) = listed.annot else {
             panic!("not a stamp");
         };
-        assert_eq!(moved.look, StampLook::Kept);
+        assert!(matches!(moved.look, StampLook::Kept(Some(_))));
         moved.rect = rect(width - 130.0, height - 110.0, width - 40.0, height - 20.0);
         again
             .apply(Some(listed.key), Some(Annot::Stamp(moved.clone())))
@@ -194,4 +194,36 @@ fn a_stamp_without_an_appearance_keeps_its_place() {
     let listed = s.annotations().remove(0);
     assert_eq!(listed.access, Access::Comment);
     assert!(matches!(listed.annot, Annot::Other(o) if o.subtype == "Stamp"));
+}
+
+/// #101: a copy of a stamp of the file is drawn by the same appearance.
+#[test]
+fn a_copied_stamp_of_the_file_shares_its_appearance() {
+    let base = saved(document(1, 0));
+    let mut first = session(&base, None);
+    let area = rect(150.0, 80.0, 190.0, 120.0);
+    let placed = stamp(area, StampLook::Image(four_colours()));
+    first.apply(None, Some(placed)).unwrap();
+    let bytes = whole(&mut first);
+    let mut again = session(&bytes, None);
+    let Annot::Stamp(mut copy) = again.annotations().remove(0).annot else {
+        panic!("not a stamp");
+    };
+    copy.rect = rect(20.0, 80.0, 60.0, 120.0);
+    let other = Stamp {
+        look: StampLook::Kept(Some((9999, 0))),
+        ..copy.clone()
+    };
+    assert!(again.apply(None, Some(Annot::Stamp(other))).is_err());
+    again.apply(None, Some(Annot::Stamp(copy.clone()))).unwrap();
+    assert!(again.tail().unwrap().bytes.len() < 2048);
+    let bytes = whole(&mut again);
+    let width = geometry(0).view_size().0;
+    let Some(seen) = look(&bytes, None, 0) else {
+        return;
+    };
+    for r in [area, copy.rect] {
+        let names = quarters(&Pixels::new(&seen.drawn, width), r).map(colour_name);
+        assert_eq!(names, ['r', 'g', 'b', 'w']);
+    }
 }

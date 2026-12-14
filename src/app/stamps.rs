@@ -193,23 +193,17 @@ impl App {
 
     /// Every frame: a picture that was read, a pasted one, and the window.
     pub(in crate::app) fn stamp_frame(&mut self, ctx: &egui::Context) {
-        self.paste_picture(ctx);
         self.take_picture();
         self.stamps_window(ctx);
     }
 
-    /// Ctrl+V with a picture on the clipboard (and no text): it goes onto the current page.
-    fn paste_picture(&mut self, ctx: &egui::Context) {
-        if ctx.text_edit_focused() || self.printing_active() {
-            return;
-        }
-        let pasted = ctx.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::PasteImage(image) => Some(image.clone()),
-                _ => None,
-            })
-        });
-        let (Some(image), Some(doc)) = (pasted, self.doc()) else {
+    /// A picture from the clipboard: it goes to the middle of what is seen of the page.
+    pub(in crate::app) fn paste_picture(
+        &mut self,
+        ctx: &egui::Context,
+        image: Arc<egui::ColorImage>,
+    ) {
+        let Some(doc) = self.doc() else {
             return;
         };
         let id = doc.id;
@@ -259,12 +253,16 @@ impl App {
                 self.set_tool("stamp");
                 if let Some(doc) = self.doc_mut()
                     && doc.id == id
-                    && let Some(&size) = doc.pages.get(doc.current)
                 {
-                    let page = doc.current;
+                    let centre = doc.view_centre;
+                    let page = centre.map_or(doc.current, |c| c.page);
+                    let Some(&size) = doc.pages.get(page) else {
+                        return;
+                    };
+                    let at = centre.map_or((size.width / 2.0, size.height / 2.0), |c| (c.x, c.y));
                     doc.edit.place_stamp(
                         page,
-                        (size.width / 2.0, size.height / 2.0),
+                        at,
                         size,
                         picture_size(image.shown_size()),
                         StampLook::Image(image),

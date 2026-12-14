@@ -22,7 +22,7 @@ pub type Images = HashMap<*const EncodedImage, ObjectId>;
 pub fn subject(stamp: &Stamp) -> &'static str {
     match stamp.look {
         StampLook::Image(_) => "Image",
-        StampLook::Text { .. } | StampLook::Kept => "Stamp",
+        StampLook::Text { .. } | StampLook::Kept(_) => "Stamp",
     }
 }
 
@@ -34,9 +34,6 @@ pub fn set_entries(dict: &mut Dictionary, stamp: &Stamp, rect: UserRect) {
             .map(Object::from)
             .to_vec(),
     );
-    if stamp.look == StampLook::Kept {
-        return;
-    }
     dict.set("Type", "Annot");
     dict.set("Subtype", "Stamp");
     if stamp.opacity < 1.0 {
@@ -68,7 +65,7 @@ pub fn appearance(
         );
     }
     match &stamp.look {
-        StampLook::Kept => return None,
+        StampLook::Kept(_) => return None,
         StampLook::Image(image) => {
             let id = *images
                 .entry(Arc::as_ptr(image))
@@ -167,12 +164,14 @@ fn rounded(content: &mut String, width: f32, height: f32) {
     content.push_str("h S\n");
 }
 
-/// The opacity of a `/Stamp` that has an appearance to keep; `None` for one without.
-pub fn read(doc: &Document, dict: &Dictionary) -> Option<f32> {
+/// The opacity of a `/Stamp` that has an appearance to keep, and the object of that appearance;
+/// `None` for one without.
+pub fn read(doc: &Document, dict: &Dictionary) -> Option<(f32, Option<ObjectId>)> {
     let ap = parse::get(doc, dict, b"AP")?.as_dict().ok()?;
     parse::get(doc, ap, b"N")?.as_stream().ok()?;
     let opacity = parse::get(doc, dict, b"CA")
         .and_then(|o| o.as_float().ok())
         .unwrap_or(1.0);
-    Some(opacity.clamp(0.0, 1.0))
+    let object = ap.get(b"N").and_then(Object::as_reference).ok();
+    Some((opacity.clamp(0.0, 1.0), object))
 }

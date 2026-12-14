@@ -3,9 +3,12 @@
 
 use eframe::egui::{self, Color32, CursorIcon, Vec2};
 
-use super::{PagePos, PointerEvent, PointerKind, SelectTextTool, Tool, ToolAction, ToolContext};
+use super::{
+    ClipOp, PagePos, PointerEvent, PointerKind, SelectTextTool, Tool, ToolAction, ToolContext,
+};
+use crate::editing::clipboard::copyable;
 use crate::editing::{COLORS, CommentOp, DocEdit, NoteClick, commentable, recolorable};
-use crate::pdf::annot::{Access, MarkupKind};
+use crate::pdf::annot::{Access, Annot, MarkupKind};
 use crate::pdf::edit::AnnotKey;
 use crate::t;
 
@@ -29,6 +32,9 @@ pub(super) fn comment_menu(
     let (annot, access, stamp) = ctx.edit.access_listed(ctx.listed, key)?;
     let (recolor, comment) = (recolorable(annot, access), commentable(annot, access));
     let current = annot.color();
+    let copy = copyable(annot, access, true);
+    let has_look =
+        access == Access::Full && annot.color().is_some() || matches!(annot, Annot::Stamp(_));
     let mut action = None;
     ui.add_enabled_ui(!ctx.locked, |ui| {
         if recolor {
@@ -53,6 +59,22 @@ pub(super) fn comment_menu(
         if comment && ui.button(t!("comments.edit")).clicked() {
             action = Some(ToolAction::EditComment(key));
             ui.close();
+        }
+        let entry = |ui: &mut egui::Ui, label: String, op| {
+            let clicked = ui.button(label).clicked();
+            if clicked {
+                ui.close();
+            }
+            clicked.then_some(ToolAction::Clip(key, op))
+        };
+        if copy {
+            action = entry(ui, t!("menu.cut"), ClipOp::Cut)
+                .or_else(|| entry(ui, t!("menu.copy"), ClipOp::Copy))
+                .or_else(|| entry(ui, t!("menu.duplicate"), ClipOp::Duplicate))
+                .or(action);
+        }
+        if has_look {
+            action = entry(ui, t!("menu.set_default"), ClipOp::SetDefault).or(action);
         }
         if access != Access::View && ui.button(t!("comments.delete")).clicked() {
             ctx.edit.request(CommentOp::Delete(key), stamp);

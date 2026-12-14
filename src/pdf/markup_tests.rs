@@ -268,7 +268,7 @@ fn write_and_look(rotate: i64, annot: Annot) -> Option<(Seen, Seen)> {
             );
         }
         (Annot::Stamp(r), Annot::Stamp(a)) => {
-            assert_eq!(r.look, crate::pdf::stamp::StampLook::Kept);
+            assert!(matches!(r.look, crate::pdf::stamp::StampLook::Kept(_)));
             assert!(
                 near(r.rect, a.rect),
                 "{rotate}: {:?} != {:?}",

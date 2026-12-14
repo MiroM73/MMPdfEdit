@@ -17,7 +17,7 @@ use crate::pdf::DocId;
 use crate::pdf::annot::MarkupKind;
 use crate::pdf::service::{CancelToken, PdfService};
 use crate::pdf::text::{Copied, TextLine, join_pages};
-use crate::tools::{self, Selection};
+use crate::tools::Selection;
 
 /// How many pages of a copy are with the worker at once. The answers go through the UI, so this is
 /// also the number of pages per frame; reading a page is cheap, and the jobs are `Background`
@@ -180,17 +180,6 @@ impl App {
         self.set_tool("select_text");
         if let Some(doc) = self.doc_mut() {
             doc.selection = Some(Selection::pages(first, last));
-        }
-    }
-
-    /// Ctrl+C with a tool that works with text (Select Text): the selection goes to the clipboard.
-    pub(in crate::app) fn copy_selection(&mut self, ctx: &egui::Context) {
-        let uses_text = tools::find(&mut self.tools, &self.cfg.tool).uses_text();
-        if !uses_text || ctx.text_edit_focused() {
-            return;
-        }
-        if ctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Copy))) {
-            self.start_copy(ctx);
         }
     }
 

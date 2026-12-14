@@ -1431,3 +1431,16 @@ is drawn at a lower resolution (`ocr::dpi_for`).
 - UI: `tools/stamps.rs` (`StampTool`), `editing/stamps.rs` (drag and resize), `app/stamps.rs` (the window, the
   `stamps` folder, reading pictures on a thread, `Event::PasteImage`).
 
+## Cut, copy, paste, duplicate (issue #101)
+
+- `editing/clipboard.rs` (pure): `copyable(annot, access, same_document)` is the one rule for the menus, the
+  ribbon and the keys; `placed_at` and `duplicate` move a copy and keep it on the page (a note loses `parent`).
+- `app/clipboard.rs`: the program keeps one `Clip`. **Ctrl+C / X / V never arrive as key presses** – egui-winit
+  turns them into `Event::Copy / Cut / Paste / PasteImage`, and Ctrl+V with an empty system clipboard gives no
+  event at all. So a copy puts a short text on the system clipboard; `Paste(s)` with that same text pastes the
+  comment, other text becomes a `FreeText` box (after the typewriter has its font), `PasteImage` a stamp. Events
+  are ignored while a text field or the editor on the page has the keys.
+- A paste goes to the right click of the page menu, else to `DocView::view_centre`.
+- A copy of a kept stamp names the same appearance object (`StampLook::Kept(Some(id))`), checked in `apply`;
+  therefore only in its own document.
+

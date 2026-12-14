@@ -24,6 +24,8 @@ pub(in crate::app) struct DocView {
     pub pages: Vec<PageSize>,
     /// The page shown (single mode) or the one in the middle of the view (continuous mode).
     pub current: usize,
+    /// The point of a page in the middle of the view (#101: where a paste goes).
+    pub view_centre: Option<crate::tools::PagePos>,
     /// Rendered tiles as textures, bounded by `Config::tile_cache_mb`.
     pub tiles: TileCache<RenderSpec, egui::TextureHandle>,
     /// Tiles asked for and not delivered yet.
@@ -310,6 +312,7 @@ impl DocView {
             id,
             pages,
             current: 0,
+            view_centre: None,
             tiles: TileCache::new(cache_bytes),
             pending: HashMap::new(),
             previews: Previews::default(),

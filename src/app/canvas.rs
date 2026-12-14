@@ -75,6 +75,11 @@ enum Menu {
 /// The commands of the page menu, `None` = a separator; every entry is a command of the registry,
 /// so its label, shortcut and state are the ones of the ribbon. Only commands the program has.
 const PAGE_MENU: &[Option<Action>] = &[
+    Some(Action::Cut),
+    Some(Action::Copy),
+    Some(Action::Paste),
+    Some(Action::Delete),
+    None,
     Some(Action::HandTool),
     Some(Action::SelectTextTool),
     None,
@@ -94,11 +99,7 @@ const PAGE_MENU: &[Option<Action>] = &[
 
 /// The context menu of a page: tools, copy, select, go to, print, find. Returns the command
 /// chosen. Commands that do not apply are grayed, not hidden.
-fn page_menu(
-    ui: &mut egui::Ui,
-    state: &crate::commands::CommandState,
-    can_copy: bool,
-) -> Option<ToolAction> {
+fn page_menu(ui: &mut egui::Ui, state: &crate::commands::CommandState) -> Option<ToolAction> {
     let mut chosen = None;
     let entry = |ui: &mut egui::Ui, action: Action| -> Option<ToolAction> {
         let c = crate::commands::COMMANDS
@@ -117,18 +118,6 @@ fn page_menu(
     };
     for item in PAGE_MENU {
         match item {
-            Some(Action::SelectAll) => {
-                // Copy belongs to the selection, so it stands in front of the selecting commands.
-                let copy =
-                    egui::Button::new(t!("menu.copy")).shortcut_text(ui.ctx().format_shortcut(
-                        &egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::C),
-                    ));
-                if ui.add_enabled(can_copy, copy).clicked() {
-                    chosen = Some(ToolAction::Copy);
-                    ui.close();
-                }
-                chosen = entry(ui, Action::SelectAll).or(chosen);
-            }
             Some(action) => chosen = entry(ui, *action).or(chosen),
             None => {
                 ui.separator();
@@ -136,6 +125,20 @@ fn page_menu(
         }
     }
     chosen
+}
+
+/// The point of a page in the middle of the view: of the page `current` if it is in view, else of
+/// the first one that is.
+pub(in crate::app) fn centre_of(
+    pages: &[PageOnScreen],
+    view: egui::Rect,
+    current: usize,
+) -> Option<PagePos> {
+    let page = pages
+        .iter()
+        .find(|p| p.page == current && p.rect.intersects(view))
+        .or_else(|| pages.iter().find(|p| p.rect.intersects(view)))?;
+    Some(on_page(page, page.rect.intersect(view).center()))
 }
 
 /// Feeds the tool with what the pointer did on the canvas this frame and shows its menu and cursor.
@@ -221,6 +224,9 @@ pub(in crate::app) fn tool_layer(
             .interact_pointer_pos()
             .and_then(|pos| under(pages, pos));
         let on = at.is_some_and(|at| tool.menu_at(at, &ctx));
+        if let Some(at) = at {
+            ui.data_mut(|d| d.insert_temp(flag, at));
+        }
         if !on && let Some(at) = at {
             tool.menu_missed(at, &mut ctx);
         }
@@ -240,8 +246,17 @@ pub(in crate::app) fn tool_layer(
             response.context_menu(|ui| action = tool.menu(ui, &mut ctx));
         }
         Menu::Page => {
-            let copy = ctx.selection.is_some() && !settings.commands.copy_denied;
-            response.context_menu(|ui| action = page_menu(ui, settings.commands, copy));
+            let at = ui.data(|d| d.get_temp::<PagePos>(flag));
+            response.context_menu(|ui| {
+                action = match page_menu(ui, settings.commands) {
+                    // Paste goes where the menu was opened.
+                    Some(ToolAction::Command(Action::Paste)) => match at {
+                        Some(at) => Some(ToolAction::PasteAt(at)),
+                        None => Some(ToolAction::Command(Action::Paste)),
+                    },
+                    chosen => chosen,
+                };
+            });
         }
         _ => {}
     }

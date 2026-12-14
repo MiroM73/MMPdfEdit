@@ -31,8 +31,9 @@ pub enum StampLook {
         /// PostScript name.
         font: String,
     },
-    /// The appearance the file has: it is kept, and fitted into the box.
-    Kept,
+    /// The appearance the file has (its object): it is kept, and fitted into the box. A copy in
+    /// the same file uses it too. `None` when it is not an object of its own.
+    Kept(Option<(u32, u16)>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,7 +176,7 @@ mod tests {
             rect: TextRect { x0, y0, x1, y1 },
             opacity: 1.0,
             comment: String::new(),
-            look: StampLook::Kept,
+            look: StampLook::Kept(None),
         }
     }
 

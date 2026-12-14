@@ -470,13 +470,13 @@ pub fn annotation(
             // ignores the turn of a turned page would not stay in the box we write.
             let unturned = flags & NO_ROTATE == 0 || geometry.rotate == Rotation::default();
             match stamp_ap::read(doc, dict).filter(|_| unturned) {
-                Some(opacity) => {
+                Some((opacity, appearance)) => {
                     let stamp = Stamp {
                         page,
                         rect: shown_at(geometry, rect, flags),
                         opacity,
                         comment: comment(),
-                        look: StampLook::Kept,
+                        look: StampLook::Kept(appearance),
                     };
                     (Annot::Stamp(stamp), Access::Full)
                 }

@@ -843,3 +843,14 @@ stamp.received = Prijaté
 stamp.paid = Zaplatené
 stamp.copy = Kópia
 stamp.checked = Skontrolované
+
+# Clipboard (#101)
+menu.cut = Vystrihnúť
+menu.paste = Vložiť
+menu.delete = Odstrániť
+menu.duplicate = Duplikovať
+menu.set_default = Použiť ako predvolený vzhľad
+group.clipboard = Schránka
+clipboard.comment = [Komentár]
+clipboard.not_here = Túto pečiatku možno vložiť len do dokumentu, z ktorého je.
+clipboard.default_set = Nové komentáre tohto druhu budú vyzerať takto.

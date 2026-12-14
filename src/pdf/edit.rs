@@ -971,10 +971,11 @@ impl EditSession {
                 }
                 Annot::Note(note) if note.rect.is_empty() => return Err(EditError::NoSuchTarget),
                 Annot::Shape(shape) if shape.is_empty() => return Err(EditError::NoSuchTarget),
-                // A kept appearance is one the file has.
+                // A kept appearance is one the file has: a new stamp has to name it.
                 Annot::Stamp(stamp)
                     if stamp.rect.is_empty()
-                        || (entry.is_none() && stamp.look == StampLook::Kept) =>
+                        || matches!(stamp.look, StampLook::Kept(id)
+                            if entry.is_none() && !self.has_form(id)) =>
                 {
                     return Err(EditError::NoSuchTarget);
                 }
@@ -1071,6 +1072,14 @@ impl EditSession {
             key,
             before: shown(before),
             after: shown(after),
+        })
+    }
+
+    /// Whether the file has this object and it is a stream (an appearance to share).
+    fn has_form(&self, id: Option<(u32, u16)>) -> bool {
+        id.is_some_and(|id| {
+            let found = self.inc.get_prev_documents().get_object(id);
+            found.and_then(Object::as_stream).is_ok()
         })
     }
 
