@@ -190,6 +190,9 @@ pub enum PaneAction {
     /// Starts typing into a text box: the typewriter becomes the tool. The stamp is the one of
     /// the list the key comes from (see `DocEdit::request`).
     TypeInto(AnnotKey, Option<Stamp>),
+    /// The attached file of a comment (#100): save it, or open it (asked first).
+    SaveAttachment(AnnotKey),
+    OpenAttachment(AnnotKey),
 }
 
 pub trait SidePane {

@@ -4,10 +4,11 @@
 use std::io::Write;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use lopdf::{Dictionary, Object, ObjectId, StringFormat, dictionary};
+use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat, dictionary};
 
 use super::{Entry, PageRef};
 use crate::pdf::annot::{FreeText, Markup, MarkupKind, Rotation, StickyNote, UserRect};
+use crate::pdf::attach::{self, AttachedFile, Attachment};
 use crate::pdf::markup::{NOTE_FLAGS, note_rect, quad_points};
 use crate::pdf::shape::Shape;
 use crate::pdf::shape_ap;
@@ -113,6 +114,38 @@ pub(super) fn shape_dictionary(
     dict
 }
 
+/// The dictionary of an attached file: a new one gets the file and the icon drawn; one of the
+/// document keeps what it has and only moves. A copy of one of the document names its file.
+pub(super) fn attachment_dictionary(
+    doc: &mut Document,
+    entry: &Entry,
+    file: &Attachment,
+    page: &PageRef,
+    files: &mut attach::Files,
+) -> Dictionary {
+    let mut dict = start(entry, page);
+    dict.set("Rect", rect_array(note_rect(page.geometry, file.rect)));
+    set_comment(&mut dict, entry, &file.comment);
+    if entry.slot.is_some() {
+        return dict;
+    }
+    dict.set("Type", "Annot");
+    dict.set("Subtype", "FileAttachment");
+    set_subject(&mut dict, entry, "File Attachment");
+    let flags = dict.get(b"F").and_then(Object::as_i64).unwrap_or(0);
+    dict.set("F", flags | NOTE_FLAGS);
+    dict.set("Name", file.icon.name());
+    dict.set("C", colour_array(file.color));
+    let spec = match &file.file {
+        AttachedFile::New { name, data } => attach::add_file(doc, name, data, files),
+        AttachedFile::Kept { name, stream, .. } => attach::add_spec(doc, name, *stream),
+    };
+    dict.set("FS", spec);
+    let ap = attach::appearance(doc, file.icon, file.color);
+    dict.set("AP", dictionary! { "N" => ap });
+    dict
+}
+
 /// The dictionary of a stamp at `rect`; `ap` is `None` when the appearance of the file stays.
 pub(super) fn stamp_dictionary(
     entry: &Entry,
@@ -188,8 +221,30 @@ pub(super) fn dictionary_of(
     dict.set("Subtype", "FreeText");
     let flags = dict.get(b"F").and_then(Object::as_i64).unwrap_or(0);
     dict.set("F", flags | 4); // printed
-    let r = page.geometry.rect_to_user(note.rect);
+    let inner = page.geometry.rect_to_user(note.rect);
+    let r = match note.callout {
+        Some(callout) => page.geometry.rect_to_user(callout.bounds(note.rect)),
+        None => inner,
+    };
     dict.set("Rect", [r.x0, r.y0, r.x1, r.y1].map(Object::from).to_vec());
+    if let Some(callout) = note.callout {
+        let points: Vec<Object> = [callout.end, callout.knee, callout.start(note.rect)]
+            .into_iter()
+            .map(|(x, y)| page.geometry.to_user(x, y))
+            .flat_map(|(x, y)| [Object::from(x), Object::from(y)])
+            .collect();
+        dict.set("CL", points);
+        // How far the box is inside `/Rect`: left, top, right, bottom.
+        let inset = [
+            inner.x0 - r.x0,
+            r.y1 - inner.y1,
+            r.x1 - inner.x1,
+            inner.y0 - r.y0,
+        ];
+        dict.set("RD", inset.map(Object::from).to_vec());
+        dict.set("IT", "FreeTextCallout");
+        dict.set("LE", "OpenArrow");
+    }
     // A PDF line break is a carriage return.
     dict.set("Contents", utf16(&note.text.replace('\n', "\r")));
     let [red, green, blue] = note.color.map(|v| f32::from(v) / 255.0);
@@ -225,7 +280,7 @@ pub(super) fn dictionary_of(
     let width = note.border.map_or(0.0, |b| b.width);
     dict.set("BS", dictionary! { "W" => width, "S" => "S" });
     dict.set("Border", vec![0.into(), 0.into(), width.into()]);
-    if note.border.is_none() && note.fill.is_none() {
+    if note.border.is_none() && note.fill.is_none() && note.callout.is_none() {
         dict.set("IT", "FreeTextTypeWriter");
     }
     if page.geometry.rotate != Rotation::None {
@@ -242,7 +297,7 @@ pub(super) fn dictionary_of(
 }
 
 /// A text string as UTF-16 with a byte order mark.
-pub(super) fn utf16(text: &str) -> Object {
+pub(crate) fn utf16(text: &str) -> Object {
     let bytes = std::iter::once(0xFEFF)
         .chain(text.encode_utf16())
         .flat_map(u16::to_be_bytes)

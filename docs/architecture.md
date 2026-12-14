@@ -1444,3 +1444,19 @@ is drawn at a lower resolution (`ocr::dpi_for`).
 - A copy of a kept stamp names the same appearance object (`StampLook::Kept(Some(id))`), checked in `apply`;
   therefore only in its own document.
 
+## Callout and attached files (issue #100)
+
+- A callout is a `FreeText` with `callout: Some(Callout { end, knee })`; `rect` stays the text box, so the
+  editor and fonts work unchanged, and `Annot::bounds()` covers the line. Written as `/Rect` = bounds,
+  `/RD` = box inside it (user space), `/CL` = end, knee, start, `/IT /FreeTextCallout`; read back as ours only
+  with `/MMFont`, `/CL` and `/RD` (another program's stays deletable only). The Callout tool is
+  `TypewriterTool { callout: true }`: `DocEdit::callout_next` makes `click` start a callout; `Active::Leader`
+  drags the knee or the end. `tools::is_text_tool` covers both tools.
+- `Annot::Attachment`: `AttachedFile::New { name, data: Arc }` or `Kept { name, size, stream }` – the id of
+  the embedded file stream (a stream is always an object). The data is never read while listing;
+  `edit::extract_file` reads it on a thread when asked. A copy of a kept one gets a new file specification
+  on the same stream. New data is compressed and written once per save (`attach::Files`).
+- `pdf/attach.rs` holds the rules for the untrusted name (`safe_name`) and what is never opened
+  (`is_executable`); `app/attach.rs` does the dialogs and writes on threads. The tool is
+  `NoteTool { attach: true }`: a click sets `DocEdit::attach_at`, answered by `attach_frame` **after** the
+  central panel (no further frame may follow a click).

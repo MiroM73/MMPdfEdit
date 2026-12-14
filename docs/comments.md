@@ -87,6 +87,26 @@ Comments**, 2000 pixels unless changed). A JPEG goes in as it is, so the file gr
 saving and opening the file again, keeps its look: it can be moved and resized, not recoloured or made
 see-through. There are no handles for a stamp with the other tools, and no rotating.
 
+## Callout
+
+Comment → **Callout**, click the point the text speaks of and type. The box appears beside it with a
+line and an arrow to the point. Pick the box (a click) to move or resize it, drag the round handles to
+move the **knee** of the line and the **end** of the arrow. It is a standard `FreeText` callout, so other
+programs show it the same way. A callout made by another program is listed and can be deleted, not changed.
+
+## Attach File
+
+Comment → **Attach File**, choose the icon (pushpin, paperclip, graph, tag) in the bar and click the page:
+pick a file (at most 256 MB) and it is stored **inside the PDF**. Drag the icon with the tool to move it.
+In the Comments pane, or with a right click on the icon:
+
+- **Save attachment as…** writes the file out, unchanged.
+- **Open** asks first, then writes the file into a temporary folder and opens it. Files that can run
+  programs (`.exe`, `.bat`, `.ps1`, `.lnk`, documents with macros, …) are never opened from here.
+
+The name of a file from a document is cleaned before it is used, and on Windows the written file is marked
+as coming from elsewhere. Files attached to the document as a whole (not to a page) are not listed yet.
+
 ## Cut, copy, paste, duplicate
 
 | To | do this |

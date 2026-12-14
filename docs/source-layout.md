@@ -39,6 +39,7 @@ The files of `src/` and the conventions of the code.
 | `src/pdf/shape.rs`, `src/pdf/shape_ap.rs`, `src/editing/shapes.rs`, `src/tools/shapes.rs`, `src/app/shapebar.rs` | shapes (#97) and free-hand drawing (#98): their data and geometry (pure, tested), writing and reading them, drawing and dragging on the page, the tools and the eraser, the style bar |
 | `pdf/picture.rs`, `pdf/stamp.rs`, `pdf/stamp_ap.rs`, `tools/stamps.rs`, `editing/stamps.rs`, `app/stamps.rs` | stamps and images (#99): encoding pictures, the data and geometry, the appearance, the tool, dragging, the window and the clipboard |
 | `editing/clipboard.rs`, `app/clipboard.rs` | cut, copy, paste and duplicate of comments (#101) |
+| `pdf/callout.rs`, `pdf/attach.rs`, `app/attach.rs` | callouts and files attached to a page (#100) |
 | `src/pdf/text.rs`, `src/app/search.rs` | page text with boxes and the pure find / selection helpers; painting of selection and hits, the search state |
 | `src/pdf/links.rs`, `src/app/links.rs` | links of a page (#93): targets, the pure rules (link under a point, allowed web addresses, file of a link, Back / Forward history); the UI cache, following a link, Previous / Next View |
 | `src/pdf/edit/outline.rs`, `outline_io.rs`, `outline_session.rs`, `src/panes/bookmarks_edit.rs`, `src/app/bookmarks.rs` | the outline in the edit session (#94): the pure tree and its operations, reading / writing it with lopdf, the session methods; the editing part of the Bookmarks pane (paths, menu, rename); turning the pane's requests into trees for the session |

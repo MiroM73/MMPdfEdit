@@ -8,6 +8,7 @@ use crate::app::*;
 use crate::editing::{Active, Restyle, Style};
 use crate::fonts::{self, FontCache, FontEntry, Loaded};
 use crate::pdf::edit::AnnotKey;
+use crate::tools::is_text_tool;
 
 /// The installed fonts: read once, on a thread of their own.
 #[derive(Default)]
@@ -65,7 +66,7 @@ impl TypeState {
 impl App {
     /// Everything of the typewriter that is not a window: called every frame, before the panels.
     pub(in crate::app) fn typewriter_frame(&mut self, ctx: &egui::Context) {
-        let active_tool = self.cfg.tool == "typewriter";
+        let active_tool = is_text_tool(&self.cfg.tool);
         // A form is filled with the same fonts (#15).
         let forms = self.doc().is_some_and(|d| d.has_form);
         // Text stamps are written with the font of the typewriter (#99).

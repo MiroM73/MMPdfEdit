@@ -2,8 +2,10 @@
 
 use super::DocEdit;
 use crate::pdf::PageSize;
+use crate::pdf::annot::Border;
 use crate::pdf::annot::{Access, FreeText, PADDING};
 use crate::pdf::appearance::Font;
+use crate::pdf::callout::{BOX_WIDTH, Callout, LINE};
 use crate::pdf::edit::AnnotKey;
 use crate::pdf::text::TextRect;
 
@@ -127,6 +129,50 @@ pub enum Active {
         now: TextRect,
     },
     Typing(Box<Draft>),
+    /// The end or the knee of the leader line of a callout is being dragged (#100).
+    Leader {
+        key: AnnotKey,
+        tip: bool,
+        start: Callout,
+        now: Callout,
+    },
+}
+
+/// A new callout speaking of `at`: its box up and to the right of the point (down or left where
+/// the page ends there).
+fn callout_box(page: usize, at: (f32, f32), style: &Style, size: PageSize) -> FreeText {
+    let height = style.font.line_height(style.size) + 2.0 * PADDING;
+    let width = BOX_WIDTH.min(size.width);
+    let left = if at.0 + 60.0 + width <= size.width {
+        at.0 + 60.0
+    } else {
+        (at.0 - 60.0 - width).max(0.0)
+    };
+    let top = if at.1 - 50.0 - height >= 0.0 {
+        at.1 - 50.0 - height
+    } else {
+        (at.1 + 50.0).min(size.height - height)
+    };
+    let rect = TextRect {
+        x0: left,
+        y0: top,
+        x1: left + width,
+        y1: top + height,
+    };
+    FreeText {
+        page,
+        rect,
+        text: String::new(),
+        font: style.font.name().to_owned(),
+        size: style.size,
+        color: style.color,
+        fill: Some([255, 255, 255]),
+        border: Some(Border {
+            width: LINE,
+            color: style.color,
+        }),
+        callout: Some(Callout::new(rect, at)),
+    }
 }
 
 fn contains(r: TextRect, x: f32, y: f32) -> bool {
@@ -164,6 +210,23 @@ impl DocEdit {
         })
     }
 
+    /// The point of the leader line of the selected callout within `reach`: `true` = its end,
+    /// `false` = its knee.
+    pub fn leader_at(&self, page: usize, x: f32, y: f32, reach: f32) -> Option<bool> {
+        let Active::Selected(key) = self.active else {
+            return None;
+        };
+        let note = self.note(key).filter(|n| n.page == page)?;
+        let callout = note.callout?;
+        if !self.editable(key) {
+            return None;
+        }
+        [(true, callout.end), (false, callout.knee)]
+            .into_iter()
+            .find(|(_, p)| (p.0 - x).abs() <= reach && (p.1 - y).abs() <= reach)
+            .map(|(tip, _)| tip)
+    }
+
     pub fn press(&mut self, page: usize, x: f32, y: f32, reach: f32) {
         self.swallow_click = false;
         if let Active::Typing(draft) = &self.active {
@@ -172,6 +235,19 @@ impl DocEdit {
             }
             self.finish_typing();
             self.swallow_click = true;
+        }
+        if let Some(tip) = self.leader_at(page, x, y, reach)
+            && let Active::Selected(key) = self.active
+            && let Some(start) = self.note(key).and_then(|n| n.callout)
+        {
+            self.swallow_click = true;
+            self.active = Active::Leader {
+                key,
+                tip,
+                start,
+                now: start,
+            };
+            return;
         }
         let handle = self.handle_at(page, x, y, reach);
         let selected = match self.active {
@@ -206,6 +282,17 @@ impl DocEdit {
     }
 
     pub fn drag(&mut self, page: usize, x: f32, y: f32, size: PageSize) {
+        if let Active::Leader { key, tip, now, .. } = &mut self.active {
+            if self.notes.get(key).is_some_and(|n| n.annot.page() == page) {
+                let at = (x.clamp(0.0, size.width), y.clamp(0.0, size.height));
+                if *tip {
+                    now.end = at;
+                } else {
+                    now.knee = at;
+                }
+            }
+            return;
+        }
         let Active::Dragging {
             key,
             handle,
@@ -224,6 +311,22 @@ impl DocEdit {
 
     /// The button went up after a drag or a click.
     pub fn release(&mut self) {
+        if let Active::Leader {
+            key, start, now, ..
+        } = self.active
+        {
+            self.active = Active::Selected(key);
+            if now != start
+                && let Some(note) = self.note(key)
+            {
+                let after = FreeText {
+                    callout: Some(now),
+                    ..note.clone()
+                };
+                self.change(Some(key), Some(after.into()));
+            }
+            return;
+        }
         let Active::Dragging {
             key, start, now, ..
         } = self.active
@@ -249,29 +352,35 @@ impl DocEdit {
             return;
         }
         let line = style.font.line_height(style.size);
-        let left = (x - PADDING).clamp(0.0, (size.width - MIN_WIDTH).max(0.0));
-        let top = (y - line / 2.0 - PADDING).max(0.0);
-        let note = FreeText {
-            page,
-            rect: TextRect {
-                x0: left,
-                y0: top,
-                x1: size.width.max(left + MIN_WIDTH),
-                y1: top + line + 2.0 * PADDING,
-            },
-            text: String::new(),
-            font: style.font.name().to_owned(),
-            size: style.size,
-            color: style.color,
-            fill: None,
-            border: None,
+        let note = if self.callout_next {
+            callout_box(page, (x, y), style, size)
+        } else {
+            let left = (x - PADDING).clamp(0.0, (size.width - MIN_WIDTH).max(0.0));
+            let top = (y - line / 2.0 - PADDING).max(0.0);
+            FreeText {
+                page,
+                rect: TextRect {
+                    x0: left,
+                    y0: top,
+                    x1: size.width.max(left + MIN_WIDTH),
+                    y1: top + line + 2.0 * PADDING,
+                },
+                text: String::new(),
+                font: style.font.name().to_owned(),
+                size: style.size,
+                color: style.color,
+                fill: None,
+                border: None,
+                callout: None,
+            }
         };
+        let auto_width = note.callout.is_none();
         self.active = Active::Typing(Box::new(Draft {
             key: None,
             before: note.clone(),
             note,
             font: Some(style.font.clone()),
-            auto_width: true,
+            auto_width,
         }));
     }
 

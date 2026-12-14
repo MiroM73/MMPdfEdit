@@ -157,7 +157,7 @@ The Comment tab gets the annotation kinds the owner knows from PDF-XChange. One 
 | 2 | #98 | Pencil (Ink) and eraser | point simplification (pure), `Ink` annotation | no | done |
 | 3 | #99 | Stamps and images | image XObject in the appearance; palette window | yes – image embedding | done |
 | 4 | #101 | Cut / copy / paste / duplicate comments; page menu entries | internal annotation clipboard | no | done |
-| 5 | #100 | Callout and Attach File | `FreeText` callout, `FileAttachment`; attachments never run automatically | no | open (needs #97) |
+| 5 | #100 | Callout and Attach File | `FreeText` callout, `FileAttachment`; attachments never run automatically | no | done |
 | 6 | #102 | Comments pane: filter, sort, summary, XFDF export / import | pure filter + XFDF parser | yes – XFDF import | open |
 
 ## Phase 8 – Organize extras

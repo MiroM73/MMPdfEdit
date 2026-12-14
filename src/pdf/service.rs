@@ -450,6 +450,27 @@ impl PdfService {
         }
     }
 
+    /// Reads an attached file out of a document, on a thread of its own (#100).
+    pub fn attached_file(
+        &self,
+        doc: DocId,
+        stream: (u32, u16),
+        done: impl FnOnce(Result<Vec<u8>, EditError>) + Send + 'static,
+    ) {
+        let Some((path, password)) = self.sources.borrow().get(&doc).cloned() else {
+            return done(Err(EditError::NoSuchTarget));
+        };
+        // A thread that does not start drops `done`: its receiver sees the channel closed.
+        let _ = thread::Builder::new()
+            .name("pdf-attachment".into())
+            .spawn(move || {
+                let read = || edit::extract_file(&path, password.as_deref(), stream);
+                done(catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|_| {
+                    Err(EditError::Unreadable("internal error while reading".into()))
+                }));
+            });
+    }
+
     /// One change of a document that is ready for editing (answer: [`Response::Edited`]).
     pub fn edit(&self, doc: DocId, op: EditOp) {
         // What was asked before names pages as they were: the worker drops it from now on.

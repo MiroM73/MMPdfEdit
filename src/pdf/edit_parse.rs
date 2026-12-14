@@ -1,6 +1,8 @@
 //! Reading what a file already holds (#12, #13): inherited page boxes and the comment annotations of
 //! other programs (and our own, written earlier). Pure: `lopdf` objects in, plain data out.
 
+use super::attach::{self, Attachment, Icon};
+use super::callout::Callout;
 use super::stamp::{Stamp, StampLook};
 use super::stamp_ap;
 use lopdf::{Dictionary, Document, Object};
@@ -267,12 +269,11 @@ pub struct Parsed {
 }
 
 /// The kinds that are listed but never drawn. Links, form fields and popups are no comments.
-const OTHER_KINDS: [&[u8]; 7] = [
+const OTHER_KINDS: [&[u8]; 6] = [
     b"Polygon",
     b"PolyLine",
     b"Squiggly",
     b"Caret",
-    b"FileAttachment",
     b"Sound",
     b"Redact",
 ];
@@ -465,6 +466,32 @@ pub fn annotation(
                 }
             }
         }
+        b"FileAttachment" => match attach::read(doc, dict) {
+            Some(file) => {
+                let icon = get(doc, dict, b"Name")
+                    .and_then(|o| o.as_name().ok())
+                    .map(Icon::from_name)
+                    .unwrap_or_default();
+                let attachment = Attachment {
+                    page,
+                    rect: shown_at(geometry, rect, flags),
+                    icon,
+                    color: color(YELLOW),
+                    comment: comment(),
+                    file,
+                };
+                (Annot::Attachment(attachment), Access::Full)
+            }
+            None => {
+                let other = Other {
+                    page,
+                    rect: shown_at(geometry, rect, flags),
+                    subtype: "FileAttachment".into(),
+                    comment: comment(),
+                };
+                (Annot::Other(other), Access::Comment)
+            }
+        },
         b"Stamp" => {
             // Its own appearance is kept. Without one there is nothing to move, and one that
             // ignores the turn of a turned page would not stay in the box we write.
@@ -596,7 +623,13 @@ fn free_text(
     let upright = flags & NO_ROTATE != 0 && geometry.rotate != Rotation::None;
     let contents = unix_lines(&text(doc, dict, b"Contents").unwrap_or_default());
 
-    let special = callout
+    // Our own callout reads back; one of another program may look any way.
+    let line = if callout && own_font.is_some() {
+        callout_line(doc, dict, geometry)
+    } else {
+        None
+    };
+    let special = callout && line.is_none()
         || cloudy
         || aligned
         || faded
@@ -604,7 +637,13 @@ fn free_text(
         || rich
         || upright
         || (outline.is_some() && !solid);
-    let mut rect = shown_at(geometry, rect, flags);
+    let inner = line.map_or(rect, |(_, [left, top, right, bottom])| UserRect {
+        x0: rect.x0 + left,
+        y0: rect.y0 + bottom,
+        x1: rect.x1 - right,
+        y1: rect.y1 - top,
+    });
+    let mut rect = shown_at(geometry, inner, flags);
     // Typewriter boxes of other programs (PDF-XChange Editor) have no padding: ours is added around
     // them, so that their text stays where it is and wraps as before.
     let typewriter = get(doc, dict, b"IT")
@@ -628,8 +667,27 @@ fn free_text(
         color,
         fill,
         border: outline,
+        callout: line.map(|(callout, _)| callout),
     };
     (note, !special)
+}
+
+/// The leader line of a callout (`/CL`) and how far its box is inside `/Rect` (`/RD`).
+fn callout_line(
+    doc: &Document,
+    dict: &Dictionary,
+    geometry: PageGeometry,
+) -> Option<(Callout, [f32; 4])> {
+    let points = get(doc, dict, b"CL").and_then(|o| numbers(doc, o))?;
+    let &[ex, ey, kx, ky, ..] = &points[..] else {
+        return None;
+    };
+    let inset = get(doc, dict, b"RD").and_then(|o| numbers(doc, o))?;
+    let callout = Callout {
+        end: geometry.to_view(ex, ey),
+        knee: geometry.to_view(kx, ky),
+    };
+    Some((callout, inset.try_into().ok()?))
 }
 
 /// Whether the document is certified in a way that does not allow new annotations (`/DocMDP` with

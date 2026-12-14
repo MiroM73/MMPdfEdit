@@ -169,6 +169,8 @@ pub struct Config {
     pub strikeout_color: [u8; 3],
     /// The colour of new sticky notes.
     pub note_color: [u8; 3],
+    /// The icon of new attached files (#100), a `/Name` of `attach::Icon`.
+    pub attach_icon: String,
     /// How the shape tools draw new shapes (#97), each its own way.
     pub shapes: ShapeStyles,
     /// Written as the author (`/T`) of new comments; empty: no author (the owner's choice: no
@@ -344,6 +346,7 @@ impl Default for Config {
             underline_color: [40, 90, 230],
             strikeout_color: [230, 40, 40],
             note_color: [255, 238, 88],
+            attach_icon: "PushPin".into(),
             shapes: ShapeStyles::default(),
             comment_author: String::new(),
             find_match_case: false,

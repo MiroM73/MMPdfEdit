@@ -7,6 +7,7 @@
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use crate::pdf::annot::{Access, Annot, FreeText};
+use crate::pdf::attach::AttachedFile;
 use crate::pdf::edit::{
     AnnotKey, Applied, Change, EditError, EditInfo, Edited, InfoChange, InfoFields, Meta,
     OutlineChange, OutlineNode, PageChange, PageOp, PageState, Reorganised, Stamp,
@@ -70,6 +71,13 @@ impl Cost for Step {
                 };
                 // Both values of a change hold the same picture.
                 stamp.comment.len() + picture / 2
+            }
+            Some(Annot::Attachment(file)) => {
+                let held = match &file.file {
+                    AttachedFile::New { data, .. } => data.len() / 2,
+                    AttachedFile::Kept { .. } => 0,
+                };
+                file.comment.len() + held
             }
             Some(Annot::Shape(shape)) => {
                 let points = match &shape.geometry {
@@ -211,6 +219,10 @@ pub struct DocEdit {
     stamping: Option<stamps::Stamping>,
     /// The annotation added next is picked, whatever it is (a pasted one).
     pick_next: bool,
+    /// The next box started by a click is a callout (the Callout tool sets it).
+    pub callout_next: bool,
+    /// Where the Attach File tool was clicked; the program asks for the file.
+    pub attach_at: Option<crate::tools::PagePos>,
     /// The last press of the Sticky Note tool ended writing a comment: its click places no note.
     swallow_note: bool,
     /// The last press closed a box or cleared the selection: its click makes no new box.
@@ -247,6 +259,8 @@ impl Default for DocEdit {
             sent_keys: VecDeque::new(),
             pending: HashMap::new(),
             outbox: Vec::new(),
+            callout_next: false,
+            attach_at: None,
             saved: Saved::default(),
             pages: PageState::default(),
             info: None,
@@ -749,6 +763,8 @@ impl DocEdit {
         self.pages_answered |= matches!(&waiting, Some(Waiting::Pages))
             || matches!(&waiting, Some(Waiting::Undo(s) | Waiting::Redo(s)) if s.pages.is_some());
         let Ok(edited) = result else {
+            // A refused paste must not pick whatever is added next.
+            self.pick_next = false;
             match waiting {
                 Some(Waiting::Undo(step)) => self.history.push_undo(step),
                 Some(Waiting::Redo(step)) => self.history.push_redo(step),

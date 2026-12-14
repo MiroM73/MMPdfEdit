@@ -8,6 +8,7 @@
 //! - a new window goes into `dialogs/<name>.rs` (+ `mod <name>;` in `dialogs/mod.rs`),
 //! - keep files under ~800 lines.
 
+mod attach;
 mod bookmarks;
 mod canvas;
 mod clipboard;
@@ -91,6 +92,7 @@ pub struct App {
     stamps: stamps::StampState,
     /// The comment that was cut or copied (#101).
     clip: Option<clipboard::Clip>,
+    attaching: attach::AttachState,
     pending_text: Option<clipboard::PendingText>,
     preferences: native_window::ToolWindow,
     pref_category: dialogs::PrefCategory,
@@ -219,6 +221,7 @@ impl App {
             about: native_window::ToolWindow::new("about"),
             stamps: Default::default(),
             clip: None,
+            attaching: Default::default(),
             pending_text: None,
             preferences: native_window::ToolWindow::new("preferences"),
             pref_category: dialogs::PrefCategory::General,
@@ -436,12 +439,16 @@ impl eframe::App for App {
             egui::Panel::top("shape_bar").show(ui, |ui| self.shape_bar(ui, kind));
         } else if self.cfg.tool == "stamp" && self.doc().is_some() {
             egui::Panel::top("stamp_bar").show(ui, |ui| self.stamp_bar(ui));
+        } else if self.cfg.tool == "attach" && self.doc().is_some() {
+            egui::Panel::top("attach_bar").show(ui, |ui| self.attach_bar(ui));
         } else if let Some(tool) = self.color_tool() {
             egui::Panel::top("color_bar").show(ui, |ui| self.color_bar(ui, tool));
         }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         self.side_panes(ui);
         egui::CentralPanel::default().show(ui, |ui| self.central_panel(ui));
+        // A click of the Attach File tool is answered in the same frame: none may follow it.
+        self.attach_frame(&ctx);
         // What the pointer did on the page goes to the worker.
         self.send_edits(&ctx);
         self.advance_closing(&ctx);

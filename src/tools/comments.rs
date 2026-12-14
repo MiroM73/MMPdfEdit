@@ -33,9 +33,22 @@ pub(super) fn comment_menu(
     let (recolor, comment) = (recolorable(annot, access), commentable(annot, access));
     let current = annot.color();
     let copy = copyable(annot, access, true);
+    let attached = matches!(annot, Annot::Attachment(_));
     let has_look =
         access == Access::Full && annot.color().is_some() || matches!(annot, Annot::Stamp(_));
     let mut action = None;
+    // Taking a file out reads the document only: offered while it is locked too.
+    if attached {
+        if ui.button(t!("attach.save_as")).clicked() {
+            action = Some(ToolAction::SaveAttachment(key));
+            ui.close();
+        }
+        if ui.button(t!("attach.open")).clicked() {
+            action = Some(ToolAction::OpenAttachment(key));
+            ui.close();
+        }
+        ui.separator();
+    }
     ui.add_enabled_ui(!ctx.locked, |ui| {
         if recolor {
             ui.horizontal(|ui| {
@@ -166,13 +179,25 @@ impl Tool for MarkupTool {
 /// in the Comments pane; a click on a comment picks it; a note is moved by dragging it.
 #[derive(Default)]
 pub struct NoteTool {
+    /// The Attach File tool (#100): a click on an empty place asks for a file.
+    pub attach: bool,
     /// The comment whose menu is open.
     menu_key: Option<AnnotKey>,
 }
 
+impl NoteTool {
+    /// The Attach File tool.
+    pub fn attach_file() -> Self {
+        Self {
+            attach: true,
+            menu_key: None,
+        }
+    }
+}
+
 impl Tool for NoteTool {
     fn id(&self) -> &'static str {
-        "sticky_note"
+        if self.attach { "attach" } else { "sticky_note" }
     }
     fn cursor(&self) -> Option<CursorIcon> {
         Some(CursorIcon::Crosshair)
@@ -210,6 +235,14 @@ impl Tool for NoteTool {
             PointerKind::Click => {
                 // A press without a drag moved nothing.
                 ctx.edit.end_move();
+                if self.attach {
+                    if ctx.edit.hit_comment(p.page, p.x, p.y).is_some() {
+                        ctx.edit.pick_at(p.page, p.x, p.y);
+                    } else {
+                        ctx.edit.attach_at = Some(p);
+                    }
+                    return;
+                }
                 if let Some(&size) = ctx.pages.get(p.page) {
                     ctx.edit.note_click(NoteClick {
                         page: p.page,

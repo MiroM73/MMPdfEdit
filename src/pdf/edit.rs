@@ -21,6 +21,7 @@ use lopdf::{
 
 use crate::pdf::annot::{Access, Annot, LinkDest, PageGeometry};
 use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance};
+use crate::pdf::attach::{self, AttachedFile};
 use crate::pdf::edit_parse as parse;
 use crate::pdf::form_ap;
 use crate::pdf::markup;
@@ -55,9 +56,10 @@ pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};
 use scan::{Scanner, scan};
 pub use security::{NewSecurity, Security, SecurityChange};
+pub(crate) use write::utf16 as utf16_string;
 use write::{
-    SkipWriter, comment_dictionary, dictionary_of, markup_dictionary, note_dictionary, pdf_date,
-    shape_dictionary, stamp_dictionary,
+    SkipWriter, attachment_dictionary, comment_dictionary, dictionary_of, markup_dictionary,
+    note_dictionary, pdf_date, shape_dictionary, stamp_dictionary,
 };
 
 /// Identifies one annotation for the life of a session.
@@ -226,6 +228,18 @@ pub fn list_file(path: &Path, password: Option<&str>) -> Result<Listing, EditErr
         scripts: crate::pdf::form::has_scripts(&doc),
         stamp,
     })
+}
+
+/// The bytes of an embedded file of a document on disk (#100). Reading is not editing: it works
+/// whatever the document allows.
+pub fn extract_file(
+    path: &Path,
+    password: Option<&str>,
+    stream: (u32, u16),
+) -> Result<Vec<u8>, EditError> {
+    let bytes = std::fs::read(path).map_err(|e| EditError::Unreadable(e.to_string()))?;
+    let (doc, _) = read_document(&bytes, password)?;
+    attach::extract(&doc, stream).ok_or(EditError::NoSuchTarget)
 }
 
 /// Parses a whole file; `true` = it is damaged (its cross-reference table had to be rebuilt, so an
@@ -986,6 +1000,14 @@ impl EditSession {
                         return Err(EditError::UnknownFont(font.clone()));
                     }
                 }
+                Annot::Attachment(file)
+                    if file.rect.is_empty()
+                        || matches!(file.file, AttachedFile::Kept { stream, .. }
+                            if entry.is_none() && !self.has_file(stream)) =>
+                {
+                    return Err(EditError::NoSuchTarget);
+                }
+                Annot::Attachment(_) => {}
                 Annot::Markup(_) | Annot::Note(_) | Annot::Shape(_) => {}
                 Annot::Field(field) => {
                     if !field_value_fits(field) {
@@ -1081,6 +1103,12 @@ impl EditSession {
             let found = self.inc.get_prev_documents().get_object(id);
             found.and_then(Object::as_stream).is_ok()
         })
+    }
+
+    /// Whether the file has this embedded file (a copy shares it).
+    fn has_file(&self, id: (u32, u16)) -> bool {
+        let doc = self.inc.get_prev_documents();
+        doc.get_object(id).is_ok_and(|o| o.as_stream().is_ok())
     }
 
     /// Several changes as one: all of them, or none when one is refused. An annotation may be
@@ -1251,6 +1279,7 @@ impl EditSession {
         let fonts = self.embed_fonts(&mut update, &written)?;
         let mut ids = BTreeMap::new();
         let mut images = stamp_ap::Images::new();
+        let mut files = attach::Files::new();
         // The field nodes a widget's `/V` is written to.
         let mut nodes: BTreeMap<ObjectId, Dictionary> = BTreeMap::new();
         for &key in &written {
@@ -1315,6 +1344,9 @@ impl EditSession {
                     let ap =
                         stamp_ap::appearance(&mut update, stamp, page.geometry, font, &mut images);
                     stamp_dictionary(entry, stamp, page, ap, rect)
+                }
+                Annot::Attachment(file) => {
+                    attachment_dictionary(&mut update, entry, file, page, &mut files)
                 }
                 // `apply` lets only its comment change.
                 Annot::Other(_) => return Err(EditError::NotEditable),

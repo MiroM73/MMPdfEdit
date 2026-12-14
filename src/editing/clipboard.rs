@@ -5,6 +5,7 @@
 use super::DocEdit;
 use crate::pdf::PageSize;
 use crate::pdf::annot::{Access, Annot};
+use crate::pdf::attach::AttachedFile;
 use crate::pdf::edit::{AnnotKey, Listing};
 use crate::pdf::shape::{Geometry, Point};
 use crate::pdf::stamp::StampLook;
@@ -24,6 +25,10 @@ pub fn copyable(annot: &Annot, access: Access, same_document: bool) -> bool {
                 StampLook::Kept(appearance) => same_document && appearance.is_some(),
                 StampLook::Image(_) | StampLook::Text { .. } => true,
             },
+            Annot::Attachment(file) => match file.file {
+                AttachedFile::Kept { .. } => same_document,
+                AttachedFile::New { .. } => true,
+            },
             Annot::Other(_) | Annot::Field(_) | Annot::Link(_) => false,
         }
 }
@@ -41,7 +46,14 @@ fn translate(annot: &mut Annot, dx: f32, dy: f32) {
         p.1 += dy;
     };
     match annot {
-        Annot::Text(text) => rect(&mut text.rect),
+        Annot::Text(text) => {
+            rect(&mut text.rect);
+            if let Some(callout) = &mut text.callout {
+                point(&mut callout.end);
+                point(&mut callout.knee);
+            }
+        }
+        Annot::Attachment(file) => rect(&mut file.rect),
         Annot::Note(note) => {
             note.parent = None;
             rect(&mut note.rect);

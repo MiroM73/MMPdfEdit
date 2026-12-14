@@ -177,6 +177,7 @@ where
 /// The name of the kind of a comment.
 fn kind(row: &Row) -> String {
     match &row.annot {
+        Annot::Text(note) if note.callout.is_some() => t!("comments.kind.callout"),
         Annot::Text(_) => t!("comments.kind.text"),
         Annot::Markup(m) => match m.kind {
             MarkupKind::Highlight => t!("comments.kind.highlight"),
@@ -190,6 +191,13 @@ fn kind(row: &Row) -> String {
             crate::pdf::stamp::StampLook::Image(_) => t!("comments.kind.image"),
             _ => t!("comments.kind.stamp"),
         },
+        Annot::Attachment(a) => {
+            let mut text = t!("comments.kind.attachment", name = a.file.name());
+            if let Some(bytes) = a.file.size() {
+                text.push_str(&format!(" ({} kB)", bytes.div_ceil(1024)));
+            }
+            text
+        }
         Annot::Shape(s) => match s.kind() {
             ShapeKind::Rectangle => t!("comments.kind.rectangle"),
             ShapeKind::Oval => t!("comments.kind.oval"),
@@ -436,6 +444,14 @@ impl Comments {
             }
         }
         ui.horizontal_wrapped(|ui| {
+            if matches!(row.annot, Annot::Attachment(_)) {
+                if ui.button(t!("attach.save_as")).clicked() {
+                    action = Some(PaneAction::SaveAttachment(row.key));
+                }
+                if ui.button(t!("attach.open")).clicked() {
+                    action = Some(PaneAction::OpenAttachment(row.key));
+                }
+            }
             if commentable(&row.annot, row.access)
                 && !ready
                 && ui.button(t!("comments.edit")).clicked()

@@ -84,7 +84,7 @@ impl App {
     }
 
     pub(in crate::app) fn style_bar_shown(&self) -> bool {
-        self.cfg.tool == "typewriter" && self.doc().is_some()
+        crate::tools::is_text_tool(&self.cfg.tool) && self.doc().is_some()
     }
 
     pub(in crate::app) fn style_bar(&mut self, ui: &mut egui::Ui) {

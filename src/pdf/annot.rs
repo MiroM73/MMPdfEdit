@@ -5,6 +5,8 @@
 //! at the top left of the page as it is shown (after `/Rotate`), y down ([`TextRect`]). A PDF file
 //! uses **user space**: y up, before the rotation, with the visible part given by the page boxes
 //! ([`UserRect`]). [`PageGeometry`] converts between them.
+use super::attach::Attachment;
+use super::callout::Callout;
 use super::stamp::{Stamp, StampLook};
 use crate::pdf::shape::Shape;
 use crate::pdf::text::{TextLine, TextRect};
@@ -179,6 +181,8 @@ pub enum Annot {
     Shape(Shape),
     /// A picture or a framed text (#99).
     Stamp(Stamp),
+    /// A file attached to a page (#100).
+    Attachment(Attachment),
     Other(Other),
     /// A widget of a form field (#15). Not a comment: the Comments pane does not list it.
     Field(Field),
@@ -350,6 +354,7 @@ impl Annot {
             Self::Note(note) => note.page,
             Self::Shape(shape) => shape.page,
             Self::Stamp(stamp) => stamp.page,
+            Self::Attachment(file) => file.page,
             Self::Other(other) => other.page,
             Self::Field(field) => field.page,
             Self::Link(link) => link.page,
@@ -364,6 +369,7 @@ impl Annot {
             Self::Note(note) => note.page = page,
             Self::Shape(shape) => shape.page = page,
             Self::Stamp(stamp) => stamp.page = page,
+            Self::Attachment(file) => file.page = page,
             Self::Other(other) => other.page = page,
             Self::Field(field) => field.page = page,
             Self::Link(link) => link.page = page,
@@ -378,6 +384,7 @@ impl Annot {
             Self::Note(note) => &note.comment,
             Self::Shape(shape) => &shape.comment,
             Self::Stamp(stamp) => &stamp.comment,
+            Self::Attachment(file) => &file.comment,
             Self::Other(other) => &other.comment,
             Self::Field(_) | Self::Link(_) => "",
         }
@@ -394,6 +401,7 @@ impl Annot {
                 Self::Note(note) => note.comment.clear(),
                 Self::Shape(shape) => shape.comment.clear(),
                 Self::Stamp(stamp) => stamp.comment.clear(),
+                Self::Attachment(file) => file.comment.clear(),
                 Self::Other(other) => other.comment.clear(),
                 Self::Field(_) | Self::Link(_) => {}
             }
@@ -405,7 +413,11 @@ impl Annot {
     /// Where it is on its page (view coordinates): the union of the lines of marked text.
     pub fn bounds(&self) -> TextRect {
         match self {
-            Self::Text(text) => text.rect,
+            Self::Text(text) => match text.callout {
+                Some(callout) => callout.bounds(text.rect),
+                None => text.rect,
+            },
+            Self::Attachment(file) => file.rect,
             Self::Note(note) => note.rect,
             Self::Shape(shape) => shape.bounds(),
             Self::Stamp(stamp) => stamp.rect,
@@ -437,6 +449,7 @@ impl Annot {
                 ..
             }) => Some(*color),
             Self::Stamp(_) => None,
+            Self::Attachment(file) => Some(file.color),
             Self::Other(_) | Self::Field(_) | Self::Link(_) => None,
         }
     }
@@ -474,6 +487,7 @@ impl Annot {
             | Self::Note(_)
             | Self::Shape(_)
             | Self::Stamp(_)
+            | Self::Attachment(_)
             | Self::Other(_)
             | Self::Field(_)
             | Self::Link(_) => None,
@@ -523,6 +537,8 @@ pub struct FreeText {
     pub color: [u8; 3],
     pub fill: Option<[u8; 3]>,
     pub border: Option<Border>,
+    /// The leader line of a callout (#100); `rect` is the box alone.
+    pub callout: Option<Callout>,
 }
 
 impl FreeText {
@@ -766,6 +782,7 @@ mod tests {
                 width: 1.0,
                 color: [0; 3],
             }),
+            callout: None,
         };
         assert_eq!(note.text_width(), 98.0);
         assert_eq!(note.grown_to(1, 14.0).y1, 30.0);

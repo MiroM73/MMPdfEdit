@@ -399,6 +399,34 @@ pub fn appearance(
     let height = note.rect.y1 - note.rect.y0;
     let (w, h) = (number(width), number(height));
     let mut content = String::from("q\n");
+    // A callout: the line first, then the box at its place within the whole.
+    let whole = note
+        .callout
+        .map_or(note.rect, |callout| callout.bounds(note.rect));
+    if let Some(callout) = note.callout {
+        let local =
+            |(x, y): (f32, f32)| format!("{} {}", number(x - whole.x0), number(whole.y1 - y));
+        let color = note.border.map_or(note.color, |b| b.color);
+        let [left, right] = callout.head();
+        let _ = writeln!(
+            content,
+            "q {} RG {} w 1 J 1 j {} m {} l {} l S {} m {} l {} l S Q",
+            colour(color),
+            number(crate::pdf::callout::LINE),
+            local(callout.start(note.rect)),
+            local(callout.knee),
+            local(callout.end),
+            local(left),
+            local(callout.end),
+            local(right),
+        );
+        let _ = writeln!(
+            content,
+            "1 0 0 1 {} {} cm",
+            number(note.rect.x0 - whole.x0),
+            number(whole.y1 - note.rect.y1)
+        );
+    }
     if let Some(fill) = note.fill {
         let _ = writeln!(content, "{} rg 0 0 {w} {h} re f", colour(fill));
     }
@@ -441,7 +469,12 @@ pub fn appearance(
         dictionary! {
             "Type" => "XObject",
             "Subtype" => "Form",
-            "BBox" => vec![0.into(), 0.into(), width.into(), height.into()],
+            "BBox" => vec![
+                0.into(),
+                0.into(),
+                (whole.x1 - whole.x0).into(),
+                (whole.y1 - whole.y0).into(),
+            ],
             "Matrix" => matrix,
             "Resources" => dictionary! { "Font" => dictionary! { "F1" => embedded.id } },
         },

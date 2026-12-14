@@ -84,6 +84,7 @@ fn add(text: &str) -> EditOp {
                 color: [0; 3],
                 fill: None,
                 border: None,
+                callout: None,
             })),
         }],
         fonts: vec![font()],

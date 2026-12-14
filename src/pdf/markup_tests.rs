@@ -98,6 +98,7 @@ fn what_may_be_changed_depends_on_the_access() {
             Annot::Other(o) => o.comment = text.into(),
             Annot::Shape(s) => s.comment = text.into(),
             Annot::Stamp(s) => s.comment = text.into(),
+            Annot::Attachment(a) => a.comment = text.into(),
             Annot::Text(t) => t.text = text.into(),
             Annot::Field(_) | Annot::Link(_) => {}
         }
@@ -269,6 +270,16 @@ fn write_and_look(rotate: i64, annot: Annot) -> Option<(Seen, Seen)> {
         }
         (Annot::Stamp(r), Annot::Stamp(a)) => {
             assert!(matches!(r.look, crate::pdf::stamp::StampLook::Kept(_)));
+            assert!(
+                near(r.rect, a.rect),
+                "{rotate}: {:?} != {:?}",
+                r.rect,
+                a.rect
+            );
+        }
+        // Their own tests look at what is read back (#100).
+        (Annot::Text(_), Annot::Text(_)) => {}
+        (Annot::Attachment(r), Annot::Attachment(a)) => {
             assert!(
                 near(r.rect, a.rect),
                 "{rotate}: {:?} != {:?}",
@@ -819,5 +830,7 @@ fn only_new_annotations_get_the_author() {
     }
 }
 
+#[path = "callout_tests.rs"]
+mod callout_tests;
 #[path = "stamp_tests.rs"]
 mod stamps;

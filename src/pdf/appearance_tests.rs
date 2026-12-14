@@ -56,6 +56,7 @@ fn note(rect: TextRect, text: &str) -> FreeText {
         color: [0; 3],
         fill: None,
         border: None,
+        callout: None,
     }
 }
 

@@ -536,6 +536,8 @@ impl App {
             Some(tools::ToolAction::Copy) => self.start_copy(ui.ctx()),
             Some(tools::ToolAction::Clip(key, op)) => self.clip_op(ui.ctx(), key, op),
             Some(tools::ToolAction::PasteAt(at)) => self.paste_clip(Some(at)),
+            Some(tools::ToolAction::SaveAttachment(key)) => self.save_attachment(ui.ctx(), key),
+            Some(tools::ToolAction::OpenAttachment(key)) => self.open_attachment(ui.ctx(), key),
             Some(tools::ToolAction::Mark(kind)) => self.start_mark(kind),
             Some(tools::ToolAction::EditComment(key)) => self.edit_comment(key),
             Some(tools::ToolAction::PickListed(at)) => self.pick_listed(at),

@@ -8,6 +8,8 @@
 
 pub mod annot;
 pub mod appearance;
+pub mod attach;
+pub mod callout;
 pub mod dark;
 pub mod edit;
 mod edit_parse;

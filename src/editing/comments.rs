@@ -127,6 +127,9 @@ pub fn hit_in<'a>(
                 Annot::Markup(m) => m.quads.iter().any(|q| inside(q.rect, x, y)).then_some(1),
                 Annot::Shape(s) => s.hit(x, y).then_some(2),
                 Annot::Stamp(s) => s.hit(x, y).then_some(2),
+                Annot::Attachment(a) => ((a.rect.x0..=a.rect.x1).contains(&x)
+                    && (a.rect.y0..=a.rect.y1).contains(&y))
+                .then_some(2),
                 Annot::Other(o) => inside(o.rect, x, y).then_some(2),
                 Annot::Note(_) | Annot::Text(_) | Annot::Field(_) | Annot::Link(_) => None,
             }?;
@@ -173,6 +176,15 @@ pub fn commentable(annot: &Annot, access: Access) -> bool {
 pub fn recolorable(annot: &Annot, access: Access) -> bool {
     access == Access::Full && matches!(annot, Annot::Markup(_) | Annot::Note(_) | Annot::Shape(_))
         || access == Access::Full && matches!(annot, Annot::Stamp(_)) && annot.color().is_some()
+}
+
+/// The box of a comment that is shown as an icon and moved by dragging it.
+fn icon_rect(annot: &Annot) -> Option<TextRect> {
+    match annot {
+        Annot::Note(note) => Some(note.rect),
+        Annot::Attachment(file) => Some(file.rect),
+        _ => None,
+    }
 }
 
 impl DocEdit {
@@ -330,6 +342,7 @@ impl DocEdit {
             Annot::Note(n) => n.comment.clone_from(&draft.text),
             Annot::Shape(s) => s.comment.clone_from(&draft.text),
             Annot::Stamp(s) => s.comment.clone_from(&draft.text),
+            Annot::Attachment(a) => a.comment.clone_from(&draft.text),
             Annot::Other(o) => o.comment.clone_from(&draft.text),
             Annot::Text(_) | Annot::Field(_) | Annot::Link(_) => return,
         }
@@ -543,14 +556,14 @@ impl DocEdit {
         let Some(n) = self.notes.get(&key) else {
             return;
         };
-        if let Some(Annot::Note(note)) = self.latest(key)
+        if let Some(rect) = self.latest(key).and_then(icon_rect)
             && n.access == Access::Full
             && n.meta.parent.is_none()
         {
             self.moving = Some(Moving {
                 key,
                 from: (x, y),
-                now: note.rect,
+                now: rect,
                 moved: false,
             });
         }
@@ -561,12 +574,12 @@ impl DocEdit {
         let Some(mut moving) = self.moving else {
             return;
         };
-        let Some(Annot::Note(note)) = self.latest(moving.key) else {
+        let Some(rect) = self.latest(moving.key).and_then(icon_rect) else {
             return;
         };
         let (dx, dy) = (x - moving.from.0, y - moving.from.1);
-        moving.now = moved_on(note.rect, dx, dy, size);
-        moving.moved |= moving.now != note.rect;
+        moving.now = moved_on(rect, dx, dy, size);
+        moving.moved |= moving.now != rect;
         self.moving = Some(moving);
     }
 
@@ -575,16 +588,19 @@ impl DocEdit {
         let Some(moving) = self.moving.take() else {
             return;
         };
-        let Some(Annot::Note(note)) = self.latest(moving.key) else {
+        let Some(mut after) = self.latest(moving.key).cloned() else {
             return;
         };
-        if !moving.moved || note.rect == moving.now {
+        if !moving.moved || icon_rect(&after) == Some(moving.now) {
             return;
         }
-        let mut after = note.clone();
-        after.rect = moving.now;
+        match &mut after {
+            Annot::Note(note) => note.rect = moving.now,
+            Annot::Attachment(file) => file.rect = moving.now,
+            _ => return,
+        }
         self.pick(Some(moving.key));
-        self.change(Some(moving.key), Some(Annot::Note(after)));
+        self.change(Some(moving.key), Some(after));
     }
 
     /// The note being dragged and where it is now.
@@ -650,7 +666,7 @@ impl DocEdit {
                 look: StampLook::Text { color: now, .. },
                 ..
             }) => *now = color,
-            Annot::Stamp(_) => return,
+            Annot::Stamp(_) | Annot::Attachment(_) => return,
             Annot::Text(_) | Annot::Other(_) | Annot::Field(_) | Annot::Link(_) => return,
         }
         if Some(&after) != self.latest(key) {

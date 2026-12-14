@@ -320,6 +320,7 @@ fn a_box_that_can_only_be_deleted_is_not_moved_or_typed_in() {
         color: [0; 3],
         fill: None,
         border: None,
+        callout: None,
     };
     edit.ready(EditInfo {
         annots: vec![Listed {
@@ -455,6 +456,7 @@ fn word(text: &str, y: f32) -> Change {
         color: [0; 3],
         fill: None,
         border: None,
+        callout: None,
     };
     Change {
         key: None,

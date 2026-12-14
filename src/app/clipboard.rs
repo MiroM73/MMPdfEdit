@@ -29,7 +29,7 @@ pub(in crate::app) struct PendingText {
 }
 
 /// The comments of the Comments pane while the document has no edit session.
-fn listed(doc: &DocView) -> Option<&Listing> {
+pub(in crate::app) fn listed(doc: &DocView) -> Option<&Listing> {
     match &doc.pane.comments {
         CommentList::Loaded(listing) if doc.edit.phase != Phase::Ready => Some(listing),
         _ => None,
@@ -238,6 +238,7 @@ impl App {
             color: style.color,
             fill: None,
             border: None,
+            callout: None,
         };
         let inset = note.inset();
         let widest = style.font.widest_line(&note.text, style.size, size.width);
@@ -304,6 +305,7 @@ impl App {
                 self.cfg.type_color = note.color;
             }
             Annot::Stamp(stamp) => self.cfg.stamp_opacity = stamp.opacity,
+            Annot::Attachment(file) => self.cfg.attach_icon = file.icon.name().to_owned(),
             Annot::Other(_) | Annot::Field(_) | Annot::Link(_) => return,
         }
         self.cfg_dirty = true;

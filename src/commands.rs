@@ -102,6 +102,8 @@ pub enum Action {
     UnderlineTool,
     StrikeoutTool,
     StickyNoteTool,
+    CalloutTool,
+    AttachTool,
     /// Rectangle, Oval, Line or Arrow (#97).
     ShapeTool(ShapeKind),
     EraserTool,
@@ -196,6 +198,8 @@ pub struct CommandState {
     pub strikeout: bool,
     /// The Sticky Note tool is active.
     pub sticky_note: bool,
+    pub callout: bool,
+    pub attach: bool,
     /// The shape tool that is active (#97, #98).
     pub shape: Option<ShapeKind>,
     /// The Eraser is active (#98).
@@ -367,6 +371,8 @@ fn is_hand(s: &CommandState) -> bool {
         || s.underline
         || s.strikeout
         || s.sticky_note
+        || s.callout
+        || s.attach
         || s.shape.is_some()
         || s.link_tool
         || s.eraser
@@ -405,6 +411,12 @@ fn is_strikeout(s: &CommandState) -> bool {
     s.strikeout
 }
 
+fn is_callout(s: &CommandState) -> bool {
+    s.callout
+}
+fn is_attach(s: &CommandState) -> bool {
+    s.attach
+}
 fn is_sticky_note(s: &CommandState) -> bool {
     s.sticky_note
 }
@@ -744,6 +756,28 @@ pub const COMMANDS: &[Command] = &[
         has_document,
         Some(is_sticky_note),
         Action::StickyNoteTool,
+    ),
+    cmd(
+        "tool.callout",
+        "tool.callout",
+        "callout",
+        Tab::Comment,
+        "group.annotate",
+        None,
+        has_document,
+        Some(is_callout),
+        Action::CalloutTool,
+    ),
+    cmd(
+        "tool.attach",
+        "tool.attach",
+        "attach",
+        Tab::Comment,
+        "group.annotate",
+        None,
+        has_document,
+        Some(is_attach),
+        Action::AttachTool,
     ),
     cmd(
         "tool.link",

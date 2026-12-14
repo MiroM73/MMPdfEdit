@@ -1,6 +1,7 @@
 //! The editor on the page (#12): an egui text field over the box being typed, drawing with the
 //! same font file, size and line breaks as the file will have.
 
+use crate::pdf::callout::LINE;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -124,6 +125,17 @@ impl PageEditor {
             to_screen(visible.x0, visible.y0),
             to_screen(visible.x1, visible.y1),
         );
+        if let Some(callout) = draft.note.callout {
+            let color = draft.note.border.map_or(draft.note.color, |b| b.color);
+            let stroke = egui::Stroke::new(LINE * scale, on_paper(color, dark));
+            let at = |(x, y): (f32, f32)| to_screen(x, y);
+            let line = [callout.start(draft.note.rect), callout.knee, callout.end].map(at);
+            ui.painter().add(egui::Shape::line(line.to_vec(), stroke));
+            for side in callout.head() {
+                ui.painter()
+                    .line_segment([at(callout.end), at(side)], stroke);
+            }
+        }
         if let Some(fill) = draft.note.fill {
             ui.painter().rect_filled(outline, 0.0, on_paper(fill, dark));
         }

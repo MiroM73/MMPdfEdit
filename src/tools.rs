@@ -161,6 +161,9 @@ pub enum ToolAction {
     Clip(AnnotKey, ClipOp),
     /// Paste, chosen in the page menu at this point.
     PasteAt(PagePos),
+    /// *Save attachment as…* / *Open* of the menu of an attached file (#100).
+    SaveAttachment(AnnotKey),
+    OpenAttachment(AnnotKey),
     /// Run a command of the registry (the page menu, #88).
     Command(crate::commands::Action),
     /// Follow the link at this point (#93).
@@ -258,14 +261,26 @@ const HANDLE: f32 = 4.0;
 /// How close (screen points) the pointer must be to a handle.
 const HANDLE_REACH: f32 = 6.0;
 
+/// The tools that write text boxes.
+pub fn is_text_tool(id: &str) -> bool {
+    matches!(id, "typewriter" | "callout")
+}
+
 /// Writes text boxes: click on an empty place and type; click a box to select, move or resize it;
-/// double click to change its text.
+/// double click to change its text. As the Callout tool (#100) the click is the point the new box
+/// speaks of.
 #[derive(Default)]
-pub struct TypewriterTool;
+pub struct TypewriterTool {
+    pub callout: bool,
+}
 
 impl Tool for TypewriterTool {
     fn id(&self) -> &'static str {
-        "typewriter"
+        if self.callout {
+            "callout"
+        } else {
+            "typewriter"
+        }
     }
     fn edits_text_boxes(&self) -> bool {
         true
@@ -276,6 +291,12 @@ impl Tool for TypewriterTool {
 
     fn cursor_at(&self, at: Option<PagePos>, scale: f32, edit: &DocEdit) -> Option<CursorIcon> {
         let p = at?;
+        if edit
+            .leader_at(p.page, p.x, p.y, HANDLE_REACH / scale)
+            .is_some()
+        {
+            return Some(CursorIcon::Grab);
+        }
         if let Some(handle) = edit.handle_at(p.page, p.x, p.y, HANDLE_REACH / scale) {
             return Some(match (handle.x, handle.y) {
                 (0, _) => CursorIcon::ResizeVertical,
@@ -286,11 +307,13 @@ impl Tool for TypewriterTool {
         }
         match edit.hit(p.page, p.x, p.y) {
             Some(_) => Some(CursorIcon::Move),
+            None if self.callout => Some(CursorIcon::Crosshair),
             None => Some(CursorIcon::Text),
         }
     }
 
     fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
+        ctx.edit.callout_next = self.callout;
         if event.kind == PointerKind::Release {
             ctx.edit.release();
             return;
@@ -330,6 +353,7 @@ impl Tool for TypewriterTool {
         let (key, rect, handles) = match edit.active {
             Active::Selected(key) => (key, None, edit.editable(key)),
             Active::Dragging { key, now, .. } => (key, Some(now), false),
+            Active::Leader { key, .. } => (key, None, false),
             Active::Idle | Active::Typing(_) => return,
         };
         let Some(note) = edit.note(key) else {
@@ -353,6 +377,23 @@ impl Tool for TypewriterTool {
             Stroke::new(1.0, accent),
             StrokeKind::Middle,
         );
+        // The points of a callout's line, where they are being dragged to.
+        let leader = match edit.active {
+            Active::Leader { now, .. } => Some(now),
+            _ => note.callout,
+        };
+        if let Some(leader) = leader
+            && (handles || matches!(edit.active, Active::Leader { .. }))
+        {
+            let points = [leader.start(rect), leader.knee, leader.end];
+            let shown: Vec<_> = points.iter().filter_map(|&(x, y)| corner(x, y)).collect();
+            if matches!(edit.active, Active::Leader { .. }) {
+                painter.add(egui::Shape::line(shown.clone(), Stroke::new(1.0, accent)));
+            }
+            for &at in shown.iter().skip(1) {
+                painter.circle(at, HANDLE, Color32::WHITE, Stroke::new(1.0, accent));
+            }
+        }
         if !handles {
             return;
         }
@@ -540,7 +581,9 @@ pub fn all() -> Vec<Box<dyn Tool>> {
     let mut tools: Vec<Box<dyn Tool>> = vec![
         Box::new(HandTool::default()),
         Box::new(SelectTextTool),
-        Box::new(TypewriterTool),
+        Box::new(TypewriterTool { callout: false }),
+        Box::new(TypewriterTool { callout: true }),
+        Box::new(NoteTool::attach_file()),
         Box::new(MarkupTool::new(MarkupKind::Highlight)),
         Box::new(MarkupTool::new(MarkupKind::Underline)),
         Box::new(MarkupTool::new(MarkupKind::StrikeOut)),

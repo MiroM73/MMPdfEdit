@@ -148,6 +148,8 @@ impl App {
                         .request(crate::editing::CommentOp::Type(key), stamp);
                 }
             }
+            Some(PaneAction::SaveAttachment(key)) => self.save_attachment(ui.ctx(), key),
+            Some(PaneAction::OpenAttachment(key)) => self.open_attachment(ui.ctx(), key),
             None => {}
         }
     }
