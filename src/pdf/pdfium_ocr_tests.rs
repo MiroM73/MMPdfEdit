@@ -73,6 +73,7 @@ fn the_text_layer_is_where_the_words_are_for_every_rotation() {
             None,
             &Security::Keep,
             &[(0, recognised(rotate))],
+            false,
         )
         .unwrap()
         .bytes;

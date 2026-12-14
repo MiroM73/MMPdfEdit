@@ -206,6 +206,9 @@ impl PdfiumBackend {
         let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
         // Not even hiding a box: nothing of it is shown that could change.
         // Filling a form is allowed by its own permission, everything else needs the annotation one.
+        if matches!(op, EditOp::Import { .. }) && !editing.may_annotate {
+            return Err(EditError::Forbidden);
+        }
         if let EditOp::Apply { changes, .. } = op {
             let fills = |c: &crate::pdf::edit::Change| matches!(c.after, Some(Annot::Field(_)));
             let allowed = if changes.iter().all(fills) {
@@ -231,6 +234,11 @@ impl PdfiumBackend {
                 })
                 .collect(),
             EditOp::Hide(key) => key.and_then(|k| session.page_of(k)).into_iter().collect(),
+            EditOp::Import { items, .. } => items
+                .iter()
+                .map(|item| item.page)
+                .filter(|&page| session.view_size(page).is_some())
+                .collect(),
         };
         pages.sort_unstable();
         pages.dedup();
@@ -242,7 +250,23 @@ impl PdfiumBackend {
             }
         }
 
+        let mut imported = None;
         let (applied, hidden_before) = match op {
+            EditOp::Import {
+                items,
+                fonts,
+                fallback,
+                author,
+            } => {
+                for font in fonts {
+                    session.add_font(font.clone());
+                }
+                session.set_author(author);
+                let hidden = session.hide(None);
+                let (applied, report) = session.import(items, fallback);
+                imported = Some(report);
+                (applied, hidden)
+            }
             EditOp::Apply {
                 changes,
                 fonts,
@@ -287,6 +311,7 @@ impl PdfiumBackend {
             .filter_map(|a| Some((a.key, session.meta_of(a.key)?)))
             .collect();
         Ok(Edited {
+            imported,
             applied,
             reorganised: None,
             pages,
@@ -315,6 +340,7 @@ impl PdfiumBackend {
             return Err(error);
         }
         Ok(Edited {
+            imported: None,
             info: Some(Box::new(change)),
             ..Edited::default()
         })
@@ -340,6 +366,7 @@ impl PdfiumBackend {
             return Err(error);
         }
         Ok(Edited {
+            imported: None,
             outline: Some(Box::new(change)),
             ..Edited::default()
         })
@@ -391,6 +418,7 @@ impl PdfiumBackend {
             source.touched.clear();
         }
         Ok(Edited {
+            imported: None,
             applied: Vec::new(),
             reorganised: Some(reorganised),
             pages: Vec::new(),

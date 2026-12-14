@@ -31,6 +31,7 @@ pub mod styles;
 pub mod text;
 #[cfg(windows)]
 pub mod winprint;
+pub mod xfdf;
 
 /// Printing exists on Windows only; the other systems get an empty printer list (the Print
 /// command is disabled there), so the UI code needs no `cfg`.

@@ -3,6 +3,7 @@
 //! waits until every unsaved document is saved or given up. The question is in
 //! `dialogs/unsaved.rs`.
 
+use crate::app::comment_files::{CopyOutput, comment_file};
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
@@ -29,6 +30,7 @@ struct Job {
 
 /// What a copy is made of.
 struct Derive {
+    output: CopyOutput,
     /// The pages (as shown) that make the copy; `None`: all of them.
     keep: Option<Vec<usize>>,
     /// What the copy gets for passwords and permissions (#19).
@@ -128,6 +130,7 @@ fn start_cleaning(
     keep: Option<Vec<usize>>,
     security: Security,
     layers: Vec<(usize, OcrPage)>,
+    output: CopyOutput,
 ) -> (Receiver<CopyEvent>, Sender<bool>) {
     let (tx, rx) = channel();
     let (answer, asked) = channel();
@@ -149,8 +152,22 @@ fn start_cleaning(
                     bytes.extend_from_slice(&snapshot.base);
                     bytes.extend_from_slice(&snapshot.tail);
                 }
-                let cleaned = rewrite(&bytes, password, keep.as_deref(), &security, &layers)
-                    .map_err(CopyFailure::Clean)?;
+                let CopyOutput::Pdf { flatten } = output else {
+                    let data = comment_file(&bytes, password, output, &target)
+                        .map_err(CopyFailure::Clean)?;
+                    return save::write(&target, &Content::Bytes(data), None)
+                        .map(|_| 0)
+                        .map_err(CopyFailure::Save);
+                };
+                let cleaned = rewrite(
+                    &bytes,
+                    password,
+                    keep.as_deref(),
+                    &security,
+                    &layers,
+                    flatten,
+                )
+                .map_err(CopyFailure::Clean)?;
                 let skipped = cleaned.ocr_skipped;
                 drop(bytes);
                 if cleaned.signatures > 0 {
@@ -364,6 +381,7 @@ impl App {
                 derive.keep.clone(),
                 derive.security.clone(),
                 derive.layers.clone(),
+                derive.output,
             );
             job.stage = Stage::Cleaning(rx, answer);
             return;
@@ -510,7 +528,8 @@ impl App {
         title: &str,
         name: &str,
     ) -> bool {
-        self.start_copy_with(keep, security, Vec::new(), title, name)
+        let pdf = CopyOutput::Pdf { flatten: false };
+        self.start_copy_with(keep, security, Vec::new(), title, name, pdf)
     }
 
     /// [`start_copy_of`](Self::start_copy_of) that also writes the recognised text of pages (#20).
@@ -521,8 +540,9 @@ impl App {
         layers: Vec<(usize, OcrPage)>,
         title: &str,
         name: &str,
+        output: CopyOutput,
     ) -> bool {
-        self.start_copy_full(keep, security, layers, title, name, false)
+        self.start_copy_full(keep, security, layers, title, name, false, output)
     }
 
     /// Tab menu → Duplicate: a copy of the document with its changes, opened as a tab.
@@ -534,9 +554,11 @@ impl App {
             "dialog.duplicate",
             "dialog.copy_name",
             true,
+            CopyOutput::Pdf { flatten: false },
         );
     }
 
+    #[expect(clippy::too_many_arguments)]
     fn start_copy_full(
         &mut self,
         keep: Option<Vec<usize>>,
@@ -545,6 +567,7 @@ impl App {
         title: &str,
         name: &str,
         open: bool,
+        output: CopyOutput,
     ) -> bool {
         self.finish_typing();
         let Some(tab) = self.tabs.get(self.active) else {
@@ -559,14 +582,24 @@ impl App {
             return false;
         }
         let source = tab.path.clone();
-        let mut dialog = rfd::FileDialog::new()
-            .set_title(t!(title))
-            .add_filter(t!("filter.pdf"), &["pdf"]);
+        let mut dialog = rfd::FileDialog::new().set_title(t!(title));
+        dialog = match output {
+            CopyOutput::Pdf { .. } => dialog.add_filter(t!("filter.pdf"), &["pdf"]),
+            CopyOutput::Xfdf => dialog.add_filter(t!("filter.xfdf"), &["xfdf"]),
+            CopyOutput::Summary => dialog
+                .add_filter(t!("filter.text"), &["txt"])
+                .add_filter(t!("filter.html"), &["html"]),
+        };
         if let Some(dir) = source.parent() {
             dialog = dialog.set_directory(dir);
         }
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
-        dialog = dialog.set_file_name(format!("{}.pdf", t!(name, name = stem)));
+        let extension = match output {
+            CopyOutput::Pdf { .. } => "pdf",
+            CopyOutput::Xfdf => "xfdf",
+            CopyOutput::Summary => "txt",
+        };
+        dialog = dialog.set_file_name(format!("{}.{extension}", t!(name, name = stem)));
         let Some(target) = dialog.save_file() else {
             return false;
         };
@@ -584,6 +617,7 @@ impl App {
             save_as: false,
             stage: Stage::Ask,
             derive: Some(Derive {
+                output,
                 keep,
                 security,
                 layers,

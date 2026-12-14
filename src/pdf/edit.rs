@@ -31,6 +31,7 @@ use crate::pdf::stamp_ap;
 
 mod clean;
 mod fields;
+mod flatten_comments;
 mod import;
 mod info;
 mod labels;
@@ -44,6 +45,7 @@ mod scan;
 mod scanpage;
 mod security;
 mod write;
+mod xfdf_import;
 #[cfg(test)]
 pub use clean::clean;
 #[cfg(test)]
@@ -61,6 +63,7 @@ use write::{
     SkipWriter, attachment_dictionary, comment_dictionary, dictionary_of, markup_dictionary,
     note_dictionary, pdf_date, shape_dictionary, stamp_dictionary,
 };
+pub use xfdf_import::{Imported, comments_of};
 
 /// Identifies one annotation for the life of a session.
 pub type AnnotKey = u64;
@@ -369,6 +372,14 @@ pub enum EditOp {
     Info(InfoFields),
     /// See [`EditSession::apply_outline`] (#94).
     Outline(Vec<OutlineNode>),
+    /// See [`EditSession::import`] (#102). `fonts` and `author` as in `Apply`; text boxes of a
+    /// font that is not among them get `fallback`.
+    Import {
+        items: Vec<crate::pdf::xfdf::Item>,
+        fonts: Vec<Font>,
+        fallback: String,
+        author: String,
+    },
 }
 
 /// What a request did.
@@ -382,6 +393,8 @@ pub struct Edited {
     pub pages: Vec<usize>,
     /// Author and time of the annotations the changes left.
     pub meta: Vec<(AnnotKey, Meta)>,
+    /// Set by [`EditOp::Import`].
+    pub imported: Option<Imported>,
     /// Set by [`EditOp::Info`].
     pub info: Option<Box<InfoChange>>,
     /// Set by [`EditOp::Outline`].

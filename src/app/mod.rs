@@ -12,6 +12,7 @@ mod attach;
 mod bookmarks;
 mod canvas;
 mod clipboard;
+mod comment_files;
 mod dialogs;
 mod document;
 mod edits;
@@ -93,6 +94,7 @@ pub struct App {
     /// The comment that was cut or copied (#101).
     clip: Option<clipboard::Clip>,
     attaching: attach::AttachState,
+    importing: Option<comment_files::Importing>,
     pending_text: Option<clipboard::PendingText>,
     preferences: native_window::ToolWindow,
     pref_category: dialogs::PrefCategory,
@@ -222,6 +224,7 @@ impl App {
             stamps: Default::default(),
             clip: None,
             attaching: Default::default(),
+            importing: None,
             pending_text: None,
             preferences: native_window::ToolWindow::new("preferences"),
             pref_category: dialogs::PrefCategory::General,
@@ -449,6 +452,7 @@ impl eframe::App for App {
         egui::CentralPanel::default().show(ui, |ui| self.central_panel(ui));
         // A click of the Attach File tool is answered in the same frame: none may follow it.
         self.attach_frame(&ctx);
+        self.import_frame(&ctx);
         // What the pointer did on the page goes to the worker.
         self.send_edits(&ctx);
         self.advance_closing(&ctx);

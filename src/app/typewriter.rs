@@ -134,7 +134,7 @@ impl App {
     }
 
     /// Starts reading the installed fonts when the typewriter is first chosen, and takes the list.
-    fn read_fonts(&mut self, ctx: &egui::Context, wanted: bool) {
+    pub(in crate::app) fn read_fonts(&mut self, ctx: &egui::Context, wanted: bool) {
         match &self.typing.fonts {
             Fonts::Unknown if wanted => {
                 let (tx, rx) = channel();

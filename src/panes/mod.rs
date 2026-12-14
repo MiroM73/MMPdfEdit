@@ -6,6 +6,7 @@
 
 mod bookmarks;
 pub mod bookmarks_edit;
+mod comment_filter;
 mod comments;
 mod thumbnails;
 

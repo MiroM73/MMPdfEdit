@@ -29,6 +29,16 @@ const ICONS: &[(&str, &str)] = &[
     ("sticky_note", include_str!("../assets/icons/note.svg")),
     ("callout", include_str!("../assets/icons/callout.svg")),
     ("attach", include_str!("../assets/icons/paperclip.svg")),
+    (
+        "import_comments",
+        include_str!("../assets/icons/file-import.svg"),
+    ),
+    (
+        "export_comments",
+        include_str!("../assets/icons/file-export.svg"),
+    ),
+    ("summary", include_str!("../assets/icons/file-text.svg")),
+    ("flatten", include_str!("../assets/icons/file-check.svg")),
     ("rectangle", include_str!("../assets/icons/rectangle.svg")),
     ("oval", include_str!("../assets/icons/oval-vertical.svg")),
     ("line", include_str!("../assets/icons/line.svg")),

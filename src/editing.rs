@@ -4,6 +4,7 @@
 //!
 //! All positions are view coordinates of a page (points, origin top left, y down).
 
+use crate::pdf::xfdf;
 use std::collections::{BTreeMap, HashMap, VecDeque};
 
 use crate::pdf::annot::{Access, Annot, FreeText};
@@ -44,6 +45,8 @@ pub enum Out {
     Info(InfoFields),
     /// The whole outline (#94).
     Outline(Vec<OutlineNode>),
+    /// Comments of an XFDF file (#102), undone as one step.
+    Import(Vec<crate::pdf::xfdf::Item>),
 }
 
 /// One step of the history: what a group of changes did, or what a page operation did (then
@@ -315,9 +318,19 @@ impl DocEdit {
                     }
                 }
             }
+            if let Out::Import(items) = &mut out {
+                for item in items {
+                    if let Some(name) = xfdf::font_of(item) {
+                        let font = replace(&name).unwrap_or(name);
+                        xfdf::set_font(item, &font);
+                    }
+                }
+            }
             let keys = match &out {
                 Out::Apply { changes } => changes.iter().filter_map(|c| c.key).collect(),
-                Out::Hide(_) | Out::Pages(_) | Out::Info(_) | Out::Outline(_) => Vec::new(),
+                Out::Hide(_) | Out::Pages(_) | Out::Info(_) | Out::Outline(_) | Out::Import(_) => {
+                    Vec::new()
+                }
             };
             self.sent_keys.push_back(keys);
             self.waiting.push_back(waiting);
@@ -331,6 +344,13 @@ impl DocEdit {
     pub fn outbox_fonts(&self, replace: impl Fn(&str) -> Option<String>) -> Vec<String> {
         let mut fonts = Vec::new();
         for (out, waiting) in &self.outbox {
+            if let Out::Import(items) = out {
+                // The last, empty name stands for the font of the boxes that have none.
+                let names = items.iter().filter_map(xfdf::font_of);
+                let named = names.chain([String::new()]);
+                let replaced = named.map(|n| replace(&n).unwrap_or(n));
+                fonts.extend(replaced.filter(|n| !n.is_empty()));
+            }
             let Out::Apply { changes } = out else {
                 continue;
             };
@@ -565,9 +585,23 @@ impl DocEdit {
     fn changing(&self, key: AnnotKey) -> bool {
         let queued = self.outbox.iter().any(|(out, _)| match out {
             Out::Apply { changes } => changes.iter().any(|c| c.key == Some(key)),
-            Out::Hide(_) | Out::Pages(_) | Out::Info(_) | Out::Outline(_) => false,
+            Out::Hide(_) | Out::Pages(_) | Out::Info(_) | Out::Outline(_) | Out::Import(_) => false,
         });
         queued || self.sent_keys.iter().any(|keys| keys.contains(&key))
+    }
+
+    /// Adds the comments of an XFDF file; queued until the session is ready.
+    pub fn import(&mut self, items: Vec<crate::pdf::xfdf::Item>) {
+        if items.is_empty() {
+            return;
+        }
+        if self.phase != Phase::Ready {
+            self.queued.push(comments::Queued::Import(items));
+            return;
+        }
+        self.finish_all();
+        self.outbox
+            .push((Out::Import(items), Waiting::Change(None)));
     }
 
     fn hide(&mut self, key: Option<AnnotKey>) {

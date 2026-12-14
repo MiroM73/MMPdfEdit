@@ -57,7 +57,7 @@ pub fn clean_with(
     keep: Option<&[usize]>,
     security: &Security,
 ) -> Result<Cleaned, EditError> {
-    rewrite(bytes, password, keep, security, &[])
+    rewrite(bytes, password, keep, security, &[], false)
 }
 
 /// The whole rewrite: [`clean_with`] that also puts the invisible text of recognised pages on
@@ -68,6 +68,7 @@ pub fn rewrite(
     keep: Option<&[usize]>,
     security: &Security,
     layers: &Layers,
+    flatten_comments: bool,
 ) -> Result<Cleaned, EditError> {
     authorise(bytes, security)?;
     let (mut doc, damaged) = read_document(bytes, password)?;
@@ -98,6 +99,10 @@ pub fn rewrite(
     if keep.is_some() {
         flatten(&mut doc, &pages)?;
         keep_labels(&mut doc, keep.unwrap_or_default());
+    }
+
+    if flatten_comments {
+        super::flatten_comments::flatten(&mut doc, &pages)?;
     }
 
     let mut dead = dead_objects(&doc, &pages);

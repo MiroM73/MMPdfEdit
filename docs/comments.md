@@ -141,6 +141,33 @@ clipboard too: the program recognises its own copy by it.
 - Right-click a comment on the page (with a marking or the Sticky Note tool) for its colours, Edit comment and
   Delete.
 
+## Filter and sort
+
+The bar above the list of the Comments pane sorts **by page**, **by date** (oldest first, undated last) or
+**by author**, and filters by **author**, **type**, **review state** and **colour**. A comment and its replies
+stay together: the first comment of a thread decides whether the thread is shown (the state is the thread's
+latest one). The picked comment stays visible. The choice lasts until the program is closed; **Clear** removes
+the filter.
+
+## Summary, export, import, flatten
+
+Comment → **Manage**:
+
+- **Summary…** saves the list of the comments (page, kind, author, text) as a `.txt` or, chosen by the file
+  name, an `.html` page. Printing it from the program is not there yet (#136).
+- **Export…** saves the comments as **XFDF**, the exchange format of other PDF programs, with the changes not
+  saved yet.
+- **Import…** adds the comments of an XFDF file to the document as **one Undo step**. A comment with a name
+  the document has already is not added again, so importing a file twice adds nothing. Text boxes, callouts,
+  marked text, notes with replies and states and shapes are imported. Stamps, pictures and attached files are
+  exported without their data and are counted as *not supported* on import (#135), as are other programs'
+  comments this program cannot draw.
+- **Flattened copy…** saves a copy with the comments drawn into the pages: they look the same and can no
+  longer be picked, changed or listed. Links and form fields stay. Hidden comments are left out, and an
+  attached file is **not** in the flattened copy (only its icon is drawn). The open document is not changed.
+
+The window of the Comment tab may be narrower than its groups; scroll it sideways (mouse wheel over it).
+
 ## Author
 
 Preferences → Documents → Comments → **Author** is written into the comments you make from then on. It is empty

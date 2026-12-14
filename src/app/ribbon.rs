@@ -67,38 +67,47 @@ impl App {
         }
         let state = self.command_state();
         let mut run = None;
-        ui.horizontal_top(|ui| {
-            for (n, group) in groups.iter().enumerate() {
-                if n > 0 {
-                    ui.separator();
-                }
-                ui.vertical(|ui| {
-                    let row = ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 2.0;
-                        for c in commands.iter().filter(|c| c.group == *group) {
-                            let (clicked, response) = large_button(ui, c, &state);
-                            if c.action == Action::RecentFiles {
-                                let list = egui::Popup::menu(&response)
-                                    // A click into the filter field must not close the list.
-                                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                                    .show(|ui| self.recent_list(ui));
-                                if list.is_none() {
-                                    self.recent_filter.clear();
-                                }
-                            } else if clicked {
-                                run = Some(c.action);
-                            }
+        // A window narrower than the groups scrolls them instead of cutting them off.
+        egui::ScrollArea::horizontal()
+            .id_salt("ribbon-groups")
+            .show(ui, |ui| {
+                // The wheel scrolls it too.
+                ui.style_mut().always_scroll_the_only_direction = true;
+                ui.horizontal_top(|ui| {
+                    for (n, group) in groups.iter().enumerate() {
+                        if n > 0 {
+                            ui.separator();
                         }
-                    });
-                    // The group name, centred under the buttons (not across the whole ribbon).
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(row.response.rect.width(), 14.0),
-                        egui::Layout::top_down(egui::Align::Center),
-                        |ui| ui.label(egui::RichText::new(t!(group)).small().weak()),
-                    );
+                        ui.vertical(|ui| {
+                            let row = ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 2.0;
+                                for c in commands.iter().filter(|c| c.group == *group) {
+                                    let (clicked, response) = large_button(ui, c, &state);
+                                    if c.action == Action::RecentFiles {
+                                        let list = egui::Popup::menu(&response)
+                                            // A click into the filter field must not close the list.
+                                            .close_behavior(
+                                                egui::PopupCloseBehavior::CloseOnClickOutside,
+                                            )
+                                            .show(|ui| self.recent_list(ui));
+                                        if list.is_none() {
+                                            self.recent_filter.clear();
+                                        }
+                                    } else if clicked {
+                                        run = Some(c.action);
+                                    }
+                                }
+                            });
+                            // The group name, centred under the buttons (not across the whole ribbon).
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(row.response.rect.width(), 14.0),
+                                egui::Layout::top_down(egui::Align::Center),
+                                |ui| ui.label(egui::RichText::new(t!(group)).small().weak()),
+                            );
+                        });
+                    }
                 });
-            }
-        });
+            });
         if let Some(action) = run {
             self.run_action(ui.ctx(), action);
         }

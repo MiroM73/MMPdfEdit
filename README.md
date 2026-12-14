@@ -27,7 +27,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [typewriter](docs/typewriter.md) (Comment → Typewriter): text boxes anywhere on a page with an
   installed font, size and colour; move, resize, undo
 - [comments](docs/comments.md) (Comment tab): Highlight, Underline, Strikeout on selected text, Sticky Notes,
-  Rectangle, Oval, Line, Arrow, free-hand Pencil and Eraser, stamps and pictures (also pasted ones); cut, copy, paste and duplicate of comments; callouts and files attached to a page;
+  Rectangle, Oval, Line, Arrow, free-hand Pencil and Eraser, stamps and pictures (also pasted ones); cut, copy, paste and duplicate of comments; callouts and files attached to a page; filter and sort of the list, a summary as text or web page, XFDF export and import, a flattened copy;
   the Comments pane lists every comment by page with its replies – jump to it, write its comment, change its
   colour, delete it; an optional author name (Preferences)
 - [organize](docs/organize.md) (Organize tab, Thumbnails pane): rotate, delete, move (drag), insert pages of

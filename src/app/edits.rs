@@ -94,8 +94,10 @@ impl App {
     /// Sends the changes the pointer and the keys asked for. The changes of a document wait,
     /// all of them to keep their order, until the fonts they need are read.
     pub(in crate::app) fn send_edits(&mut self, ctx: &egui::Context) {
-        // The list of the fonts is needed to name them.
-        let scanning = matches!(self.typing.fonts, Fonts::Scanning(_));
+        // The list of the fonts is needed to name them. It may not have been asked for yet: a
+        // box can be pasted or imported before any text tool was chosen.
+        let unread = matches!(self.typing.fonts, Fonts::Unknown | Fonts::Scanning(_));
+        let mut read = false;
         let fallback =
             fonts::choose(self.typing.list(), &self.cfg.type_font).map(|f| f.name.clone());
         let replace = |list: &[FontEntry], name: &str| match fonts::find(list, name) {
@@ -111,7 +113,8 @@ impl App {
             let wanted = doc
                 .edit
                 .outbox_fonts(|name| replace(self.typing.list(), name));
-            let mut waits = scanning && !wanted.is_empty();
+            let mut waits = unread && !wanted.is_empty();
+            read |= waits;
             for name in &wanted {
                 // Every one is asked for, so they are read side by side.
                 waits |= matches!(self.typing.font(ctx, name), Loaded::Pending);
@@ -123,6 +126,9 @@ impl App {
             for out in doc.edit.take_outbox(|name| replace(list, name)) {
                 requests.push((doc.id, out));
             }
+        }
+        if read {
+            self.read_fonts(ctx, true);
         }
         if !requests.is_empty() {
             ctx.request_repaint();
@@ -150,6 +156,26 @@ impl App {
                 Out::Pages(op) => EditOp::Pages(op),
                 Out::Info(fields) => EditOp::Info(fields),
                 Out::Outline(tree) => EditOp::Outline(tree),
+                Out::Import(items) => {
+                    let fallback = fonts::choose(self.typing.list(), &self.cfg.type_font)
+                        .map(|f| f.name.clone())
+                        .unwrap_or_default();
+                    let mut fonts: Vec<Font> = Vec::new();
+                    let names = items.iter().filter_map(crate::pdf::xfdf::font_of);
+                    for name in names.chain([fallback.clone()]) {
+                        if let Loaded::Ready(font) = self.typing.font(ctx, &name)
+                            && !fonts.iter().any(|f| f.name() == font.name())
+                        {
+                            fonts.push(font);
+                        }
+                    }
+                    EditOp::Import {
+                        items,
+                        fonts,
+                        fallback,
+                        author: self.cfg.comment_author.trim().to_owned(),
+                    }
+                }
             };
             self.pdf.edit(doc, op);
         }
@@ -315,6 +341,14 @@ impl App {
                 }
                 for page in edited.pages {
                     doc.page_changed(page);
+                }
+                if let Some(done) = edited.imported {
+                    self.info(t!(
+                        "xfdf.imported",
+                        added = done.added,
+                        present = done.present,
+                        unsupported = done.unsupported
+                    ));
                 }
             }
             Err(error) => match lost.filter(|text| !text.is_empty()) {

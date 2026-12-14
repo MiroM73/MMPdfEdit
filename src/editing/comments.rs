@@ -86,6 +86,8 @@ pub(super) enum Queued {
     Pages(PageOp),
     /// Filling a form field (#15), on the list read from the file `stamp`.
     Field(super::FieldOp, Stamp),
+    /// Comments of an XFDF file (#102).
+    Import(Vec<crate::pdf::xfdf::Item>),
 }
 
 /// A click of the Sticky Note tool.
@@ -230,6 +232,7 @@ impl DocEdit {
                 Queued::Op(op, stamp) if stamp == self.stamp => self.run(op),
                 Queued::Op(..) => dropped += 1,
                 Queued::Add(annots) => self.add(annots),
+                Queued::Import(items) => self.import(items),
                 Queued::NoteClick(click) => self.note_click(click),
                 Queued::Pick(page, x, y) => self.pick(self.hit_comment(page, x, y)),
                 Queued::Field(op, stamp) if stamp == self.stamp => self.run_field(op),

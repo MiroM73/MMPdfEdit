@@ -1,6 +1,7 @@
 //! The command registry as seen from the UI: running commands, keyboard shortcuts and the
 //! command state (the answers of the PDF worker are handled in `document.rs`).
 
+use crate::app::comment_files::CopyOutput;
 use crate::app::*;
 use crate::pdf::annot::MarkupKind;
 use crate::view::ZoomMode;
@@ -76,6 +77,10 @@ impl App {
             Action::StickyNoteTool => self.set_tool("sticky_note"),
             Action::CalloutTool => self.set_tool("callout"),
             Action::AttachTool => self.set_tool("attach"),
+            Action::ImportComments => self.import_comments(ctx),
+            Action::ExportComments => self.comment_copy(CopyOutput::Xfdf),
+            Action::SummariseComments => self.comment_copy(CopyOutput::Summary),
+            Action::FlattenComments => self.comment_copy(CopyOutput::Pdf { flatten: true }),
             Action::ShapeTool(kind) => self.set_tool(kind.id()),
             Action::EraserTool => self.set_tool("eraser"),
             Action::Stamps => self.open_stamps(),

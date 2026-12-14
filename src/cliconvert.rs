@@ -251,6 +251,7 @@ fn write_ocr(
         None,
         &crate::pdf::edit::Security::Keep,
         &layers,
+        false,
     )
     .map_err(|e| format!("{e:?}"))?;
     let target = job.output.clone().unwrap_or_else(|| {

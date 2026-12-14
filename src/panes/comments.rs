@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 
 use eframe::egui;
 
+use super::comment_filter::{self, Filter, Sort};
 use super::{CommentList, PaneAction, PaneContext, SidePane};
 use crate::editing::{COLORS, CommentOp, CommentRef, Phase, commentable, recolorable};
 use crate::pdf::annot::{Access, Annot, MarkupKind, REVIEW_STATES};
@@ -26,6 +27,8 @@ pub struct Comments {
     focus: Option<AnnotKey>,
     /// The comment picked in the last frame: a new one is scrolled into view.
     last_picked: Option<AnnotKey>,
+    filter: Filter,
+    sort: Sort,
 }
 
 impl Comments {
@@ -33,6 +36,8 @@ impl Comments {
         Self {
             focus: None,
             last_picked: None,
+            filter: Filter::default(),
+            sort: Sort::default(),
         }
     }
 }
@@ -133,6 +138,35 @@ fn format_date_in<Tz: chrono::TimeZone>(date: &str, zone: &Tz) -> String
 where
     Tz::Offset: std::fmt::Display,
 {
+    match parse_date(date) {
+        Some(Date::Day(day)) => day.format("%Y-%m-%d").to_string(),
+        Some(Date::Time(time, offset)) => offset
+            .and_then(chrono::FixedOffset::east_opt)
+            .and_then(|o| time.and_local_timezone(o).single())
+            .map_or(time, |t| t.with_timezone(zone).naive_local())
+            .format("%Y-%m-%d %H:%M")
+            .to_string(),
+        None => date.to_owned(),
+    }
+}
+
+enum Date {
+    Day(chrono::NaiveDate),
+    /// With the seconds of the offset from UTC, when the date says one.
+    Time(chrono::NaiveDateTime, Option<i32>),
+}
+
+/// When a PDF date was, in UTC (one without a time zone as written); what orders comments by time.
+pub fn pdf_date(date: &str) -> Option<chrono::NaiveDateTime> {
+    Some(match parse_date(date)? {
+        Date::Day(day) => day.and_hms_opt(0, 0, 0)?,
+        Date::Time(time, offset) => {
+            time - chrono::TimeDelta::seconds(i64::from(offset.unwrap_or(0)))
+        }
+    })
+}
+
+fn parse_date(date: &str) -> Option<Date> {
     let digits = date.strip_prefix("D:").unwrap_or(date);
     let number = |range: std::ops::Range<usize>| -> Option<u32> {
         let s = digits.get(range)?;
@@ -141,17 +175,13 @@ where
             .then(|| s.parse().ok())?
     };
     let (Some(y), Some(m), Some(d)) = (number(0..4), number(4..6), number(6..8)) else {
-        return date.to_owned();
+        return None;
     };
-    let Some(day) = chrono::NaiveDate::from_ymd_opt(y as i32, m, d) else {
-        return date.to_owned();
-    };
+    let day = chrono::NaiveDate::from_ymd_opt(y as i32, m, d)?;
     let (Some(h), Some(min)) = (number(8..10), number(10..12)) else {
-        return day.format("%Y-%m-%d").to_string();
+        return Some(Date::Day(day));
     };
-    let Some(time) = day.and_hms_opt(h, min, number(12..14).unwrap_or(0)) else {
-        return date.to_owned();
-    };
+    let time = day.and_hms_opt(h, min, number(12..14).unwrap_or(0))?;
     let zone_part = digits.get(14..).unwrap_or("");
     let offset = match zone_part.as_bytes().first() {
         Some(b'Z') => Some(0),
@@ -167,11 +197,7 @@ where
         }
         _ => None,
     };
-    let shown = offset
-        .and_then(chrono::FixedOffset::east_opt)
-        .and_then(|o| time.and_local_timezone(o).single())
-        .map_or(time, |t| t.with_timezone(zone).naive_local());
-    shown.format("%Y-%m-%d %H:%M").to_string()
+    Some(Date::Time(time, offset))
 }
 
 /// The name of the kind of a comment.
@@ -212,7 +238,7 @@ fn kind(row: &Row) -> String {
 }
 
 /// The name of a review state.
-fn state_name(state: &str) -> String {
+pub(super) fn state_name(state: &str) -> String {
     match state {
         "Accepted" => t!("comments.state.accepted"),
         "Rejected" => t!("comments.state.rejected"),
@@ -288,7 +314,13 @@ impl SidePane for Comments {
         if let Some(key) = ctx.edit.focus_comment.take() {
             self.focus = Some(key);
         }
+        comment_filter::bar(ui, &rows, &mut self.filter, &mut self.sort);
         let picked_now = ctx.edit.picked();
+        let keep: Vec<AnnotKey> = picked_now.into_iter().chain(self.focus).collect();
+        let rows = comment_filter::apply(rows, &self.filter, self.sort, &keep);
+        if rows.is_empty() {
+            ui.weak(t!("filter.comments.nothing"));
+        }
         let scroll = (picked_now != self.last_picked)
             .then_some(picked_now)
             .flatten();

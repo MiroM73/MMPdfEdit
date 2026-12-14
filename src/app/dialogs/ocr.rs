@@ -392,8 +392,15 @@ impl App {
                     self.ocr_dlg.error = Some(t!("ocr.err.tab"));
                     return;
                 }
-                if self.start_copy_with(None, Security::Keep, job.done, "ocr.save", "ocr.save_name")
-                {
+                let pdf = crate::app::comment_files::CopyOutput::Pdf { flatten: false };
+                if self.start_copy_with(
+                    None,
+                    Security::Keep,
+                    job.done,
+                    "ocr.save",
+                    "ocr.save_name",
+                    pdf,
+                ) {
                     self.ocr_win.close();
                 }
             }

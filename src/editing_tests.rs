@@ -80,6 +80,7 @@ fn run(edit: &mut DocEdit, session: &mut EditSession) {
                     .filter_map(|a| Some((a.key, session.meta_of(a.key)?)))
                     .collect();
                 Edited {
+                    imported: None,
                     applied,
                     reorganised: None,
                     pages: vec![0],
@@ -91,6 +92,7 @@ fn run(edit: &mut DocEdit, session: &mut EditSession) {
             Out::Hide(key) => {
                 session.hide(key);
                 Ok(Edited {
+                    imported: None,
                     applied: Vec::new(),
                     reorganised: None,
                     pages: vec![0],
@@ -100,6 +102,7 @@ fn run(edit: &mut DocEdit, session: &mut EditSession) {
                 })
             }
             Out::Pages(op) => session.apply_pages(&op).map(|change| Edited {
+                imported: None,
                 applied: Vec::new(),
                 reorganised: Some(session.reorganised(change)),
                 pages: Vec::new(),
@@ -107,11 +110,26 @@ fn run(edit: &mut DocEdit, session: &mut EditSession) {
                 info: None,
                 outline: None,
             }),
+            Out::Import(items) => {
+                let (applied, imported) = session.import(&items, "");
+                let meta = applied
+                    .iter()
+                    .filter_map(|a| Some((a.key, session.meta_of(a.key)?)))
+                    .collect();
+                Ok(Edited {
+                    applied,
+                    imported: Some(imported),
+                    meta,
+                    ..Edited::default()
+                })
+            }
             Out::Info(fields) => Ok(Edited {
+                imported: None,
                 info: Some(Box::new(session.apply_info(&fields))),
                 ..Edited::default()
             }),
             Out::Outline(tree) => session.apply_outline(&tree).map(|change| Edited {
+                imported: None,
                 outline: Some(Box::new(change)),
                 ..Edited::default()
             }),
@@ -125,6 +143,7 @@ fn hides(edit: &mut DocEdit) -> Vec<Out> {
     let out = edit.take_outbox(|_| None);
     for _ in &out {
         edit.answered(&Ok(Edited {
+            imported: None,
             applied: Vec::new(),
             reorganised: None,
             pages: vec![0],
@@ -1147,6 +1166,7 @@ fn a_page_operation_is_not_taken_while_another_is_on_its_way() {
     };
     let change = session.apply_pages(op).unwrap();
     edit.answered(&Ok(Edited {
+        imported: None,
         applied: Vec::new(),
         reorganised: Some(session.reorganised(change)),
         pages: Vec::new(),

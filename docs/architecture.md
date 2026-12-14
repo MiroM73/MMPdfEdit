@@ -1460,3 +1460,26 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   (`is_executable`); `app/attach.rs` does the dialogs and writes on threads. The tool is
   `NoteTool { attach: true }`: a click sets `DocEdit::attach_at`, answered by `attach_frame` **after** the
   central panel (no further frame may follow a click).
+
+## Filter, sort, XFDF, flatten (issue #102)
+
+- `panes/comment_filter.rs` (pure apart from the bar): `apply` groups the rows into threads (depth 0 and what
+  follows) and filters / sorts the threads by their first row; a thread with the picked or focused comment is
+  kept. Dates are compared as times (`comments::pdf_date`), not as strings. The choice lives in the pane.
+- `pdf/xfdf.rs` (pure): an `Item` is page + **annotation dictionary** + name + name replied to. `collect`
+  makes items from a file, `write` / `read` turn them into XFDF and back (`roxmltree`, which refuses a DTD;
+  size and count limits, finite numbers, unknown elements counted). The summary is made from the same items.
+  Identity is `/NM` (else `pdf-<object>-<generation>`), never an `AnnotKey`. Our font goes as `mm-font`.
+- `pdf/edit/xfdf_import.rs`: `EditSession::import` reads each dictionary with the same reader as a file
+  (`parse::annotation`) and adds it with `apply`; only what is understood fully; parents before replies;
+  names already there skipped. `EditOp::Import` is one history step. A box whose font is missing gets the
+  style font of the typewriter.
+- Export, summary and flattened copy are **copies** (`app/saving.rs`, `app/comment_files.rs::CopyOutput`):
+  made on a thread from the snapshot with the changes not saved, so the open document is untouched.
+- `pdf/edit/flatten_comments.rs`: called by `rewrite(.., flatten_comments)`. The appearance picked by `/AS`
+  is placed by the rule of the specification (`BBox`×`Matrix` fitted to `/Rect`), `NoRotate` turned back on a
+  turned page, the old content wrapped in `q … Q`, resources copied per page. Widgets and links are left,
+  popups go with their parent, hidden ones are dropped.
+- `send_edits` waits for (and starts) the scan of the installed fonts when a change needs a font: a box can
+  be pasted or imported before any text tool was chosen.
+
