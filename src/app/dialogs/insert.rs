@@ -34,7 +34,7 @@ impl Place {
     }
 }
 
-enum Failure {
+pub(super) enum Failure {
     Range(RangeError),
     Edit(EditError),
     Io(String),
@@ -82,7 +82,11 @@ enum Request {
 }
 
 /// Reads the file and takes the pages (all of them when `range` is empty).
-fn read_pages(path: &Path, range: &str, password: Option<&str>) -> Result<ImportSet, Failure> {
+pub(super) fn read_pages(
+    path: &Path,
+    range: &str,
+    password: Option<&str>,
+) -> Result<ImportSet, Failure> {
     let bytes = std::fs::read(path).map_err(|e| Failure::Io(e.to_string()))?;
     let source = Source::open(&bytes, password).map_err(Failure::Edit)?;
     let count = source.count();
@@ -94,7 +98,7 @@ fn read_pages(path: &Path, range: &str, password: Option<&str>) -> Result<Import
     source.take(&pages).map_err(Failure::Edit)
 }
 
-fn message(failure: &Failure) -> String {
+pub(super) fn message(failure: &Failure) -> String {
     match failure {
         Failure::Io(e) => t!("insert.err.read", error = e),
         Failure::Edit(EditError::Encrypted) => t!("insert.err.password"),

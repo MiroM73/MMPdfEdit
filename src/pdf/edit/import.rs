@@ -94,6 +94,78 @@ impl ImportSet {
         Source::open(bytes, password)?.take(pages)
     }
 
+    /// Puts the comments of pages of `from` onto the pages of the set (Replace Pages with *Keep
+    /// the comments*, #103): page `k` of the set gets those of the page `pages[k]` of `from`
+    /// (`None`: nothing), after the ones it brings itself. Their positions on the paper stay. Links
+    /// and form fields are not comments of the old page and are not taken (as in [`Source::take`]).
+    pub fn adopt_annotations(&mut self, from: &Source, pages: &[Option<usize>]) {
+        let doc = &from.doc;
+        let ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
+        // Numbered after what the set has.
+        let mut copy = Copy {
+            next: self.size + 1,
+            ..Copy::default()
+        };
+        for (page, old) in self.pages.iter_mut().zip(pages) {
+            let Some(dict) = old
+                .and_then(|old| ids.get(old))
+                .and_then(|&id| doc.get_dictionary(id).ok())
+            else {
+                continue;
+            };
+            let carried = carried_annotations(doc, dict, &mut copy);
+            if carried.is_empty() {
+                continue;
+            }
+            let mut annots = page
+                .dict
+                .get(b"Annots")
+                .ok()
+                .and_then(|o| o.as_array().ok())
+                .cloned()
+                .unwrap_or_default();
+            annots.extend(
+                carried
+                    .into_iter()
+                    .map(|annot| copy.rewrite(doc, annot))
+                    .collect::<Vec<_>>(),
+            );
+            page.dict.set("Annots", annots);
+        }
+        copy.finish(doc);
+        self.size = copy.next.max(self.size + 1) - 1;
+        self.objects.append(&mut copy.objects);
+    }
+
+    /// Gives the comments that have a name (`/NM`) a new one made of `prefix`: a copy made inside
+    /// the document (Duplicate Pages, #103) must not share it with its original, XFDF tells comments
+    /// and their replies apart by it. Replies name their comment by object, so they stay with it.
+    pub fn rename_annotations(&mut self, prefix: &str) {
+        let mut next = 0;
+        let mut rename = |dict: &mut Dictionary| {
+            if dict.has(b"NM") {
+                next += 1;
+                dict.set("NM", Object::string_literal(format!("{prefix}-{next}")));
+            }
+        };
+        for page in &mut self.pages {
+            let Ok(annots) = page.dict.get_mut(b"Annots").and_then(Object::as_array_mut) else {
+                continue;
+            };
+            for annot in annots {
+                match annot {
+                    Object::Reference(id) => {
+                        if let Some(Object::Dictionary(dict)) = self.objects.get_mut(id) {
+                            rename(dict);
+                        }
+                    }
+                    Object::Dictionary(dict) => rename(dict),
+                    _ => {}
+                }
+            }
+        }
+    }
+
     /// How many pages the set has.
     pub fn len(&self) -> usize {
         self.pages.len()

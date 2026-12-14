@@ -128,6 +128,7 @@ impl SidePane for Thumbnails {
         let count = pages.len();
         let state_of_pages = edit.pages_or_identity(count);
         let mut organize = None;
+        let mut request = None;
         egui::ScrollArea::vertical()
             .id_salt(("thumbnails", doc))
             .auto_shrink([false, false])
@@ -217,8 +218,11 @@ impl SidePane for Thumbnails {
                     let all = state.selected.len() >= count;
                     response.context_menu(|ui| {
                         let pages: Vec<usize> = state.selected.iter().copied().collect();
-                        let menu = page_menu(ui, &pages, allowed, all, &state_of_pages);
-                        organize = organize.take().or(menu);
+                        match page_menu(ui, &pages, allowed, all, &state_of_pages) {
+                            Some(Picked::Op(op)) => organize = organize.take().or(Some(op)),
+                            Some(Picked::Ask(action)) => request = Some(action),
+                            None => {}
+                        }
                     });
                 }
             });
@@ -240,7 +244,7 @@ impl SidePane for Thumbnails {
         if let Some(op) = organize {
             ask(edit, op);
         }
-        go_to.map(PaneAction::GoToPage)
+        request.or(go_to.map(PaneAction::GoToPage))
     }
 }
 
@@ -310,6 +314,13 @@ fn pick(state: &mut PaneState, page: usize, keys: egui::Modifiers) {
     }
 }
 
+/// What was chosen in the menu of a thumbnail: an operation on the pages, or something the
+/// program does (a window, a copy of pages).
+enum Picked {
+    Op(PageOp),
+    Ask(PaneAction),
+}
+
 /// The menu of a thumbnail: what can be done with the picked pages.
 fn page_menu(
     ui: &mut egui::Ui,
@@ -317,8 +328,9 @@ fn page_menu(
     allowed: bool,
     all: bool,
     state: &PageState,
-) -> Option<PageOp> {
+) -> Option<Picked> {
     let mut op = None;
+    let mut ask = None;
     ui.add_enabled_ui(allowed, |ui| {
         let to_start = state.moved(pages, 0).is_some();
         if ui
@@ -354,6 +366,12 @@ fn page_menu(
             });
         }
         ui.separator();
+        if ui.button(t!("organize.menu.duplicate")).clicked() {
+            ask = Some(PaneAction::DuplicatePages);
+        }
+        if ui.button(t!("organize.menu.replace")).clicked() {
+            ask = Some(PaneAction::ReplacePages);
+        }
         let delete = ui.add_enabled(!all, egui::Button::new(t!("organize.menu.delete")));
         if delete.clicked() {
             op = Some(PageOp::Delete {
@@ -361,10 +379,11 @@ fn page_menu(
             });
         }
     });
-    if op.is_some() {
+    let picked = ask.map(Picked::Ask).or(op.map(Picked::Op));
+    if picked.is_some() {
         ui.close();
     }
-    op
+    picked
 }
 
 /// Asks for an operation of the pane. The pane picks the pages; the document is refused only when

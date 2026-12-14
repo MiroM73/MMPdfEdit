@@ -9,6 +9,8 @@ saved, and a document with such a change is marked with `*` like any unsaved one
 |------|-----|
 | **Rotate** the page in view, or the pages picked in Thumbnails, a quarter turn | Organize → *Rotate Left* / *Rotate Right*, or right click a thumbnail |
 | **Insert** pages of another PDF | Organize → *Insert Pages…*: choose the file, the pages (empty = all, or `1-3, 5, 8-`) and the place (after / before the page in view, at the start, at the end); the first inserted page is shown |
+| **Replace** pages with those of another PDF | Organize → *Replace Pages…*, or right click a thumbnail → *Replace…*: the pages to replace (filled in from the pick, e.g. `2` or `3-5`), the file, its pages (empty = its first ones, as many as are replaced) and *Keep the comments of the old pages* (on). One page takes the place of one page, so the two numbers must agree |
+| **Duplicate** pages | Organize → *Duplicate Pages*, or right click a thumbnail → *Duplicate*: copies of the picked pages (else the page in view), comments included, as they are shown now; the copies stand together behind the last picked page |
 | A **blank** page | Organize → *Blank Page*: after the page in view, as large as the page it follows (as shown) |
 | **Extract** pages | Organize → *Extract Pages…*: the picked pages (else the page in view) as a file of their own, in the order shown, with the changes made so far; the document stays as it is. The new file is a [cleaned copy](saving.md#cleaned-copy) |
 | **Move** pages | drag the thumbnail (or the picked ones, as a block) to the line that shows where they go; right click → *Move to Start* / *Move to End* |
@@ -22,6 +24,15 @@ pick the commands of the Organize tab work on the page in view. The last page of
 
 ## What is good to know
 
+- **Replace Pages** keeps the place, the order and the page label of every replaced page, and a bookmark of it
+  leads to the new page. **Links** in the document that lead to a replaced page stop working, like those to a
+  deleted one. The new page is shown as its own file has it (a turn made here does not carry over). Kept
+  comments stay at the same place on the paper, so on a page of another size or direction they may sit
+  elsewhere (a text box or stamp made on a page turned here keeps its direction); links and form fields of
+  the old page go away with it.
+- **Duplicate** carries the comments (with their replies), not the links and form fields of the page. A copy
+  holds its own text and pictures, so duplicating a large scanned page makes the file that much larger. In a
+  document with page labels a copy is labelled like an inserted page: it continues the label before it.
 - Nothing is written before Save: the changes are appended to the file like annotations (see
   [saving](saving.md)). Deleted pages are not shown any more, but **the file still holds them** until a
   [cleaned copy](saving.md#cleaned-copy) is made.

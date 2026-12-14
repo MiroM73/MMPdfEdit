@@ -147,6 +147,8 @@ impl App {
             Action::RotateRight => self.rotate_pages(1),
             Action::DeletePages => self.delete_pages(),
             Action::InsertPages => self.open_insert_dialog(),
+            Action::ReplacePages => self.open_replace_dialog(),
+            Action::DuplicatePages => self.duplicate_pages(),
             Action::BlankPage => self.blank_page(),
             Action::ExtractPages => self.extract_pages(),
             Action::CleanCopy => self.save_cleaned_copy(),

@@ -424,6 +424,23 @@ pub struct Snapshot {
     pub tail: Arc<Vec<u8>>,
 }
 
+impl Snapshot {
+    /// The whole document as it is now. Reads the file of a document that was never edited, so
+    /// never call it on the UI thread or the PDF worker.
+    pub fn bytes(&self) -> Result<Vec<u8>, EditError> {
+        if let Some((path, stamp)) = &self.file {
+            if file_stamp(path) != *stamp {
+                return Err(EditError::Changed);
+            }
+            return std::fs::read(path).map_err(|e| EditError::Unreadable(e.to_string()));
+        }
+        let mut bytes = Vec::with_capacity(self.base.len() + self.tail.len());
+        bytes.extend_from_slice(&self.base);
+        bytes.extend_from_slice(&self.tail);
+        Ok(bytes)
+    }
+}
+
 /// What writing an annotation needs to know of its page.
 #[derive(Clone, Copy)]
 struct PageRef {
@@ -1618,6 +1635,10 @@ mod page_tests;
 #[cfg(test)]
 #[path = "edit_insert_tests.rs"]
 mod insert_tests;
+
+#[cfg(test)]
+#[path = "edit_copy_tests.rs"]
+mod copy_tests;
 
 #[cfg(test)]
 #[path = "edit_scanpage_tests.rs"]

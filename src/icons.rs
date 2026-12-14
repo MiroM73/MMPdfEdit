@@ -11,6 +11,11 @@ use eframe::egui;
 /// Command icon id (`Command::icon`) -> the SVG file.
 const ICONS: &[(&str, &str)] = &[
     ("open", include_str!("../assets/icons/folder-open.svg")),
+    ("replace_pages", include_str!("../assets/icons/replace.svg")),
+    (
+        "duplicate_pages",
+        include_str!("../assets/icons/copy-plus.svg"),
+    ),
     ("print", include_str!("../assets/icons/printer.svg")),
     ("save", include_str!("../assets/icons/device-floppy.svg")),
     (

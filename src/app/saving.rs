@@ -331,12 +331,14 @@ impl App {
                 .iter()
                 .filter_map(|t| t.doc.as_ref())
                 .any(|d| d.id == job.doc && d.edit.has_outbox())
-                || self.recovery.asking(job.doc);
+                || self.recovery.asking(job.doc)
+                || self.page_copy.asking(job.doc);
             if matches!(job.stage, Stage::Ask) && !held {
                 self.pdf.snapshot(job.doc);
                 job.stage = Stage::Asked;
             }
         }
+        self.ask_page_copy();
     }
 
     /// A change was refused: a file without it must not be reported as saved, and nothing is
@@ -355,7 +357,7 @@ impl App {
         id: DocId,
         result: Result<Snapshot, EditError>,
     ) {
-        if self.recovery_snapshot(ctx, id, &result) {
+        if self.recovery_snapshot(ctx, id, &result) || self.page_copy_snapshot(ctx, id, &result) {
             return;
         }
         let asked = |j: &Job| j.doc == id && matches!(j.stage, Stage::Asked);

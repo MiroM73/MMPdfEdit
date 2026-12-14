@@ -194,6 +194,9 @@ pub enum PaneAction {
     /// The attached file of a comment (#100): save it, or open it (asked first).
     SaveAttachment(AnnotKey),
     OpenAttachment(AnnotKey),
+    /// The menu of the thumbnails (#103): replace or duplicate the picked pages.
+    ReplacePages,
+    DuplicatePages,
 }
 
 pub trait SidePane {

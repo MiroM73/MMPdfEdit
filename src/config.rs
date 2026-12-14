@@ -225,6 +225,9 @@ pub struct Config {
     pub stamp_max_px: u32,
     pub print_window: ToolWindowState,
     pub insert_window: ToolWindowState,
+    pub replace_window: ToolWindowState,
+    /// Replace Pages (#103): the new pages get the comments of the old ones.
+    pub replace_keep_comments: bool,
     pub security_window: ToolWindowState,
     pub export_window: ToolWindowState,
     /// Export Images (#21): PNG (else JPEG), the resolution and the JPEG quality.
@@ -376,6 +379,8 @@ impl Default for Config {
             stamp_max_px: 2000,
             print_window: ToolWindowState::default(),
             insert_window: ToolWindowState::default(),
+            replace_window: ToolWindowState::default(),
+            replace_keep_comments: true,
             security_window: ToolWindowState::default(),
             export_window: ToolWindowState::default(),
             export_png: true,

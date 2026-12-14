@@ -945,6 +945,19 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   page, clears selection and Find (the Find is started again), asks for the outline again.
 - **Thumbnails pane** (`panes/thumbnails.rs`): `PaneState::selected` / `anchor`; Ctrl / Shift click, a right click
   menu, the Delete key while the pointer is over the pane; the operation goes into `DocEdit::request_pages`.
+- **Replace Pages and Duplicate Pages** (#103, `app/dialogs/replace.rs`, `app/page_copy.rs`): no new page operation.
+  Replace reads the other file like Insert Pages and sends `PageOp::Replace` (#90), the pages to replace named by slot
+  from the click on, so a reorder while the file is read does no harm. Duplicate is a `PageOp::Insert` of an
+  `ImportSet` taken from **the document itself**: the copy must be the page as shown (comments of the session,
+  turns, inserted pages), so `page_copy` asks the worker for a `Snapshot` as a save does (after the outbox; a save
+  asks after it, and both are refused while the other is on its way) and a `pdf-pages` thread runs
+  `Source::open(base + tail).take(pages)`. The worker answers in order, so when the bytes arrive `view_of_slot`
+  gives their page numbers. *Keep the comments* is `ImportSet::adopt_annotations`: the annotations of the old
+  pages (same walk as `take`, links and widgets left out) are appended to the new pages of the set before the
+  replacement, so they are ordinary imported comments and `Set(before)` still undoes everything; moving the
+  session's entries to the new slot would not be undone by a `PageState`. A copy is a deep copy (contents,
+  fonts and pictures of the page are written again, #143) and its comments get new `/NM` names
+  (`rename_annotations`): XFDF tells comments apart by them.
 - **Inserted and blank pages** (`pdf/edit/import.rs`, #16 step 3): `Source::open` / `take` run on a thread of their
   own (`app/dialogs/insert.rs`; a file with a user password is refused with `EditError::Encrypted`, the window then shows a
   Password field and passes it only to that thread – a wrong one is `EditError::WrongPassword`, #73) and produce an `ImportSet`: the chosen pages with the inheritable keys written onto

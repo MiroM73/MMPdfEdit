@@ -26,6 +26,7 @@ mod links;
 mod markup;
 mod native_window;
 mod organize;
+mod page_copy;
 mod printing;
 mod recover;
 mod ribbon;
@@ -178,6 +179,10 @@ pub struct App {
     /// The typewriter: fonts, the style of new boxes, the editor on the page, running saves.
     typing: typewriter::TypeState,
     saving: saving::SaveState,
+    /// Duplicate Pages and Replace Pages on their way (#103).
+    page_copy: page_copy::PageCopyState,
+    replace_win: native_window::ToolWindow,
+    replace_dlg: dialogs::ReplaceDialog,
     /// Recovery copies of unsaved changes (#62) and the window that offers them at start.
     recovery: recover::RecoverState,
     recovery_win: native_window::ToolWindow,
@@ -231,6 +236,9 @@ impl App {
             pref_search: String::new(),
             print_win: native_window::ToolWindow::new("print"),
             insert_win: native_window::ToolWindow::new("insert"),
+            page_copy: page_copy::PageCopyState::default(),
+            replace_win: native_window::ToolWindow::new("replace"),
+            replace_dlg: dialogs::ReplaceDialog::default(),
             security_win: native_window::ToolWindow::new("security"),
             export_win: native_window::ToolWindow::new("export"),
             export_dlg: dialogs::ExportDialog::default(),
@@ -465,6 +473,8 @@ impl eframe::App for App {
         self.preferences_window(&ctx);
         self.print_window(&ctx);
         self.insert_window(&ctx);
+        self.replace_window(&ctx);
+        self.poll_page_copy(&ctx);
         self.security_window(&ctx);
         self.export_window(&ctx);
         self.ocr_window(&ctx);
