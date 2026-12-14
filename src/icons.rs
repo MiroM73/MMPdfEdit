@@ -16,6 +16,10 @@ const ICONS: &[(&str, &str)] = &[
         "duplicate_pages",
         include_str!("../assets/icons/copy-plus.svg"),
     ),
+    (
+        "number_pages",
+        include_str!("../assets/icons/number-123.svg"),
+    ),
     ("print", include_str!("../assets/icons/printer.svg")),
     ("save", include_str!("../assets/icons/device-floppy.svg")),
     (

@@ -185,3 +185,136 @@ fn a_replaced_page_keeps_its_label() {
     .unwrap();
     assert_eq!(shown(&whole(&mut s)), ["i", "ii", "iii", "1", "2"]);
 }
+
+fn range(start: usize, style: Option<Style>, prefix: &str, first: i64) -> Range {
+    Range {
+        start,
+        style,
+        prefix: super::label_text_bytes(prefix),
+        first,
+    }
+}
+
+/// The labels of the saved bytes, written the way the program writes them.
+fn named(bytes: &[u8]) -> Vec<String> {
+    let doc = Document::load_mem(bytes).unwrap();
+    let ranges = labels::read(&doc).unwrap().unwrap_or_default();
+    (0..doc.get_pages().len())
+        .map(|page| labels::format(&ranges, page))
+        .collect()
+}
+
+/// A, B and then "Príloha 7" for a file of five pages.
+fn appendix() -> Vec<Range> {
+    vec![
+        range(0, Some(Style::UpperLetters), "", 1),
+        range(2, Some(Style::Decimal), "Príloha ", 7),
+    ]
+}
+
+const APPENDIX: [&str; 5] = ["A", "B", "Príloha 7", "Príloha 8", "Príloha 9"];
+
+/// #107: the labels are written although the order of the pages did not change.
+#[test]
+fn labels_that_were_set_are_saved_and_can_be_undone() {
+    for base in [numbered(), saved(document(5, 0))] {
+        let mut s = session(&base, None);
+        let change = s.apply_pages(&PageOp::SetLabels(appendix())).unwrap();
+        assert_eq!(s.label_ranges(), appendix());
+        assert!(s.is_dirty());
+        assert_eq!(named(&whole(&mut s)), APPENDIX);
+        s.apply_pages(&PageOp::Set(change.before)).unwrap();
+        assert!(!s.is_dirty());
+        assert!(s.tail().unwrap().bytes.is_empty());
+        s.apply_pages(&PageOp::Set(change.after)).unwrap();
+        assert_eq!(named(&whole(&mut s)), APPENDIX);
+    }
+}
+
+#[test]
+fn labels_that_were_set_travel_with_their_pages() {
+    let mut s = session(&saved(document(5, 0)), None);
+    s.apply_pages(&PageOp::SetLabels(appendix())).unwrap();
+    s.apply_pages(&PageOp::Delete { pages: vec![0] }).unwrap();
+    s.apply_pages(&PageOp::Move {
+        pages: vec![3],
+        to: 0,
+    })
+    .unwrap();
+    // A new page continues the one before it.
+    s.apply_pages(&PageOp::Blank { at: 2 }).unwrap();
+    assert_eq!(
+        named(&whole(&mut s)),
+        ["Príloha 9", "B", "C", "Príloha 7", "Príloha 8"]
+    );
+}
+
+/// Labels set on a replacement page stay when it is replaced again.
+#[test]
+fn labels_that_were_set_stay_with_a_replaced_page() {
+    use crate::scan::{ColorMode, ScanImage, encode_page};
+    let image = ScanImage {
+        width: 4,
+        height: 4,
+        dpi_x: 150.0,
+        dpi_y: 150.0,
+        rgb: vec![255; 48],
+    };
+    let page = encode_page(&image, ColorMode::Grey, 80).unwrap();
+    let set = Arc::new(ImportSet::from_scans(vec![page]));
+    let replace = |s: &mut EditSession| {
+        let slot = s.page_state().order[2];
+        s.apply_pages(&PageOp::Replace {
+            targets: vec![(slot, 0)],
+            set: set.clone(),
+        })
+        .unwrap();
+    };
+    let mut s = session(&numbered(), None);
+    replace(&mut s);
+    s.apply_pages(&PageOp::SetLabels(appendix())).unwrap();
+    replace(&mut s);
+    assert_eq!(named(&whole(&mut s)), APPENDIX);
+}
+
+#[test]
+fn plain_numbers_take_the_labels_away() {
+    let mut s = session(&numbered(), None);
+    s.apply_pages(&PageOp::SetLabels(vec![range(
+        0,
+        Some(Style::Decimal),
+        "",
+        1,
+    )]))
+    .unwrap();
+    assert!(s.label_ranges().is_empty());
+    let out = Document::load_mem(&whole(&mut s)).unwrap();
+    assert!(!out.catalog().unwrap().has(b"PageLabels"));
+    // Pages that move afterwards get no labels either.
+    s.apply_pages(&PageOp::Delete { pages: vec![0] }).unwrap();
+    let out = Document::load_mem(&whole(&mut s)).unwrap();
+    assert!(!out.catalog().unwrap().has(b"PageLabels"));
+}
+
+#[test]
+fn labels_that_make_no_sense_are_refused() {
+    let mut s = session(&numbered(), None);
+    for ranges in [
+        vec![range(1, None, "x", 1)],
+        vec![range(0, None, "x", 1), range(5, None, "y", 1)],
+    ] {
+        assert_eq!(
+            s.apply_pages(&PageOp::SetLabels(ranges)),
+            Err(EditError::NoSuchTarget)
+        );
+    }
+    assert!(!s.is_dirty());
+}
+
+#[test]
+fn a_cleaned_copy_keeps_the_labels_that_were_set() {
+    let mut s = session(&numbered(), None);
+    s.apply_pages(&PageOp::SetLabels(appendix())).unwrap();
+    let out = clean(&whole(&mut s), None, Some(&[4, 0])).unwrap().bytes;
+    assert_eq!(named(&out), ["Príloha 9", "A"]);
+}

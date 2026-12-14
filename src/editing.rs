@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 use crate::pdf::annot::{Access, Annot, FreeText};
 use crate::pdf::attach::AttachedFile;
 use crate::pdf::edit::{
-    AnnotKey, Applied, Change, EditError, EditInfo, Edited, InfoChange, InfoFields, Meta,
-    OutlineChange, OutlineNode, PageChange, PageOp, PageState, Reorganised, Stamp,
+    AnnotKey, Applied, Change, EditError, EditInfo, Edited, InfoChange, InfoFields, LabelRange,
+    Meta, OutlineChange, OutlineNode, PageChange, PageOp, PageState, Reorganised, Stamp,
 };
 use crate::pdf::shape::ShapeKind;
 use crate::pdf::stamp::StampLook;
@@ -107,7 +107,11 @@ impl Cost for Step {
             .map(|c| std::mem::size_of::<Applied>() + heap(&c.before) + heap(&c.after))
             .sum();
         let pages = self.pages.as_ref().map_or(0, |p| {
-            let state = |s: &PageState| s.order.len() * 8 + s.turn.len() * 16;
+            let state = |s: &PageState| {
+                let labels = s.labels.as_ref();
+                let labels = labels.map_or(0, |l| l.order.len() * 8 + l.ranges.len() * 64);
+                s.order.len() * 8 + s.turn.len() * 16 + labels
+            };
             state(&p.before) + state(&p.after)
         });
         let info = self.info.as_ref().map_or(0, |i| {
@@ -186,6 +190,8 @@ pub struct DocEdit {
     saved: Saved,
     /// The pages as the worker has them (#16).
     pub pages: PageState,
+    /// The ranges of the page labels (#107), known once the session is ready.
+    pub label_ranges: Vec<LabelRange>,
     /// The document information when it differs from the file's (#91).
     info: Option<InfoFields>,
     /// The outline as the worker has it (#94).
@@ -266,6 +272,7 @@ impl Default for DocEdit {
             attach_at: None,
             saved: Saved::default(),
             pages: PageState::default(),
+            label_ranges: Vec::new(),
             info: None,
             outline: Vec::new(),
             outline_answered: false,
@@ -415,6 +422,7 @@ impl DocEdit {
         self.phase = Phase::Ready;
         self.stamp = info.stamp;
         self.pages = info.pages;
+        self.label_ranges = info.label_ranges;
         self.pages_allowed = info.pages_allowed;
         self.outline = info.outline;
         self.outline_answered = true;
@@ -925,6 +933,7 @@ impl DocEdit {
     /// The pages changed: the annotations are those of the pages as they are now.
     fn reorganised(&mut self, done: &Reorganised) {
         self.pages = done.change.after.clone();
+        self.label_ranges.clone_from(&done.label_ranges);
         self.restricted = done
             .annots
             .iter()

@@ -624,6 +624,56 @@ fn the_labels_follow_the_pages_of_an_operation() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// #107: the labels that are set are what the engine reads, in every style, past the letter Z: the
+/// preview of Number Pages (`format_label`) is what a viewer shows.
+#[test]
+fn set_labels_are_shown_as_the_preview_said() {
+    use crate::pdf::edit::{LabelRange, LabelStyle, PageOp, format_label, label_text_bytes};
+    let _engine = lock_engine();
+    let Some(mut backend) = backend() else {
+        return;
+    };
+    let path = std::env::temp_dir().join(format!("mmpdfedit-number-{}.pdf", std::process::id()));
+    std::fs::write(&path, crate::pdf::edit::label_tests::numbered()).unwrap();
+    backend.open(1, &path, None).unwrap();
+    backend
+        .edit_install(1, load_file(&path, None).unwrap())
+        .unwrap();
+    let styles = [
+        Some(LabelStyle::Decimal),
+        Some(LabelStyle::LowerRoman),
+        Some(LabelStyle::UpperRoman),
+        Some(LabelStyle::LowerLetters),
+        Some(LabelStyle::UpperLetters),
+    ];
+    let range = |start, style, prefix: &str, first| LabelRange {
+        start,
+        style,
+        prefix: label_text_bytes(prefix),
+        first,
+    };
+    let mut sets: Vec<Vec<LabelRange>> = styles
+        .iter()
+        .map(|&style| {
+            vec![
+                range(0, style, "", 25),
+                range(3, style, "Príloha (ž) ", 1999),
+            ]
+        })
+        .collect();
+    sets.push(vec![range(0, None, "Obálka", 1)]);
+    for ranges in sets {
+        let edited = backend
+            .edit(1, &EditOp::Pages(PageOp::SetLabels(ranges.clone())))
+            .unwrap();
+        let done = edited.reorganised.unwrap();
+        let expected: Vec<String> = (0..5).map(|page| format_label(&ranges, page)).collect();
+        assert_eq!(done.labels, expected);
+        assert_eq!(done.label_ranges, ranges);
+    }
+    let _ = std::fs::remove_file(&path);
+}
+
 /// The document information goes through the worker (#91): the engine shows it afterwards and the
 /// saved bytes hold it.
 #[test]

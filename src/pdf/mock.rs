@@ -149,6 +149,7 @@ impl PdfBackend for MockBackend {
             pages: loaded.session.page_state().clone(),
             stamp: loaded.stamp,
             outline: loaded.session.outline().to_vec(),
+            label_ranges: loaded.session.label_ranges(),
         })
     }
 

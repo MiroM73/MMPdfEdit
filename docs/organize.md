@@ -12,6 +12,7 @@ saved, and a document with such a change is marked with `*` like any unsaved one
 | **Replace** pages with those of another PDF | Organize → *Replace Pages…*, or right click a thumbnail → *Replace…*: the pages to replace (filled in from the pick, e.g. `2` or `3-5`), the file, its pages (empty = its first ones, as many as are replaced) and *Keep the comments of the old pages* (on). One page takes the place of one page, so the two numbers must agree |
 | **Duplicate** pages | Organize → *Duplicate Pages*, or right click a thumbnail → *Duplicate*: copies of the picked pages (else the page in view), comments included, as they are shown now; the copies stand together behind the last picked page |
 | A **blank** page | Organize → *Blank Page*: after the page in view, as large as the page it follows (as shown) |
+| **Number** pages (page labels) | Organize → *Number Pages…*, see [below](#number-pages) |
 | **Extract** pages | Organize → *Extract Pages…*: the picked pages (else the page in view) as a file of their own, in the order shown, with the changes made so far; the document stays as it is. The new file is a [cleaned copy](saving.md#cleaned-copy) |
 | **Move** pages | drag the thumbnail (or the picked ones, as a block) to the line that shows where they go; right click → *Move to Start* / *Move to End* |
 | **Delete** pages | Organize → *Delete Pages*, the *Delete* key over the Thumbnails pane (the page in view when none is picked), or right click a thumbnail → *Delete* |
@@ -21,6 +22,19 @@ saved, and a document with such a change is marked with `*` like any unsaved one
 In the Thumbnails pane a click shows the page, **Ctrl+click** adds or takes away a page, **Shift+click** picks
 the pages from the last one clicked. A right click on a thumbnail that is not picked picks only it. Without a
 pick the commands of the Organize tab work on the page in view. The last page of a document cannot be deleted.
+
+## Number pages
+
+Organize → *Number Pages…* (#107) says what the pages are called: "i, ii, iii" for a preface, then "1, 2, 3",
+"A-1, A-2" for an appendix. The window lists the **ranges**; each one has the page it starts at, a style
+(`1, 2, 3`, `i, ii, iii`, `I, II, III`, `a, b, c`, `A, B, C` – after `z` come `aa, bb` … – or *No number*),
+a prefix and the number it starts at. The first range always starts at page 1. *Add range* starts one at the
+page in view, else after the last one; *Remove* takes one away. The list below shows the label of every page
+before *Apply*. One range of `1, 2, 3` from 1 without a prefix takes the labels away.
+
+*Apply* is one undo step; the labels are written into the file with Save. Afterwards they stay with their pages
+like those of the file: a page that is deleted or moved keeps the others' labels, a new page continues the label
+before it. The page box and the Thumbnails show them at once.
 
 ## What is good to know
 

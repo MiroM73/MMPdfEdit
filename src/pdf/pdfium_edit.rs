@@ -146,6 +146,7 @@ impl PdfiumBackend {
             pages: session.page_state().clone(),
             stamp,
             outline: session.outline().to_vec(),
+            label_ranges: session.label_ranges(),
         };
         // Asked twice: the first session stays, it may have changes.
         if let Some(editing) = self.edits.get(&doc) {

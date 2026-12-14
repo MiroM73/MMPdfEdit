@@ -183,6 +183,9 @@ pub struct App {
     page_copy: page_copy::PageCopyState,
     replace_win: native_window::ToolWindow,
     replace_dlg: dialogs::ReplaceDialog,
+    /// Organize → Number Pages… (#107).
+    number_win: native_window::ToolWindow,
+    number_dlg: dialogs::NumberDialog,
     /// Recovery copies of unsaved changes (#62) and the window that offers them at start.
     recovery: recover::RecoverState,
     recovery_win: native_window::ToolWindow,
@@ -239,6 +242,8 @@ impl App {
             page_copy: page_copy::PageCopyState::default(),
             replace_win: native_window::ToolWindow::new("replace"),
             replace_dlg: dialogs::ReplaceDialog::default(),
+            number_win: native_window::ToolWindow::new("number"),
+            number_dlg: dialogs::NumberDialog::default(),
             security_win: native_window::ToolWindow::new("security"),
             export_win: native_window::ToolWindow::new("export"),
             export_dlg: dialogs::ExportDialog::default(),
@@ -474,6 +479,7 @@ impl eframe::App for App {
         self.print_window(&ctx);
         self.insert_window(&ctx);
         self.replace_window(&ctx);
+        self.number_window(&ctx);
         self.poll_page_copy(&ctx);
         self.security_window(&ctx);
         self.export_window(&ctx);

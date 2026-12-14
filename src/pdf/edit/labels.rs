@@ -139,6 +139,96 @@ pub fn relabel(old: &[Range], order: &[Option<usize>]) -> Vec<Range> {
     out
 }
 
+/// The labels the user gave the pages (#107). They are kept against the pages as they were then
+/// (by slot), so that they travel with their pages like those of the file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LabelSet {
+    /// The slots in the order they had when the labels were set.
+    pub order: Vec<usize>,
+    /// The ranges for that order; empty: the document has no labels.
+    pub ranges: Vec<Range>,
+}
+
+/// Whether `ranges` can be written for a document of `pages` pages: the first starts at the first
+/// page, they are in order without two at one page, and every number is at least 1.
+pub fn is_sane(ranges: &[Range], pages: usize) -> bool {
+    ranges.first().is_none_or(|range| range.start == 0)
+        && ranges.windows(2).all(|pair| pair[0].start < pair[1].start)
+        && ranges
+            .iter()
+            .all(|range| range.start < pages && range.first >= 1)
+}
+
+/// Whether the ranges say what a file without labels says.
+pub fn is_plain(ranges: &[Range]) -> bool {
+    matches!(
+        ranges,
+        [] | [Range {
+            start: 0,
+            style: Some(Style::Decimal),
+            first: 1,
+            ..
+        }]
+    ) && ranges.iter().all(|range| range.prefix.is_empty())
+}
+
+/// What page `page` (0-based) is called with `ranges` (sorted by start), as PDFium writes it.
+pub fn format(ranges: &[Range], page: usize) -> String {
+    let label = label_of(ranges, page);
+    let number = label
+        .style
+        .map(|style| numeral(style, label.number))
+        .unwrap_or_default();
+    super::info::decode_text(&label.prefix) + &number
+}
+
+/// `number` (at least 1) in a style. Letters go A … Z, AA … ZZ, AAA … (PDF 1.7, 12.4.2).
+fn numeral(style: Style, number: i64) -> String {
+    let n = u64::try_from(number).unwrap_or(1);
+    match style {
+        Style::Decimal => n.to_string(),
+        Style::LowerRoman => roman(n),
+        Style::UpperRoman => roman(n).to_uppercase(),
+        Style::LowerLetters => letters(n),
+        Style::UpperLetters => letters(n).to_uppercase(),
+    }
+}
+
+fn roman(number: u64) -> String {
+    const PARTS: [(u64, &str); 13] = [
+        (1000, "m"),
+        (900, "cm"),
+        (500, "d"),
+        (400, "cd"),
+        (100, "c"),
+        (90, "xc"),
+        (50, "l"),
+        (40, "xl"),
+        (10, "x"),
+        (9, "ix"),
+        (5, "v"),
+        (4, "iv"),
+        (1, "i"),
+    ];
+    // PDFium's limit; it keeps a silly start number from making a huge string.
+    let mut left = number % 1_000_000;
+    let mut out = String::new();
+    for (value, part) in PARTS {
+        while left >= value {
+            out.push_str(part);
+            left -= value;
+        }
+    }
+    out
+}
+
+fn letters(number: u64) -> String {
+    let at = number.saturating_sub(1);
+    let letter = char::from(b'a' + (at % 26) as u8);
+    // PDFium's limit, as for the roman numbers.
+    std::iter::repeat_n(letter, ((at / 26 + 1) % 1000) as usize).collect()
+}
+
 /// The ranges of the catalog's `/PageLabels`: `Ok(None)` when it has none, `Err` when the tree
 /// cannot be read.
 pub fn read(doc: &Document) -> Result<Option<Vec<Range>>, ()> {
@@ -273,6 +363,32 @@ mod tests {
 
     fn all(n: usize) -> Vec<Option<usize>> {
         (0..n).map(Some).collect()
+    }
+
+    #[test]
+    fn numbers_are_written_in_every_style() {
+        let at = |style, first| format(&[run(0, Some(style), "", first)], 0);
+        assert_eq!(at(Style::Decimal, 12), "12");
+        assert_eq!(at(Style::LowerRoman, 1949), "mcmxlix");
+        assert_eq!(at(Style::UpperRoman, 4), "IV");
+        assert_eq!(at(Style::LowerLetters, 26), "z");
+        assert_eq!(at(Style::LowerLetters, 27), "aa");
+        assert_eq!(at(Style::UpperLetters, 53), "AAA");
+        assert_eq!(format(&[run(0, None, "Cover", 1)], 3), "Cover");
+        assert_eq!(format(&book(), 4), "2");
+    }
+
+    #[test]
+    fn ranges_that_cannot_be_written_are_refused() {
+        assert!(is_sane(&book(), 6));
+        assert!(is_sane(&[], 1));
+        assert!(!is_sane(&book(), 3), "a range beyond the last page");
+        assert!(!is_sane(&book()[1..], 6), "the first page has no range");
+        assert!(!is_sane(&[book()[0].clone(), book()[0].clone()], 6));
+        assert!(!is_sane(&[run(0, None, "", 0)], 6));
+        assert!(is_plain(&[run(0, Some(Style::Decimal), "", 1)]));
+        assert!(!is_plain(&[run(0, Some(Style::Decimal), "A-", 1)]));
+        assert!(!is_plain(&book()));
     }
 
     #[test]

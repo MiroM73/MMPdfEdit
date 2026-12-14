@@ -164,7 +164,7 @@ The Comment tab gets the annotation kinds the owner knows from PDF-XChange. One 
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
 | 1 | #103 | Replace Pages and Duplicate Pages | on top of `PageOp::Replace` from #90 | no | done |
-| 2 | #107 | Edit page labels (Number Pages) | writer for `/PageLabels` next to the existing parser | no | open |
+| 2 | #107 | Edit page labels (Number Pages) | writer for `/PageLabels` next to the existing parser | no | done |
 | 3 | #104 | Crop Pages (+ remove white margins) | `PageOp::SetBox`; check every place that assumes the media box | yes – media box assumptions | open |
 | 4 | #105 | Split a document, Merge files | copy machinery of the saving code, list window, `--convert` | no | open (merge keeps bookmarks after #94) |
 | 5 | #106 | Header, footer, page numbers, watermark, Bates | page content marks in an optional content group so they can be removed | yes – removable marks, cost on many pages | open |

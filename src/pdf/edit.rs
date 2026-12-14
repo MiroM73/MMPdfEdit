@@ -52,7 +52,18 @@ pub use clean::clean;
 pub use clean::clean_with;
 pub use clean::rewrite;
 pub use import::{ImportSet, Source};
+pub use info::decode_text as label_text;
+use labels::LabelSet;
+
+/// The bytes of a label prefix as it is written into a file.
+pub fn label_text_bytes(text: &str) -> Vec<u8> {
+    match info::encode_text(text) {
+        Object::String(bytes, _) => bytes,
+        _ => Vec::new(),
+    }
+}
 pub use info::{InfoChange, InfoFields};
+pub use labels::{Range as LabelRange, Style as LabelStyle, format as format_label};
 pub use outline::{OutlineChange, OutlineNode};
 pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};
@@ -281,6 +292,8 @@ pub struct EditInfo {
     pub stamp: Stamp,
     /// The outline as the session has it (#94).
     pub outline: Vec<OutlineNode>,
+    /// The ranges of the page labels (#107); empty: the document has none.
+    pub label_ranges: Vec<LabelRange>,
 }
 
 /// One annotation gets a new value, see [`EditSession::apply`].
@@ -327,6 +340,9 @@ pub enum PageOp {
     Blank {
         at: usize,
     },
+    /// Names the pages as they are now with these ranges (#107); none (or plain numbers from 1)
+    /// takes the labels away.
+    SetLabels(Vec<LabelRange>),
     /// Goes to a state the session had (undo and redo).
     Set(PageState),
 }
@@ -351,6 +367,8 @@ pub struct Reorganised {
     pub annots: Vec<Listed>,
     /// The labels of the pages now (#80); the engine fills them in, the session does not know.
     pub labels: Vec<String>,
+    /// The ranges of those labels (#107), for Number Pages.
+    pub label_ranges: Vec<LabelRange>,
 }
 
 /// What is asked of the worker.
@@ -717,6 +735,7 @@ impl EditSession {
                     .unwrap_or((595.0, 842.0));
                 self.inserted_state(&ImportSet::blank(width, height), *at)
             }
+            PageOp::SetLabels(ranges) => self.labelled_state(ranges),
             PageOp::Set(state) => self.is_valid(state).then(|| state.clone()),
         }
         .ok_or(EditError::NoSuchTarget)?;
@@ -726,6 +745,23 @@ impl EditSession {
             before,
             after: next,
         })
+    }
+
+    /// The state of a [`PageOp::SetLabels`].
+    fn labelled_state(&self, ranges: &[LabelRange]) -> Option<PageState> {
+        if !labels::is_sane(ranges, self.state.len()) {
+            return None;
+        }
+        let mut next = self.state.clone();
+        next.labels = Some(Arc::new(LabelSet {
+            order: self.state.order.clone(),
+            ranges: if labels::is_plain(ranges) {
+                Vec::new()
+            } else {
+                ranges.to_vec()
+            },
+        }));
+        Some(next)
     }
 
     /// The state of a [`PageOp::Replace`]: the new pages take the places of the old ones.
@@ -818,6 +854,10 @@ impl EditSession {
                 .turn
                 .iter()
                 .all(|(slot, turn)| seen.contains(slot) && matches!(turn, 90 | 180 | 270))
+            && state.labels.as_ref().is_none_or(|set| {
+                set.order.iter().all(|&slot| slot < self.pages.len())
+                    && labels::is_sane(&set.ranges, set.order.len())
+            })
     }
 
     /// What the UI needs after the pages changed from `before`.
@@ -827,6 +867,7 @@ impl EditSession {
             from: change.after.same_pictures(&change.before),
             annots: self.annotations(),
             labels: Vec::new(),
+            label_ranges: self.label_ranges(),
             change,
         }
     }
@@ -1288,6 +1329,7 @@ impl EditSession {
             && self.state.turn.is_empty()
             && !info_changed
             && !outline_changed
+            && self.state.labels.is_none()
         {
             return Ok(Tail::default());
         }
@@ -1402,8 +1444,9 @@ impl EditSession {
         if rebuilt_tree {
             self.write_tree(&mut update, &mut dicts)?;
         }
-        if rebuilt_tree || outline_changed {
-            self.write_catalog(&mut update, rebuilt_tree, outline_changed);
+        let relabelled = rebuilt_tree || self.state.labels.is_some();
+        if relabelled || outline_changed {
+            self.write_catalog(&mut update, relabelled, outline_changed);
         }
         for (&slot, &turn) in &self.state.turn {
             let degrees = self.pages[slot].geometry.rotate.plus(turn).degrees();
@@ -1472,9 +1515,6 @@ impl EditSession {
         Ok(())
     }
 
-    /// Writes the page labels for the pages as they are now (#71): every page keeps the label it
-    /// had, a page from another file continues the one before it. A file without labels stays
-    /// without; a tree that cannot be read is dropped (labels that are wrong are worse than none).
     /// Writes the catalog once with what changed in it: the page labels of a new page order,
     /// the outline (#94).
     fn write_catalog(&self, update: &mut Document, labels: bool, outline: bool) {
@@ -1514,28 +1554,55 @@ impl EditSession {
         update.set_object(root, catalog);
     }
 
-    /// The page labels of the pages as they are now.
+    /// Writes the page labels for the pages as they are now (#71): every page keeps the label it
+    /// had (the one the user gave it, #107, else the file's), a page that is new since then
+    /// continues the one before it. A file without labels stays without; a tree that cannot be
+    /// read is dropped (labels that are wrong are worse than none).
     fn write_labels(&self, catalog: &mut Dictionary) {
-        let prev = self.inc.get_prev_documents();
-        match labels::read(prev) {
+        match self.ranges_now() {
             Ok(None) => {}
-            Ok(Some(old)) => {
-                let order: Vec<Option<usize>> = self
-                    .state
-                    .order
-                    .iter()
-                    .map(|&slot| {
-                        let slot = self.replaced.get(&slot).copied().unwrap_or(slot);
-                        (slot < self.base_pages).then_some(slot)
-                    })
-                    .collect();
-                let ranges = labels::relabel(&old, &order);
+            Ok(Some(ranges)) if !ranges.is_empty() => {
                 catalog.set("PageLabels", labels::write(&ranges));
             }
-            Err(()) => {
+            _ => {
                 catalog.remove(b"PageLabels");
             }
         }
+    }
+
+    /// The ranges of the page labels for the pages as they are now: `Ok(None)` when the document
+    /// never had any, an empty list when the user took them away.
+    fn ranges_now(&self) -> Result<Option<Vec<LabelRange>>, ()> {
+        // A page that replaced another stands for it.
+        let origin = |slot: PageId| self.replaced.get(&slot).copied().unwrap_or(slot);
+        let (old, order): (_, Vec<Option<usize>>) = match &self.state.labels {
+            Some(set) if set.ranges.is_empty() => return Ok(Some(Vec::new())),
+            Some(set) => {
+                let at: HashMap<PageId, usize> = set
+                    .order
+                    .iter()
+                    .enumerate()
+                    .map(|(at, &slot)| (origin(slot), at))
+                    .collect();
+                let order = self.state.order.iter();
+                let order = order.map(|&slot| at.get(&origin(slot)).copied());
+                (set.ranges.clone(), order.collect())
+            }
+            None => {
+                let Some(old) = labels::read(self.inc.get_prev_documents())? else {
+                    return Ok(None);
+                };
+                let order = self.state.order.iter();
+                let order = order.map(|&slot| Some(origin(slot)).filter(|&s| s < self.base_pages));
+                (old, order.collect())
+            }
+        };
+        Ok(Some(labels::relabel(&old, &order)))
+    }
+
+    /// The ranges of the labels now (#107), for Number Pages.
+    pub fn label_ranges(&self) -> Vec<LabelRange> {
+        self.ranges_now().ok().flatten().unwrap_or_default()
     }
 
     /// One subset per font, shared by the annotations that use it.

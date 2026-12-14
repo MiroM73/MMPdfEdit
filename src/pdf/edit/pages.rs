@@ -6,6 +6,9 @@
 //! the pages that were inserted). A slot never changes, a *view index* (the position in the document
 //! as shown) changes with every operation.
 
+use std::sync::Arc;
+
+use super::labels::LabelSet;
 use std::collections::BTreeMap;
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
@@ -24,6 +27,8 @@ pub struct PageState {
     /// How far a slot is turned in addition to the file's `/Rotate`, in degrees clockwise (90, 180
     /// or 270). Only turned pages are listed.
     pub turn: BTreeMap<PageId, u16>,
+    /// The labels the user gave the pages (#107); `None`: those of the file.
+    pub labels: Option<Arc<LabelSet>>,
 }
 
 impl PageState {
@@ -32,6 +37,7 @@ impl PageState {
         Self {
             order: (0..pages).collect(),
             turn: BTreeMap::new(),
+            labels: None,
         }
     }
 
@@ -105,6 +111,7 @@ impl PageState {
         (rest != self.order).then(|| Self {
             order: rest,
             turn: self.turn.clone(),
+            labels: self.labels.clone(),
         })
     }
 

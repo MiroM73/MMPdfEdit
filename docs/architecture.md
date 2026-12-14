@@ -910,8 +910,18 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
 - **Page labels** (`pdf/edit/labels.rs`, #71): `/PageLabels` is keyed by page *index*, so `relabel(old, order)` computes the
   ranges for the new order (pure; each page keeps its label, merged into runs of consecutive numbers; a page of another
   file continues the one before it). `EditSession::write_labels` rewrites the catalog next to `write_tree` (only when the
-  order changed; no labels → nothing written; unreadable tree → `/PageLabels` removed); `clean::keep_labels` does the
+  order changed or labels were set, #107; no labels → nothing written; unreadable tree → `/PageLabels` removed); `clean::keep_labels` does the
   same for Extract Pages. Rotate alone never touches the catalog.
+- **Number Pages** (#107, `app/dialogs/number_pages.rs`): the labels the user sets are part of `PageState`
+  (`labels: Option<Arc<LabelSet>>` = the ranges and the slot order they were made for), so undo / redo
+  (`PageOp::Set`), the unsaved `*` and later page operations need nothing of their own. `PageOp::SetLabels`
+  makes it (refused when `labels::is_sane` says no; plain numbers from 1 are stored as *no ranges* =
+  `/PageLabels` is removed). `EditSession::ranges_now` relabels the set (or the file's tree) to the current
+  order, mapping by the *origin* slot so that a replaced page keeps its label; `write_labels` writes that and
+  `EditSession::label_ranges` hands it to the dialog (`EditInfo::label_ranges`, `Reorganised::label_ranges` →
+  `DocEdit::label_ranges`). `tail()` therefore writes the catalog also when only the labels were set.
+  `labels::format` is the preview; a test compares it with what PDFium reads (letters repeat: `z`, `aa`, `bb`).
+  A step that changes labels only keeps the view, the selection and the caches (`DocView::reorganised`).
 - **Page labels in the UI** (#80): the engine reads them with `PdfDocument::page_label` (vendor patch, `FPDF_GetPageLabel`, see `vendor/pdfium-render/PATCHES.md`); `pdfium::page_labels` gives one label per page, or **nothing** when no page has a label of its own (`pagelabels::worth_showing`). They come with `DocInfo::labels` (open) and `Reorganised::labels` (read from the rebuilt document after every page operation, so `relabel` is not duplicated), live in `PaneState::labels`, and `pagelabels::{label, resolve}` (pure) serve the status bar's page box and `paint_thumb`.
 - **Turned pages:** the positions of an annotation are those of the page as turned when it was made
   (`Entry::turn`; 0 for the file's). It is editable only while the page has that turn (`Access::View`

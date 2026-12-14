@@ -25,6 +25,12 @@ impl DocView {
     /// picture is still right keeps it), the rest is forgotten and asked for again.
     pub fn reorganised(&mut self, done: &Reorganised) {
         self.forget_in_flight();
+        // Only the labels changed (#107): every page is where and as it was.
+        let (before, after) = (&done.change.before, &done.change.after);
+        if before.order == after.order && before.turn == after.turn {
+            self.pane.labels.clone_from(&done.labels);
+            return;
+        }
         // The new number of each old page that is still there with the same look.
         let to: HashMap<usize, usize> = done
             .from
