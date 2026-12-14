@@ -225,6 +225,8 @@ pub struct Config {
     pub stamp_max_px: u32,
     pub print_window: ToolWindowState,
     pub insert_window: ToolWindowState,
+    pub split_window: ToolWindowState,
+    pub merge_window: ToolWindowState,
     pub replace_window: ToolWindowState,
     pub number_window: ToolWindowState,
     /// Replace Pages (#103): the new pages get the comments of the old ones.
@@ -380,6 +382,8 @@ impl Default for Config {
             stamp_max_px: 2000,
             print_window: ToolWindowState::default(),
             insert_window: ToolWindowState::default(),
+            split_window: ToolWindowState::default(),
+            merge_window: ToolWindowState::default(),
             replace_window: ToolWindowState::default(),
             number_window: ToolWindowState::default(),
             replace_keep_comments: true,

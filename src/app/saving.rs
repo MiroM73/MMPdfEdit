@@ -12,8 +12,9 @@ use crate::app::document::{lexical_key, path_key};
 use crate::app::*;
 use crate::editing::{Phase, Saved};
 use crate::ocr::OcrPage;
-use crate::pdf::edit::{EditError, Security, Snapshot, Stamp, rewrite};
+use crate::pdf::edit::{EditError, Security, Snapshot, Splitter, Stamp, rewrite};
 use crate::save::{self, Content, SaveError};
+use crate::splitmerge::{self, Progress, SplitSpec};
 
 /// One save on its way.
 struct Job {
@@ -39,14 +40,25 @@ struct Derive {
     layers: Vec<(usize, OcrPage)>,
     /// The copy is opened in a tab when it is written (Duplicate Tab, #87).
     open: bool,
+    /// Several files instead of one (Split Document, #105); the job's target is their folder.
+    split: Option<SplitRun>,
+}
+
+/// A split on its way.
+#[derive(Clone)]
+struct SplitRun {
+    spec: SplitSpec,
+    progress: Arc<Progress>,
 }
 
 /// Why a copy could not be made.
 enum CopyFailure {
     Clean(EditError),
     Save(SaveError),
-    /// The user did not want the signatures lost.
+    /// The user did not want the signatures lost, or stopped a split.
     Cancelled,
+    /// A split that failed, after writing this many files.
+    Split(usize, String),
 }
 
 enum Stage {
@@ -115,6 +127,8 @@ enum CopyEvent {
     /// The copy is ready but the file had signatures that it cannot keep: the thread waits for the
     /// answer (write it or not).
     Signed(usize),
+    /// A split would replace this many files: the thread waits for the answer.
+    Exists(usize),
     /// How many pages kept their own text instead of getting a recognised one (#20).
     Done(Result<usize, CopyFailure>),
 }
@@ -180,6 +194,60 @@ fn start_cleaning(
                 save::write(&target, &Content::Bytes(cleaned.bytes), None)
                     .map(|_| skipped)
                     .map_err(CopyFailure::Save)
+            };
+            let _ = tx.send(CopyEvent::Done(made()));
+            repaint.request_repaint();
+        });
+    if let Err(e) = spawned {
+        let _ = failed.send(CopyEvent::Done(Err(CopyFailure::Save(SaveError::Io(e)))));
+        ctx.request_repaint();
+    }
+    (rx, answer)
+}
+
+/// Splits on a thread of its own. It asks before signatures are lost and before files are
+/// replaced; a file open in a tab (`open`, their `lexical_key`s) is never replaced.
+fn start_splitting(
+    ctx: &egui::Context,
+    snapshot: Snapshot,
+    run: SplitRun,
+    open: Vec<String>,
+) -> (Receiver<CopyEvent>, Sender<bool>) {
+    let (tx, rx) = channel();
+    let (answer, asked) = channel();
+    let repaint = ctx.clone();
+    let failed = tx.clone();
+    let spawned = std::thread::Builder::new()
+        .name("pdf-split".into())
+        .spawn(move || {
+            let ask = |event| {
+                let _ = tx.send(event);
+                repaint.request_repaint();
+                asked.recv().unwrap_or(false)
+            };
+            let made = || {
+                let refuse = |text: String| CopyFailure::Split(0, text);
+                let bytes = snapshot.bytes().map_err(CopyFailure::Clean)?;
+                let password = snapshot.password.as_ref().map(|s| s.0.as_str());
+                let splitter = Splitter::open(&bytes, password).map_err(CopyFailure::Clean)?;
+                drop(bytes);
+                let targets = splitmerge::targets(&splitter, &run.spec)
+                    .map_err(|e| refuse(splitmerge::plan_message(&e)))?;
+                if targets.iter().any(|t| open.contains(&lexical_key(&t.path))) {
+                    return Err(refuse(t!("save.error.open")));
+                }
+                let signatures = splitter.signatures();
+                if signatures > 0 && !ask(CopyEvent::Signed(signatures)) {
+                    return Err(CopyFailure::Cancelled);
+                }
+                let existing = targets.iter().filter(|t| t.path.exists()).count();
+                if existing > 0 && !ask(CopyEvent::Exists(existing)) {
+                    return Err(CopyFailure::Cancelled);
+                }
+                splitmerge::write_parts(&splitter, &targets, &run.progress, &|| {
+                    repaint.request_repaint()
+                })
+                .map_err(|(written, e)| CopyFailure::Split(written, splitmerge::split_message(&e)))
             };
             let _ = tx.send(CopyEvent::Done(made()));
             repaint.request_repaint();
@@ -376,6 +444,12 @@ impl App {
         let stamp = doc.edit.stamp;
         let job = &mut self.saving.jobs[at];
         if let Some(derive) = &job.derive {
+            if let Some(run) = &derive.split {
+                let open = self.tabs.iter().map(|t| t.lexical.clone()).collect();
+                let (rx, answer) = start_splitting(ctx, snapshot, run.clone(), open);
+                job.stage = Stage::Cleaning(rx, answer);
+                return;
+            }
             let (rx, answer) = start_cleaning(
                 ctx,
                 job.target.clone(),
@@ -449,18 +523,24 @@ impl App {
                     done.push((self.saving.jobs.remove(at), result));
                 }
                 Some(CopyEvent::Signed(count)) => {
-                    asks.push((at, count));
+                    let text = t!("copy.signed.text", count = count);
+                    asks.push((at, "copy.signed.title", text));
+                    at += 1;
+                }
+                Some(CopyEvent::Exists(count)) => {
+                    let text = t!("split.exists.text", count = count);
+                    asks.push((at, "split.exists.title", text));
                     at += 1;
                 }
                 None => at += 1,
             }
         }
-        for (at, count) in asks {
+        for (at, title, text) in asks {
             // A question of its own window: the copy is ready and waits for it.
             let go = rfd::MessageDialog::new()
                 .set_level(rfd::MessageLevel::Warning)
-                .set_title(t!("copy.signed.title"))
-                .set_description(t!("copy.signed.text", count = count))
+                .set_title(t!(title))
+                .set_description(text)
                 .set_buttons(rfd::MessageButtons::YesNo)
                 .show()
                 == rfd::MessageDialogResult::Yes;
@@ -478,7 +558,14 @@ impl App {
                 continue;
             }
             let opened = result.is_ok() && job.derive.as_ref().is_some_and(|d| d.open);
+            let split = job.derive.as_ref().is_some_and(|d| d.split.is_some());
             let message = match result {
+                Ok(written) if split => {
+                    t!("split.done", count = written, path = job.target.display())
+                }
+                Err(CopyFailure::Split(written, error)) => {
+                    t!("split.failed", error = error, count = written)
+                }
                 Ok(0) => t!("copy.done", path = job.target.display()),
                 Ok(skipped) => t!(
                     "copy.done_skipped",
@@ -624,10 +711,48 @@ impl App {
                 security,
                 layers,
                 open,
+                split: None,
             }),
         });
         self.info(t!("copy.working"));
         true
+    }
+
+    /// Organize → Split Document: the active document, as it is shown, into several files. `None`:
+    /// it cannot start now (told in the status bar).
+    pub(in crate::app) fn start_split(
+        &mut self,
+        spec: SplitSpec,
+    ) -> Option<(DocId, Arc<Progress>)> {
+        self.finish_typing();
+        let doc = self.tabs.get(self.active).and_then(|t| t.doc.as_ref())?;
+        let id = doc.id;
+        if doc.edit.phase == Phase::Preparing || self.saving.busy(id) {
+            self.info(t!("save.busy"));
+            return None;
+        }
+        if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
+            doc.edit.finish_all();
+        }
+        let progress = Arc::new(Progress::default());
+        self.saving.jobs.push(Job {
+            doc: id,
+            target: spec.folder.clone(),
+            save_as: false,
+            stage: Stage::Ask,
+            derive: Some(Derive {
+                output: CopyOutput::Pdf { flatten: false },
+                keep: None,
+                security: Security::Keep,
+                layers: Vec::new(),
+                open: false,
+                split: Some(SplitRun {
+                    spec,
+                    progress: progress.clone(),
+                }),
+            }),
+        });
+        Some((id, progress))
     }
 
     fn saved(&mut self, job: Job, stamp: Stamp) {

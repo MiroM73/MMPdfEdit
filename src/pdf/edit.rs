@@ -36,6 +36,7 @@ mod import;
 mod info;
 mod labels;
 mod links;
+mod merge;
 mod ocrlayer;
 pub mod outline;
 mod outline_io;
@@ -44,6 +45,7 @@ mod pages;
 mod scan;
 mod scanpage;
 mod security;
+mod split;
 mod write;
 mod xfdf_import;
 #[cfg(test)]
@@ -54,6 +56,7 @@ pub use clean::rewrite;
 pub use import::{ImportSet, Source};
 pub use info::decode_text as label_text;
 use labels::LabelSet;
+pub use merge::Merger;
 
 /// The bytes of a label prefix as it is written into a file.
 pub fn label_text_bytes(text: &str) -> Vec<u8> {
@@ -69,6 +72,7 @@ pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};
 use scan::{Scanner, scan};
 pub use security::{NewSecurity, Security, SecurityChange};
+pub use split::{Part, PlanError, SplitBy, Splitter, every, part_names, ranges};
 pub(crate) use write::utf16 as utf16_string;
 use write::{
     SkipWriter, attachment_dictionary, comment_dictionary, dictionary_of, markup_dictionary,
@@ -1742,3 +1746,6 @@ mod outline_tests;
 #[cfg(test)]
 #[path = "edit_link_tests.rs"]
 mod link_tests;
+#[cfg(test)]
+#[path = "edit_split_tests.rs"]
+mod split_tests;

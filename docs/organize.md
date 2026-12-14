@@ -14,6 +14,8 @@ saved, and a document with such a change is marked with `*` like any unsaved one
 | A **blank** page | Organize → *Blank Page*: after the page in view, as large as the page it follows (as shown) |
 | **Number** pages (page labels) | Organize → *Number Pages…*, see [below](#number-pages) |
 | **Extract** pages | Organize → *Extract Pages…*: the picked pages (else the page in view) as a file of their own, in the order shown, with the changes made so far; the document stays as it is. The new file is a [cleaned copy](saving.md#cleaned-copy) |
+| **Split** the document into several files | Organize → *Split Document*, see [below](#split-document) |
+| **Merge** several files into one | Organize (or Convert) → *Merge Files*, see [below](#merge-files) |
 | **Move** pages | drag the thumbnail (or the picked ones, as a block) to the line that shows where they go; right click → *Move to Start* / *Move to End* |
 | **Delete** pages | Organize → *Delete Pages*, the *Delete* key over the Thumbnails pane (the page in view when none is picked), or right click a thumbnail → *Delete* |
 
@@ -35,6 +37,47 @@ before *Apply*. One range of `1, 2, 3` from 1 without a prefix takes the labels 
 *Apply* is one undo step; the labels are written into the file with Save. Afterwards they stay with their pages
 like those of the file: a page that is deleted or moved keeps the others' labels, a new page continues the label
 before it. The page box and the Thumbnails show them at once.
+
+## Split Document
+
+Organize → *Split Document* (#105) makes several files of the document **as it is shown** (with changes that are
+not saved yet). The document and its file stay as they are.
+
+| Way | What each file holds |
+|-----|----------------------|
+| *Every N pages* | N pages, the last file the rest |
+| *Page ranges* | one group of the list: groups are separated by `;`, pages inside a group by `,`, e.g. `1-3; 4, 6; 7-` makes three files |
+| *At the top-level bookmarks* | the pages from one top-level bookmark to the next (pages before the first one make a file of their own) |
+| *Files of about at most N MB* | as many following pages as fit. The size is **estimated** from the stored contents, pictures and fonts a file needs; a page larger than the limit makes a file of its own |
+
+*File names* is a template: `{name}` = the name of the document, `{n}` = the number of the file (with leading
+zeros so the files sort), `{title}` = the bookmark the file starts at. Characters a file name cannot hold are
+replaced by `_`, and equal names get ` (2)`, ` (3)` …. The files go into the *Folder* (default: that of the
+document). Before existing files are replaced, and before signatures of a signed document are lost, the program
+asks; a file that is open in a tab is never replaced. *Cancel* stops after the file being written: the files
+written so far stay.
+
+Each file is written like [Extract Pages](saving.md#cleaned-copy): only what its pages use, with their comments,
+links, form fields and page labels; a link or bookmark to a page of another file has no target there, and
+bookmarks that lead nowhere in a file are left out of it (one with a bookmark below it stays). A protected
+document gives protected files with the same passwords. A document whose permissions do not allow changing its
+pages cannot be split.
+
+## Merge Files
+
+Organize → *Merge Files* (also on the Convert tab) lists the files to put together. *Add files…* or drag and drop
+adds them, `↑` `↓` `✕` order and remove them, and each has its pages (empty = all, or `1-3, 5, 8-`). A file that
+needs a password asks for it in its row; passwords are not saved and the list is forgotten when the window is
+closed. While the window is shown inside the main window (*Open windows separately* off), PDF files dropped on
+the program go into the list.
+
+*Keep bookmarks* (on) carries the bookmarks that lead to the pages taken; *Add a bookmark per file* puts each
+file's under a bookmark with its name. *Merge…* asks where the new file goes and opens it. The files are read
+from the disk, so changes of an open document that are not saved are not included (the row says so).
+
+The merged file has the pages with their text, pictures, fonts and comments, as *Insert Pages* brings them.
+**Links, form fields, page labels and web-address bookmarks are not carried** (#145), signatures do
+not come along, and the new file has **no password**, also when a source has one.
 
 ## What is good to know
 

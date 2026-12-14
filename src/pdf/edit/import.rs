@@ -178,7 +178,7 @@ impl ImportSet {
 
 /// A file pages are taken from.
 pub struct Source {
-    doc: lopdf::Document,
+    pub(super) doc: lopdf::Document,
 }
 
 impl Source {

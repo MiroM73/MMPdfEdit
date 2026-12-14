@@ -8,6 +8,7 @@
 //! Compatibility: a plain `mmpdfedit.exe "C:\path\file.pdf"` (file association, drag and drop on
 //! the exe, `mmpdfedit a.pdf b.pdf`) is just a list of FILEs.
 
+use crate::pdf::edit::SplitBy;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -28,6 +29,14 @@ pub struct Options {
     /// `--convert FORMAT`: write pages as pictures (`png`, `jpg`) or the text of the pages (`txt`)
     /// of the FILEs without a window and exit (#21).
     pub convert: Option<crate::export::Target>,
+    /// `--split-every`, `--split-ranges`, `--split-bookmarks`, `--split-size`: how
+    /// `--convert split` cuts the files.
+    pub split: Option<SplitBy>,
+    /// `--split-name`: the template of the names of the parts.
+    pub split_name: Option<String>,
+    /// `--no-bookmarks` and `--file-bookmarks` of `--convert merge`.
+    pub no_bookmarks: bool,
+    pub file_bookmarks: bool,
     /// `--dpi N`: the resolution of the pictures of `--convert`.
     pub dpi: Option<u32>,
     /// `--ocr-lang TAG`: the language of `--convert ocr` (default: the first installed).
@@ -60,6 +69,17 @@ pub enum CliError {
     /// `--dpi` without `--convert`, or `--convert` with `--print`.
     NeedsConvert(String),
     ConvertWithPrint,
+    /// `--convert split` without a way to split.
+    SplitNeedsMode,
+    /// An option of `--convert split` or `merge` without it.
+    NeedsSplit(String),
+    NeedsMerge(String),
+    InvalidSplit {
+        option: String,
+        value: String,
+    },
+    /// `--page` or `--dpi` with `--convert split` or `merge`.
+    NotWithPages(String),
     /// `--page` with `--print`: the whole document would be printed.
     PageWithPrint,
     /// `--output` with more than one FILE: every file would overwrite the previous one.
@@ -83,6 +103,13 @@ impl CliError {
             CliError::InvalidDpi(v) => t!("cli.error.dpi", value = v),
             CliError::NeedsConvert(o) => t!("cli.error.needs_convert", option = o),
             CliError::ConvertWithPrint => t!("cli.error.convert_print"),
+            CliError::SplitNeedsMode => t!("cli.error.split_mode"),
+            CliError::NeedsSplit(o) => t!("cli.error.needs_split", option = o),
+            CliError::NeedsMerge(o) => t!("cli.error.needs_merge", option = o),
+            CliError::InvalidSplit { option, value } => {
+                t!("cli.error.split_value", option = option, value = value)
+            }
+            CliError::NotWithPages(o) => t!("cli.error.split_pages", option = o),
             CliError::PageWithPrint => t!("cli.error.page_print"),
             CliError::OutputNeedsOneFile => t!("cli.error.output_one_file"),
         };
@@ -124,6 +151,10 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
                 | "--convert"
                 | "--dpi"
                 | "--ocr-lang"
+                | "--split-every"
+                | "--split-ranges"
+                | "--split-size"
+                | "--split-name"
                 | "--lang"
                 | crate::update::AFTER_UPDATE_ARG
         );
@@ -168,6 +199,25 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
                 );
             }
             "--ocr-lang" => o.ocr_lang = Some(value),
+            "--split-every" => {
+                let n = value.trim().parse::<usize>().ok().filter(|&n| n >= 1);
+                o.split = Some(SplitBy::Every(n.ok_or(CliError::InvalidSplit {
+                    option: name,
+                    value,
+                })?));
+            }
+            "--split-size" => {
+                let bytes = parse_megabytes(&value);
+                o.split = Some(SplitBy::Size(bytes.ok_or(CliError::InvalidSplit {
+                    option: name,
+                    value,
+                })?));
+            }
+            "--split-ranges" => o.split = Some(SplitBy::Ranges(value)),
+            "--split-bookmarks" => o.split = Some(SplitBy::Bookmarks),
+            "--split-name" => o.split_name = Some(value),
+            "--no-bookmarks" => o.no_bookmarks = true,
+            "--file-bookmarks" => o.file_bookmarks = true,
             "--printer" => o.printer = Some(value),
             "--output" => o.output = Some(PathBuf::from(value)),
             "--lang" => o.lang = Some(value),
@@ -196,6 +246,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
     if o.ocr_lang.is_some() && o.convert != Some(crate::export::Target::Ocr) {
         return Err(CliError::NeedsConvert("--ocr-lang".into()));
     }
+    check_split(&o)?;
     if o.files.is_empty() && !o.help && !o.version {
         for (set, name) in [
             (o.page.is_some(), "--page"),
@@ -210,10 +261,53 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
     if o.print && o.page.is_some() {
         return Err(CliError::PageWithPrint);
     }
-    if o.output.is_some() && o.files.len() > 1 {
+    if o.output.is_some() && o.files.len() > 1 && o.convert != Some(crate::export::Target::Merge) {
         return Err(CliError::OutputNeedsOneFile);
     }
     Ok(o)
+}
+
+/// What goes with `--convert split` and `merge`, and what does not.
+fn check_split(o: &Options) -> Result<(), CliError> {
+    use crate::export::Target;
+    let split = o.convert == Some(Target::Split);
+    let merge = o.convert == Some(Target::Merge);
+    if split && o.split.is_none() {
+        return Err(CliError::SplitNeedsMode);
+    }
+    let mode = o.split.as_ref().map(|by| match by {
+        SplitBy::Every(_) => "--split-every",
+        SplitBy::Ranges(_) => "--split-ranges",
+        SplitBy::Bookmarks => "--split-bookmarks",
+        SplitBy::Size(_) => "--split-size",
+    });
+    let named = o.split_name.is_some().then_some("--split-name");
+    if let Some(name) = mode.or(named).filter(|_| !split) {
+        return Err(CliError::NeedsSplit(name.into()));
+    }
+    for (set, name) in [
+        (o.no_bookmarks, "--no-bookmarks"),
+        (o.file_bookmarks, "--file-bookmarks"),
+    ] {
+        if set && !merge {
+            return Err(CliError::NeedsMerge(name.into()));
+        }
+    }
+    if split || merge {
+        for (set, name) in [(o.page.is_some(), "--page"), (o.dpi.is_some(), "--dpi")] {
+            if set {
+                return Err(CliError::NotWithPages(name.into()));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `--split-size`: megabytes (`2`, `0.5`, `1,5`) as bytes.
+pub fn parse_megabytes(value: &str) -> Option<u64> {
+    let mb: f64 = value.trim().replace(',', ".").parse().ok()?;
+    let bytes = mb * 1024.0 * 1024.0;
+    (1.0..=1e15).contains(&bytes).then_some(bytes as u64)
 }
 
 /// The language code of `--lang` as the language files name it (case-insensitive match).
@@ -232,10 +326,28 @@ pub fn check_lang(value: &str, available: &[String]) -> Result<String, CliError>
 /// its description are separated by a tab (message box) instead of padding (console).
 pub fn help_text(languages: &str, tabs: bool) -> String {
     let meta = |key: &str| format!("<{}>", t!(key));
-    let opts: [(String, String); 11] = [
+    let opts: [(String, String); 18] = [
         ("--page <N>".into(), t!("cli.opt.page")),
         ("--print".into(), t!("cli.opt.print")),
-        ("--convert <png|jpg|txt|ocr>".into(), t!("cli.opt.convert")),
+        (
+            "--convert <png|jpg|txt|ocr|split|merge>".into(),
+            t!("cli.opt.convert"),
+        ),
+        ("--split-every <N>".into(), t!("cli.opt.split_every")),
+        ("--split-ranges <1-3;4->".into(), t!("cli.opt.split_ranges")),
+        ("--split-bookmarks".into(), t!("cli.opt.split_bookmarks")),
+        ("--split-size <MB>".into(), t!("cli.opt.split_size")),
+        (
+            format!("--split-name {}", meta("cli.meta.name")),
+            t!(
+                "cli.opt.split_name",
+                name = "{name}",
+                number = "{n}",
+                title = "{title}"
+            ),
+        ),
+        ("--no-bookmarks".into(), t!("cli.opt.no_bookmarks")),
+        ("--file-bookmarks".into(), t!("cli.opt.file_bookmarks")),
         ("--dpi <N>".into(), t!("cli.opt.dpi")),
         (
             format!("--ocr-lang {}", meta("cli.meta.name")),
@@ -405,6 +517,60 @@ mod tests {
             p(&["a.pdf", "--output", "x"]),
             Err(CliError::NeedsPrint("--output".into()))
         );
+    }
+
+    #[test]
+    fn split_and_merge() {
+        use crate::export::Target;
+        let o = p(&["a.pdf", "--convert", "split", "--split-every", "3"]).unwrap();
+        assert_eq!(
+            (o.convert, o.split),
+            (Some(Target::Split), Some(SplitBy::Every(3)))
+        );
+        let o = p(&["a.pdf", "--convert=split", "--split-size=1,5"]).unwrap();
+        assert_eq!(o.split, Some(SplitBy::Size(1_572_864)));
+        let o = p(&[
+            "a.pdf",
+            "--convert=split",
+            "--split-ranges",
+            "1;2-",
+            "--split-name",
+            "{n}",
+        ])
+        .unwrap();
+        assert_eq!(o.split, Some(SplitBy::Ranges("1;2-".into())));
+        assert_eq!(o.split_name.as_deref(), Some("{n}"));
+        let o = p(&[
+            "a.pdf",
+            "b.pdf",
+            "--convert",
+            "merge",
+            "--output",
+            "c.pdf",
+            "--file-bookmarks",
+        ])
+        .unwrap();
+        assert!(o.file_bookmarks && !o.no_bookmarks);
+        assert_eq!(
+            p(&["a.pdf", "--convert", "split"]),
+            Err(CliError::SplitNeedsMode)
+        );
+        assert_eq!(
+            p(&["a.pdf", "--split-bookmarks"]),
+            Err(CliError::NeedsSplit("--split-bookmarks".into()))
+        );
+        assert_eq!(
+            p(&["a.pdf", "--no-bookmarks"]),
+            Err(CliError::NeedsMerge("--no-bookmarks".into()))
+        );
+        assert_eq!(
+            p(&["a.pdf", "--convert", "merge", "--page", "1"]),
+            Err(CliError::NotWithPages("--page".into()))
+        );
+        for bad in ["0", "x", "-1"] {
+            assert!(p(&["a.pdf", "--convert=split", "--split-every", bad]).is_err());
+            assert!(p(&["a.pdf", "--convert=split", "--split-size", bad]).is_err());
+        }
     }
 
     #[test]

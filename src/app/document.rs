@@ -465,6 +465,11 @@ impl App {
 
     /// Opens the PDFs dropped on the window.
     pub(in crate::app) fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        // Inside the main window the Merge window takes what is dropped while it is open (the
+        // system does not tell where the drop landed). A window of its own gets its own drops.
+        if self.merge_win.is_open() && !(self.cfg.separate_windows && !ctx.embed_viewports()) {
+            return;
+        }
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
         let pdfs: Vec<PathBuf> = dropped
             .into_iter()

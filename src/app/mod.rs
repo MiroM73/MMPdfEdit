@@ -103,6 +103,10 @@ pub struct App {
     /// The Print window, what it edits, the running print job and the next job id.
     print_win: native_window::ToolWindow,
     insert_win: native_window::ToolWindow,
+    split_win: native_window::ToolWindow,
+    split_dlg: dialogs::SplitDialog,
+    merge_win: native_window::ToolWindow,
+    merge_dlg: dialogs::MergeDialog,
     security_win: native_window::ToolWindow,
     export_win: native_window::ToolWindow,
     export_dlg: dialogs::ExportDialog,
@@ -239,6 +243,10 @@ impl App {
             pref_search: String::new(),
             print_win: native_window::ToolWindow::new("print"),
             insert_win: native_window::ToolWindow::new("insert"),
+            split_win: native_window::ToolWindow::new("split"),
+            split_dlg: dialogs::SplitDialog::default(),
+            merge_win: native_window::ToolWindow::new("merge"),
+            merge_dlg: dialogs::MergeDialog::default(),
             page_copy: page_copy::PageCopyState::default(),
             replace_win: native_window::ToolWindow::new("replace"),
             replace_dlg: dialogs::ReplaceDialog::default(),
@@ -478,6 +486,8 @@ impl eframe::App for App {
         self.preferences_window(&ctx);
         self.print_window(&ctx);
         self.insert_window(&ctx);
+        self.split_window(&ctx);
+        self.merge_window(&ctx);
         self.replace_window(&ctx);
         self.number_window(&ctx);
         self.poll_page_copy(&ctx);

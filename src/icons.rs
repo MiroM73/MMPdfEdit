@@ -12,6 +12,8 @@ use eframe::egui;
 const ICONS: &[(&str, &str)] = &[
     ("open", include_str!("../assets/icons/folder-open.svg")),
     ("replace_pages", include_str!("../assets/icons/replace.svg")),
+    ("split", include_str!("../assets/icons/arrows-split.svg")),
+    ("merge", include_str!("../assets/icons/arrows-join.svg")),
     (
         "duplicate_pages",
         include_str!("../assets/icons/copy-plus.svg"),

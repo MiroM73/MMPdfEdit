@@ -48,14 +48,20 @@ pub enum Target {
     Text,
     /// A copy of the document with the recognised text of its pages as an invisible layer (#20).
     Ocr,
+    /// Several files made of one (#105).
+    Split,
+    /// One file made of several (#105).
+    Merge,
 }
 
 impl Target {
-    /// `png`, `jpg`, `jpeg`, `txt` in any case.
+    /// `png`, `jpg`, `jpeg`, `txt`, `ocr`, `split`, `merge` in any case.
     pub fn parse(name: &str) -> Option<Target> {
         match name.trim().to_ascii_lowercase().as_str() {
             "txt" | "text" => Some(Target::Text),
             "ocr" => Some(Target::Ocr),
+            "split" => Some(Target::Split),
+            "merge" => Some(Target::Merge),
             other => Format::parse(other).map(Target::Image),
         }
     }

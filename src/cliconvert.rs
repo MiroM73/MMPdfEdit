@@ -8,9 +8,12 @@
 use std::path::{Path, PathBuf};
 
 use crate::export::{self, ExportError, Format, PageImage, Target};
+use crate::pdf::edit::{SplitBy, Splitter};
 use crate::pdf::pdfium::PdfiumBackend;
 use crate::pdf::service::{PdfService, Priority, Response};
 use crate::pdf::{DocInfo, PdfError, RenderSpec};
+use crate::save::{self, Content};
+use crate::splitmerge::{self, MergeError, MergeInput, MergeOptions, Progress, SplitSpec};
 use crate::t;
 
 /// What to write and where.
@@ -25,11 +28,22 @@ pub struct Job {
     pub output: Option<PathBuf>,
     /// `--convert ocr`: the language tag (default: the first installed).
     pub ocr_language: Option<String>,
+    /// `--convert split`: how to cut and how to name the parts.
+    pub split: Option<SplitBy>,
+    pub split_name: Option<String>,
+    /// `--convert merge`: the bookmarks.
+    pub merge: MergeOptions,
 }
 
 /// Converts the files one after another. `Ok` = the report, `Err` = the message for the first
 /// file that failed (the files before it were written).
 pub fn run(job: &Job) -> Result<String, String> {
+    // Neither needs the PDF engine.
+    match job.target {
+        Target::Split => return split(job),
+        Target::Merge => return merge(job),
+        _ => {}
+    }
     let mut pdf = PdfService::start(PdfiumBackend::load, || {});
     let mut report = Vec::new();
     for file in &job.files {
@@ -42,6 +56,107 @@ pub fn run(job: &Job) -> Result<String, String> {
         report.push(t!("cli.convert.done", file = name, count = written));
     }
     Ok(report.join("\n"))
+}
+
+fn name_of(file: &Path) -> String {
+    file.file_name().map_or_else(
+        || file.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
+}
+
+/// Whether two paths name one file.
+fn same_file(a: &Path, b: &Path) -> bool {
+    a == b
+        || matches!(
+            (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+            (Ok(a), Ok(b)) if a == b
+        )
+}
+
+fn split(job: &Job) -> Result<String, String> {
+    let by = job
+        .split
+        .clone()
+        .ok_or_else(|| t!("cli.error.split_mode"))?;
+    let mut report = Vec::new();
+    for file in &job.files {
+        let name = name_of(file);
+        let failed = |e: String| t!("cli.convert.failed", file = name, error = e);
+        let bytes = std::fs::read(file).map_err(|e| failed(e.to_string()))?;
+        let splitter =
+            Splitter::open(&bytes, None).map_err(|e| failed(splitmerge::pdf_message(&e)))?;
+        if !splitter.may_assemble() {
+            return Err(failed(t!("split.err.denied")));
+        }
+        let folder = job
+            .output
+            .clone()
+            .unwrap_or_else(|| file.parent().map(Path::to_path_buf).unwrap_or_default());
+        let spec = SplitSpec {
+            by: by.clone(),
+            template: job
+                .split_name
+                .clone()
+                .unwrap_or_else(|| splitmerge::DEFAULT_TEMPLATE.into()),
+            stem: splitmerge::stem(file),
+            folder,
+        };
+        let targets = splitmerge::targets(&splitter, &spec)
+            .map_err(|e| failed(splitmerge::plan_message(&e)))?;
+        if targets
+            .iter()
+            .any(|t| job.files.iter().any(|f| same_file(&t.path, f)))
+        {
+            return Err(failed(t!("cli.convert.input_file")));
+        }
+        if !spec.folder.as_os_str().is_empty() {
+            std::fs::create_dir_all(&spec.folder).map_err(|e| failed(e.to_string()))?;
+        }
+        let written = splitmerge::write_parts(&splitter, &targets, &Progress::default(), &|| {})
+            .map_err(|(_, e)| failed(splitmerge::split_message(&e)))?;
+        report.push(t!("cli.convert.done", file = name, count = written));
+    }
+    Ok(report.join("\n"))
+}
+
+fn merge(job: &Job) -> Result<String, String> {
+    let Some(first) = job.files.first() else {
+        return Err(t!("merge.err.empty"));
+    };
+    let target = job.output.clone().unwrap_or_else(|| {
+        first
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .join(format!("{} (merged).pdf", splitmerge::stem(first)))
+    });
+    if job.files.iter().any(|f| same_file(&target, f)) {
+        return Err(t!("cli.convert.input_file"));
+    }
+    let inputs: Vec<MergeInput> = job
+        .files
+        .iter()
+        .map(|path| MergeInput {
+            path: path.clone(),
+            ..MergeInput::default()
+        })
+        .collect();
+    let bytes = splitmerge::merge(&inputs, job.merge, &Progress::default(), &|| {}).map_err(
+        |e| match e {
+            MergeError::Input(i, e) => t!(
+                "cli.convert.failed",
+                file = name_of(&inputs[i].path),
+                error = splitmerge::input_message(&e)
+            ),
+            other => splitmerge::merge_message(&other),
+        },
+    )?;
+    save::write(&target, &Content::Bytes(bytes), None).map_err(|e| format!("{e:?}"))?;
+    Ok(t!(
+        "cli.convert.merged",
+        count = inputs.len(),
+        file = target.display()
+    ))
 }
 
 fn next(pdf: &PdfService) -> Result<Response, String> {
@@ -90,6 +205,7 @@ fn convert_file(pdf: &mut PdfService, file: &Path, job: &Job) -> Result<usize, S
         Target::Image(format) => write_images(pdf, doc, &info, &pages, &stem, file, job, format),
         Target::Text => write_text(pdf, doc, &pages, &stem, file, job),
         Target::Ocr => write_ocr(pdf, doc, &info, &pages, &stem, file, job),
+        Target::Split | Target::Merge => Err("not a page format".to_owned()),
     };
     pdf.close(doc);
     result

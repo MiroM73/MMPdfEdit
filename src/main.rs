@@ -43,6 +43,7 @@ mod scan;
 mod scan_wia;
 mod session;
 mod shellfile;
+mod splitmerge;
 mod tilecache;
 mod tools;
 mod undo;
@@ -205,6 +206,12 @@ fn command_line(cfg: &config::Config) -> Startup {
             dpi: opts.dpi.unwrap_or(export::DEFAULT_DPI),
             output: opts.output,
             ocr_language: opts.ocr_lang,
+            split: opts.split,
+            split_name: opts.split_name,
+            merge: splitmerge::MergeOptions {
+                keep_bookmarks: !opts.no_bookmarks,
+                file_bookmarks: opts.file_bookmarks,
+            },
         };
         match cliconvert::run(&job) {
             Ok(report) => {

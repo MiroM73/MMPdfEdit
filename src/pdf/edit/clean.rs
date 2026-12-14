@@ -76,15 +76,35 @@ pub fn rewrite(
         // What a rebuilt table found cannot be told from what was left behind.
         return Err(EditError::Damaged);
     }
-    let signatures = doc
-        .objects
+    let signatures = count_signatures(&doc);
+    let ocr_skipped = add_text_layer(&mut doc, layers)?;
+    let bytes = write_document(doc, keep, security, flatten_comments)?;
+    Ok(Cleaned {
+        bytes,
+        signatures,
+        ocr_skipped,
+    })
+}
+
+/// How many signatures the file has; a rewrite cannot keep them valid.
+pub(super) fn count_signatures(doc: &Document) -> usize {
+    doc.objects
         .values()
         .filter(|object| match object {
             Object::Dictionary(dict) => dict.has(b"ByteRange") && dict.has(b"Contents"),
             _ => false,
         })
-        .count();
-    let ocr_skipped = add_text_layer(&mut doc, layers)?;
+        .count()
+}
+
+/// Writes a loaded document again with the pages `keep` (all: `None`) and only what they reach.
+/// Split (#105) calls it on a copy of the document for every part.
+pub(super) fn write_document(
+    mut doc: Document,
+    keep: Option<&[usize]>,
+    security: &Security,
+    flatten_comments: bool,
+) -> Result<Vec<u8>, EditError> {
     let shown: Vec<ObjectId> = doc.get_pages().into_values().collect();
     let pages: Vec<ObjectId> = match keep {
         Some(keep) => keep
@@ -138,11 +158,7 @@ pub fn rewrite(
         }
     };
     written.map_err(EditError::Write)?;
-    Ok(Cleaned {
-        bytes: out,
-        signatures,
-        ocr_skipped,
-    })
+    Ok(out)
 }
 
 /// The tree below the root with just `pages` in the order given: each page takes what it inherits

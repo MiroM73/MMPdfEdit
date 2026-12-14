@@ -983,6 +983,25 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   follows as shown; undo / redo are `Set(state)` like every page operation (slots are never reused, so redo is
   byte-identical). The UI shows the first page that came (`pages_answered`). The annotations that came are numbered by the same code as a file's: `scan::Scanner::page` reads them from a small `Document` made of the set's shifted objects (`inserted_state`), so they have keys, replies linked (`Meta::parent`) and entries whose `Slot::id` is the shifted object of the pool. `tail()` writes the pools **before** the annotations, so a changed comment overwrites its pool object.
 
+## Split and Merge (issue #105)
+
+- **Split** (`pdf/edit/split.rs`, pure): `Splitter::open` reads the file once; `plan(SplitBy)` gives the parts
+  (`every`, `ranges`, `from_starts` for the top-level bookmarks, `by_size`), `part_names` the file names
+  (sanitised for Windows, unique regardless of case). `part(pages)` clones the `Document`, takes out bookmarks
+  that lead to other parts (`prune` + `outline_io::write`; numbered destinations are rewritten as references) and
+  calls `clean::write_document`, the writer Extract Pages uses (`Security::Keep`). Sizes are estimated: the bytes
+  of the objects reachable from a page without crossing into the page tree, shared ones once per part.
+- **Merge** (`pdf/edit/merge.rs`): `Merger::add` takes pages with `Source::take` (one source in memory at a
+  time), shifts the set behind the objects already taken and collects a new outline whose slots are page indexes
+  of the result; `finish` writes a flat `/Pages` root, catalog and outline. Insert Pages' limits apply (#145).
+- `splitmerge.rs` adds the files (targets, progress + cancel flag, messages) for the window and the CLI
+  (`cliconvert.rs`; neither path starts the PDF worker).
+- **GUI:** a split is a `Job` of `app/saving.rs` with `derive.split`, so it gets the document as shown (the
+  worker's `Snapshot`) like Extract Pages; its thread asks about signatures and existing files through
+  `CopyEvent`. `app/dialogs/merge.rs` has its own threads (page count per file, then the merge) and never touches
+  the worker. Files dropped while the Merge window is embedded go to it (`handle_dropped_files`): Windows gives
+  no pointer position during a drop, so it cannot be told where they landed.
+
 ## Cleaned copy and extracted pages (issue #60, #16)
 
 `pdf/edit/clean.rs` is pure: `clean(bytes, password, keep)` loads the file as it stands (the base followed by the

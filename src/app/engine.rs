@@ -152,6 +152,8 @@ impl App {
             Action::NumberPages => self.open_number_dialog(),
             Action::BlankPage => self.blank_page(),
             Action::ExtractPages => self.extract_pages(),
+            Action::SplitDocument => self.open_split_dialog(),
+            Action::MergeFiles => self.open_merge_dialog(),
             Action::CleanCopy => self.save_cleaned_copy(),
             Action::Security => self.open_security_dialog(),
             Action::ExportImages => self.open_export_dialog(),
