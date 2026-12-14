@@ -1,6 +1,8 @@
 //! Reading what a file already holds (#12, #13): inherited page boxes and the comment annotations of
 //! other programs (and our own, written earlier). Pure: `lopdf` objects in, plain data out.
 
+use super::stamp::{Stamp, StampLook};
+use super::stamp_ap;
 use lopdf::{Dictionary, Document, Object};
 
 use crate::pdf::annot::{
@@ -265,11 +267,10 @@ pub struct Parsed {
 }
 
 /// The kinds that are listed but never drawn. Links, form fields and popups are no comments.
-const OTHER_KINDS: [&[u8]; 8] = [
+const OTHER_KINDS: [&[u8]; 7] = [
     b"Polygon",
     b"PolyLine",
     b"Squiggly",
-    b"Stamp",
     b"Caret",
     b"FileAttachment",
     b"Sound",
@@ -458,6 +459,32 @@ pub fn annotation(
                         page,
                         rect: shown,
                         subtype: String::from_utf8_lossy(subtype).into_owned(),
+                        comment: comment(),
+                    };
+                    (Annot::Other(other), Access::Comment)
+                }
+            }
+        }
+        b"Stamp" => {
+            // Its own appearance is kept. Without one there is nothing to move, and one that
+            // ignores the turn of a turned page would not stay in the box we write.
+            let unturned = flags & NO_ROTATE == 0 || geometry.rotate == Rotation::default();
+            match stamp_ap::read(doc, dict).filter(|_| unturned) {
+                Some(opacity) => {
+                    let stamp = Stamp {
+                        page,
+                        rect: shown_at(geometry, rect, flags),
+                        opacity,
+                        comment: comment(),
+                        look: StampLook::Kept,
+                    };
+                    (Annot::Stamp(stamp), Access::Full)
+                }
+                None => {
+                    let other = Other {
+                        page,
+                        rect: shown_at(geometry, rect, flags),
+                        subtype: "Stamp".into(),
                         comment: comment(),
                     };
                     (Annot::Other(other), Access::Comment)

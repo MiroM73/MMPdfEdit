@@ -5,6 +5,7 @@
 //! at the top left of the page as it is shown (after `/Rotate`), y down ([`TextRect`]). A PDF file
 //! uses **user space**: y up, before the rotation, with the visible part given by the page boxes
 //! ([`UserRect`]). [`PageGeometry`] converts between them.
+use super::stamp::{Stamp, StampLook};
 use crate::pdf::shape::Shape;
 use crate::pdf::text::{TextLine, TextRect};
 
@@ -176,6 +177,8 @@ pub enum Annot {
     Note(StickyNote),
     /// A rectangle, oval, line or arrow (#97).
     Shape(Shape),
+    /// A picture or a framed text (#99).
+    Stamp(Stamp),
     Other(Other),
     /// A widget of a form field (#15). Not a comment: the Comments pane does not list it.
     Field(Field),
@@ -346,6 +349,7 @@ impl Annot {
             Self::Markup(markup) => markup.page,
             Self::Note(note) => note.page,
             Self::Shape(shape) => shape.page,
+            Self::Stamp(stamp) => stamp.page,
             Self::Other(other) => other.page,
             Self::Field(field) => field.page,
             Self::Link(link) => link.page,
@@ -359,6 +363,7 @@ impl Annot {
             Self::Markup(markup) => markup.page = page,
             Self::Note(note) => note.page = page,
             Self::Shape(shape) => shape.page = page,
+            Self::Stamp(stamp) => stamp.page = page,
             Self::Other(other) => other.page = page,
             Self::Field(field) => field.page = page,
             Self::Link(link) => link.page = page,
@@ -372,6 +377,7 @@ impl Annot {
             Self::Markup(markup) => &markup.comment,
             Self::Note(note) => &note.comment,
             Self::Shape(shape) => &shape.comment,
+            Self::Stamp(stamp) => &stamp.comment,
             Self::Other(other) => &other.comment,
             Self::Field(_) | Self::Link(_) => "",
         }
@@ -387,6 +393,7 @@ impl Annot {
                 Self::Markup(markup) => markup.comment.clear(),
                 Self::Note(note) => note.comment.clear(),
                 Self::Shape(shape) => shape.comment.clear(),
+                Self::Stamp(stamp) => stamp.comment.clear(),
                 Self::Other(other) => other.comment.clear(),
                 Self::Field(_) | Self::Link(_) => {}
             }
@@ -401,6 +408,7 @@ impl Annot {
             Self::Text(text) => text.rect,
             Self::Note(note) => note.rect,
             Self::Shape(shape) => shape.bounds(),
+            Self::Stamp(stamp) => stamp.rect,
             Self::Other(other) => other.rect,
             Self::Field(field) => field.rect,
             Self::Link(link) => link.rect,
@@ -424,6 +432,11 @@ impl Annot {
             Self::Markup(markup) => Some(markup.color),
             Self::Note(note) => Some(note.color),
             Self::Shape(shape) => Some(shape.style.color),
+            Self::Stamp(Stamp {
+                look: StampLook::Text { color, .. },
+                ..
+            }) => Some(*color),
+            Self::Stamp(_) => None,
             Self::Other(_) | Self::Field(_) | Self::Link(_) => None,
         }
     }
@@ -432,6 +445,10 @@ impl Annot {
     pub fn font(&self) -> Option<&str> {
         match self {
             Self::Text(text) => Some(&text.font),
+            Self::Stamp(Stamp {
+                look: StampLook::Text { font, .. },
+                ..
+            }) => Some(font),
             Self::Field(field) if field.draws_text() => Some(&field.font),
             _ => None,
         }
@@ -440,6 +457,10 @@ impl Annot {
     pub fn font_mut(&mut self) -> Option<&mut String> {
         match self {
             Self::Text(text) => Some(&mut text.font),
+            Self::Stamp(Stamp {
+                look: StampLook::Text { font, .. },
+                ..
+            }) => Some(font),
             Self::Field(field) if field.draws_text() => Some(&mut field.font),
             _ => None,
         }
@@ -452,6 +473,7 @@ impl Annot {
             Self::Markup(_)
             | Self::Note(_)
             | Self::Shape(_)
+            | Self::Stamp(_)
             | Self::Other(_)
             | Self::Field(_)
             | Self::Link(_) => None,

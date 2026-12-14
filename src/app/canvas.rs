@@ -55,6 +55,7 @@ pub(in crate::app) struct ToolSettings<'a> {
     pub note_color: [u8; 3],
     /// How the chosen shape tool draws.
     pub shape_style: crate::pdf::shape::ShapeStyle,
+    pub stamp: Option<&'a crate::tools::stamps::StampChoice>,
     /// The document is being printed.
     pub locked: bool,
     /// What the commands of the registry may look at (for the page menu).
@@ -179,6 +180,7 @@ pub(in crate::app) fn tool_layer(
         action: None,
         note_color: settings.note_color,
         shape_style: settings.shape_style,
+        stamp: settings.stamp,
         locked,
         listed,
     };

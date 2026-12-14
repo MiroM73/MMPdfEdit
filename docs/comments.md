@@ -64,6 +64,29 @@ Comment → **Pencil** and **Eraser** (group *Draw*).
 The Eraser removes whole strokes, never a part of one, and only free-hand drawings. A drawing of another
 program with several strokes is one comment and goes as a whole. Pen pressure is not used.
 
+## Stamps and images
+
+Comment → **Stamp** and **Add Image** (group *Stamps*).
+
+| To | do this |
+|----|---------|
+| stamp a page | **Stamp**, choose one in the window, then click the page |
+| put a picture on a page | **Add Image**, pick a PNG or JPEG file, then click the page |
+| paste a picture | **Ctrl+V** with a picture on the clipboard: it goes to the middle of the current page |
+| move or resize | with the Stamp tool drag it, or one of its four corners (the ratio stays) |
+| make it see-through | choose the opacity in the bar **before** placing it |
+
+The text stamps (Approved, Rejected, Draft …) are in the language of the program; *With date and name*
+adds a second line with the author of **Preferences → Comments** and today's date. Your own pictures:
+*Add to your images…* or copy PNG / JPEG files into the `stamps` folder (*Open folder*; it is next to the
+settings).
+
+A large PNG or pasted picture is made smaller before it goes into the document (**Preferences →
+Comments**, 2000 pixels unless changed). A JPEG goes in as it is, so the file grows by its size. CMYK,
+12-bit, arithmetic and lossless JPEGs cannot be used. A stamp of another program, or one of ours after
+saving and opening the file again, keeps its look: it can be moved and resized, not recoloured or made
+see-through. There are no handles for a stamp with the other tools, and no rotating.
+
 ## The Comments pane
 
 - **Reply** (picked comment) adds a reply and opens its text; **Set state** adds a reply that sets a review state
@@ -77,7 +100,7 @@ program with several strokes is one comment and goes as a whole. Pen pressure is
   another row), its **colours** (marked text and notes) and **Delete**. Deleting a comment deletes its replies
   too; one Ctrl+Z brings all of them back.
 - A typewriter text box shows its text; **Edit text** switches to the Typewriter and puts the cursor into it.
-- Comments of kinds this program does not draw (polygons, stamps …) can get another comment text and
+- Comments of kinds this program does not draw (polygons, carets …) can get another comment text and
   can be deleted. Read-only and locked comments are only shown.
 - Right-click a comment on the page (with a marking or the Sticky Note tool) for its colours, Edit comment and
   Delete.

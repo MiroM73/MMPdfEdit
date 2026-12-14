@@ -25,6 +25,8 @@ use crate::pdf::edit_parse as parse;
 use crate::pdf::form_ap;
 use crate::pdf::markup;
 use crate::pdf::shape_ap;
+use crate::pdf::stamp::StampLook;
+use crate::pdf::stamp_ap;
 
 mod clean;
 mod fields;
@@ -55,7 +57,7 @@ use scan::{Scanner, scan};
 pub use security::{NewSecurity, Security, SecurityChange};
 use write::{
     SkipWriter, comment_dictionary, dictionary_of, markup_dictionary, note_dictionary, pdf_date,
-    shape_dictionary,
+    shape_dictionary, stamp_dictionary,
 };
 
 /// Identifies one annotation for the life of a session.
@@ -969,6 +971,20 @@ impl EditSession {
                 }
                 Annot::Note(note) if note.rect.is_empty() => return Err(EditError::NoSuchTarget),
                 Annot::Shape(shape) if shape.is_empty() => return Err(EditError::NoSuchTarget),
+                // A kept appearance is one the file has.
+                Annot::Stamp(stamp)
+                    if stamp.rect.is_empty()
+                        || (entry.is_none() && stamp.look == StampLook::Kept) =>
+                {
+                    return Err(EditError::NoSuchTarget);
+                }
+                Annot::Stamp(stamp) => {
+                    if let StampLook::Text { font, .. } = &stamp.look
+                        && !self.fonts.contains_key(font)
+                    {
+                        return Err(EditError::UnknownFont(font.clone()));
+                    }
+                }
                 Annot::Markup(_) | Annot::Note(_) | Annot::Shape(_) => {}
                 Annot::Field(field) => {
                     if !field_value_fits(field) {
@@ -1225,6 +1241,7 @@ impl EditSession {
         }
         let fonts = self.embed_fonts(&mut update, &written)?;
         let mut ids = BTreeMap::new();
+        let mut images = stamp_ap::Images::new();
         // The field nodes a widget's `/V` is written to.
         let mut nodes: BTreeMap<ObjectId, Dictionary> = BTreeMap::new();
         for &key in &written {
@@ -1279,6 +1296,16 @@ impl EditSession {
                     let rect = shape_ap::rect(page.geometry, shape);
                     let ap = shape_ap::appearance(&mut update, shape, page.geometry, rect);
                     shape_dictionary(entry, shape, page, ap, rect)
+                }
+                Annot::Stamp(stamp) => {
+                    let rect = page.geometry.rect_to_user(stamp.rect);
+                    let font = match &stamp.look {
+                        StampLook::Text { font, .. } => Some((&self.fonts[font], &fonts[font])),
+                        _ => None,
+                    };
+                    let ap =
+                        stamp_ap::appearance(&mut update, stamp, page.geometry, font, &mut images);
+                    stamp_dictionary(entry, stamp, page, ap, rect)
                 }
                 // `apply` lets only its comment change.
                 Annot::Other(_) => return Err(EditError::NotEditable),
@@ -1458,6 +1485,23 @@ impl EditSession {
                 uses.entry(&field.font)
                     .or_insert_with(|| FontUse::new(font))
                     .add(&form_ap::drawn_text(field));
+                continue;
+            }
+            if let Some(Annot::Stamp(stamp)) = &self.entries[key].current
+                && let StampLook::Text {
+                    font: name,
+                    label,
+                    line,
+                    ..
+                } = &stamp.look
+            {
+                let font = self
+                    .fonts
+                    .get(name)
+                    .ok_or_else(|| EditError::UnknownFont(name.clone()))?;
+                let used = uses.entry(name).or_insert_with(|| FontUse::new(font));
+                used.add(label);
+                used.add(line);
                 continue;
             }
             let Some(Annot::Text(note)) = &self.entries[key].current else {

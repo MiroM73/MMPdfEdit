@@ -12,12 +12,14 @@ use crate::pdf::edit::{
     OutlineChange, OutlineNode, PageChange, PageOp, PageState, Reorganised, Stamp,
 };
 use crate::pdf::shape::ShapeKind;
+use crate::pdf::stamp::StampLook;
 use crate::undo::{Cost, UndoStack};
 
 mod comments;
 mod fields;
 mod links;
 mod shapes;
+mod stamps;
 mod textbox;
 pub use comments::{
     COLORS, CommentDraft, CommentOp, CommentRef, NoteClick, commentable, markups, recolorable,
@@ -60,6 +62,14 @@ impl Cost for Step {
             Some(Annot::Text(note)) => note.text.len() + note.font.len(),
             Some(Annot::Markup(m)) => m.comment.len() + std::mem::size_of_val(&m.quads[..]),
             Some(Annot::Note(note)) => note.comment.len(),
+            Some(Annot::Stamp(stamp)) => {
+                let picture = match &stamp.look {
+                    StampLook::Image(image) => image.bytes(),
+                    _ => 0,
+                };
+                // Both values of a change hold the same picture.
+                stamp.comment.len() + picture / 2
+            }
             Some(Annot::Shape(shape)) => {
                 let points = match &shape.geometry {
                     crate::pdf::shape::Geometry::Ink(strokes) => {
@@ -196,6 +206,8 @@ pub struct DocEdit {
     shaping: Option<shapes::Shaping>,
     /// The drawings the eraser has passed over while the button is down (#98).
     erasing: Option<shapes::Erasing>,
+    /// The stamp that is being dragged (#99).
+    stamping: Option<stamps::Stamping>,
     /// The last press of the Sticky Note tool ended writing a comment: its click places no note.
     swallow_note: bool,
     /// The last press closed a box or cleared the selection: its click makes no new box.
@@ -248,6 +260,7 @@ impl Default for DocEdit {
             moving: None,
             shaping: None,
             erasing: None,
+            stamping: None,
             swallow_note: false,
             swallow_click: false,
             revision: 0,
@@ -829,7 +842,8 @@ impl DocEdit {
                 // stroke may start on it.
                 if let [one] = &edited.applied[..]
                     && one.before.is_none()
-                    && matches!(&one.after, Some(Annot::Shape(s)) if s.kind() != ShapeKind::Pencil)
+                    && (matches!(&one.after, Some(Annot::Shape(s)) if s.kind() != ShapeKind::Pencil)
+                        || matches!(one.after, Some(Annot::Stamp(_))))
                     && self.comment.is_none()
                 {
                     self.picked = Some(one.key);
@@ -877,6 +891,7 @@ impl DocEdit {
         self.active = Active::Idle;
         self.shaping = None;
         self.erasing = None;
+        self.stamping = None;
         if self
             .picked
             .is_some_and(|key| !self.notes.contains_key(&key))

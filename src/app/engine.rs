@@ -23,6 +23,7 @@ impl App {
             sticky_note: self.cfg.tool == "sticky_note",
             shape: ShapeKind::from_id(&self.cfg.tool),
             eraser: self.cfg.tool == "eraser",
+            stamp: self.cfg.tool == "stamp",
             link_tool: self.cfg.tool == "link",
             link_borders: self.cfg.link_borders,
             can_save: self
@@ -68,6 +69,8 @@ impl App {
             Action::StickyNoteTool => self.set_tool("sticky_note"),
             Action::ShapeTool(kind) => self.set_tool(kind.id()),
             Action::EraserTool => self.set_tool("eraser"),
+            Action::Stamps => self.open_stamps(),
+            Action::AddImage => self.add_image(ctx),
             Action::CloseTab => self.request_close_tab(self.active),
             Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::About => self.about.open(),

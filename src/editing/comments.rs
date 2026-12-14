@@ -7,6 +7,7 @@ use crate::pdf::PageSize;
 use crate::pdf::annot::{Access, Annot, Markup, MarkupKind, StickyNote};
 use crate::pdf::edit::{AnnotKey, Change, Listing, Meta, PageOp, Stamp};
 use crate::pdf::markup::NOTE_SIZE;
+use crate::pdf::stamp::{Stamp as PageStamp, StampLook};
 use crate::pdf::text::{TextLine, TextRect};
 
 /// The colours offered for marked text and notes (the pane and the bar of the markup tools).
@@ -125,6 +126,7 @@ pub fn hit_in<'a>(
                 Annot::Note(note) if parent.is_none() => inside(note.rect, x, y).then_some(0),
                 Annot::Markup(m) => m.quads.iter().any(|q| inside(q.rect, x, y)).then_some(1),
                 Annot::Shape(s) => s.hit(x, y).then_some(2),
+                Annot::Stamp(s) => s.hit(x, y).then_some(2),
                 Annot::Other(o) => inside(o.rect, x, y).then_some(2),
                 Annot::Note(_) | Annot::Text(_) | Annot::Field(_) | Annot::Link(_) => None,
             }?;
@@ -170,6 +172,7 @@ pub fn commentable(annot: &Annot, access: Access) -> bool {
 /// Whether the pane offers colours for an annotation: one we draw.
 pub fn recolorable(annot: &Annot, access: Access) -> bool {
     access == Access::Full && matches!(annot, Annot::Markup(_) | Annot::Note(_) | Annot::Shape(_))
+        || access == Access::Full && matches!(annot, Annot::Stamp(_)) && annot.color().is_some()
 }
 
 impl DocEdit {
@@ -326,6 +329,7 @@ impl DocEdit {
             Annot::Markup(m) => m.comment.clone_from(&draft.text),
             Annot::Note(n) => n.comment.clone_from(&draft.text),
             Annot::Shape(s) => s.comment.clone_from(&draft.text),
+            Annot::Stamp(s) => s.comment.clone_from(&draft.text),
             Annot::Other(o) => o.comment.clone_from(&draft.text),
             Annot::Text(_) | Annot::Field(_) | Annot::Link(_) => return,
         }
@@ -642,6 +646,11 @@ impl DocEdit {
             Annot::Markup(m) => m.color = color,
             Annot::Note(n) => n.color = color,
             Annot::Shape(s) => s.style.color = color,
+            Annot::Stamp(PageStamp {
+                look: StampLook::Text { color: now, .. },
+                ..
+            }) => *now = color,
+            Annot::Stamp(_) => return,
             Annot::Text(_) | Annot::Other(_) | Annot::Field(_) | Annot::Link(_) => return,
         }
         if Some(&after) != self.latest(key) {

@@ -105,6 +105,8 @@ pub enum Action {
     /// Rectangle, Oval, Line or Arrow (#97).
     ShapeTool(ShapeKind),
     EraserTool,
+    Stamps,
+    AddImage,
     RecentFiles,
     CloseTab,
     Preferences,
@@ -194,6 +196,8 @@ pub struct CommandState {
     pub shape: Option<ShapeKind>,
     /// The Eraser is active (#98).
     pub eraser: bool,
+    /// The Stamp tool is active (#99).
+    pub stamp: bool,
     /// The Link tool is active (#96).
     pub link_tool: bool,
     /// View → Show Link Borders is on.
@@ -356,7 +360,8 @@ fn is_hand(s: &CommandState) -> bool {
         || s.sticky_note
         || s.shape.is_some()
         || s.link_tool
-        || s.eraser)
+        || s.eraser
+        || s.stamp)
 }
 
 fn is_rectangle(s: &CommandState) -> bool {
@@ -401,6 +406,10 @@ fn is_pencil(s: &CommandState) -> bool {
 
 fn is_eraser(s: &CommandState) -> bool {
     s.eraser
+}
+
+fn is_stamp(s: &CommandState) -> bool {
+    s.stamp
 }
 
 fn is_link_tool(s: &CommandState) -> bool {
@@ -784,6 +793,28 @@ pub const COMMANDS: &[Command] = &[
         has_document,
         Some(is_eraser),
         Action::EraserTool,
+    ),
+    cmd(
+        "tool.stamp",
+        "tool.stamp",
+        "stamp",
+        Tab::Comment,
+        "group.stamps",
+        None,
+        has_document,
+        Some(is_stamp),
+        Action::Stamps,
+    ),
+    cmd(
+        "stamp.add_image",
+        "stamp.add_image",
+        "photo",
+        Tab::Comment,
+        "group.stamps",
+        None,
+        has_document,
+        None,
+        Action::AddImage,
     ),
     cmd(
         "tool.hand",

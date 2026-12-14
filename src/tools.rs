@@ -21,6 +21,7 @@ use crate::pdf::shape::{ShapeKind, ShapeStyle};
 mod comments;
 pub mod links;
 pub mod shapes;
+pub mod stamps;
 use crate::pdf::text::{PageText, TextRect};
 use crate::t;
 pub use comments::{MarkupTool, NoteTool, markup_tool_id};
@@ -136,6 +137,8 @@ pub struct ToolContext<'a> {
     pub note_color: [u8; 3],
     /// How the chosen shape tool draws new shapes.
     pub shape_style: ShapeStyle,
+    /// The stamp a click of the Stamp tool places (#99).
+    pub stamp: Option<&'a stamps::StampChoice>,
     /// The document is being printed: nothing may change.
     pub locked: bool,
     /// The comments the Comments pane read from the file, while the document has no edit session
@@ -531,6 +534,7 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(NoteTool::default()),
         Box::new(links::LinkTool::default()),
         Box::new(shapes::EraserTool::default()),
+        Box::new(stamps::StampTool::default()),
     ];
     for kind in ShapeKind::ALL {
         tools.push(Box::new(shapes::ShapeTool::new(kind)));
@@ -584,6 +588,7 @@ mod tests {
                 action: None,
                 note_color: [0; 3],
                 shape_style: ShapeStyle::default(),
+                stamp: None,
                 locked: false,
                 listed: None,
             };
@@ -639,6 +644,7 @@ mod tests {
                 action: None,
                 note_color: [0; 3],
                 shape_style: ShapeStyle::default(),
+                stamp: None,
                 locked: false,
                 listed: None,
             };
@@ -679,6 +685,7 @@ mod tests {
                 action: None,
                 note_color: [0; 3],
                 shape_style: ShapeStyle::default(),
+                stamp: None,
                 locked: false,
                 listed: None,
             };
@@ -811,6 +818,7 @@ mod tests {
             action: None,
             note_color: [0; 3],
             shape_style: ShapeStyle::default(),
+            stamp: None,
             locked: false,
             listed: None,
         };

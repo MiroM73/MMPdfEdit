@@ -153,7 +153,7 @@ pub struct Config {
     pub side_pane_active: String,
     pub side_pane_width: f32,
     /// The tool of the mouse on the page: "hand", "select_text", "typewriter", "highlight",
-    /// "underline", "strikeout", "sticky_note", "rectangle", "oval", "line", "arrow", "pencil" or "eraser"
+    /// "underline", "strikeout", "sticky_note", "rectangle", "oval", "line", "arrow", "pencil", "eraser" or "stamp"
     /// (`tools::Tool::id`).
     pub tool: String,
     /// What a tab shows: "file" (file name), "title" (document title) or "both" (#92).
@@ -212,6 +212,15 @@ pub struct Config {
     pub update_skipped: String,
     pub update_window: ToolWindowState,
     pub about_window: ToolWindowState,
+    /// The window with the stamps (#99).
+    pub stamp_window: ToolWindowState,
+    /// Text stamps get a line with the date and the name of the author.
+    pub stamp_dated: bool,
+    /// How opaque new stamps are (0 to 1).
+    pub stamp_opacity: f32,
+    /// A PNG or a pasted picture with a longer side (pixels) is made smaller before it is put
+    /// into a document; 0 = never. A JPEG goes in as it is.
+    pub stamp_max_px: u32,
     pub print_window: ToolWindowState,
     pub insert_window: ToolWindowState,
     pub security_window: ToolWindowState,
@@ -358,6 +367,10 @@ impl Default for Config {
             update_skipped: String::new(),
             update_window: ToolWindowState::default(),
             about_window: ToolWindowState::default(),
+            stamp_window: ToolWindowState::default(),
+            stamp_dated: true,
+            stamp_opacity: 1.0,
+            stamp_max_px: 2000,
             print_window: ToolWindowState::default(),
             insert_window: ToolWindowState::default(),
             security_window: ToolWindowState::default(),

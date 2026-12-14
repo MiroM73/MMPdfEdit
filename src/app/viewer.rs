@@ -128,6 +128,7 @@ impl App {
         } else {
             egui::Color32::WHITE
         };
+        let stamp = self.stamp_choice();
         let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
             return;
         };
@@ -434,6 +435,7 @@ impl App {
                     style,
                     note_color,
                     shape_style,
+                    stamp: stamp.as_ref(),
                     locked,
                     commands: &commands,
                 },

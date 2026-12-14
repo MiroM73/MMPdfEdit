@@ -31,6 +31,7 @@ mod search;
 mod selection;
 mod shapebar;
 mod sidepane;
+mod stamps;
 mod statusbar;
 mod tabmenu;
 mod tabs;
@@ -86,6 +87,7 @@ pub struct App {
     lang_code: String,
     /// The About and Preferences windows, the category chosen in Preferences and its search box.
     about: native_window::ToolWindow,
+    stamps: stamps::StampState,
     preferences: native_window::ToolWindow,
     pref_category: dialogs::PrefCategory,
     pref_search: String,
@@ -211,6 +213,7 @@ impl App {
             cfg_dirty: false,
             last_save: Instant::now(),
             about: native_window::ToolWindow::new("about"),
+            stamps: Default::default(),
             preferences: native_window::ToolWindow::new("preferences"),
             pref_category: dialogs::PrefCategory::General,
             pref_search: String::new(),
@@ -425,6 +428,8 @@ impl eframe::App for App {
             egui::Panel::top("style").show(ui, |ui| self.style_bar(ui));
         } else if let Some(kind) = self.shape_bar_kind() {
             egui::Panel::top("shape_bar").show(ui, |ui| self.shape_bar(ui, kind));
+        } else if self.cfg.tool == "stamp" && self.doc().is_some() {
+            egui::Panel::top("stamp_bar").show(ui, |ui| self.stamp_bar(ui));
         } else if let Some(tool) = self.color_tool() {
             egui::Panel::top("color_bar").show(ui, |ui| self.color_bar(ui, tool));
         }
@@ -439,6 +444,7 @@ impl eframe::App for App {
         self.recovery_window(&ctx);
 
         self.about_window(&ctx);
+        self.stamp_frame(&ctx);
         self.preferences_window(&ctx);
         self.print_window(&ctx);
         self.insert_window(&ctx);

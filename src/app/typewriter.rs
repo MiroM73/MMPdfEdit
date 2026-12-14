@@ -68,7 +68,8 @@ impl App {
         let active_tool = self.cfg.tool == "typewriter";
         // A form is filled with the same fonts (#15).
         let forms = self.doc().is_some_and(|d| d.has_form);
-        self.read_fonts(ctx, active_tool || forms);
+        // Text stamps are written with the font of the typewriter (#99).
+        self.read_fonts(ctx, active_tool || forms || self.cfg.tool == "stamp");
         self.typing.loaded.receive();
         self.refresh_style(ctx);
         self.apply_choice(ctx);

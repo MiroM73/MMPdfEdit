@@ -17,11 +17,14 @@ mod form_ap;
 pub mod links;
 pub mod markup;
 pub mod pdfium;
+pub mod picture;
 mod pictures;
 mod protocol;
 pub mod service;
 pub mod shape;
 pub mod shape_ap;
+pub mod stamp;
+pub mod stamp_ap;
 pub mod styles;
 pub mod text;
 #[cfg(windows)]

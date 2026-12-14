@@ -31,7 +31,7 @@ impl ShapeTool {
     }
 }
 
-fn cursor_of(grab: Grab) -> CursorIcon {
+pub(super) fn cursor_of(grab: Grab) -> CursorIcon {
     match grab {
         Grab::Move => CursorIcon::Move,
         Grab::From | Grab::To => CursorIcon::Grab,

@@ -277,6 +277,14 @@ impl App {
                 self.cfg_dirty |= changed;
             });
             ui.weak(t!("prefs.comment_author.hint"));
+            ui.horizontal(|ui| {
+                ui.label(t!("prefs.stamp_max_px"));
+                let changed = ui
+                    .add(egui::DragValue::new(&mut self.cfg.stamp_max_px).range(0..=20_000))
+                    .changed();
+                self.cfg_dirty |= changed;
+            });
+            ui.weak(t!("prefs.stamp_max_px.hint"));
         });
         section(ui, "prefs.sec.recent", |ui| {
             ui.horizontal(|ui| {

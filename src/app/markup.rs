@@ -12,7 +12,7 @@ use crate::pdf::edit::{AnnotKey, Stamp};
 use crate::tools::PagePos;
 
 /// The tools that pick comments on the page.
-const COMMENT_TOOLS: [&str; 12] = [
+const COMMENT_TOOLS: [&str; 13] = [
     "highlight",
     "underline",
     "strikeout",
@@ -23,6 +23,7 @@ const COMMENT_TOOLS: [&str; 12] = [
     "arrow",
     "pencil",
     "eraser",
+    "stamp",
     "hand",
     "link",
 ];

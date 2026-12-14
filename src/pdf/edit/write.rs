@@ -11,6 +11,8 @@ use crate::pdf::annot::{FreeText, Markup, MarkupKind, Rotation, StickyNote, User
 use crate::pdf::markup::{NOTE_FLAGS, note_rect, quad_points};
 use crate::pdf::shape::Shape;
 use crate::pdf::shape_ap;
+use crate::pdf::stamp::Stamp;
+use crate::pdf::stamp_ap;
 
 /// The dictionary to start from: the original one (keys we do not set are kept) or a new one.
 pub(super) fn start(entry: &Entry, page: &PageRef) -> Dictionary {
@@ -108,6 +110,26 @@ pub(super) fn shape_dictionary(
     dict.set("F", flags | 4); // printed
     set_comment(&mut dict, entry, &shape.comment);
     dict.set("AP", dictionary! { "N" => ap });
+    dict
+}
+
+/// The dictionary of a stamp at `rect`; `ap` is `None` when the appearance of the file stays.
+pub(super) fn stamp_dictionary(
+    entry: &Entry,
+    stamp: &Stamp,
+    page: &PageRef,
+    ap: Option<ObjectId>,
+    rect: UserRect,
+) -> Dictionary {
+    let mut dict = start(entry, page);
+    stamp_ap::set_entries(&mut dict, stamp, rect);
+    set_subject(&mut dict, entry, stamp_ap::subject(stamp));
+    set_comment(&mut dict, entry, &stamp.comment);
+    if let Some(ap) = ap {
+        let flags = dict.get(b"F").and_then(Object::as_i64).unwrap_or(0);
+        dict.set("F", flags | 4); // printed
+        dict.set("AP", dictionary! { "N" => ap });
+    }
     dict
 }
 

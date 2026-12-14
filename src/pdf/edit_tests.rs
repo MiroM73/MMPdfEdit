@@ -795,6 +795,7 @@ fn every_kind_of_comment_is_listed() {
                 },
                 Annot::Note(_) => "note",
                 Annot::Shape(s) => crate::pdf::shape_ap::subject(s),
+                Annot::Stamp(_) => "stamp",
                 Annot::Other(o) => &o.subtype,
                 Annot::Field(_) => "field",
                 Annot::Link(_) => "link",

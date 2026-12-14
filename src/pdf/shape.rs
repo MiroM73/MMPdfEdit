@@ -13,7 +13,7 @@ use crate::pdf::text::TextRect;
 pub type Point = (f32, f32);
 
 /// How far (points) from an outline or a line a point still counts as on it.
-const HIT_SLOP: f32 = 4.0;
+pub(crate) const HIT_SLOP: f32 = 4.0;
 /// A shape drawn smaller than this (points) is taken as a slip of the hand.
 const MIN_DRAWN: f32 = 4.0;
 /// Points of a free-hand stroke closer than this to the one before are not kept while drawing.
@@ -412,7 +412,7 @@ impl Shape {
 }
 
 /// The box after a handle of it (or all of it) was dragged.
-fn drag_box(r: TextRect, grab: Grab, dx: f32, dy: f32, size: (f32, f32)) -> TextRect {
+pub(crate) fn drag_box(r: TextRect, grab: Grab, dx: f32, dy: f32, size: (f32, f32)) -> TextRect {
     let (w, h) = size;
     let (side_x, side_y) = match grab {
         Grab::Side { x, y } => (x, y),

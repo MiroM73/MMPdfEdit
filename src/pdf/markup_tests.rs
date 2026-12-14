@@ -97,6 +97,7 @@ fn what_may_be_changed_depends_on_the_access() {
             Annot::Note(n) => n.comment = text.into(),
             Annot::Other(o) => o.comment = text.into(),
             Annot::Shape(s) => s.comment = text.into(),
+            Annot::Stamp(s) => s.comment = text.into(),
             Annot::Text(t) => t.text = text.into(),
             Annot::Field(_) | Annot::Link(_) => {}
         }
@@ -264,6 +265,15 @@ fn write_and_look(rotate: i64, annot: Annot) -> Option<(Seen, Seen)> {
                 "{rotate}: {:?} != {:?}",
                 r.geometry,
                 a.geometry
+            );
+        }
+        (Annot::Stamp(r), Annot::Stamp(a)) => {
+            assert_eq!(r.look, crate::pdf::stamp::StampLook::Kept);
+            assert!(
+                near(r.rect, a.rect),
+                "{rotate}: {:?} != {:?}",
+                r.rect,
+                a.rect
             );
         }
         (r, a) => panic!("{r:?} != {a:?}"),
@@ -808,3 +818,6 @@ fn only_new_annotations_get_the_author() {
         }
     }
 }
+
+#[path = "stamp_tests.rs"]
+mod stamps;

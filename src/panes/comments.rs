@@ -186,6 +186,10 @@ fn kind(row: &Row) -> String {
         Annot::Note(n) if !n.state.is_empty() => state_name(&n.state),
         Annot::Note(_) if row.depth > 0 => t!("comments.kind.reply"),
         Annot::Note(_) => t!("comments.kind.note"),
+        Annot::Stamp(s) => match s.look {
+            crate::pdf::stamp::StampLook::Image(_) => t!("comments.kind.image"),
+            _ => t!("comments.kind.stamp"),
+        },
         Annot::Shape(s) => match s.kind() {
             ShapeKind::Rectangle => t!("comments.kind.rectangle"),
             ShapeKind::Oval => t!("comments.kind.oval"),
