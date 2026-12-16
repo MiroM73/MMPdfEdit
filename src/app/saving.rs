@@ -107,6 +107,11 @@ impl SaveState {
     pub fn busy(&self, doc: DocId) -> bool {
         self.jobs.iter().any(|j| j.doc == doc)
     }
+
+    /// Something is being saved or copied.
+    pub fn active(&self) -> bool {
+        !self.jobs.is_empty()
+    }
 }
 
 fn failure(error: &SaveError) -> String {

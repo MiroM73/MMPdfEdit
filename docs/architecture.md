@@ -1174,7 +1174,13 @@ The user's view is in `docs/saving.md`; the plan is `docs/issues/61-recovery.md`
   every document, writes without delay and calls `finished()` (also after `BLOCK_LIMIT`, 10 s). `WM_ENDSESSION`
   waits up to 4 s for running writer threads (`Writer` counter); FALSE (cancelled) resets. The window procedure only
   touches atomics. Verified by sending both messages to the test window (the record appeared in about a second
-  instead of 4 s, the process stayed alive); a real shutdown was not tried.
+  instead of 4 s, the process stayed alive), also with the window minimized (#149); a real shutdown was not tried.
+- **Minimized window** (#149): eframe calls only `App::logic` then, and records, saving and the session end live
+  in `App::ui`. `work_while_hidden` (in `logic`) sends `ViewportCommand::RequestPaintWhileHidden` on every tick while
+  something waits (eframe then runs `ui`, about ten times a second at most): the session is ending, a save or copy job runs, a change is not yet answered by
+  the worker (`!settled()`), a record is being made (`recovery_busy`) or is due (`RecoverState::due`, set by
+  `recovery_tick`; until then only a delayed repaint is requested). Every condition ends by itself: one that stayed
+  true would paint a minimized window about ten times a second. Printing, export and OCR are not covered (#150).
 - **Settings**: `Config::recovery` (default on), turned off -> `recovery_turned_off` removes the records.
 
 ## Forms (issue #15)

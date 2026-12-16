@@ -74,6 +74,8 @@ pub(in crate::app) struct RecoverState {
     next_open: u32,
     /// Since when Windows is waiting for the records (ndsession.rs).
     block_since: Option<Instant>,
+    /// When `recovery_tick` next has something to do (a record to write, an answer to take).
+    due: Option<Instant>,
 }
 
 /// The folder of the records and the one of the files that recovered documents are read from.
@@ -136,6 +138,7 @@ impl App {
             return;
         };
         if !self.cfg.recovery {
+            self.recovery.due = None;
             crate::endsession::set_stale(false);
             return;
         }
@@ -247,9 +250,27 @@ impl App {
         if let Some(e) = failed {
             self.info(t!("recovery.error.write", error = e));
         }
+        self.recovery.due = wake.map(|after| Instant::now() + after);
         if let Some(after) = wake {
             ctx.request_repaint_after(after);
         }
+    }
+
+    /// A record is being made: the worker or the writing thread has not answered yet.
+    pub(in crate::app) fn recovery_busy(&self) -> bool {
+        // Only the documents `recovery_tick` looks at: the stage of another one never moves.
+        let busy = |d: &document::DocView| {
+            d.edit.phase == Phase::Ready
+                && (self.recovery.docs.get(&d.id)).is_some_and(|t| !matches!(t.stage, Stage::Idle))
+        };
+        self.tabs.iter().filter_map(|t| t.doc.as_ref()).any(busy)
+            || !self.recovery.leftovers.is_empty()
+    }
+
+    /// How long until the next record is to be written (zero: now).
+    pub(in crate::app) fn recovery_due_in(&self) -> Option<Duration> {
+        let due = self.recovery.due?;
+        Some(due.saturating_duration_since(Instant::now()))
     }
 
     /// The bytes of a changed document arrived (the answer to the request of `recovery_tick`).

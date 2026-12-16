@@ -427,6 +427,32 @@ impl App {
         }
     }
 
+    /// eframe runs no `ui` for a minimized window, but the answers of the worker, saving, the
+    /// recovery copies and the end of the Windows session are handled there: while one of them
+    /// waits, a frame is asked for anyway. Every condition has to end by itself, or a minimized
+    /// window would paint all the time.
+    fn work_while_hidden(&mut self, ctx: &egui::Context) {
+        if ctx.input(|i| i.viewport().visible()) != Some(false) {
+            return;
+        }
+        let due = self.recovery_due_in();
+        let waiting = crate::endsession::ending()
+            || self.saving.active()
+            || self
+                .tabs
+                .iter()
+                .filter_map(|t| t.doc.as_ref())
+                .any(|d| !d.edit.settled())
+            || self.recovery_busy()
+            || due == Some(Duration::ZERO);
+        if waiting {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+        } else if let Some(after) = due {
+            // Asked for again: a logic-only pass takes the pending request with it.
+            ctx.request_repaint_after(after);
+        }
+    }
+
     /// The window title names the active document.
     fn update_title(&mut self, ctx: &egui::Context) {
         let title = window_title(self.tabs.get(self.active).map(|t| t.marked_name(t.name())));
@@ -447,6 +473,7 @@ impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.guard_window_close(ctx);
         self.handle_other_instances(ctx);
+        self.work_while_hidden(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
