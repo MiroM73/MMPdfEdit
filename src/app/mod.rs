@@ -442,15 +442,20 @@ impl App {
 }
 
 impl eframe::App for App {
+    /// Runs before every `ui`, and alone while the window is hidden (minimized): eframe calls no
+    /// `ui` then, so what must not wait for the window to be shown belongs here.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.guard_window_close(ctx);
+        self.handle_other_instances(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.track_zoom(&ctx);
         self.poll_pdf(&ctx);
         self.poll_saves();
-        self.guard_window_close(&ctx);
         self.close_missing_session_tabs();
         self.handle_dropped_files(&ctx);
-        self.handle_other_instances(&ctx);
         self.handle_shortcuts(&ctx);
         self.typewriter_frame(&ctx);
         self.comments_frame(&ctx);

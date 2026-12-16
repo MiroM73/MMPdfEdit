@@ -246,9 +246,10 @@ HDC printing and page handles).
   `instance.json` (port, random token, pid) next to the settings. A new process reads it, calls
   `AllowSetForegroundWindow(pid)`, sends the token and the absolute paths and **waits for "ok"**; without
   the answer (no file, stale file, other program on the port, 3 s timeout) it starts its own window, so a
-  file is never lost. The running window opens the paths as tabs, un-minimizes and focuses. TCP on loopback
-  works between a normal and an elevated process (a named pipe would need its own security descriptor) and
-  builds everywhere; the token in the user's own folder keeps other users out. The siblings have no such
+  file is never lost. The running window opens the paths as tabs, un-minimizes and focuses. This runs in
+  `App::logic`, not in `App::ui`: eframe calls no `ui` while the window is hidden (minimized), so the files
+  would wait until the user restores it (#147). TCP on loopback works between a normal and an elevated
+  process (a named pipe would need its own security descriptor) and builds everywhere; the token in the user's own folder keeps other users out. The siblings have no such
   mechanism (the issue text assumed a mutex + pipe), so this is new code. `single_instance` (default on)
   and `restore_session` (default on) are in `Config`; known limitation: if Windows ends the session while
   the window is open and the program does not get a normal exit, the next start shows the "ended unexpectedly"
@@ -890,8 +891,8 @@ The user's view is in `docs/saving.md`.
   reads the Info entries, version and file size on the worker; dates through `fileinfo::pdf_date_text`; read-only
   (editing: #91). Open folder uses `explorer /select,"<path>"` through `raw_arg` (quoting by hand).
 - **Closing** (`app/saving.rs`, `dialogs/unsaved.rs`): `request_close_tab` is for the user's paths, `close_tab`
-  stays for internal ones (tabs without a document). `guard_window_close` cancels the viewport's close request
-  while something is unsaved or being written; the updater restarts through the same flow. `advance_closing`
+  stays for internal ones (tabs without a document). `guard_window_close` (in `App::logic`, so it also runs for a
+  minimized window, #148) cancels the viewport's close request while something is unsaved or being written; the updater restarts through the same flow. `advance_closing`
   asks about one document at a time and waits for its write. The question is always on top: a native window
   that is only opened gets covered by the main window. A dirty document is not closed by `fail_tab`.
 
