@@ -48,6 +48,13 @@ pub(in crate::app) struct ScanDialog {
     want_list: bool,
 }
 
+impl ScanDialog {
+    /// The scanner is asked, scans, or the document is written.
+    pub(in crate::app) fn running(&self) -> bool {
+        self.asking || self.scanning.is_some() || self.writing
+    }
+}
+
 enum Request {
     Refresh,
     Scan,

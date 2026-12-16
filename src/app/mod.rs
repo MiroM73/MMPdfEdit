@@ -429,12 +429,21 @@ impl App {
 
     /// eframe runs no `ui` for a minimized window, but the answers of the worker, saving, the
     /// recovery copies and the end of the Windows session are handled there: while one of them
-    /// waits, a frame is asked for anyway. Every condition has to end by itself, or a minimized
-    /// window would paint all the time.
+    /// waits, a frame is asked for anyway. Every condition has to end by itself (a job only
+    /// counts while something asks for a repaint), or a minimized window would paint all the
+    /// time.
     fn work_while_hidden(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.viewport().visible()) != Some(false) {
+        // While any window of the program is shown, eframe runs `ui` itself (the same rule).
+        let shown = |v: &egui::ViewportInfo| v.visible().unwrap_or(true);
+        if ctx.input(|i| i.raw.viewports.values().any(shown)) {
             return;
         }
+        // A job whose answer never comes (the worker drops requests for pages that changed
+        // meanwhile) and a printer that waits for the user ask for nothing: no frames then.
+        // Only requests from this program's code (its files are relative, `src…`) count: egui
+        // files one for the command sent below, which would keep the guard open for good.
+        let ours = |c: &egui::RepaintCause| c.file.starts_with("src");
+        let job_moved = self.jobs_running() && ctx.repaint_causes().iter().any(ours);
         let due = self.recovery_due_in();
         let waiting = crate::endsession::ending()
             || self.saving.active()
@@ -444,13 +453,34 @@ impl App {
                 .filter_map(|t| t.doc.as_ref())
                 .any(|d| !d.edit.settled())
             || self.recovery_busy()
-            || due == Some(Duration::ZERO);
+            || due == Some(Duration::ZERO)
+            || job_moved;
         if waiting {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
         } else if let Some(after) = due {
             // Asked for again: a logic-only pass takes the pending request with it.
             ctx.request_repaint_after(after);
         }
+    }
+
+    /// A long job is under way that only `ui` moves on: it takes the answers of the worker or of
+    /// a thread and asks for the next step (#150). Short reads that follow a click (Insert,
+    /// Replace, page marks, stamps, attachments, comment import) and the updater are left out.
+    fn jobs_running(&self) -> bool {
+        self.print_job.is_some()
+            || self.export_dlg.running()
+            || self.ocr_dlg.running()
+            || self.enhance_dlg.running()
+            || self.scan_dlg.running()
+            || self.merge_dlg.running()
+            || self.bookmark_gen.as_ref().is_some_and(|g| g.running())
+            || self.url_job.is_some()
+            || self.find_all.running()
+            || self.folder_find.running()
+            || self.copy_job.is_some()
+            || self.mark_job.is_some()
+            || self.page_copy.running()
+            || !self.trashing.is_empty()
     }
 
     /// The window title names the active document.

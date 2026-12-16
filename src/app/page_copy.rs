@@ -90,6 +90,11 @@ pub(in crate::app) struct PageCopyState {
 }
 
 impl PageCopyState {
+    /// Pages are being copied.
+    pub(in crate::app) fn running(&self) -> bool {
+        self.pending.is_some()
+    }
+
     /// Whether the bytes of `doc` were asked for and have not come yet.
     pub fn asking(&self, doc: DocId) -> bool {
         self.pending

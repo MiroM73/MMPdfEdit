@@ -94,6 +94,13 @@ pub(in crate::app) struct OcrDialog {
     job: Option<Job>,
 }
 
+impl OcrDialog {
+    /// A run is under way.
+    pub(in crate::app) fn running(&self) -> bool {
+        self.job.is_some()
+    }
+}
+
 enum Request {
     Start,
     Cancel,

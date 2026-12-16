@@ -63,6 +63,13 @@ pub(in crate::app) struct ExportDialog {
     job: Option<Job>,
 }
 
+impl ExportDialog {
+    /// A run is under way.
+    pub(in crate::app) fn running(&self) -> bool {
+        self.job.is_some()
+    }
+}
+
 enum Request {
     Browse,
     Start,

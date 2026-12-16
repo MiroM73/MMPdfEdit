@@ -94,6 +94,13 @@ pub(in crate::app) struct EnhanceDialog {
     preview: Option<Preview>,
 }
 
+impl EnhanceDialog {
+    /// A run is under way.
+    pub(in crate::app) fn running(&self) -> bool {
+        self.job.is_some() || self.replacing.is_some()
+    }
+}
+
 enum Request {
     Start,
     Preview,

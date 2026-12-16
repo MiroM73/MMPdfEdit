@@ -1175,12 +1175,21 @@ The user's view is in `docs/saving.md`; the plan is `docs/issues/61-recovery.md`
   waits up to 4 s for running writer threads (`Writer` counter); FALSE (cancelled) resets. The window procedure only
   touches atomics. Verified by sending both messages to the test window (the record appeared in about a second
   instead of 4 s, the process stayed alive), also with the window minimized (#149); a real shutdown was not tried.
-- **Minimized window** (#149): eframe calls only `App::logic` then, and records, saving and the session end live
-  in `App::ui`. `work_while_hidden` (in `logic`) sends `ViewportCommand::RequestPaintWhileHidden` on every tick while
-  something waits (eframe then runs `ui`, about ten times a second at most): the session is ending, a save or copy job runs, a change is not yet answered by
-  the worker (`!settled()`), a record is being made (`recovery_busy`) or is due (`RecoverState::due`, set by
-  `recovery_tick`; until then only a delayed repaint is requested). Every condition ends by itself: one that stayed
-  true would paint a minimized window about ten times a second. Printing, export and OCR are not covered (#150).
+- **Minimized window** (#149, #150): eframe calls only `App::logic` while every window of the program is hidden
+  (with any window shown, e.g. the Export or OCR window of its own, it runs `ui` itself), and records, saving,
+  the session end and long jobs live in `App::ui`. `work_while_hidden` (in `logic`) then sends
+  `ViewportCommand::RequestPaintWhileHidden` on every tick while something waits (eframe runs `ui`, about ten
+  times a second at most): the session is ending, a save or copy job runs, a change is not yet answered by the
+  worker (`!settled()`), a record is being made (`recovery_busy`) or is due (`RecoverState::due`, set by
+  `recovery_tick`; until then only a delayed repaint is requested), or a job runs (`jobs_running`: print, export,
+  OCR, enhance, scan, merge, bookmark generation, Link Web Addresses, the finds, copying and marking of text,
+  page copies, Move to Trash). A job counts only while this program's code asked for a repaint
+  (`repaint_causes` with a `src…` file; the request egui files for the command itself is not counted, it would
+  keep the loop going): a printer waiting in its *Save as* dialog, and a run whose answer never comes (#152),
+  cause no frames. Every condition must end by itself or be guarded like this. Two delayed requests of our own
+  also count and end by themselves: the wait for a due record (at most `MAX_STALE`, 30 s) and the 1 s timers at
+  the end of `ui`. A job that polls its thread (scanning) paints as often as it does in a shown window. Left out: the short reads that follow a click (Insert,
+  Replace, page marks, stamps, attachments, comment import) and the updater.
 - **Settings**: `Config::recovery` (default on), turned off -> `recovery_turned_off` removes the records.
 
 ## Forms (issue #15)

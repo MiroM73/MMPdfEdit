@@ -83,6 +83,11 @@ fn read(ctx: &egui::Context, path: PathBuf, password: Option<String>) -> State {
 }
 
 impl MergeDialog {
+    /// Files are being merged.
+    pub(in crate::app) fn running(&self) -> bool {
+        self.running.is_some()
+    }
+
     fn add(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
         for path in paths {
             self.rows.push(Row {

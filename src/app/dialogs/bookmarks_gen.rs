@@ -48,6 +48,11 @@ pub(in crate::app) struct GenDialog {
 }
 
 impl GenDialog {
+    /// Pages are being read or the bookmarks made.
+    pub(in crate::app) fn running(&self) -> bool {
+        self.computing.is_some() || !self.tokens.is_empty()
+    }
+
     fn read_all(&self) -> bool {
         self.answered == self.pages.len()
     }

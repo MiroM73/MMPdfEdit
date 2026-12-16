@@ -88,6 +88,11 @@ pub(in crate::app) struct FolderFind {
 }
 
 impl FolderFind {
+    /// The folder is being walked or searched.
+    pub(in crate::app) fn running(&self) -> bool {
+        matches!(self.phase, Phase::Walking | Phase::Searching)
+    }
+
     /// The tab with the key `from` was merged into the one with `to` (another name of one file):
     /// a hit waiting for `from` is shown in `to`.
     pub(in crate::app) fn tab_merged(&mut self, from: &str, to: &str) {
