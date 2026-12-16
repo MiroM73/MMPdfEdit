@@ -160,7 +160,7 @@ The Comment tab gets the annotation kinds the owner knows from PDF-XChange. One 
 | 5 | #100 | Callout and Attach File | `FreeText` callout, `FileAttachment`; attachments never run automatically | no | done |
 | 6 | #102 | Comments pane: filter, sort, summary, XFDF export / import | pure filter + XFDF parser | yes – XFDF import | done |
 
-## Phase 8 – Organize extras (done, not released yet)
+## Phase 8 – Organize extras (done, released in v0.12.0)
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
 | 1 | #103 | Replace Pages and Duplicate Pages | on top of `PageOp::Replace` from #90 | no | done |
