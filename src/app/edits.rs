@@ -326,7 +326,7 @@ impl App {
             self.change_refused(id);
         }
         if pages {
-            let done = result.as_ref().ok().and_then(|e| e.reorganised.as_ref());
+            let done = result.as_ref().ok().and_then(|e| e.reorganised.as_deref());
             self.pages_answered(id, done);
         }
         let Some(doc) = self.doc_by_id(id) else {

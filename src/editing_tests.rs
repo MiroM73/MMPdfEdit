@@ -104,7 +104,7 @@ fn run(edit: &mut DocEdit, session: &mut EditSession) {
             Out::Pages(op) => session.apply_pages(&op).map(|change| Edited {
                 imported: None,
                 applied: Vec::new(),
-                reorganised: Some(session.reorganised(change)),
+                reorganised: Some(Box::new(session.reorganised(change))),
                 pages: Vec::new(),
                 meta: Vec::new(),
                 info: None,
@@ -1168,7 +1168,7 @@ fn a_page_operation_is_not_taken_while_another_is_on_its_way() {
     edit.answered(&Ok(Edited {
         imported: None,
         applied: Vec::new(),
-        reorganised: Some(session.reorganised(change)),
+        reorganised: Some(Box::new(session.reorganised(change))),
         pages: Vec::new(),
         meta: Vec::new(),
         info: None,

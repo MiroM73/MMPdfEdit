@@ -30,6 +30,8 @@ pub(super) struct Editing {
     /// The permissions allow filling form fields (#15), which the annotation bit also does.
     may_fill: bool,
     may_assemble: bool,
+    /// The permissions allow changing what is on the pages (marks, #106).
+    may_modify: bool,
 }
 
 /// Two parts read as one file, without copying them together.
@@ -166,6 +168,7 @@ impl PdfiumBackend {
         if !may_annotate && !may_assemble && !may_fill {
             return Err(EditError::Forbidden);
         }
+        let may_modify = permissions.modify_bit();
         let session = loaded.session;
         if usize::try_from(document.pages().len()).ok() != Some(session.page_count()) {
             return Err(EditError::Mismatch);
@@ -184,6 +187,7 @@ impl PdfiumBackend {
                 may_annotate,
                 may_fill,
                 may_assemble,
+                may_modify,
             },
         );
         Ok(answer)
@@ -382,7 +386,11 @@ impl PdfiumBackend {
     /// the engine does not show what the session wrote.
     fn apply_page_op(&mut self, doc: DocId, op: &PageOp) -> Result<Edited, EditError> {
         let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
-        if !editing.may_assemble {
+        let allowed = match op {
+            PageOp::Mark { .. } | PageOp::Unmark { .. } => editing.may_modify,
+            _ => editing.may_assemble,
+        };
+        if !allowed {
             return Err(EditError::PagesForbidden);
         }
         let change = editing.session.apply_pages(op)?;
@@ -421,7 +429,7 @@ impl PdfiumBackend {
         Ok(Edited {
             imported: None,
             applied: Vec::new(),
-            reorganised: Some(reorganised),
+            reorganised: Some(Box::new(reorganised)),
             pages: Vec::new(),
             meta: Vec::new(),
             info: None,

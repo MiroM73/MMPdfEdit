@@ -87,7 +87,7 @@ fn pictures_in(folder: &Path) -> Vec<(String, PathBuf)> {
     found
 }
 
-fn error_text(error: PictureError) -> String {
+pub(in crate::app) fn error_text(error: PictureError) -> String {
     match error {
         PictureError::Unreadable => t!("stamp.error.unreadable"),
         PictureError::UnsupportedJpeg => t!("stamp.error.jpeg"),

@@ -4,6 +4,7 @@
 use crate::app::comment_files::CopyOutput;
 use crate::app::*;
 use crate::pdf::annot::MarkupKind;
+use crate::pdf::marks::MarkKind;
 use crate::view::ZoomMode;
 
 impl App {
@@ -151,6 +152,9 @@ impl App {
             Action::DuplicatePages => self.duplicate_pages(),
             Action::NumberPages => self.open_number_dialog(),
             Action::CropPages => self.open_crop_dialog(),
+            Action::HeaderFooter => self.open_marks_dialog(MarkKind::HeaderFooter),
+            Action::Watermark => self.open_marks_dialog(MarkKind::Watermark),
+            Action::Bates => self.open_marks_dialog(MarkKind::Bates),
             Action::BlankPage => self.blank_page(),
             Action::ExtractPages => self.extract_pages(),
             Action::SplitDocument => self.open_split_dialog(),

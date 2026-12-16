@@ -4,10 +4,12 @@
 //! Every field has a default and the struct is `#[serde(default)]`, so a settings file written by
 //! an older version (with fewer fields) still loads. Add new settings here with a default.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+use crate::markset::{MarkPreset, MarkSettings};
 use crate::pdf::shape::{ShapeKind, ShapeStyle};
 
 /// What a tool window remembers: the position and inner size of the last one (logical pixels).
@@ -230,6 +232,11 @@ pub struct Config {
     pub replace_window: ToolWindowState,
     pub number_window: ToolWindowState,
     pub crop_window: ToolWindowState,
+    /// Header & Footer, Watermark, Bates Numbering (#106): the window, the last settings by
+    /// kind and the named presets.
+    pub marks_window: ToolWindowState,
+    pub mark_settings: BTreeMap<String, MarkSettings>,
+    pub mark_presets: Vec<MarkPreset>,
     /// Replace Pages (#103): the new pages get the comments of the old ones.
     pub replace_keep_comments: bool,
     pub security_window: ToolWindowState,
@@ -388,6 +395,9 @@ impl Default for Config {
             replace_window: ToolWindowState::default(),
             number_window: ToolWindowState::default(),
             crop_window: ToolWindowState::default(),
+            marks_window: ToolWindowState::default(),
+            mark_settings: BTreeMap::new(),
+            mark_presets: Vec::new(),
             replace_keep_comments: true,
             security_window: ToolWindowState::default(),
             export_window: ToolWindowState::default(),

@@ -25,6 +25,7 @@ mod i18n;
 mod icon;
 mod icons;
 mod instance;
+mod markset;
 mod motion;
 mod ocr;
 #[cfg(windows)]

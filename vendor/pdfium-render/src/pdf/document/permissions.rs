@@ -105,6 +105,13 @@ impl<'a> PdfPermissions<'a> {
             || permissions.contains(FpdfPermissions::CAN_ANNOTATE_AND_FORM_FILL_BIT_6)
     }
 
+    /// MM PdfEdit patch (#106): the "modify contents" bit (4), which adding marks to pages
+    /// takes. Also right for AES-256 files.
+    pub fn modify_bit(&self) -> bool {
+        self.get_permissions_bits()
+            .contains(FpdfPermissions::CAN_MODIFY_BIT_4)
+    }
+
     /// MM PdfEdit patch: may pages be inserted, rotated or deleted. Like the method of the same
     /// meaning below, but also for the security handlers of revision 5 and 6 (AES-256): from
     /// revision 3 on the "assemble" bit allows it, and so does "modify" (bit 4); revision 2 has

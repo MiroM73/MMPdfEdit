@@ -14,11 +14,35 @@ saved, and a document with such a change is marked with `*` like any unsaved one
 | A **blank** page | Organize → *Blank Page*: after the page in view, as large as the page it follows (as shown) |
 | **Number** pages (page labels) | Organize → *Number Pages…*, see [below](#number-pages) |
 | **Crop** pages | Organize → *Crop Pages…*, or right click a thumbnail → *Crop…*, see [below](#crop-pages) |
+| **Header & footer, watermark, Bates numbers** | Organize → *Header & Footer*, *Watermark*, *Bates Numbering*, see [below](#header-footer-watermark-and-bates-numbering) |
 | **Extract** pages | Organize → *Extract Pages…*: the picked pages (else the page in view) as a file of their own, in the order shown, with the changes made so far; the document stays as it is. The new file is a [cleaned copy](saving.md#cleaned-copy) |
 | **Split** the document into several files | Organize → *Split Document*, see [below](#split-document) |
 | **Merge** several files into one | Organize (or Convert) → *Merge Files*, see [below](#merge-files) |
 | **Move** pages | drag the thumbnail (or the picked ones, as a block) to the line that shows where they go; right click → *Move to Start* / *Move to End* |
 | **Delete** pages | Organize → *Delete Pages*, the *Delete* key over the Thumbnails pane (the page in view when none is picked), or right click a thumbnail → *Delete* |
+
+## Header, footer, watermark and Bates numbering
+
+One window with three tabs; the three commands of Organize → *Page marks* open it on theirs.
+
+- **Header & Footer:** text in any of six places (top / bottom, left / centre / right). Macros: `{page}`, `{pages}`
+  (the number of the last page), `{date}`, `{name}` (the file name). *Number of page 1* starts the numbering
+  elsewhere.
+- **Watermark:** a text (e.g. *Kópia*) or a PNG / JPEG picture in the middle of the page, turned by an angle, with
+  an opacity, over the content or *behind* it (a scanned page is one picture and hides what is behind it).
+- **Bates Numbering:** prefix, number with a fixed count of digits, suffix, in one of the six places. The numbers
+  count the pages that are marked, in their order.
+- Font (any installed TrueType font; only the used glyphs go into the file), size, colour, opacity, margins.
+  Pages: all, this page, those picked in Thumbnails, odd, even or a range.
+- **Presets:** type a name and *Save*; the last used values of each tab are remembered too.
+- **Replace marks of this kind** (on) takes off what the chosen pages already have of that kind before adding the
+  new marks. Switched off, the marks add up.
+- **Remove** takes the marks of the tab's kind off the chosen pages, also from a file saved earlier. Only marks
+  made by MM PdfEdit are found; header, footer or watermark of another program are part of the page and stay.
+- One *Apply* or *Remove* is one Undo step. The text of a page is fixed when it is applied: moving or deleting
+  pages later does not renumber them (apply again for that). Until the file is saved, a page that is turned or
+  cropped keeps its marks at the edges of what is shown.
+- The permissions of an encrypted file must allow *changing* it (the *assemble pages* permission is not enough).
 
 ## Picking pages
 

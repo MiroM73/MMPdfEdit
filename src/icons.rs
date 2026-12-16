@@ -142,6 +142,12 @@ const ICONS: &[(&str, &str)] = &[
     ("blank_page", include_str!("../assets/icons/file-plus.svg")),
     ("crop_pages", include_str!("../assets/icons/crop.svg")),
     (
+        "header_footer",
+        include_str!("../assets/icons/header-footer.svg"),
+    ),
+    ("watermark", include_str!("../assets/icons/droplet.svg")),
+    ("bates", include_str!("../assets/icons/hash.svg")),
+    (
         "extract_pages",
         include_str!("../assets/icons/file-export.svg"),
     ),

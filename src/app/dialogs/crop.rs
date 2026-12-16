@@ -24,7 +24,7 @@ pub(in crate::app) const CROP_REVISION: u32 = u32::MAX - 3;
 const PICTURE: f32 = 800.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-enum Scope {
+pub(super) enum Scope {
     #[default]
     Current,
     Selected,
@@ -35,7 +35,7 @@ enum Scope {
 }
 
 /// The pages (0-based, sorted) a choice names.
-fn pages_of(
+pub(super) fn pages_of(
     scope: Scope,
     range: &str,
     current: usize,

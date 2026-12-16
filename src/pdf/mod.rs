@@ -17,6 +17,7 @@ pub mod fileinfo;
 pub(crate) mod form;
 mod form_ap;
 pub mod links;
+pub mod marks;
 pub mod markup;
 pub mod pdfium;
 pub mod picture;

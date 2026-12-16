@@ -27,7 +27,12 @@ impl DocView {
         self.forget_in_flight();
         // Only the labels changed (#107): every page is where and as it was.
         let (before, after) = (&done.change.before, &done.change.after);
-        if before.order == after.order && before.turn == after.turn && before.crop == after.crop {
+        if before.order == after.order
+            && before.turn == after.turn
+            && before.crop == after.crop
+            && before.marks == after.marks
+            && before.stripped == after.stripped
+        {
             self.pane.labels.clone_from(&done.labels);
             return;
         }

@@ -160,14 +160,14 @@ The Comment tab gets the annotation kinds the owner knows from PDF-XChange. One 
 | 5 | #100 | Callout and Attach File | `FreeText` callout, `FileAttachment`; attachments never run automatically | no | done |
 | 6 | #102 | Comments pane: filter, sort, summary, XFDF export / import | pure filter + XFDF parser | yes – XFDF import | done |
 
-## Phase 8 – Organize extras
+## Phase 8 – Organize extras (done, not released yet)
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
 | 1 | #103 | Replace Pages and Duplicate Pages | on top of `PageOp::Replace` from #90 | no | done |
 | 2 | #107 | Edit page labels (Number Pages) | writer for `/PageLabels` next to the existing parser | no | done |
 | 3 | #104 | Crop Pages (+ remove white margins) | `PageOp::SetBox`; check every place that assumes the media box | yes – media box assumptions | done |
 | 4 | #105 | Split a document, Merge files | copy machinery of the saving code, list window, `--convert` | no | done |
-| 5 | #106 | Header, footer, page numbers, watermark, Bates | page content marks in an optional content group so they can be removed | yes – removable marks, cost on many pages | open |
+| 5 | #106 | Header, footer, page numbers, watermark, Bates | page content marks in an optional content group so they can be removed | yes – removable marks, cost on many pages | done |
 
 ## Phase 9 – Protect: redaction and signatures
 Highest risk of the roadmap: a wrong redaction or signature is worse than none.
@@ -223,7 +223,7 @@ Scanning exists; this phase makes the scanned documents easier to produce and sm
 | 6 | #128 | Installer and winget / Scoop manifests | per-user installer that keeps the updater (#42) working | yes – installer technology | open |
 | 7 | #129 | Linux build: release archive with `libpdfium.so` | Linux job in the release workflow; unsupported commands disabled with a hint | yes – is it worth it now | open |
 
-Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it), #145 (Merge carries links, form fields and page labels).
+Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it), #145 (Merge carries links, form fields and page labels), #146 (Insert / Replace Pages ignore the permissions of the source file).
 
 ## Later / ideas (no issue yet)
 - Accessibility: document language, tag check, reading order, read aloud (Windows speech); accessibility of the program itself.

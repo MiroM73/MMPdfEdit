@@ -110,7 +110,11 @@ impl Cost for Step {
             let state = |s: &PageState| {
                 let labels = s.labels.as_ref();
                 let labels = labels.map_or(0, |l| l.order.len() * 8 + l.ranges.len() * 64);
-                s.order.len() * 8 + s.turn.len() * 16 + labels
+                let marks = s.marks.values().flat_map(|m| m.iter());
+                let marks: usize = marks
+                    .map(|m| 64 + m.texts.iter().map(|t| t.1.len() + 32).sum::<usize>())
+                    .sum();
+                s.order.len() * 8 + s.turn.len() * 16 + labels + marks
             };
             state(&p.before) + state(&p.after)
         });

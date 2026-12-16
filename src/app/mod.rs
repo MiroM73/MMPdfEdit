@@ -190,8 +190,10 @@ pub struct App {
     /// Organize → Number Pages… (#107).
     number_win: native_window::ToolWindow,
     crop_win: native_window::ToolWindow,
+    marks_win: native_window::ToolWindow,
     number_dlg: dialogs::NumberDialog,
     crop_dlg: dialogs::CropDialog,
+    marks_dlg: dialogs::MarksDialog,
     /// Recovery copies of unsaved changes (#62) and the window that offers them at start.
     recovery: recover::RecoverState,
     recovery_win: native_window::ToolWindow,
@@ -254,8 +256,10 @@ impl App {
             replace_dlg: dialogs::ReplaceDialog::default(),
             number_win: native_window::ToolWindow::new("number"),
             crop_win: native_window::ToolWindow::new("crop"),
+            marks_win: native_window::ToolWindow::new("marks"),
             number_dlg: dialogs::NumberDialog::default(),
             crop_dlg: dialogs::CropDialog::default(),
+            marks_dlg: dialogs::MarksDialog::default(),
             security_win: native_window::ToolWindow::new("security"),
             export_win: native_window::ToolWindow::new("export"),
             export_dlg: dialogs::ExportDialog::default(),
@@ -495,6 +499,7 @@ impl eframe::App for App {
         self.replace_window(&ctx);
         self.number_window(&ctx);
         self.crop_window(&ctx);
+        self.marks_window(&ctx);
         self.poll_page_copy(&ctx);
         self.security_window(&ctx);
         self.export_window(&ctx);

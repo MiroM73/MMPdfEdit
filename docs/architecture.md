@@ -1001,6 +1001,25 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   pages), `cropbox.rs` (margins, units, content box of a bitmap; pure). White margins: one render at a time
   through the worker (`CROP_REVISION`, longer side 800 px, never dark), kept per slot until the pages change.
 
+## Header, footer, watermark, Bates (issue #106)
+
+- **State:** `PageState::marks` (slot → `Arc<Vec<Mark>>`, marks added in this session) and `PageState::stripped`
+  (slot → bits of `MarkKind` taken off what the file has), so undo, redo, the unsaved `*` and page operations need
+  nothing of their own. `PageOp::Mark { marks, replace }` / `PageOp::Unmark { pages, kinds }`. A `Mark` holds the
+  texts already resolved for its page and an `Arc<MarkLook>` shared by the run (font, fixed-point numbers, so that
+  states compare exactly).
+- **Writing** (`pdf/edit/marks.rs`, from `tail()`): one content stream per mark, `/OC /MMLayer BDC q … Q EMC`, its
+  dictionary tagged `/MMPdfEditMark` (kind) and `/MMPdfEditBehind`; the file's own content streams stay untouched
+  between tagged `q` / `Q` streams. One OCG per kind (tagged the same, added to `/OCProperties` keeping what is
+  there), one font subset, one `ExtGState` per opacity, one image per picture. The place is computed from the page
+  as shown **when the tail is built**; the drawing is in view coordinates, mapped by one `cm`.
+- **Removing:** tagged streams are dropped. A page whose streams another program joined is decoded and the
+  marked content of our OCGs is cut out (`cut`).
+- **Permissions:** the worker asks for the *modify* bit (`may_modify`, vendor patch `modify_bit`), not *assemble*.
+- **Cost:** 300 marked pages add about 120 KB and `tail()` takes ~10 ms (release), so there is no progress bar.
+- **UI:** `app/dialogs/marks.rs`, `markset.rs` (settings, presets in `Config`, texts per page; pure). The font and
+  a watermark picture are loaded on their own threads before the operation is sent.
+
 ## Split and Merge (issue #105)
 
 - **Split** (`pdf/edit/split.rs`, pure): `Splitter::open` reads the file once; `plan(SplitBy)` gives the parts

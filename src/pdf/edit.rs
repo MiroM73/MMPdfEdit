@@ -24,6 +24,7 @@ use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance}
 use crate::pdf::attach::{self, AttachedFile};
 use crate::pdf::edit_parse as parse;
 use crate::pdf::form_ap;
+use crate::pdf::marks::Mark;
 use crate::pdf::markup;
 use crate::pdf::shape_ap;
 use crate::pdf::stamp::StampLook;
@@ -38,6 +39,7 @@ mod import;
 mod info;
 mod labels;
 mod links;
+mod marks;
 mod merge;
 mod ocrlayer;
 pub mod outline;
@@ -344,6 +346,17 @@ pub enum PageOp {
     /// as shown (view points), or `None` for the whole media box. Pages that are gone and boxes
     /// that change nothing are skipped; at least one page has to change.
     SetBox(Vec<(PageId, Option<TextRect>)>),
+    /// Puts marks on pages (#106), named by slot. With `replace` the marks of the same kinds
+    /// those pages have are taken off first.
+    Mark {
+        marks: Vec<(PageId, Mark)>,
+        replace: bool,
+    },
+    /// Takes the marks of these kinds (bits) off the pages; at least one page has to have one.
+    Unmark {
+        pages: Vec<PageId>,
+        kinds: u8,
+    },
     /// Puts the pages of `set` before page `at` (`at` = the count: at the end).
     Insert {
         set: Arc<ImportSet>,
@@ -420,7 +433,7 @@ pub struct Edited {
     /// In the order of the changes; empty for [`EditOp::Hide`] and [`EditOp::Pages`].
     pub applied: Vec<Applied>,
     /// Set by a page operation.
-    pub reorganised: Option<Reorganised>,
+    pub reorganised: Option<Box<Reorganised>>,
     /// The pages that look different now.
     pub pages: Vec<usize>,
     /// Author and time of the annotations the changes left.
@@ -749,6 +762,11 @@ impl EditSession {
         {
             return Err(EditError::Unchanged);
         }
+        if let PageOp::Unmark { pages, kinds } = op
+            && self.unmarked_state(pages, *kinds).is_none()
+        {
+            return Err(EditError::Unchanged);
+        }
         let next = match op {
             PageOp::Rotate { pages, quarters } => self.state.rotated(pages, *quarters),
             PageOp::Delete { pages } => self.state.deleted(pages),
@@ -764,6 +782,8 @@ impl EditSession {
             }
             PageOp::SetLabels(ranges) => self.labelled_state(ranges),
             PageOp::SetBox(boxes) => self.cropped_state(boxes),
+            PageOp::Mark { marks, replace } => self.marked_state(marks, *replace),
+            PageOp::Unmark { pages, kinds } => self.unmarked_state(pages, *kinds),
             PageOp::Set(state) => self.is_valid(state).then(|| state.clone()),
         }
         .ok_or(EditError::NoSuchTarget)?;
@@ -814,6 +834,8 @@ impl EditSession {
                 *place = fresh[k];
                 next.turn.remove(&old);
                 next.crop.remove(&old);
+                next.marks.remove(&old);
+                next.stripped.remove(&old);
                 // A page that stands for a page of the file has its label; a replaced
                 // replacement stands for the same one.
                 let origin = self.replaced.get(&old).copied().unwrap_or(old);
@@ -886,6 +908,8 @@ impl EditSession {
                 .iter()
                 .all(|(slot, turn)| seen.contains(slot) && matches!(turn, 90 | 180 | 270))
             && state.crop.keys().all(|slot| seen.contains(slot))
+            && state.marks.keys().all(|slot| seen.contains(slot))
+            && state.stripped.keys().all(|slot| seen.contains(slot))
             && state.labels.as_ref().is_none_or(|set| {
                 set.order.iter().all(|&slot| slot < self.pages.len())
                     && labels::is_sane(&set.ranges, set.order.len())
@@ -1376,6 +1400,8 @@ impl EditSession {
             && !info_changed
             && !outline_changed
             && self.state.labels.is_none()
+            && self.state.marks.is_empty()
+            && self.state.stripped.is_empty()
         {
             return Ok(Tail::default());
         }
@@ -1490,9 +1516,10 @@ impl EditSession {
         if rebuilt_tree {
             self.write_tree(&mut update, &mut dicts)?;
         }
+        let layers = self.write_marks(&mut update, &mut dicts)?;
         let relabelled = rebuilt_tree || self.state.labels.is_some();
-        if relabelled || outline_changed {
-            self.write_catalog(&mut update, relabelled, outline_changed);
+        if relabelled || outline_changed || !layers.is_empty() {
+            self.write_catalog(&mut update, relabelled, outline_changed, &layers);
         }
         for (&slot, &turn) in &self.state.turn {
             let degrees = self.pages[slot].geometry.rotate.plus(turn).degrees();
@@ -1567,7 +1594,13 @@ impl EditSession {
 
     /// Writes the catalog once with what changed in it: the page labels of a new page order,
     /// the outline (#94).
-    fn write_catalog(&self, update: &mut Document, labels: bool, outline: bool) {
+    fn write_catalog(
+        &self,
+        update: &mut Document,
+        labels: bool,
+        outline: bool,
+        layers: &[ObjectId],
+    ) {
         let prev = self.inc.get_prev_documents();
         let Some(root) = prev
             .trailer
@@ -1583,6 +1616,7 @@ impl EditSession {
         if labels {
             self.write_labels(&mut catalog);
         }
+        marks::add_layers(prev, &mut catalog, layers);
         if outline {
             let page_ref = |slot: PageId| self.slot_shown(slot).map(|s| self.pages[s].id);
             let unchanged = |slot: PageId| self.view_of(slot).is_some();
@@ -1798,3 +1832,7 @@ mod link_tests;
 #[cfg(test)]
 #[path = "edit_split_tests.rs"]
 mod split_tests;
+
+#[cfg(test)]
+#[path = "edit_marks_tests.rs"]
+mod marks_tests;

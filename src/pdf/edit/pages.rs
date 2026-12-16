@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use super::crop::CropRect;
 use super::labels::LabelSet;
+use crate::pdf::marks::Mark;
 use std::collections::BTreeMap;
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
@@ -33,6 +34,10 @@ pub struct PageState {
     pub crop: BTreeMap<PageId, CropRect>,
     /// The labels the user gave the pages (#107); `None`: those of the file.
     pub labels: Option<Arc<LabelSet>>,
+    /// The marks put on pages in this session (#106).
+    pub marks: BTreeMap<PageId, Arc<Vec<Mark>>>,
+    /// The kinds of mark (bits, `MarkKind::bit`) taken off what the file has of a page.
+    pub stripped: BTreeMap<PageId, u8>,
 }
 
 impl PageState {
@@ -43,6 +48,8 @@ impl PageState {
             turn: BTreeMap::new(),
             crop: BTreeMap::new(),
             labels: None,
+            marks: BTreeMap::new(),
+            stripped: BTreeMap::new(),
         }
     }
 
@@ -95,6 +102,8 @@ impl PageState {
         });
         next.turn.retain(|slot, _| next.order.contains(slot));
         next.crop.retain(|slot, _| next.order.contains(slot));
+        next.marks.retain(|slot, _| next.order.contains(slot));
+        next.stripped.retain(|slot, _| next.order.contains(slot));
         Some(next)
     }
 
@@ -119,6 +128,8 @@ impl PageState {
             turn: self.turn.clone(),
             crop: self.crop.clone(),
             labels: self.labels.clone(),
+            marks: self.marks.clone(),
+            stripped: self.stripped.clone(),
         })
     }
 
@@ -132,7 +143,9 @@ impl PageState {
             .map(|slot| {
                 let was = *at.get(slot)?;
                 (old.turn_of(*slot) == self.turn_of(*slot)
-                    && old.crop.get(slot) == self.crop.get(slot))
+                    && old.crop.get(slot) == self.crop.get(slot)
+                    && old.marks.get(slot) == self.marks.get(slot)
+                    && old.stripped.get(slot) == self.stripped.get(slot))
                 .then_some(was)
             })
             .collect()
