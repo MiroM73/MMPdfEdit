@@ -383,10 +383,11 @@ impl App {
     }
 
     fn pick_mark_picture(&mut self, ctx: &egui::Context) {
-        let picked = rfd::FileDialog::new()
-            .set_title(t!("stamp.pick_file"))
-            .add_filter(t!("stamp.filter"), &["png", "jpg", "jpeg"])
-            .pick_file();
+        let picked = crate::modal::pick_file(
+            rfd::FileDialog::new()
+                .set_title(t!("stamp.pick_file"))
+                .add_filter(t!("stamp.filter"), &["png", "jpg", "jpeg"]),
+        );
         if let Some(path) = picked {
             self.marks_dlg.settings.picture_path = path.display().to_string();
             self.read_mark_picture(ctx);

@@ -113,11 +113,11 @@ impl App {
         if self.printing_active() || self.importing.is_some() {
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
-            .set_title(t!("xfdf.pick_file"))
-            .add_filter(t!("filter.xfdf"), &["xfdf", "xml"])
-            .pick_file()
-        else {
+        let Some(path) = crate::modal::pick_file(
+            rfd::FileDialog::new()
+                .set_title(t!("xfdf.pick_file"))
+                .add_filter(t!("filter.xfdf"), &["xfdf", "xml"]),
+        ) else {
             return;
         };
         let (tx, rx) = channel();

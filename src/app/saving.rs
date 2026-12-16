@@ -350,7 +350,7 @@ impl App {
         }
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
         dialog = dialog.set_file_name(format!("{}.pdf", t!("dialog.copy_name", name = stem)));
-        let Some(target) = dialog.save_file() else {
+        let Some(target) = crate::modal::save_file(dialog) else {
             return;
         };
         if self.open_elsewhere(&target) {
@@ -542,13 +542,13 @@ impl App {
         }
         for (at, title, text) in asks {
             // A question of its own window: the copy is ready and waits for it.
-            let go = rfd::MessageDialog::new()
-                .set_level(rfd::MessageLevel::Warning)
-                .set_title(t!(title))
-                .set_description(text)
-                .set_buttons(rfd::MessageButtons::YesNo)
-                .show()
-                == rfd::MessageDialogResult::Yes;
+            let go = crate::modal::message(
+                rfd::MessageDialog::new()
+                    .set_level(rfd::MessageLevel::Warning)
+                    .set_title(t!(title))
+                    .set_description(text)
+                    .set_buttons(rfd::MessageButtons::YesNo),
+            ) == rfd::MessageDialogResult::Yes;
             if let Stage::Cleaning(_, answer) = &self.saving.jobs[at].stage {
                 let _ = answer.send(go);
             }
@@ -694,7 +694,7 @@ impl App {
             CopyOutput::Summary => "txt",
         };
         dialog = dialog.set_file_name(format!("{}.{extension}", t!(name, name = stem)));
-        let Some(target) = dialog.save_file() else {
+        let Some(target) = crate::modal::save_file(dialog) else {
             return false;
         };
         // Not over a document that is open (its own file included).

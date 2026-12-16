@@ -26,6 +26,7 @@ mod icon;
 mod icons;
 mod instance;
 mod markset;
+mod modal;
 mod motion;
 mod ocr;
 #[cfg(windows)]

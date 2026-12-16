@@ -137,7 +137,7 @@ impl App {
                 if let Some(folder) = &dlg.folder {
                     dialog = dialog.set_directory(folder);
                 }
-                if let Some(folder) = dialog.pick_folder() {
+                if let Some(folder) = crate::modal::pick_folder(dialog) {
                     dlg.folder = Some(folder);
                 }
             }

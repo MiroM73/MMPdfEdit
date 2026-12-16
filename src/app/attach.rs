@@ -136,9 +136,8 @@ impl App {
         if self.printing_active() || self.attaching.picking.is_some() {
             return;
         }
-        let Some(path) = rfd::FileDialog::new()
-            .set_title(t!("attach.pick_file"))
-            .pick_file()
+        let Some(path) =
+            crate::modal::pick_file(rfd::FileDialog::new().set_title(t!("attach.pick_file")))
         else {
             return;
         };
@@ -274,11 +273,11 @@ impl App {
         let Some((doc, file)) = self.attached_file(key) else {
             return;
         };
-        let Some(path) = rfd::FileDialog::new()
-            .set_title(t!("attach.save_title"))
-            .set_file_name(safe_name(file.name()))
-            .save_file()
-        else {
+        let Some(path) = crate::modal::save_file(
+            rfd::FileDialog::new()
+                .set_title(t!("attach.save_title"))
+                .set_file_name(safe_name(file.name())),
+        ) else {
             return;
         };
         self.write_attachment(ctx, doc, file, Target::Save(path));
@@ -294,12 +293,13 @@ impl App {
             return;
         }
         // Standard buttons only: Windows' message box ignores custom labels.
-        let answer = rfd::MessageDialog::new()
-            .set_level(rfd::MessageLevel::Warning)
-            .set_title(t!("attach.ask_title"))
-            .set_description(t!("attach.ask", name = name))
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show();
+        let answer = crate::modal::message(
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Warning)
+                .set_title(t!("attach.ask_title"))
+                .set_description(t!("attach.ask", name = name))
+                .set_buttons(rfd::MessageButtons::YesNo),
+        );
         if answer == rfd::MessageDialogResult::Yes {
             self.write_attachment(ctx, doc, file, Target::Open(name));
         }

@@ -1,0 +1,8 @@
+# System dialogs are shown through `src/modal.rs` only (#151).
+disallowed-methods = [
+    { path = "rfd::FileDialog::pick_file", reason = "use crate::modal::pick_file" },
+    { path = "rfd::FileDialog::pick_files", reason = "use crate::modal::pick_files" },
+    { path = "rfd::FileDialog::pick_folder", reason = "use crate::modal::pick_folder" },
+    { path = "rfd::FileDialog::save_file", reason = "use crate::modal::save_file" },
+    { path = "rfd::MessageDialog::show", reason = "use crate::modal::message" },
+]

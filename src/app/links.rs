@@ -173,13 +173,13 @@ impl App {
                     t!("link.ask_web", uri = address)
                 };
                 // Standard buttons only: Windows' message box ignores custom labels.
-                rfd::MessageDialog::new()
-                    .set_level(rfd::MessageLevel::Info)
-                    .set_title(t!("link.ask_title"))
-                    .set_description(text)
-                    .set_buttons(rfd::MessageButtons::YesNo)
-                    .show()
-                    == rfd::MessageDialogResult::Yes
+                crate::modal::message(
+                    rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Info)
+                        .set_title(t!("link.ask_title"))
+                        .set_description(text)
+                        .set_buttons(rfd::MessageButtons::YesNo),
+                ) == rfd::MessageDialogResult::Yes
             }
         };
         if open && let Err(e) = open::that_detached(&address) {
@@ -199,25 +199,25 @@ impl App {
         if links::is_pdf(&path) {
             // A missing or unreachable file is reported by the opening itself (#58).
             let go = inside
-                || rfd::MessageDialog::new()
-                    .set_level(rfd::MessageLevel::Warning)
-                    .set_title(t!("link.file_title"))
-                    .set_description(t!("link.pdf_outside", path = path.display()))
-                    .set_buttons(rfd::MessageButtons::YesNo)
-                    .show()
-                    == rfd::MessageDialogResult::Yes;
+                || crate::modal::message(
+                    rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Warning)
+                        .set_title(t!("link.file_title"))
+                        .set_description(t!("link.pdf_outside", path = path.display()))
+                        .set_buttons(rfd::MessageButtons::YesNo),
+                ) == rfd::MessageDialogResult::Yes;
             if go {
                 self.open_file(path, true);
             }
             return;
         }
-        let show = rfd::MessageDialog::new()
-            .set_level(rfd::MessageLevel::Warning)
-            .set_title(t!("link.file_title"))
-            .set_description(t!("link.file_text", path = path.display()))
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show()
-            == rfd::MessageDialogResult::Yes;
+        let show = crate::modal::message(
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Warning)
+                .set_title(t!("link.file_title"))
+                .set_description(t!("link.file_text", path = path.display()))
+                .set_buttons(rfd::MessageButtons::YesNo),
+        ) == rfd::MessageDialogResult::Yes;
         if show && let Err(e) = super::tabmenu::reveal(&path) {
             self.info(t!("link.failed", uri = path.display(), error = e));
         }

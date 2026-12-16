@@ -153,7 +153,7 @@ impl App {
                 if current.is_dir() {
                     dialog = dialog.set_directory(current);
                 }
-                if let Some(dir) = dialog.pick_folder() {
+                if let Some(dir) = crate::modal::pick_folder(dialog) {
                     self.cfg.find_folder = dir.to_string_lossy().into_owned();
                     self.cfg_dirty = true;
                 }

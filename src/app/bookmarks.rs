@@ -98,13 +98,13 @@ impl App {
         }
         let request = match request {
             BookmarkRequest::DeleteAll => {
-                let sure = rfd::MessageDialog::new()
-                    .set_level(rfd::MessageLevel::Warning)
-                    .set_title(t!("bookmarks.delete_all"))
-                    .set_description(t!("bookmarks.delete_all_ask"))
-                    .set_buttons(rfd::MessageButtons::YesNo)
-                    .show()
-                    == rfd::MessageDialogResult::Yes;
+                let sure = crate::modal::message(
+                    rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Warning)
+                        .set_title(t!("bookmarks.delete_all"))
+                        .set_description(t!("bookmarks.delete_all_ask"))
+                        .set_buttons(rfd::MessageButtons::YesNo),
+                ) == rfd::MessageDialogResult::Yes;
                 if !sure {
                     return;
                 }
@@ -263,7 +263,7 @@ impl App {
         if let Some(dir) = self.tabs.get(self.active).and_then(|t| t.path.parent()) {
             dialog = dialog.set_directory(dir);
         }
-        let Some(path) = dialog.save_file() else {
+        let Some(path) = crate::modal::save_file(dialog) else {
             return;
         };
         match std::fs::write(&path, text) {

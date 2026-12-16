@@ -19,6 +19,23 @@ program starts again with wgpu, restricted to DX12 on Windows when a hardware DX
 (less memory). `MMPDFEDIT_RENDERER=wgpu` forces wgpu.
 Why: with wgpu the AMD driver kept one CPU core busy while idle (RusTrace issue #6).
 
+## System dialogs (issue #151)
+
+The file and message dialogs of `rfd` run their own message loop on the UI thread, so they are called while
+winit is inside the program's event handler. winit 0.30.13 cannot serve a `WM_PAINT` that arrives then
+(`platform_impl/windows/event_loop.rs`, `WM_PAINT`: while `should_buffer()` it sends no `RedrawRequested` and
+calls `RedrawWindow(RDW_INTERNALPAINT)` again), so the next `WM_PAINT` follows at once and one core stays busy
+until the dialog closes. It starts when the window is restored or resized while a dialog is open (the dialogs
+have no parent window, so the main window stays usable).
+
+Every dialog is shown through `src/modal.rs` (`pick_file`, `pick_files`, `pick_folder`, `save_file`,
+`message`; `clippy.toml` refuses the direct calls of `rfd`). On Windows it subclasses the visible windows of
+the UI thread (main window and native tool windows) for the time of the dialog: `WM_PAINT` is validated and
+answered there, everything else is passed on; afterwards the windows are invalidated and painted again. The
+dialog stays synchronous, so the code around it did not change. Measured with an *Open* dialog and with the OCR
+save dialog after minimize + restore: about 4.9 s of CPU in 5 s before, 0 ms after. Check again when winit is
+updated. Another kind of modal loop started inside a frame needs the same wrapper.
+
 ## Localization and settings
 
 `i18n.rs`: language files `key = value`, built-in (embedded) + external (`lang\` next to the exe,

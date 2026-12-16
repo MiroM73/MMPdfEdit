@@ -96,10 +96,11 @@ pub(in crate::app) fn error_text(error: PictureError) -> String {
 }
 
 fn pick_picture() -> Option<PathBuf> {
-    rfd::FileDialog::new()
-        .set_title(t!("stamp.pick_file"))
-        .add_filter(t!("stamp.filter"), &["png", "jpg", "jpeg"])
-        .pick_file()
+    crate::modal::pick_file(
+        rfd::FileDialog::new()
+            .set_title(t!("stamp.pick_file"))
+            .add_filter(t!("stamp.filter"), &["png", "jpg", "jpeg"]),
+    )
 }
 
 impl App {

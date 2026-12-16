@@ -457,7 +457,7 @@ impl App {
         } else if let Some(dir) = dirs::document_dir() {
             dialog = dialog.set_directory(dir);
         }
-        let Some(mut path) = dialog.save_file() else {
+        let Some(mut path) = crate::modal::save_file(dialog) else {
             // The pages stay: nothing was lost.
             return;
         };

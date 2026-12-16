@@ -224,7 +224,7 @@ impl App {
                     dialog = dialog.set_directory(dir);
                 }
                 dialog = dialog.set_file_name(tab.name());
-                if let Some(target) = dialog.save_file() {
+                if let Some(target) = crate::modal::save_file(dialog) {
                     self.start_relocate(index, target);
                 }
             }
@@ -261,13 +261,13 @@ impl App {
             return;
         };
         let path = tab.path.clone();
-        let go = rfd::MessageDialog::new()
-            .set_level(rfd::MessageLevel::Warning)
-            .set_title(t!("tabmenu.trash_title"))
-            .set_description(t!("tabmenu.trash_text", path = path.display()))
-            .set_buttons(rfd::MessageButtons::YesNo)
-            .show()
-            == rfd::MessageDialogResult::Yes;
+        let go = crate::modal::message(
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Warning)
+                .set_title(t!("tabmenu.trash_title"))
+                .set_description(t!("tabmenu.trash_text", path = path.display()))
+                .set_buttons(rfd::MessageButtons::YesNo),
+        ) == rfd::MessageDialogResult::Yes;
         if !go {
             return;
         }

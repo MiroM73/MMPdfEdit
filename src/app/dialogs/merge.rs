@@ -246,7 +246,7 @@ impl App {
                 let dialog = rfd::FileDialog::new()
                     .set_title(t!("merge.add"))
                     .add_filter(t!("filter.pdf"), &["pdf"]);
-                if let Some(paths) = dialog.pick_files() {
+                if let Some(paths) = crate::modal::pick_files(dialog) {
                     dlg.add(ctx, paths);
                 }
             }
@@ -288,7 +288,7 @@ impl App {
         if let Some(dir) = first.path.parent() {
             dialog = dialog.set_directory(dir);
         }
-        let Some(target) = dialog.save_file() else {
+        let Some(target) = crate::modal::save_file(dialog) else {
             return;
         };
         let inputs = dlg.inputs();

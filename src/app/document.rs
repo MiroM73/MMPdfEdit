@@ -445,7 +445,7 @@ impl App {
         if let Some(dir) = self.tabs.get(self.active).and_then(|t| t.path.parent()) {
             dialog = dialog.set_directory(dir);
         }
-        if let Some(paths) = dialog.pick_files() {
+        if let Some(paths) = crate::modal::pick_files(dialog) {
             self.open_files(paths);
         }
     }

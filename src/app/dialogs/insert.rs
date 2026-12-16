@@ -153,7 +153,7 @@ impl App {
                 if let Some(dir) = dlg.path.as_deref().and_then(Path::parent) {
                     dialog = dialog.set_directory(dir);
                 }
-                if let Some(path) = dialog.pick_file() {
+                if let Some(path) = crate::modal::pick_file(dialog) {
                     dlg.path = Some(path);
                     dlg.error = None;
                     dlg.forget_password();

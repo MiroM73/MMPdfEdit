@@ -174,15 +174,16 @@ impl App {
             .find(|t| t.doc.as_ref().is_some_and(|d| d.id == state.doc))
             .map(|t| t.path.clone());
         if browse
-            && let Some(path) = rfd::FileDialog::new()
-                .add_filter(t!("filter.pdf"), &["pdf"])
-                .set_directory(
-                    doc_path
-                        .as_deref()
-                        .and_then(Path::parent)
-                        .unwrap_or(Path::new("")),
-                )
-                .pick_file()
+            && let Some(path) = crate::modal::pick_file(
+                rfd::FileDialog::new()
+                    .add_filter(t!("filter.pdf"), &["pdf"])
+                    .set_directory(
+                        doc_path
+                            .as_deref()
+                            .and_then(Path::parent)
+                            .unwrap_or(Path::new("")),
+                    ),
+            )
             && let Some(doc_path) = &doc_path
         {
             state.file = link_path(doc_path, &path);

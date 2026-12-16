@@ -142,7 +142,7 @@ impl App {
                 if let Some(dir) = &self.export_dlg.folder {
                     dialog = dialog.set_directory(dir);
                 }
-                if let Some(folder) = dialog.pick_folder() {
+                if let Some(folder) = crate::modal::pick_folder(dialog) {
                     self.export_dlg.folder = Some(folder);
                 }
             }

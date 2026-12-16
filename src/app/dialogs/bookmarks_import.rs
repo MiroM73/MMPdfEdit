@@ -129,10 +129,11 @@ impl App {
             });
         });
         if load
-            && let Some(path) = rfd::FileDialog::new()
-                .set_title(t!("bookmarks.import_title"))
-                .add_filter(t!("filter.txt"), &["txt"])
-                .pick_file()
+            && let Some(path) = crate::modal::pick_file(
+                rfd::FileDialog::new()
+                    .set_title(t!("bookmarks.import_title"))
+                    .add_filter(t!("filter.txt"), &["txt"]),
+            )
         {
             match std::fs::read(&path) {
                 Ok(bytes) => state.text = outline_text::text_of_file(&bytes),
