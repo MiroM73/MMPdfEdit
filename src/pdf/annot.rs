@@ -8,7 +8,7 @@
 use super::attach::Attachment;
 use super::callout::Callout;
 use super::stamp::{Stamp, StampLook};
-use crate::pdf::shape::Shape;
+use crate::pdf::shape::{Geometry, Shape};
 use crate::pdf::text::{TextLine, TextRect};
 
 /// Space between the edge of a text box (inside its border) and the text, in points.
@@ -376,6 +376,45 @@ impl Annot {
         }
     }
 
+    /// Moves everything it has on its page by `(dx, dy)` view points. A field stays: its place is
+    /// never written, it is read from the file.
+    pub fn translate(&mut self, dx: f32, dy: f32) {
+        let rect = |r: &mut TextRect| {
+            r.x0 += dx;
+            r.x1 += dx;
+            r.y0 += dy;
+            r.y1 += dy;
+        };
+        let point = |p: &mut (f32, f32)| {
+            p.0 += dx;
+            p.1 += dy;
+        };
+        match self {
+            Self::Text(text) => {
+                rect(&mut text.rect);
+                if let Some(callout) = &mut text.callout {
+                    point(&mut callout.end);
+                    point(&mut callout.knee);
+                }
+            }
+            Self::Attachment(file) => rect(&mut file.rect),
+            Self::Note(note) => rect(&mut note.rect),
+            Self::Markup(markup) => markup.quads.iter_mut().for_each(|q| rect(&mut q.rect)),
+            Self::Shape(shape) => match &mut shape.geometry {
+                Geometry::Rectangle(r) | Geometry::Oval(r) => rect(r),
+                Geometry::Line { from, to, .. } => {
+                    point(from);
+                    point(to);
+                }
+                Geometry::Ink(strokes) => strokes.iter_mut().flatten().for_each(point),
+            },
+            Self::Stamp(stamp) => rect(&mut stamp.rect),
+            Self::Other(other) => rect(&mut other.rect),
+            Self::Link(link) => rect(&mut link.rect),
+            Self::Field(_) => {}
+        }
+    }
+
     /// The comment: for a text box its visible text.
     pub fn comment(&self) -> &str {
         match self {
@@ -387,6 +426,20 @@ impl Annot {
             Self::Attachment(file) => &file.comment,
             Self::Other(other) => &other.comment,
             Self::Field(_) | Self::Link(_) => "",
+        }
+    }
+
+    /// Replaces the comment (for a text box its text); fields and links have none.
+    pub fn set_comment(&mut self, comment: String) {
+        match self {
+            Self::Text(text) => text.text = comment,
+            Self::Markup(markup) => markup.comment = comment,
+            Self::Note(note) => note.comment = comment,
+            Self::Shape(shape) => shape.comment = comment,
+            Self::Stamp(stamp) => stamp.comment = comment,
+            Self::Attachment(file) => file.comment = comment,
+            Self::Other(other) => other.comment = comment,
+            Self::Field(_) | Self::Link(_) => {}
         }
     }
 

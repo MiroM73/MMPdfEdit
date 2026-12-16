@@ -31,7 +31,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   the Comments pane lists every comment by page with its replies – jump to it, write its comment, change its
   colour, delete it; an optional author name (Preferences)
 - [organize](docs/organize.md) (Organize tab, Thumbnails pane): rotate, delete, move (drag), insert pages of
-  another PDF, replace pages, duplicate, number pages (page labels), blank page, extract pages, split a document, merge files; picking several in Thumbnails, undoable until saved
+  another PDF, replace pages, duplicate, number pages (page labels), crop (margins,
+  drag a rectangle, remove white margins), blank page, extract pages, split a document, merge files; picking several in Thumbnails, undoable until saved
 - [forms](docs/forms.md) (Hand tool): fill text fields, check boxes, radio buttons, combo and list boxes of
   AcroForms, Tab between fields, *Highlight Fields*; undoable and saved with the document
 - cleaned copy (Home → Cleaned Copy…): the document written again without deleted pages, comments, text and

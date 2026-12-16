@@ -983,6 +983,24 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   follows as shown; undo / redo are `Set(state)` like every page operation (slots are never reused, so redo is
   byte-identical). The UI shows the first page that came (`pages_answered`). The annotations that came are numbered by the same code as a file's: `scan::Scanner::page` reads them from a small `Document` made of the set's shifted objects (`inserted_state`), so they have keys, replies linked (`Meta::parent`) and entries whose `Slot::id` is the shifted object of the pool. `tail()` writes the pools **before** the annotations, so a changed comment overwrites its pool object.
 
+### Crop Pages (issue #104)
+
+- **State:** `PageState::crop` maps a slot to its new `/CropBox` (`CropRect`, thousandths of a point, so states
+  compare exactly); only boxes that differ from the file's are listed, so undo, redo and the unsaved `*` need
+  nothing of their own. `PageOp::SetBox` names pages by slot and takes the part to keep in view points of the page
+  as shown (`None` = the media box); `EditSession::cropped_state` clamps it, refuses slivers (`MIN_CROP`) and
+  answers `EditError::Unchanged` when nothing would change. `tail()` writes `/CropBox` after `write_tree`, so it
+  wins over one inherited from a node the page left. `/MediaBox` is never touched.
+- **What assumes the visible box:** every view coordinate (`PageGeometry::visible` = crop ∩ media). PDFium
+  (sizes, rendering, text, links, printing) reads the written file, so it needs nothing. In the session,
+  `shown_geometry` includes the crop. The **values of annotations** count from the corner of the box: an `Entry`
+  keeps the box it was made in (`Entry::crop`, like `Entry::turn`), `tail()` writes it with that box, and
+  `annotations()` / `apply()` move the values by `crop_shift` (`Annot::translate`); `unshift` returns a value
+  that did not move to the entry's exact numbers. Fields are read from their `/Rect` with the geometry shown.
+- **UI:** `tools/crop.rs` (drag → `ToolAction::CropDrawn`), `app/dialogs/crop.rs` (window, shading over the
+  pages), `cropbox.rs` (margins, units, content box of a bitmap; pure). White margins: one render at a time
+  through the worker (`CROP_REVISION`, longer side 800 px, never dark), kept per slot until the pages change.
+
 ## Split and Merge (issue #105)
 
 - **Split** (`pdf/edit/split.rs`, pure): `Splitter::open` reads the file once; `plan(SplitBy)` gives the parts

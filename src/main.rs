@@ -11,6 +11,7 @@ mod cliprint;
 mod commands;
 mod config;
 mod console;
+mod cropbox;
 mod editing;
 mod elevation;
 mod endsession;

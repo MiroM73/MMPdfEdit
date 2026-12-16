@@ -229,6 +229,7 @@ pub struct Config {
     pub merge_window: ToolWindowState,
     pub replace_window: ToolWindowState,
     pub number_window: ToolWindowState,
+    pub crop_window: ToolWindowState,
     /// Replace Pages (#103): the new pages get the comments of the old ones.
     pub replace_keep_comments: bool,
     pub security_window: ToolWindowState,
@@ -386,6 +387,7 @@ impl Default for Config {
             merge_window: ToolWindowState::default(),
             replace_window: ToolWindowState::default(),
             number_window: ToolWindowState::default(),
+            crop_window: ToolWindowState::default(),
             replace_keep_comments: true,
             security_window: ToolWindowState::default(),
             export_window: ToolWindowState::default(),

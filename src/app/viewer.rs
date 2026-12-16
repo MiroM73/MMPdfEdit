@@ -310,6 +310,7 @@ impl App {
             .map(|kind| self.cfg.shapes.of(kind))
             .unwrap_or_default();
         let link_borders = self.cfg.link_borders;
+        let crop_open = self.crop_win.is_open();
         let editor = &mut self.typing.editor;
         let form_look = forms::FormLook {
             highlight: self.cfg.highlight_fields,
@@ -470,6 +471,10 @@ impl App {
                 _ => None,
             };
             canvas::tool_overlay(tool, ui, &on_screen_pages, &doc.edit, listed);
+            // What Crop Pages would cut off (#104).
+            if crop_open {
+                self.crop_dlg.paint(ui, &on_screen_pages, doc);
+            }
             if tool.edits_text_boxes() {
                 editor.show(ui, &mut doc.edit, &on_screen_pages, dark);
             }
@@ -543,6 +548,7 @@ impl App {
             Some(tools::ToolAction::PickListed(at)) => self.pick_listed(at),
             Some(tools::ToolAction::Command(command)) => self.run_action(ui.ctx(), command),
             Some(tools::ToolAction::FollowLink(at)) => self.follow_link(at),
+            Some(tools::ToolAction::CropDrawn { page, rect }) => self.crop_drawn(page, rect),
             Some(tools::ToolAction::LinkWindow { key, page, rect }) => {
                 self.open_link_window(key, page, rect)
             }

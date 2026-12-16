@@ -19,6 +19,7 @@ use crate::pdf::edit::Listing;
 use crate::pdf::shape::{ShapeKind, ShapeStyle};
 
 mod comments;
+pub mod crop;
 pub mod links;
 pub mod shapes;
 pub mod stamps;
@@ -168,6 +169,11 @@ pub enum ToolAction {
     Command(crate::commands::Action),
     /// Follow the link at this point (#93).
     FollowLink(PagePos),
+    /// A rectangle was dragged with the Crop tool (#104): the part of the page to keep.
+    CropDrawn {
+        page: usize,
+        rect: TextRect,
+    },
     /// Open the window of a link (#96): a new one drawn at `rect`, or the link `key`.
     LinkWindow {
         key: Option<AnnotKey>,
@@ -589,6 +595,7 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(MarkupTool::new(MarkupKind::StrikeOut)),
         Box::new(NoteTool::default()),
         Box::new(links::LinkTool::default()),
+        Box::new(crop::CropTool::default()),
         Box::new(shapes::EraserTool::default()),
         Box::new(stamps::StampTool::default()),
     ];

@@ -66,7 +66,7 @@ enum Stage {
     Ask,
     Asked,
     /// With the text boxes in the bytes (`None`: an unchanged file is copied).
-    Writing(Receiver<Result<Stamp, SaveError>>, Option<Saved>),
+    Writing(Receiver<Result<Stamp, SaveError>>, Option<Box<Saved>>),
     /// A copy is cleaned and written; the sender answers its question about signatures.
     Cleaning(Receiver<CopyEvent>, Sender<bool>),
 }
@@ -465,7 +465,7 @@ impl App {
         let expected = (!job.save_as).then_some(stamp);
         let content = Content::Edited(snapshot);
         let rx = start_writing(ctx, job.target.clone(), content, expected);
-        job.stage = Stage::Writing(rx, Some(boxes));
+        job.stage = Stage::Writing(rx, Some(Box::new(boxes)));
     }
 
     /// Takes the answers of the writing threads.
@@ -762,7 +762,7 @@ impl App {
         };
         let tab = &mut self.tabs[index];
         if let (Stage::Writing(_, Some(boxes)), Some(doc)) = (job.stage, tab.doc.as_mut()) {
-            doc.edit.mark_saved(boxes, stamp);
+            doc.edit.mark_saved(*boxes, stamp);
         }
         if let Some(doc) = tab.doc.as_mut() {
             // Read from the other file again when it is needed.

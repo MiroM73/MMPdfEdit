@@ -7,7 +7,7 @@ use crate::pdf::PageSize;
 use crate::pdf::annot::{Access, Annot};
 use crate::pdf::attach::AttachedFile;
 use crate::pdf::edit::{AnnotKey, Listing};
-use crate::pdf::shape::{Geometry, Point};
+use crate::pdf::shape::Point;
 use crate::pdf::stamp::StampLook;
 use crate::pdf::text::TextRect;
 
@@ -33,42 +33,11 @@ pub fn copyable(annot: &Annot, access: Access, same_document: bool) -> bool {
         }
 }
 
-/// Moves the annotation. A note that was a reply stands on its own.
+/// Moves a copy; it replies to nothing.
 fn translate(annot: &mut Annot, dx: f32, dy: f32) {
-    let rect = |r: &mut TextRect| {
-        r.x0 += dx;
-        r.x1 += dx;
-        r.y0 += dy;
-        r.y1 += dy;
-    };
-    let point = |p: &mut Point| {
-        p.0 += dx;
-        p.1 += dy;
-    };
-    match annot {
-        Annot::Text(text) => {
-            rect(&mut text.rect);
-            if let Some(callout) = &mut text.callout {
-                point(&mut callout.end);
-                point(&mut callout.knee);
-            }
-        }
-        Annot::Attachment(file) => rect(&mut file.rect),
-        Annot::Note(note) => {
-            note.parent = None;
-            rect(&mut note.rect);
-        }
-        Annot::Markup(markup) => markup.quads.iter_mut().for_each(|q| rect(&mut q.rect)),
-        Annot::Shape(shape) => match &mut shape.geometry {
-            Geometry::Rectangle(r) | Geometry::Oval(r) => rect(r),
-            Geometry::Line { from, to, .. } => {
-                point(from);
-                point(to);
-            }
-            Geometry::Ink(strokes) => strokes.iter_mut().flatten().for_each(point),
-        },
-        Annot::Stamp(stamp) => rect(&mut stamp.rect),
-        Annot::Other(_) | Annot::Field(_) | Annot::Link(_) => {}
+    annot.translate(dx, dy);
+    if let Annot::Note(note) = annot {
+        note.parent = None;
     }
 }
 
@@ -143,7 +112,7 @@ impl DocEdit {
 mod tests {
     use super::*;
     use crate::pdf::annot::{Markup, MarkupKind, StickyNote};
-    use crate::pdf::shape::{Shape, ShapeStyle};
+    use crate::pdf::shape::{Geometry, Shape, ShapeStyle};
     use crate::pdf::stamp::Stamp;
     use crate::pdf::text::{TextDir, TextLine};
 

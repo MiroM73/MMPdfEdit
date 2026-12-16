@@ -76,12 +76,17 @@ fn inherited<'a>(doc: &'a Document, page: &'a Dictionary, key: &[u8]) -> Option<
     None
 }
 
-/// The visible part and the rotation of a page.
-pub fn page_geometry(doc: &Document, page: &Dictionary) -> PageGeometry {
-    let media = inherited(doc, page, b"MediaBox")
+/// The whole of a page (`/MediaBox`).
+pub fn media_box(doc: &Document, page: &Dictionary) -> UserRect {
+    inherited(doc, page, b"MediaBox")
         .and_then(|o| rectangle(doc, o))
         .filter(|r| r.width() > 0.0 && r.height() > 0.0)
-        .unwrap_or(DEFAULT_MEDIA);
+        .unwrap_or(DEFAULT_MEDIA)
+}
+
+/// The visible part and the rotation of a page.
+pub fn page_geometry(doc: &Document, page: &Dictionary) -> PageGeometry {
+    let media = media_box(doc, page);
     let crop = inherited(doc, page, b"CropBox").and_then(|o| rectangle(doc, o));
     let rotate = inherited(doc, page, b"Rotate")
         .and_then(|o| number(doc, o))

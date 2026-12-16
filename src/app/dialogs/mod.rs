@@ -4,6 +4,7 @@ mod about;
 mod assoc;
 mod bookmarks_gen;
 mod bookmarks_import;
+mod crop;
 mod docprops;
 mod enhance;
 mod export;
@@ -24,6 +25,7 @@ mod unsaved;
 
 pub(in crate::app) use bookmarks_gen::GenDialog;
 pub(in crate::app) use bookmarks_import::ImportDialog;
+pub(in crate::app) use crop::{CROP_REVISION, CropDialog};
 pub(in crate::app) use enhance::{ENHANCE_REVISION, EnhanceDialog};
 pub(in crate::app) use export::{EXPORT_REVISION, ExportDialog};
 pub(in crate::app) use insert::InsertDialog;

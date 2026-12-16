@@ -19,7 +19,7 @@ use lopdf::{
     Dictionary, Document, IncrementalDocument, LoadOptions, Object, ObjectId, xref::XrefRecovery,
 };
 
-use crate::pdf::annot::{Access, Annot, LinkDest, PageGeometry};
+use crate::pdf::annot::{Access, Annot, LinkDest, PageGeometry, UserRect};
 use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance};
 use crate::pdf::attach::{self, AttachedFile};
 use crate::pdf::edit_parse as parse;
@@ -28,8 +28,10 @@ use crate::pdf::markup;
 use crate::pdf::shape_ap;
 use crate::pdf::stamp::StampLook;
 use crate::pdf::stamp_ap;
+use crate::pdf::text::TextRect;
 
 mod clean;
+mod crop;
 mod fields;
 mod flatten_comments;
 mod import;
@@ -53,6 +55,7 @@ pub use clean::clean;
 #[cfg(test)]
 pub use clean::clean_with;
 pub use clean::rewrite;
+pub use crop::CropRect;
 pub use import::{ImportSet, Source};
 pub use info::decode_text as label_text;
 use labels::LabelSet;
@@ -153,6 +156,8 @@ pub enum EditError {
     Mismatch,
     /// The permissions of the encrypted file do not allow changing its pages.
     PagesForbidden,
+    /// A page operation that would change nothing (a crop that is there already).
+    Unchanged,
     /// A print job is using the document.
     #[cfg_attr(not(windows), allow(dead_code))] // printing is Windows only
     Printing,
@@ -177,6 +182,7 @@ impl fmt::Display for EditError {
             Self::Forbidden => f.write_str("the document does not allow annotations"),
             Self::PagesForbidden => f.write_str("the document does not allow changing its pages"),
             Self::Changed => f.write_str("the file was changed on disk"),
+            Self::Unchanged => f.write_str("there is nothing to change"),
             Self::Mismatch => f.write_str("the page cannot be edited safely"),
             Self::Printing => f.write_str("the document is being printed"),
             Self::Engine(e) => f.write_str(e),
@@ -334,6 +340,10 @@ pub enum PageOp {
         targets: Vec<(PageId, usize)>,
         set: Arc<ImportSet>,
     },
+    /// Gives pages a crop box (#104), named by slot: the part to keep as a rectangle of the page
+    /// as shown (view points), or `None` for the whole media box. Pages that are gone and boxes
+    /// that change nothing are skipped; at least one page has to change.
+    SetBox(Vec<(PageId, Option<TextRect>)>),
     /// Puts the pages of `set` before page `at` (`at` = the count: at the end).
     Insert {
         set: Arc<ImportSet>,
@@ -473,6 +483,8 @@ struct PageRef {
 struct Page {
     id: ObjectId,
     geometry: PageGeometry,
+    /// The whole page, which the crop box is a part of.
+    media: UserRect,
     /// The entries of `/Annots` in the base.
     annots: Vec<Object>,
     /// The array is an object of its own.
@@ -480,13 +492,14 @@ struct Page {
 }
 
 impl Page {
-    /// The page as shown when turned by `turn` degrees in addition to the file's `/Rotate`.
-    fn turned(&self, turn: u16) -> PageRef {
+    /// The page as shown when turned by `turn` degrees in addition to the file's `/Rotate` and
+    /// cropped to `crop` (`None`: as the file has it).
+    fn framed(&self, turn: u16, crop: Option<CropRect>) -> PageRef {
         PageRef {
             id: self.id,
             geometry: PageGeometry {
+                visible: crop.map_or(self.geometry.visible, CropRect::rect),
                 rotate: self.geometry.rotate.plus(turn),
-                ..self.geometry
             },
         }
     }
@@ -524,6 +537,10 @@ struct Entry {
     /// on the page in that turn. 0 for those of the file. Editable while the page is still turned
     /// so.
     turn: u16,
+    /// Likewise the crop box of its page when it was made (`None`: the file's): its positions
+    /// count from the top left corner of that box. They are moved when it is listed or changed
+    /// with another box in force, so it stays on the same content (#104).
+    crop: Option<CropRect>,
 }
 
 impl Entry {
@@ -698,11 +715,12 @@ impl EditSession {
         self.state.order.get(page).copied()
     }
 
-    /// The geometry of a page as shown: the file's, turned further.
+    /// The geometry of a page as shown: the file's, cropped and turned further.
     fn shown_geometry(&self, slot: PageId) -> PageGeometry {
-        let mut geometry = self.pages[slot].geometry;
-        geometry.rotate = geometry.rotate.plus(self.state.turn_of(slot));
-        geometry
+        let crop = self.state.crop.get(&slot).copied();
+        self.pages[slot]
+            .framed(self.state.turn_of(slot), crop)
+            .geometry
     }
 
     /// Width and height of a page as shown; must agree with the engine for the page to be edited.
@@ -726,6 +744,11 @@ impl EditSession {
     /// Changes the pages: the operation is checked first and nothing happens when it is refused.
     /// Applying `before` of the answer undoes it.
     pub fn apply_pages(&mut self, op: &PageOp) -> Result<PageChange, EditError> {
+        if let PageOp::SetBox(boxes) = op
+            && self.cropped_state(boxes).is_none()
+        {
+            return Err(EditError::Unchanged);
+        }
         let next = match op {
             PageOp::Rotate { pages, quarters } => self.state.rotated(pages, *quarters),
             PageOp::Delete { pages } => self.state.deleted(pages),
@@ -740,6 +763,7 @@ impl EditSession {
                 self.inserted_state(&ImportSet::blank(width, height), *at)
             }
             PageOp::SetLabels(ranges) => self.labelled_state(ranges),
+            PageOp::SetBox(boxes) => self.cropped_state(boxes),
             PageOp::Set(state) => self.is_valid(state).then(|| state.clone()),
         }
         .ok_or(EditError::NoSuchTarget)?;
@@ -789,6 +813,7 @@ impl EditSession {
                 let old = *place;
                 *place = fresh[k];
                 next.turn.remove(&old);
+                next.crop.remove(&old);
                 // A page that stands for a page of the file has its label; a replaced
                 // replacement stands for the same one.
                 let origin = self.replaced.get(&old).copied().unwrap_or(old);
@@ -828,9 +853,11 @@ impl EditSession {
                 .cloned()
                 .unwrap_or_default();
             scanner.page(&reading, slot, page.geometry, &annots);
+            let media = parse::media_box(&reading, &dict);
             self.pages.push(Page {
                 id: (page.id.0 + offset, page.id.1),
                 geometry: page.geometry,
+                media,
                 annots,
                 array: None,
             });
@@ -858,6 +885,7 @@ impl EditSession {
                 .turn
                 .iter()
                 .all(|(slot, turn)| seen.contains(slot) && matches!(turn, 90 | 180 | 270))
+            && state.crop.keys().all(|slot| seen.contains(slot))
             && state.labels.as_ref().is_none_or(|set| {
                 set.order.iter().all(|&slot| slot < self.pages.len())
                     && labels::is_sane(&set.ranges, set.order.len())
@@ -890,6 +918,8 @@ impl EditSession {
                 let page = self.view_of(e.page)?;
                 let mut listed = e.listed(key)?;
                 listed.annot.set_page(page);
+                let (dx, dy) = self.crop_shift(e);
+                listed.annot.translate(dx, dy);
                 if matches!(listed.annot, Annot::Field(_)) {
                     // A field is only filled, its place is never written: it is shown where the
                     // turned page has it (#77).
@@ -990,6 +1020,11 @@ impl EditSession {
         }
         if let Some(annot) = after.as_mut() {
             annot.set_page(slot);
+        }
+        // The values of the entry count from the corner of the box it was made in (#104).
+        let shift = entry.map_or((0.0, 0.0), |e| self.crop_shift(e));
+        if let (Some(annot), Some(entry)) = (after.as_mut(), entry) {
+            crop::unshift(annot, shift, [entry.current.as_ref(), original.as_ref()]);
         }
         // The UI knows a field where the shown page has it (#77, also an undo from before a turn);
         // the entry keeps the place of the file.
@@ -1116,6 +1151,7 @@ impl EditSession {
         }
         let now = SystemTime::now();
         let turn = self.state.turn_of(slot);
+        let crop = self.state.crop.get(&slot).copied();
         let before = match self.entries.get_mut(&key) {
             Some(entry) => {
                 entry.modified = pdf_date(now);
@@ -1148,6 +1184,7 @@ impl EditSession {
                         name: format!("mm-{nanos:x}-{key}"),
                         modified: pdf_date(now),
                         turn,
+                        crop,
                     },
                 );
                 self.next_key += 1;
@@ -1159,6 +1196,10 @@ impl EditSession {
         let shown = |annot: Option<Annot>| {
             annot.map(|mut a| {
                 a.set_page(page);
+                if let Some(e) = self.entries.get(&key) {
+                    let (dx, dy) = self.crop_shift(e);
+                    a.translate(dx, dy);
+                }
                 match self.entries.get(&key) {
                     Some(e) => self.field_shown(e, a),
                     None => a,
@@ -1331,6 +1372,7 @@ impl EditSession {
             && touched.is_empty()
             && !rebuilt_tree
             && self.state.turn.is_empty()
+            && self.state.crop.is_empty()
             && !info_changed
             && !outline_changed
             && self.state.labels.is_none()
@@ -1369,7 +1411,7 @@ impl EditSession {
         for &key in &written {
             let entry = &self.entries[&key];
             let annot = entry.current.as_ref().ok_or(EditError::NoSuchTarget)?;
-            let page = &self.pages[entry.page].turned(entry.turn);
+            let page = &self.pages[entry.page].framed(entry.turn, entry.crop);
             // Compared with the base: the update is built against it.
             let redraw = entry.original.as_ref().is_none_or(|o| !o.same_look(annot));
             let dict = match annot {
@@ -1455,6 +1497,10 @@ impl EditSession {
         for (&slot, &turn) in &self.state.turn {
             let degrees = self.pages[slot].geometry.rotate.plus(turn).degrees();
             self.page_dict(&mut dicts, slot)?.set("Rotate", degrees);
+        }
+        for (&slot, &crop) in &self.state.crop {
+            self.page_dict(&mut dicts, slot)?
+                .set("CropBox", crop.object());
         }
         for (slot, dict) in dicts {
             update.set_object(self.pages[slot].id, dict);
@@ -1699,6 +1745,9 @@ mod tests;
 #[path = "edit_info_tests.rs"]
 mod info_tests;
 
+#[cfg(test)]
+#[path = "edit_crop_tests.rs"]
+mod crop_tests;
 #[cfg(test)]
 #[path = "edit_page_tests.rs"]
 mod page_tests;

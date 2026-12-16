@@ -112,6 +112,7 @@ impl Scanner {
                     name: String::new(),
                     modified: String::new(),
                     turn: 0,
+                    crop: None,
                 },
             );
             self.next_key += 1;
@@ -145,6 +146,7 @@ impl Scanner {
                     name: String::new(),
                     modified: String::new(),
                     turn: 0,
+                    crop: None,
                 },
             );
         }
@@ -197,6 +199,7 @@ pub(super) fn scan(doc: &Document) -> Result<(Vec<Page>, BTreeMap<AnnotKey, Entr
         pages.push(Page {
             id,
             geometry,
+            media: parse::media_box(doc, dict),
             annots,
             array,
         });

@@ -372,6 +372,9 @@ fn page_menu(
         if ui.button(t!("organize.menu.replace")).clicked() {
             ask = Some(PaneAction::ReplacePages);
         }
+        if ui.button(t!("organize.menu.crop")).clicked() {
+            ask = Some(PaneAction::CropPages);
+        }
         let delete = ui.add_enabled(!all, egui::Button::new(t!("organize.menu.delete")));
         if delete.clicked() {
             op = Some(PageOp::Delete {

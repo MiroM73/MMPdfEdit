@@ -13,6 +13,7 @@ saved, and a document with such a change is marked with `*` like any unsaved one
 | **Duplicate** pages | Organize → *Duplicate Pages*, or right click a thumbnail → *Duplicate*: copies of the picked pages (else the page in view), comments included, as they are shown now; the copies stand together behind the last picked page |
 | A **blank** page | Organize → *Blank Page*: after the page in view, as large as the page it follows (as shown) |
 | **Number** pages (page labels) | Organize → *Number Pages…*, see [below](#number-pages) |
+| **Crop** pages | Organize → *Crop Pages…*, or right click a thumbnail → *Crop…*, see [below](#crop-pages) |
 | **Extract** pages | Organize → *Extract Pages…*: the picked pages (else the page in view) as a file of their own, in the order shown, with the changes made so far; the document stays as it is. The new file is a [cleaned copy](saving.md#cleaned-copy) |
 | **Split** the document into several files | Organize → *Split Document*, see [below](#split-document) |
 | **Merge** several files into one | Organize (or Convert) → *Merge Files*, see [below](#merge-files) |
@@ -37,6 +38,25 @@ before *Apply*. One range of `1, 2, 3` from 1 without a prefix takes the labels 
 *Apply* is one undo step; the labels are written into the file with Save. Afterwards they stay with their pages
 like those of the file: a page that is deleted or moved keeps the others' labels, a new page continues the label
 before it. The page box and the Thumbnails show them at once.
+
+## Crop Pages
+
+Organize → *Crop Pages…* (#104) cuts the edges off pages (the crop box). While its window is open the *Crop*
+tool is active and the part that would be cut off is shaded on the pages.
+
+| Way | What is kept |
+|-----|--------------|
+| *Cut off these margins* | the page without the margins left / top / right / bottom, in mm, % of the page or points. **Dragging a rectangle** on a page fills them in |
+| *Remove white margins* | what is on each page, found on a picture of it (comments included; grey paper, dust and the dark edge of a scanner do not count), with *Space to leave* around it. A white page is left as it is |
+
+*Pages*: this page, the pages picked in Thumbnails, all, odd, even, or a range (`1-3, 5, 8-`). *Crop* (or
+Enter) applies it as one undo step. Margins are cut off the page **as it is shown**, so cropping twice adds up.
+*Show whole pages* shows the whole paper (media box) of the chosen pages again, also of pages that were already
+cropped in the file.
+
+Cropping only changes what is shown and printed: **the cut-off content stays in the file** and can be shown
+again, so it is no way to remove confidential text. Comments, links and form fields stay on the content they
+were on.
 
 ## Split Document
 

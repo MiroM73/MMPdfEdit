@@ -196,6 +196,7 @@ pub enum PaneAction {
     OpenAttachment(AnnotKey),
     /// The menu of the thumbnails (#103): replace or duplicate the picked pages.
     ReplacePages,
+    CropPages,
     DuplicatePages,
 }
 

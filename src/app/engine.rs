@@ -150,6 +150,7 @@ impl App {
             Action::ReplacePages => self.open_replace_dialog(),
             Action::DuplicatePages => self.duplicate_pages(),
             Action::NumberPages => self.open_number_dialog(),
+            Action::CropPages => self.open_crop_dialog(),
             Action::BlankPage => self.blank_page(),
             Action::ExtractPages => self.extract_pages(),
             Action::SplitDocument => self.open_split_dialog(),

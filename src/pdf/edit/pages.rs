@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use super::crop::CropRect;
 use super::labels::LabelSet;
 use std::collections::BTreeMap;
 
@@ -27,6 +28,9 @@ pub struct PageState {
     /// How far a slot is turned in addition to the file's `/Rotate`, in degrees clockwise (90, 180
     /// or 270). Only turned pages are listed.
     pub turn: BTreeMap<PageId, u16>,
+    /// The crop box a page was given (#104). Only pages whose box differs from the file's are
+    /// listed.
+    pub crop: BTreeMap<PageId, CropRect>,
     /// The labels the user gave the pages (#107); `None`: those of the file.
     pub labels: Option<Arc<LabelSet>>,
 }
@@ -37,6 +41,7 @@ impl PageState {
         Self {
             order: (0..pages).collect(),
             turn: BTreeMap::new(),
+            crop: BTreeMap::new(),
             labels: None,
         }
     }
@@ -89,6 +94,7 @@ impl PageState {
             keep
         });
         next.turn.retain(|slot, _| next.order.contains(slot));
+        next.crop.retain(|slot, _| next.order.contains(slot));
         Some(next)
     }
 
@@ -111,6 +117,7 @@ impl PageState {
         (rest != self.order).then(|| Self {
             order: rest,
             turn: self.turn.clone(),
+            crop: self.crop.clone(),
             labels: self.labels.clone(),
         })
     }
@@ -124,7 +131,9 @@ impl PageState {
             .iter()
             .map(|slot| {
                 let was = *at.get(slot)?;
-                (old.turn_of(*slot) == self.turn_of(*slot)).then_some(was)
+                (old.turn_of(*slot) == self.turn_of(*slot)
+                    && old.crop.get(slot) == self.crop.get(slot))
+                .then_some(was)
             })
             .collect()
     }

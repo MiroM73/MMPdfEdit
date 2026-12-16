@@ -19,6 +19,7 @@ pub(in crate::app) fn message(error: &EditError) -> String {
         EditError::Mismatch => t!("edit.error.mismatch"),
         EditError::Printing => t!("edit.error.printing"),
         EditError::PagesForbidden => t!("edit.error.pages_forbidden"),
+        EditError::Unchanged => t!("edit.error.unchanged"),
         other => t!("edit.error.other", error = other),
     }
 }
