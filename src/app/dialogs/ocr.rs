@@ -332,6 +332,21 @@ impl App {
         self.pdf.render(spec, Priority::Normal);
     }
 
+    /// An operation on the pages of `doc` was answered. The run is stopped when the pages moved
+    /// (the text is put on them by number); else the strip is asked for again, the worker may have
+    /// dropped it.
+    pub(in crate::app) fn ocr_pages_answered(&mut self, doc: DocId, moved: bool) {
+        let Some(job) = self.ocr_dlg.job.as_mut().filter(|job| job.doc == doc) else {
+            return;
+        };
+        if moved {
+            self.ocr_dlg.job = None;
+            self.ocr_dlg.error = Some(t!("job.err.pages_changed"));
+        } else {
+            job.asked = false;
+        }
+    }
+
     /// A strip of the run arrived.
     pub(in crate::app) fn ocr_tile(
         &mut self,

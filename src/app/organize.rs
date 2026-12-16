@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use crate::app::document::DocView;
 use crate::app::*;
-use crate::pdf::edit::{PageOp, Reorganised};
+use crate::pdf::edit::{PageOp, PageState, Reorganised};
 use crate::pdf::{PageSize, RenderSpec};
 
 impl DocView {
@@ -17,6 +17,7 @@ impl DocView {
         }
         self.pending.clear();
         self.pane.release_requests();
+        self.links.release_requests();
         self.previews.rekey(Some);
         self.text.renumber(Some);
     }
@@ -27,12 +28,7 @@ impl DocView {
         self.forget_in_flight();
         // Only the labels changed (#107): every page is where and as it was.
         let (before, after) = (&done.change.before, &done.change.after);
-        if before.order == after.order
-            && before.turn == after.turn
-            && before.crop == after.crop
-            && before.marks == after.marks
-            && before.stripped == after.stripped
-        {
+        if same_look(before, after) {
             self.pane.labels.clone_from(&done.labels);
             return;
         }
@@ -161,6 +157,12 @@ impl App {
             return;
         };
         let searching = doc.find.matcher.is_some();
+        // Its queued pages are not answered: a search that runs could never end (it is started
+        // again below when it is in view).
+        if doc.find.running {
+            doc.clear_find();
+        }
+        let moved = reorganised.is_some_and(|d| !same_look(&d.change.before, &d.change.after));
         match reorganised {
             Some(done) => {
                 doc.reorganised(done);
@@ -182,10 +184,41 @@ impl App {
         self.copy_closed(id);
         self.bookmark_gen_pages_changed(id);
         self.link_urls_pages_changed(id);
+        // Runs that draw page by page wait for a strip the worker may have dropped (#152).
+        self.export_pages_answered(id, moved);
+        self.ocr_pages_answered(id, moved);
+        self.enhance_pages_answered(id);
+        self.crop_pages_answered(id);
         // A search over all documents must not wait for this one.
         self.find_all_closed(id);
         if active && searching && self.find_open {
             self.start_find();
         }
+    }
+}
+
+/// Every page is where it was and looks as it did (only the labels may differ, #107).
+fn same_look(a: &PageState, b: &PageState) -> bool {
+    a.order == b.order
+        && a.turn == b.turn
+        && a.crop == b.crop
+        && a.marks == b.marks
+        && a.stripped == b.stripped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_turned_or_moved_page_is_another_look() {
+        let pages = PageState::identity(3);
+        assert!(same_look(&pages, &pages.clone()));
+        let mut moved = pages.clone();
+        moved.order.swap(0, 1);
+        assert!(!same_look(&pages, &moved));
+        let mut turned = pages.clone();
+        turned.turn.insert(turned.order[0], 1);
+        assert!(!same_look(&pages, &turned));
     }
 }

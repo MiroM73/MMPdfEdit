@@ -608,6 +608,7 @@ export.err.folder = Priečinok sa nepodarilo vytvoriť: {error}
 export.err.render = Stranu sa nepodarilo vykresliť: {error}
 export.err.write = Obrázok sa nepodarilo zapísať: {error}
 export.err.moved = Dokument už nie je otvorený.
+job.err.pages_changed = Strany dokumentu sa zmenili, preto sa operácia zastavila. Spustite ju znova.
 convert.ocr = OCR…
 filter.txt = Textové súbory
 ocr.title = OCR

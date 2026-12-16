@@ -319,6 +319,26 @@ impl App {
         self.pdf.render(spec, Priority::Normal);
     }
 
+    /// An operation on the pages of `doc` was answered. A run that still draws pages is stopped
+    /// when they moved (they are named by number); else the strip is asked for again, the worker
+    /// may have dropped it.
+    pub(in crate::app) fn export_pages_answered(&mut self, doc: DocId, moved: bool) {
+        let Some(job) = self
+            .export_dlg
+            .job
+            .as_mut()
+            .filter(|job| job.doc == doc && job.at < job.pages.len())
+        else {
+            return;
+        };
+        if moved {
+            self.export_dlg.job = None;
+            self.export_dlg.error = Some(t!("job.err.pages_changed"));
+        } else {
+            job.asked = false;
+        }
+    }
+
     /// A strip of the export arrived.
     pub(in crate::app) fn export_tile(
         &mut self,

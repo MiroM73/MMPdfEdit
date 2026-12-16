@@ -38,6 +38,11 @@ impl LinkCache {
         self.pending.clear();
     }
 
+    /// Forgets what was asked for and not answered: the worker drops it after a page operation.
+    pub fn release_requests(&mut self) {
+        self.pending.clear();
+    }
+
     /// Forgets the links of one page (it changed).
     pub fn forget(&mut self, page: usize) {
         self.pages.remove(&page);

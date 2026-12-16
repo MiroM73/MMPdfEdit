@@ -1000,6 +1000,14 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   take numbers. `PageOp::Insert` carries the set, `PageOp::Blank` makes a one-object set the size of the page it
   follows as shown; undo / redo are `Set(state)` like every page operation (slots are never reused, so redo is
   byte-identical). The UI shows the first page that came (`pages_answered`). The annotations that came are numbered by the same code as a file's: `scan::Scanner::page` reads them from a small `Document` made of the set's shifted objects (`inserted_state`), so they have keys, replies linked (`Meta::parent`) and entries whose `Slot::id` is the shifted object of the pool. `tail()` writes the pools **before** the annotations, so a changed comment overwrites its pool object.
+- **Runs and waits during a page operation** (#152): `PdfService::edit` with `EditOp::Pages` bumps the
+  document's layout number and the worker drops the queued jobs that name pages, without an answer – also
+  when the operation is then refused. Everything that waits for such an answer is told in
+  `App::pages_answered` (organize operations, Crop, their Undo / Redo all arrive there): Export Images and OCR
+  are stopped with a message when a page looks or stands differently (they name pages by number), else they ask
+  for their strip again; Enhance Scans draws its current page again (found by its slot); Crop Pages asks for
+  its picture again; the links of a page asked for are asked again; a search that runs is cleared (and started again when in view); bookmark generation and
+  Link Web Addresses are stopped. A new waiter for a page answer belongs there too.
 
 ### Crop Pages (issue #104)
 

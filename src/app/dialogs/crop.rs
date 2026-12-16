@@ -439,6 +439,16 @@ impl App {
         self.crop_dlg.asked = Some((spec, token));
     }
 
+    /// An operation on the pages of `doc` was answered: the worker may have dropped the picture
+    /// asked for, so it is asked again.
+    pub(in crate::app) fn crop_pages_answered(&mut self, doc: DocId) {
+        if self.crop_dlg.doc == Some(doc)
+            && let Some((_, token)) = self.crop_dlg.asked.take()
+        {
+            token.cancel();
+        }
+    }
+
     /// A picture the window asked for arrived.
     pub(in crate::app) fn crop_picture(
         &mut self,

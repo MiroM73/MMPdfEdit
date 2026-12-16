@@ -608,6 +608,7 @@ export.err.folder = The folder cannot be made: {error}
 export.err.render = A page could not be drawn: {error}
 export.err.write = A picture could not be written: {error}
 export.err.moved = The document is not open any more.
+job.err.pages_changed = The pages of the document were changed, so the run was stopped. Start it again.
 convert.ocr = OCR…
 filter.txt = Text files
 ocr.title = OCR
