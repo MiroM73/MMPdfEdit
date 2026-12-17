@@ -124,6 +124,7 @@ ribbon.collapse = Zbaliť pás s nástrojmi (dvojklik na kartu)
 ribbon.expand = Rozbaliť pás s nástrojmi
 status.page_of = z {pages}
 status.page_of_labelled = ({page} z {pages})
+status.page_display = Zobrazenie strán: {mode}
 status.page_label_hint = Zadaj označenie strany (napr. iii) alebo číslo strany
 menu.file.preferences = Nastavenia
 group.application = Aplikácia

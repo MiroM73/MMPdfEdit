@@ -105,6 +105,8 @@ impl App {
             self.step_zoom(false);
         }
         ui.separator();
+        self.view_mode_button(ui);
+        ui.separator();
         // By a page, in the two-page modes by a spread (#112).
         let (two, cover) = (self.view_mode().two_pages(), self.cfg.two_page_cover);
         let can_step = |delta| view::step_spread(page, delta, pages, two, cover) != page;
@@ -132,6 +134,49 @@ impl App {
         }
         if icon_button(ui, "first_page", has_prev, "menu.view.first_page") {
             self.go_to_page(0);
+        }
+    }
+
+    /// The page display button (#157): its face is the icon of the current mode, its menu lists the
+    /// registry commands of the modes and of the cover page option.
+    fn view_mode_button(&mut self, ui: &mut egui::Ui) {
+        let state = self.command_state();
+        let current = mode_command_id(state.view);
+        let find = |id: &str| crate::commands::COMMANDS.iter().find(|c| c.id == id);
+        let icon = find(current).map_or("", |c| c.icon);
+        let name = find(current).map_or_else(String::new, |c| t!(c.label));
+        let Some(img) = crate::icons::image(icon, ICON, ui.visuals().text_color()) else {
+            return;
+        };
+        let mut chosen = None;
+        let button = egui::Button::image(img).frame(false);
+        let response = ui
+            .add_enabled_ui(state.has_document, |ui| {
+                egui::containers::menu::MenuButton::from_button(button).ui(ui, |ui| {
+                    for item in STATUS_MENU {
+                        let Some(c) = item.and_then(find) else {
+                            ui.separator();
+                            continue;
+                        };
+                        let mut entry = egui::Button::new(t!(c.label))
+                            .selected(c.checked.is_some_and(|f| f(&state)));
+                        if let Some(s) = crate::shortcuts::of(c) {
+                            entry = entry.shortcut_text(ui.ctx().format_shortcut(&s));
+                        }
+                        if ui.add_enabled((c.enabled)(&state), entry).clicked() {
+                            chosen = Some(c.action);
+                            ui.close();
+                        }
+                    }
+                })
+            })
+            .inner;
+        response
+            .0
+            .on_hover_text(t!("status.page_display", mode = name));
+        if let Some(action) = chosen {
+            let ctx = ui.ctx().clone();
+            self.run_action(&ctx, action);
         }
     }
 
@@ -164,6 +209,26 @@ impl App {
     }
 }
 
+/// The entries of the page display menu: command ids, `None` is a separator.
+const STATUS_MENU: &[Option<&str>] = &[
+    Some("view.single_page"),
+    Some("view.continuous"),
+    Some("view.two_pages"),
+    Some("view.two_pages_continuous"),
+    None,
+    Some("view.cover_page"),
+];
+
+/// The registry command that stands for a view mode.
+fn mode_command_id(mode: view::ViewMode) -> &'static str {
+    match mode {
+        view::ViewMode::Single => "view.single_page",
+        view::ViewMode::Continuous => "view.continuous",
+        view::ViewMode::TwoPages => "view.two_pages",
+        view::ViewMode::TwoPagesContinuous => "view.two_pages_continuous",
+    }
+}
+
 /// Width of `text` on one line in the body font (points).
 fn text_width(ui: &egui::Ui, text: &str) -> f32 {
     let font = egui::TextStyle::Body.resolve(ui.style());
@@ -186,4 +251,27 @@ fn icon_button(ui: &mut egui::Ui, icon: &str, enabled: bool, hint_key: &str) -> 
     ui.add_enabled(enabled, egui::Button::image(img).frame(false))
         .on_hover_text(t!(hint_key))
         .clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_entry_of_the_status_menu_is_a_command() {
+        for id in STATUS_MENU.iter().flatten() {
+            assert!(
+                crate::commands::COMMANDS.iter().any(|c| c.id == *id),
+                "{id} has no command"
+            );
+        }
+    }
+
+    #[test]
+    fn every_mode_has_a_menu_entry() {
+        use view::ViewMode::*;
+        for mode in [Single, Continuous, TwoPages, TwoPagesContinuous] {
+            assert!(STATUS_MENU.contains(&Some(mode_command_id(mode))));
+        }
+    }
 }
