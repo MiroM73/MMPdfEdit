@@ -1696,3 +1696,53 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   (`saving::AfterCopy::{Nothing, Open, Mail}`, `start_mail_copy`) into `%TEMP%\MMPdfEdit\mail\<time-pid-n>\<name>`
   and sends it when written. Copies are not deleted after the call (some clients read the attachment later);
   `mail::remove_stale` deletes folders older than a day on a thread at start.
+
+## Rotate View (issue #113)
+
+- **One transform** (`src/pageview.rs`, pure, tested): `Turn` (quarter turns clockwise, `swaps()` for 90 / 270,
+  stored as `view_turn` in the session entry, default 0) and `PageTransform` (upright page size, turn, scale, origin
+  of the turned page box): `to_page`, `to_screen` of a point, `rect_to_screen` (normalised, min / max swap), turned
+  texture coordinates, `scroll_to` of a place. `PageOnScreen` (`app/search.rs`) holds it; every overlay (Find hits,
+  selection, link borders, comment outlines, tool overlays through the `to_screen` closure, form fields, the text box
+  editor, the crop preview) goes through it – nothing adds page coordinates to `rect.min` any more. `event.scale`
+  stays screen points per PDF point (a turn does not change it), so tool reach distances are unchanged.
+- **Layout and rendering**: the viewer builds one vector of turned sizes (`turned_sizes`) for `effective_percent`,
+  `Layout::new` and `page_pixels`; `view.rs` knows nothing of the turn. `RenderSpec::turn` is part of the tile-cache key
+  and PDFium renders with `PdfRenderConfig::rotate(…, false)` (`page_config(spec)`; the target size is the turned
+  bitmap); `view::placeholders` uses only tiles of the same turn. Previews and thumbnails are rendered upright and
+  painted with turned texture coordinates (`app/rotateview.rs`), so there is no blank flash. Print, thumbnails,
+  export, OCR keep `Turn::R0`.
+- **Jumps**: `GotoPlace` has an `upright` flag; links, bookmarks and places recorded upright show what follows the
+  destination at any turn. `ViewPlace.y` keeps its meaning (the highest page point in view, the value bookmarks
+  store); `ViewPlace.exact` holds the top-left page point recorded in a turned view, so Back returns exactly.
+- **Typing only upright** (`app/rotateview.rs`): egui's `TextEdit` cannot draw turned text, so in a turned view a
+  form text-field draft is cancelled and a text box being typed is finished every frame, with the status message
+  `view.rotate.upright_to_type`; check boxes, radio buttons and lists work through the mapped rects.
+- Commands `view.rotate_view_cw` (Ctrl+Shift+Plus), `view.rotate_view_ccw` (Ctrl+Shift+Minus),
+  `view.rotate_view_reset` in `group.rotate_view`; the shortcut loop consumes them before egui's own UI zoom
+  (Ctrl+Plus / Minus, run at the end of the frame, ignores an extra Shift) can see them. On layouts with an unshifted
+  `+` the main-row key arrives as `Num1` and is taken by Ctrl+1 – issue #162.
+
+## Full screen and presentation (issue #116)
+
+- `app/fullscreen.rs`: `App::full_screen: Option<FullScreen>` (never saved). While it is set, `App::ui` does not show
+  the ribbon, tabs, bars, status bar and side panes – no setting is changed, so leaving restores the layout; the
+  window uses `ViewportCommand::Fullscreen` (winit keeps the maximised flag). A thin toolbar (`egui::Area`, buttons from
+  the registry) shows on a mouse move and hides after ~2 s with `request_repaint_after`.
+- **Presentation**: `App::view_mode()` / `zoom_mode()` answer `Single` / `FitPage` while presenting, so the tab's mode,
+  the zoom and the settings stay untouched. `presentation_keys` runs before `handle_shortcuts` and consumes its keys
+  (pure mapping, black / white screen, auto-advance and wheel accumulation in `src/presentation.rs`); the viewer reads
+  one `presenting` flag that skips its key / wheel block, locks editing and does not call `canvas::tool_layer`.
+  `Config::presentation_advance_secs` (0 = off).
+- **Esc** leaves at the end of the frame only if nobody consumed it and no popup / text edit had it; tool windows
+  (`native_window.rs`) now consume the Esc they act on.
+- **Screen awake** (`src/power.rs`): `AwakeGuard` calls `SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED |
+  ES_SYSTEM_REQUIRED)` on the UI thread (values checked against `winnt.h`) and `ES_CONTINUOUS` on drop; it lives in the
+  presentation state, so leaving or dropping the `App` releases it. No-op on other systems.
+
+## Status bar view-mode button (issue #157)
+
+`statusbar.rs` `view_mode_button`: a frameless menu button with the icon of the current mode's command; its entries
+(`STATUS_MENU`, ids checked by a test) are the registry commands `view.single_page` … `view.cover_page` with their
+labels, checked / enabled states and customisable shortcuts, run through `run_action`. The status bar keeps its #59
+rule: the right-to-left controls are laid out first, the messages get the rest.

@@ -45,6 +45,24 @@ Typing a page number shows the spread that contains it. Every document keeps its
 session); the mode chosen last is the default for documents opened next (Preferences → Page display).
 Shortcuts for the modes can be set in Help → Keyboard Shortcuts.
 
+The button left of the zoom controls in the status bar (issue #157) shows the icon of the current mode;
+its menu switches between the four modes and the cover page option.
+
+## Rotate View (issue #113)
+
+View → Rotate View → *Rotate View Clockwise* (Ctrl+Shift+Plus) / *Counterclockwise* (Ctrl+Shift+Minus)
+turns the display of the document by 90°, for a sideways scan; *Reset View Rotation* turns it back. Only
+the view turns: the file, printing, the thumbnails and Organize → Rotate Pages are not affected. Every
+document keeps its own turn (also in the session); a new document starts upright. All tools, the text
+selection, Find, links, comments, Snapshot, the Zoom tool and the loupe work on the turned pages; in the
+two-page views each page turns in its place.
+
+Text is typed only in the upright view: a click into a form text field or typing in a text box of a turned
+page shows a message in the status bar instead. Check boxes, radio buttons and lists work turned too.
+
+On keyboard layouts where `+` and `-` are typed without Shift (Slovak, Czech, German …) use the `+` / `-`
+of the numeric keypad for the shortcuts (issue #162).
+
 ## Snapshot, Zoom tool and loupe (issue #115)
 
 - **Snapshot** (View → Tools, also in the page menu): drag a rectangle on a page; the area goes to the

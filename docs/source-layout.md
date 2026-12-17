@@ -28,6 +28,8 @@ The files of `src/` and the conventions of the code.
 | `src/view.rs`, `src/view_tests.rs` | zoom, view modes, spreads, page layout, visible tiles (pure, tested; #3, #112) |
 | `src/tools/snapshot.rs`, `src/tools/zoom.rs`, `src/app/loupe.rs` | Snapshot and Zoom tools, the loupe window (#115) |
 | `src/mail.rs`, `src/app/share.rs` | the Share tab (#118): MAPI / `xdg-email`, temporary copies, the commands |
+| `src/pageview.rs`, `src/app/rotateview.rs` | Rotate View (#113): `Turn`, the page↔screen transform; turn state, typing only upright, turned textures |
+| `src/presentation.rs`, `src/power.rs`, `src/app/fullscreen.rs` | full screen and presentation (#116): keys, timers, `SetThreadExecutionState` guard, hidden chrome and the thin toolbar |
 | `src/icons.rs`, `assets/icons/` | embedded Tabler SVG icons tinted by the theme |
 | `src/app/tabs.rs` | tab strip, closing / moving tabs, recent files list, session sync / restore |
 | `src/previews.rs` | low-resolution previews of the pages around the view (order, cache, one request at a time) |

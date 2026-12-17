@@ -42,8 +42,9 @@ Every brief is complete on its own (the worker starts cold):
 
 - Issue number, title and the full text of the issue (and the draft / plan if there is one), the
   files and functions where the change belongs, traps the coordinator found.
-- Rules: read `CLAUDE.md`; copy `D:\Rust\MMPdfEdit\target\debug\pdfium.dll` into the worktree's
-  `target\debug\` first (otherwise the PDFium tests are silently skipped); do not launch the GUI or
+- Rules: read `CLAUDE.md`; copy `D:\Rust\MMPdfEdit\target\spike\pdfium.dll` into the worktree's
+  `target\spike\` first (tests look next to the test exe in `target\debug\deps`, in the cwd and in
+  `target\spike`; without it the PDFium tests are silently skipped); do not launch the GUI or
   touch `%APPDATA%\MMPdfEdit`; do not edit README / `docs/history.md` / `docs/architecture.md`;
   `cargo check -q --message-format=short` while iterating, at the end `cargo fmt`,
   `cargo clippy -q --all-targets --locked -- -D warnings`, `cargo test -q`; one commit, message
