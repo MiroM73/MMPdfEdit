@@ -1,3 +1,5 @@
 /target
 /dist
 .claude/settings.local.json
+.claude/worktrees/
+.claude/usage.json

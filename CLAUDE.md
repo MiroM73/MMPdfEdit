@@ -22,7 +22,16 @@
 - License: **the Unlicense** (public domain, `LICENSE`, `license = "Unlicense"` in Cargo.toml).
   `LICENSE` is also shipped in the release archive.
 - This file (`CLAUDE.md`) and `docs/` are committed in the repository.
-- Do not push or rewrite published history without asking. Nothing is released without asking.
+- **Pushing and releases are allowed** (owner's decision, 2026-12-17): push `master` after a verified,
+  committed batch; release when a phase is finished (`0.<minor+1>.0`) or when issues outside a phase
+  were closed (`0.<minor>.<patch+1>`) – details in `docs/parallel-agents.md` → Releases. Never
+  force-push or rewrite published history without asking.
+
+## Parallel agents
+- Issues are solved by Sonnet workers in git worktrees, coordinated, reviewed, merged, verified and
+  released by the Opus main session; the weekly usage limit (70 %) and the 5-hour window (90 %) are
+  enforced by a hook. The whole procedure, the worker brief and the release rules:
+  **`docs/parallel-agents.md`** – read it before starting such a run.
 
 ## Naming
 - All programs of the owner start with **MM**: display name with a space (**MM PdfEdit**),
@@ -100,8 +109,9 @@ it again – `docs/reuse.md` says where each feature lives.
 - Do not leave test runs touching `%APPDATA%\MMPdfEdit\config.json`: back it up and restore it
   (or delete it if it did not exist before).
 - `cargo` is in `%USERPROFILE%\.cargo\bin` – add it to PATH in shells started before the Rust installation.
-- Releases: `scripts\release.ps1 <version> [-Publish] [-DryRun] [-NoWatch] [-Yes] [-SkipTests]`; the
-  owner runs it himself to save tokens. Details: `docs/releasing.md`.
+- Releases: `scripts\release.ps1 <version> [-Publish] [-DryRun] [-NoWatch] [-Yes] [-SkipTests]`;
+  Claude runs it with `-Publish -Yes` when a release is due (`docs/parallel-agents.md` → Releases).
+  Details: `docs/releasing.md`.
 - **Every release gets written release notes** on GitHub (the workflow only creates a draft with
   generated notes): `## What's new`, `## What's changed`, `## What's fixed`, `## Removed`
   ("Nothing." when empty), one item per issue with its number, user-facing (menu paths, short

@@ -77,6 +77,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [Command line and file association](docs/command-line.md)
 - [Development: tests, checks, CI](docs/development.md)
 - [Making a release](docs/releasing.md)
+- [Parallel agents](docs/parallel-agents.md) – how several Claude agents work on issues at once
 - [Source layout and conventions](docs/source-layout.md)
 - [Reusing code from the sibling projects](docs/reuse.md)
 - [Architecture](docs/architecture.md) · [History](docs/history.md) · [Roadmap](docs/roadmap.md)
