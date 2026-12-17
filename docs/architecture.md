@@ -1540,7 +1540,10 @@ is drawn at a lower resolution (`ocr::dpi_for`).
 - `Annot::Stamp` (`pdf/stamp.rs`): a box, opacity, comment and a `StampLook` – `Image(Arc<EncodedImage>)`,
   `Text` (label, second line, colour, font) or `Kept`.
 - `pdf/picture.rs` makes the image object once, off the UI thread: a JPEG goes in unchanged (`/DCTDecode`, the SOF
-  marker is checked, the EXIF orientation is read and applied by the drawing matrix); a PNG or clipboard pixels
+  marker is checked, the EXIF orientation is read and applied by the drawing matrix); a JPEG with a side longer
+  than the limit (#133) is decoded with `zune-jpeg`, shrunk by the same box filter and encoded again with
+  `jpeg-encoder` (quality 88) – the EXIF block is lost, so the orientation read from the original is kept in
+  `EncodedImage`; when decoding fails it goes in unchanged; a PNG or clipboard pixels
   are shrunk with a box filter and written as Flate, transparency as an `/SMask`. `tail()` writes each distinct
   picture once (`stamp_ap::Images`), with compression off.
 - **Kept** is every `/Stamp` with an `/AP /N` stream read from a file, ours included: only `/Rect` is written

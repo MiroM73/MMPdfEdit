@@ -81,8 +81,9 @@ adds a second line with the author of **Preferences → Comments** and today's d
 *Add to your images…* or copy PNG / JPEG files into the `stamps` folder (*Open folder*; it is next to the
 settings).
 
-A large PNG or pasted picture is made smaller before it goes into the document (**Preferences →
-Comments**, 2000 pixels unless changed). A JPEG goes in as it is, so the file grows by its size. CMYK,
+A large PNG, JPEG or pasted picture is made smaller before it goes into the document (**Preferences →
+Comments**, 2000 pixels unless changed); a smaller JPEG goes in as it is, a larger one is encoded again
+as a JPEG and keeps its turn from the camera (EXIF orientation). CMYK,
 12-bit, arithmetic and lossless JPEGs cannot be used. A stamp of another program, or one of ours after
 saving and opening the file again, keeps its look: it can be moved and resized, not recoloured or made
 see-through. There are no handles for a stamp with the other tools, and no rotating.
