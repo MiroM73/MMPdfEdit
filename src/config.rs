@@ -162,6 +162,11 @@ pub struct Config {
     /// `None` = the shortcut was removed. A command that is not listed keeps its built-in one.
     pub shortcuts: BTreeMap<String, Option<String>>,
     pub shortcuts_window: ToolWindowState,
+    /// The resolution of the Snapshot tool in dpi, the magnification of the loupe and the geometry
+    /// of its window (#115).
+    pub snapshot_dpi: u32,
+    pub loupe_zoom: f32,
+    pub loupe_window: ToolWindowState,
     /// The commands (ids) of the quick access toolbar above the ribbon (#117).
     pub quick_access: Vec<String>,
     /// The side pane (Bookmarks / Thumbnails / ...): shown, which one (`SidePane::id`) and its width.
@@ -366,6 +371,9 @@ impl Default for Config {
             ribbon_collapsed: false,
             shortcuts: BTreeMap::new(),
             shortcuts_window: ToolWindowState::default(),
+            snapshot_dpi: crate::tools::snapshot::DEFAULT_DPI,
+            loupe_zoom: 3.0,
+            loupe_window: ToolWindowState::default(),
             quick_access: DEFAULT_QUICK_ACCESS
                 .iter()
                 .map(|s| (*s).to_owned())

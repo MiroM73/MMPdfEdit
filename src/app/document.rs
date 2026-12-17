@@ -26,6 +26,10 @@ pub(in crate::app) struct DocView {
     pub current: usize,
     /// The point of a page in the middle of the view (#101: where a paste goes).
     pub view_centre: Option<crate::tools::PagePos>,
+    /// The view of the pages on the screen and the page point the pointer was over last (#115:
+    /// the Zoom tool and the loupe).
+    pub view_rect: egui::Rect,
+    pub hover: Option<crate::tools::PagePos>,
     /// Rendered tiles as textures, bounded by `Config::tile_cache_mb`.
     pub tiles: TileCache<RenderSpec, egui::TextureHandle>,
     /// Tiles asked for and not delivered yet.
@@ -316,6 +320,8 @@ impl DocView {
             pages,
             current: 0,
             view_centre: None,
+            view_rect: egui::Rect::NOTHING,
+            hover: None,
             tiles: TileCache::new(cache_bytes),
             pending: HashMap::new(),
             previews: Previews::default(),
@@ -509,6 +515,11 @@ impl App {
                     if spec.revision == dialogs::EXPORT_REVISION =>
                 {
                     self.export_tile(ctx, spec, result)
+                }
+                Response::Rendered { spec, result }
+                    if spec.revision == super::snapshot::SNAPSHOT_REVISION =>
+                {
+                    self.snapshot_tile(ctx, spec, result)
                 }
                 Response::Rendered { spec, result } if spec.revision == dialogs::OCR_REVISION => {
                     self.ocr_tile(ctx, spec, result)

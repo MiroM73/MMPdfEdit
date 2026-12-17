@@ -72,6 +72,9 @@ const ICONS: &[(&str, &str)] = &[
     ("trash", include_str!("../assets/icons/trash.svg")),
     ("exit", include_str!("../assets/icons/power.svg")),
     ("zoom_in", include_str!("../assets/icons/zoom-in.svg")),
+    ("snapshot", include_str!("../assets/icons/snapshot.svg")),
+    ("zoom_area", include_str!("../assets/icons/zoom-area.svg")),
+    ("loupe", include_str!("../assets/icons/loupe.svg")),
     ("zoom_out", include_str!("../assets/icons/zoom-out.svg")),
     (
         "actual_size",

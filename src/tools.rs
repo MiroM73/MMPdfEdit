@@ -22,7 +22,9 @@ mod comments;
 pub mod crop;
 pub mod links;
 pub mod shapes;
+pub mod snapshot;
 pub mod stamps;
+pub mod zoom;
 use crate::pdf::text::{PageText, TextRect};
 use crate::t;
 pub use comments::{MarkupTool, NoteTool, markup_tool_id};
@@ -62,6 +64,8 @@ pub struct PointerEvent {
     pub at: Option<PagePos>,
     /// Shift is held (extend the selection).
     pub shift: bool,
+    /// Alt is held (the Zoom tool zooms out).
+    pub alt: bool,
     /// Screen points per page point, for things of a fixed size on the screen (handles).
     pub scale: f32,
 }
@@ -145,6 +149,8 @@ pub struct ToolContext<'a> {
     /// The comments the Comments pane read from the file, while the document has no edit session
     /// (#68: the Hand tool picks from them).
     pub listed: Option<&'a Listing>,
+    /// The resolution of the Snapshot tool in dpi (#115).
+    pub snapshot_dpi: u32,
 }
 
 /// What a tool asks the application to do (chosen in its menu, or done with the mouse).
@@ -173,6 +179,25 @@ pub enum ToolAction {
     CropDrawn {
         page: usize,
         rect: TextRect,
+    },
+    /// A rectangle was dragged with the Snapshot tool (#115): the area to copy.
+    SnapshotDrawn {
+        page: usize,
+        rect: TextRect,
+    },
+    /// The resolution chosen in the menu of the Snapshot tool.
+    SnapshotDpi(u32),
+    /// *Save as PNG…* of the menu of the Snapshot tool: the last snapshot.
+    SnapshotSave,
+    /// A rectangle was dragged with the Zoom tool (#115): zoom so that it fills the view.
+    ZoomToRect {
+        page: usize,
+        rect: TextRect,
+    },
+    /// A click of the Zoom tool: the next zoom step, in or out, at this point.
+    ZoomStep {
+        at: PagePos,
+        up: bool,
     },
     /// Open the window of a link (#96): a new one drawn at `rect`, or the link `key`.
     LinkWindow {
@@ -596,6 +621,8 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(NoteTool::default()),
         Box::new(links::LinkTool::default()),
         Box::new(crop::CropTool::default()),
+        Box::new(snapshot::SnapshotTool::default()),
+        Box::new(zoom::ZoomTool::default()),
         Box::new(shapes::EraserTool::default()),
         Box::new(stamps::StampTool::default()),
     ];
@@ -654,11 +681,13 @@ mod tests {
                 stamp: None,
                 locked: false,
                 listed: None,
+                snapshot_dpi: 150,
             };
             let event = PointerEvent {
                 kind,
                 at,
                 shift,
+                alt: false,
                 scale: 1.0,
             };
             tool.pointer(&event, &mut ctx);
@@ -710,11 +739,13 @@ mod tests {
                 stamp: None,
                 locked: false,
                 listed: None,
+                snapshot_dpi: 150,
             };
             let event = PointerEvent {
                 kind,
                 at: Some(at),
                 shift: false,
+                alt: false,
                 scale: 1.0,
             };
             tool.pointer(&event, &mut ctx);
@@ -751,11 +782,13 @@ mod tests {
                 stamp: None,
                 locked: false,
                 listed: None,
+                snapshot_dpi: 150,
             };
             let event = PointerEvent {
                 kind,
                 at: Some(PagePos { page: 0, x, y: 5.0 }),
                 shift: false,
+                alt: false,
                 scale: 1.0,
             };
             tool.pointer(&event, &mut ctx);
@@ -884,6 +917,7 @@ mod tests {
             stamp: None,
             locked: false,
             listed: None,
+            snapshot_dpi: 150,
         };
         let at = |page, x| PagePos { page, x, y: 5.0 };
         assert!(SelectTextTool.menu_at(at(0, 75.0), &ctx));

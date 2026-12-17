@@ -23,6 +23,7 @@ mod folderfind;
 mod forms;
 mod link_urls;
 mod links;
+mod loupe;
 mod markup;
 mod native_window;
 mod organize;
@@ -37,6 +38,7 @@ mod selection;
 mod shapebar;
 mod share;
 mod sidepane;
+mod snapshot;
 mod stamps;
 mod statusbar;
 mod tabmenu;
@@ -45,6 +47,7 @@ mod texteditor;
 mod typebar;
 mod typewriter;
 mod viewer;
+mod zoomtool;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -96,6 +99,9 @@ pub struct App {
     /// The Keyboard Shortcuts window and what it edits (#117).
     shortcuts_win: native_window::ToolWindow,
     shortcuts_dlg: dialogs::ShortcutsDialog,
+    /// The Snapshot tool (#115): the picture being made, the last one; the loupe window.
+    snapshot: snapshot::SnapshotState,
+    loupe: loupe::LoupeState,
     /// A minimised ribbon shows the content of this tab over the document until a command runs (#117).
     ribbon_popup: Option<commands::Tab>,
     stamps: stamps::StampState,
@@ -249,6 +255,8 @@ impl App {
             about: native_window::ToolWindow::new("about"),
             shortcuts_win: native_window::ToolWindow::new("shortcuts"),
             shortcuts_dlg: Default::default(),
+            snapshot: Default::default(),
+            loupe: Default::default(),
             ribbon_popup: None,
             stamps: Default::default(),
             clip: None,
@@ -570,6 +578,8 @@ impl eframe::App for App {
 
         self.about_window(&ctx);
         self.shortcuts_window(&ctx);
+        self.snapshot_frame(&ctx);
+        self.loupe_window(&ctx);
         self.stamp_frame(&ctx);
         self.preferences_window(&ctx);
         self.print_window(&ctx);

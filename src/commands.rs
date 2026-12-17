@@ -131,6 +131,10 @@ pub enum Action {
     ZoomIn,
     ZoomOut,
     ActualSize,
+    /// The Snapshot and the Zoom tool and the loupe (#115).
+    SnapshotTool,
+    ZoomTool,
+    Loupe,
     FitPage,
     FitWidth,
     SinglePage,
@@ -246,6 +250,10 @@ pub struct CommandState {
     pub link_tool: bool,
     /// View → Show Link Borders is on.
     pub link_borders: bool,
+    /// The Snapshot / Zoom tool is active, the loupe is shown (#115).
+    pub snapshot_tool: bool,
+    pub zoom_tool: bool,
+    pub loupe: bool,
     /// The document has changes that are not saved (and no save is on its way).
     pub can_save: bool,
     /// The permissions of the document allow changing its pages (#16).
@@ -464,6 +472,8 @@ fn is_hand(s: &CommandState) -> bool {
         || s.shape.is_some()
         || s.link_tool
         || s.eraser
+        || s.snapshot_tool
+        || s.zoom_tool
         || s.stamp)
 }
 
@@ -539,6 +549,18 @@ fn can_delete(s: &CommandState) -> bool {
 
 fn is_link_tool(s: &CommandState) -> bool {
     s.link_tool
+}
+
+fn is_snapshot_tool(s: &CommandState) -> bool {
+    s.snapshot_tool
+}
+
+fn is_zoom_tool(s: &CommandState) -> bool {
+    s.zoom_tool
+}
+
+fn has_loupe(s: &CommandState) -> bool {
+    s.loupe
 }
 
 fn has_link_borders(s: &CommandState) -> bool {
@@ -1214,6 +1236,39 @@ pub const COMMANDS: &[Command] = &[
         has_document,
         None,
         Action::FitWidth,
+    ),
+    cmd(
+        "tool.snapshot",
+        "tool.snapshot",
+        "snapshot",
+        Tab::View,
+        "group.view_tools",
+        None,
+        has_document,
+        Some(is_snapshot_tool),
+        Action::SnapshotTool,
+    ),
+    cmd(
+        "tool.zoom",
+        "tool.zoom",
+        "zoom_area",
+        Tab::View,
+        "group.view_tools",
+        None,
+        has_document,
+        Some(is_zoom_tool),
+        Action::ZoomTool,
+    ),
+    cmd(
+        "view.loupe",
+        "view.loupe",
+        "loupe",
+        Tab::View,
+        "group.view_tools",
+        None,
+        has_document,
+        Some(has_loupe),
+        Action::Loupe,
     ),
     cmd(
         "view.single_page",

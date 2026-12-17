@@ -34,6 +34,9 @@ impl App {
             stamp: self.cfg.tool == "stamp",
             link_tool: self.cfg.tool == "link",
             link_borders: self.cfg.link_borders,
+            snapshot_tool: self.cfg.tool == "snapshot",
+            zoom_tool: self.cfg.tool == "zoom",
+            loupe: self.loupe.is_open(),
             can_save: self
                 .doc()
                 .is_some_and(|d| d.edit.unsaved() && !self.saving.busy(d.id)),
@@ -104,6 +107,9 @@ impl App {
             Action::RecentFiles => {}
             Action::ZoomIn => self.step_zoom(true),
             Action::ZoomOut => self.step_zoom(false),
+            Action::SnapshotTool => self.set_tool("snapshot"),
+            Action::ZoomTool => self.set_tool("zoom"),
+            Action::Loupe => self.toggle_loupe(),
             Action::ActualSize => self.set_zoom_mode(ZoomMode::Percent(100.0)),
             Action::FitPage => self.set_zoom_mode(ZoomMode::FitPage),
             Action::FitWidth => self.set_zoom_mode(ZoomMode::FitWidth),

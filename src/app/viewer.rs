@@ -319,6 +319,7 @@ impl App {
             .unwrap_or_default();
         let link_borders = self.cfg.link_borders;
         let crop_open = self.crop_win.is_open();
+        let snapshot_dpi = self.cfg.snapshot_dpi;
         let editor = &mut self.typing.editor;
         let form_look = forms::FormLook {
             highlight: self.cfg.highlight_fields,
@@ -447,6 +448,7 @@ impl App {
                     stamp: stamp.as_ref(),
                     locked,
                     commands: &commands,
+                    snapshot_dpi,
                 },
             );
             search::text_layer(doc, ui, &on_screen_pages, tool.uses_text(), pdf);
@@ -567,6 +569,13 @@ impl App {
             Some(tools::ToolAction::LinkWindow { key, page, rect }) => {
                 self.open_link_window(key, page, rect)
             }
+            Some(tools::ToolAction::SnapshotDrawn { page, rect }) => {
+                self.snapshot_drawn(ui.ctx(), page, rect)
+            }
+            Some(tools::ToolAction::SnapshotDpi(dpi)) => self.set_snapshot_dpi(dpi),
+            Some(tools::ToolAction::SnapshotSave) => self.save_snapshot(),
+            Some(tools::ToolAction::ZoomToRect { page, rect }) => self.zoom_to_rect(page, rect),
+            Some(tools::ToolAction::ZoomStep { at, up }) => self.zoom_step_at(ui.ctx(), at, up),
             None => {}
         }
     }

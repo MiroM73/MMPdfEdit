@@ -60,6 +60,8 @@ pub(in crate::app) struct ToolSettings<'a> {
     pub locked: bool,
     /// What the commands of the registry may look at (for the page menu).
     pub commands: &'a crate::commands::CommandState,
+    /// The resolution of the Snapshot tool (#115).
+    pub snapshot_dpi: u32,
 }
 
 /// Which menu a right click opened (kept until the menu is closed).
@@ -82,6 +84,8 @@ const PAGE_MENU: &[Option<Action>] = &[
     None,
     Some(Action::HandTool),
     Some(Action::SelectTextTool),
+    Some(Action::SnapshotTool),
+    Some(Action::ZoomTool),
     None,
     Some(Action::SelectAll),
     Some(Action::SelectPage),
@@ -171,6 +175,13 @@ pub(in crate::app) fn tool_layer(
             .and_then(|at| doc.links.at(at))
             .map(|link| crate::app::links::describe(&link.target));
     }
+    // The view and the page under the pointer: where the Zoom tool zooms, what the loupe shows
+    // (#115). The last page the pointer was over stays while it is elsewhere.
+    doc.view_rect = ui.clip_rect();
+    let hover = response.hover_pos().and_then(|pos| under(pages, pos));
+    if hover.is_some() {
+        doc.hover = hover;
+    }
     let (text, selection, caret, edit, sizes, listed) = doc.tool_state();
     let locked = settings.locked;
     let mut ctx = ToolContext {
@@ -186,6 +197,7 @@ pub(in crate::app) fn tool_layer(
         stamp: settings.stamp,
         locked,
         listed,
+        snapshot_dpi: settings.snapshot_dpi,
     };
     // A document being printed must not change.
     let blocked = locked && tool.changes_document();
@@ -204,7 +216,6 @@ pub(in crate::app) fn tool_layer(
             }
         }
     }
-    let hover = response.hover_pos().and_then(|pos| under(pages, pos));
     let scale = pages.first().map_or(1.0, |p| p.scale);
     if response.hovered()
         && let Some(target) = &over_link
@@ -353,7 +364,7 @@ fn comment_overlay(
 /// The pointer events of this frame, in the order of [`PointerKind`].
 fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> Vec<PointerEvent> {
     let mut events = Vec::new();
-    let shift = ui.input(|i| i.modifiers.shift);
+    let (shift, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
     let scale = pages.first().map_or(1.0, |p| p.scale);
     // Where the button went down, not where the pointer is when the frame is handled: a quick
     // drag has moved on by then, and a drag from the first character of a line would start at the
@@ -369,6 +380,7 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
             kind: PointerKind::Press,
             at: under(pages, pos),
             shift,
+            alt,
             scale,
         });
     }
@@ -380,6 +392,7 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
             kind: PointerKind::DoubleClick,
             at: here,
             shift,
+            alt,
             scale,
         });
     } else if response.clicked() {
@@ -387,6 +400,7 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
             kind: PointerKind::Click,
             at: here,
             shift,
+            alt,
             scale,
         });
     } else if response.dragged() {
@@ -399,6 +413,7 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
             kind: PointerKind::Drag,
             at,
             shift,
+            alt,
             scale,
         });
     }
@@ -407,6 +422,7 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
             kind: PointerKind::Release,
             at: here,
             shift,
+            alt,
             scale,
         });
     }

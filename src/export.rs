@@ -147,8 +147,7 @@ impl PageImage {
         }
     }
 
-    /// The RGB bytes, row after row (read by the OCR engine of Windows and by the tests).
-    #[cfg(any(windows, test))]
+    /// The RGB bytes, row after row (read by the OCR engine of Windows, the clipboard and the tests).
     pub fn rgb(&self) -> &[u8] {
         &self.rgb
     }
