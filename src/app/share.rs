@@ -145,28 +145,19 @@ impl App {
         }
     }
 
+    /// Yes / No / Cancel with the meaning in the text: the Windows message box of `rfd` shows its
+    /// own Yes / No / Cancel and ignores custom button labels (seen in the running program).
     fn ask_what_to_send(&self, name: &str) -> Send {
-        let (saved, changes, cancel) = (
-            t!("share.mail.send_saved"),
-            t!("share.mail.send_changes"),
-            t!("share.mail.cancel"),
-        );
         let answer = crate::modal::message(
             rfd::MessageDialog::new()
                 .set_level(rfd::MessageLevel::Info)
                 .set_title(t!("share.mail.title"))
                 .set_description(t!("share.mail.unsaved", file = name))
-                .set_buttons(rfd::MessageButtons::YesNoCancelCustom(
-                    saved.clone(),
-                    changes.clone(),
-                    cancel,
-                )),
+                .set_buttons(rfd::MessageButtons::YesNoCancel),
         );
         match answer {
-            rfd::MessageDialogResult::Custom(c) if c == saved => Send::Saved,
-            rfd::MessageDialogResult::Custom(c) if c == changes => Send::WithChanges,
-            rfd::MessageDialogResult::Yes => Send::Saved,
-            rfd::MessageDialogResult::No => Send::WithChanges,
+            rfd::MessageDialogResult::Yes => Send::WithChanges,
+            rfd::MessageDialogResult::No => Send::Saved,
             _ => Send::Cancel,
         }
     }

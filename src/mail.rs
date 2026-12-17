@@ -15,6 +15,8 @@ use std::time::{Duration, SystemTime};
 #[derive(Debug)]
 pub enum MailError {
     /// The user closed the mail window or login without sending (not an error to tell about).
+    /// Only MAPI reports it (`xdg-email` returns at once).
+    #[cfg_attr(not(windows), allow(dead_code))]
     Cancelled,
     /// MAPI or `xdg-email` is not there, or no mail program is set up; the code of the call.
     NoClient(u32),
@@ -133,7 +135,6 @@ mod imp {
     unsafe extern "system" {
         fn LoadLibraryW(name: *const u16) -> *mut c_void;
         fn GetProcAddress(module: *mut c_void, name: *const u8) -> *mut c_void;
-        fn FreeLibrary(module: *mut c_void) -> i32;
     }
 
     /// NUL-terminated UTF-16.
@@ -229,8 +230,8 @@ mod imp {
                 other => Err(MailError::NoClient(other)),
             }
         };
-        // SAFETY: the library was loaded above and nothing from it is used any more.
-        unsafe { FreeLibrary(module) };
+        // mapi32.dll stays loaded: some mail clients keep threads of their own running in this
+        // process after `MAPISendMailW` returns, and unloading their code under them would crash.
         result
     }
 }
