@@ -541,8 +541,10 @@ pub fn block_end(items: &[GenItem], i: usize) -> usize {
 /// Moves the block of row `from` (the row and its deeper rows below it) so that it sits before
 /// the row `to` of the current list (`to == len` appends) and its first row gets `level`; the
 /// rows of the block keep their distance from it. The level is limited to one deeper than the row
-/// above the new place (0 at the top). Returns false (nothing changed) when `to` lies inside the
-/// block itself or the move changes nothing.
+/// above the new place. Rows outside the block keep their levels: the generator's first row need
+/// not be level 0 (e.g. with the title left out), and forcing levels there would turn siblings
+/// into parent and child. Returns false (nothing changed) when `to` lies inside the block itself
+/// or the move changes nothing.
 pub fn move_block(items: &mut Vec<GenItem>, from: usize, to: usize, level: usize) -> bool {
     if from >= items.len() || to > items.len() {
         return false;
@@ -554,18 +556,14 @@ pub fn move_block(items: &mut Vec<GenItem>, from: usize, to: usize, level: usize
     let before = items.clone();
     let block: Vec<GenItem> = items.drain(from..end).collect();
     let at = if to >= end { to - block.len() } else { to };
-    let max = if at == 0 { 0 } else { items[at - 1].level + 1 };
-    let new = level.min(max);
+    let new = match at.checked_sub(1) {
+        Some(above) => level.min(items[above].level + 1),
+        None => level,
+    };
     let root = block[0].level;
     for (k, mut row) in block.into_iter().enumerate() {
         row.level = row.level - root + new;
         items.insert(at + k, row);
-    }
-    // The rows below keep at most one level more than the row above them.
-    let mut prev = None;
-    for row in items.iter_mut() {
-        row.level = row.level.min(prev.map_or(0, |p: usize| p + 1));
-        prev = Some(row.level);
     }
     let changed = items.iter().zip(&before).any(|(a, b)| a.level != b.level)
         || items

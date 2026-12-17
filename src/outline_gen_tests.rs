@@ -426,3 +426,22 @@ fn move_block_keeps_the_levels_valid() {
     assert!(move_to(&mut items, 2, 0, Zone::Before));
     assert!(items[0].level == 0 && items.iter().skip(1).all(|i| i.level <= 1));
 }
+
+#[test]
+fn a_move_leaves_the_other_rows_as_they_are() {
+    // The generator's first row need not be level 0 (title left out): seen in the running program.
+    let mut items = rows(&[("P", 2), ("A", 2), ("S", 1)]);
+    assert!(move_to(&mut items, 2, 0, Zone::Before));
+    assert_eq!(shape(&items), expect(&[("S", 2), ("P", 2), ("A", 2)]));
+    // Three siblings in the new order, not a chain.
+    let tree = to_tree(&items);
+    assert_eq!(tree.len(), 3);
+    assert!(tree.iter().all(|n| n.children.is_empty()));
+    // Taking a block out does not re-level the rows after it.
+    let mut items = rows(&[("A", 0), ("a", 1), ("x", 0), ("y", 1), ("z", 1)]);
+    assert!(move_to(&mut items, 0, 4, Zone::After));
+    assert_eq!(
+        shape(&items),
+        expect(&[("x", 0), ("y", 1), ("z", 1), ("A", 1), ("a", 2)])
+    );
+}
