@@ -278,7 +278,10 @@ HDC printing and page handles).
 - **Ribbon** (`app/ribbon.rs`): a top panel under the menu bar and the document tabs. Tab row = all 12
   `commands::Tab`s; the body shows the groups of the selected tab, built from `COMMANDS` (commands with that
   `tab`, grouped by `group` in registry order, large buttons = icon above the label). Disabled commands are
-  greyed, state commands (`checked`) are highlighted, the tooltip shows the label and the shortcut. A tab
+  greyed, state commands (`checked`) are highlighted, the tooltip shows the label and the shortcut. A label takes
+  at most two lines (`LABEL_ROWS`, `TextWrapping::max_rows`); `fit_label_width` first widens the button in 4 px steps
+  up to 1.5× (`MAX_GROW`) so the label fits, and a label that still does not fit ends in `…` with the full label in
+  the tooltip (#142). Every command has an icon (test `every_command_has_an_icon`, #139). A tab
   without commands shows a note (its commands come with their features). Double click on a tab or the arrow
   at the right collapses the ribbon to the tab row. `Config::ribbon_tab` / `ribbon_collapsed` are remembered.
   A new feature only adds a row to the registry (with an icon id) and appears in the menu and the ribbon.
@@ -594,9 +597,11 @@ HDC printing and page handles).
   keeps another program (its `UserChoice` cannot be replaced) the message says so and the Windows settings page is
   opened; the state is re-read every 2 s while the window is open; a warning is shown when running elevated.
   The window title is `window_title` (program first, then the active document).
-  code free of `cfg`. `src/app/dialogs/assoc.rs` is the tool window (`Config::assoc_window`); the command is
+  `src/app/dialogs/assoc.rs` is the tool window (`Config::assoc_window`); the command is
   `help.default_app` (enabled on Windows only). The registry test works in `HKCU\Software\MMPdfEditTest-<pid>` and
-  removes it.
+  removes it. The status of an extension is a short label in the `assoc_grid`; the path of *another copy of MM
+  PdfEdit* is a wrapping label on its own line under the grid (path also in the tooltip) – a wrapping label inside a
+  `Grid` cell gets almost no wrap width, because a grid column is measured from the previous frame (#153).
 
 ## Updates (issue #42)
 
@@ -1533,6 +1538,11 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   eight handles, the points keep their place in it). A new drawing is not picked, or the next stroke would move it.
 - **Eraser** (`EraserTool`, `DocEdit::erase_*`): the drawings the pointer passes over are collected (the path between
   two positions is walked every 2 pt) and deleted together on release, as one group.
+  The eraser needs the edit session at its first press (#134): while it is the tool, `App::prepare_for_eraser`
+  (frame loop, after `open_active_tab`) starts preparing the session of the active document (no message, no
+  repaint; a no-op once started or failed). A drag that still comes before the session is ready keeps its path in
+  `Erasing::waiting` (thinned to 2 pt, plus whether the button went up); `DocEdit::ready` replays it through the
+  normal marking (`erase_replay`) and deletes as one step; `DocEdit::fail` drops it.
 - Not done: joining quick strokes into one annotation and pen pressure (both optional in the issue).
 
 ## Stamps and images (issue #99)

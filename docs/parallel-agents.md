@@ -59,6 +59,9 @@ Every brief is complete on its own (the worker starts cold):
 1. Review each diff (`git diff <base> <branch>`). Small, non-UI issues: a short read of the diff.
    Bigger ones: a careful review; findings go back to the worker (`SendMessage`) or are fixed by the
    coordinator.
+   The worktrees branch off **`origin/master`**, not the local `master`: review with
+   `git show <commit>` (or `git diff <merge-base> <branch>`), a diff against `master` shows unpushed
+   commits as reverted. Push before a run when possible.
 2. `git cherry-pick` the commits onto `master` (linear history), then once for the whole batch:
    `cargo fmt --check`, clippy, `cargo test -q`.
 3. **UI verification once per batch**, not per issue: one build, one backup of
