@@ -350,3 +350,79 @@ fn the_tree_and_the_level_edits() {
     outdent(&mut items, 1);
     assert_eq!(items[1].level, 1);
 }
+
+fn rows(spec: &[(&str, usize)]) -> Vec<GenItem> {
+    spec.iter()
+        .map(|(t, l)| GenItem {
+            title: (*t).into(),
+            page: 0,
+            y: 0.0,
+            level: *l,
+            keep: true,
+            verified: true,
+        })
+        .collect()
+}
+
+fn shape(items: &[GenItem]) -> Vec<(String, usize)> {
+    items.iter().map(|i| (i.title.clone(), i.level)).collect()
+}
+
+fn expect(spec: &[(&str, usize)]) -> Vec<(String, usize)> {
+    spec.iter().map(|(t, l)| ((*t).to_string(), *l)).collect()
+}
+
+#[test]
+fn move_block_takes_the_sub_rows_along() {
+    let mut items = rows(&[("A", 0), ("a", 1), ("B", 0), ("b", 1), ("C", 0)]);
+    // The last row to the top.
+    assert!(move_to(&mut items, 4, 0, Zone::Before));
+    assert_eq!(
+        shape(&items),
+        expect(&[("C", 0), ("A", 0), ("a", 1), ("B", 0), ("b", 1)])
+    );
+    // The first row to the end, after the block of B.
+    assert!(move_to(&mut items, 0, 3, Zone::After));
+    assert_eq!(
+        shape(&items),
+        expect(&[("A", 0), ("a", 1), ("B", 0), ("b", 1), ("C", 0)])
+    );
+    // A block with its child into another row: one level deeper, children shift too.
+    assert!(move_to(&mut items, 0, 4, Zone::Into));
+    assert_eq!(
+        shape(&items),
+        expect(&[("B", 0), ("b", 1), ("C", 0), ("A", 1), ("a", 2)])
+    );
+}
+
+#[test]
+fn move_block_refuses_its_own_subtree_and_no_ops() {
+    let mut items = rows(&[("A", 0), ("a", 1), ("aa", 2), ("B", 0)]);
+    let before = shape(&items);
+    assert!(!move_to(&mut items, 0, 0, Zone::Before));
+    assert!(!move_to(&mut items, 0, 2, Zone::Into));
+    assert!(!move_to(&mut items, 1, 2, Zone::After));
+    assert!(!move_to(&mut items, 0, 3, Zone::Before), "same place");
+    assert!(!move_block(&mut items, 0, 2, 1));
+    assert!(!move_to(&mut items, 9, 0, Zone::Before));
+    assert_eq!(shape(&items), before);
+}
+
+#[test]
+fn move_block_keeps_the_levels_valid() {
+    // A deep row to the top becomes a top row, the rows below it are tidied up.
+    let mut items = rows(&[("A", 0), ("a", 1), ("aa", 2), ("B", 0)]);
+    assert!(move_to(&mut items, 2, 0, Zone::Before));
+    assert_eq!(
+        shape(&items),
+        expect(&[("aa", 0), ("A", 0), ("a", 1), ("B", 0)])
+    );
+    // Into the row right above: an indent.
+    let mut items = rows(&[("A", 0), ("B", 0)]);
+    assert!(move_to(&mut items, 1, 0, Zone::Into));
+    assert_eq!(shape(&items), expect(&[("A", 0), ("B", 1)]));
+    // A block taken out from between rows: the row after it is not left too deep.
+    let mut items = rows(&[("A", 0), ("a", 1), ("x", 0), ("y", 1)]);
+    assert!(move_to(&mut items, 2, 0, Zone::Before));
+    assert!(items[0].level == 0 && items.iter().skip(1).all(|i| i.level <= 1));
+}

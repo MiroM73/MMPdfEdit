@@ -854,6 +854,7 @@ bookmarks.gen_min_len = Shortest title:
 bookmarks.gen_skip_running = Leave out running headers and footers
 bookmarks.gen_skip_title = Leave out the title of the document
 bookmarks.gen_count = Bookmarks to add: {count}
+bookmarks.gen_drag = Drag to move the bookmark with its sub-bookmarks
 bookmarks.gen_page = Page
 bookmarks.gen_unverified = The page was not confirmed: the title was not found on it. Check it.
 bookmarks.gen_apply = Add Bookmarks

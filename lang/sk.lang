@@ -854,6 +854,7 @@ bookmarks.gen_min_len = Najkratší názov:
 bookmarks.gen_skip_running = Vynechať záhlavia a päty strán
 bookmarks.gen_skip_title = Vynechať názov dokumentu
 bookmarks.gen_count = Záložky na pridanie: {count}
+bookmarks.gen_drag = Presunúť záložku aj s jej podzáložkami
 bookmarks.gen_page = Strana
 bookmarks.gen_unverified = Strana nie je overená: názov sa na nej nenašiel. Skontroluj ju.
 bookmarks.gen_apply = Pridať záložky

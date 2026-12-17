@@ -522,6 +522,79 @@ pub fn outdent(items: &mut [GenItem], i: usize) {
     }
 }
 
+/// Where a dragged row lands relative to the row it is dropped on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Zone {
+    Before,
+    After,
+    /// As the last child.
+    Into,
+}
+
+/// The end (exclusive) of the block of row `i`: the row and the deeper rows right below it.
+pub fn block_end(items: &[GenItem], i: usize) -> usize {
+    let level = items.get(i).map_or(0, |r| r.level);
+    let rest = items.get(i + 1..).unwrap_or_default();
+    i + 1 + rest.iter().take_while(|r| r.level > level).count()
+}
+
+/// Moves the block of row `from` (the row and its deeper rows below it) so that it sits before
+/// the row `to` of the current list (`to == len` appends) and its first row gets `level`; the
+/// rows of the block keep their distance from it. The level is limited to one deeper than the row
+/// above the new place (0 at the top). Returns false (nothing changed) when `to` lies inside the
+/// block itself or the move changes nothing.
+pub fn move_block(items: &mut Vec<GenItem>, from: usize, to: usize, level: usize) -> bool {
+    if from >= items.len() || to > items.len() {
+        return false;
+    }
+    let end = block_end(items, from);
+    if to > from && to < end {
+        return false;
+    }
+    let before = items.clone();
+    let block: Vec<GenItem> = items.drain(from..end).collect();
+    let at = if to >= end { to - block.len() } else { to };
+    let max = if at == 0 { 0 } else { items[at - 1].level + 1 };
+    let new = level.min(max);
+    let root = block[0].level;
+    for (k, mut row) in block.into_iter().enumerate() {
+        row.level = row.level - root + new;
+        items.insert(at + k, row);
+    }
+    // The rows below keep at most one level more than the row above them.
+    let mut prev = None;
+    for row in items.iter_mut() {
+        row.level = row.level.min(prev.map_or(0, |p: usize| p + 1));
+        prev = Some(row.level);
+    }
+    let changed = items.iter().zip(&before).any(|(a, b)| a.level != b.level)
+        || items
+            .iter()
+            .zip(&before)
+            .any(|(a, b)| a.title != b.title || a.page != b.page || a.y != b.y);
+    if !changed {
+        *items = before;
+    }
+    changed
+}
+
+/// Drops the block of row `from` on row `onto`: before it, after its block, or as its last
+/// child. Dropping on the block itself is refused.
+pub fn move_to(items: &mut Vec<GenItem>, from: usize, onto: usize, zone: Zone) -> bool {
+    if from >= items.len() || onto >= items.len() {
+        return false;
+    }
+    if onto >= from && onto < block_end(items, from) {
+        return false;
+    }
+    let level = items[onto].level;
+    match zone {
+        Zone::Before => move_block(items, from, onto, level),
+        Zone::After => move_block(items, from, block_end(items, onto), level),
+        Zone::Into => move_block(items, from, block_end(items, onto), level + 1),
+    }
+}
+
 #[cfg(test)]
 #[path = "outline_gen_tests.rs"]
 mod tests;

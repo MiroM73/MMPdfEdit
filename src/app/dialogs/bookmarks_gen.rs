@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, channel};
 
 use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::*;
-use crate::outline_gen::{self, GenItem, Method, Options};
+use crate::outline_gen::{self, GenItem, Method, Options, Zone};
 use crate::panes::bookmarks_edit::BookmarkRequest;
 use crate::pdf::edit::PageState;
 use crate::pdf::service::CancelToken;
@@ -366,6 +366,9 @@ fn options_ui(ui: &mut egui::Ui, options: &mut Options, scan: bool) {
     }
 }
 
+/// The row being dragged and the end of its block (the row and the deeper rows below it).
+struct DraggedRow(usize, usize);
+
 /// The rows of the result: keep, the title (indented by level), the page and the buttons that
 /// move or indent it.
 fn items_ui(ui: &mut egui::Ui, items: &mut Vec<GenItem>, pages: usize) {
@@ -377,10 +380,23 @@ fn items_ui(ui: &mut egui::Ui, items: &mut Vec<GenItem>, pages: usize) {
         Delete,
     }
     let mut act: Option<(usize, Act)> = None;
+    let mut dropped: Option<(usize, usize, Zone)> = None;
     let count = items.len();
+    let ends: Vec<usize> = (0..count)
+        .map(|i| outline_gen::block_end(items, i))
+        .collect();
     for (i, item) in items.iter_mut().enumerate() {
-        ui.horizontal(|ui| {
+        let line = ui.horizontal(|ui| {
             ui.checkbox(&mut item.keep, "");
+            let grip = ui
+                .add(
+                    egui::Label::new("≡")
+                        .selectable(false)
+                        .sense(egui::Sense::drag()),
+                )
+                .on_hover_cursor(egui::CursorIcon::Grab)
+                .on_hover_text(t!("bookmarks.gen_drag"));
+            grip.dnd_set_drag_payload(DraggedRow(i, ends[i]));
             // The indentation comes out of the title, so the columns after it stay aligned.
             let indent = (item.level as f32 * 16.0).min(96.0);
             ui.add_space(indent);
@@ -414,6 +430,44 @@ fn items_ui(ui: &mut egui::Ui, items: &mut Vec<GenItem>, pages: usize) {
             button(ui, "→", "bookmarks.indent", Act::Indent);
             button(ui, "✕", "bookmarks.delete", Act::Delete);
         });
+        // A row dragged over this one: the upper quarter puts it before the row, the lower
+        // quarter after it, the middle makes it the last child (as in the Bookmarks pane).
+        let rect = line.response.rect;
+        if let Some(dragged) = line.response.dnd_hover_payload::<DraggedRow>()
+            && dragged.0 != i
+            && let Some(pos) = ui.ctx().pointer_interact_pos()
+        {
+            let t = (pos.y - rect.top()) / rect.height().max(1.0);
+            let zone = if t < 0.25 {
+                Zone::Before
+            } else if t > 0.75 {
+                Zone::After
+            } else {
+                Zone::Into
+            };
+            // Over its own block nothing can be dropped, so nothing is drawn either.
+            if i < dragged.0 || i >= dragged.1 {
+                let stroke = egui::Stroke::new(2.0, ui.visuals().selection.stroke.color);
+                match zone {
+                    Zone::Before => {
+                        ui.painter().hline(rect.x_range(), rect.top(), stroke);
+                    }
+                    Zone::After => {
+                        ui.painter().hline(rect.x_range(), rect.bottom(), stroke);
+                    }
+                    Zone::Into => {
+                        ui.painter()
+                            .rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Inside);
+                    }
+                }
+                if line.response.dnd_release_payload::<DraggedRow>().is_some() {
+                    dropped = Some((dragged.0, i, zone));
+                }
+            }
+        }
+    }
+    if let Some((from, onto, zone)) = dropped {
+        outline_gen::move_to(items, from, onto, zone);
     }
     match act {
         Some((i, Act::Up)) if i > 0 => items.swap(i, i - 1),
