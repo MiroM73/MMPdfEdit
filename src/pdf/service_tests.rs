@@ -21,6 +21,7 @@ fn spec(doc: DocId, page: usize, w: u32, h: u32) -> RenderSpec {
         tile: Tile { x: 0, y: 0, w, h },
         dark: Default::default(),
         revision: 0,
+        turn: crate::pageview::Turn::R0,
     }
 }
 

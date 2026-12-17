@@ -158,6 +158,9 @@ pub struct RenderSpec {
     /// Counts the changes of the page (editing, #12): a tile of an older revision shows the page
     /// as it was. The engine ignores it; it keeps the caches of the UI apart.
     pub revision: u32,
+    /// Rotate View (#113): the page is rendered turned clockwise; `width` x `height` and `tile` are
+    /// then of the turned page. Only the viewer turns; print, thumbnails, exports keep `R0`.
+    pub turn: crate::pageview::Turn,
 }
 
 /// A rendered page or tile: tightly packed RGBA, row after row, straight alpha.

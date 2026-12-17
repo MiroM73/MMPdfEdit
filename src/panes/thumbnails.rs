@@ -91,6 +91,7 @@ fn thumb_spec(doc: DocId, page: usize, width_px: u32, height_px: u32, revision: 
         // The thumbnails stay as the paper looks.
         dark: Default::default(),
         revision,
+        turn: crate::pageview::Turn::R0,
     }
 }
 

@@ -7,10 +7,12 @@
 use std::collections::HashSet;
 
 use crate::app::document::MAX_PENDING_TILES;
+use crate::app::rotateview::{paint_turned, view_place};
 use crate::app::*;
+use crate::pageview::{PageTransform, turned_sizes};
 use crate::panes::PaneState;
 use crate::pdf::service::Priority;
-use crate::pdf::{RenderSpec, Tile};
+use crate::pdf::{PageSize, RenderSpec, Tile};
 use crate::previews;
 use crate::tools;
 use crate::view::{self, Layout, PAGE_GAP, ZOOM_MAX, ZOOM_MIN, ZoomMode};
@@ -133,17 +135,25 @@ impl App {
         let stamp = self.stamp_choice();
         let cover = self.cfg.two_page_cover;
         let two_pages = view_mode.two_pages();
+        let turn = self.view_turn();
         let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
             return;
         };
+        // Rotate View (#113): the zoom, the layout and the renders work with the pages as they are
+        // seen; `doc.pages` (upright) only with the page <-> screen transform and the previews.
+        let sizes = turned_sizes(&doc.pages, turn);
         let percent =
-            view::effective_percent(zoom_mode, &doc.pages, view_mode, doc.current, cover, avail);
+            view::effective_percent(zoom_mode, &sizes, view_mode, doc.current, cover, avail);
 
         // A requested page change, resolved here because the layout is known now.
-        let new_layout = |pages: &[crate::pdf::PageSize], current| {
-            Layout::new(pages, view_mode, current, cover, percent, ppp, avail.x)
+        let new_layout =
+            |current| Layout::new(&sizes, view_mode, current, cover, percent, ppp, avail.x);
+        let mut layout = new_layout(doc.current);
+        // The transform of a page in the coordinates of the scrolled content.
+        let placed = |size: PageSize, prect: egui::Rect| {
+            let scale = prect.width() / turn.turned(size).width.max(1.0);
+            PageTransform::new(size, turn, scale, prect.min)
         };
-        let mut layout = new_layout(&doc.pages, doc.current);
         // A hit to show: its page and position are known once the text of the page is here.
         let reveal = doc.take_reveal().or_else(|| doc.goto_point.take());
         // A link or Back / Forward: a point at the top left of the view (#93).
@@ -164,7 +174,7 @@ impl App {
             doc.current = target;
             if !view_mode.scrolls() {
                 // One page or spread at a time: the one of the target.
-                layout = new_layout(&doc.pages, target);
+                layout = new_layout(target);
             }
             // The top of the row: in a row of two pages a lower page is centred in it.
             let mut y = layout.row_top(target).map_or(0.0, |top| top - PAGE_GAP);
@@ -177,26 +187,20 @@ impl App {
                 && let Some(prect) = layout.page_rect(target)
             {
                 // Put the hit in the upper third of the view (and in view sideways).
-                let scale = prect.width() / doc.pages[target].width.max(1.0);
-                let hx = prect.min.x + rx * scale;
-                let x = if hx < doc.scroll.x + 20.0 || hx > doc.scroll.x + avail.x - 60.0 {
-                    (hx - avail.x / 3.0).max(0.0)
+                let hit = placed(doc.pages[target], prect).to_screen(rx, ry);
+                let x = if hit.x < doc.scroll.x + 20.0 || hit.x > doc.scroll.x + avail.x - 60.0 {
+                    (hit.x - avail.x / 3.0).max(0.0)
                 } else {
                     doc.scroll.x
                 };
-                doc.jump = Some(egui::vec2(
-                    x,
-                    (prect.min.y + ry * scale - avail.y / 3.0).max(0.0),
-                ));
+                doc.jump = Some(egui::vec2(x, (hit.y - avail.y / 3.0).max(0.0)));
             }
             if let Some(p) = place
                 && let Some(prect) = layout.page_rect(target)
             {
-                let scale = prect.width() / doc.pages[target].width.max(1.0);
-                let x =
-                    p.x.map_or(doc.scroll.x, |x| (prect.min.x + x * scale).max(0.0));
-                let y =
-                    p.y.map_or(prect.min.y - PAGE_GAP, |y| prect.min.y + y * scale);
+                let (x, y) = placed(doc.pages[target], prect).scroll_to(p.x, p.y, p.upright, avail);
+                let x = x.map_or(doc.scroll.x, |x| x.max(0.0));
+                let y = y.unwrap_or(prect.min.y - PAGE_GAP);
                 doc.jump = Some(egui::vec2(x, y.max(0.0)));
             }
         } else if doc.percent > 0.0 && (doc.percent - percent).abs() > 0.01 {
@@ -264,7 +268,7 @@ impl App {
             doc.goto = Some(if edge > 0 { doc.pages.len() - 1 } else { 0 });
             ui.ctx().request_repaint();
         }
-        let mut turn = 0i32;
+        let mut flip = 0i32;
         let push = if key_dy != 0.0 { key_dy } else { wheel };
         if !view_mode.scrolls() && push != 0.0 && jumped_to.is_none() {
             let at_top = doc.scroll.y <= 0.5;
@@ -275,14 +279,14 @@ impl App {
                 }
                 doc.overscroll += push;
                 if doc.overscroll.abs() >= TURN_PUSH {
-                    turn = if push > 0.0 { 1 } else { -1 };
+                    flip = if push > 0.0 { 1 } else { -1 };
                     doc.overscroll = 0.0;
                 }
             } else {
                 doc.overscroll = 0.0;
             }
         }
-        if turn == 0
+        if flip == 0
             && (key_dx != 0.0 || key_dy != 0.0)
             && doc.jump.is_none()
             && jumped_to.is_none()
@@ -352,13 +356,19 @@ impl App {
                 let Some(prect) = layout.page_rect(page) else {
                     continue;
                 };
-                let (pw, ph) = view::page_pixels(doc.pages[page], percent, ppp);
+                // The page as it is seen (turned, #113): its tiles are of the turned page.
+                let (pw, ph) = view::page_pixels(sizes[page], percent, ppp);
                 let moved = prect.translate(origin);
                 let on_screen = egui::Rect::from_min_size(
                     egui::pos2(snap(moved.min.x), snap(moved.min.y)),
                     prect.size(),
                 );
-                on_screen_pages.push(search::PageOnScreen::new(page, on_screen, doc.pages[page]));
+                on_screen_pages.push(search::PageOnScreen::new(
+                    page,
+                    on_screen,
+                    doc.pages[page],
+                    turn,
+                ));
                 ui.painter().rect_filled(on_screen, 0.0, paper);
                 ui.painter().rect_stroke(
                     on_screen,
@@ -382,6 +392,7 @@ impl App {
                     tile,
                     dark,
                     revision,
+                    turn,
                 };
                 // Tiles of the page are still missing (after a zoom step, or scrolled to): the
                 // preview of the page and over it the cached tiles of other zooms stand in,
@@ -393,8 +404,9 @@ impl App {
                         Some(texture) => Some(texture),
                         None => thumb.and_then(|s| doc.pane.thumbs.get(&s)),
                     };
+                    // The previews and thumbnails are of the upright page: drawn turned.
                     if let Some(texture) = texture {
-                        paint_texture(ui, texture, on_screen);
+                        paint_turned(ui.painter(), texture.id(), on_screen, turn);
                     }
                     let stand_ins = view::placeholders(
                         doc.tiles.keys(),
@@ -403,6 +415,7 @@ impl App {
                         dark,
                         (pw, ph),
                         revision,
+                        turn,
                     );
                     for old in stand_ins {
                         let frac = view::tile_fractions(old.tile, old.width, old.height);
@@ -470,10 +483,7 @@ impl App {
                 let stroke = egui::Stroke::new(1.0, egui::Color32::from_rgb(40, 110, 230));
                 for p in &on_screen_pages {
                     for link in doc.links.on_page(p.page) {
-                        let r = egui::Rect::from_min_max(
-                            p.rect.min + egui::vec2(link.rect.x0, link.rect.y0) * p.scale,
-                            p.rect.min + egui::vec2(link.rect.x1, link.rect.y1) * p.scale,
-                        );
+                        let r = p.to_screen(&link.rect);
                         ui.painter()
                             .rect_stroke(r, 0.0, stroke, egui::StrokeKind::Inside);
                     }
@@ -504,12 +514,10 @@ impl App {
         // Where the top of the view is, for Back (#93).
         let top_page = layout.page_at(doc.scroll.y);
         if let Some(prect) = layout.page_rect(top_page) {
-            let scale = prect.width() / doc.pages[top_page].width.max(1.0);
-            doc.top = crate::pdf::links::ViewPlace {
-                page: top_page,
-                // Negative in the gap above the page, so Back returns to exactly this offset.
-                y: (doc.scroll.y - prect.min.y) / scale,
-            };
+            // Negative in the gap above the page, so Back returns to exactly this offset; in a
+            // turned view also the point at the top left (#113).
+            let view = egui::Rect::from_min_size(doc.scroll.to_pos2(), avail);
+            doc.top = view_place(top_page, doc.pages[top_page], turn, prect, view);
         }
         if let Some(target) = jumped_to {
             doc.sticky = Some((target, doc.scroll.y));
@@ -523,17 +531,17 @@ impl App {
                 }
             }
         }
-        if turn != 0 {
+        if flip != 0 {
             // By a spread in Two Pages (from either page of it).
             let target = view::step_spread(
                 doc.current,
-                turn as isize,
+                flip as isize,
                 doc.pages.len(),
                 two_pages,
                 cover,
             );
             if target != doc.current {
-                doc.to_bottom = turn < 0;
+                doc.to_bottom = flip < 0;
                 doc.goto = Some(target);
             }
         }
@@ -586,6 +594,8 @@ impl App {
             Some(tools::ToolAction::ZoomStep { at, up }) => self.zoom_step_at(ui.ctx(), at, up),
             None => {}
         }
+        // A turned view (#113) types no text: what began now is dropped, with a word why.
+        self.upright_typing_only();
     }
 }
 

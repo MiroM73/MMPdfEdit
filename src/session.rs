@@ -27,6 +27,8 @@ pub struct SessionEntry {
     /// View mode of the document, as `ViewMode::to_config`; empty (a session from before #112) =
     /// the default of the settings.
     pub view_mode: String,
+    /// Rotate View (#113), as `Turn::to_config` (degrees); 0 (also a session from before) = upright.
+    pub view_turn: u16,
 }
 
 impl Default for SessionEntry {
@@ -38,6 +40,7 @@ impl Default for SessionEntry {
             zoom_percent: 100.0,
             dark: "off".into(),
             view_mode: String::new(),
+            view_turn: 0,
         }
     }
 }
@@ -102,6 +105,7 @@ mod tests {
                 path: "a.pdf".into(),
                 page: 4,
                 view_mode: "two_pages".into(),
+                view_turn: 270,
                 ..Default::default()
             }],
             active: 0,
@@ -118,6 +122,7 @@ mod tests {
             loaded.tabs[0].view_mode, "",
             "an old session: the default view mode"
         );
+        assert_eq!(loaded.tabs[0].view_turn, 0, "an old session: upright");
         assert!(!loaded.running);
         std::fs::write(&file, "{ not json").unwrap();
         assert_eq!(Session::load_from(&file), Session::default());

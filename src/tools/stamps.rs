@@ -113,7 +113,7 @@ impl Tool for StampTool {
         let r = stamp.rect;
         if let (Some(min), Some(max)) = (corner(r.x0, r.y0), corner(r.x1, r.y1)) {
             painter.rect_stroke(
-                Rect::from_min_max(min, max),
+                Rect::from_two_pos(min, max),
                 0.0,
                 Stroke::new(1.0, accent),
                 egui::StrokeKind::Middle,

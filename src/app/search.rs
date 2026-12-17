@@ -13,6 +13,7 @@ use std::sync::atomic::AtomicUsize;
 
 use crate::app::document::DocView;
 use crate::app::*;
+use crate::pageview::{PageTransform, Turn};
 use crate::pdf::service::CancelToken;
 use crate::pdf::text::{Hit, MAX_HITS, Matcher, PageFound, PageText, SearchOptions, Snippet};
 use crate::pdf::{DocId, PageSize};
@@ -221,32 +222,45 @@ pub(in crate::app) fn want_text(
     }
 }
 
-/// Where a page is on the screen: page index, its rectangle and screen points per PDF point.
+/// Where a page is on the screen: page index, its (turned, #113) box and screen points per PDF
+/// point. Every page <-> screen mapping of the viewer goes through [`PageTransform`]; nothing adds
+/// page coordinates to `rect.min` itself, or a turned view would be missed.
 pub(in crate::app) struct PageOnScreen {
     pub page: usize,
     pub rect: egui::Rect,
     pub scale: f32,
+    transform: PageTransform,
 }
 
 impl PageOnScreen {
-    pub fn new(page: usize, rect: egui::Rect, size: PageSize) -> Self {
+    /// `rect`: the turned box on the screen; `size`: the page upright.
+    pub fn new(page: usize, rect: egui::Rect, size: PageSize, turn: Turn) -> Self {
+        let scale = rect.width() / turn.turned(size).width.max(1.0);
         Self {
             page,
             rect,
-            scale: rect.width() / size.width.max(1.0),
+            scale,
+            transform: PageTransform::new(size, turn, scale, rect.min),
         }
     }
 
-    pub fn to_page(&self, pos: egui::Pos2) -> (f32, f32) {
-        let v = (pos - self.rect.min) / self.scale;
-        (v.x, v.y)
+    /// The view is turned (text is not typed then, #113).
+    pub fn turned(&self) -> bool {
+        self.transform.turn != Turn::R0
     }
 
-    fn to_screen(&self, r: &crate::pdf::text::TextRect) -> egui::Rect {
-        egui::Rect::from_min_max(
-            self.rect.min + egui::vec2(r.x0, r.y0) * self.scale,
-            self.rect.min + egui::vec2(r.x1, r.y1) * self.scale,
-        )
+    pub fn to_page(&self, pos: egui::Pos2) -> (f32, f32) {
+        self.transform.to_page(pos)
+    }
+
+    /// A point of the page on the screen.
+    pub fn point_to_screen(&self, x: f32, y: f32) -> egui::Pos2 {
+        self.transform.to_screen(x, y)
+    }
+
+    /// A rectangle of the page on the screen.
+    pub fn to_screen(&self, r: &crate::pdf::text::TextRect) -> egui::Rect {
+        self.transform.rect_to_screen(r)
     }
 }
 

@@ -106,7 +106,11 @@ impl PageEditor {
         let Some(page) = pages.iter().find(|p| p.page == draft.note.page) else {
             return;
         };
-        let (origin, scale) = (page.rect.min, page.scale);
+        // egui cannot type turned text: the viewer ends the typing and says so (#113).
+        if page.turned() {
+            return;
+        }
+        let scale = page.scale;
         let Some(family) = self.family(ui.ctx(), &font) else {
             return;
         };
@@ -120,11 +124,8 @@ impl PageEditor {
         let lines = font.layout(&draft.note.text, size, draft.note.text_width());
         draft.note.rect = draft.note.grown_to(lines.len(), font.line_height(size));
         let visible = draft.visible_rect();
-        let to_screen = |x: f32, y: f32| origin + egui::vec2(x, y) * scale;
-        let outline = egui::Rect::from_min_max(
-            to_screen(visible.x0, visible.y0),
-            to_screen(visible.x1, visible.y1),
-        );
+        let to_screen = |x: f32, y: f32| page.point_to_screen(x, y);
+        let outline = page.to_screen(&visible);
         if let Some(callout) = draft.note.callout {
             let color = draft.note.border.map_or(draft.note.color, |b| b.color);
             let stroke = egui::Stroke::new(LINE * scale, on_paper(color, dark));

@@ -9,6 +9,7 @@ use std::ops::Range;
 
 use eframe::egui::{Rect, Vec2, pos2, vec2};
 
+use crate::pageview::Turn;
 use crate::pdf::dark::Dark;
 use crate::pdf::{DocId, PageSize, RenderSpec, Tile};
 
@@ -452,7 +453,8 @@ pub fn same_shape(width: u32, height: u32, now: (u32, u32)) -> bool {
 /// The cached tiles of the page (`doc`, `page`, `dark`) at other zooms, or of the page before its
 /// last change (another `revision`), that can stand in for the tiles of `now` while those render:
 /// the ones furthest from the current zoom first so that the closest are drawn last (on top), and
-/// of the same zoom the newest revision on top.
+/// of the same zoom the newest revision on top. Only tiles of the same turn of the view (#113): a
+/// tile of another turn shows another part of the page.
 pub fn placeholders<'a>(
     cached: impl Iterator<Item = &'a RenderSpec>,
     doc: DocId,
@@ -460,12 +462,14 @@ pub fn placeholders<'a>(
     dark: Dark,
     now: (u32, u32),
     revision: u32,
+    turn: Turn,
 ) -> Vec<RenderSpec> {
     let mut found: Vec<RenderSpec> = cached
         .filter(|k| {
             k.doc == doc
                 && k.page == page
                 && k.dark == dark
+                && k.turn == turn
                 && ((k.width, k.height) != now || k.revision != revision)
                 && same_shape(k.width, k.height, now)
         })

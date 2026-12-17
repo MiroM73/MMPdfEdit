@@ -263,6 +263,7 @@ fn write_images(
                 tile,
                 dark: crate::pdf::dark::Dark::Off,
                 revision: 0,
+                turn: crate::pageview::Turn::R0,
             };
             pdf.render(spec, Priority::Normal);
             let bitmap = loop {
@@ -358,6 +359,7 @@ fn write_ocr(
                 tile,
                 dark: crate::pdf::dark::Dark::Off,
                 revision: 0,
+                turn: crate::pageview::Turn::R0,
             };
             pdf.render(spec, Priority::Normal);
             let bitmap = loop {

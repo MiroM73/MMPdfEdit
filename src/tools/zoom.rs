@@ -6,6 +6,7 @@
 use eframe::egui::{self, CursorIcon, Painter, Stroke, Vec2};
 
 use crate::editing::DocEdit;
+use crate::pageview::Turn;
 use crate::pdf::text::TextRect;
 use crate::tools::{
     PagePos, PageToScreen, PointerEvent, PointerKind, Tool, ToolAction, ToolContext,
@@ -24,17 +25,17 @@ pub fn fit_percent(width: f32, height: f32, view: Vec2) -> f32 {
 }
 
 /// The point of the page that goes to the top left of a view of `view` logical pixels so that
-/// `centre` (page points) is in the middle of it at `percent`.
-pub fn top_left_centred(centre: (f32, f32), view: Vec2, percent: f32) -> (f32, f32) {
-    let s = scale(percent);
-    (centre.0 - view.x / 2.0 / s, centre.1 - view.y / 2.0 / s)
+/// `centre` (page points) is in the middle of it at `percent`. In a view turned by `turn` (#113)
+/// the top left of the view is another side of the page.
+pub fn top_left_centred(centre: (f32, f32), view: Vec2, percent: f32, turn: Turn) -> (f32, f32) {
+    top_left_keeping(centre, view / 2.0, percent, turn)
 }
 
 /// The point of the page for the top left of the view so that `point` (page points) stays
 /// `offset` logical pixels from the top left of the view at `percent`.
-pub fn top_left_keeping(point: (f32, f32), offset: Vec2, percent: f32) -> (f32, f32) {
-    let s = scale(percent);
-    (point.0 - offset.x / s, point.1 - offset.y / s)
+pub fn top_left_keeping(point: (f32, f32), offset: Vec2, percent: f32, turn: Turn) -> (f32, f32) {
+    let back = turn.unrotate_vec(-offset) / scale(percent);
+    (point.0 + back.x, point.1 + back.y)
 }
 
 #[derive(Default)]
@@ -142,7 +143,7 @@ mod tests {
     fn the_rectangle_ends_up_in_the_middle() {
         let view = vec2(960.0, 720.0);
         let percent = 150.0;
-        let (x, y) = top_left_centred((300.0, 400.0), view, percent);
+        let (x, y) = top_left_centred((300.0, 400.0), view, percent, Turn::R0);
         // The middle of the view is at the top left plus half the view.
         let s = scale(percent);
         assert!((x + view.x / 2.0 / s - 300.0).abs() < 0.001);
@@ -151,9 +152,28 @@ mod tests {
 
     #[test]
     fn a_clicked_point_keeps_its_place_in_the_view() {
-        let (x, y) = top_left_keeping((300.0, 400.0), vec2(200.0, 100.0), 200.0);
+        let (x, y) = top_left_keeping((300.0, 400.0), vec2(200.0, 100.0), 200.0, Turn::R0);
         let s = scale(200.0);
         assert!((x + 200.0 / s - 300.0).abs() < 0.001);
         assert!((y + 100.0 / s - 400.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_turned_view_keeps_the_point_where_it_is_seen() {
+        use crate::pageview::PageTransform;
+        use crate::pdf::PageSize;
+        let size = PageSize {
+            width: 600.0,
+            height: 800.0,
+        };
+        let offset = vec2(200.0, 100.0);
+        let percent = 150.0;
+        for turn in [Turn::R0, Turn::R90, Turn::R180, Turn::R270] {
+            let (x, y) = top_left_keeping((300.0, 400.0), offset, percent, turn);
+            // With the top left of the view at (x, y), the point is `offset` away from it.
+            let at = PageTransform::new(size, turn, scale(percent), egui::Pos2::ZERO);
+            let seen = at.to_screen(300.0, 400.0) - at.to_screen(x, y);
+            assert!((seen - offset).length() < 0.01, "{turn:?}: {seen:?}");
+        }
     }
 }

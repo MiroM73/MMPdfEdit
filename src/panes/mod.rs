@@ -237,6 +237,7 @@ mod tests {
             },
             dark: Default::default(),
             revision: 0,
+            turn: crate::pageview::Turn::R0,
         }
     }
 

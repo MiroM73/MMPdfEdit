@@ -1,0 +1,166 @@
+//! Rotate View (#113): the pages of a document turned on the screen by quarter turns, the file not
+//! changed (Organize → Rotate Pages changes it). The turn belongs to the tab and is kept in the
+//! session; the maths is in `pageview.rs`, the viewer maps every page <-> screen position through
+//! it (`search::PageOnScreen`).
+//!
+//! egui cannot draw a text field turned, so text is typed only in the upright view: a form text
+//! field or a text box being typed in a turned view is dropped with a word in the status bar.
+
+use crate::app::*;
+use crate::pageview::PageTransform;
+use crate::pdf::PageSize;
+use crate::pdf::links::ViewPlace;
+
+impl App {
+    /// The turn of the active document (upright without one).
+    pub(in crate::app) fn view_turn(&self) -> Turn {
+        self.tabs.get(self.active).map_or(Turn::R0, |t| t.turn)
+    }
+
+    /// View → Rotate View: turns the active document's view to `turn`.
+    pub(in crate::app) fn set_view_turn(&mut self, turn: Turn) {
+        if self.view_turn() == turn {
+            return;
+        }
+        // What is being typed is kept: it is finished while the editor can still be shown.
+        self.finish_typing();
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        tab.turn = turn;
+        if let Some(doc) = tab.doc.as_mut() {
+            // Stay on the page that is shown (the layout changes completely).
+            doc.goto = Some(doc.current);
+        }
+    }
+
+    /// A text being typed in a turned view is dropped, once, with the reason in the status bar: a
+    /// form field (also one reached with Tab) is cancelled, a text box finished (a new, empty one
+    /// is dropped by that). Called every frame after the pages are shown.
+    pub(in crate::app) fn upright_typing_only(&mut self) {
+        if self.view_turn() == Turn::R0 {
+            return;
+        }
+        let Some(doc) = self.doc_mut() else { return };
+        let field = doc.edit.field_draft().is_some();
+        let typing = doc.edit.is_typing();
+        if !field && !typing {
+            return;
+        }
+        doc.edit.cancel_field();
+        doc.edit.finish_typing();
+        self.info(t!("view.rotate.upright_to_type"));
+    }
+}
+
+/// Where the view is on a page, for Back and for a bookmark or a link made here (#93, #94): `prect`
+/// is the turned box of the page and `view` the part of the content in view (both in the
+/// coordinates of the scrolled content). Upright, `y` is the page point at the top of the view;
+/// turned, it is the highest point of the page in view, and `exact` the one at its top left.
+pub(in crate::app) fn view_place(
+    page: usize,
+    size: PageSize,
+    turn: Turn,
+    prect: egui::Rect,
+    view: egui::Rect,
+) -> ViewPlace {
+    let scale = prect.width() / turn.turned(size).width.max(1.0);
+    let at = PageTransform::new(size, turn, scale.max(f32::MIN_POSITIVE), prect.min);
+    let y = [
+        view.left_top(),
+        view.right_top(),
+        view.right_bottom(),
+        view.left_bottom(),
+    ]
+    .map(|c| at.to_page(c).1)
+    .into_iter()
+    .fold(f32::INFINITY, f32::min);
+    ViewPlace {
+        page,
+        y,
+        exact: (turn != Turn::R0).then(|| at.to_page(view.min)),
+    }
+}
+
+/// Paints a picture of the upright page (a preview, a thumbnail) into the turned box `dest`.
+pub(in crate::app) fn paint_turned(
+    painter: &egui::Painter,
+    texture: egui::TextureId,
+    dest: egui::Rect,
+    turn: Turn,
+) {
+    let mut mesh = egui::Mesh::with_texture(texture);
+    let corners = [
+        (dest.left_top(), egui::pos2(0.0, 0.0)),
+        (dest.right_top(), egui::pos2(1.0, 0.0)),
+        (dest.right_bottom(), egui::pos2(1.0, 1.0)),
+        (dest.left_bottom(), egui::pos2(0.0, 1.0)),
+    ];
+    for (pos, fraction) in corners {
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos,
+            uv: turn.uv_at(fraction),
+            color: egui::Color32::WHITE,
+        });
+    }
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::document::DocTab;
+    use crate::view::{ViewMode, ZoomMode};
+
+    #[test]
+    fn a_new_tab_is_upright() {
+        let tab = DocTab::new("a.pdf".into(), ZoomMode::FitWidth, ViewMode::Continuous, 0);
+        assert_eq!(tab.turn, Turn::R0);
+    }
+
+    #[test]
+    fn the_place_in_view_is_found_at_every_turn() {
+        let size = PageSize {
+            width: 600.0,
+            height: 800.0,
+        };
+        let view = |x, y| egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(300.0, 200.0));
+        // Upright: the top of the view, nothing else (as before #113); 2 screen points per point.
+        let prect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(1200.0, 1600.0));
+        let p = view_place(3, size, Turn::R0, prect, view(50.0, 410.0));
+        assert_eq!((p.page, p.y, p.exact), (3, 200.0, None));
+        // Above the page (in the gap): negative, so Back returns to exactly there.
+        assert_eq!(view_place(3, size, Turn::R0, prect, view(0.0, 0.0)).y, -5.0);
+        // Turned by 90°: the box is 1600 x 1200; the top left of the view is a point near the
+        // left side of the page, the highest point of the page in view is at its right edge.
+        let prect = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(1600.0, 1200.0));
+        for turn in [Turn::R90, Turn::R180, Turn::R270] {
+            let prect = if turn.swaps() {
+                prect
+            } else {
+                egui::Rect::from_min_size(prect.min, egui::vec2(1200.0, 1600.0))
+            };
+            let v = view(410.0, 210.0);
+            let p = view_place(0, size, turn, prect, v);
+            let at = PageTransform::new(size, turn, 2.0, prect.min);
+            let (x, y) = p.exact.unwrap();
+            assert!(
+                (at.to_screen(x, y) - v.min).length() < 0.01,
+                "{turn:?}: exact"
+            );
+            let highest = [
+                v.left_top(),
+                v.right_top(),
+                v.right_bottom(),
+                v.left_bottom(),
+            ]
+            .map(|c| at.to_page(c).1);
+            assert!(
+                highest.iter().all(|&h| h >= p.y - 0.01),
+                "{turn:?}: highest"
+            );
+        }
+    }
+}

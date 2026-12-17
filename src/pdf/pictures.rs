@@ -217,10 +217,10 @@ pub(super) fn tile_rects(
     spec: &RenderSpec,
     boxes: &[PictureBox],
 ) -> Vec<PixelRect> {
-    let config = PdfRenderConfig::new().set_target_size(
-        i32::try_from(spec.width).unwrap_or(i32::MAX),
-        i32::try_from(spec.height).unwrap_or(i32::MAX),
-    );
+    // The same size and turn (#113) as the render of the tile.
+    let Ok(config) = super::pdfium::page_config(spec) else {
+        return Vec::new();
+    };
     let t = spec.tile;
     let pixel = |x: f32, y: f32| {
         page.points_to_pixels(PdfPoints::new(x), PdfPoints::new(y), &config)

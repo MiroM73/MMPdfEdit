@@ -7,6 +7,7 @@
 use crate::app::document::DocView;
 use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::*;
+use crate::pageview::PageTransform;
 use crate::view;
 
 /// The magnifications of the window.
@@ -59,6 +60,7 @@ impl App {
         let mut zoom = self.cfg.loupe_zoom;
         let active = self.active;
         let dark = self.tabs.get(active).map_or(Dark::Off, |t| t.dark);
+        let turn = self.view_turn();
         let doc = self.tabs.get_mut(active).and_then(|t| t.doc.as_mut());
         window.show(ctx, native, &spec, &mut state, |ui| {
             ui.horizontal(|ui| {
@@ -72,7 +74,7 @@ impl App {
             painter.rect_filled(response.rect, 0.0, egui::Color32::from_gray(90));
             match doc {
                 Some(doc) if doc.hover.is_some() => {
-                    paint(&painter, response.rect, doc, zoom, ppp, dark);
+                    paint(&painter, response.rect, doc, zoom, ppp, dark, turn);
                 }
                 _ => {
                     painter.text(
@@ -111,16 +113,20 @@ fn paint(
     zoom: f32,
     ppp: f32,
     dark: Dark,
+    turn: Turn,
 ) {
     let Some(at) = doc.hover else { return };
-    let Some(size) = doc.pages.get(at.page).copied() else {
+    let Some(upright) = doc.pages.get(at.page).copied() else {
         return;
     };
+    // The page as the view shows it (turned, #113): the tiles are of the turned page.
+    let size = turn.turned(upright);
     let percent = doc.percent;
     let (pw, ph) = view::page_pixels(size, percent, ppp);
     // The page in the loupe's logical pixels: its size and where its top left lies.
     let page_size = egui::vec2(pw as f32, ph as f32) / ppp * zoom;
-    let pointer = egui::vec2(at.x / size.width.max(1.0), at.y / size.height.max(1.0));
+    let seen = PageTransform::new(upright, turn, 1.0, egui::Pos2::ZERO).to_screen(at.x, at.y);
+    let pointer = egui::vec2(seen.x / size.width.max(1.0), seen.y / size.height.max(1.0));
     let origin = area.center() - egui::vec2(pointer.x * page_size.x, pointer.y * page_size.y);
     let painter = painter.with_clip_rect(area);
     painter.rect_filled(
@@ -142,7 +148,15 @@ fn paint(
         )
     };
     // Tiles of other zooms first (they stand in where the right ones are missing).
-    let stand_ins = view::placeholders(doc.tiles.keys(), doc.id, at.page, dark, (pw, ph), revision);
+    let stand_ins = view::placeholders(
+        doc.tiles.keys(),
+        doc.id,
+        at.page,
+        dark,
+        (pw, ph),
+        revision,
+        turn,
+    );
     for old in stand_ins {
         let rect = dest(old.tile, old.width, old.height);
         if rect.intersects(area)
@@ -163,6 +177,7 @@ fn paint(
             tile,
             dark,
             revision,
+            turn,
         };
         if let Some(texture) = doc.tiles.get(&spec) {
             painter.image(texture.id(), dest(tile, pw, ph), uv, egui::Color32::WHITE);

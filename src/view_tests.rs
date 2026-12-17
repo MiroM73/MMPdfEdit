@@ -259,6 +259,7 @@ fn spec(doc: DocId, page: usize, width: u32, dark: Dark) -> RenderSpec {
         },
         dark,
         revision: 0,
+        turn: crate::pageview::Turn::R0,
     }
 }
 
@@ -300,11 +301,25 @@ fn placeholders_are_the_other_zooms_of_that_page_furthest_first() {
         spec(doc, 4, 1000, Dark::Off),   // another page
         spec(other, 3, 1000, Dark::Off), // another document
     ];
-    let found = placeholders(cached.iter(), doc, 3, Dark::Off, (800, 1600), 0);
+    let found = placeholders(cached.iter(), doc, 3, Dark::Off, (800, 1600), 0, Turn::R0);
     let widths: Vec<u32> = found.iter().map(|k| k.width).collect();
     assert_eq!(widths, vec![400, 1500, 1000]);
     let dark = [spec(doc, 3, 1000, Dark::Invert)];
-    assert!(placeholders(dark.iter(), doc, 3, Dark::Off, (800, 1600), 0).is_empty());
+    assert!(placeholders(dark.iter(), doc, 3, Dark::Off, (800, 1600), 0, Turn::R0).is_empty());
+}
+
+#[test]
+fn placeholders_are_of_the_same_turn_of_the_view() {
+    // Turned by 180° the page has the same shape, but a tile shows another part of it (#113).
+    let upside_down = RenderSpec {
+        turn: Turn::R180,
+        ..spec(1, 3, 1000, Dark::Off)
+    };
+    let cached = [upside_down, spec(1, 3, 400, Dark::Off)];
+    let upright = placeholders(cached.iter(), 1, 3, Dark::Off, (800, 1600), 0, Turn::R0);
+    assert_eq!(upright.iter().map(|k| k.width).collect::<Vec<_>>(), [400]);
+    let turned = placeholders(cached.iter(), 1, 3, Dark::Off, (800, 1600), 0, Turn::R180);
+    assert_eq!(turned, [upside_down]);
 }
 
 #[test]
@@ -314,7 +329,7 @@ fn a_changed_page_shows_its_old_tiles_until_the_new_ones() {
         ..spec(1, 0, 800, Dark::Off)
     };
     let cached = [old(2), old(1), spec(1, 0, 400, Dark::Off)];
-    let found = placeholders(cached.iter(), 1, 0, Dark::Off, (800, 1600), 3);
+    let found = placeholders(cached.iter(), 1, 0, Dark::Off, (800, 1600), 3, Turn::R0);
     let drawn: Vec<(u32, u32)> = found.iter().map(|k| (k.width, k.revision)).collect();
     assert_eq!(drawn, [(400, 0), (800, 1), (800, 2)]);
 }

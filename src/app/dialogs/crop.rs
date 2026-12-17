@@ -160,11 +160,7 @@ impl CropDialog {
             let Some(keep) = self.keep(slot, (size.width, size.height)) else {
                 continue;
             };
-            let keep = egui::Rect::from_min_max(
-                p.rect.min + egui::vec2(keep.x0, keep.y0) * p.scale,
-                p.rect.min + egui::vec2(keep.x1, keep.y1) * p.scale,
-            )
-            .intersect(p.rect);
+            let keep = p.to_screen(&keep).intersect(p.rect);
             if !keep.is_positive() {
                 continue;
             }
@@ -434,6 +430,7 @@ impl App {
             tile: Tile { x: 0, y: 0, w, h },
             dark: Default::default(),
             revision: CROP_REVISION,
+            turn: crate::pageview::Turn::R0,
         };
         let token = self.pdf.render(spec, Priority::Normal);
         self.crop_dlg.asked = Some((spec, token));

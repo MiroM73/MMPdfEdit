@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use pdfium_render::prelude::*;
 
+use crate::pageview::Turn;
+
 #[cfg(windows)]
 use super::PrintId;
 
@@ -256,6 +258,22 @@ fn bookmark_item(
     item
 }
 
+/// How a page of `spec` is rendered: at its pixel size, turned by Rotate View (#113). PDFium turns
+/// the page into a bitmap of `spec.width` x `spec.height`, which is then the size of the turned
+/// page (the size is handed to `FPDF_RenderPageBitmap` as it is; the rotation is its `rotate`).
+pub(super) fn page_config(spec: &RenderSpec) -> Result<PdfRenderConfig, PdfError> {
+    let to_px = |v: u32| i32::try_from(v).map_err(|_| PdfError::Failed("page too large".into()));
+    let rotation = match spec.turn {
+        Turn::R0 => PdfPageRenderRotation::None,
+        Turn::R90 => PdfPageRenderRotation::Degrees90,
+        Turn::R180 => PdfPageRenderRotation::Degrees180,
+        Turn::R270 => PdfPageRenderRotation::Degrees270,
+    };
+    Ok(PdfRenderConfig::new()
+        .set_target_size(to_px(spec.width)?, to_px(spec.height)?)
+        .rotate(rotation, false))
+}
+
 /// A point of the user space of `page` in view coordinates (points, top left of the rotated page,
 /// y down): PDFium's page -> device conversion at 1/64 pt, as for the text.
 fn to_view(page: &PdfPage<'_>, x: PdfPoints, y: PdfPoints) -> Option<(f32, f32)> {
@@ -464,8 +482,7 @@ impl PdfBackend for PdfiumBackend {
         // tile falls into it (PDFium clips the rest and never allocates the whole page).
         let mut bitmap = PdfBitmap::empty(to_px(t.w)?, to_px(t.h)?, PdfBitmapFormat::BGRA)
             .map_err(|e| PdfError::Failed(e.to_string()))?;
-        let config = PdfRenderConfig::new()
-            .set_target_size(to_px(spec.width)?, to_px(spec.height)?)
+        let config = page_config(spec)?
             .set_origin(-to_px(t.x)?, -to_px(t.y)?)
             .set_clear_color(PdfColor::WHITE)
             .render_form_data(true);
@@ -966,6 +983,10 @@ pub(crate) fn page_labels(document: &PdfDocument) -> Vec<String> {
 mod ocr_tests;
 
 #[cfg(test)]
+#[path = "pdfium_turn_tests.rs"]
+mod turn_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::pdf::Tile;
@@ -1237,6 +1258,7 @@ trailer<</Root 1 0 R/Size 6>>
             tile: Tile { x: 0, y: 0, w, h },
             dark: Default::default(),
             revision: 0,
+            turn: crate::pageview::Turn::R0,
         };
         let bitmap = backend.render(&spec).unwrap();
         let red = bitmap
@@ -1324,6 +1346,7 @@ trailer<</Root 1 0 R/Size 9>>
                 tile: Tile { x: 0, y: 0, w, h },
                 dark: Default::default(),
                 revision: 0,
+                turn: crate::pageview::Turn::R0,
             };
             let bitmap = backend.render(&spec).unwrap();
             let count =
@@ -1510,6 +1533,7 @@ trailer<</Root 1 0 R/Size 9>>
                 },
                 dark: Default::default(),
                 revision: 0,
+                turn: crate::pageview::Turn::R0,
             };
             let t = std::time::Instant::now();
             let bmp = backend.render(&spec).unwrap();
@@ -1560,6 +1584,7 @@ trailer<</Root 1 0 R/Size 9>>
             },
             dark: Default::default(),
             revision: 0,
+            turn: crate::pageview::Turn::R0,
         };
         backend.render(&spec).unwrap();
         assert_eq!(backend.reopens, 0, "the old document is kept");
@@ -1587,6 +1612,7 @@ trailer<</Root 1 0 R/Size 9>>
             },
             dark: Default::default(),
             revision: 0,
+            turn: crate::pageview::Turn::R0,
         };
         // The normal limit is far away: nothing is reopened.
         backend.render(&spec).unwrap();
@@ -1683,6 +1709,7 @@ trailer<</Root 1 0 R/Size 6>>
             tile: Tile { x: 0, y: 0, w, h },
             dark: Default::default(),
             revision: 0,
+            turn: crate::pageview::Turn::R0,
         };
         let bmp = backend.render(&whole(1, 0, 200, 100)).unwrap();
         assert_eq!((bmp.width, bmp.height), (200, 100));
@@ -1862,6 +1889,7 @@ trailer<</Root 1 0 R/Size 7>>
                     tile,
                     dark,
                     revision: 0,
+                    turn: crate::pageview::Turn::R0,
                 })
                 .unwrap()
         };
@@ -2005,6 +2033,7 @@ trailer<</Root 1 0 R/Size 11>>
                     },
                     dark: Dark::KeepImages,
                     revision: 0,
+                    turn: crate::pageview::Turn::R0,
                 })
                 .unwrap()
         };
@@ -2090,6 +2119,7 @@ trailer<</Root 1 0 R/Size 12>>
                     },
                     dark: Dark::KeepImages,
                     revision: 0,
+                    turn: crate::pageview::Turn::R0,
                 })
                 .unwrap();
             let px = |x: usize, y: usize| b.rgba[(y * 200 + x) * 4..][..4].to_vec();
@@ -2111,6 +2141,7 @@ trailer<</Root 1 0 R/Size 12>>
                 },
                 dark: Dark::KeepImages,
                 revision: 0,
+                turn: crate::pageview::Turn::R0,
             })
             .unwrap();
         let px = |x: usize, y: usize| b.rgba[(y * 200 + x) * 4..][..4].to_vec();

@@ -129,11 +129,7 @@ fn neighbour(order: &[AnnotKey], from: AnnotKey, step: isize) -> Option<AnnotKey
 }
 
 fn screen_rect(page: &PageOnScreen, field: &Field) -> egui::Rect {
-    let r = field.rect;
-    egui::Rect::from_min_max(
-        page.rect.min + egui::vec2(r.x0, r.y0) * page.scale,
-        page.rect.min + egui::vec2(r.x1, r.y1) * page.scale,
-    )
+    page.to_screen(&field.rect)
 }
 
 /// What the editor over a field did this frame.
@@ -353,6 +349,10 @@ pub(in crate::app) fn layer(
             }
             let id = ui.scope_id().with(("form-field", doc.id, key));
             let drafted = doc.edit.field_draft().is_some_and(|d| d.key == key);
+            if drafted && page.turned() {
+                // egui cannot type turned text: the viewer drops the draft and says so (#113).
+                continue;
+            }
             if drafted {
                 let mut text = doc.edit.field_draft().map(|d| d.text.clone());
                 let Some(text) = text.as_mut() else {

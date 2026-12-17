@@ -153,7 +153,12 @@ pub fn is_pdf(path: &Path) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewPlace {
     pub page: usize,
+    /// The highest point of the page in view (upright: the top of the view). A bookmark or a link
+    /// made here leads to it.
     pub y: f32,
+    /// In a turned view (#113): the point of the page exactly at the top left of the view, so that
+    /// Back returns to the same place; `None` upright (`y` says it all then).
+    pub exact: Option<(f32, f32)>,
 }
 
 /// How many places Back keeps.
@@ -340,7 +345,11 @@ mod tests {
 
     #[test]
     fn back_and_forward_walk_the_jumps() {
-        let p = |page| ViewPlace { page, y: 0.0 };
+        let p = |page| ViewPlace {
+            page,
+            y: 0.0,
+            exact: None,
+        };
         let mut h = History::default();
         assert_eq!(h.back(p(0)), None);
         h.jumped(p(1)); // 1 -> 5

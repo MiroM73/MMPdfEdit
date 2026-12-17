@@ -306,7 +306,7 @@ pub(in crate::app) fn tool_overlay(
         pages
             .iter()
             .find(|p| p.page == at.page)
-            .map(|p| p.rect.min + egui::vec2(at.x, at.y) * p.scale)
+            .map(|p| p.point_to_screen(at.x, at.y))
     };
     tool.paint_overlay(ui.painter(), &to_screen, edit);
     comment_overlay(ui.painter(), &to_screen, edit, listed);
@@ -326,7 +326,8 @@ fn comment_overlay(
         let (Some(min), Some(max)) = (corner(r.x0, r.y0), corner(r.x1, r.y1)) else {
             return;
         };
-        let rect = egui::Rect::from_min_max(min, max).expand(2.0);
+        // Corners of the page: under a turned view (#113) they are other corners on the screen.
+        let rect = egui::Rect::from_two_pos(min, max).expand(2.0);
         if dashed {
             let points = [
                 rect.left_top(),
@@ -444,10 +445,16 @@ mod tests {
 
     #[test]
     fn the_nearest_page_takes_the_drag() {
-        let page = |page, top: f32| PageOnScreen {
-            page,
-            rect: egui::Rect::from_min_size(egui::pos2(0.0, top), egui::vec2(100.0, 200.0)),
-            scale: 1.0,
+        let page = |page, top: f32| {
+            PageOnScreen::new(
+                page,
+                egui::Rect::from_min_size(egui::pos2(0.0, top), egui::vec2(100.0, 200.0)),
+                crate::pdf::PageSize {
+                    width: 100.0,
+                    height: 200.0,
+                },
+                crate::pageview::Turn::R0,
+            )
         };
         let pages = [page(0, 0.0), page(1, 220.0)];
         let at = |y| nearest(&pages, egui::pos2(50.0, y)).map(|p| p.page);
@@ -456,6 +463,31 @@ mod tests {
         assert_eq!(at(215.0), Some(1));
         assert_eq!(at(900.0), Some(1));
         assert_eq!(nearest(&[], egui::pos2(0.0, 0.0)), None);
+    }
+
+    #[test]
+    fn a_click_on_a_turned_page_hits_what_is_drawn_there() {
+        // A 100 x 200 page turned clockwise (#113) is a 400 x 200 box at 2 screen points per point.
+        let page = PageOnScreen::new(
+            0,
+            egui::Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(400.0, 200.0)),
+            crate::pdf::PageSize {
+                width: 100.0,
+                height: 200.0,
+            },
+            crate::pageview::Turn::R90,
+        );
+        assert_eq!(page.scale, 2.0);
+        // The top left corner of the page is at the top right of the box.
+        let at = under(std::slice::from_ref(&page), egui::pos2(409.0, 21.0)).unwrap();
+        assert!(
+            (at.x - 0.5).abs() < 0.01 && (at.y - 0.5).abs() < 0.01,
+            "{at:?}"
+        );
+        // What is drawn for a point is where a click finds that point again.
+        let drawn = page.point_to_screen(30.0, 150.0);
+        let back = under(std::slice::from_ref(&page), drawn).unwrap();
+        assert!((back.x - 30.0).abs() < 0.01 && (back.y - 150.0).abs() < 0.01);
     }
 }
 

@@ -135,6 +135,9 @@ pub(in crate::app) struct DocTab {
     pub zoom: ZoomMode,
     /// Single page, continuous or two pages: each document has its own (#112).
     pub view: ViewMode,
+    /// Rotate View (#113): how the pages of this document are turned on the screen (the file is
+    /// not changed). A new document starts upright.
+    pub turn: Turn,
     /// Page to show once the document is open (restored session), 0-based.
     pub page: usize,
     /// Night reading of this document.
@@ -172,6 +175,7 @@ impl DocTab {
             error: None,
             zoom,
             view,
+            turn: Turn::R0,
             page,
             dark: Dark::Off,
             password: None,
@@ -353,7 +357,11 @@ impl DocView {
             copy_denied: false,
             links: Default::default(),
             history: Default::default(),
-            top: crate::pdf::links::ViewPlace { page: 0, y: 0.0 },
+            top: crate::pdf::links::ViewPlace {
+                page: 0,
+                y: 0.0,
+                exact: None,
+            },
             goto_place: None,
             outline_queued: None,
         }

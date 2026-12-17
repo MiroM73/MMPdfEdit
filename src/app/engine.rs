@@ -16,6 +16,7 @@ impl App {
             has_file: self.has_shareable_file(),
             view: self.view_mode(),
             two_page_cover: self.cfg.two_page_cover,
+            view_turned: self.view_turn() != Turn::R0,
             page: self.doc().map_or(0, |d| d.current),
             page_count: self.doc().map_or(0, |d| d.pages.len()),
             tab_count: self.tabs.len(),
@@ -120,6 +121,9 @@ impl App {
             Action::TwoPages => self.set_view_mode(ViewMode::TwoPages),
             Action::TwoPagesContinuous => self.set_view_mode(ViewMode::TwoPagesContinuous),
             Action::CoverPage => self.toggle_two_page_cover(),
+            Action::RotateViewCw => self.set_view_turn(self.view_turn().cw()),
+            Action::RotateViewCcw => self.set_view_turn(self.view_turn().ccw()),
+            Action::RotateViewReset => self.set_view_turn(Turn::R0),
             Action::DarkPages => self.toggle_dark_pages(),
             Action::DarkKeepImages => self.toggle_dark_keep_images(),
             Action::HighlightFields => {

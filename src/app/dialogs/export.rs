@@ -314,6 +314,7 @@ impl App {
             tile: job.strips[job.strip],
             dark: Dark::Off,
             revision: EXPORT_REVISION,
+            turn: crate::pageview::Turn::R0,
         };
         job.asked = true;
         self.pdf.render(spec, Priority::Normal);

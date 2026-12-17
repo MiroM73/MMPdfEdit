@@ -133,7 +133,12 @@ impl App {
         let Some(doc) = self.doc_mut() else { return };
         doc.history.jumped(doc.top);
         let (x, y) = at.unwrap_or((None, None));
-        doc.goto_place = Some(GotoPlace { page, x, y });
+        doc.goto_place = Some(GotoPlace {
+            page,
+            x,
+            y,
+            upright: true,
+        });
     }
 
     /// The bookmark / thumbnail panes jump to a page: Back returns from there too.
@@ -231,19 +236,29 @@ impl App {
 
 /// Show this place of a page in the next frame: the point `x` / `y` (view coordinates of the
 /// page; `None` = keep the scroll position across / the top of the page) at the top left.
+/// `upright`: the place comes from the file (a link, a bookmark) and means the top left of the
+/// upright page; in a turned view (#113) what follows it on the page is shown
+/// (`PageTransform::scroll_to`). Otherwise the point is put at the top left of the view as it is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::app) struct GotoPlace {
     pub page: usize,
     pub x: Option<f32>,
     pub y: Option<f32>,
+    pub upright: bool,
 }
 
 impl From<ViewPlace> for GotoPlace {
     fn from(p: ViewPlace) -> Self {
+        let (x, y) = match p.exact {
+            Some((x, y)) => (Some(x), y),
+            None => (None, p.y),
+        };
         Self {
             page: p.page,
-            x: None,
-            y: Some(p.y),
+            x,
+            y: Some(y),
+            // A place left in the upright view is its top: shown like a link in a turned one.
+            upright: p.exact.is_none(),
         }
     }
 }

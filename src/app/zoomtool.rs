@@ -17,9 +17,13 @@ impl App {
         if view_size.x < 1.0 || view_size.y < 1.0 {
             return;
         }
-        let percent = zoom::fit_percent(rect.x1 - rect.x0, rect.y1 - rect.y0, view_size);
+        let turn = self.view_turn();
+        // As it is seen: turned by 90° the rectangle's width is its height on the screen (#113).
+        let (w, h) = (rect.x1 - rect.x0, rect.y1 - rect.y0);
+        let (w, h) = if turn.swaps() { (h, w) } else { (w, h) };
+        let percent = zoom::fit_percent(w, h, view_size);
         let centre = ((rect.x0 + rect.x1) / 2.0, (rect.y0 + rect.y1) / 2.0);
-        let top_left = zoom::top_left_centred(centre, view_size, percent);
+        let top_left = zoom::top_left_centred(centre, view_size, percent, turn);
         self.show_zoomed(page, percent, top_left);
     }
 
@@ -40,7 +44,7 @@ impl App {
                 o.x >= 0.0 && o.y >= 0.0 && o.x <= view_rect.width() && o.y <= view_rect.height()
             })
             .unwrap_or(view_rect.size() / 2.0);
-        let top_left = zoom::top_left_keeping((at.x, at.y), offset, percent);
+        let top_left = zoom::top_left_keeping((at.x, at.y), offset, percent, self.view_turn());
         self.show_zoomed(at.page, percent, top_left);
     }
 
@@ -52,6 +56,7 @@ impl App {
                 page,
                 x: Some(x),
                 y: Some(y),
+                upright: false,
             });
         }
     }

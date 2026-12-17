@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use crate::app::*;
 use crate::export::{Format, PageImage};
+use crate::pageview::PageTransform;
 use crate::pdf::dark::Dark;
 use crate::pdf::service::Priority;
 use crate::pdf::text::TextRect;
@@ -20,6 +21,8 @@ pub(in crate::app) const SNAPSHOT_REVISION: u32 = u32::MAX - 4;
 struct Job {
     doc: DocId,
     page: usize,
+    /// The picture is of the page as it is seen: turned with the view (#113).
+    turn: Turn,
     plan: Plan,
     /// The bands of the area, and the one asked for now.
     bands: Vec<Tile>,
@@ -37,6 +40,7 @@ impl Job {
             tile: *self.bands.get(self.next)?,
             dark: Dark::Off,
             revision: SNAPSHOT_REVISION,
+            turn: self.turn,
         })
     }
 }
@@ -62,8 +66,19 @@ impl App {
             self.info(t!("snapshot.busy"));
             return;
         }
-        let Some((doc, size)) = self.doc().and_then(|d| Some((d.id, *d.pages.get(page)?))) else {
+        let Some((doc, upright)) = self.doc().and_then(|d| Some((d.id, *d.pages.get(page)?)))
+        else {
             return;
+        };
+        // What is seen is copied: in a turned view (#113) the area and the page turned with it.
+        let turn = self.view_turn();
+        let size = turn.turned(upright);
+        let seen = PageTransform::new(upright, turn, 1.0, egui::Pos2::ZERO).rect_to_screen(&rect);
+        let rect = TextRect {
+            x0: seen.min.x,
+            y0: seen.min.y,
+            x1: seen.max.x,
+            y1: seen.max.y,
         };
         let Some(plan) = snapshot::plan(
             size.width,
@@ -77,6 +92,7 @@ impl App {
         let job = Job {
             doc,
             page,
+            turn,
             plan,
             bands: snapshot::bands(plan.tile, snapshot::STRIP_PIXELS),
             next: 0,

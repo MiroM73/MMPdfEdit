@@ -192,7 +192,7 @@ impl Tool for EraserTool {
             let corner = |x, y| to_screen(PagePos { page, x, y });
             if let (Some(min), Some(max)) = (corner(r.x0, r.y0), corner(r.x1, r.y1)) {
                 painter.rect_stroke(
-                    Rect::from_min_max(min, max),
+                    Rect::from_two_pos(min, max),
                     2.0,
                     Stroke::new(1.5, Color32::from_rgb(220, 30, 30)),
                     egui::StrokeKind::Outside,
@@ -209,7 +209,8 @@ fn paint_shape(painter: &Painter, to_screen: PageToScreen<'_>, shape: &Shape) {
     let (Some(origin), Some(unit)) = (at(0.0, 0.0), at(1.0, 0.0)) else {
         return;
     };
-    let scale = unit.x - origin.x;
+    // Screen points per point; a turned view (#113) points the unit along another axis.
+    let scale = (unit - origin).length();
     let style = shape.style;
     let color = |[r, g, b]: [u8; 3]| {
         Color32::from_rgba_unmultiplied(r, g, b, (style.opacity * 255.0).round() as u8)
@@ -230,10 +231,11 @@ fn paint_shape(painter: &Painter, to_screen: PageToScreen<'_>, shape: &Shape) {
         let (Some(min), Some(max)) = (at(r.x0, r.y0), at(r.x1, r.y1)) else {
             return None;
         };
+        let r = Rect::from_two_pos(min, max);
         let inset = (style.width * scale / 2.0)
-            .min((max.x - min.x) / 2.0)
-            .min((max.y - min.y) / 2.0);
-        Some(Rect::from_min_max(min, max).shrink(inset.max(0.0)))
+            .min(r.width() / 2.0)
+            .min(r.height() / 2.0);
+        Some(r.shrink(inset.max(0.0)))
     };
     match shape.geometry {
         Geometry::Ink(ref strokes) => {

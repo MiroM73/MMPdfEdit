@@ -107,6 +107,7 @@ fn ink(backend: &mut PdfiumBackend, doc: u64) -> usize {
         },
         dark: Dark::Off,
         revision: 0,
+        turn: crate::pageview::Turn::R0,
     };
     let bitmap = backend.render(&spec).unwrap();
     bitmap.rgba.chunks(4).filter(|p| p[0] < 128).count()
@@ -285,6 +286,7 @@ fn marked_text_is_printed_with_the_annotations() {
             tile: Tile { x: 0, y: 0, w, h },
             dark: Dark::Off,
             revision: 0,
+            turn: crate::pageview::Turn::R0,
         };
         let bitmap = backend.render(&spec).unwrap();
         let yellow = bitmap
@@ -488,6 +490,7 @@ fn deleting_and_turning_pages_in_the_worker_and_after_a_cache_trim() {
         },
         dark: Dark::Off,
         revision: 0,
+        turn: crate::pageview::Turn::R0,
     };
     backend.render(&spec).unwrap();
     assert!(backend.reopens > before, "the document was not reopened");
@@ -574,6 +577,7 @@ fn inserting_pages_in_the_worker_and_after_a_cache_trim() {
         },
         dark: Dark::Off,
         revision: 0,
+        turn: crate::pageview::Turn::R0,
     };
     backend.render(&spec).unwrap();
     assert!(backend.reopens > before, "the document was not reopened");

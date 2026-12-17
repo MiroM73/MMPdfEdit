@@ -143,6 +143,10 @@ pub enum Action {
     TwoPages,
     TwoPagesContinuous,
     CoverPage,
+    /// Rotate View: the pages turned on the screen, the file not changed (#113).
+    RotateViewCw,
+    RotateViewCcw,
+    RotateViewReset,
     NextPage,
     PrevPage,
     FirstPage,
@@ -222,6 +226,8 @@ pub struct CommandState {
     pub view: ViewMode,
     /// The two-page modes show the first page alone (View → Show Cover Page).
     pub two_page_cover: bool,
+    /// The view of the active document is turned (View → Rotate View, #113).
+    pub view_turned: bool,
     /// Number of the page shown (0-based) and the number of pages.
     pub page: usize,
     pub page_count: usize,
@@ -464,6 +470,11 @@ fn has_two_pages(s: &CommandState) -> bool {
 
 fn is_cover_page(s: &CommandState) -> bool {
     s.two_page_cover
+}
+
+/// Reset View Rotation: only when the view is turned.
+fn is_view_turned(s: &CommandState) -> bool {
+    s.has_document && s.view_turned
 }
 
 fn is_select_text(s: &CommandState) -> bool {
@@ -1387,6 +1398,41 @@ pub const COMMANDS: &[Command] = &[
         Some(has_link_borders),
         Action::LinkBorders,
     ),
+    // Ctrl+Shift+Plus / Minus: `handle_shortcuts` consumes the key before egui's own UI zoom
+    // (Ctrl+Plus / Minus, which ignores an extra Shift) sees it at the end of the frame.
+    cmd(
+        "view.rotate_view_cw",
+        "view.rotate_view_cw",
+        "rotate_view_cw",
+        Tab::View,
+        "group.rotate_view",
+        key(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Plus),
+        has_document,
+        None,
+        Action::RotateViewCw,
+    ),
+    cmd(
+        "view.rotate_view_ccw",
+        "view.rotate_view_ccw",
+        "rotate_view_ccw",
+        Tab::View,
+        "group.rotate_view",
+        key(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Minus),
+        has_document,
+        None,
+        Action::RotateViewCcw,
+    ),
+    cmd(
+        "view.rotate_view_reset",
+        "view.rotate_view_reset",
+        "rotate_view_reset",
+        Tab::View,
+        "group.rotate_view",
+        None,
+        is_view_turned,
+        None,
+        Action::RotateViewReset,
+    ),
     cmd(
         "view.side_pane",
         "menu.view.side_pane",
@@ -1878,6 +1924,47 @@ mod tests {
         for c in COMMANDS {
             assert!(!c.icon.is_empty(), "command {} has no icon", c.id);
         }
+    }
+
+    #[test]
+    fn rotate_view_commands() {
+        let of = |a| COMMANDS.iter().find(|c| c.action == a).unwrap();
+        let (cw, ccw, reset) = (
+            of(Action::RotateViewCw),
+            of(Action::RotateViewCcw),
+            of(Action::RotateViewReset),
+        );
+        let shift_ctrl = Modifiers::COMMAND.plus(Modifiers::SHIFT);
+        assert_eq!(cw.shortcut, key(shift_ctrl, Key::Plus));
+        assert_eq!(ccw.shortcut, key(shift_ctrl, Key::Minus));
+        assert_eq!(reset.shortcut, None);
+        // Ctrl+Shift+Plus is also what egui's UI zoom (Ctrl+Plus) takes, which ignores an extra
+        // Shift: the commands must be consumed first (`handle_shortcuts`), so the scope is global.
+        let zoom = KeyboardShortcut::new(Modifiers::COMMAND, Key::Plus);
+        assert!(shift_ctrl.matches_logically(zoom.modifiers));
+        assert_eq!(cw.scope, ShortcutScope::Global);
+        let doc = CommandState {
+            has_document: true,
+            ..Default::default()
+        };
+        assert!((cw.enabled)(&doc) && (ccw.enabled)(&doc));
+        assert!(!(reset.enabled)(&doc), "upright: nothing to reset");
+        let turned = CommandState {
+            view_turned: true,
+            ..doc
+        };
+        assert!((reset.enabled)(&turned));
+        // The group follows Page Display in the View tab.
+        let groups: Vec<_> = COMMANDS
+            .iter()
+            .filter(|c| c.tab == Tab::View)
+            .map(|c| c.group)
+            .collect();
+        let after = groups
+            .iter()
+            .rposition(|g| *g == "group.page_display")
+            .unwrap();
+        assert_eq!(groups[after + 1], "group.rotate_view");
     }
 
     #[test]

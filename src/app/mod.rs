@@ -33,6 +33,7 @@ mod printing;
 mod quickaccess;
 mod recover;
 mod ribbon;
+mod rotateview;
 mod saving;
 mod search;
 mod selection;
@@ -58,6 +59,7 @@ use eframe::egui;
 
 use crate::commands::{self, Action, CommandState};
 use crate::config::{Config, FindScope};
+use crate::pageview::Turn;
 use crate::pdf::dark::Dark;
 use crate::pdf::pdfium::PdfiumBackend;
 use crate::pdf::service::{PdfService, Response};

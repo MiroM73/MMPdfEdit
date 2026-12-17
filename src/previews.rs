@@ -43,6 +43,7 @@ pub fn spec(doc: DocId, page: usize, size: PageSize, dark: Dark, revision: u32) 
         },
         dark,
         revision,
+        turn: crate::pageview::Turn::R0,
     }
 }
 

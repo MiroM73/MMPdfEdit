@@ -402,8 +402,9 @@ impl Tool for TypewriterTool {
             return;
         };
         let accent = Color32::from_rgb(0, 120, 215);
+        // Corners of the page: other corners of the screen in a turned view (#113).
         painter.rect_stroke(
-            Rect::from_min_max(min, max),
+            Rect::from_two_pos(min, max),
             0.0,
             Stroke::new(1.0, accent),
             StrokeKind::Middle,
