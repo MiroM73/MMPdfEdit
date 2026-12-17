@@ -47,17 +47,10 @@ impl App {
                             ExtStatus::Other(prog) => {
                                 ui.colored_label(ORANGE, t!("assoc.ext.other", prog = prog));
                             }
-                            ExtStatus::OtherCopy(path) => {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(t!(
-                                            "assoc.ext.other_copy",
-                                            path = path
-                                        ))
-                                        .color(ORANGE),
-                                    )
-                                    .wrap(),
-                                );
+                            ExtStatus::OtherCopy(_) => {
+                                // Short status in the grid cell (a wrapping label in a grid
+                                // column gets no width); the path goes below the grid.
+                                ui.colored_label(ORANGE, t!("assoc.ext.other_copy"));
                             }
                             ExtStatus::None => {
                                 ui.label(t!("assoc.ext.none"));
@@ -66,6 +59,14 @@ impl App {
                         ui.end_row();
                     }
                 });
+            for (_, status) in &info.exts {
+                if let ExtStatus::OtherCopy(path) = status {
+                    // Own line with the full window width: wraps between words / at the end of
+                    // the line; the whole path is also in the tooltip.
+                    ui.add(egui::Label::new(egui::RichText::new(path).color(ORANGE)).wrap())
+                        .on_hover_text(path);
+                }
+            }
             if let Some(cmd) = &info.command
                 && !info.this_exe
             {
