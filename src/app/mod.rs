@@ -35,6 +35,7 @@ mod saving;
 mod search;
 mod selection;
 mod shapebar;
+mod share;
 mod sidepane;
 mod stamps;
 mod statusbar;
@@ -189,6 +190,8 @@ pub struct App {
     /// The typewriter: fonts, the style of new boxes, the editor on the page, running saves.
     typing: typewriter::TypeState,
     saving: saving::SaveState,
+    /// The Share tab: what its threads report (#118).
+    share: share::ShareState,
     /// Duplicate Pages and Replace Pages on their way (#103).
     page_copy: page_copy::PageCopyState,
     replace_win: native_window::ToolWindow,
@@ -322,6 +325,7 @@ impl App {
             instance: None,
             typing: Default::default(),
             saving: Default::default(),
+            share: share::ShareState::new(&cc.egui_ctx),
             recovery: Default::default(),
             recovery_win: native_window::ToolWindow::new("recovery"),
             unsaved_win: native_window::ToolWindow::new("unsaved"),
@@ -374,6 +378,7 @@ impl App {
         // `mmpdfedit a.pdf b.pdf --page 3`: the files (`--page` counts from 1, for the first file).
         app.open_files_at(startup.files, startup.page.map(|p| p.saturating_sub(1)));
         app.recovery_start(&cc.egui_ctx);
+        app.clean_mail_folders();
         let session = app.current_session(true);
         app.write_session(session);
         if !startup.after_update {
@@ -521,6 +526,7 @@ impl eframe::App for App {
         self.track_zoom(&ctx);
         self.poll_pdf(&ctx);
         self.poll_saves();
+        self.poll_share();
         self.close_missing_session_tabs();
         self.handle_dropped_files(&ctx);
         self.handle_shortcuts(&ctx);

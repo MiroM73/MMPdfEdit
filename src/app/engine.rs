@@ -13,6 +13,7 @@ impl App {
         let [can_cut, can_copy, can_paste, can_delete] = self.clipboard_state();
         CommandState {
             has_document: self.doc().is_some(),
+            has_file: self.has_shareable_file(),
             continuous: self.cfg.view_continuous,
             page: self.doc().map_or(0, |d| d.current),
             page_count: self.doc().map_or(0, |d| d.pages.len()),
@@ -162,6 +163,11 @@ impl App {
             Action::SplitDocument => self.open_split_dialog(),
             Action::MergeFiles => self.open_merge_dialog(),
             Action::CleanCopy => self.save_cleaned_copy(),
+            Action::ShareEmail => self.share_email(),
+            Action::ShareCopyFile => self.share_tab_command(ctx, tabmenu::TabCmd::CopyFile),
+            Action::ShareOpenDefault => self.share_open_default(),
+            Action::ShareOpenWith => self.share_open_with(),
+            Action::ShareShowInFolder => self.share_tab_command(ctx, tabmenu::TabCmd::OpenFolder),
             Action::Security => self.open_security_dialog(),
             Action::ExportImages => self.open_export_dialog(),
             Action::Ocr => self.open_ocr_dialog(),

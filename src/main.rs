@@ -25,6 +25,7 @@ mod i18n;
 mod icon;
 mod icons;
 mod instance;
+mod mail;
 mod markset;
 mod modal;
 mod motion;

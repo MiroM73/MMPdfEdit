@@ -67,6 +67,10 @@ mod other {
     pub fn move_to_recycle_bin(_path: &Path) -> io::Result<Trashed> {
         Err(io::Error::from(io::ErrorKind::Unsupported))
     }
+
+    pub fn open_with(_path: &Path) -> io::Result<()> {
+        Err(io::Error::from(io::ErrorKind::Unsupported))
+    }
 }
 
 #[cfg(all(windows, target_pointer_width = "64"))]
@@ -117,9 +121,29 @@ mod os {
         fn GlobalFree(memory: Handle) -> Handle;
     }
 
+    /// `OPENASINFO` of `shobjidl.h`.
+    #[repr(C)]
+    struct OpenAsInfo {
+        file: *const u16,
+        class: *const u16,
+        flags: u32,
+    }
+
+    /// Register the program the user picks for the type, and run the file with it.
+    const OAIF_ALLOW_REGISTRATION: u32 = 0x1;
+    const OAIF_EXEC: u32 = 0x4;
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+
     #[link(name = "shell32")]
     unsafe extern "system" {
         fn SHFileOperationW(op: *mut ShFileOp) -> i32;
+        fn SHOpenWithDialog(owner: *mut c_void, info: *const OpenAsInfo) -> i32;
+    }
+
+    #[link(name = "ole32")]
+    unsafe extern "system" {
+        fn CoInitializeEx(reserved: *const c_void, flags: u32) -> i32;
+        fn CoUninitialize();
     }
 
     pub const SUPPORTED: bool = true;
@@ -176,6 +200,33 @@ mod os {
             };
             CloseClipboard();
             result
+        }
+    }
+
+    /// Share → Open With…: the "Open with" dialog of Windows for the file; the chosen program
+    /// runs it. The dialog is modal: call this from a thread of its own (it starts COM there).
+    /// A cancelled dialog is not an error.
+    pub fn open_with(path: &Path) -> io::Result<()> {
+        const HRESULT_CANCELLED: i32 = 0x8007_04C7_u32 as i32;
+        let file: Vec<u16> = plain_path(path).encode_utf16().chain([0]).collect();
+        let info = OpenAsInfo {
+            file: file.as_ptr(),
+            class: std::ptr::null(),
+            flags: OAIF_ALLOW_REGISTRATION | OAIF_EXEC,
+        };
+        // SAFETY: COM is started for this thread and left again afterwards; `info` and the
+        // NUL-terminated `file` outlive the call; the dialog has no owner window.
+        let code = unsafe {
+            let started = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED) >= 0;
+            let code = SHOpenWithDialog(std::ptr::null_mut(), &info);
+            if started {
+                CoUninitialize();
+            }
+            code
+        };
+        match code {
+            c if c >= 0 || c == HRESULT_CANCELLED => Ok(()),
+            c => Err(io::Error::other(format!("Windows shell error 0x{c:X}"))),
         }
     }
 

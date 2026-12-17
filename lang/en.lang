@@ -1112,3 +1112,22 @@ shortcuts.reserved = This key cannot be used: Esc closes windows.
 shortcuts.taken = {shortcut} is already used by “{command}”. Remove it there first or pick another shortcut.
 quick.add = Add to Quick Access Toolbar
 quick.remove = Remove from Quick Access Toolbar
+
+# Share tab (#118)
+group.share = Share
+share.email = Send by E-mail…
+share.copy_file = Copy File
+share.open_default = Open in Default Program
+share.open_with = Open With…
+share.show_in_folder = Show in Folder
+share.open_failed = The file could not be opened: {error}
+share.mail.title = Send by E-mail
+share.mail.unsaved = “{file}” has changes that are not saved. Which version should be attached?
+share.mail.send_saved = Send the saved file
+share.mail.send_changes = Send with the changes
+share.mail.cancel = Cancel
+share.mail.starting = Opening the e-mail program…
+share.mail.done = The e-mail program was closed.
+share.mail.cancelled = Sending by e-mail was cancelled.
+share.mail.no_client = No e-mail program is set up, or it could not be started (code {code}).
+share.mail.failed = The e-mail could not be prepared: {error}

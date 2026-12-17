@@ -22,6 +22,13 @@ const ICONS: &[(&str, &str)] = &[
         "number_pages",
         include_str!("../assets/icons/number-123.svg"),
     ),
+    ("send_mail", include_str!("../assets/icons/mail.svg")),
+    (
+        "open_default",
+        include_str!("../assets/icons/external-link.svg"),
+    ),
+    ("open_with", include_str!("../assets/icons/app-window.svg")),
+    ("show_in_folder", include_str!("../assets/icons/folder.svg")),
     ("print", include_str!("../assets/icons/printer.svg")),
     ("save", include_str!("../assets/icons/device-floppy.svg")),
     (

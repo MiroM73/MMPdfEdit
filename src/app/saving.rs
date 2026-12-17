@@ -38,10 +38,20 @@ struct Derive {
     security: Security,
     /// The recognised pages whose text is added (#20).
     layers: Vec<(usize, OcrPage)>,
-    /// The copy is opened in a tab when it is written (Duplicate Tab, #87).
-    open: bool,
+    /// What happens when the copy is written.
+    after: AfterCopy,
     /// Several files instead of one (Split Document, #105); the job's target is their folder.
     split: Option<SplitRun>,
+}
+
+/// What is done with a copy once it is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum AfterCopy {
+    Nothing,
+    /// The copy is opened in a tab (Duplicate Tab, #87).
+    Open,
+    /// The copy is attached to a new e-mail (Share → Send by E-mail, #118).
+    Mail,
 }
 
 /// A split on its way.
@@ -562,7 +572,11 @@ impl App {
                 self.security_failed(error);
                 continue;
             }
-            let opened = result.is_ok() && job.derive.as_ref().is_some_and(|d| d.open);
+            let after = job
+                .derive
+                .as_ref()
+                .filter(|_| result.is_ok())
+                .map_or(AfterCopy::Nothing, |d| d.after);
             let split = job.derive.as_ref().is_some_and(|d| d.split.is_some());
             let message = match result {
                 Ok(written) if split => {
@@ -583,9 +597,14 @@ impl App {
                 Err(CopyFailure::Clean(error)) => t!("copy.error", error = format!("{error:?}")),
                 Err(CopyFailure::Save(error)) => failure(&error),
             };
-            self.info(message);
-            if opened {
-                self.open_file_at(job.target, true, None);
+            match after {
+                AfterCopy::Nothing => self.info(message),
+                AfterCopy::Open => {
+                    self.info(message);
+                    self.open_file_at(job.target, true, None);
+                }
+                // The message names a temporary file: the mail window is what the user wants.
+                AfterCopy::Mail => self.mail_file(job.target),
             }
         }
     }
@@ -636,7 +655,15 @@ impl App {
         name: &str,
         output: CopyOutput,
     ) -> bool {
-        self.start_copy_full(keep, security, layers, title, name, false, output)
+        self.start_copy_full(
+            keep,
+            security,
+            layers,
+            title,
+            name,
+            AfterCopy::Nothing,
+            output,
+        )
     }
 
     /// Tab menu → Duplicate: a copy of the document with its changes, opened as a tab.
@@ -647,7 +674,7 @@ impl App {
             Vec::new(),
             "dialog.duplicate",
             "dialog.copy_name",
-            true,
+            AfterCopy::Open,
             CopyOutput::Pdf { flatten: false },
         );
     }
@@ -660,22 +687,12 @@ impl App {
         layers: Vec<(usize, OcrPage)>,
         title: &str,
         name: &str,
-        open: bool,
+        after: AfterCopy,
         output: CopyOutput,
     ) -> bool {
-        self.finish_typing();
-        let Some(tab) = self.tabs.get(self.active) else {
+        let Some((id, source)) = self.copy_source() else {
             return false;
         };
-        let Some(doc) = tab.doc.as_ref() else {
-            return false;
-        };
-        let (id, phase) = (doc.id, doc.edit.phase);
-        if phase == Phase::Preparing || self.saving.busy(id) {
-            self.info(t!("save.busy"));
-            return false;
-        }
-        let source = tab.path.clone();
         let mut dialog = rfd::FileDialog::new().set_title(t!(title));
         dialog = match output {
             CopyOutput::Pdf { .. } => dialog.add_filter(t!("filter.pdf"), &["pdf"]),
@@ -702,6 +719,33 @@ impl App {
             self.info(t!("save.error.open"));
             return false;
         }
+        let derive = Derive {
+            output,
+            keep,
+            security,
+            layers,
+            after,
+            split: None,
+        };
+        self.queue_copy(id, target, derive);
+        true
+    }
+
+    /// The active document and its file, when a copy can be started now (told in the status bar
+    /// otherwise).
+    fn copy_source(&mut self) -> Option<(DocId, PathBuf)> {
+        self.finish_typing();
+        let tab = self.tabs.get(self.active)?;
+        let doc = tab.doc.as_ref()?;
+        let (id, phase) = (doc.id, doc.edit.phase);
+        if phase == Phase::Preparing || self.saving.busy(id) {
+            self.info(t!("save.busy"));
+            return None;
+        }
+        Some((id, tab.path.clone()))
+    }
+
+    fn queue_copy(&mut self, id: DocId, target: PathBuf, derive: Derive) {
         if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
             doc.edit.finish_all();
         }
@@ -710,16 +754,27 @@ impl App {
             target,
             save_as: false,
             stage: Stage::Ask,
-            derive: Some(Derive {
-                output,
-                keep,
-                security,
-                layers,
-                open,
-                split: None,
-            }),
+            derive: Some(derive),
         });
         self.info(t!("copy.working"));
+    }
+
+    /// Share → Send by E-mail with the unsaved changes: the active document with its changes is
+    /// written to `target` (a temporary file, no question asked); the mail is started when it is
+    /// written.
+    pub(in crate::app) fn start_mail_copy(&mut self, target: PathBuf) -> bool {
+        let Some((id, _)) = self.copy_source() else {
+            return false;
+        };
+        let derive = Derive {
+            output: CopyOutput::Pdf { flatten: false },
+            keep: None,
+            security: Security::Keep,
+            layers: Vec::new(),
+            after: AfterCopy::Mail,
+            split: None,
+        };
+        self.queue_copy(id, target, derive);
         true
     }
 
@@ -750,7 +805,7 @@ impl App {
                 keep: None,
                 security: Security::Keep,
                 layers: Vec::new(),
-                open: false,
+                after: AfterCopy::Nothing,
                 split: Some(SplitRun {
                     spec,
                     progress: progress.clone(),

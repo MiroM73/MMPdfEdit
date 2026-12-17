@@ -179,6 +179,13 @@ pub enum Action {
     SplitDocument,
     MergeFiles,
     CleanCopy,
+    /// The Share tab (#118): the file of the document by e-mail, on the clipboard, in its
+    /// program, in its folder.
+    ShareEmail,
+    ShareCopyFile,
+    ShareOpenDefault,
+    ShareOpenWith,
+    ShareShowInFolder,
     Security,
     ExportImages,
     Ocr,
@@ -197,6 +204,8 @@ pub enum Action {
 pub struct CommandState {
     /// A document is open in the active tab.
     pub has_document: bool,
+    /// ... and its file is there to be sent or opened (not a copy recovered after a crash, #118).
+    pub has_file: bool,
     /// Continuous scrolling is on (otherwise one page at a time).
     pub continuous: bool,
     /// Number of the page shown (0-based) and the number of pages.
@@ -355,6 +364,21 @@ fn can_export(s: &CommandState) -> bool {
 /// Scanning needs a scanner backend: WIA, so Windows.
 fn can_scan(_: &CommandState) -> bool {
     cfg!(windows)
+}
+
+/// The Share commands act on the file of the document (#118).
+fn has_file(s: &CommandState) -> bool {
+    s.has_file
+}
+
+/// The file goes on the clipboard through the Windows shell.
+fn can_copy_file(s: &CommandState) -> bool {
+    s.has_file && crate::shellfile::SUPPORTED
+}
+
+/// The "Open with" dialog is a Windows one.
+fn can_open_with(s: &CommandState) -> bool {
+    s.has_file && cfg!(windows)
 }
 
 fn has_tab(s: &CommandState) -> bool {
@@ -1495,6 +1519,61 @@ pub const COMMANDS: &[Command] = &[
         Action::InsertPages,
     ),
     cmd(
+        "share.email",
+        "share.email",
+        "send_mail",
+        Tab::Share,
+        "group.share",
+        None,
+        has_file,
+        None,
+        Action::ShareEmail,
+    ),
+    cmd(
+        "share.copy_file",
+        "share.copy_file",
+        "copy",
+        Tab::Share,
+        "group.share",
+        None,
+        can_copy_file,
+        None,
+        Action::ShareCopyFile,
+    ),
+    cmd(
+        "share.open_default",
+        "share.open_default",
+        "open_default",
+        Tab::Share,
+        "group.share",
+        None,
+        has_file,
+        None,
+        Action::ShareOpenDefault,
+    ),
+    cmd(
+        "share.open_with",
+        "share.open_with",
+        "open_with",
+        Tab::Share,
+        "group.share",
+        None,
+        can_open_with,
+        None,
+        Action::ShareOpenWith,
+    ),
+    cmd(
+        "share.show_in_folder",
+        "share.show_in_folder",
+        "show_in_folder",
+        Tab::Share,
+        "group.share",
+        None,
+        has_file,
+        None,
+        Action::ShareShowInFolder,
+    ),
+    cmd(
         "pages.replace",
         "organize.replace",
         "replace_pages",
@@ -1639,6 +1718,24 @@ mod tests {
         for c in COMMANDS {
             assert!(!c.icon.is_empty(), "command {} has no icon", c.id);
         }
+    }
+
+    #[test]
+    fn share_commands_need_a_file() {
+        let share: Vec<_> = COMMANDS.iter().filter(|c| c.tab == Tab::Share).collect();
+        assert_eq!(share.len(), 5);
+        assert!(share.iter().all(|c| c.shortcut.is_none()));
+        let none = CommandState::default();
+        let file = CommandState {
+            has_document: true,
+            has_file: true,
+            ..Default::default()
+        };
+        for c in &share {
+            assert!(!(c.enabled)(&none), "{} without a file", c.id);
+        }
+        let email = share.iter().find(|c| c.id == "share.email").unwrap();
+        assert!((email.enabled)(&file));
     }
 
     #[test]
