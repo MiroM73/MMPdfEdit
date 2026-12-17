@@ -185,8 +185,8 @@ impl App {
             self.info(t!("clipboard.not_here"));
             return;
         }
-        let at = at.or(doc.view_centre).unwrap_or(PagePos {
-            page: doc.current,
+        let at = at.or(doc.view.view_centre).unwrap_or(PagePos {
+            page: doc.view.current,
             x: 0.0,
             y: 0.0,
         });
@@ -205,8 +205,8 @@ impl App {
         let Some(doc) = self.doc() else {
             return;
         };
-        let at = at.or(doc.view_centre).unwrap_or(PagePos {
-            page: doc.current,
+        let at = at.or(doc.view.view_centre).unwrap_or(PagePos {
+            page: doc.view.current,
             x: 0.0,
             y: 0.0,
         });

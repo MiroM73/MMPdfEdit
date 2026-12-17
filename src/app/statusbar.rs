@@ -14,7 +14,9 @@ impl App {
         {
             self.status_info = None;
         }
-        let page_state = self.doc().map(|d| (d.current, d.pages.len(), d.percent));
+        let page_state = self
+            .doc()
+            .map(|d| (d.view.current, d.pages.len(), d.view.percent));
         let print_progress = self.print_job.as_ref().map(|j| j.progress());
         // The controls on the right are laid out first; the messages get the width that is left.
         ui.horizontal(|ui| {

@@ -88,7 +88,7 @@ impl App {
         // A page whose links cannot be read has none.
         doc.links.pages.insert(page, result.unwrap_or_default());
         if doc.links.pages.len() > KEEP_LINK_PAGES * 2 {
-            let current = doc.current;
+            let current = doc.view.current;
             doc.links
                 .pages
                 .retain(|p, _| p.abs_diff(current) <= KEEP_LINK_PAGES || *p == page);
@@ -128,12 +128,14 @@ impl App {
         if let Some(zoom) = zoom
             && let Some(tab) = self.tabs.get_mut(self.active)
         {
-            tab.zoom = ZoomMode::Percent((zoom * 100.0).clamp(view::ZOOM_MIN, view::ZOOM_MAX));
+            tab.set_zoom(ZoomMode::Percent(
+                (zoom * 100.0).clamp(view::ZOOM_MIN, view::ZOOM_MAX),
+            ));
         }
         let Some(doc) = self.doc_mut() else { return };
-        doc.history.jumped(doc.top);
+        doc.view.history.jumped(doc.view.top);
         let (x, y) = at.unwrap_or((None, None));
-        doc.goto_place = Some(GotoPlace {
+        doc.view.goto_place = Some(GotoPlace {
             page,
             x,
             y,
@@ -144,21 +146,21 @@ impl App {
     /// The bookmark / thumbnail panes jump to a page: Back returns from there too.
     pub(in crate::app) fn remember_place(&mut self) {
         if let Some(doc) = self.doc_mut() {
-            doc.history.jumped(doc.top);
+            doc.view.history.jumped(doc.view.top);
         }
     }
 
     pub(in crate::app) fn nav_back(&mut self) {
         let Some(doc) = self.doc_mut() else { return };
-        if let Some(to) = doc.history.back(doc.top) {
-            doc.goto_place = Some(GotoPlace::from(to));
+        if let Some(to) = doc.view.history.back(doc.view.top) {
+            doc.view.goto_place = Some(GotoPlace::from(to));
         }
     }
 
     pub(in crate::app) fn nav_forward(&mut self) {
         let Some(doc) = self.doc_mut() else { return };
-        if let Some(to) = doc.history.forward(doc.top) {
-            doc.goto_place = Some(GotoPlace::from(to));
+        if let Some(to) = doc.view.history.forward(doc.view.top) {
+            doc.view.goto_place = Some(GotoPlace::from(to));
         }
     }
 

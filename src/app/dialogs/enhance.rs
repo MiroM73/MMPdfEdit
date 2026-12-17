@@ -215,7 +215,9 @@ impl App {
             min_size: [480.0, 480.0],
             on_top: false,
         };
-        let (pages, current) = self.doc().map_or((0, 0), |d| (d.pages.len(), d.current));
+        let (pages, current) = self
+            .doc()
+            .map_or((0, 0), |d| (d.pages.len(), d.view.current));
         let mut window = std::mem::replace(&mut self.enhance_win, ToolWindow::new("enhance"));
         let mut state = std::mem::take(&mut self.cfg.enhance_window);
         let before = state.clone();
@@ -267,7 +269,7 @@ impl App {
         let dlg = &self.enhance_dlg;
         let mut pages: Vec<usize> = match dlg.which {
             Which::All => (0..doc.pages.len()).collect(),
-            Which::Current => vec![doc.current],
+            Which::Current => vec![doc.view.current],
             Which::Range => match parse_range(&dlg.range_text, doc.pages.len()) {
                 Ok(pages) => pages,
                 Err(e) => {
@@ -278,7 +280,9 @@ impl App {
         };
         if preview {
             // One page: the one in view when it is among the chosen ones, else the first.
-            let first = pages.contains(&doc.current).then_some(doc.current);
+            let first = pages
+                .contains(&doc.view.current)
+                .then_some(doc.view.current);
             pages = vec![first.unwrap_or(pages[0])];
         }
         let settings = self.cfg.enhance.clone();

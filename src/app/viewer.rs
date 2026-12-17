@@ -114,7 +114,7 @@ impl App {
         let zoom_delta = ui.input(|i| i.zoom_delta());
         if zoom_delta != 1.0
             && ui.rect_contains_pointer(ui.max_rect())
-            && let Some(shown) = self.doc().map(|d| d.percent)
+            && let Some(shown) = self.doc().map(|d| d.view.percent)
         {
             let percent = (shown * zoom_delta).clamp(ZOOM_MIN, ZOOM_MAX);
             self.set_zoom_mode(ZoomMode::Percent(percent));
@@ -143,79 +143,81 @@ impl App {
         // seen; `doc.pages` (upright) only with the page <-> screen transform and the previews.
         let sizes = turned_sizes(&doc.pages, turn);
         let percent =
-            view::effective_percent(zoom_mode, &sizes, view_mode, doc.current, cover, avail);
+            view::effective_percent(zoom_mode, &sizes, view_mode, doc.view.current, cover, avail);
 
         // A requested page change, resolved here because the layout is known now.
         let new_layout =
             |current| Layout::new(&sizes, view_mode, current, cover, percent, ppp, avail.x);
-        let mut layout = new_layout(doc.current);
+        let mut layout = new_layout(doc.view.current);
         // The transform of a page in the coordinates of the scrolled content.
         let placed = |size: PageSize, prect: egui::Rect| {
             let scale = prect.width() / turn.turned(size).width.max(1.0);
             PageTransform::new(size, turn, scale, prect.min)
         };
         // A hit to show: its page and position are known once the text of the page is here.
-        let reveal = doc.take_reveal().or_else(|| doc.goto_point.take());
+        let reveal = doc.take_reveal().or_else(|| doc.view.goto_point.take());
         // A link or Back / Forward: a point at the top left of the view (#93).
         let place = if reveal.is_none() {
-            doc.goto_place.take()
+            doc.view.goto_place.take()
         } else {
             None
         };
         if let Some((page, _, _)) = reveal {
-            doc.goto = Some(page);
+            doc.view.goto = Some(page);
         } else if let Some(p) = place {
-            doc.goto = Some(p.page.min(doc.pages.len().saturating_sub(1)));
+            doc.view.goto = Some(p.page.min(doc.pages.len().saturating_sub(1)));
         } else if let Some(r) = doc.reveal {
             search::want_text(doc, &self.pdf, r.page);
         }
-        let jumped_to = doc.goto.take();
+        let jumped_to = doc.view.goto.take();
         if let Some(target) = jumped_to {
-            doc.current = target;
+            doc.view.current = target;
             if !view_mode.scrolls() {
                 // One page or spread at a time: the one of the target.
                 layout = new_layout(target);
             }
             // The top of the row: in a row of two pages a lower page is centred in it.
             let mut y = layout.row_top(target).map_or(0.0, |top| top - PAGE_GAP);
-            if std::mem::take(&mut doc.to_bottom) {
+            if std::mem::take(&mut doc.view.to_bottom) {
                 // The end of the page (the scroll area clamps the offset).
                 y = layout.content.y;
             }
-            doc.jump = Some(egui::vec2(doc.scroll.x, y));
+            doc.view.jump = Some(egui::vec2(doc.view.scroll.x, y));
             if let Some((_, rx, ry)) = reveal
                 && let Some(prect) = layout.page_rect(target)
             {
                 // Put the hit in the upper third of the view (and in view sideways).
                 let hit = placed(doc.pages[target], prect).to_screen(rx, ry);
-                let x = if hit.x < doc.scroll.x + 20.0 || hit.x > doc.scroll.x + avail.x - 60.0 {
+                let x = if hit.x < doc.view.scroll.x + 20.0
+                    || hit.x > doc.view.scroll.x + avail.x - 60.0
+                {
                     (hit.x - avail.x / 3.0).max(0.0)
                 } else {
-                    doc.scroll.x
+                    doc.view.scroll.x
                 };
-                doc.jump = Some(egui::vec2(x, (hit.y - avail.y / 3.0).max(0.0)));
+                doc.view.jump = Some(egui::vec2(x, (hit.y - avail.y / 3.0).max(0.0)));
             }
             if let Some(p) = place
                 && let Some(prect) = layout.page_rect(target)
             {
                 let (x, y) = placed(doc.pages[target], prect).scroll_to(p.x, p.y, p.upright, avail);
-                let x = x.map_or(doc.scroll.x, |x| x.max(0.0));
+                let x = x.map_or(doc.view.scroll.x, |x| x.max(0.0));
                 let y = y.unwrap_or(prect.min.y - PAGE_GAP);
-                doc.jump = Some(egui::vec2(x, y.max(0.0)));
+                doc.view.jump = Some(egui::vec2(x, y.max(0.0)));
             }
-        } else if doc.percent > 0.0 && (doc.percent - percent).abs() > 0.01 {
+        } else if doc.view.percent > 0.0 && (doc.view.percent - percent).abs() > 0.01 {
             // Zoom changed: keep the point in the middle of the view in the middle.
             let ratio = egui::vec2(
-                (doc.scroll.x + avail.x / 2.0) / doc.content.x.max(1.0),
-                (doc.scroll.y + avail.y / 2.0) / doc.content.y.max(1.0),
+                (doc.view.scroll.x + avail.x / 2.0) / doc.view.content.x.max(1.0),
+                (doc.view.scroll.y + avail.y / 2.0) / doc.view.content.y.max(1.0),
             );
-            doc.jump = Some(egui::vec2(
+            doc.view.jump = Some(egui::vec2(
                 (ratio.x * layout.content.x - avail.x / 2.0).max(0.0),
                 (ratio.y * layout.content.y - avail.y / 2.0).max(0.0),
             ));
         }
-        doc.percent = percent;
-        doc.content = layout.content;
+        doc.view.percent = percent;
+        doc.view.content = layout.content;
 
         // Keys and the wheel at the edge of the page. In single page mode pushing on past the end
         // of the page turns it (like PDF-XChange); the keys also scroll when nothing is typed.
@@ -263,37 +265,37 @@ impl App {
             };
             (dx, dy, wheel, edge)
         });
-        if edge != 0 && doc.goto.is_none() && !doc.pages.is_empty() {
-            doc.to_bottom = edge > 0;
-            doc.goto = Some(if edge > 0 { doc.pages.len() - 1 } else { 0 });
+        if edge != 0 && doc.view.goto.is_none() && !doc.pages.is_empty() {
+            doc.view.to_bottom = edge > 0;
+            doc.view.goto = Some(if edge > 0 { doc.pages.len() - 1 } else { 0 });
             ui.ctx().request_repaint();
         }
         let mut flip = 0i32;
         let push = if key_dy != 0.0 { key_dy } else { wheel };
         if !view_mode.scrolls() && push != 0.0 && jumped_to.is_none() {
-            let at_top = doc.scroll.y <= 0.5;
-            let at_bottom = doc.scroll.y + avail.y >= layout.content.y - 0.5;
+            let at_top = doc.view.scroll.y <= 0.5;
+            let at_bottom = doc.view.scroll.y + avail.y >= layout.content.y - 0.5;
             if (push > 0.0 && at_bottom) || (push < 0.0 && at_top) {
-                if doc.overscroll.signum() != push.signum() {
-                    doc.overscroll = 0.0;
+                if doc.view.overscroll.signum() != push.signum() {
+                    doc.view.overscroll = 0.0;
                 }
-                doc.overscroll += push;
-                if doc.overscroll.abs() >= TURN_PUSH {
+                doc.view.overscroll += push;
+                if doc.view.overscroll.abs() >= TURN_PUSH {
                     flip = if push > 0.0 { 1 } else { -1 };
-                    doc.overscroll = 0.0;
+                    doc.view.overscroll = 0.0;
                 }
             } else {
-                doc.overscroll = 0.0;
+                doc.view.overscroll = 0.0;
             }
         }
         if flip == 0
             && (key_dx != 0.0 || key_dy != 0.0)
-            && doc.jump.is_none()
+            && doc.view.jump.is_none()
             && jumped_to.is_none()
         {
-            doc.jump = Some(egui::vec2(
-                (doc.scroll.x + key_dx).max(0.0),
-                (doc.scroll.y + key_dy).max(0.0),
+            doc.view.jump = Some(egui::vec2(
+                (doc.view.scroll.x + key_dx).max(0.0),
+                (doc.view.scroll.y + key_dy).max(0.0),
             ));
         }
 
@@ -311,12 +313,12 @@ impl App {
                 ..Default::default()
             })
             .id_salt(("document", doc.id));
-        if let Some(offset) = doc.jump.take() {
+        if let Some(offset) = doc.view.jump.take() {
             area = area.scroll_offset(offset);
         }
 
         let mut wanted: HashSet<RenderSpec> = HashSet::new();
-        let mut shown_page = doc.current;
+        let mut shown_page = doc.view.current;
         let mut in_view = 0..0;
         let pdf = &self.pdf;
         let mut action = None;
@@ -506,43 +508,44 @@ impl App {
             if tool.edits_text_boxes() {
                 editor.show(ui, &mut doc.edit, &on_screen_pages, dark);
             }
-            doc.view_centre = canvas::centre_of(&on_screen_pages, ui.clip_rect(), doc.current);
+            doc.view.view_centre =
+                canvas::centre_of(&on_screen_pages, ui.clip_rect(), doc.view.current);
             shown_page = layout.most_visible(viewport.min.y, viewport.max.y);
             in_view = layout.visible(viewport.min.y, viewport.max.y);
         });
-        doc.scroll = out.state.clamped_offset();
+        doc.view.scroll = out.state.clamped_offset();
         // Where the top of the view is, for Back (#93).
-        let top_page = layout.page_at(doc.scroll.y);
+        let top_page = layout.page_at(doc.view.scroll.y);
         if let Some(prect) = layout.page_rect(top_page) {
             // Negative in the gap above the page, so Back returns to exactly this offset; in a
             // turned view also the point at the top left (#113).
-            let view = egui::Rect::from_min_size(doc.scroll.to_pos2(), avail);
-            doc.top = view_place(top_page, doc.pages[top_page], turn, prect, view);
+            let view = egui::Rect::from_min_size(doc.view.scroll.to_pos2(), avail);
+            doc.view.top = view_place(top_page, doc.pages[top_page], turn, prect, view);
         }
         if let Some(target) = jumped_to {
-            doc.sticky = Some((target, doc.scroll.y));
+            doc.view.sticky = Some((target, doc.view.scroll.y));
         }
         if view_mode.scrolls() {
-            match doc.sticky {
-                Some((page, y)) if (doc.scroll.y - y).abs() < 1.0 => doc.current = page,
+            match doc.view.sticky {
+                Some((page, y)) if (doc.view.scroll.y - y).abs() < 1.0 => doc.view.current = page,
                 _ => {
-                    doc.sticky = None;
-                    doc.current = shown_page;
+                    doc.view.sticky = None;
+                    doc.view.current = shown_page;
                 }
             }
         }
         if flip != 0 {
             // By a spread in Two Pages (from either page of it).
             let target = view::step_spread(
-                doc.current,
+                doc.view.current,
                 flip as isize,
                 doc.pages.len(),
                 two_pages,
                 cover,
             );
-            if target != doc.current {
-                doc.to_bottom = flip < 0;
-                doc.goto = Some(target);
+            if target != doc.view.current {
+                doc.view.to_bottom = flip < 0;
+                doc.view.goto = Some(target);
             }
         }
         // What is no longer in view is not rendered any more.

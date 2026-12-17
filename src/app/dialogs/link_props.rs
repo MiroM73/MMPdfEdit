@@ -67,7 +67,7 @@ impl App {
             page,
             rect,
             kind: Kind::Page,
-            target_page: doc.current + 1,
+            target_page: doc.view.current + 1,
             here: false,
             uri: String::new(),
             file: String::new(),
@@ -225,8 +225,8 @@ impl App {
         };
         let target = match state.kind {
             Kind::Page if state.here => LinkDest::At {
-                slot: slot_of(doc.top.page),
-                y: doc.top.y.max(0.0),
+                slot: slot_of(doc.view.top.page),
+                y: doc.view.top.y.max(0.0),
             },
             Kind::Page => LinkDest::At {
                 slot: slot_of(state.target_page.saturating_sub(1)),

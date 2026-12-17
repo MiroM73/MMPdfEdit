@@ -131,7 +131,9 @@ impl App {
             min_size: [400.0, 260.0],
             on_top: false,
         };
-        let (current, count) = self.doc().map_or((0, 0), |d| (d.current, d.pages.len()));
+        let (current, count) = self
+            .doc()
+            .map_or((0, 0), |d| (d.view.current, d.pages.len()));
         let mut window = std::mem::replace(&mut self.insert_win, ToolWindow::new("insert"));
         let mut state = std::mem::take(&mut self.cfg.insert_window);
         let before = state.clone();
@@ -232,7 +234,7 @@ impl App {
                     self.insert_dlg.error = Some(t!("insert.err.moved"));
                     return;
                 };
-                let at = reading.place.index(doc.current, doc.pages.len());
+                let at = reading.place.index(doc.view.current, doc.pages.len());
                 let count = set.len();
                 self.request_pages(PageOp::Insert {
                     set: Arc::new(set),
@@ -249,7 +251,7 @@ impl App {
         let Some(doc) = self.doc() else {
             return;
         };
-        let at = Place::After.index(doc.current, doc.pages.len());
+        let at = Place::After.index(doc.view.current, doc.pages.len());
         self.request_pages(PageOp::Blank { at });
     }
 }

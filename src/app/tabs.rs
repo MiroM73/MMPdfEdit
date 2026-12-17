@@ -526,7 +526,7 @@ impl App {
                 .tabs
                 .iter()
                 .map(|t| {
-                    let (zoom_mode, zoom_percent) = t.zoom.to_config();
+                    let (zoom_mode, zoom_percent) = t.zoom().to_config();
                     SessionEntry {
                         path: t.path.to_string_lossy().into_owned(),
                         page: t.page(),

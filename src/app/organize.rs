@@ -67,7 +67,7 @@ impl DocView {
         self.previews.rekey(page);
         self.text.renumber(page);
         self.links.clear();
-        self.history.clear();
+        self.view.history.clear();
         self.pane.thumb_failed.clear();
         self.pane.labels.clone_from(&done.labels);
         self.pane.last_current = None;
@@ -88,11 +88,13 @@ impl DocView {
         self.count_waiting = None;
         // The view stays on the page it was on (that page, wherever it went).
         let last = self.pages.len().saturating_sub(1);
-        self.current = page(self.current).unwrap_or(self.current).min(last);
-        self.goto = Some(self.current);
-        self.goto_point = None;
-        self.goto_place = None;
-        self.sticky = None;
+        self.view.current = page(self.view.current)
+            .unwrap_or(self.view.current)
+            .min(last);
+        self.view.goto = Some(self.view.current);
+        self.view.goto_point = None;
+        self.view.goto_place = None;
+        self.view.sticky = None;
     }
 }
 
@@ -104,7 +106,7 @@ impl App {
             return Vec::new();
         };
         if doc.pane.selected.is_empty() {
-            vec![doc.current]
+            vec![doc.view.current]
         } else {
             doc.pane.selected.iter().copied().collect()
         }
@@ -173,7 +175,7 @@ impl App {
                         .order
                         .iter()
                         .position(|slot| !before.order.contains(slot));
-                    doc.goto = first.or(doc.goto);
+                    doc.view.goto = first.or(doc.view.goto);
                 }
             }
             None => doc.forget_in_flight(),

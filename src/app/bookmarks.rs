@@ -151,7 +151,7 @@ impl App {
             return;
         }
         let order = &doc.edit.pages.order;
-        let page = doc.top.page;
+        let page = doc.view.top.page;
         let slot = if order.is_empty() {
             page
         } else {
@@ -159,7 +159,7 @@ impl App {
         };
         let here = OutlineTarget::At {
             slot,
-            y: doc.top.y.max(0.0),
+            y: doc.view.top.y.max(0.0),
         };
         let rename = matches!(request, BookmarkRequest::AddHere { .. });
         let op = match request {

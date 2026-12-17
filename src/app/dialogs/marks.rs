@@ -142,7 +142,7 @@ impl App {
                 } else {
                     view = Some(View {
                         pages: doc.pages.len(),
-                        current: doc.current,
+                        current: doc.view.current,
                         selected: doc.pane.selected.clone(),
                         slots: (0..doc.pages.len()).map(|p| doc.edit.slot_of(p)).collect(),
                     });

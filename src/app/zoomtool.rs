@@ -11,7 +11,7 @@ use crate::view::{self, ZoomMode};
 impl App {
     /// Zooms so that `rect` of `page` fills the view, and puts it in the middle.
     pub(in crate::app) fn zoom_to_rect(&mut self, page: usize, rect: TextRect) {
-        let Some(view_size) = self.doc().map(|d| d.view_rect.size()) else {
+        let Some(view_size) = self.doc().map(|d| d.view.view_rect.size()) else {
             return;
         };
         if view_size.x < 1.0 || view_size.y < 1.0 {
@@ -30,7 +30,8 @@ impl App {
     /// One zoom step in or out; the clicked point stays where the pointer is (in the middle of the
     /// view when the pointer is not known).
     pub(in crate::app) fn zoom_step_at(&mut self, ctx: &egui::Context, at: PagePos, up: bool) {
-        let Some((shown, view_rect)) = self.doc().map(|d| (d.percent, d.view_rect)) else {
+        let Some((shown, view_rect)) = self.doc().map(|d| (d.view.percent, d.view.view_rect))
+        else {
             return;
         };
         let percent = view::step_zoom(shown, up);
@@ -52,7 +53,7 @@ impl App {
     fn show_zoomed(&mut self, page: usize, percent: f32, (x, y): (f32, f32)) {
         self.set_zoom_mode(ZoomMode::Percent(percent));
         if let Some(doc) = self.doc_mut() {
-            doc.goto_place = Some(GotoPlace {
+            doc.view.goto_place = Some(GotoPlace {
                 page,
                 x: Some(x),
                 y: Some(y),

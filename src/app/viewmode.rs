@@ -1,0 +1,138 @@
+//! The zoom and the view mode of the active document (with the accessors a presentation, #116,
+//! overrides), night reading and the page navigation commands.
+
+use crate::app::*;
+use crate::view::{self, ViewMode, ZoomMode};
+
+impl App {
+    /// The zoom mode of the active document (the default for a new one when there is none).
+    pub(in crate::app) fn zoom_mode(&self) -> ZoomMode {
+        // A presentation shows the whole page; the tab keeps its own zoom (#116).
+        if self.presenting() {
+            return ZoomMode::FitPage;
+        }
+        self.tabs.get(self.active).map_or_else(
+            || ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent),
+            |t| t.zoom(),
+        )
+    }
+
+    /// The view mode of the active document (the default for a new one when there is none).
+    pub(in crate::app) fn view_mode(&self) -> ViewMode {
+        // A presentation shows one page at a time; the tab keeps its own mode (#116).
+        if self.presenting() {
+            return ViewMode::Single;
+        }
+        self.tabs
+            .get(self.active)
+            .map_or_else(|| self.default_view_mode(), |t| t.view)
+    }
+
+    /// The view mode a new document starts with: the last one chosen.
+    pub(in crate::app) fn default_view_mode(&self) -> ViewMode {
+        ViewMode::from_flags(self.cfg.view_continuous, self.cfg.view_two_pages)
+    }
+
+    /// Sets the zoom of the active document; it is also the zoom the next new document starts with.
+    pub(in crate::app) fn set_zoom_mode(&mut self, mode: ZoomMode) {
+        let (name, percent) = mode.to_config();
+        self.cfg.zoom_mode = name.to_owned();
+        self.cfg.zoom_percent = percent;
+        self.cfg_dirty = true;
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.set_zoom(mode);
+        }
+    }
+
+    /// Zoom In / Zoom Out: from the zoom shown now to the next step.
+    pub(in crate::app) fn step_zoom(&mut self, up: bool) {
+        let Some(doc) = self.doc() else { return };
+        let target = view::step_zoom(doc.view.percent, up);
+        self.set_zoom_mode(ZoomMode::Percent(target));
+    }
+
+    /// Sets the view mode of the active document; it is also the mode the next new document
+    /// starts with.
+    pub(in crate::app) fn set_view_mode(&mut self, mode: ViewMode) {
+        if (self.cfg.view_continuous, self.cfg.view_two_pages) != (mode.scrolls(), mode.two_pages())
+        {
+            self.cfg.view_continuous = mode.scrolls();
+            self.cfg.view_two_pages = mode.two_pages();
+            self.cfg_dirty = true;
+        }
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        if tab.view == mode {
+            return;
+        }
+        tab.view = mode;
+        if let Some(doc) = tab.doc.as_mut() {
+            // Stay on the page that is shown.
+            doc.view.goto = Some(doc.view.current);
+        }
+    }
+
+    /// View -> Show Cover Page in Two-Page View.
+    pub(in crate::app) fn toggle_two_page_cover(&mut self) {
+        self.cfg.two_page_cover = !self.cfg.two_page_cover;
+        self.cfg_dirty = true;
+        if !self.view_mode().two_pages() {
+            return;
+        }
+        if let Some(doc) = self.doc_mut() {
+            // The pairs change: show the spread of the page shown.
+            doc.view.goto = Some(doc.view.current);
+        }
+    }
+
+    /// View -> Dark Pages: night reading of the active document on / off.
+    pub(in crate::app) fn toggle_dark_pages(&mut self) {
+        if let Some(tab) = self.tabs.get(self.active) {
+            self.set_dark(tab.dark.toggled(self.cfg.dark_keep_images));
+        }
+    }
+
+    /// View -> Keep Pictures: with night reading on, the pictures keep their colours.
+    pub(in crate::app) fn toggle_dark_keep_images(&mut self) {
+        if let Some(tab) = self.tabs.get(self.active) {
+            self.set_dark(tab.dark.toggled_images());
+        }
+    }
+
+    /// Sets the night reading of the active document and remembers it (on / off and the picture
+    /// choice) for the next ones. The tiles are rendered again (they are cached per mode, so the
+    /// old ones would only wait for the cache to drop them).
+    fn set_dark(&mut self, dark: Dark) {
+        self.cfg.dark_start = dark.is_on();
+        if dark.is_on() {
+            self.cfg.dark_keep_images = dark == Dark::KeepImages;
+        }
+        self.cfg_dirty = true;
+        if let Some(tab) = self.tabs.get_mut(self.active) {
+            tab.dark = dark;
+            tab.release_tiles();
+        }
+    }
+
+    /// Shows the page `index` (clamped); resolved by the viewer once the layout is known.
+    pub(in crate::app) fn go_to_page(&mut self, index: usize) {
+        if let Some(doc) = self.doc_mut() {
+            doc.view.goto = Some(index.min(doc.pages.len().saturating_sub(1)));
+        }
+    }
+
+    /// Next / Previous Page: by a page, in the two-page modes by a spread (#112).
+    pub(in crate::app) fn go_relative(&mut self, delta: isize) {
+        let two = self.view_mode().two_pages();
+        let cover = self.cfg.two_page_cover;
+        if let Some(doc) = self.doc() {
+            let from = doc.view.goto.unwrap_or(doc.view.current);
+            let target = view::step_spread(from, delta, doc.pages.len(), two, cover);
+            // No further page / spread: no jump (it would scroll back to the top of the row).
+            if target != from {
+                self.go_to_page(target);
+            }
+        }
+    }
+}

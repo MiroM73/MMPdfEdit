@@ -171,7 +171,9 @@ impl App {
             min_size: [420.0, 360.0],
             on_top: false,
         };
-        let (pages, current) = self.doc().map_or((0, 0), |d| (d.pages.len(), d.current));
+        let (pages, current) = self
+            .doc()
+            .map_or((0, 0), |d| (d.pages.len(), d.view.current));
         let mut window = std::mem::replace(&mut self.ocr_win, ToolWindow::new("ocr"));
         let mut state = std::mem::take(&mut self.cfg.ocr_window);
         let before = state.clone();
@@ -210,7 +212,7 @@ impl App {
         let dlg = &self.ocr_dlg;
         let pages = match dlg.which {
             Which::All => (0..doc.pages.len()).collect(),
-            Which::Current => vec![doc.current],
+            Which::Current => vec![doc.view.current],
             Which::Range => match parse_range(&dlg.range_text, doc.pages.len()) {
                 Ok(pages) => pages,
                 Err(e) => {

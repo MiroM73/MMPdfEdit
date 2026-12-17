@@ -424,7 +424,7 @@ impl App {
             } else {
                 Place::After
             };
-            let at = place.index(doc.current, doc.pages.len());
+            let at = place.index(doc.view.current, doc.pages.len());
             let set = Arc::new(ImportSet::from_scans(pages));
             // A refusal (printing, busy, no page changes allowed) was told to the user: the pages stay.
             if self.request_pages(PageOp::Insert { set, at }) {

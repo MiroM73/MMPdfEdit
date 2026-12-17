@@ -469,7 +469,7 @@ impl App {
         if doc.pages.is_empty() {
             return false;
         }
-        doc.find = FindState::new(id, matcher, from.unwrap_or(doc.current), kept);
+        doc.find = FindState::new(id, matcher, from.unwrap_or(doc.view.current), kept);
         doc.find.fill_window(doc.id, doc.pages.len(), &self.pdf);
         true
     }
@@ -564,7 +564,7 @@ impl App {
         // A page without readable text counts as a page without text.
         doc.text.pages.insert(page, result.unwrap_or_default());
         if doc.text.pages.len() > KEEP_TEXT_PAGES {
-            let current = doc.current;
+            let current = doc.view.current;
             let mut keep: Vec<usize> = doc.text.pages.keys().copied().collect();
             keep.sort_by_key(|p| p.abs_diff(current));
             keep.truncate(KEEP_TEXT_PAGES / 2);

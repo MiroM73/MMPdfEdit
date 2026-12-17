@@ -23,7 +23,9 @@ impl App {
             min_size: [440.0, 340.0],
             on_top: false,
         };
-        let (page_count, current) = self.doc().map_or((0, 0), |d| (d.pages.len(), d.current));
+        let (page_count, current) = self
+            .doc()
+            .map_or((0, 0), |d| (d.pages.len(), d.view.current));
         let mut window = std::mem::replace(&mut self.print_win, ToolWindow::new("print"));
         let mut state = std::mem::take(&mut self.cfg.print_window);
         let before = state.clone();

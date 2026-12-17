@@ -177,10 +177,10 @@ pub(in crate::app) fn tool_layer(
     }
     // The view and the page under the pointer: where the Zoom tool zooms, what the loupe shows
     // (#115). The last page the pointer was over stays while it is elsewhere.
-    doc.view_rect = ui.clip_rect();
+    doc.view.view_rect = ui.clip_rect();
     let hover = response.hover_pos().and_then(|pos| under(pages, pos));
     if hover.is_some() {
-        doc.hover = hover;
+        doc.view.hover = hover;
     }
     let (text, selection, caret, edit, sizes, listed) = doc.tool_state();
     let locked = settings.locked;

@@ -141,7 +141,7 @@ impl CropDialog {
         let current = self
             .drawn_on
             .and_then(|slot| doc.edit.view_of_slot(slot))
-            .unwrap_or(doc.current);
+            .unwrap_or(doc.view.current);
         let count = doc.pages.len();
         let selected = &doc.pane.selected;
         let Ok(scope) = pages_of(self.scope, &self.range, current, selected, count) else {
@@ -272,7 +272,7 @@ impl App {
                     view = Some((
                         View {
                             sizes: doc.pages.iter().map(|p| (p.width, p.height)).collect(),
-                            current: doc.current,
+                            current: doc.view.current,
                             selected: doc.pane.selected.clone(),
                         },
                         slots,

@@ -73,7 +73,7 @@ impl App {
                 ui.allocate_painter(ui.available_size(), egui::Sense::hover());
             painter.rect_filled(response.rect, 0.0, egui::Color32::from_gray(90));
             match doc {
-                Some(doc) if doc.hover.is_some() => {
+                Some(doc) if doc.view.hover.is_some() => {
                     paint(&painter, response.rect, doc, zoom, ppp, dark, turn);
                 }
                 _ => {
@@ -115,13 +115,13 @@ fn paint(
     dark: Dark,
     turn: Turn,
 ) {
-    let Some(at) = doc.hover else { return };
+    let Some(at) = doc.view.hover else { return };
     let Some(upright) = doc.pages.get(at.page).copied() else {
         return;
     };
     // The page as the view shows it (turned, #113): the tiles are of the turned page.
     let size = turn.turned(upright);
-    let percent = doc.percent;
+    let percent = doc.view.percent;
     let (pw, ph) = view::page_pixels(size, percent, ppp);
     // The page in the loupe's logical pixels: its size and where its top left lies.
     let page_size = egui::vec2(pw as f32, ph as f32) / ppp * zoom;

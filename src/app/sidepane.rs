@@ -100,7 +100,7 @@ impl App {
         let mut ctx = PaneContext {
             doc: doc.id,
             pages: &doc.pages,
-            current_page: doc.current,
+            current_page: doc.view.current,
             revisions: &doc.revisions,
             state: &mut doc.pane,
             edit: &mut doc.edit,
@@ -137,7 +137,7 @@ impl App {
             }
             Some(PaneAction::GoToPoint { page, x, y }) => {
                 if let Some(doc) = self.doc_mut() {
-                    doc.goto_point = Some((page, x, y));
+                    doc.view.goto_point = Some((page, x, y));
                 }
             }
             Some(PaneAction::TypeInto(key, stamp)) => {

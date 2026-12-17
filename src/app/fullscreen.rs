@@ -148,7 +148,7 @@ impl App {
     /// The view mode changes under the document (presentation on / off): stay on the page shown.
     fn show_current_page(&mut self) {
         if let Some(doc) = self.doc_mut() {
-            doc.goto = Some(doc.current);
+            doc.view.goto = Some(doc.view.current);
         }
     }
 
@@ -279,9 +279,9 @@ impl App {
         }
         let now = Instant::now();
         let active_doc = self.doc().map(|d| d.id);
-        let (page, count) = self
-            .doc()
-            .map_or((0, 0), |d| (d.goto.unwrap_or(d.current), d.pages.len()));
+        let (page, count) = self.doc().map_or((0, 0), |d| {
+            (d.view.goto.unwrap_or(d.view.current), d.pages.len())
+        });
         let secs = self.cfg.presentation_advance_secs;
         let mut turn = false;
         let mut jump_here = false;
@@ -355,7 +355,9 @@ impl App {
         }
         let state = self.command_state();
         let presenting = fs.presentation;
-        let (page, count) = self.doc().map_or((0, 0), |d| (d.current, d.pages.len()));
+        let (page, count) = self
+            .doc()
+            .map_or((0, 0), |d| (d.view.current, d.pages.len()));
         let screen = ctx.content_rect();
         let mut chosen: Option<Action> = None;
         let area = egui::Area::new(egui::Id::unique("full_screen_bar"))

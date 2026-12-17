@@ -1,0 +1,424 @@
+//! Opening documents (dialog, drag and drop, command line, other instances) and the answers of
+//! the PDF worker (opened, rendered tile, thumbnail, outline). A problem with one document stays
+//! in its tab and never touches the others.
+
+use std::path::{Path, PathBuf};
+
+use crate::app::document::{DocView, duplicate_tab, file_name, lexical_key, path_key};
+use crate::app::*;
+use crate::panes::OutlineState;
+use crate::pdf::{DocId, OutlineItem, RenderSpec};
+use crate::view::ZoomMode;
+
+impl App {
+    /// Opens a file in a tab (or shows the tab it is already open in). `activate`: show it.
+    pub(in crate::app) fn open_file(&mut self, path: PathBuf, activate: bool) {
+        self.open_file_at(path, activate, None);
+    }
+
+    /// Like `open_file`, showing the page `page` (0-based, clamped once the document is open) –
+    /// also when the file is already open in a tab.
+    pub(in crate::app) fn open_file_at(
+        &mut self,
+        path: PathBuf,
+        activate: bool,
+        page: Option<usize>,
+    ) {
+        // Text only: the file system is not asked on this thread (#57); another name of a file
+        // that is open already is found once the worker opened it (`document_opened`).
+        let key = lexical_key(&path);
+        if let Some(i) = self.tabs.iter().position(|t| t.matches(&key)) {
+            if activate {
+                self.activate_tab(i);
+            }
+            if let Some(page) = page {
+                self.show_page_of_tab(i, page);
+            }
+            return;
+        }
+        // The same file in another spelling (case, ./) is one entry.
+        self.cfg
+            .recent_files
+            .retain(|p| lexical_key(Path::new(p)) != key);
+        self.cfg.push_recent(&path.to_string_lossy());
+        self.cfg_dirty = true;
+        let zoom = ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent);
+        let mut tab = DocTab::new(path, zoom, self.default_view_mode(), page.unwrap_or(0));
+        tab.dark = Dark::new(self.cfg.dark_start, self.cfg.dark_keep_images);
+        self.tabs.push(tab);
+        let index = self.tabs.len() - 1;
+        if activate {
+            self.activate_tab(index);
+        }
+        self.start_opening(index);
+    }
+
+    /// Shows the page `page` (0-based) of the tab `index`: at once when its document is open,
+    /// otherwise as soon as it is (`document_opened`).
+    fn show_page_of_tab(&mut self, index: usize, page: usize) {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        tab.page = page;
+        if let Some(doc) = tab.doc.as_mut() {
+            doc.view.goto = Some(page.min(doc.pages.len().saturating_sub(1)));
+        }
+    }
+
+    /// Asks the worker to open the file of a tab; the document appears when the answer arrives.
+    pub(in crate::app) fn start_opening(&mut self, index: usize) {
+        self.start_opening_with(index, None);
+    }
+
+    /// Like `start_opening`, with the password the user typed.
+    pub(in crate::app) fn start_opening_with(&mut self, index: usize, password: Option<String>) {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        tab.error = None;
+        let path = tab.read_from.as_ref().unwrap_or(&tab.path).clone();
+        tab.opening = Some(self.pdf.open(path, password));
+    }
+
+    /// File → Open: the file dialog (several files at once), then `open_file` for each.
+    pub(in crate::app) fn open_dialog(&mut self) {
+        let mut dialog = rfd::FileDialog::new()
+            .set_title(t!("dialog.open_pdf"))
+            .add_filter(t!("filter.pdf"), &["pdf"]);
+        if let Some(dir) = self.tabs.get(self.active).and_then(|t| t.path.parent()) {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(paths) = crate::modal::pick_files(dialog) {
+            self.open_files(paths);
+        }
+    }
+
+    /// Opens the files in tabs; the last one is shown.
+    pub(in crate::app) fn open_files(&mut self, paths: Vec<PathBuf>) {
+        self.open_files_at(paths, None);
+    }
+
+    /// Like `open_files`; `page` (0-based) is the page to show of the first file.
+    pub(in crate::app) fn open_files_at(&mut self, paths: Vec<PathBuf>, page: Option<usize>) {
+        let last = paths.len().saturating_sub(1);
+        for (i, path) in paths.into_iter().enumerate() {
+            self.open_file_at(path, i == last, if i == 0 { page } else { None });
+        }
+    }
+
+    /// Opens the PDFs dropped on the window.
+    pub(in crate::app) fn handle_dropped_files(&mut self, ctx: &egui::Context) {
+        // Inside the main window the Merge window takes what is dropped while it is open (the
+        // system does not tell where the drop landed). A window of its own gets its own drops.
+        if self.merge_win.is_open() && !(self.cfg.separate_windows && !ctx.embed_viewports()) {
+            return;
+        }
+        let dropped = ctx.input(|i| i.raw.dropped_files.clone());
+        let pdfs: Vec<PathBuf> = dropped
+            .into_iter()
+            .map(|f| f.path().to_path_buf())
+            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")))
+            .collect();
+        self.open_files(pdfs);
+    }
+
+    /// Takes the answers the PDF worker has queued (called every frame, cheap when there are none).
+    pub(in crate::app) fn poll_pdf(&mut self, ctx: &egui::Context) {
+        while let Some(response) = self.pdf.poll() {
+            match response {
+                Response::Ready { engine } => {
+                    // Does not replace a message that is already there (e.g. the crash notice).
+                    if self.status_info.is_none() {
+                        self.info(t!("status.pdf_engine", engine = engine));
+                    }
+                }
+                Response::Unavailable(e) => {
+                    self.info(t!("error.pdf_engine", error = e));
+                }
+                Response::EditReady { doc, result } => self.edit_ready(doc, result),
+                Response::Annotations { doc, result } => self.comments_listed(doc, result),
+                Response::Edited { doc, result } => self.edit_answered(ctx, doc, result),
+                Response::Snapshot { doc, result } => self.snapshot_received(ctx, doc, result),
+                Response::Opened { doc, path, result } => {
+                    if !self.folder_opened(doc, &result) {
+                        self.document_opened(doc, path, result);
+                        self.apply_pending_hit();
+                    }
+                }
+                Response::Rendered { spec, result }
+                    if spec.revision == dialogs::EXPORT_REVISION =>
+                {
+                    self.export_tile(ctx, spec, result)
+                }
+                Response::Rendered { spec, result }
+                    if spec.revision == super::snapshot::SNAPSHOT_REVISION =>
+                {
+                    self.snapshot_tile(ctx, spec, result)
+                }
+                Response::Rendered { spec, result } if spec.revision == dialogs::OCR_REVISION => {
+                    self.ocr_tile(ctx, spec, result)
+                }
+                Response::Rendered { spec, result } if spec.revision == dialogs::CROP_REVISION => {
+                    self.crop_picture(ctx, spec, result)
+                }
+                Response::Rendered { spec, result }
+                    if spec.revision == dialogs::ENHANCE_REVISION =>
+                {
+                    self.enhance_tile(ctx, spec, result)
+                }
+                Response::Rendered { spec, result } => self.tile_rendered(ctx, spec, result),
+                Response::Thumbnail { spec, result } => self.thumb_rendered(ctx, spec, result),
+                Response::Outline { doc, result } => self.outline_received(doc, result),
+                Response::Properties { doc, result } => self.properties_received(doc, result),
+                Response::Relocated { doc, to, result } => self.relocated(doc, to, result),
+                Response::Released { doc } => self.released(doc),
+                Response::PageText { doc, page, result } => self.text_received(doc, page, result),
+                Response::PageLinks { doc, page, result } => self.links_received(doc, page, result),
+                Response::PageStyles { doc, page, result } => {
+                    self.styles_received(doc, page, result)
+                }
+                Response::PageUrls { doc, page, result } => self.urls_received(doc, page, result),
+                Response::AnnotCount { doc, page, result } => {
+                    self.annotation_counted(doc, page, result)
+                }
+                Response::CopiedText {
+                    doc,
+                    copy,
+                    page,
+                    result,
+                } => self.copied_received(ctx, doc, copy, page, result),
+                Response::Found {
+                    doc,
+                    page,
+                    search,
+                    chars,
+                    result,
+                } => {
+                    if !self.folder_found(doc, page, search, chars, &result) {
+                        self.found_received(doc, page, search, result);
+                    }
+                }
+                Response::PrintStarted { id, result } => self.print_started(id, result),
+                Response::PrintedPage { id, result } => self.print_page_done(id, result),
+                Response::PrintFinished { id, result } => self.print_finished(id, result),
+            }
+        }
+    }
+
+    fn document_opened(
+        &mut self,
+        id: DocId,
+        path: PathBuf,
+        result: Result<crate::pdf::DocInfo, PdfError>,
+    ) {
+        let Some(index) = self.tabs.iter().position(|t| t.opening == Some(id)) else {
+            // The tab was closed meanwhile: forget the document.
+            if result.is_ok() {
+                self.pdf.close(id);
+            }
+            return;
+        };
+        self.tabs[index].opening = None;
+        if matches!(result, Ok(_) | Err(PdfError::Password)) {
+            // The worker has just read the file, so its drive or share answers: now the file
+            // system may be asked for the canonical name on this thread (#57).
+            let canonical = path_key(&self.tabs[index].path);
+            if let Some(other) = duplicate_tab(&self.tabs, index, &canonical) {
+                if result.is_ok() {
+                    self.pdf.close(id);
+                }
+                self.merge_into(index, other);
+                return;
+            }
+            self.tabs[index].canonical = Some(canonical);
+        }
+        let tab = &mut self.tabs[index];
+        let name = file_name(&path);
+        let error = match result {
+            Ok(info) => {
+                let cache = self.cfg.tile_cache_mb as usize * 1024 * 1024;
+                let thumbs = self.cfg.thumb_cache_mb as usize * 1024 * 1024;
+                let mut doc = DocView::new(id, info.pages, tab.start_zoom, cache, thumbs);
+                doc.has_form = info.has_form;
+                doc.title = info.title;
+                let xfa = info.xfa;
+                doc.xfa = xfa;
+                doc.print_denied = !info.may_print;
+                doc.copy_denied = !info.may_copy;
+                doc.pane.labels = info.labels;
+                doc.edit.restored = tab.restored.is_some();
+                if tab.page > 0 {
+                    doc.view.goto = Some(tab.page.min(doc.pages.len().saturating_sub(1)));
+                }
+                tab.doc = Some(doc);
+                tab.password = None;
+                let restored = tab.restored.is_some();
+                self.pdf.outline(id);
+                if restored {
+                    // The records of its changes and Save need the session.
+                    self.prepare_session(id);
+                }
+                if xfa {
+                    self.info(t!("status.form_xfa"));
+                }
+                return;
+            }
+            Err(PdfError::Password) => {
+                // Not an error: the tab asks for the password (again, when it was wrong).
+                tab.password_needed();
+                return;
+            }
+            Err(PdfError::NotPdf) => t!("error.not_pdf", file = name),
+            Err(PdfError::Unreachable) => t!("error.file_unreachable", file = name),
+            Err(e) => t!("error.open_pdf", file = name, error = e),
+        };
+        tab.password = None;
+        // The file stays in its tab with the reason; the other tabs are not affected.
+        tab.error = Some(error.clone());
+        self.info(error);
+    }
+
+    /// The tab `index` turned out to show the same file as the tab `other` under another name
+    /// (8.3 short name, mapped drive and share, link): it is closed and `other` takes its place –
+    /// what `open_file_at` does for a name it recognises at once.
+    fn merge_into(&mut self, index: usize, other: usize) {
+        let (was_active, page) = (self.active == index, self.tabs[index].page);
+        let from = self.tabs[index].lexical.clone();
+        self.close_tab(index);
+        let other = if other > index { other - 1 } else { other };
+        if was_active {
+            self.activate_tab(other);
+        }
+        if page > 0 {
+            self.show_page_of_tab(other, page);
+        }
+        let to = self.tabs[other].lexical.clone();
+        self.folder_find.tab_merged(&from, &to);
+    }
+
+    fn tile_rendered(
+        &mut self,
+        ctx: &egui::Context,
+        spec: RenderSpec,
+        result: Result<crate::pdf::Bitmap, PdfError>,
+    ) {
+        let Some(index) = self
+            .tabs
+            .iter()
+            .position(|t| t.doc.as_ref().is_some_and(|d| d.id == spec.doc))
+        else {
+            return;
+        };
+        let tab = &mut self.tabs[index];
+        let Some(doc) = tab.doc.as_mut() else { return };
+        // A tile nobody waits for any more (the view moved on, or the tab was left and released
+        // its textures while the tile was being rendered) is not kept.
+        let wanted = doc.pending.remove(&spec).is_some();
+        let bmp = match result {
+            Ok(_) if !wanted => return,
+            Ok(bmp) => bmp,
+            // A page that is not there any more: nothing to show, nothing wrong.
+            Err(PdfError::NoSuchTarget) => return,
+            Err(e) => {
+                // The engine failed (or panicked) on this document: the tab shows the problem and
+                // offers to open it again, the other tabs go on.
+                let message = t!("tab.failed", file = tab.name(), error = e);
+                self.fail_tab(index, message);
+                return;
+            }
+        };
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [bmp.width as usize, bmp.height as usize],
+            &bmp.rgba,
+        );
+        let name = format!("tile {} {} {:?}", spec.doc, spec.page, spec.tile);
+        let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
+        doc.tiles.insert(spec, texture, bmp.rgba.len());
+    }
+
+    /// A thumbnail or a page preview arrived. It is routed apart
+    /// from the tiles of the view (its own request and answer type), and whatever happens to it, the document is never failed because of it.
+    fn thumb_rendered(
+        &mut self,
+        ctx: &egui::Context,
+        spec: RenderSpec,
+        result: Result<crate::pdf::Bitmap, PdfError>,
+    ) {
+        let Some(doc) = self
+            .tabs
+            .iter_mut()
+            .filter_map(|t| t.doc.as_mut())
+            .find(|d| d.id == spec.doc)
+        else {
+            return;
+        };
+        // The preview of the view and the pane use the same job; each gets the answer it waits for.
+        let preview = doc.previews.is_waiting_for(&spec);
+        let bmp = if preview {
+            doc.previews.accept(&spec, result)
+        } else if doc.pane.accept_thumb(&spec, &result) {
+            result.ok()
+        } else {
+            None
+        };
+        let Some(bmp) = bmp else { return };
+        let image = egui::ColorImage::from_rgba_unmultiplied(
+            [bmp.width as usize, bmp.height as usize],
+            &bmp.rgba,
+        );
+        let name = format!("thumb {} {} {}", spec.doc, spec.page, spec.width);
+        let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
+        if preview {
+            doc.previews.insert(spec, texture, bmp.rgba.len());
+        } else {
+            // The pictures from before a change of the page are not needed any more.
+            doc.pane
+                .thumbs
+                .retain(|k| k.page != spec.page || k.revision >= spec.revision);
+            doc.pane.thumbs.insert(spec, texture, bmp.rgba.len());
+        }
+    }
+
+    /// The outline of a document arrived (an answer for a document that is gone is ignored). A
+    /// failure only shows in the Bookmarks pane.
+    fn outline_received(&mut self, id: DocId, result: Result<Vec<OutlineItem>, PdfError>) {
+        let Some(doc) = self
+            .tabs
+            .iter_mut()
+            .filter_map(|t| t.doc.as_mut())
+            .find(|d| d.id == id)
+        else {
+            return;
+        };
+        let Ok(items) = result else {
+            doc.pane.outline = OutlineState::Failed;
+            return;
+        };
+        crate::panes::bookmarks_edit::outline_replaced(&mut doc.pane, &items);
+        doc.pane.outline = OutlineState::Loaded(items);
+    }
+
+    /// Puts a tab into the failed state: its document is closed (the handle may be in a bad state)
+    /// and the message is shown in the tab and the status bar.
+    fn fail_tab(&mut self, index: usize, message: String) {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        // Closing the document would throw away the changes: only report the error.
+        if tab.doc.as_ref().is_some_and(|d| d.edit.unsaved()) {
+            self.info(message);
+            return;
+        }
+        if let Some(mut doc) = tab.doc.take() {
+            tab.page = doc.view.current;
+            for token in doc.pending.values() {
+                token.cancel();
+            }
+            doc.previews.release();
+            doc.pane.release_thumbs();
+            self.pdf.close(doc.id);
+        }
+        tab.error = Some(message.clone());
+        self.info(message);
+    }
+}

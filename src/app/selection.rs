@@ -170,7 +170,7 @@ impl App {
 
     /// Ctrl+Shift+A: the current page.
     pub(in crate::app) fn select_page(&mut self) {
-        let Some(page) = self.doc().map(|d| d.current) else {
+        let Some(page) = self.doc().map(|d| d.view.current) else {
             return;
         };
         self.select_pages(page, page);

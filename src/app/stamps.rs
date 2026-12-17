@@ -255,8 +255,8 @@ impl App {
                 if let Some(doc) = self.doc_mut()
                     && doc.id == id
                 {
-                    let centre = doc.view_centre;
-                    let page = centre.map_or(doc.current, |c| c.page);
+                    let centre = doc.view.view_centre;
+                    let page = centre.map_or(doc.view.current, |c| c.page);
                     let Some(&size) = doc.pages.get(page) else {
                         return;
                     };

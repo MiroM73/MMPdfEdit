@@ -27,6 +27,7 @@ mod links;
 mod loupe;
 mod markup;
 mod native_window;
+mod opening;
 mod organize;
 mod page_copy;
 mod printing;
@@ -49,6 +50,8 @@ mod texteditor;
 mod typebar;
 mod typewriter;
 mod viewer;
+mod viewmode;
+mod viewstate;
 mod zoomtool;
 
 use std::path::PathBuf;

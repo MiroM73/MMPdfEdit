@@ -132,7 +132,7 @@ impl App {
         if let Some(doc) = self.doc()
             && Some(doc.id) == dlg.doc
         {
-            current = doc.current;
+            current = doc.view.current;
             pages = doc.pages.len();
             if let Some(error) = doc.edit.failure.as_ref() {
                 failure = Some(edits::message(error));
