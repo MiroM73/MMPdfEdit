@@ -23,12 +23,148 @@ pub const ZOOM_STEPS: [f32; 12] = [
     10.0, 25.0, 50.0, 75.0, 100.0, 125.0, 150.0, 200.0, 300.0, 400.0, 600.0, 800.0,
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ViewMode {
     /// One page at a time.
     Single,
     /// All pages one below the other.
+    #[default]
     Continuous,
+    /// Two pages side by side (a spread), one spread at a time (#112).
+    TwoPages,
+    /// All spreads one below the other.
+    TwoPagesContinuous,
+}
+
+impl ViewMode {
+    /// The view scrolls over the whole document (otherwise it shows one page / spread).
+    pub fn scrolls(self) -> bool {
+        matches!(self, Self::Continuous | Self::TwoPagesContinuous)
+    }
+
+    /// Two pages side by side.
+    pub fn two_pages(self) -> bool {
+        matches!(self, Self::TwoPages | Self::TwoPagesContinuous)
+    }
+
+    pub fn from_flags(scrolls: bool, two_pages: bool) -> Self {
+        match (scrolls, two_pages) {
+            (false, false) => Self::Single,
+            (true, false) => Self::Continuous,
+            (false, true) => Self::TwoPages,
+            (true, true) => Self::TwoPagesContinuous,
+        }
+    }
+
+    /// The name stored in the session.
+    pub fn to_config(self) -> &'static str {
+        match self {
+            Self::Single => "single",
+            Self::Continuous => "continuous",
+            Self::TwoPages => "two_pages",
+            Self::TwoPagesContinuous => "two_pages_continuous",
+        }
+    }
+
+    /// From a stored name; `None` for an empty or unknown one (then the default applies).
+    pub fn from_config(name: &str) -> Option<Self> {
+        [
+            Self::Single,
+            Self::Continuous,
+            Self::TwoPages,
+            Self::TwoPagesContinuous,
+        ]
+        .into_iter()
+        .find(|m| m.to_config() == name)
+    }
+}
+
+/// The pages shown together with `page` out of `count`: the page itself in the one-page modes; in
+/// the two-page modes the pairs (0, 1), (2, 3) … or, with a cover page, (0), (1, 2), (3, 4) …; a
+/// page left over at the end stands alone. Empty for an empty document.
+pub fn spread_of(page: usize, count: usize, two_pages: bool, cover: bool) -> Range<usize> {
+    if count == 0 {
+        return 0..0;
+    }
+    let page = page.min(count - 1);
+    if !two_pages {
+        return page..page + 1;
+    }
+    let start = match (cover, page) {
+        (true, 0) => return 0..1,
+        (true, p) => p - (p - 1) % 2,
+        (false, p) => p - p % 2,
+    };
+    start..(start + 2).min(count)
+}
+
+/// The first page of the spread `delta` spreads away from the one of `page` (`delta` = 1: Next
+/// Page). Where there is no spread any more, the page stays where it is.
+pub fn step_spread(page: usize, delta: isize, count: usize, two_pages: bool, cover: bool) -> usize {
+    let mut at = page;
+    for _ in 0..delta.unsigned_abs() {
+        let spread = spread_of(at, count, two_pages, cover);
+        at = if delta > 0 && spread.end < count {
+            spread.end
+        } else if delta < 0 && spread.start > 0 {
+            spread_of(spread.start - 1, count, two_pages, cover).start
+        } else {
+            return at;
+        };
+    }
+    at
+}
+
+/// The pages a layout of `view` shows for `current`: one page or spread, or all of them.
+fn shown_pages(count: usize, view: ViewMode, current: usize, cover: bool) -> Range<usize> {
+    if view.scrolls() {
+        0..count
+    } else {
+        spread_of(current, count, view.two_pages(), cover)
+    }
+}
+
+/// The spreads (rows of the layout) of the pages `range`.
+fn spreads(
+    range: Range<usize>,
+    count: usize,
+    two_pages: bool,
+    cover: bool,
+) -> impl Iterator<Item = Range<usize>> {
+    let spread = move |at| spread_of(at, count, two_pages, cover);
+    std::iter::successors(Some(range.start), move |&at| Some(spread(at).end))
+        .take_while(move |&at| at < range.end)
+        .map(spread)
+}
+
+/// The widths of the left and the right slot of a spread and its height, in the units of `size`.
+/// One-page modes have no right slot (and no gap). A page alone in a two-page row keeps its side:
+/// the cover page the right one, a page left over at the end the left one; the empty slot is as
+/// wide as the page, so the page stays where it would be beside a partner.
+fn slots(spread: &Range<usize>, two_pages: bool, size: impl Fn(usize) -> Vec2) -> (f32, f32, f32) {
+    let first = size(spread.start);
+    match (two_pages, spread.len() >= 2) {
+        (false, _) => (first.x, 0.0, first.y),
+        (true, true) => {
+            let second = size(spread.start + 1);
+            (first.x, second.x, first.y.max(second.y))
+        }
+        (true, false) => (first.x, first.x, first.y),
+    }
+}
+
+/// Whether a page alone in a two-page row is shown on the right (the cover page).
+fn alone_on_right(spread: &Range<usize>, cover: bool) -> bool {
+    cover && spread.start == 0 && spread.len() == 1
+}
+
+/// The width of a row from its slots: with two slots the gap between them counts.
+fn row_width((left, right, _): (f32, f32, f32), two_pages: bool) -> f32 {
+    if two_pages {
+        left + PAGE_GAP + right
+    } else {
+        left
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,27 +199,39 @@ pub fn scale(percent: f32) -> f32 {
     percent / 100.0 * 96.0 / 72.0
 }
 
-/// The zoom in percent a zoom mode gives for the current page and viewport (logical pixels).
-/// In continuous mode the fit modes use the largest page, so the zoom does not jump while
-/// scrolling over pages of different sizes.
+/// The zoom in percent a zoom mode gives for the current page (or spread) and viewport (logical
+/// pixels). In the continuous modes the fit modes use the largest page (or the widest and the
+/// highest row of two pages), so the zoom does not jump while scrolling over pages of different
+/// sizes.
 pub fn effective_percent(
     mode: ZoomMode,
     pages: &[PageSize],
     view: ViewMode,
     current: usize,
+    cover: bool,
     viewport: Vec2,
 ) -> f32 {
-    let (w, h) = match (view, pages.get(current)) {
-        (ViewMode::Single, Some(p)) => (p.width, p.height),
-        _ => pages.iter().fold((1.0f32, 1.0f32), |(w, h), p| {
-            (w.max(p.width), h.max(p.height))
-        }),
+    let two = view.two_pages();
+    let size = |p: usize| vec2(pages[p].width, pages[p].height);
+    let (w, h) = spreads(
+        shown_pages(pages.len(), view, current, cover),
+        pages.len(),
+        two,
+        cover,
+    )
+    .map(|spread| slots(&spread, two, size))
+    .fold((1.0f32, 1.0f32), |(w, h), (left, right, height)| {
+        (w.max(left + right), h.max(height))
+    });
+    // The gap between the two pages of a row is in logical pixels, not in points.
+    let inner = if two { PAGE_GAP } else { 0.0 };
+    let fit = |avail: f32, size: f32, gap: f32| {
+        (avail - 2.0 * PAGE_GAP - gap).max(1.0) / size / scale(1.0)
     };
-    let fit = |avail: f32, size: f32| (avail - 2.0 * PAGE_GAP).max(1.0) / size / scale(1.0);
     let percent = match mode {
         ZoomMode::Percent(p) => p,
-        ZoomMode::FitWidth => fit(viewport.x, w),
-        ZoomMode::FitPage => fit(viewport.x, w).min(fit(viewport.y, h)),
+        ZoomMode::FitWidth => fit(viewport.x, w, inner),
+        ZoomMode::FitPage => fit(viewport.x, w, inner).min(fit(viewport.y, h, 0.0)),
     };
     percent.clamp(ZOOM_MIN, ZOOM_MAX)
 }
@@ -118,49 +266,82 @@ pub struct Layout {
     pub first: usize,
     /// Rectangles of the pages `first..first + rects.len()`.
     pub rects: Vec<Rect>,
+    /// The rows from top to bottom: one page each, or a spread of two pages side by side.
+    pub rows: Vec<Row>,
     /// Size of the whole content (at least the viewport width).
     pub content: Vec2,
 }
 
+/// A row of the layout: its pages and its vertical extent (as high as its highest page).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    pub pages: Range<usize>,
+    pub top: f32,
+    pub bottom: f32,
+}
+
 impl Layout {
-    /// Single mode lays out only the `current` page, continuous mode all of them (centred, with
-    /// a gap). Page sizes are rounded to whole physical pixels so tiles meet exactly.
+    /// Single mode lays out only the `current` page, Two Pages only its spread, the continuous
+    /// modes all of them (centred, with a gap). In a row of two pages the pair is centred as one
+    /// unit and each page is centred vertically in the row. Page sizes are rounded to whole
+    /// physical pixels so tiles meet exactly. The page sizes are taken as they are shown (a page
+    /// may be wider than high).
     pub fn new(
         pages: &[PageSize],
         view: ViewMode,
         current: usize,
+        cover: bool,
         percent: f32,
         pixels_per_point: f32,
         viewport_width: f32,
     ) -> Self {
-        let range = match view {
-            ViewMode::Single => {
-                current.min(pages.len().saturating_sub(1))..(current + 1).min(pages.len())
-            }
-            ViewMode::Continuous => 0..pages.len(),
+        let count = pages.len();
+        let two = view.two_pages();
+        let range = shown_pages(count, view, current, cover);
+        let size = |p: usize| {
+            let (w, h) = page_pixels(pages[p], percent, pixels_per_point);
+            vec2(w as f32, h as f32) / pixels_per_point
         };
-        let sizes: Vec<Vec2> = pages[range.clone()]
+        let snap = |v: f32| (v * pixels_per_point).round() / pixels_per_point;
+        let spreads: Vec<Range<usize>> = spreads(range.clone(), count, two, cover).collect();
+        let widest = spreads
             .iter()
-            .map(|p| {
-                let (w, h) = page_pixels(*p, percent, pixels_per_point);
-                vec2(w as f32, h as f32) / pixels_per_point
-            })
-            .collect();
-        let widest = sizes.iter().fold(0.0f32, |m, s| m.max(s.x));
+            .map(|s| row_width(slots(s, two, size), two))
+            .fold(0.0f32, f32::max);
         let content_w = (widest + 2.0 * PAGE_GAP).max(viewport_width);
         let mut y = PAGE_GAP;
-        let rects = sizes
-            .iter()
-            .map(|s| {
-                let x = ((content_w - s.x) / 2.0 * pixels_per_point).round() / pixels_per_point;
-                let r = Rect::from_min_size(pos2(x, y), *s);
-                y += s.y + PAGE_GAP;
-                r
-            })
-            .collect();
+        let mut rects = Vec::with_capacity(range.len());
+        let mut rows = Vec::with_capacity(spreads.len());
+        for spread in spreads {
+            let slots = slots(&spread, two, size);
+            let (left, _, height) = slots;
+            let x = snap((content_w - row_width(slots, two)) / 2.0);
+            let mut place = |page: usize, x: f32| {
+                let s = size(page);
+                rects.push(Rect::from_min_size(
+                    pos2(x, y + snap((height - s.y) / 2.0)),
+                    s,
+                ));
+            };
+            if alone_on_right(&spread, cover) && two {
+                place(spread.start, x + left + PAGE_GAP);
+            } else {
+                place(spread.start, x);
+                if spread.len() >= 2 {
+                    place(spread.start + 1, x + left + PAGE_GAP);
+                }
+            }
+            rows.push(Row {
+                pages: spread,
+                top: y,
+                bottom: y + height,
+            });
+            y += height + PAGE_GAP;
+        }
         Self {
             first: range.start,
             rects,
+            rows,
             content: vec2(content_w, y),
         }
     }
@@ -171,28 +352,43 @@ impl Layout {
             .copied()
     }
 
-    /// The pages that overlap the vertical band `y0..y1` (page numbers).
-    pub fn visible(&self, y0: f32, y1: f32) -> Range<usize> {
-        let start = self.rects.partition_point(|r| r.max.y < y0);
-        let end = self.rects.partition_point(|r| r.min.y <= y1);
-        (self.first + start)..(self.first + end.max(start))
+    /// The top of the row of `page` (where the view scrolls to show it).
+    pub fn row_top(&self, page: usize) -> Option<f32> {
+        self.rows
+            .iter()
+            .find(|r| r.pages.contains(&page))
+            .map(|r| r.top)
     }
 
-    /// The current page for the band `y0..y1`: the topmost page of which at least half of
-    /// `min(its height, the band height)` is inside the band. (The page with the largest visible
-    /// part would be decided by a few pixels when several similar pages are visible.) If there is no
-    /// such page, the one with the largest visible part, and with none visible the nearest page to
-    /// the middle of the band.
+    /// The first page of row `i` (one past the last page for `i` past the end).
+    fn row_page(&self, i: usize) -> usize {
+        self.rows
+            .get(i)
+            .map_or(self.first + self.rects.len(), |r| r.pages.start)
+    }
+
+    /// The pages of the rows that overlap the vertical band `y0..y1` (page numbers).
+    pub fn visible(&self, y0: f32, y1: f32) -> Range<usize> {
+        let start = self.rows.partition_point(|r| r.bottom < y0);
+        let end = self.rows.partition_point(|r| r.top <= y1);
+        self.row_page(start)..self.row_page(end.max(start))
+    }
+
+    /// The current page for the band `y0..y1` (the first page of a row): the topmost row of which
+    /// at least half of `min(its height, the band height)` is inside the band. (The row with the
+    /// largest visible part would be decided by a few pixels when several similar pages are
+    /// visible.) If there is no such row, the one with the largest visible part, and with none
+    /// visible the nearest one to the middle of the band.
     pub fn most_visible(&self, y0: f32, y1: f32) -> usize {
         let band = y1 - y0;
         let mut largest = (self.first, 0.0f32);
-        for (i, r) in self.rects.iter().enumerate() {
-            let seen = (r.max.y.min(y1) - r.min.y.max(y0)).max(0.0);
-            if seen > 0.0 && seen >= 0.5 * r.height().min(band) {
-                return self.first + i;
+        for r in &self.rows {
+            let seen = (r.bottom.min(y1) - r.top.max(y0)).max(0.0);
+            if seen > 0.0 && seen >= 0.5 * (r.bottom - r.top).min(band) {
+                return r.pages.start;
             }
             if seen > largest.1 {
-                largest = (self.first + i, seen);
+                largest = (r.pages.start, seen);
             }
         }
         if largest.1 <= 0.0 {
@@ -201,10 +397,12 @@ impl Layout {
         largest.0
     }
 
-    /// The page at height `y` (or the nearest one).
+    /// The page at height `y` (or the nearest one); the first page of its row.
     pub fn page_at(&self, y: f32) -> usize {
-        let i = self.rects.partition_point(|r| r.max.y + PAGE_GAP / 2.0 < y);
-        self.first + i.min(self.rects.len().saturating_sub(1))
+        let i = self.rows.partition_point(|r| r.bottom + PAGE_GAP / 2.0 < y);
+        self.row_page(i.min(self.rows.len().saturating_sub(1)))
+            .min(self.first + self.rects.len().saturating_sub(1))
+            .max(self.first)
     }
 }
 
@@ -283,301 +481,5 @@ pub fn placeholders<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn a4() -> PageSize {
-        PageSize {
-            width: 595.0,
-            height: 842.0,
-        }
-    }
-
-    #[test]
-    fn hundred_percent_is_96_dpi() {
-        assert!((scale(100.0) - 4.0 / 3.0).abs() < 1e-6);
-        assert_eq!(page_pixels(a4(), 100.0, 1.0), (793, 1123));
-        assert_eq!(page_pixels(a4(), 100.0, 2.0), (1587, 2245));
-        assert_eq!(
-            page_pixels(
-                PageSize {
-                    width: 0.1,
-                    height: 0.1
-                },
-                10.0,
-                1.0
-            ),
-            (1, 1)
-        );
-    }
-
-    #[test]
-    fn fit_modes() {
-        let pages = [a4(), a4()];
-        let vp = vec2(1000.0, 700.0);
-        let fw = effective_percent(ZoomMode::FitWidth, &pages, ViewMode::Continuous, 0, vp);
-        // The page plus its margins fills the width exactly.
-        assert!((595.0 * scale(fw) + 2.0 * PAGE_GAP - 1000.0).abs() < 0.5);
-        let fp = effective_percent(ZoomMode::FitPage, &pages, ViewMode::Single, 0, vp);
-        assert!(
-            (842.0 * scale(fp) + 2.0 * PAGE_GAP - 700.0).abs() < 0.5,
-            "height limits"
-        );
-        assert_eq!(
-            effective_percent(ZoomMode::Percent(150.0), &pages, ViewMode::Single, 0, vp),
-            150.0
-        );
-        // Tiny viewports stay inside the zoom range.
-        let tiny = effective_percent(
-            ZoomMode::FitWidth,
-            &pages,
-            ViewMode::Single,
-            0,
-            vec2(5.0, 5.0),
-        );
-        assert_eq!(tiny, ZOOM_MIN);
-    }
-
-    #[test]
-    fn fit_uses_the_largest_page_in_continuous_mode() {
-        let small = PageSize {
-            width: 300.0,
-            height: 400.0,
-        };
-        let pages = [small, a4()];
-        let vp = vec2(1000.0, 700.0);
-        let c = effective_percent(ZoomMode::FitWidth, &pages, ViewMode::Continuous, 0, vp);
-        let s = effective_percent(ZoomMode::FitWidth, &pages, ViewMode::Single, 0, vp);
-        assert!(
-            c < s,
-            "continuous fits the A4 page, single fits the small one"
-        );
-    }
-
-    #[test]
-    fn zoom_steps() {
-        assert_eq!(step_zoom(100.0, true), 125.0);
-        assert_eq!(step_zoom(100.0, false), 75.0);
-        assert_eq!(step_zoom(87.3, true), 100.0);
-        assert_eq!(step_zoom(87.3, false), 75.0);
-        assert_eq!(step_zoom(800.0, true), 800.0);
-        assert_eq!(step_zoom(10.0, false), 10.0);
-    }
-
-    #[test]
-    fn zoom_config_roundtrip() {
-        for z in [
-            ZoomMode::FitPage,
-            ZoomMode::FitWidth,
-            ZoomMode::Percent(125.0),
-        ] {
-            let (m, p) = z.to_config();
-            assert_eq!(ZoomMode::from_config(m, p), z);
-        }
-        assert_eq!(
-            ZoomMode::from_config("percent", 99999.0),
-            ZoomMode::Percent(ZOOM_MAX)
-        );
-    }
-
-    #[test]
-    fn continuous_layout_stacks_and_centres() {
-        let pages = [a4(), a4(), a4()];
-        let l = Layout::new(&pages, ViewMode::Continuous, 0, 100.0, 1.0, 1200.0);
-        assert_eq!((l.first, l.rects.len()), (0, 3));
-        assert_eq!(l.content.x, 1200.0, "never narrower than the viewport");
-        let r0 = l.rects[0];
-        assert_eq!(r0.min.y, PAGE_GAP);
-        assert!((r0.center().x - 600.0).abs() < 1.0, "centred");
-        assert_eq!(l.rects[1].min.y, r0.max.y + PAGE_GAP);
-        assert_eq!(l.content.y, l.rects[2].max.y + PAGE_GAP);
-        // A viewport narrower than the page makes the content wider (horizontal scrolling).
-        let n = Layout::new(&pages, ViewMode::Continuous, 0, 100.0, 1.0, 400.0);
-        assert_eq!(n.content.x, 793.0 + 2.0 * PAGE_GAP);
-        assert_eq!(n.rects[0].min.x, PAGE_GAP);
-    }
-
-    #[test]
-    fn single_layout_has_only_the_current_page() {
-        let pages = [a4(), a4(), a4()];
-        let l = Layout::new(&pages, ViewMode::Single, 2, 100.0, 1.0, 1200.0);
-        assert_eq!((l.first, l.rects.len()), (2, 1));
-        assert!(l.page_rect(1).is_none() && l.page_rect(2).is_some());
-        assert_eq!(l.visible(0.0, 5000.0), 2..3);
-    }
-
-    #[test]
-    fn visible_and_page_at() {
-        let pages = [a4(); 10];
-        let l = Layout::new(&pages, ViewMode::Continuous, 0, 100.0, 1.0, 1000.0);
-        let h = l.rects[0].height();
-        let step = h + PAGE_GAP;
-        assert_eq!(l.visible(0.0, 100.0), 0..1);
-        assert_eq!(
-            l.visible(step - 5.0, step + 15.0),
-            0..2,
-            "end of 0 and start of 1"
-        );
-        assert_eq!(
-            l.visible(step - 5.0, step + 5.0),
-            0..1,
-            "only the gap below page 0 is shown"
-        );
-        assert_eq!(l.visible(step * 3.0 + 20.0, step * 4.0 + 20.0), 3..5);
-        assert_eq!(l.visible(1e9, 1e9 + 1.0).len(), 0);
-        assert_eq!(l.page_at(0.0), 0);
-        assert_eq!(l.page_at(step * 2.0 + h / 2.0), 2);
-        assert_eq!(l.page_at(1e9), 9);
-    }
-
-    /// Short pages (zoomed out): the page that fills most of the view is the current one, and a
-    /// page scrolled to the top of the view is current even when the next ones are also visible.
-    #[test]
-    fn most_visible_page() {
-        let small = PageSize {
-            width: 200.0,
-            height: 100.0,
-        };
-        let pages = [small; 10];
-        let l = Layout::new(&pages, ViewMode::Continuous, 0, 100.0, 1.0, 400.0);
-        let step = l.rects[1].min.y - l.rects[0].min.y;
-        let h = l.rects[0].height();
-        // Several equal pages fit in the view: the topmost one is the current page.
-        let top = l.rects[3].min.y - PAGE_GAP;
-        assert_eq!(l.most_visible(top, top + 5.0 * step), 3);
-        // Pages of slightly different heights do not change that (a scan is a few pixels taller).
-        let mut uneven = pages;
-        uneven[1].height = 103.0;
-        uneven[2].height = 106.0;
-        let l2 = Layout::new(&uneven, ViewMode::Continuous, 0, 100.0, 1.0, 400.0);
-        assert_eq!(l2.most_visible(0.0, 4.0 * step), 0);
-        // Scrolled so that page 4 fills most of the view.
-        let y0 = l.rects[4].min.y - 5.0;
-        assert_eq!(l.most_visible(y0, y0 + h * 0.8), 4);
-        // Only the gap shows: the nearest page.
-        let gap = l.rects[2].max.y + PAGE_GAP / 2.0;
-        assert!([2, 3].contains(&l.most_visible(gap - 1.0, gap + 1.0)));
-        // Past the end.
-        assert_eq!(l.most_visible(1e9, 1e9 + 10.0), 9);
-    }
-
-    #[test]
-    fn tiles_cover_the_area_exactly() {
-        // Page 1100 x 700 px: 3 x 2 tiles of 512 (the last ones are smaller).
-        let all = tiles_in(1100, 700, -50.0, -50.0, 5000.0, 5000.0);
-        assert_eq!(all.len(), 6);
-        assert_eq!(
-            all[2],
-            Tile {
-                x: 1024,
-                y: 0,
-                w: 76,
-                h: 512
-            }
-        );
-        assert_eq!(
-            all[5],
-            Tile {
-                x: 1024,
-                y: 512,
-                w: 76,
-                h: 188
-            }
-        );
-        // Only the tiles that touch the area.
-        let part = tiles_in(1100, 700, 600.0, 100.0, 700.0, 200.0);
-        assert_eq!(
-            part,
-            vec![Tile {
-                x: 512,
-                y: 0,
-                w: 512,
-                h: 512
-            }]
-        );
-        // The border of a tile belongs to the next one only when the area really enters it.
-        assert_eq!(tiles_in(1100, 700, 0.0, 0.0, 512.0, 512.0).len(), 1);
-        assert_eq!(tiles_in(1100, 700, 0.0, 0.0, 512.5, 512.0).len(), 2);
-        // An area outside the page has no tiles.
-        assert!(tiles_in(1100, 700, 2000.0, 0.0, 3000.0, 100.0).is_empty());
-        assert!(tiles_in(1100, 700, 0.0, -100.0, 100.0, -1.0).is_empty());
-        // The tiles never leave the page.
-        for t in all {
-            assert!(t.x + t.w <= 1100 && t.y + t.h <= 700 && t.w > 0 && t.h > 0);
-        }
-    }
-
-    fn spec(doc: DocId, page: usize, width: u32, dark: Dark) -> RenderSpec {
-        RenderSpec {
-            doc,
-            page,
-            width,
-            height: width * 2,
-            tile: Tile {
-                x: 0,
-                y: 0,
-                w: 1,
-                h: 1,
-            },
-            dark,
-            revision: 0,
-        }
-    }
-
-    #[test]
-    fn a_tile_lies_at_the_same_fractions_whatever_the_zoom() {
-        let tile = Tile {
-            x: 512,
-            y: 512,
-            w: 100,
-            h: 200,
-        };
-        let r = tile_fractions(tile, 1024, 2048);
-        assert_eq!(
-            (r.min, r.max),
-            (pos2(0.5, 0.25), pos2(612.0 / 1024.0, 712.0 / 2048.0))
-        );
-        assert_eq!(
-            tile_fractions(tile, 0, 0).min,
-            pos2(512.0, 512.0),
-            "no division by zero"
-        );
-    }
-
-    #[test]
-    fn the_shape_check_tolerates_rounding_but_not_another_page() {
-        assert!(same_shape(793, 1123, (397, 562)));
-        assert!(same_shape(79, 112, (80, 113)));
-        assert!(!same_shape(1123, 793, (793, 1123)), "a turned page");
-    }
-
-    #[test]
-    fn placeholders_are_the_other_zooms_of_that_page_furthest_first() {
-        let (doc, other) = (1, 2);
-        let cached = [
-            spec(doc, 3, 1000, Dark::Off),
-            spec(doc, 3, 400, Dark::Off),
-            spec(doc, 3, 800, Dark::Off), // the current zoom: no stand-in for itself
-            spec(doc, 3, 1500, Dark::Off),
-            spec(doc, 4, 1000, Dark::Off),   // another page
-            spec(other, 3, 1000, Dark::Off), // another document
-        ];
-        let found = placeholders(cached.iter(), doc, 3, Dark::Off, (800, 1600), 0);
-        let widths: Vec<u32> = found.iter().map(|k| k.width).collect();
-        assert_eq!(widths, vec![400, 1500, 1000]);
-        let dark = [spec(doc, 3, 1000, Dark::Invert)];
-        assert!(placeholders(dark.iter(), doc, 3, Dark::Off, (800, 1600), 0).is_empty());
-    }
-
-    #[test]
-    fn a_changed_page_shows_its_old_tiles_until_the_new_ones() {
-        let old = |revision| RenderSpec {
-            revision,
-            ..spec(1, 0, 800, Dark::Off)
-        };
-        let cached = [old(2), old(1), spec(1, 0, 400, Dark::Off)];
-        let found = placeholders(cached.iter(), 1, 0, Dark::Off, (800, 1600), 3);
-        let drawn: Vec<(u32, u32)> = found.iter().map(|k| (k.width, k.revision)).collect();
-        assert_eq!(drawn, [(400, 0), (800, 1), (800, 2)]);
-    }
-}
+#[path = "view_tests.rs"]
+mod tests;

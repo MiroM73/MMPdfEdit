@@ -129,13 +129,19 @@ impl App {
             egui::Color32::WHITE
         };
         let stamp = self.stamp_choice();
+        let cover = self.cfg.two_page_cover;
+        let two_pages = view_mode.two_pages();
         let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
             return;
         };
-        let percent = view::effective_percent(zoom_mode, &doc.pages, view_mode, doc.current, avail);
+        let percent =
+            view::effective_percent(zoom_mode, &doc.pages, view_mode, doc.current, cover, avail);
 
         // A requested page change, resolved here because the layout is known now.
-        let mut layout = Layout::new(&doc.pages, view_mode, doc.current, percent, ppp, avail.x);
+        let new_layout = |pages: &[crate::pdf::PageSize], current| {
+            Layout::new(pages, view_mode, current, cover, percent, ppp, avail.x)
+        };
+        let mut layout = new_layout(&doc.pages, doc.current);
         // A hit to show: its page and position are known once the text of the page is here.
         let reveal = doc.take_reveal().or_else(|| doc.goto_point.take());
         // A link or Back / Forward: a point at the top left of the view (#93).
@@ -154,10 +160,12 @@ impl App {
         let jumped_to = doc.goto.take();
         if let Some(target) = jumped_to {
             doc.current = target;
-            if view_mode == view::ViewMode::Single {
-                layout = Layout::new(&doc.pages, view_mode, target, percent, ppp, avail.x);
+            if !view_mode.scrolls() {
+                // One page or spread at a time: the one of the target.
+                layout = new_layout(&doc.pages, target);
             }
-            let mut y = layout.page_rect(target).map_or(0.0, |r| r.min.y - PAGE_GAP);
+            // The top of the row: in a row of two pages a lower page is centred in it.
+            let mut y = layout.row_top(target).map_or(0.0, |top| top - PAGE_GAP);
             if std::mem::take(&mut doc.to_bottom) {
                 // The end of the page (the scroll area clamps the offset).
                 y = layout.content.y;
@@ -253,7 +261,7 @@ impl App {
         }
         let mut turn = 0i32;
         let push = if key_dy != 0.0 { key_dy } else { wheel };
-        if view_mode == view::ViewMode::Single && push != 0.0 && jumped_to.is_none() {
+        if !view_mode.scrolls() && push != 0.0 && jumped_to.is_none() {
             let at_top = doc.scroll.y <= 0.5;
             let at_bottom = doc.scroll.y + avail.y >= layout.content.y - 0.5;
             if (push > 0.0 && at_bottom) || (push < 0.0 && at_top) {
@@ -496,7 +504,7 @@ impl App {
         if let Some(target) = jumped_to {
             doc.sticky = Some((target, doc.scroll.y));
         }
-        if view_mode == view::ViewMode::Continuous {
+        if view_mode.scrolls() {
             match doc.sticky {
                 Some((page, y)) if (doc.scroll.y - y).abs() < 1.0 => doc.current = page,
                 _ => {
@@ -506,8 +514,15 @@ impl App {
             }
         }
         if turn != 0 {
-            let target = (doc.current as isize + turn as isize).max(0) as usize;
-            if target < doc.pages.len() && target != doc.current {
+            // By a spread in Two Pages (from either page of it).
+            let target = view::step_spread(
+                doc.current,
+                turn as isize,
+                doc.pages.len(),
+                two_pages,
+                cover,
+            );
+            if target != doc.current {
                 doc.to_bottom = turn < 0;
                 doc.goto = Some(target);
             }

@@ -129,6 +129,8 @@ pub(in crate::app) struct DocTab {
     pub error: Option<String>,
     /// Zoom of this document.
     pub zoom: ZoomMode,
+    /// Single page, continuous or two pages: each document has its own (#112).
+    pub view: ViewMode,
     /// Page to show once the document is open (restored session), 0-based.
     pub page: usize,
     /// Night reading of this document.
@@ -156,7 +158,7 @@ pub(in crate::app) struct PasswordPrompt {
 }
 
 impl DocTab {
-    pub fn new(path: PathBuf, zoom: ZoomMode, page: usize) -> Self {
+    pub fn new(path: PathBuf, zoom: ZoomMode, view: ViewMode, page: usize) -> Self {
         Self {
             lexical: lexical_key(&path),
             canonical: None,
@@ -165,6 +167,7 @@ impl DocTab {
             opening: None,
             error: None,
             zoom,
+            view,
             page,
             dark: Dark::Off,
             password: None,
@@ -400,7 +403,7 @@ impl App {
         self.cfg.push_recent(&path.to_string_lossy());
         self.cfg_dirty = true;
         let zoom = ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent);
-        let mut tab = DocTab::new(path, zoom, page.unwrap_or(0));
+        let mut tab = DocTab::new(path, zoom, self.default_view_mode(), page.unwrap_or(0));
         tab.dark = Dark::new(self.cfg.dark_start, self.cfg.dark_keep_images);
         self.tabs.push(tab);
         let index = self.tabs.len() - 1;
@@ -782,12 +785,16 @@ impl App {
         )
     }
 
+    /// The view mode of the active document (the default for a new one when there is none).
     pub(in crate::app) fn view_mode(&self) -> ViewMode {
-        if self.cfg.view_continuous {
-            ViewMode::Continuous
-        } else {
-            ViewMode::Single
-        }
+        self.tabs
+            .get(self.active)
+            .map_or_else(|| self.default_view_mode(), |t| t.view)
+    }
+
+    /// The view mode a new document starts with: the last one chosen.
+    pub(in crate::app) fn default_view_mode(&self) -> ViewMode {
+        ViewMode::from_flags(self.cfg.view_continuous, self.cfg.view_two_pages)
     }
 
     /// Sets the zoom of the active document; it is also the zoom the next new document starts with.
@@ -808,14 +815,37 @@ impl App {
         self.set_zoom_mode(ZoomMode::Percent(target));
     }
 
-    pub(in crate::app) fn set_continuous(&mut self, continuous: bool) {
-        if self.cfg.view_continuous == continuous {
+    /// Sets the view mode of the active document; it is also the mode the next new document
+    /// starts with.
+    pub(in crate::app) fn set_view_mode(&mut self, mode: ViewMode) {
+        if (self.cfg.view_continuous, self.cfg.view_two_pages) != (mode.scrolls(), mode.two_pages())
+        {
+            self.cfg.view_continuous = mode.scrolls();
+            self.cfg.view_two_pages = mode.two_pages();
+            self.cfg_dirty = true;
+        }
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        if tab.view == mode {
             return;
         }
-        self.cfg.view_continuous = continuous;
-        self.cfg_dirty = true;
-        if let Some(doc) = self.doc_mut() {
+        tab.view = mode;
+        if let Some(doc) = tab.doc.as_mut() {
             // Stay on the page that is shown.
+            doc.goto = Some(doc.current);
+        }
+    }
+
+    /// View -> Show Cover Page in Two-Page View.
+    pub(in crate::app) fn toggle_two_page_cover(&mut self) {
+        self.cfg.two_page_cover = !self.cfg.two_page_cover;
+        self.cfg_dirty = true;
+        if !self.view_mode().two_pages() {
+            return;
+        }
+        if let Some(doc) = self.doc_mut() {
+            // The pairs change: show the spread of the page shown.
             doc.goto = Some(doc.current);
         }
     }
@@ -856,10 +886,17 @@ impl App {
         }
     }
 
+    /// Next / Previous Page: by a page, in the two-page modes by a spread (#112).
     pub(in crate::app) fn go_relative(&mut self, delta: isize) {
+        let two = self.view_mode().two_pages();
+        let cover = self.cfg.two_page_cover;
         if let Some(doc) = self.doc() {
-            let target = doc.goto.unwrap_or(doc.current).saturating_add_signed(delta);
-            self.go_to_page(target);
+            let from = doc.goto.unwrap_or(doc.current);
+            let target = view::step_spread(from, delta, doc.pages.len(), two, cover);
+            // No further page / spread: no jump (it would scroll back to the top of the row).
+            if target != from {
+                self.go_to_page(target);
+            }
         }
     }
 }
@@ -869,7 +906,12 @@ mod password_tests {
     use super::*;
 
     fn tab() -> DocTab {
-        DocTab::new(PathBuf::from("locked.pdf"), ZoomMode::FitWidth, 0)
+        DocTab::new(
+            PathBuf::from("locked.pdf"),
+            ZoomMode::FitWidth,
+            ViewMode::Continuous,
+            0,
+        )
     }
 
     #[test]

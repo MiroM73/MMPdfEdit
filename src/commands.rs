@@ -9,6 +9,7 @@
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 
 use crate::pdf::shape::ShapeKind;
+use crate::view::{self, ViewMode};
 
 /// The ribbon tabs (modelled on PDF-XChange Editor), in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -134,6 +135,10 @@ pub enum Action {
     FitWidth,
     SinglePage,
     ContinuousScroll,
+    /// Two pages side by side, one spread at a time / scrolling, the cover page alone (#112).
+    TwoPages,
+    TwoPagesContinuous,
+    CoverPage,
     NextPage,
     PrevPage,
     FirstPage,
@@ -206,8 +211,10 @@ pub struct CommandState {
     pub has_document: bool,
     /// ... and its file is there to be sent or opened (not a copy recovered after a crash, #118).
     pub has_file: bool,
-    /// Continuous scrolling is on (otherwise one page at a time).
-    pub continuous: bool,
+    /// The view mode of the active document (single / continuous, one or two pages).
+    pub view: ViewMode,
+    /// The two-page modes show the first page alone (View → Show Cover Page).
+    pub two_page_cover: bool,
     /// Number of the page shown (0-based) and the number of pages.
     pub page: usize,
     pub page_count: usize,
@@ -389,8 +396,15 @@ fn has_tabs_to_switch(s: &CommandState) -> bool {
     s.tab_count > 1
 }
 
+/// The page (or spread, in the two-page modes) `delta` away is another one.
+fn can_step(s: &CommandState, delta: isize) -> bool {
+    let two = s.view.two_pages();
+    s.has_document
+        && view::step_spread(s.page, delta, s.page_count, two, s.two_page_cover) != s.page
+}
+
 fn has_prev_page(s: &CommandState) -> bool {
-    s.has_document && s.page > 0
+    can_step(s, -1)
 }
 
 fn can_add_bookmark(s: &CommandState) -> bool {
@@ -406,15 +420,32 @@ fn can_go_forward(s: &CommandState) -> bool {
 }
 
 fn has_next_page(s: &CommandState) -> bool {
-    s.has_document && s.page + 1 < s.page_count
+    can_step(s, 1)
 }
 
 fn is_continuous(s: &CommandState) -> bool {
-    s.continuous
+    s.view == ViewMode::Continuous
 }
 
 fn is_single(s: &CommandState) -> bool {
-    !s.continuous
+    s.view == ViewMode::Single
+}
+
+fn is_two_pages(s: &CommandState) -> bool {
+    s.view == ViewMode::TwoPages
+}
+
+fn is_two_pages_continuous(s: &CommandState) -> bool {
+    s.view == ViewMode::TwoPagesContinuous
+}
+
+/// The cover page option matters only in the two-page modes.
+fn has_two_pages(s: &CommandState) -> bool {
+    s.has_document && s.view.two_pages()
+}
+
+fn is_cover_page(s: &CommandState) -> bool {
+    s.two_page_cover
 }
 
 fn is_select_text(s: &CommandState) -> bool {
@@ -1207,6 +1238,39 @@ pub const COMMANDS: &[Command] = &[
         Action::ContinuousScroll,
     ),
     cmd(
+        "view.two_pages",
+        "menu.view.two_pages",
+        "two_pages",
+        Tab::View,
+        "group.page_display",
+        None,
+        has_document,
+        Some(is_two_pages),
+        Action::TwoPages,
+    ),
+    cmd(
+        "view.two_pages_continuous",
+        "menu.view.two_pages_continuous",
+        "two_pages_continuous",
+        Tab::View,
+        "group.page_display",
+        None,
+        has_document,
+        Some(is_two_pages_continuous),
+        Action::TwoPagesContinuous,
+    ),
+    cmd(
+        "view.cover_page",
+        "menu.view.cover_page",
+        "cover_page",
+        Tab::View,
+        "group.page_display",
+        None,
+        has_two_pages,
+        Some(is_cover_page),
+        Action::CoverPage,
+    ),
+    cmd(
         "view.dark_pages",
         "menu.view.dark_pages",
         "dark_pages",
@@ -1811,5 +1875,16 @@ mod tests {
             !next(&CommandState::default()),
             "no document, nothing to do"
         );
+        // Two pages: the last spread has no next one, from either of its pages (#112).
+        let two = |page, page_count, two_page_cover| CommandState {
+            view: ViewMode::TwoPagesContinuous,
+            two_page_cover,
+            ..state(page, page_count)
+        };
+        assert!(!next(&two(2, 4, false)) && !next(&two(3, 4, false)));
+        assert!(next(&two(1, 4, false)) && !prev(&two(1, 4, false)));
+        assert!(next(&two(2, 4, true)) && prev(&two(1, 4, true)));
+        let cover = by_id("view.cover_page").enabled;
+        assert!(cover(&two(0, 4, false)) && !cover(&state(0, 4)));
     }
 }

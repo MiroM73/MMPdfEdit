@@ -105,10 +105,14 @@ impl App {
             self.step_zoom(false);
         }
         ui.separator();
-        if icon_button(ui, "last_page", page + 1 < pages, "menu.view.last_page") {
+        // By a page, in the two-page modes by a spread (#112).
+        let (two, cover) = (self.view_mode().two_pages(), self.cfg.two_page_cover);
+        let can_step = |delta| view::step_spread(page, delta, pages, two, cover) != page;
+        let (has_next, has_prev) = (can_step(1), can_step(-1));
+        if icon_button(ui, "last_page", has_next, "menu.view.last_page") {
             self.go_to_page(usize::MAX);
         }
-        if icon_button(ui, "next_page", page + 1 < pages, "menu.view.next_page") {
+        if icon_button(ui, "next_page", has_next, "menu.view.next_page") {
             self.go_relative(1);
         }
         let labelled = self.doc().is_some_and(|d| !d.pane.labels.is_empty());
@@ -123,10 +127,10 @@ impl App {
             ui.label(t!("status.page_of", pages = pages));
         }
         self.page_box(ui, page, labelled);
-        if icon_button(ui, "prev_page", page > 0, "menu.view.prev_page") {
+        if icon_button(ui, "prev_page", has_prev, "menu.view.prev_page") {
             self.go_relative(-1);
         }
-        if icon_button(ui, "first_page", page > 0, "menu.view.first_page") {
+        if icon_button(ui, "first_page", has_prev, "menu.view.first_page") {
             self.go_to_page(0);
         }
     }

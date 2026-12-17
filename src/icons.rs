@@ -90,6 +90,12 @@ const ICONS: &[(&str, &str)] = &[
         "continuous",
         include_str!("../assets/icons/layout-rows.svg"),
     ),
+    ("two_pages", include_str!("../assets/icons/two-pages.svg")),
+    (
+        "two_pages_continuous",
+        include_str!("../assets/icons/two-pages-continuous.svg"),
+    ),
+    ("cover_page", include_str!("../assets/icons/book.svg")),
     (
         "next_page",
         include_str!("../assets/icons/chevron-down.svg"),

@@ -5,7 +5,7 @@
 use crate::app::document::{DocTab, lexical_key};
 use crate::app::*;
 use crate::session::{Session, SessionEntry};
-use crate::view::ZoomMode;
+use crate::view::{ViewMode, ZoomMode};
 
 /// Whether `text` contains the typed `filter` (case-insensitive, surrounding blanks ignored; an
 /// empty filter matches everything). Shared by the tab list and the Recent Files list.
@@ -533,6 +533,7 @@ impl App {
                         zoom_mode: zoom_mode.to_owned(),
                         zoom_percent,
                         dark: t.dark.to_config().to_owned(),
+                        view_mode: t.view.to_config().to_owned(),
                     }
                 })
                 .collect(),
@@ -557,7 +558,8 @@ impl App {
                 continue;
             }
             let zoom = ZoomMode::from_config(&e.zoom_mode, e.zoom_percent);
-            let mut tab = DocTab::new(path, zoom, e.page);
+            let view = ViewMode::from_config(&e.view_mode).unwrap_or(self.default_view_mode());
+            let mut tab = DocTab::new(path, zoom, view, e.page);
             tab.dark = Dark::from_config(&e.dark);
             self.tabs.push(tab);
         }
@@ -758,10 +760,15 @@ mod tests {
         use crate::app::document::duplicate_tab;
         let short = PathBuf::from("/docs/LONGNA~1/a.pdf");
         let long = PathBuf::from("/docs/Long name/a.pdf");
-        let mut first = DocTab::new(short, ZoomMode::FitWidth, 0);
+        let mut first = DocTab::new(short, ZoomMode::FitWidth, ViewMode::Continuous, 0);
         first.canonical = Some(lexical_key(&long));
-        let second = DocTab::new(long.clone(), ZoomMode::FitWidth, 0);
-        let other = DocTab::new(PathBuf::from("/docs/b.pdf"), ZoomMode::FitWidth, 0);
+        let second = DocTab::new(long.clone(), ZoomMode::FitWidth, ViewMode::Continuous, 0);
+        let other = DocTab::new(
+            PathBuf::from("/docs/b.pdf"),
+            ZoomMode::FitWidth,
+            ViewMode::Continuous,
+            0,
+        );
         let tabs = vec![first, other, second];
         assert_eq!(duplicate_tab(&tabs, 2, &lexical_key(&long)), Some(0));
         // A tab is not a duplicate of itself; an unknown file has none.

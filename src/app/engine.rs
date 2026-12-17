@@ -5,7 +5,7 @@ use crate::app::comment_files::CopyOutput;
 use crate::app::*;
 use crate::pdf::annot::MarkupKind;
 use crate::pdf::marks::MarkKind;
-use crate::view::ZoomMode;
+use crate::view::{ViewMode, ZoomMode};
 
 impl App {
     /// What the enabled predicates of the commands may look at.
@@ -14,7 +14,8 @@ impl App {
         CommandState {
             has_document: self.doc().is_some(),
             has_file: self.has_shareable_file(),
-            continuous: self.cfg.view_continuous,
+            view: self.view_mode(),
+            two_page_cover: self.cfg.two_page_cover,
             page: self.doc().map_or(0, |d| d.current),
             page_count: self.doc().map_or(0, |d| d.pages.len()),
             tab_count: self.tabs.len(),
@@ -106,8 +107,11 @@ impl App {
             Action::ActualSize => self.set_zoom_mode(ZoomMode::Percent(100.0)),
             Action::FitPage => self.set_zoom_mode(ZoomMode::FitPage),
             Action::FitWidth => self.set_zoom_mode(ZoomMode::FitWidth),
-            Action::SinglePage => self.set_continuous(false),
-            Action::ContinuousScroll => self.set_continuous(true),
+            Action::SinglePage => self.set_view_mode(ViewMode::Single),
+            Action::ContinuousScroll => self.set_view_mode(ViewMode::Continuous),
+            Action::TwoPages => self.set_view_mode(ViewMode::TwoPages),
+            Action::TwoPagesContinuous => self.set_view_mode(ViewMode::TwoPagesContinuous),
+            Action::CoverPage => self.toggle_two_page_cover(),
             Action::DarkPages => self.toggle_dark_pages(),
             Action::DarkKeepImages => self.toggle_dark_keep_images(),
             Action::HighlightFields => {

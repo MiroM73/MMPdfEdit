@@ -6,6 +6,7 @@
 
 use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::*;
+use crate::view::ViewMode;
 
 /// The categories of the list, in display order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -326,11 +327,31 @@ impl App {
         section(ui, "prefs.sec.view", |ui| {
             ui.horizontal(|ui| {
                 ui.label(t!("prefs.view_mode"));
-                let mut continuous = self.cfg.view_continuous;
-                ui.radio_value(&mut continuous, true, t!("menu.view.continuous"));
-                ui.radio_value(&mut continuous, false, t!("menu.view.single_page"));
-                self.set_continuous(continuous);
+                // The mode new documents start with; a change also applies to the active one.
+                let before = self.default_view_mode();
+                let mut mode = before;
+                for (m, key) in [
+                    (ViewMode::Continuous, "menu.view.continuous"),
+                    (ViewMode::Single, "menu.view.single_page"),
+                    (
+                        ViewMode::TwoPagesContinuous,
+                        "menu.view.two_pages_continuous",
+                    ),
+                    (ViewMode::TwoPages, "menu.view.two_pages"),
+                ] {
+                    ui.radio_value(&mut mode, m, t!(key));
+                }
+                if mode != before {
+                    self.set_view_mode(mode);
+                }
             });
+            let mut cover = self.cfg.two_page_cover;
+            if ui
+                .checkbox(&mut cover, t!("menu.view.cover_page"))
+                .changed()
+            {
+                self.toggle_two_page_cover();
+            }
             ui.horizontal(|ui| {
                 ui.label(t!("prefs.tile_cache"));
                 let changed = ui

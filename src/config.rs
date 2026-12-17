@@ -135,8 +135,13 @@ pub struct Config {
     pub ui_zoom: f32,
     /// Memory the undo history of the edits may use, in MB (oldest entries are dropped first).
     pub undo_budget_mb: u32,
-    /// Continuous scrolling (true) or one page at a time (false).
+    /// The view mode a new document starts with (the last one chosen): continuous scrolling (true)
+    /// or one page / spread at a time (false), ...
     pub view_continuous: bool,
+    /// ... and one page or two side by side (#112). Each open document keeps its own mode.
+    pub view_two_pages: bool,
+    /// The two-page modes show the first page alone, as a book cover.
+    pub two_page_cover: bool,
     /// "fit_page", "fit_width" or "percent" (then `zoom_percent` is used).
     pub zoom_mode: String,
     pub zoom_percent: f32,
@@ -348,6 +353,8 @@ impl Default for Config {
             ui_zoom: 1.0,
             undo_budget_mb: 256,
             view_continuous: true,
+            view_two_pages: false,
+            two_page_cover: false,
             zoom_mode: "fit_width".into(),
             zoom_percent: 100.0,
             dark_start: false,
@@ -580,6 +587,15 @@ mod tests {
         let c = Config::parse(r#"{ "theme": "dark" }"#).unwrap();
         assert!(c.restore_session && c.single_instance && c.recent_files.is_empty());
         assert!(c.recovery);
+    }
+
+    /// A file from before the two-page modes (#112) keeps its single / continuous choice.
+    #[test]
+    fn old_view_setting_keeps_its_meaning() {
+        let c = Config::parse(r#"{ "view_continuous": false }"#).unwrap();
+        assert!(!c.view_continuous && !c.view_two_pages && !c.two_page_cover);
+        let c = Config::parse("{}").unwrap();
+        assert!(c.view_continuous && !c.view_two_pages);
     }
 
     #[test]

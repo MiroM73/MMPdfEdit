@@ -1,4 +1,4 @@
-//! The last session: the open documents (path, page, zoom) and which one was active, kept in
+//! The last session: the open documents (path, page, zoom, view mode) and which one was active, kept in
 //! `session.json` next to the settings. It is written while the program runs, not only at exit,
 //! so a crash loses no tabs. The `running` flag tells the next start that the last run did not end
 //! normally (see `App::new`).
@@ -24,6 +24,9 @@ pub struct SessionEntry {
     pub zoom_percent: f32,
     /// Dark pages of the document, as `Dark::to_config`.
     pub dark: String,
+    /// View mode of the document, as `ViewMode::to_config`; empty (a session from before #112) =
+    /// the default of the settings.
+    pub view_mode: String,
 }
 
 impl Default for SessionEntry {
@@ -34,6 +37,7 @@ impl Default for SessionEntry {
             zoom_mode: "fit_width".into(),
             zoom_percent: 100.0,
             dark: "off".into(),
+            view_mode: String::new(),
         }
     }
 }
@@ -97,6 +101,7 @@ mod tests {
             tabs: vec![SessionEntry {
                 path: "a.pdf".into(),
                 page: 4,
+                view_mode: "two_pages".into(),
                 ..Default::default()
             }],
             active: 0,
@@ -109,6 +114,10 @@ mod tests {
         let loaded = Session::load_from(&file);
         assert_eq!(loaded.tabs[0].zoom_mode, "fit_width");
         assert_eq!(loaded.tabs[0].dark, "off");
+        assert_eq!(
+            loaded.tabs[0].view_mode, "",
+            "an old session: the default view mode"
+        );
         assert!(!loaded.running);
         std::fs::write(&file, "{ not json").unwrap();
         assert_eq!(Session::load_from(&file), Session::default());

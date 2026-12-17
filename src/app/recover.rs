@@ -527,7 +527,7 @@ impl App {
             self.close_tab(index);
         }
         let zoom = ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent);
-        let mut tab = DocTab::new(path, zoom, 0);
+        let mut tab = DocTab::new(path, zoom, self.default_view_mode(), 0);
         tab.dark = Dark::new(self.cfg.dark_start, self.cfg.dark_keep_images);
         tab.read_from = Some(temp.clone());
         tab.restored = Some(Restored {
