@@ -30,13 +30,14 @@ impl ShortcutsDialog {
 fn pressed(ui: &egui::Ui) -> Option<Option<KeyboardShortcut>> {
     ui.input_mut(|i| {
         let found = i.events.iter().find_map(|e| match e {
+            // Ctrl / Shift / Alt pressed first come as keys of their own: wait for the real key.
             egui::Event::Key {
                 key,
                 pressed: true,
                 repeat: false,
                 modifiers,
                 ..
-            } => Some((*key, *modifiers)),
+            } if !shortcuts::is_modifier_key(*key) => Some((*key, *modifiers)),
             _ => None,
         })?;
         let (key, m) = found;

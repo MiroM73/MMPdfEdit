@@ -71,7 +71,23 @@ pub struct Effective {
 
 /// A shortcut the user may give to a command.
 fn assignable(s: &KeyboardShortcut) -> bool {
-    s.logical_key != Key::Escape
+    s.logical_key != Key::Escape && !is_modifier_key(s.logical_key)
+}
+
+/// A Ctrl / Shift / Alt / Windows key itself: egui 0.37 reports it as a key press of its own, it is
+/// never the key of a shortcut (the capture waits for the key pressed with it).
+pub fn is_modifier_key(key: Key) -> bool {
+    matches!(
+        key,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::AltLeft
+            | Key::AltRight
+            | Key::SuperLeft
+            | Key::SuperRight
+    )
 }
 
 /// The scope of a shortcut a user chose: a key a text field uses stays with the field.
@@ -325,6 +341,15 @@ mod tests {
         assert_eq!(check(&none(), "file.open", &ctrl_o), Ok(()));
         assert_eq!(
             check(&none(), "file.open", &sc(Modifiers::NONE, Key::Escape)),
+            Err(Refused::Reserved)
+        );
+        // A lone modifier key is no shortcut.
+        assert_eq!(
+            check(
+                &none(),
+                "file.open",
+                &sc(Modifiers::COMMAND, Key::ControlLeft)
+            ),
             Err(Refused::Reserved)
         );
         let mut o = none();
