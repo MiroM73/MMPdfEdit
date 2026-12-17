@@ -1,7 +1,7 @@
 //! A fake engine for tests: no `pdfium.dll` needed.
 
 use std::path::Path;
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
 use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded};
@@ -14,6 +14,9 @@ use super::{
 pub struct MockBackend {
     /// When set, the first `render` blocks until something arrives here.
     pub gate: Option<Mutex<Receiver<()>>>,
+    /// Signalled when the gated render has been entered (before it blocks on the gate), so a
+    /// test can wait for the worker to be busy instead of sleeping.
+    pub entered: Option<Sender<()>>,
     /// The page numbers of the renders that really ran, in order.
     pub log: Arc<Mutex<Vec<usize>>>,
     /// The print calls in order: "start", "page N", "end", "abort".
@@ -59,6 +62,9 @@ impl PdfBackend for MockBackend {
 
     fn render(&mut self, spec: &RenderSpec) -> Result<Bitmap, PdfError> {
         if let Some(gate) = self.gate.take() {
+            if let Some(entered) = &self.entered {
+                let _ = entered.send(());
+            }
             let _ = gate.lock().unwrap().recv();
         }
         self.log.lock().unwrap().push(spec.page);

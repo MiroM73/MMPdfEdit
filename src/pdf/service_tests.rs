@@ -24,8 +24,17 @@ fn spec(doc: DocId, page: usize, w: u32, h: u32) -> RenderSpec {
     }
 }
 
+/// Waits until the mock engine has entered its gated render, i.e. the worker is busy with it.
+fn wait_entered(entered: &Receiver<()>) {
+    entered
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the worker never started the gated render");
+}
+
 fn wait_for(svc: &PdfService, mut want: impl FnMut(&Response) -> bool) -> Response {
-    for _ in 0..500 {
+    // A deadline, not a count of sleeps: under load a sleep lasts much longer than asked.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
         while let Some(r) = svc.poll() {
             if want(&r) {
                 return r;
@@ -305,8 +314,10 @@ fn a_close_during_the_check_cancels_the_open() {
 #[test]
 fn an_abort_drops_the_queued_start_of_its_job() {
     let (gate_tx, gate_rx) = channel::<()>();
+    let (entered_tx, entered_rx) = channel::<()>();
     let backend = MockBackend {
         gate: Some(Mutex::new(gate_rx)),
+        entered: Some(entered_tx),
         ..Default::default()
     };
     let prints = backend.prints.clone();
@@ -315,27 +326,22 @@ fn an_abort_drops_the_queued_start_of_its_job() {
     wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
     // The worker is busy with this render while the print requests arrive.
     svc.render(spec(doc, 0, 1, 1), Priority::Low);
-    thread::sleep(Duration::from_millis(100));
+    wait_entered(&entered_rx);
     svc.print_start(8, doc, print_settings("p"));
     svc.print_start(9, doc, print_settings("p"));
     svc.print_abort(8);
     gate_tx.send(()).unwrap();
-    let r = wait_for(&svc, |r| matches!(r, Response::PrintStarted { id: 8, .. }));
-    assert!(matches!(
-        r,
-        Response::PrintStarted {
-            id: 8,
-            result: Err(PdfError::Cancelled)
+    // The printers are opened on threads of their own, so the two answers come in any order.
+    let (mut eight, mut nine) = (None, None);
+    while eight.is_none() || nine.is_none() {
+        match wait_for(&svc, |r| matches!(r, Response::PrintStarted { .. })) {
+            Response::PrintStarted { id: 8, result } => eight = Some(result),
+            Response::PrintStarted { id: 9, result } => nine = Some(result),
+            other => panic!("{other:?}"),
         }
-    ));
-    let r = wait_for(&svc, |r| matches!(r, Response::PrintStarted { id: 9, .. }));
-    assert!(matches!(
-        r,
-        Response::PrintStarted {
-            id: 9,
-            result: Ok(())
-        }
-    ));
+    }
+    assert_eq!(eight, Some(Err(PdfError::Cancelled)));
+    assert_eq!(nine, Some(Ok(())));
     // Job 8 never started; the engine only saw the (harmless) abort of an unknown id.
     assert_eq!(*prints.lock().unwrap(), ["abort", "start"]);
 }
@@ -422,9 +428,11 @@ fn missing_library_fails_every_job_but_keeps_running() {
 #[test]
 fn priority_order_and_cancellation() {
     let (gate_tx, gate_rx) = channel::<()>();
+    let (entered_tx, entered_rx) = channel::<()>();
     let log = Arc::new(Mutex::new(Vec::new()));
     let backend = MockBackend {
         gate: Some(Mutex::new(gate_rx)),
+        entered: Some(entered_tx),
         log: log.clone(),
         ..Default::default()
     };
@@ -433,7 +441,7 @@ fn priority_order_and_cancellation() {
     wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
     // The first render blocks in the mock until the gate opens.
     svc.render(spec(doc, 0, 1, 1), Priority::Low);
-    thread::sleep(Duration::from_millis(100));
+    wait_entered(&entered_rx);
     svc.render(spec(doc, 1, 1, 1), Priority::Low);
     let dropped = svc.render(spec(doc, 2, 1, 1), Priority::Normal);
     svc.render(spec(doc, 3, 1, 1), Priority::High);
@@ -450,8 +458,10 @@ fn priority_order_and_cancellation() {
 #[test]
 fn a_search_lets_thumbnails_go_first() {
     let (gate_tx, gate_rx) = channel::<()>();
+    let (entered_tx, entered_rx) = channel::<()>();
     let backend = MockBackend {
         gate: Some(Mutex::new(gate_rx)),
+        entered: Some(entered_tx),
         ..Default::default()
     };
     let mut svc = PdfService::start(move || Ok(backend), || {});
@@ -459,7 +469,7 @@ fn a_search_lets_thumbnails_go_first() {
     wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
     // The worker is busy with this one while the others arrive.
     svc.render(spec(doc, 0, 1, 1), Priority::High);
-    thread::sleep(Duration::from_millis(100));
+    wait_entered(&entered_rx);
     for page in 0..2 {
         svc.find(doc, page, 1, matcher("hello"), Default::default());
     }
@@ -523,9 +533,11 @@ fn comments_are_listed_through_the_worker() {
 fn jobs_sent_before_a_page_operation_are_dropped() {
     use crate::pdf::edit::{PageOp, PageState};
     let (gate_tx, gate_rx) = channel::<()>();
+    let (entered_tx, entered_rx) = channel::<()>();
     let log = Arc::new(Mutex::new(Vec::new()));
     let backend = MockBackend {
         gate: Some(Mutex::new(gate_rx)),
+        entered: Some(entered_tx),
         log: log.clone(),
         ..Default::default()
     };
@@ -534,7 +546,7 @@ fn jobs_sent_before_a_page_operation_are_dropped() {
     wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
     // The worker is busy with the first one; the others wait behind it.
     svc.render(spec(doc, 0, 1, 1), Priority::High);
-    thread::sleep(Duration::from_millis(100));
+    wait_entered(&entered_rx);
     svc.render(spec(doc, 1, 1, 1), Priority::Normal);
     svc.thumbnail(spec(doc, 2, 1, 1));
     svc.page_text(doc, 1);
