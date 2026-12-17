@@ -191,6 +191,20 @@ impl App {
         if !fs.presentation || typing || popup || capturing {
             return;
         }
+        // A presentation does not edit: Esc leaves at once and Delete does nothing, before the
+        // comment and text box handlers (which run later in the frame) can take them for a
+        // selected comment – found in the UI check, Esc only dropped the selection.
+        let (esc, _delete) = ctx.input_mut(|i| {
+            let none = egui::Modifiers::NONE;
+            (
+                i.consume_key(none, egui::Key::Escape),
+                i.consume_key(none, egui::Key::Delete),
+            )
+        });
+        if esc {
+            self.leave_full_screen(ctx);
+            return;
+        }
         let mut actions: Vec<PAction> = Vec::new();
         ctx.input_mut(|i| {
             for key in pres::ALL_KEYS {

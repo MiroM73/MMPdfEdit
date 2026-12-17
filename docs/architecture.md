@@ -1735,7 +1735,9 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   one `presenting` flag that skips its key / wheel block, locks editing and does not call `canvas::tool_layer`.
   `Config::presentation_advance_secs` (0 = off).
 - **Esc** leaves at the end of the frame only if nobody consumed it and no popup / text edit had it; tool windows
-  (`native_window.rs`) now consume the Esc they act on.
+  (`native_window.rs`) now consume the Esc they act on. In a presentation `presentation_keys` takes Esc (leaves at
+  once) and Delete (ignored) first, so the comment / text box handlers later in the frame cannot drop or delete a
+  selected comment instead.
 - **Screen awake** (`src/power.rs`): `AwakeGuard` calls `SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED |
   ES_SYSTEM_REQUIRED)` on the UI thread (values checked against `winnt.h`) and `ES_CONTINUOUS` on drop; it lives in the
   presentation state, so leaving or dropping the `App` releases it. No-op on other systems.
