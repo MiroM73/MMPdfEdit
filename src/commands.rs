@@ -1309,7 +1309,7 @@ pub const COMMANDS: &[Command] = &[
     cmd(
         "bookmark.copy_text",
         "bookmarks.copy_text",
-        "",
+        "copy",
         Tab::Bookmarks,
         "group.bookmarks",
         None,
@@ -1587,6 +1587,14 @@ pub const COMMANDS: &[Command] = &[
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    /// Every command is a ribbon button, so none may lack an icon (#139).
+    #[test]
+    fn every_command_has_an_icon() {
+        for c in COMMANDS {
+            assert!(!c.icon.is_empty(), "command {} has no icon", c.id);
+        }
+    }
 
     #[test]
     fn ids_and_shortcuts_are_unique() {
