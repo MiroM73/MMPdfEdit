@@ -9,6 +9,10 @@ use crate::commands::{Command, Tab};
 /// Size of the icon of a large ribbon button (points) and of the whole button.
 const ICON: f32 = 26.0;
 const BUTTON: egui::Vec2 = egui::vec2(66.0, 68.0);
+/// A label takes this many lines at most; more would run into the group name (#142).
+const LABEL_ROWS: usize = 2;
+/// A button grows up to this many times its normal width to keep a long label on two lines.
+const MAX_GROW: f32 = 1.5;
 
 impl App {
     pub(in crate::app) fn ribbon(&mut self, ui: &mut egui::Ui) {
@@ -126,11 +130,37 @@ fn large_button(
 ) -> (bool, egui::Response) {
     let enabled = (c.enabled)(state);
     let checked = c.checked.is_some_and(|f| f(state));
-    let (rect, response) = ui.allocate_exact_size(BUTTON, egui::Sense::click());
-    let response = response.on_hover_text(match c.shortcut {
-        Some(s) => format!("{} ({})", t!(c.label), ui.ctx().format_shortcut(&s)),
-        None => t!(c.label),
-    });
+    let label = t!(c.label);
+    // The label first: its width decides the width of the button (#142).
+    let font = egui::FontId::proportional(11.0);
+    let layout = |text_width: f32, max_rows: usize| {
+        let mut job = egui::text::LayoutJob::simple(
+            label.clone(),
+            font.clone(),
+            egui::Color32::PLACEHOLDER,
+            text_width,
+        );
+        job.wrap = egui::text::TextWrapping {
+            max_width: text_width,
+            max_rows,
+            break_anywhere: false,
+            overflow_character: Some('\u{2026}'),
+        };
+        ui.painter().layout_job(job)
+    };
+    let text_width = fit_label_width(|w| layout(w, usize::MAX).rows.len());
+    let galley = layout(text_width, LABEL_ROWS);
+    let size = egui::vec2(BUTTON.x.max(text_width + 4.0), BUTTON.y);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let mut tip = match c.shortcut {
+        Some(s) => format!("{} ({})", label, ui.ctx().format_shortcut(&s)),
+        None => label.clone(),
+    };
+    if galley.elided {
+        // The label had to be cut: the tooltip shows it whole.
+        tip = format!("{label}\n{tip}");
+    }
+    let response = response.on_hover_text(tip);
     let visuals = ui.style().interact(&response);
     if checked {
         ui.painter()
@@ -158,17 +188,50 @@ fn large_button(
         );
         img.paint_at(ui, icon_rect);
     }
-    // The label under the icon, wrapped on two lines at most.
-    let galley = ui.painter().layout(
-        t!(c.label),
-        egui::FontId::proportional(11.0),
-        tint,
-        BUTTON.x - 4.0,
-    );
+    // The label under the icon, on two lines at most.
     let pos = egui::pos2(
         rect.center().x - galley.size().x / 2.0,
         rect.min.y + 6.0 + ICON + 3.0,
     );
     ui.painter().galley(pos, galley, tint);
     (enabled && response.clicked(), response)
+}
+
+/// The text width for a label: the normal one when the label fits on [`LABEL_ROWS`] lines, else
+/// the narrowest wider one (up to [`MAX_GROW`] times) that does, else the widest. `rows_at`
+/// gives the number of lines the whole label takes at a width.
+fn fit_label_width(mut rows_at: impl FnMut(f32) -> usize) -> f32 {
+    let base = BUTTON.x - 4.0;
+    let max = base * MAX_GROW;
+    let mut width = base;
+    while width < max {
+        if rows_at(width) <= LABEL_ROWS {
+            return width;
+        }
+        width += 4.0;
+    }
+    max
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_short_label_keeps_the_normal_width() {
+        assert_eq!(fit_label_width(|_| 2), BUTTON.x - 4.0);
+    }
+
+    #[test]
+    fn a_long_label_grows_the_button_to_two_lines() {
+        // Three lines below 80 pixels, two from there on.
+        let w = fit_label_width(|w| if w < 80.0 { 3 } else { 2 });
+        assert!((80.0..84.0).contains(&w), "{w}");
+    }
+
+    #[test]
+    fn the_growth_is_capped() {
+        let w = fit_label_width(|_| 3);
+        assert_eq!(w, (BUTTON.x - 4.0) * MAX_GROW);
+    }
 }
