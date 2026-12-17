@@ -2237,6 +2237,7 @@ dependencies = [
  "windows",
  "windows-core",
  "winresource",
+ "zune-jpeg",
 ]
 
 [[package]]

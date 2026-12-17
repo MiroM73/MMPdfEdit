@@ -1,6 +1,7 @@
-//! A picture made ready to be put into a PDF as an image object (#99): a JPEG goes in as it is,
-//! a PNG or the pixels of the clipboard are decoded, made smaller if they are larger than asked
-//! for, and compressed. Encoding happens once, off the UI thread.
+//! A picture made ready to be put into a PDF as an image object (#99): a JPEG that is not larger
+//! than asked for goes in as it is, a larger one (#133) is decoded, made smaller and encoded as a
+//! JPEG again; a PNG or the pixels of the clipboard are decoded, made smaller if they are larger
+//! than asked for, and compressed. Encoding happens once, off the UI thread.
 
 use std::io::{Cursor, Write as _};
 
@@ -9,6 +10,9 @@ use lopdf::{Document, Object, ObjectId, Stream, dictionary};
 
 /// Pictures with more pixels than this are refused (they would take gigabytes to decode).
 const MAX_PIXELS: u64 = 100_000_000;
+
+/// The quality of a JPEG that was made smaller (1 to 100).
+const SHRUNK_JPEG_QUALITY: u8 = 88;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PictureError {
@@ -63,10 +67,16 @@ impl EncodedImage {
     }
 
     /// A PNG or JPEG file. `max_side`: a decoded picture with a longer side is made smaller
-    /// (0 = never). A JPEG is never encoded again, so it keeps its size.
+    /// (0 = never). A JPEG that is not larger goes in unchanged; a larger one is shrunk and
+    /// encoded as a JPEG again (its EXIF orientation is kept), or goes in unchanged when it
+    /// cannot be decoded.
     pub fn from_file(bytes: Vec<u8>, max_side: u32) -> Result<Self, PictureError> {
         if bytes.starts_with(&[0xFF, 0xD8]) {
-            return Self::jpeg(bytes);
+            let image = Self::jpeg(bytes)?;
+            if max_side == 0 || image.width.max(image.height) <= max_side {
+                return Ok(image);
+            }
+            return Ok(image.shrunk_jpeg(max_side).unwrap_or(image));
         }
         let mut decoder = png::Decoder::new(Cursor::new(&bytes));
         decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
@@ -181,6 +191,52 @@ impl EncodedImage {
             }
             at += 2 + length;
         }
+    }
+
+    /// A JPEG picture decoded, made smaller and encoded again; `None` when that does not work.
+    fn shrunk_jpeg(&self, max_side: u32) -> Option<Self> {
+        use zune_jpeg::zune_core::{
+            bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions,
+        };
+        if u64::from(self.width) * u64::from(self.height) > MAX_PIXELS {
+            return None;
+        }
+        let (space, channels, color) = if self.grey {
+            (ColorSpace::Luma, 1, jpeg_encoder::ColorType::Luma)
+        } else {
+            (ColorSpace::RGB, 3, jpeg_encoder::ColorType::Rgb)
+        };
+        let options = DecoderOptions::default().jpeg_set_out_colorspace(space);
+        let mut decoder =
+            zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(self.data.as_slice()), options);
+        let pixels = decoder.decode().ok()?;
+        let info = decoder.info()?;
+        let (width, height) = (u32::from(info.width), u32::from(info.height));
+        if (width, height) != (self.width, self.height)
+            || pixels.len() as u64 != u64::from(width) * u64::from(height) * channels as u64
+        {
+            return None;
+        }
+        let (width, height, pixels) = shrunk(width, height, channels, pixels, max_side);
+        let mut data = Vec::new();
+        jpeg_encoder::Encoder::new(&mut data, SHRUNK_JPEG_QUALITY)
+            .encode(
+                &pixels,
+                u16::try_from(width).ok()?,
+                u16::try_from(height).ok()?,
+                color,
+            )
+            .ok()?;
+        Some(Self {
+            width,
+            height,
+            // The new file has no EXIF block: the orientation of the old one is kept here.
+            orientation: self.orientation,
+            grey: self.grey,
+            jpeg: true,
+            data,
+            mask: None,
+        })
     }
 
     /// Adds the image object (and its mask) to `doc`.
@@ -336,10 +392,11 @@ mod tests {
     #[test]
     fn a_jpeg_goes_in_as_it_is_and_its_orientation_is_read() {
         let bytes = jpeg(0xC0, 8, 3, Some(6));
+        // The picture cannot be decoded, so even a smaller size asked for leaves it unchanged.
         let image = EncodedImage::from_file(bytes.clone(), 5).unwrap();
         assert_eq!((image.width, image.height, image.orientation), (30, 20, 6));
         assert_eq!(image.shown_size(), (20, 30));
-        assert_eq!(image.data, bytes, "never encoded again, never smaller");
+        assert_eq!(image.data, bytes, "not larger than asked for: unchanged");
         assert!(image.jpeg && !image.grey);
         for refused in [
             jpeg(0xC9, 8, 3, None),
@@ -358,6 +415,76 @@ mod tests {
         assert_eq!(
             EncodedImage::from_file(b"text".to_vec(), 0),
             Err(PictureError::Unreadable)
+        );
+    }
+
+    /// A real JPEG of a gradient with noise (so it does not compress to nothing).
+    fn real_jpeg(width: u16, height: u16, grey: bool, orientation: Option<u8>) -> Vec<u8> {
+        let channels = if grey { 1 } else { 3 };
+        let mut seed = 12345u32;
+        let mut pixels = Vec::new();
+        for y in 0..height {
+            for x in 0..width {
+                for c in 0..channels {
+                    seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let noise = (seed >> 24) as u8 / 8;
+                    pixels.push(((x as u32 + y as u32 * 2 + c * 40) % 224) as u8 + noise);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        let color = if grey {
+            jpeg_encoder::ColorType::Luma
+        } else {
+            jpeg_encoder::ColorType::Rgb
+        };
+        jpeg_encoder::Encoder::new(&mut out, 95)
+            .encode(&pixels, width, height, color)
+            .unwrap();
+        if let Some(value) = orientation {
+            let mut exif = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01".to_vec();
+            exif.extend([0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, value, 0, 0]);
+            let mut app1 = vec![0xFF, 0xE1];
+            app1.extend((exif.len() as u16 + 2).to_be_bytes());
+            app1.extend(exif);
+            out.splice(2..2, app1);
+        }
+        out
+    }
+
+    #[test]
+    fn a_large_jpeg_is_made_smaller_and_keeps_its_orientation() {
+        let bytes = real_jpeg(400, 200, false, Some(6));
+        let image = EncodedImage::from_file(bytes.clone(), 100).unwrap();
+        assert_eq!((image.width, image.height, image.orientation), (100, 50, 6));
+        assert_eq!(image.shown_size(), (50, 100));
+        assert!(image.jpeg && !image.grey && image.mask.is_none());
+        assert!(
+            image.data.len() < bytes.len() / 4,
+            "{} bytes",
+            image.data.len()
+        );
+        assert_eq!(image.matrix(), [0, -1, 1, 0, 0, 1]);
+        // What it holds is a JPEG of the new size that can be read again.
+        let again = EncodedImage::jpeg(image.data.clone()).unwrap();
+        assert_eq!((again.width, again.height), (100, 50));
+        let grey = EncodedImage::from_file(real_jpeg(60, 120, true, None), 30).unwrap();
+        assert_eq!((grey.width, grey.height, grey.orientation), (15, 30, 1));
+        assert!(grey.jpeg && grey.grey);
+    }
+
+    #[test]
+    fn a_small_jpeg_and_one_with_no_limit_stay_byte_identical() {
+        let bytes = real_jpeg(80, 40, false, Some(3));
+        for max_side in [0, 80, 2000] {
+            let image = EncodedImage::from_file(bytes.clone(), max_side).unwrap();
+            assert_eq!(image.data, bytes);
+            assert_eq!((image.width, image.height, image.orientation), (80, 40, 3));
+        }
+        // A kind a reader may not show is still refused before anything is decoded.
+        assert_eq!(
+            EncodedImage::from_file(jpeg(0xC9, 8, 3, None), 10),
+            Err(PictureError::UnsupportedJpeg)
         );
     }
 
