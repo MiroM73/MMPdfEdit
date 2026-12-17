@@ -107,7 +107,7 @@ fn page_menu(ui: &mut egui::Ui, state: &crate::commands::CommandState) -> Option
             .find(|c| c.action == action)?;
         let mut button =
             egui::Button::new(t!(c.label)).selected(c.checked.is_some_and(|f| f(state)));
-        if let Some(s) = c.shortcut {
+        if let Some(s) = crate::shortcuts::of(c) {
             button = button.shortcut_text(ui.ctx().format_shortcut(&s));
         }
         if ui.add_enabled((c.enabled)(state), button).clicked() {

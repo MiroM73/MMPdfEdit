@@ -21,6 +21,7 @@ mod recovery;
 mod replace;
 mod scan;
 mod security;
+mod shortcuts;
 mod split;
 mod unsaved;
 
@@ -39,6 +40,7 @@ pub(in crate::app) use preferences::PrefCategory;
 pub(in crate::app) use replace::ReplaceDialog;
 pub(in crate::app) use scan::ScanDialog;
 pub(in crate::app) use security::SecurityDialog;
+pub(in crate::app) use shortcuts::ShortcutsDialog;
 pub(in crate::app) use split::SplitDialog;
 mod update;
 pub(in crate::app) use update::UpdateState;

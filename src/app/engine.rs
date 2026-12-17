@@ -18,6 +18,7 @@ impl App {
             page_count: self.doc().map_or(0, |d| d.pages.len()),
             tab_count: self.tabs.len(),
             side_pane_visible: self.cfg.side_pane_visible,
+            ribbon_minimized: self.cfg.ribbon_collapsed,
             select_text: self.cfg.tool == "select_text",
             typewriter: self.cfg.tool == "typewriter",
             highlight: self.cfg.tool == "highlight",
@@ -93,6 +94,7 @@ impl App {
             Action::CloseTab => self.request_close_tab(self.active),
             Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::About => self.about.open(),
+            Action::Shortcuts => self.shortcuts_win.open(),
             Action::CheckUpdates => self.show_updates(ctx),
             Action::DefaultApp => self.open_assoc_dialog(),
             Action::Preferences => self.preferences.open(),
@@ -168,6 +170,7 @@ impl App {
             Action::Find => self.open_find(),
             Action::FindNext => self.find_step(true),
             Action::FindPrev => self.find_step(false),
+            Action::ToggleRibbon => self.toggle_ribbon(),
             Action::ToggleSidePane => {
                 self.cfg.side_pane_visible = !self.cfg.side_pane_visible;
                 self.cfg_dirty = true;
@@ -187,16 +190,24 @@ impl App {
 
     /// Runs the command whose keyboard shortcut was pressed.
     pub(in crate::app) fn handle_shortcuts(&mut self, ctx: &egui::Context) {
+        // A key pressed to become a shortcut is not a command (#117).
+        if self.shortcuts_dlg.capturing() {
+            return;
+        }
         let state = self.command_state();
         // Keys a text field uses itself stay with it (and are not consumed, or it never sees them).
         let typing = ctx.text_edit_focused();
         // A shortcut also matches with an extra Shift: those with Shift are asked first, or
         // Ctrl+Shift+S would be taken by Ctrl+S.
-        let shifted = |c: &&commands::Command| c.shortcut.is_some_and(|s| s.modifiers.shift);
+        let effective = crate::shortcuts::current();
+        let shifted =
+            |c: &&commands::Command| effective.get(c).is_some_and(|(s, _)| s.modifiers.shift);
         let all = || commands::COMMANDS.iter();
         for c in all().filter(shifted).chain(all().filter(|c| !shifted(c))) {
-            let Some(shortcut) = c.shortcut else { continue };
-            if typing && c.scope == commands::ShortcutScope::Viewer {
+            let Some((shortcut, scope)) = effective.get(c) else {
+                continue;
+            };
+            if typing && scope == commands::ShortcutScope::Viewer {
                 continue;
             }
             if (c.enabled)(&state) && ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {

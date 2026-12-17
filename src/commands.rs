@@ -1,7 +1,7 @@
 //! The command registry: **one list** every part of the UI is built from.
 //!
-//! A command is declared once in [`COMMANDS`]; the ribbon and the keyboard shortcuts (and later the
-//! shortcuts window) are generated from it, so a new feature registers its command
+//! A command is declared once in [`COMMANDS`]; the ribbon, the keyboard shortcuts and the
+//! shortcuts window are generated from it, so a new feature registers its command
 //! here and appears everywhere. Handlers are not stored in the table: a command names an
 //! [`Action`] and `App::run_action` executes it (keeps this module free of the UI state and the
 //! table a plain `const`).
@@ -123,6 +123,8 @@ pub enum Action {
     Preferences,
     Exit,
     About,
+    /// The list of the keyboard shortcuts, where they are changed (#117).
+    Shortcuts,
     CheckUpdates,
     DefaultApp,
     ZoomIn,
@@ -155,6 +157,8 @@ pub enum Action {
     NextTab,
     PrevTab,
     ToggleSidePane,
+    /// Only the tab names of the ribbon are shown (#117).
+    ToggleRibbon,
     HandTool,
     SelectTextTool,
     SelectAll,
@@ -202,6 +206,8 @@ pub struct CommandState {
     pub tab_count: usize,
     /// The side pane (Bookmarks / Thumbnails / ...) is shown.
     pub side_pane_visible: bool,
+    /// The ribbon is minimised to the tab names (#117).
+    pub ribbon_minimized: bool,
     /// The Select Text tool is active.
     pub select_text: bool,
     /// The Typewriter tool is active (none of these: the Hand tool).
@@ -262,7 +268,6 @@ pub enum ShortcutScope {
 
 /// Whether a text field handles `shortcut` itself (so a `Global` command must not use it): keys
 /// without a modifier (except the function keys), Ctrl+Home / End and the editing keys.
-#[cfg(test)] // the rule the registry test checks; the scope itself is explicit on the command
 pub fn text_field_uses(shortcut: &KeyboardShortcut) -> bool {
     let plain = shortcut.modifiers == Modifiers::NONE || shortcut.modifiers == Modifiers::SHIFT;
     let function_key = matches!(
@@ -291,7 +296,6 @@ pub fn text_field_uses(shortcut: &KeyboardShortcut) -> bool {
 }
 
 pub struct Command {
-    #[allow(dead_code)] // read by the shortcuts window and the command line (later issues)
     /// Stable id, e.g. "file.exit" (used by the configuration of shortcuts, the command line …).
     pub id: &'static str,
     /// Translation key of the label.
@@ -309,6 +313,21 @@ pub struct Command {
     pub checked: Option<fn(&CommandState) -> bool>,
     pub action: Action,
 }
+
+impl std::fmt::Debug for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Command({})", self.id)
+    }
+}
+
+/// Commands are the same when their ids are.
+impl PartialEq for Command {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for Command {}
 
 fn always(_: &CommandState) -> bool {
     true
@@ -505,6 +524,10 @@ fn is_highlight_fields(s: &CommandState) -> bool {
 
 fn is_side_pane_visible(s: &CommandState) -> bool {
     s.side_pane_visible
+}
+
+fn is_ribbon_minimized(s: &CommandState) -> bool {
+    s.ribbon_minimized
 }
 
 const fn key(modifiers: Modifiers, key: Key) -> Option<KeyboardShortcut> {
@@ -1215,6 +1238,17 @@ pub const COMMANDS: &[Command] = &[
         Action::ToggleSidePane,
     ),
     cmd(
+        "view.minimize_ribbon",
+        "menu.view.minimize_ribbon",
+        "prev_page",
+        Tab::View,
+        "group.panes",
+        key(Modifiers::COMMAND, Key::F1),
+        always,
+        Some(is_ribbon_minimized),
+        Action::ToggleRibbon,
+    ),
+    cmd(
         "nav.next_page",
         "menu.view.next_page",
         "next_page",
@@ -1382,6 +1416,17 @@ pub const COMMANDS: &[Command] = &[
         always,
         None,
         Action::About,
+    ),
+    cmd(
+        "help.shortcuts",
+        "menu.help.shortcuts",
+        "settings",
+        Tab::Help,
+        "group.help",
+        None,
+        always,
+        None,
+        Action::Shortcuts,
     ),
     cmd(
         "help.updates",

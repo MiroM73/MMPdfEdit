@@ -1,6 +1,7 @@
 //! The ribbon: tabs (Home, View, ...) and, under them, the groups of buttons of the selected tab,
-//! built from the command registry (`commands.rs`). Double click on a tab (or the arrow at the right)
-//! collapses the ribbon to the tab row. A tab without commands shows a short note: the commands
+//! built from the command registry (`commands.rs`). Double click on a tab (or the arrow at the right,
+//! or Ctrl+F1) minimises the ribbon to the tab row; a click on a tab then shows its content over the
+//! document until a command is run (#117). Above the tabs: the quick access toolbar (`quickaccess.rs`). A tab without commands shows a short note: the commands
 //! come with their features.
 
 use crate::app::*;
@@ -16,22 +17,36 @@ const MAX_GROW: f32 = 1.5;
 
 impl App {
     pub(in crate::app) fn ribbon(&mut self, ui: &mut egui::Ui) {
+        let state = self.command_state();
+        let mut run = self.quick_access_bar(ui, &state);
+        let minimized = self.cfg.ribbon_collapsed;
         let current = Tab::from_id(&self.cfg.ribbon_tab);
-        ui.horizontal(|ui| {
+        let mut tab_clicked = false;
+        let tab_row = ui.horizontal(|ui| {
             for tab in Tab::ALL {
-                let r = ui.selectable_label(tab == current, t!(tab.label()));
+                // A minimised ribbon marks the tab whose content is shown over the document.
+                let selected = if minimized {
+                    self.ribbon_popup == Some(tab)
+                } else {
+                    tab == current
+                };
+                let r = ui.selectable_label(selected, t!(tab.label()));
                 if r.double_clicked() {
-                    self.cfg.ribbon_collapsed = !self.cfg.ribbon_collapsed;
-                    self.cfg_dirty = true;
+                    // Double click on a tab: minimise the ribbon / bring it back (#117).
+                    self.toggle_ribbon();
+                    tab_clicked = true;
                 } else if r.clicked() {
+                    tab_clicked = true;
                     self.cfg.ribbon_tab = tab.id().to_owned();
-                    // Choosing a tab of a collapsed ribbon shows it again.
-                    self.cfg.ribbon_collapsed = false;
                     self.cfg_dirty = true;
+                    if minimized {
+                        // One click shows the tab over the document; the next one hides it.
+                        self.ribbon_popup = (self.ribbon_popup != Some(tab)).then_some(tab);
+                    }
                 }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (icon, hint) = if self.cfg.ribbon_collapsed {
+                let (icon, hint) = if minimized {
                     ("next_page", t!("ribbon.expand"))
                 } else {
                     ("prev_page", t!("ribbon.collapse"))
@@ -43,24 +58,90 @@ impl App {
                         .on_hover_text(hint)
                         .clicked()
                 {
-                    self.cfg.ribbon_collapsed = !self.cfg.ribbon_collapsed;
-                    self.cfg_dirty = true;
+                    self.toggle_ribbon();
                 }
             });
         });
-        if self.cfg.ribbon_collapsed {
-            return;
+        if minimized {
+            if let Some(tab) = self.ribbon_popup {
+                let action =
+                    self.ribbon_overlay(ui, tab, &state, tab_row.response.rect, tab_clicked);
+                run = run.or(action);
+            }
+        } else {
+            self.ribbon_popup = None;
+            ui.separator();
+            run = run.or(self.ribbon_content(ui, current, &state));
         }
-        ui.separator();
-        let commands: Vec<&'static Command> = commands::COMMANDS
-            .iter()
-            .filter(|c| c.tab == current)
-            .collect();
+        if let Some(action) = run {
+            self.ribbon_popup = None;
+            self.run_action(ui.ctx(), action);
+        }
+    }
+
+    /// Minimise the ribbon to the tab names, or show it whole again.
+    pub(in crate::app) fn toggle_ribbon(&mut self) {
+        self.cfg.ribbon_collapsed = !self.cfg.ribbon_collapsed;
+        self.ribbon_popup = None;
+        self.cfg_dirty = true;
+    }
+
+    /// The content of a tab of a minimised ribbon, over the document (it does not push it down).
+    /// It goes away with Esc, a click outside it and when a command was run. Returns that command.
+    fn ribbon_overlay(
+        &mut self,
+        ui: &mut egui::Ui,
+        tab: Tab,
+        state: &commands::CommandState,
+        tab_row: egui::Rect,
+        tab_clicked: bool,
+    ) -> Option<Action> {
+        let ctx = ui.ctx().clone();
+        let screen = ctx.content_rect();
+        let pos = egui::pos2(screen.min.x, ui.min_rect().bottom() + 4.0);
+        let area = egui::Area::new(egui::Id::unique("ribbon_popup"))
+            .order(egui::Order::Middle)
+            .fixed_pos(pos)
+            .show(&ctx, |ui| {
+                egui::Frame::popup(ui.style())
+                    .show(ui, |ui| {
+                        ui.set_width(screen.width() - 24.0);
+                        self.ribbon_content(ui, tab, state)
+                    })
+                    .inner
+            });
+        let escape = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        // A click on something else closes it; menus opened from it (Foreground) and the tab row
+        // (it decides itself) do not count.
+        let outside = ctx.input(|i| i.pointer.any_pressed())
+            && !tab_clicked
+            && ctx.pointer_interact_pos().is_some_and(|p| {
+                !area.response.rect.contains(p)
+                    && !tab_row.contains(p)
+                    && ctx
+                        .layer_id_at(p)
+                        .is_none_or(|l| l.order <= egui::Order::Middle)
+            });
+        if escape || outside {
+            self.ribbon_popup = None;
+        }
+        area.inner
+    }
+
+    /// The groups of buttons of a tab. Returns the command whose button was clicked.
+    fn ribbon_content(
+        &mut self,
+        ui: &mut egui::Ui,
+        tab: Tab,
+        state: &commands::CommandState,
+    ) -> Option<Action> {
+        let commands: Vec<&'static Command> =
+            commands::COMMANDS.iter().filter(|c| c.tab == tab).collect();
         if commands.is_empty() {
             ui.allocate_ui(egui::vec2(ui.available_width(), BUTTON.y + 18.0), |ui| {
                 ui.centered_and_justified(|ui| ui.weak(t!("ribbon.empty")));
             });
-            return;
+            return None;
         }
         // Groups in the order of their first command.
         let mut groups: Vec<&'static str> = Vec::new();
@@ -69,8 +150,8 @@ impl App {
                 groups.push(c.group);
             }
         }
-        let state = self.command_state();
         let mut run = None;
+        let mut quick = None;
         ui.scope(|ui| {
             // The wheel scrolls it too (read from the `Ui` around the scroll area).
             ui.style_mut().always_scroll_the_only_direction = true;
@@ -89,7 +170,13 @@ impl App {
                                 let row = ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 2.0;
                                     for c in commands.iter().filter(|c| c.group == *group) {
-                                        let (clicked, response) = large_button(ui, c, &state);
+                                        let (clicked, response) = large_button(ui, c, state);
+                                        quick = quickaccess::ribbon_button_menu(
+                                            &response,
+                                            &self.cfg.quick_access,
+                                            c,
+                                        )
+                                        .or(quick);
                                         if c.action == Action::RecentFiles {
                                             let list = egui::Popup::menu(&response)
                                                 // A click into the filter field must not close the list.
@@ -116,9 +203,10 @@ impl App {
                     });
                 });
         });
-        if let Some(action) = run {
-            self.run_action(ui.ctx(), action);
+        if let Some(id) = quick {
+            self.toggle_quick_access(id);
         }
+        run
     }
 }
 
@@ -152,10 +240,7 @@ fn large_button(
     let galley = layout(text_width, LABEL_ROWS);
     let size = egui::vec2(BUTTON.x.max(text_width + 4.0), BUTTON.y);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let mut tip = match c.shortcut {
-        Some(s) => format!("{} ({})", label, ui.ctx().format_shortcut(&s)),
-        None => label.clone(),
-    };
+    let mut tip = quickaccess::tooltip(ui.ctx(), c);
     if galley.elided {
         // The label had to be cut: the tooltip shows it whole.
         tip = format!("{label}\n{tip}");

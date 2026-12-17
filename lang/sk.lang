@@ -1090,3 +1090,25 @@ crop.apply = Orezať
 crop.reset = Zobraziť celé strany
 crop.reset.tip = Zruší orezanie: strany znova ukážu celý svoj papier (media box).
 crop.err.white = Strany sú biele: nie je na čo orezať.
+
+# Klávesové skratky, panel rýchleho prístupu, zbalený pás s nástrojmi (#117)
+menu.help.shortcuts = Klávesové skratky…
+menu.view.minimize_ribbon = Zbaliť pás s nástrojmi
+shortcuts.title = Klávesové skratky
+shortcuts.search = Hľadať:
+shortcuts.search.hint = Karta, príkaz alebo skratka
+shortcuts.col.tab = Karta
+shortcuts.col.command = Príkaz
+shortcuts.col.shortcut = Skratka
+shortcuts.change = Zmeniť…
+shortcuts.press = Stlačte skratku…
+shortcuts.press.hint = Stlačte novú kombináciu klávesov pre vybraný príkaz. Esc zruší.
+shortcuts.remove = Odstrániť
+shortcuts.reset = Obnoviť
+shortcuts.reset_all = Obnoviť všetko
+shortcuts.copy = Kopírovať
+shortcuts.copied = Tabuľka skratiek bola skopírovaná.
+shortcuts.reserved = Tento kláves sa nedá použiť: Esc zatvára okná.
+shortcuts.taken = {shortcut} už používa príkaz „{command}“. Najprv ju tam odstráňte alebo zvoľte inú skratku.
+quick.add = Pridať na panel rýchleho prístupu
+quick.remove = Odstrániť z panela rýchleho prístupu

@@ -121,6 +121,9 @@ impl ShapeStyles {
     }
 }
 
+/// The commands of the quick access toolbar of a new configuration.
+pub const DEFAULT_QUICK_ACCESS: [&str; 4] = ["file.open", "file.save", "edit.undo", "file.print"];
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -150,6 +153,12 @@ pub struct Config {
     /// The selected ribbon tab (`commands::Tab::id`) and whether the ribbon is collapsed.
     pub ribbon_tab: String,
     pub ribbon_collapsed: bool,
+    /// Keyboard shortcuts the user changed (#117): command id -> shortcut text (`shortcuts::format`),
+    /// `None` = the shortcut was removed. A command that is not listed keeps its built-in one.
+    pub shortcuts: BTreeMap<String, Option<String>>,
+    pub shortcuts_window: ToolWindowState,
+    /// The commands (ids) of the quick access toolbar above the ribbon (#117).
+    pub quick_access: Vec<String>,
     /// The side pane (Bookmarks / Thumbnails / ...): shown, which one (`SidePane::id`) and its width.
     pub side_pane_visible: bool,
     pub side_pane_active: String,
@@ -348,6 +357,12 @@ impl Default for Config {
             thumb_cache_mb: 32,
             ribbon_tab: "home".into(),
             ribbon_collapsed: false,
+            shortcuts: BTreeMap::new(),
+            shortcuts_window: ToolWindowState::default(),
+            quick_access: DEFAULT_QUICK_ACCESS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
             side_pane_visible: true,
             side_pane_active: "thumbnails".into(),
             side_pane_width: 190.0,

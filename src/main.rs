@@ -46,6 +46,7 @@ mod scan;
 mod scan_wia;
 mod session;
 mod shellfile;
+mod shortcuts;
 mod splitmerge;
 mod tilecache;
 mod tools;

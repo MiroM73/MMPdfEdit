@@ -28,6 +28,7 @@ mod native_window;
 mod organize;
 mod page_copy;
 mod printing;
+mod quickaccess;
 mod recover;
 mod ribbon;
 mod saving;
@@ -91,6 +92,11 @@ pub struct App {
     lang_code: String,
     /// The About and Preferences windows, the category chosen in Preferences and its search box.
     about: native_window::ToolWindow,
+    /// The Keyboard Shortcuts window and what it edits (#117).
+    shortcuts_win: native_window::ToolWindow,
+    shortcuts_dlg: dialogs::ShortcutsDialog,
+    /// A minimised ribbon shows the content of this tab over the document until a command runs (#117).
+    ribbon_popup: Option<commands::Tab>,
     stamps: stamps::StampState,
     /// The comment that was cut or copied (#101).
     clip: Option<clipboard::Clip>,
@@ -227,6 +233,7 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, startup: crate::Startup) -> Self {
         let (cfg, _first_run) = Config::load();
+        crate::shortcuts::install(&cfg.shortcuts);
         let repaint = cc.egui_ctx.clone();
         let mut pdf = PdfService::start(PdfiumBackend::load, move || repaint.request_repaint());
         // A file on a server that does not answer must not hold up the worker for ~20 s (#58).
@@ -237,6 +244,9 @@ impl App {
             cfg_dirty: false,
             last_save: Instant::now(),
             about: native_window::ToolWindow::new("about"),
+            shortcuts_win: native_window::ToolWindow::new("shortcuts"),
+            shortcuts_dlg: Default::default(),
+            ribbon_popup: None,
             stamps: Default::default(),
             clip: None,
             attaching: Default::default(),
@@ -553,6 +563,7 @@ impl eframe::App for App {
         self.recovery_window(&ctx);
 
         self.about_window(&ctx);
+        self.shortcuts_window(&ctx);
         self.stamp_frame(&ctx);
         self.preferences_window(&ctx);
         self.print_window(&ctx);
