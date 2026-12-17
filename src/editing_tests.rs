@@ -1255,6 +1255,60 @@ fn the_eraser_removes_the_drawings_it_passes_over() {
     assert_eq!(edit.comments().count(), 4);
 }
 
+/// #134: a drag of the eraser made before the edit session is there is applied when it is, also
+/// when the button went up before; and it is dropped when the session cannot be prepared.
+#[test]
+fn an_eraser_drag_before_the_session_is_applied_when_it_is_ready() {
+    let style = ShapeStyle::default();
+    for release_first in [false, true] {
+        // A file with two drawings, read by a session that is not yet in the edit.
+        let (mut first, mut session) = ready();
+        for x in [10.0, 60.0] {
+            first.shape_press(0, x, 10.0, 3.0, ShapeKind::Pencil, style);
+            first.shape_drag(0, x + 20.0, 30.0, PAGE, false);
+            first.shape_release();
+            run(&mut first, &mut session);
+        }
+        let mut edit = DocEdit {
+            phase: Phase::Preparing,
+            ..DocEdit::default()
+        };
+        edit.erase_press(0, 0.0, 22.0);
+        edit.erase_to(0, 100.0, 22.0);
+        if release_first {
+            edit.erase_release();
+        }
+        assert!(edit.erasing().is_empty(), "nothing is marked yet");
+        edit.ready(EditInfo {
+            annots: session.annotations(),
+            ..EditInfo::default()
+        });
+        if release_first {
+            assert!(edit.erasing().is_empty());
+        } else {
+            assert_eq!(edit.erasing().len(), 2);
+            edit.erase_release();
+        }
+        run(&mut edit, &mut session);
+        assert_eq!(edit.comments().count(), 0);
+        assert!(session.annotations().is_empty());
+        assert!(edit.can_undo(), "the erasing is one step");
+    }
+    // A failed preparation drops the path.
+    let mut edit = DocEdit {
+        phase: Phase::Preparing,
+        ..DocEdit::default()
+    };
+    edit.erase_press(0, 0.0, 22.0);
+    edit.erase_to(0, 100.0, 22.0);
+    edit.fail(EditError::Damaged);
+    assert!(edit.erasing.is_none());
+    edit.erase_release();
+    // And with a failure on record a press keeps nothing.
+    edit.erase_press(0, 0.0, 22.0);
+    assert!(edit.erasing.is_none());
+}
+
 /// #101: a pasted comment is picked, is an Undo step of its own, and a note reply stands alone.
 #[test]
 fn a_pasted_comment_is_picked_and_can_be_undone() {

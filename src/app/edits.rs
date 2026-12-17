@@ -92,6 +92,21 @@ impl App {
         self.pdf.prepare_edit(id);
     }
 
+    /// The Eraser needs the edit session at its first press: while it is the tool, the session of
+    /// the active document is prepared at once (#134). A no-op once started or failed.
+    pub(in crate::app) fn prepare_for_eraser(&mut self) {
+        if self.cfg.tool != "eraser" {
+            return;
+        }
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        if doc.edit.phase == Phase::Off && doc.edit.failure.is_none() {
+            let id = doc.id;
+            self.prepare_session(id);
+        }
+    }
+
     /// Sends the changes the pointer and the keys asked for. The changes of a document wait,
     /// all of them to keep their order, until the fonts they need are read.
     pub(in crate::app) fn send_edits(&mut self, ctx: &egui::Context) {
@@ -253,7 +268,7 @@ impl App {
                 doc.edit.phase = Phase::Off;
                 doc.edit.drop_queued();
                 let text = message(&error);
-                doc.edit.failure = Some(error);
+                doc.edit.fail(error);
                 self.info(text);
             }
         }

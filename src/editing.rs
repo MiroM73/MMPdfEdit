@@ -423,6 +423,7 @@ impl DocEdit {
 
     /// The session is there.
     pub fn ready(&mut self, info: EditInfo) {
+        let waiting = self.erasing.take();
         self.phase = Phase::Ready;
         self.stamp = info.stamp;
         self.pages = info.pages;
@@ -449,6 +450,10 @@ impl DocEdit {
             })
             .collect();
         self.saved = self.current();
+        // A drag of the eraser made before the session was there is applied now.
+        if let Some(erasing) = waiting {
+            self.erase_replay(erasing);
+        }
     }
 
     /// The text boxes as the worker has them now (as far as it answered).
@@ -973,6 +978,12 @@ impl DocEdit {
         {
             self.comment = None;
         }
+    }
+
+    /// The session could not be prepared: what waited for it is dropped.
+    pub fn fail(&mut self, error: EditError) {
+        self.erasing = None;
+        self.failure = Some(error);
     }
 
     /// One annotation as the worker has it now.

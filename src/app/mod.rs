@@ -520,6 +520,7 @@ impl eframe::App for App {
         self.link_urls_frame();
         self.clipboard_frame(&ctx);
         self.open_active_tab();
+        self.prepare_for_eraser();
         self.update_title(&ctx);
 
         egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));

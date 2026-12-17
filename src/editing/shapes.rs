@@ -33,6 +33,16 @@ pub(super) struct Erasing {
     page: usize,
     at: Point,
     keys: Vec<AnnotKey>,
+    /// Made before the edit session was there: the places the eraser passed, to be replayed
+    /// when it is (#134).
+    waiting: Option<Waiting>,
+}
+
+/// The path of an eraser drag made while the session was being prepared.
+#[derive(Clone, Debug)]
+struct Waiting {
+    path: Vec<Point>,
+    released: bool,
 }
 
 /// How far apart (points) the places are that the eraser looks at between two positions of the
@@ -185,21 +195,51 @@ impl DocEdit {
         }
     }
 
-    /// The button went down with the eraser. Before the edit session is there the click only
-    /// picks, which reads the file.
+    /// The button went down with the eraser. Before the edit session is there the path of the
+    /// drag is kept and applied when it is (the app starts preparing it as soon as the Eraser is
+    /// the tool); when it could not be prepared nothing is kept.
     pub fn erase_press(&mut self, page: usize, x: f32, y: f32) {
         self.erasing = None;
-        if self.phase != Phase::Ready {
-            self.pick_at(page, x, y);
+        let waiting = self.phase != Phase::Ready;
+        if waiting && self.failure.is_some() {
             return;
         }
-        self.pick(None);
+        if !waiting {
+            self.pick(None);
+        }
         self.erasing = Some(Erasing {
             page,
             at: (x, y),
             keys: Vec::new(),
+            waiting: waiting.then(|| Waiting {
+                path: vec![(x, y)],
+                released: false,
+            }),
         });
         self.erase_to(page, x, y);
+    }
+
+    /// The session is there: a drag made before it is applied now.
+    pub(super) fn erase_replay(&mut self, erasing: Erasing) {
+        let Some(Waiting { path, released }) = erasing.waiting else {
+            return;
+        };
+        let Some(&first) = path.first() else {
+            return;
+        };
+        self.erasing = Some(Erasing {
+            page: erasing.page,
+            at: first,
+            keys: Vec::new(),
+            waiting: None,
+        });
+        self.pick(None);
+        for (x, y) in path {
+            self.erase_to(erasing.page, x, y);
+        }
+        if released {
+            self.erase_release();
+        }
     }
 
     /// The eraser moved: the drawings between the last place and this one are marked.
@@ -207,7 +247,17 @@ impl DocEdit {
         let Some(mut erasing) = self.erasing.take() else {
             return;
         };
-        if erasing.page == page {
+        if let Some(waiting) = &mut erasing.waiting {
+            // Nothing can be marked yet: the places are kept, thinned out.
+            if erasing.page == page
+                && waiting
+                    .path
+                    .last()
+                    .is_none_or(|l| (x - l.0).hypot(y - l.1) >= ERASE_STEP)
+            {
+                waiting.path.push((x, y));
+            }
+        } else if erasing.page == page {
             let (from, to) = (erasing.at, (x, y));
             let steps = ((to.0 - from.0).hypot(to.1 - from.1) / ERASE_STEP).ceil() as usize;
             let drawings: Vec<(AnnotKey, &Shape)> = self
@@ -233,7 +283,12 @@ impl DocEdit {
 
     /// The button went up: what the eraser passed over goes, as one step.
     pub fn erase_release(&mut self) {
-        if let Some(erasing) = self.erasing.take() {
+        if let Some(mut erasing) = self.erasing.take() {
+            if let Some(waiting) = &mut erasing.waiting {
+                waiting.released = true;
+                self.erasing = Some(erasing);
+                return;
+            }
             self.delete_comments(&erasing.keys);
         }
     }
