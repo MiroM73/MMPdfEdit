@@ -31,3 +31,28 @@ Double click a ribbon tab, click the arrow at the right end of the tab row, pres
 View → *Minimise the Ribbon*: only the tab names stay and the document gets the room. A click on a tab
 then shows its buttons over the document until a command is run, Esc is pressed or you click elsewhere.
 Do the same again to bring the whole ribbon back.
+
+## Two pages (issue #112)
+
+View → *Two Pages* shows a spread of two pages side by side, *Two Pages Continuous* all spreads one
+below the other. A row is as high as its higher page; the lower one is centred in it. *Fit Page* and
+*Fit Width* fit the whole spread. With *Show Cover Page in Two-Page View* the first page stands alone on
+the right, like the cover of a book, and the pairs are (2, 3), (4, 5) … A last page without a partner
+stands on the left.
+
+Next / Previous Page, Page Down / Up and pushing the wheel past the end of a spread move by a spread.
+Typing a page number shows the spread that contains it. Every document keeps its own mode (also in the
+session); the mode chosen last is the default for documents opened next (Preferences → Page display).
+Shortcuts for the modes can be set in Help → Keyboard Shortcuts.
+
+## Snapshot, Zoom tool and loupe (issue #115)
+
+- **Snapshot** (View → Tools, also in the page menu): drag a rectangle on a page; the area goes to the
+  clipboard as a picture at the chosen resolution (right click: 72 / 96 / 150 / 300 / 600 dpi, default
+  150) and a message tells its size. *Save as PNG…* in the same menu saves the last snapshot. A very large
+  area is made at a lower resolution (the message says which). The picture shows the real colours of the
+  page, also in Dark Pages mode. Only the picture is copied, not the text in it.
+- **Zoom Tool**: drag a rectangle to zoom so that it fills the window; a click zooms in one step, Alt+click
+  zooms out one step (the clicked point stays under the pointer). Right click opens the page menu as usual.
+- **Loupe**: a small window with the area under the pointer magnified 2× – 6×. It enlarges what the view
+  has already drawn, so it is soft at high magnifications.

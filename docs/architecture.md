@@ -1644,3 +1644,55 @@ is drawn at a lower resolution (`ocr::dpi_for`).
 - `send_edits` waits for (and starts) the scan of the installed fonts when a change needs a font: a box can
   be pasted or imported before any text tool was chosen.
 
+
+## Two-page view (issue #112)
+
+- **Modes** (`view::ViewMode`): `Single`, `Continuous`, `TwoPages`, `TwoPagesContinuous`; the viewer asks the
+  predicates `scrolls()` (the continuous kinds: sticky scrolling, the current page follows the scroll) and
+  `two_pages()`, never a single mode, so no single-column check is left. Each `DocTab` keeps its `view`; the session
+  entry stores it as text (`view_mode`, empty = the default of the settings, so old sessions load); the settings keep
+  the default for new documents in the old `view_continuous` plus `view_two_pages`, and `two_page_cover`.
+- **Spreads** (pure): `spread_of(page, n, two, cover)` – without cover (0,1)(2,3)…, with cover (0)(1,2)…, a last
+  page alone; `step_spread` moves to the first page of the next / previous spread or stays. Next / Previous / First /
+  Last, the overscroll turn and the command states use them, so a spread is never "stuck" on its second page.
+- **Layout rows**: `Layout` keeps a rect per page (`page_rect`, tiles, Find reveal, link places unchanged) and
+  `rows` (page range, top, bottom). A row is two slots with `PAGE_GAP` between them; a lone page keeps its side (the
+  cover on the right, a last page on the left, the empty slot as wide as the page); pages are centred vertically in
+  the row and the pair horizontally in the content. `visible`, `page_at`, `most_visible` search the rows (monotone)
+  and return pages; `row_top` is where a jump scrolls to. `TwoPages` lays out only the spread of `current`.
+  `effective_percent` fits the spread (sum of the widths + gap, the higher height), `TwoPagesContinuous` the widest
+  row. The page sizes come in already oriented (a view rotation, #113, swaps them before the call).
+- The pointer finds its page by 2-D distance (`canvas::nearest`), so selection, comments and tools work on the
+  right page without changes.
+
+## Snapshot, Zoom tool, loupe (issue #115)
+
+- **Snapshot** (`tools/snapshot.rs`, tool id `snapshot`): the rubber band of the Crop tool → `ToolAction` with the
+  page rectangle. The area is rendered with the existing `Request::Render` (no protocol change) in bands of at most
+  4 Mpx at the page width of the chosen dpi, marked with `SNAPSHOT_REVISION`, stitched into an `export::PageImage`
+  and put on the clipboard with `ctx.copy_image` (egui-winit → arboard). Pure helpers: pixel size at a dpi, clipping
+  to the page with outward rounding, the bands, lowering the dpi above 64 Mpx. `Config::snapshot_dpi`; *Save as PNG…*
+  encodes on a thread. Text is not copied with the picture: egui writes text and image as separate clipboard
+  writes, the second replaces the first.
+- **Zoom tool** (`tools/zoom.rs`): a rectangle → the percent at which it fills the view (`DocView::view_rect`, set
+  in `canvas::tool_layer`) and a `goto_place` that centres it; click / Alt+click = `step_zoom` keeping the clicked
+  point under the pointer. It sets `goto_place` directly, so no Back entry is made.
+- **Loupe** (`app/loupe.rs`, a `ToolWindow`, `Config::loupe_window` / `loupe_zoom`): draws the tiles the view has
+  already rendered around `DocView::hover` scaled up – no render jobs, repainted with the main window.
+
+## Share tab (issue #118)
+
+- `app/share.rs` runs the commands of `group.share`, enabled by `CommandState::has_file` (a document that is not a
+  recovered copy; the file is not checked on the UI thread, #57). Copy File and Show in Folder call the tab menu's
+  `TabCmd::CopyFile` / `OpenFolder` for the active tab; Open in Default Program is `open::that_detached`; Open With…
+  is `SHOpenWithDialog` on a COM thread (`shellfile::open_with`, Windows only).
+- **Mail** (`src/mail.rs`): Windows loads `MAPISendMailW` from `mapi32.dll` at run time (`LoadLibraryW` +
+  `GetProcAddress`; a missing library or function = "no mail program") and calls it on a thread with
+  `MAPI_LOGON_UI | MAPI_DIALOG`, one `MapiFileDescW`, no recipients (`#[repr(C)]` per `MAPI.h`, sizes asserted at
+  compile time). The library is not unloaded: clients may keep threads in the process. Linux: `xdg-email --attach`.
+  Results come back through a channel polled by `poll_share` (status bar).
+- **Unsaved changes**: a Yes / No / Cancel question (the Windows message box of `rfd` ignores custom button labels,
+  so the meaning is in the text). *Yes* writes a copy through the normal copy job without a save dialog
+  (`saving::AfterCopy::{Nothing, Open, Mail}`, `start_mail_copy`) into `%TEMP%\MMPdfEdit\mail\<time-pid-n>\<name>`
+  and sends it when written. Copies are not deleted after the call (some clients read the attachment later);
+  `mail::remove_stale` deletes folders older than a day on a thread at start.

@@ -103,3 +103,17 @@ keeps them for the next start.
   changes", at most 10 seconds). The question "Save the changes?" is not shown then; the next start offers the
   recovery.
 - A file that needs a password asks for it again when it is recovered (the password is never stored).
+
+## Share tab (issue #118)
+
+- **Send by E-mail…** opens a new message of the default mail program (Windows: Simple MAPI, e.g. classic
+  Outlook or Thunderbird; Linux: `xdg-email`) with the document attached and its file name as the
+  subject. When the document has unsaved changes it asks first: *Yes* attaches a copy with the changes
+  (written to `%TEMP%\MMPdfEdit\mail\…`; such copies are deleted at the next start once they are a day
+  old), *No* the file as it was last saved. Closing the message without sending shows a short note.
+  The message opens in the mail program registered for Simple MAPI (e.g. classic Outlook, also when
+  another mail app is used every day). If no message window opens, the default mail program may not
+  support Simple MAPI: set one that does.
+- **Copy File** puts the file on the clipboard (paste it into a folder in Explorer or into a mail).
+- **Open in Default Program** / **Open With…** open the saved file in another program.
+- **Show in Folder** opens Explorer with the file selected.

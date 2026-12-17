@@ -61,7 +61,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   collapse all, find box) and Comments
 - ribbon (Home, View, ... like PDF-XChange Editor) built from one command registry (no menu bar), status bar with page
   navigation and a zoom slider; icons: [Tabler](https://tabler.io/icons) (MIT); [customisable shortcuts, quick access
-  toolbar, minimised ribbon](docs/views.md)
+  toolbar, minimised ribbon, two-page view, snapshot / zoom tool / loupe](docs/views.md)
+- [Share tab](docs/saving.md#share-tab-issue-118): send by e-mail (MAPI), copy the file, open in another program, show in folder
 - Preferences window (Home → Settings, Ctrl+K): language, light / dark / system theme, windows, documents, page display; UI zoom (Ctrl + plus / minus)
 - [translatable user interface](docs/languages.md) (English, Slovenčina) – no recompiling
 - settings in `%APPDATA%\MMPdfEdit\config.json`

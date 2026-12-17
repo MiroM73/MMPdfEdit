@@ -19,13 +19,15 @@ The files of `src/` and the conventions of the code.
 | `src/pdf/markup.rs` (tests: `markup_tests.rs`, a child of `edit_tests.rs`) | appearance streams and geometry of highlights, underlines, strikeouts and notes |
 | `src/pdf/protocol.rs`, `src/pdf/pdfium_edit.rs` | requests / answers of the PDF worker; showing an edited document from memory |
 | `src/pagelabels.rs` | page labels in the UI: name of a page, which page a typed label means (pure, tested) |
-| `src/view.rs` | zoom, page layout, visible tiles (pure, tested) |
 | `src/pdf/dark.rs` | night reading: lightness inversion of a rendered tile (pure, tested), picture rectangles kept |
 | `src/pdf/pictures.rs` | where the pictures of a page are (also inside Form XObjects), as rectangles of a tile |
 | `src/tilecache.rs` | LRU cache with a byte budget for the rendered tiles |
 | `src/app/document.rs`, `src/app/viewer.rs` | opening, polling the PDF worker, navigation / zoom; the scrolling page view |
 | `src/app/ribbon.rs`, `src/app/statusbar.rs` | the ribbon (from the command registry), the status bar |
 | `src/shortcuts.rs`, `src/app/dialogs/shortcuts.rs`, `src/app/quickaccess.rs` | custom keyboard shortcuts (#117): the effective table and conflict check (pure), the Keyboard Shortcuts window, the quick access toolbar |
+| `src/view.rs`, `src/view_tests.rs` | zoom, view modes, spreads, page layout, visible tiles (pure, tested; #3, #112) |
+| `src/tools/snapshot.rs`, `src/tools/zoom.rs`, `src/app/loupe.rs` | Snapshot and Zoom tools, the loupe window (#115) |
+| `src/mail.rs`, `src/app/share.rs` | the Share tab (#118): MAPI / `xdg-email`, temporary copies, the commands |
 | `src/icons.rs`, `assets/icons/` | embedded Tabler SVG icons tinted by the theme |
 | `src/app/tabs.rs` | tab strip, closing / moving tabs, recent files list, session sync / restore |
 | `src/previews.rs` | low-resolution previews of the pages around the view (order, cache, one request at a time) |
