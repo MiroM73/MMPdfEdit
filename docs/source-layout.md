@@ -22,7 +22,8 @@ The files of `src/` and the conventions of the code.
 | `src/pdf/dark.rs` | night reading: lightness inversion of a rendered tile (pure, tested), picture rectangles kept |
 | `src/pdf/pictures.rs` | where the pictures of a page are (also inside Form XObjects), as rectangles of a tile |
 | `src/tilecache.rs` | LRU cache with a byte budget for the rendered tiles |
-| `src/app/document.rs`, `src/app/viewer.rs` | opening, polling the PDF worker, navigation / zoom; the scrolling page view |
+| `src/app/document.rs`, `src/app/opening.rs`, `src/app/viewmode.rs` | `DocView` / `DocTab`, path keys; opening files and the worker's answers; zoom / view-mode accessors, dark pages, page navigation (#159) |
+| `src/app/viewstate.rs`, `src/app/viewer.rs`, `src/app/viewport.rs`, `src/splitview.rs` | the per-view state (scroll, zoom, current page, Back / Forward); the central panel coordinating one or two views; one scrolling page view (`show_view`, `merge_frames`); pure split rules (#114) |
 | `src/app/ribbon.rs`, `src/app/statusbar.rs` | the ribbon (from the command registry), the status bar |
 | `src/shortcuts.rs`, `src/app/dialogs/shortcuts.rs`, `src/app/quickaccess.rs` | custom keyboard shortcuts (#117): the effective table and conflict check (pure), the Keyboard Shortcuts window, the quick access toolbar |
 | `src/view.rs`, `src/view_tests.rs` | zoom, view modes, spreads, page layout, visible tiles (pure, tested; #3, #112) |

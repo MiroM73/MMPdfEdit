@@ -188,11 +188,11 @@ Highest risk of the roadmap: a wrong redaction or signature is worse than none.
 | 4 | #113 | Rotate View | view rotation mapped through tools and text | no | done |
 | 5 | #116 | Full screen and presentation mode | window state + layout switch, keep the screen awake | no | done |
 | 6 | #118 | Share tab: e-mail, copy file, open in the default program | MAPI | no | done |
-| 7 | #114 | Split View and New Window for the same document | several viewports on one `DocView`; shares the multi-window work of #130 | yes | open |
+| 7 | #114 | Split View and New Window for the same document | several viewports on one `DocView`; shares the multi-window work of #130 | yes | done (Split View; New Window moved to #130) |
 | 8 | #130 | Move a tab into its own window (detach / attach, Move to New Window) | one process with several OS windows; built together with #114 | yes | open (split off #86) |
 | 9 | #131 | Generate Bookmarks: drag and drop in the review window | `move_block` of a row with its sub-rows (pure), the zones of the Bookmarks pane | no | done (split off #85) |
 | 10 | #157 | View-mode button in the status bar (left from #112) | the registry commands in `statusbar.rs` | no | done |
-| 11 | #158 | Right-to-left spreads in the two-page modes | swap the slots of a layout row; `/Direction /R2L` | no | open |
+| 11 | #158 | Right-to-left spreads in the two-page modes | swap the slots of a layout row; `/Direction /R2L` | no | done |
 
 ## Phase 11 – Create, optimise, export
 Scanning exists; this phase makes the scanned documents easier to produce and smaller.

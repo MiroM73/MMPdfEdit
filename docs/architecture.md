@@ -1742,6 +1742,40 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   ES_SYSTEM_REQUIRED)` on the UI thread (values checked against `winnt.h`) and `ES_CONTINUOUS` on drop; it lives in the
   presentation state, so leaving or dropping the `App` releases it. No-op on other systems.
 
+## Right-to-left spreads (issue #158)
+
+- `view::Layout::directed(.., cover, rtl, ..)`: with `rtl` the two slots of every row are swapped (the earlier page
+  right, a lone cover left, a lone last page right); spreads, `visible`, `page_at`, `most_visible` and the one-page
+  modes are unchanged (`Layout::new` is the left-to-right shortcut used by the tests).
+- The document's wish is read on the worker at open: `PdfiumBackend::reads_right_to_left` loads the file a second
+  time through the public `Pdfium::bindings()` (`FPDF_LoadDocument` parses lazily – trailer, xref, catalog),
+  `FPDF_VIEWERREF_GetName("Direction")`, `FPDF_CloseDocument`; pdfium-render keeps the `FPDF_DOCUMENT` of an open
+  `PdfDocument` private. An earlier version read the whole file into memory and parsed it with lopdf on every open –
+  replaced in review because of the cost on big files. `DocInfo::right_to_left`; `DocTab::rtl: Option<bool>`
+  (None = follow the document, kept in the session), command `view.right_to_left`.
+
+## Split View (issue #114)
+
+- **Per-view state** (#159): `ViewState` (`app/viewstate.rs`) holds what belongs to one view – current page, scroll,
+  content, percent, zoom, jumps (`jump`, `goto`, `goto_point`, `goto_place`), `sticky`, `overscroll`, `top`,
+  `view_rect`, `hover`, `view_centre`, Back / Forward `history`. `DocView` keeps the per-document rest (tiles,
+  pending, previews, panes, text, selection, find, edit, links …). `DocTab::start_zoom` is only the zoom a document
+  opens with; the view mode and Rotate View stay per tab and are shared by both views.
+- **Focus by swapping**: `DocView::view` is always the focused view; `DocView::split: Option<Split { dir, ratio,
+  focused_slot, other }>` holds the second one. Moving the focus swaps them, so every command that used `doc.view`
+  (navigation, zoom, page box, Find reveal, links, Back / Forward, bookmarks, thumbnails, the session zoom) acts on the
+  focused view without changes. The focus moves at the start of the frame to the half under a button press, wheel or
+  pinch (not over a menu or window), so the click belongs to the newly focused view.
+- **Drawing** (`app/viewport.rs` `show_view`, `app/viewer.rs` coordinates): the other view is swapped into
+  `doc.view` while it is drawn, so `view_rect`, `hover`, `view_centre`, `top` land in it; scroll-area id
+  `("document", id, slot)`. Pending tiles are cancelled once per frame against the **union** of both views' wanted
+  tiles (`merge_frames`) and previews use `previews::order_of_views` – otherwise each view would cancel the other's
+  requests every frame. `text.shown` is cleared once per frame and each view adds its pages. Keys, the Find reveal,
+  form typing and the text box editor belong to the focused view only.
+- Pure rules in `src/splitview.rs` (toggle, halves, divider drag 10–90 %, focus choice). Organize renumbering clamps
+  both views; view mode / cover / turn changes keep both on their pages (`stay_on_shown_pages`). Full screen and
+  presentation show the focused view. The split is not stored in the session.
+
 ## Status bar view-mode button (issue #157)
 
 `statusbar.rs` `view_mode_button`: a frameless menu button with the icon of the current mode's command; its entries

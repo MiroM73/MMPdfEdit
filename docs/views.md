@@ -48,6 +48,21 @@ Shortcuts for the modes can be set in Help → Keyboard Shortcuts.
 The button left of the zoom controls in the status bar (issue #157) shows the icon of the current mode;
 its menu switches between the four modes and the cover page option.
 
+*Right-to-Left Spreads* (issue #158, View → Page Display and the same status bar menu) puts the earlier
+page of a spread on the right, for Japanese, Arabic or Hebrew books: page 1 right, page 2 left; with the
+cover option the cover stands alone on the left. A document that asks for it
+(`/ViewerPreferences /Direction /R2L`) opens that way; the choice made per document is kept in the session.
+
+## Split View (issue #114)
+
+View → Split View → *Split Horizontally* (one above the other) or *Split Vertically* (side by side) shows
+the document twice; *Remove Split* (or choosing the checked one again) goes back to one view. Each half
+scrolls and zooms on its own; the divider can be dragged. The half last clicked or scrolled with the pointer
+over it is the focused one (thin accent outline): page navigation, the page box and zoom in the status bar,
+Find, links, Back / Forward, bookmarks and thumbnails act on it. Both halves show the same document, so a
+comment drawn in one appears in the other at once. Full screen and presentation show the focused half.
+The split is not kept when the program is closed.
+
 ## Rotate View (issue #113)
 
 View → Rotate View → *Rotate View Clockwise* (Ctrl+Shift+Plus) / *Counterclockwise* (Ctrl+Shift+Minus)
