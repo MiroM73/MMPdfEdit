@@ -116,6 +116,18 @@ const ICONS: &[(&str, &str)] = &[
         include_str!("../assets/icons/rotate-view-reset.svg"),
     ),
     (
+        "split_horizontal",
+        include_str!("../assets/icons/split-horizontal.svg"),
+    ),
+    (
+        "split_vertical",
+        include_str!("../assets/icons/split-vertical.svg"),
+    ),
+    (
+        "remove_split",
+        include_str!("../assets/icons/split-remove.svg"),
+    ),
+    (
         "next_page",
         include_str!("../assets/icons/chevron-down.svg"),
     ),

@@ -51,6 +51,7 @@ mod typebar;
 mod typewriter;
 mod viewer;
 mod viewmode;
+mod viewport;
 mod viewstate;
 mod zoomtool;
 

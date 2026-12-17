@@ -67,6 +67,25 @@ pub fn order(view: Range<usize>, count: usize) -> Vec<usize> {
     pages
 }
 
+/// `order` for the views of a split document (#114): their orders taken in turns, without
+/// repeats, within the same limit (so the previews of two views do not drop each other).
+pub fn order_of_views(views: &[Range<usize>], count: usize) -> Vec<usize> {
+    let orders: Vec<Vec<usize>> = views.iter().map(|v| order(v.clone(), count)).collect();
+    let longest = orders.iter().map(Vec::len).max().unwrap_or(0);
+    let mut pages = Vec::new();
+    for i in 0..longest {
+        for o in &orders {
+            if let Some(&p) = o.get(i)
+                && !pages.contains(&p)
+            {
+                pages.push(p);
+            }
+        }
+    }
+    pages.truncate(MAX_WANTED);
+    pages
+}
+
 /// The previews of one document. `T` is the texture.
 pub struct Previews<T> {
     cache: TileCache<RenderSpec, T>,
@@ -220,6 +239,25 @@ mod tests {
         assert_eq!(order(0..1, 3), vec![1, 2, 0]);
         assert_eq!(order(2..3, 3), vec![1, 0, 2]);
         assert!(order(0..0, 0).is_empty());
+    }
+
+    #[test]
+    fn two_views_take_turns_without_repeats() {
+        // One view alone: the same as `order`.
+        assert_eq!(
+            order_of_views(std::slice::from_ref(&(5..7)), 100),
+            order(5..7, 100)
+        );
+        let o = order_of_views(&[5..7, 50..51], 100);
+        assert_eq!(&o[..4], &[7, 51, 4, 49]);
+        // Overlapping views: every page once.
+        let o = order_of_views(&[5..7, 6..8], 100);
+        let mut unique = o.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), o.len());
+        // Two far views at a low zoom stay within the budget.
+        assert_eq!(order_of_views(&[0..300, 600..900], 1000).len(), MAX_WANTED);
     }
 
     #[test]

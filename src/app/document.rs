@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::app::viewstate::ViewState;
+use crate::app::viewstate::{Split, ViewState};
 use crate::app::*;
 use crate::panes::PaneState;
 use crate::pdf::service::CancelToken;
@@ -25,6 +25,8 @@ pub(in crate::app) struct DocView {
     pub pages: Vec<PageSize>,
     /// The view of the document (its own page, scroll and zoom).
     pub view: ViewState,
+    /// Split View (#114): the second view beside the focused one.
+    pub split: Option<Split>,
     /// Rendered tiles as textures, bounded by `Config::tile_cache_mb`.
     pub tiles: TileCache<RenderSpec, egui::TextureHandle>,
     /// Tiles asked for and not delivered yet.
@@ -312,6 +314,7 @@ impl DocView {
             id,
             pages,
             view: ViewState::new(zoom),
+            split: None,
             tiles: TileCache::new(cache_bytes),
             pending: HashMap::new(),
             previews: Previews::default(),

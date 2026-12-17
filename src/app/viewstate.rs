@@ -2,7 +2,9 @@
 //! the places to jump to. A document (`DocView`) shares its pages, tiles, text, edits and comments
 //! with all its views; everything a view scrolls or jumps on its own lives here.
 
+use crate::app::document::DocView;
 use crate::app::*;
+use crate::splitview::SplitDir;
 use crate::view::ZoomMode;
 
 /// One view of a document.
@@ -71,5 +73,201 @@ impl ViewState {
             },
             goto_place: None,
         }
+    }
+
+    /// The second view of a split (#114): the same page, zoom and scroll; nothing waiting to be
+    /// jumped to and a Back / Forward list of its own. Its scroll area is a new one, so it is
+    /// told the offset to start at.
+    pub fn split_copy(&self) -> Self {
+        Self {
+            jump: Some(self.scroll),
+            goto: None,
+            goto_point: None,
+            goto_place: None,
+            sticky: None,
+            overscroll: 0.0,
+            to_bottom: false,
+            history: Default::default(),
+            hover: None,
+            ..self.clone()
+        }
+    }
+
+    /// The pages were renumbered (#16): `page` gives the new number of a page. The view stays on
+    /// the page it was on (wherever it went); the places remembered for Back mean nothing now.
+    pub fn renumbered(&mut self, page: impl Fn(usize) -> Option<usize>, count: usize) {
+        let last = count.saturating_sub(1);
+        self.history.clear();
+        self.current = page(self.current).unwrap_or(self.current).min(last);
+        self.goto = Some(self.current);
+        self.goto_point = None;
+        self.goto_place = None;
+        self.sticky = None;
+        self.hover = None;
+        self.view_centre = None;
+    }
+}
+
+/// A split document (#114): the second view and how the area is shared. The focused view is
+/// always `DocView::view` (every command acts on it); `other` is the one beside it.
+pub(in crate::app) struct Split {
+    pub dir: SplitDir,
+    /// The share of the first (top / left) half.
+    pub ratio: f32,
+    /// Where the focused view is: 0 = top / left, 1 = bottom / right.
+    pub focused_slot: usize,
+    pub other: ViewState,
+}
+
+impl DocView {
+    /// Both views (the focused one first).
+    pub fn views_mut(&mut self) -> impl Iterator<Item = &mut ViewState> {
+        std::iter::once(&mut self.view).chain(self.split.as_mut().map(|s| &mut s.other))
+    }
+
+    pub fn views(&self) -> impl Iterator<Item = &ViewState> {
+        std::iter::once(&self.view).chain(self.split.as_ref().map(|s| &s.other))
+    }
+
+    /// The layout changes (view mode, cover page, Rotate View): every view shows the page it
+    /// shows now again.
+    pub fn stay_on_shown_pages(&mut self) {
+        for view in self.views_mut() {
+            view.goto = Some(view.current);
+        }
+    }
+
+    /// How the document is split now.
+    pub fn split_dir(&self) -> Option<SplitDir> {
+        self.split.as_ref().map(|s| s.dir)
+    }
+
+    /// View → Split Horizontally / Vertically: the checked one again removes the split, the other
+    /// turns it; a new second view starts as a copy of the focused one.
+    pub fn choose_split(&mut self, chosen: SplitDir) {
+        match crate::splitview::toggled(self.split_dir(), chosen) {
+            None => self.unsplit(),
+            Some(dir) => match &mut self.split {
+                Some(split) => split.dir = dir,
+                None => {
+                    self.split = Some(Split {
+                        dir,
+                        ratio: 0.5,
+                        focused_slot: 0,
+                        other: self.view.split_copy(),
+                    })
+                }
+            },
+        }
+    }
+
+    /// View → Remove Split: the focused view stays.
+    pub fn unsplit(&mut self) {
+        if let Some(split) = self.split.take()
+            && split.focused_slot != 0
+        {
+            // The single view has the scroll area of the first half: it is told where it was.
+            self.view.jump = Some(self.view.scroll);
+        }
+    }
+
+    /// The other view takes the focus (it becomes `view`).
+    pub fn focus_other(&mut self) {
+        if let Some(split) = &mut self.split {
+            std::mem::swap(&mut self.view, &mut split.other);
+            split.focused_slot = 1 - split.focused_slot;
+        }
+    }
+}
+
+impl App {
+    /// View → Split Horizontally / Vertically (#114) for the active document.
+    pub(in crate::app) fn choose_split(&mut self, dir: SplitDir) {
+        if let Some(doc) = self.doc_mut() {
+            doc.choose_split(dir);
+        }
+    }
+
+    /// View → Remove Split: the focused view stays.
+    pub(in crate::app) fn remove_split(&mut self) {
+        if let Some(doc) = self.doc_mut() {
+            doc.unsplit();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc() -> DocView {
+        let mut doc = DocView::for_test();
+        doc.view.current = 7;
+        doc.view.scroll = egui::vec2(10.0, 900.0);
+        doc.view.zoom = ZoomMode::Percent(150.0);
+        doc.view.goto = Some(3);
+        doc.view.history.jumped(doc.view.top);
+        doc
+    }
+
+    #[test]
+    fn the_second_view_starts_as_a_copy() {
+        let mut doc = doc();
+        doc.choose_split(SplitDir::Horizontal);
+        let other = &doc.split.as_ref().unwrap().other;
+        assert_eq!(other.current, 7);
+        assert_eq!(other.zoom, ZoomMode::Percent(150.0));
+        // The new scroll area starts where the view is; nothing else is pending.
+        assert_eq!(other.jump, Some(egui::vec2(10.0, 900.0)));
+        assert_eq!(other.goto, None);
+        assert!(!other.history.can_go_back());
+        // The focused view is not touched.
+        assert_eq!(doc.view.goto, Some(3));
+        assert!(doc.view.history.can_go_back());
+    }
+
+    #[test]
+    fn choosing_again_unsplits_the_other_direction_turns() {
+        let mut doc = doc();
+        doc.choose_split(SplitDir::Horizontal);
+        doc.choose_split(SplitDir::Vertical);
+        assert_eq!(doc.split_dir(), Some(SplitDir::Vertical));
+        doc.choose_split(SplitDir::Vertical);
+        assert_eq!(doc.split_dir(), None);
+    }
+
+    #[test]
+    fn the_focus_swaps_the_views_and_unsplit_keeps_the_focused_one() {
+        let mut doc = doc();
+        doc.choose_split(SplitDir::Vertical);
+        doc.split.as_mut().unwrap().other.current = 20;
+        doc.focus_other();
+        assert_eq!(doc.view.current, 20);
+        assert_eq!(doc.split.as_ref().unwrap().focused_slot, 1);
+        assert_eq!(doc.views().map(|v| v.current).collect::<Vec<_>>(), [20, 7]);
+        doc.view.jump = None;
+        doc.unsplit();
+        assert_eq!(doc.view.current, 20);
+        assert!(doc.split.is_none());
+        // It moves into the scroll area of the first half: told where it was.
+        assert_eq!(doc.view.jump, Some(doc.view.scroll));
+    }
+
+    #[test]
+    fn renumbering_keeps_every_view_on_its_page() {
+        let mut doc = doc();
+        doc.choose_split(SplitDir::Horizontal);
+        doc.split.as_mut().unwrap().other.current = 9;
+        // Pages 0..=4 deleted: 7 -> 2, 9 -> 4; 6 pages left.
+        for view in doc.views_mut() {
+            view.renumbered(|p| p.checked_sub(5), 6);
+        }
+        assert_eq!(doc.views().map(|v| v.current).collect::<Vec<_>>(), [2, 4]);
+        // A deleted page: the view stays within the document.
+        let mut v = ViewState::new(ZoomMode::FitWidth);
+        v.current = 30;
+        v.renumbered(|_| None, 6);
+        assert_eq!(v.current, 5);
+        assert!(!v.history.can_go_back());
     }
 }

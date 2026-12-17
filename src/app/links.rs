@@ -88,10 +88,11 @@ impl App {
         // A page whose links cannot be read has none.
         doc.links.pages.insert(page, result.unwrap_or_default());
         if doc.links.pages.len() > KEEP_LINK_PAGES * 2 {
-            let current = doc.view.current;
-            doc.links
-                .pages
-                .retain(|p, _| p.abs_diff(current) <= KEEP_LINK_PAGES || *p == page);
+            // Near either view of a split document (#114), or they would drop each other's.
+            let currents: Vec<usize> = doc.views().map(|v| v.current).collect();
+            doc.links.pages.retain(|p, _| {
+                currents.iter().any(|c| p.abs_diff(*c) <= KEEP_LINK_PAGES) || *p == page
+            });
         }
     }
 

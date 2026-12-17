@@ -30,7 +30,7 @@ impl App {
         tab.turn = turn;
         if let Some(doc) = tab.doc.as_mut() {
             // Stay on the page that is shown (the layout changes completely).
-            doc.view.goto = Some(doc.view.current);
+            doc.stay_on_shown_pages();
         }
     }
 

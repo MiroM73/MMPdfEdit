@@ -67,7 +67,6 @@ impl DocView {
         self.previews.rekey(page);
         self.text.renumber(page);
         self.links.clear();
-        self.view.history.clear();
         self.pane.thumb_failed.clear();
         self.pane.labels.clone_from(&done.labels);
         self.pane.last_current = None;
@@ -86,15 +85,11 @@ impl DocView {
         self.pick_waiting = None;
         self.comment_pages.clear();
         self.count_waiting = None;
-        // The view stays on the page it was on (that page, wherever it went).
-        let last = self.pages.len().saturating_sub(1);
-        self.view.current = page(self.view.current)
-            .unwrap_or(self.view.current)
-            .min(last);
-        self.view.goto = Some(self.view.current);
-        self.view.goto_point = None;
-        self.view.goto_place = None;
-        self.view.sticky = None;
+        // Each view stays on the page it was on (that page, wherever it went).
+        let count = self.pages.len();
+        for view in self.views_mut() {
+            view.renumbered(page, count);
+        }
     }
 }
 

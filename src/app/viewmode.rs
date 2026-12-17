@@ -69,7 +69,7 @@ impl App {
         tab.view = mode;
         if let Some(doc) = tab.doc.as_mut() {
             // Stay on the page that is shown.
-            doc.view.goto = Some(doc.view.current);
+            doc.stay_on_shown_pages();
         }
     }
 
@@ -82,7 +82,7 @@ impl App {
         }
         if let Some(doc) = self.doc_mut() {
             // The pairs change: show the spread of the page shown.
-            doc.view.goto = Some(doc.view.current);
+            doc.stay_on_shown_pages();
         }
     }
 

@@ -278,7 +278,8 @@ pub(in crate::app) fn text_layer(
     uses_text: bool,
     pdf: &crate::pdf::service::PdfService,
 ) {
-    doc.text.shown = pages.iter().map(|p| p.page).collect();
+    // Added to: the viewer empties it once a frame, before the views (#114: two of them).
+    doc.text.shown.extend(pages.iter().map(|p| p.page));
     for p in pages {
         let hits = doc.find.hits.contains_key(&p.page);
         if hits || uses_text {
@@ -564,9 +565,10 @@ impl App {
         // A page without readable text counts as a page without text.
         doc.text.pages.insert(page, result.unwrap_or_default());
         if doc.text.pages.len() > KEEP_TEXT_PAGES {
-            let current = doc.view.current;
+            // Near either view of a split document (#114).
+            let currents: Vec<usize> = doc.views().map(|v| v.current).collect();
             let mut keep: Vec<usize> = doc.text.pages.keys().copied().collect();
-            keep.sort_by_key(|p| p.abs_diff(current));
+            keep.sort_by_key(|p| currents.iter().map(|c| p.abs_diff(*c)).min());
             keep.truncate(KEEP_TEXT_PAGES / 2);
             let shown = &doc.text.shown;
             doc.text
@@ -577,6 +579,11 @@ impl App {
 }
 
 impl TextState {
+    /// A new frame: the views will say again which pages they show (`text_layer`).
+    pub(in crate::app) fn clear_shown(&mut self) {
+        self.shown.clear();
+    }
+
     /// The pages were renumbered (#16): `page` gives the new number of a page, `None` drops its
     /// text. What was asked for is forgotten (the answers name the old numbers).
     pub(in crate::app) fn renumber(&mut self, page: impl Fn(usize) -> Option<usize>) {

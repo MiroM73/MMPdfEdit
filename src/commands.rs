@@ -9,6 +9,7 @@
 use eframe::egui::{Key, KeyboardShortcut, Modifiers};
 
 use crate::pdf::shape::ShapeKind;
+use crate::splitview::SplitDir;
 use crate::view::{self, ViewMode};
 
 /// The ribbon tabs (modelled on PDF-XChange Editor), in display order.
@@ -147,6 +148,10 @@ pub enum Action {
     RotateViewCw,
     RotateViewCcw,
     RotateViewReset,
+    /// Split View: two views of the document, one above the other / side by side (#114).
+    SplitHorizontal,
+    SplitVertical,
+    RemoveSplit,
     NextPage,
     PrevPage,
     FirstPage,
@@ -228,6 +233,8 @@ pub struct CommandState {
     pub two_page_cover: bool,
     /// The view of the active document is turned (View → Rotate View, #113).
     pub view_turned: bool,
+    /// How the view of the active document is split (View → Split View, #114).
+    pub split: Option<SplitDir>,
     /// Number of the page shown (0-based) and the number of pages.
     pub page: usize,
     pub page_count: usize,
@@ -475,6 +482,19 @@ fn is_cover_page(s: &CommandState) -> bool {
 /// Reset View Rotation: only when the view is turned.
 fn is_view_turned(s: &CommandState) -> bool {
     s.has_document && s.view_turned
+}
+
+fn is_split_horizontal(s: &CommandState) -> bool {
+    s.split == Some(SplitDir::Horizontal)
+}
+
+fn is_split_vertical(s: &CommandState) -> bool {
+    s.split == Some(SplitDir::Vertical)
+}
+
+/// Remove Split: only when the view is split.
+fn is_split(s: &CommandState) -> bool {
+    s.has_document && s.split.is_some()
 }
 
 fn is_select_text(s: &CommandState) -> bool {
@@ -1434,6 +1454,39 @@ pub const COMMANDS: &[Command] = &[
         Action::RotateViewReset,
     ),
     cmd(
+        "view.split_horizontal",
+        "view.split_horizontal",
+        "split_horizontal",
+        Tab::View,
+        "group.split_view",
+        None,
+        has_document,
+        Some(is_split_horizontal),
+        Action::SplitHorizontal,
+    ),
+    cmd(
+        "view.split_vertical",
+        "view.split_vertical",
+        "split_vertical",
+        Tab::View,
+        "group.split_view",
+        None,
+        has_document,
+        Some(is_split_vertical),
+        Action::SplitVertical,
+    ),
+    cmd(
+        "view.remove_split",
+        "view.remove_split",
+        "remove_split",
+        Tab::View,
+        "group.split_view",
+        None,
+        is_split,
+        None,
+        Action::RemoveSplit,
+    ),
+    cmd(
         "view.side_pane",
         "menu.view.side_pane",
         "side_pane",
@@ -1965,6 +2018,41 @@ mod tests {
             .rposition(|g| *g == "group.page_display")
             .unwrap();
         assert_eq!(groups[after + 1], "group.rotate_view");
+    }
+
+    #[test]
+    fn split_view_commands() {
+        let of = |a| COMMANDS.iter().find(|c| c.action == a).unwrap();
+        let (h, v, remove) = (
+            of(Action::SplitHorizontal),
+            of(Action::SplitVertical),
+            of(Action::RemoveSplit),
+        );
+        let doc = CommandState {
+            has_document: true,
+            ..Default::default()
+        };
+        assert!((h.enabled)(&doc) && (v.enabled)(&doc));
+        assert!(!(remove.enabled)(&doc), "nothing to remove");
+        assert!(!(h.checked.unwrap())(&doc) && !(v.checked.unwrap())(&doc));
+        let split = CommandState {
+            split: Some(SplitDir::Horizontal),
+            ..doc
+        };
+        assert!((remove.enabled)(&split));
+        assert!((h.checked.unwrap())(&split) && !(v.checked.unwrap())(&split));
+        assert!(!(h.enabled)(&CommandState::default()));
+        // The group follows Rotate View in the View tab.
+        let groups: Vec<_> = COMMANDS
+            .iter()
+            .filter(|c| c.tab == Tab::View)
+            .map(|c| c.group)
+            .collect();
+        let after = groups
+            .iter()
+            .rposition(|g| *g == "group.rotate_view")
+            .unwrap();
+        assert_eq!(groups[after + 1], "group.split_view");
     }
 
     #[test]

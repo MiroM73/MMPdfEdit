@@ -52,6 +52,7 @@ mod session;
 mod shellfile;
 mod shortcuts;
 mod splitmerge;
+mod splitview;
 mod tilecache;
 mod tools;
 mod undo;
