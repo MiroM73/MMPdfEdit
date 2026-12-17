@@ -74,6 +74,7 @@ menu.view.continuous = Súvislé posúvanie
 menu.view.two_pages = Dve strany
 menu.view.two_pages_continuous = Dve strany súvisle
 menu.view.cover_page = Zobraziť titulnú stranu v dvojstranovom zobrazení
+menu.view.right_to_left = Dvojstrany sprava doľava
 menu.view.dark_pages = Tmavé strany
 menu.view.dark_keep_images = Ponechať obrázky
 menu.view.highlight_fields = Zvýrazniť polia

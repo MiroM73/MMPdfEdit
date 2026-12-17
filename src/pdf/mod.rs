@@ -116,6 +116,8 @@ pub struct DocInfo {
     pub labels: Vec<String>,
     /// The title of the document information (`/Info /Title`); empty when there is none (#92).
     pub title: String,
+    /// The document asks for right-to-left spreads (`/ViewerPreferences /Direction /R2L`, #158).
+    pub right_to_left: bool,
 }
 
 /// One entry of the outline (bookmarks) of a document. `page` is 0-based; it is `None` when the

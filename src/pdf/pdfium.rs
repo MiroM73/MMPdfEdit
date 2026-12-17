@@ -157,6 +157,38 @@ pub(crate) fn shared() -> &'static Pdfium {
 }
 
 impl PdfiumBackend {
+    /// The document asks for right-to-left spreads (`/ViewerPreferences /Direction /R2L`, #158).
+    /// pdfium-render does not hand out the handle of a loaded document, so the file is loaded a
+    /// second time through the bindings (PDFium reads only the trailer and the catalog) just for
+    /// `FPDF_VIEWERREF_GetName`. Any failure means left to right.
+    fn reads_right_to_left(&self, path: &Path, password: Option<&str>) -> bool {
+        use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
+        let Some(path) = path.to_str() else {
+            return false;
+        };
+        let bindings = self.pdfium.bindings();
+        let mut buffer = [0 as std::os::raw::c_char; 16];
+        // SAFETY: we are on the worker thread that owns the library; the handle is checked for
+        // null, used only for the calls below and closed before the function ends; the buffer is
+        // as long as the length passed.
+        let written = unsafe {
+            let handle = bindings.FPDF_LoadDocument(path, password);
+            if handle.is_null() {
+                return false;
+            }
+            let n = bindings.FPDF_VIEWERREF_GetName(
+                handle,
+                "Direction",
+                buffer.as_mut_ptr(),
+                buffer.len() as _,
+            );
+            bindings.FPDF_CloseDocument(handle);
+            n as usize
+        };
+        let bytes: Vec<u8> = buffer.iter().map(|&c| c as u8).collect();
+        written > 0 && written <= bytes.len() && is_right_to_left(&bytes)
+    }
+
     fn with(pdfium: &'static Pdfium) -> Self {
         Self {
             pdfium,
@@ -442,6 +474,7 @@ impl PdfBackend for PdfiumBackend {
             .get(PdfDocumentMetadataTagType::Title)
             .map(|t| t.value().trim().to_owned())
             .unwrap_or_default();
+        let right_to_left = self.reads_right_to_left(path, password);
         self.pictures.forget(doc);
         self.docs.insert(doc, document);
         self.sources.insert(
@@ -463,6 +496,7 @@ impl PdfBackend for PdfiumBackend {
             may_copy,
             labels,
             title,
+            right_to_left,
         })
     }
 
@@ -973,6 +1007,11 @@ pub(crate) fn lock_engine() -> std::sync::MutexGuard<'static, ()> {
 
 /// The labels of the pages of `document` as the user interface shows them (#80): none when no
 /// page has a label of its own.
+/// Whether the NUL-terminated name of `/Direction` is `R2L`.
+fn is_right_to_left(name: &[u8]) -> bool {
+    name.split(|&b| b == 0).next() == Some(b"R2L")
+}
+
 pub(crate) fn page_labels(document: &PdfDocument) -> Vec<String> {
     let count = document.pages().len() as u32;
     crate::pagelabels::worth_showing((0..count).map(|i| document.page_label(i)).collect())
@@ -1632,6 +1671,32 @@ trailer<</Root 1 0 R/Size 9>>
 
     /// #80: the labels of `/PageLabels` come with the document; a document without any (or with
     /// only the plain numbers) has none.
+    #[test]
+    fn direction_names() {
+        assert!(is_right_to_left(b"R2L\0xx"));
+        assert!(!is_right_to_left(b"L2R\0"));
+        assert!(!is_right_to_left(b"\0"));
+        assert!(!is_right_to_left(b"R2L2"));
+    }
+
+    #[test]
+    fn the_reading_direction_comes_with_the_document() {
+        const R2L: &str = "%PDF-1.4
+1 0 obj<</Type/Catalog/Pages 2 0 R/ViewerPreferences<</Direction/R2L>>>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]>>endobj
+trailer<</Root 1 0 R/Size 4>>
+";
+        let _engine = lock_engine();
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            return;
+        };
+        let book = write_temp("direction-r2l", R2L);
+        assert!(backend.open(1, &book, None).unwrap().right_to_left);
+        let plain = write_temp("direction-none", MINIMAL_PDF);
+        assert!(!backend.open(2, &plain, None).unwrap().right_to_left);
+    }
+
     #[test]
     fn page_labels_come_with_the_document() {
         const LABELLED: &str = "%PDF-1.4

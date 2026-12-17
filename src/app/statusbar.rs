@@ -219,6 +219,7 @@ const STATUS_MENU: &[Option<&str>] = &[
     Some("view.two_pages_continuous"),
     None,
     Some("view.cover_page"),
+    Some("view.right_to_left"),
 ];
 
 /// The registry command that stands for a view mode.

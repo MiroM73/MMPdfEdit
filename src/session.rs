@@ -29,6 +29,8 @@ pub struct SessionEntry {
     pub view_mode: String,
     /// Rotate View (#113), as `Turn::to_config` (degrees); 0 (also a session from before) = upright.
     pub view_turn: u16,
+    /// Right-to-left spreads (#158): the choice of the user; `None` = what the document asks for.
+    pub rtl: Option<bool>,
 }
 
 impl Default for SessionEntry {
@@ -41,6 +43,7 @@ impl Default for SessionEntry {
             dark: "off".into(),
             view_mode: String::new(),
             view_turn: 0,
+            rtl: None,
         }
     }
 }
@@ -106,6 +109,7 @@ mod tests {
                 page: 4,
                 view_mode: "two_pages".into(),
                 view_turn: 270,
+                rtl: Some(true),
                 ..Default::default()
             }],
             active: 0,
@@ -118,6 +122,7 @@ mod tests {
         let loaded = Session::load_from(&file);
         assert_eq!(loaded.tabs[0].zoom_mode, "fit_width");
         assert_eq!(loaded.tabs[0].dark, "off");
+        assert_eq!(loaded.tabs[0].rtl, None, "a session from before #158");
         assert_eq!(
             loaded.tabs[0].view_mode, "",
             "an old session: the default view mode"

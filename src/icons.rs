@@ -104,6 +104,10 @@ const ICONS: &[(&str, &str)] = &[
     ),
     ("cover_page", include_str!("../assets/icons/book.svg")),
     (
+        "right_to_left",
+        include_str!("../assets/icons/arrow-left.svg"),
+    ),
+    (
         "rotate_view_cw",
         include_str!("../assets/icons/rotate-view-cw.svg"),
     ),

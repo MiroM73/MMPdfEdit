@@ -110,6 +110,11 @@ pub(in crate::app) struct DocTab {
     /// Rotate View (#113): how the pages of this document are turned on the screen (the file is
     /// not changed). A new document starts upright.
     pub turn: Turn,
+    /// Right-to-left spreads in the two-page modes (#158): the choice of the user, `None` =
+    /// what the document asks for (`doc_right_to_left`).
+    pub rtl: Option<bool>,
+    /// The document asks for right-to-left spreads (`/ViewerPreferences /Direction /R2L`).
+    pub doc_right_to_left: bool,
     /// Page to show once the document is open (restored session), 0-based.
     pub page: usize,
     /// Night reading of this document.
@@ -148,6 +153,8 @@ impl DocTab {
             start_zoom: zoom,
             view,
             turn: Turn::R0,
+            rtl: None,
+            doc_right_to_left: false,
             page,
             dark: Dark::Off,
             password: None,

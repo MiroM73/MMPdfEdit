@@ -99,6 +99,7 @@ impl App {
         };
         let stamp = self.stamp_choice();
         let cover = self.cfg.two_page_cover;
+        let rtl = self.right_to_left();
         let two_pages = view_mode.two_pages();
         let turn = self.view_turn();
         let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
@@ -111,8 +112,11 @@ impl App {
             view::effective_percent(zoom_mode, &sizes, view_mode, doc.view.current, cover, avail);
 
         // A requested page change, resolved here because the layout is known now.
-        let new_layout =
-            |current| Layout::new(&sizes, view_mode, current, cover, percent, ppp, avail.x);
+        let new_layout = |current| {
+            Layout::directed(
+                &sizes, view_mode, current, cover, rtl, percent, ppp, avail.x,
+            )
+        };
         let mut layout = new_layout(doc.view.current);
         // The transform of a page in the coordinates of the scrolled content.
         let placed = |size: PageSize, prect: egui::Rect| {

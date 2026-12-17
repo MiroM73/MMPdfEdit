@@ -57,6 +57,7 @@ impl PdfBackend for MockBackend {
             may_copy: true,
             labels: Vec::new(),
             title: String::new(),
+            right_to_left: false,
         })
     }
 

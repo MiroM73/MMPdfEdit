@@ -535,6 +535,7 @@ impl App {
                         dark: t.dark.to_config().to_owned(),
                         view_mode: t.view.to_config().to_owned(),
                         view_turn: t.turn.to_config(),
+                        rtl: t.rtl,
                     }
                 })
                 .collect(),
@@ -563,6 +564,7 @@ impl App {
             let mut tab = DocTab::new(path, zoom, view, e.page);
             tab.dark = Dark::from_config(&e.dark);
             tab.turn = Turn::from_config(e.view_turn);
+            tab.rtl = e.rtl;
             self.tabs.push(tab);
         }
         let wanted = last

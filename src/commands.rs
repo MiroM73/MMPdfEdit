@@ -144,6 +144,8 @@ pub enum Action {
     TwoPages,
     TwoPagesContinuous,
     CoverPage,
+    /// Right-to-left spreads in the two-page modes (#158).
+    RightToLeft,
     /// Rotate View: the pages turned on the screen, the file not changed (#113).
     RotateViewCw,
     RotateViewCcw,
@@ -231,6 +233,8 @@ pub struct CommandState {
     pub view: ViewMode,
     /// The two-page modes show the first page alone (View → Show Cover Page).
     pub two_page_cover: bool,
+    /// The two-page modes show the earlier page on the right (View → Right-to-Left Spreads).
+    pub right_to_left: bool,
     /// The view of the active document is turned (View → Rotate View, #113).
     pub view_turned: bool,
     /// How the view of the active document is split (View → Split View, #114).
@@ -477,6 +481,10 @@ fn has_two_pages(s: &CommandState) -> bool {
 
 fn is_cover_page(s: &CommandState) -> bool {
     s.two_page_cover
+}
+
+fn is_right_to_left(s: &CommandState) -> bool {
+    s.right_to_left
 }
 
 /// Reset View Rotation: only when the view is turned.
@@ -1375,6 +1383,17 @@ pub const COMMANDS: &[Command] = &[
         Action::CoverPage,
     ),
     cmd(
+        "view.right_to_left",
+        "menu.view.right_to_left",
+        "right_to_left",
+        Tab::View,
+        "group.page_display",
+        None,
+        has_two_pages,
+        Some(is_right_to_left),
+        Action::RightToLeft,
+    ),
+    cmd(
         "view.dark_pages",
         "menu.view.dark_pages",
         "dark_pages",
@@ -2157,5 +2176,7 @@ mod tests {
         assert!(next(&two(2, 4, true)) && prev(&two(1, 4, true)));
         let cover = by_id("view.cover_page").enabled;
         assert!(cover(&two(0, 4, false)) && !cover(&state(0, 4)));
+        let rtl = by_id("view.right_to_left").enabled;
+        assert!(rtl(&two(0, 4, false)) && !rtl(&state(0, 4)));
     }
 }

@@ -553,3 +553,86 @@ fn fit_modes_count_both_pages() {
     assert!((2.0 * 300.0 * scale(spread) + 3.0 * PAGE_GAP - 1000.0).abs() < 0.5);
     assert!((1437.0 * scale(all) + 3.0 * PAGE_GAP - 1000.0).abs() < 0.5);
 }
+
+fn directed(pages: &[PageSize], view: ViewMode, current: usize, cover: bool, rtl: bool) -> Layout {
+    Layout::directed(pages, view, current, cover, rtl, 100.0, 1.0, 1000.0)
+}
+
+#[test]
+fn right_to_left_swaps_the_two_pages_of_a_row() {
+    let pages = [a4(); 4];
+    let ltr = directed(&pages, ViewMode::TwoPagesContinuous, 0, false, false);
+    let rtl = directed(&pages, ViewMode::TwoPagesContinuous, 0, false, true);
+    for row in 0..2 {
+        let (a, b) = (row * 2, row * 2 + 1);
+        assert_eq!(ltr.rects[a].min.x, rtl.rects[b].min.x);
+        assert_eq!(ltr.rects[b].min.x, rtl.rects[a].min.x);
+        assert!(
+            rtl.rects[a].min.x > rtl.rects[b].min.x,
+            "page 1 on the right"
+        );
+        assert_eq!(ltr.rects[a].min.y, rtl.rects[a].min.y);
+    }
+    assert_eq!(ltr.content, rtl.content);
+    assert_eq!(ltr.rows, rtl.rows, "the order of the pages does not change");
+}
+
+#[test]
+fn right_to_left_with_pages_of_different_sizes() {
+    let pages = [landscape(), a4()];
+    let l = directed(&pages, ViewMode::TwoPages, 0, false, true);
+    let (first, second) = (l.rects[0], l.rects[1]);
+    assert_eq!(first.min.x, second.max.x + PAGE_GAP);
+    assert_eq!(l.content.x, first.width() + second.width() + 3.0 * PAGE_GAP);
+    assert_eq!(
+        second.min.x,
+        PAGE_GAP.max((1000.0 - l.content.x) / 2.0 + PAGE_GAP)
+    );
+}
+
+#[test]
+fn right_to_left_pages_alone_keep_the_mirrored_side() {
+    let pages = [a4(); 4];
+    // Without a cover the last page of an odd book is alone: on the right, like the left page of
+    // the pair seen from the other side.
+    let odd = [a4(); 3];
+    let ltr = directed(&odd, ViewMode::TwoPages, 2, false, false);
+    let rtl = directed(&odd, ViewMode::TwoPages, 2, false, true);
+    assert_eq!(
+        ltr.rects[0].min.x,
+        PAGE_GAP.max((1000.0 - ltr.content.x) / 2.0 + PAGE_GAP)
+    );
+    assert!(
+        rtl.rects[0].min.x > ltr.rects[0].min.x,
+        "alone on the right"
+    );
+    // With a cover the first page is alone: on the right in LTR, on the left in RTL.
+    let ltr = directed(&pages, ViewMode::TwoPages, 0, true, false);
+    let rtl = directed(&pages, ViewMode::TwoPages, 0, true, true);
+    assert!(ltr.rects[0].min.x > rtl.rects[0].min.x);
+    // The last page of an even book with a cover is alone: on the right in RTL.
+    let ltr = directed(&pages, ViewMode::TwoPages, 3, true, false);
+    let rtl = directed(&pages, ViewMode::TwoPages, 3, true, true);
+    assert!(rtl.rects[0].min.x > ltr.rects[0].min.x);
+}
+
+#[test]
+fn right_to_left_does_not_change_page_lookup_or_one_page_modes() {
+    let pages = [a4(); 5];
+    let ltr = directed(&pages, ViewMode::TwoPagesContinuous, 0, true, false);
+    let rtl = directed(&pages, ViewMode::TwoPagesContinuous, 0, true, true);
+    assert_eq!(ltr.visible(0.0, 1e9), rtl.visible(0.0, 1e9));
+    for y in [0.0, 500.0, 1500.0, 1e9] {
+        assert_eq!(ltr.page_at(y), rtl.page_at(y));
+        assert_eq!(
+            ltr.most_visible(y, y + 300.0),
+            rtl.most_visible(y, y + 300.0)
+        );
+    }
+    for view in [ViewMode::Single, ViewMode::Continuous] {
+        assert_eq!(
+            directed(&pages, view, 1, false, false),
+            directed(&pages, view, 1, false, true)
+        );
+    }
+}

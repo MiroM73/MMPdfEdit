@@ -241,6 +241,7 @@ impl App {
                 let mut doc = DocView::new(id, info.pages, tab.start_zoom, cache, thumbs);
                 doc.has_form = info.has_form;
                 doc.title = info.title;
+                tab.doc_right_to_left = info.right_to_left;
                 let xfa = info.xfa;
                 doc.xfa = xfa;
                 doc.print_denied = !info.may_print;

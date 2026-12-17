@@ -74,6 +74,7 @@ menu.view.continuous = Continuous Scrolling
 menu.view.two_pages = Two Pages
 menu.view.two_pages_continuous = Two Pages Continuous
 menu.view.cover_page = Show Cover Page in Two-Page View
+menu.view.right_to_left = Right-to-Left Spreads
 menu.view.dark_pages = Dark Pages
 menu.view.dark_keep_images = Keep Pictures
 menu.view.highlight_fields = Highlight Fields

@@ -287,6 +287,7 @@ impl Layout {
     /// unit and each page is centred vertically in the row. Page sizes are rounded to whole
     /// physical pixels so tiles meet exactly. The page sizes are taken as they are shown (a page
     /// may be wider than high).
+    #[cfg(test)]
     pub fn new(
         pages: &[PageSize],
         view: ViewMode,
@@ -296,8 +297,37 @@ impl Layout {
         pixels_per_point: f32,
         viewport_width: f32,
     ) -> Self {
+        Self::directed(
+            pages,
+            view,
+            current,
+            cover,
+            false,
+            percent,
+            pixels_per_point,
+            viewport_width,
+        )
+    }
+
+    /// `new` with the reading direction of the two-page modes (#158): with `rtl` the earlier page
+    /// of a spread is on the right and the later one on its left; a page alone keeps the mirrored
+    /// side (the cover page on the left, a page left over at the end on the right). The order of
+    /// the pages, the spreads and everything that works with page numbers stay the same, and the
+    /// one-page modes ignore it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn directed(
+        pages: &[PageSize],
+        view: ViewMode,
+        current: usize,
+        cover: bool,
+        rtl: bool,
+        percent: f32,
+        pixels_per_point: f32,
+        viewport_width: f32,
+    ) -> Self {
         let count = pages.len();
         let two = view.two_pages();
+        let rtl = rtl && two;
         let range = shown_pages(count, view, current, cover);
         let size = |p: usize| {
             let (w, h) = page_pixels(pages[p], percent, pixels_per_point);
@@ -315,7 +345,14 @@ impl Layout {
         let mut rows = Vec::with_capacity(spreads.len());
         for spread in spreads {
             let slots = slots(&spread, two, size);
-            let (left, _, height) = slots;
+            let (first_w, second_w, height) = slots;
+            // The width of the left slot: the later page of a spread comes there when reading
+            // right to left.
+            let left = if rtl && spread.len() >= 2 {
+                second_w
+            } else {
+                first_w
+            };
             let x = snap((content_w - row_width(slots, two)) / 2.0);
             let mut place = |page: usize, x: f32| {
                 let s = size(page);
@@ -324,12 +361,23 @@ impl Layout {
                     s,
                 ));
             };
-            if alone_on_right(&spread, cover) && two {
-                place(spread.start, x + left + PAGE_GAP);
+            let right_slot = x + left + PAGE_GAP;
+            if rtl {
+                if spread.len() >= 2 {
+                    place(spread.start, right_slot);
+                    place(spread.start + 1, x);
+                } else if alone_on_right(&spread, cover) {
+                    // The cover page of a right-to-left book: alone on the left.
+                    place(spread.start, x);
+                } else {
+                    place(spread.start, right_slot);
+                }
+            } else if alone_on_right(&spread, cover) && two {
+                place(spread.start, right_slot);
             } else {
                 place(spread.start, x);
                 if spread.len() >= 2 {
-                    place(spread.start + 1, x + left + PAGE_GAP);
+                    place(spread.start + 1, right_slot);
                 }
             }
             rows.push(Row {

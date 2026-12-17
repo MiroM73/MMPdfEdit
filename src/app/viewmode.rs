@@ -86,6 +86,26 @@ impl App {
         }
     }
 
+    /// Whether the two-page modes of the active document read right to left (#158): the choice
+    /// of the user or what the document asks for.
+    pub(in crate::app) fn right_to_left(&self) -> bool {
+        self.tabs
+            .get(self.active)
+            .is_some_and(|t| t.rtl.unwrap_or(t.doc_right_to_left))
+    }
+
+    /// View -> Right-to-Left Spreads.
+    pub(in crate::app) fn toggle_right_to_left(&mut self) {
+        let now = self.right_to_left();
+        let Some(tab) = self.tabs.get_mut(self.active) else {
+            return;
+        };
+        tab.rtl = Some(!now);
+        if let Some(doc) = tab.doc.as_mut() {
+            doc.stay_on_shown_pages();
+        }
+    }
+
     /// View -> Dark Pages: night reading of the active document on / off.
     pub(in crate::app) fn toggle_dark_pages(&mut self) {
         if let Some(tab) = self.tabs.get(self.active) {
