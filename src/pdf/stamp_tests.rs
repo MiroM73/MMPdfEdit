@@ -141,6 +141,28 @@ fn a_jpeg_is_shown_as_its_orientation_says_and_is_in_the_file_once() {
 }
 
 #[test]
+fn a_large_jpeg_goes_in_smaller_and_still_turned() {
+    // #133: shrunk and encoded again, the EXIF orientation of the original still applies.
+    let jpeg = noise_jpeg(1024, 6);
+    let size = jpeg.len();
+    let image = Arc::new(EncodedImage::from_file(jpeg, 128).unwrap());
+    let base = saved(document(1, 0));
+    let mut s = session(&base, None);
+    let area = rect(150.0, 80.0, 214.0, 144.0);
+    s.apply(None, Some(stamp(area, StampLook::Image(image))))
+        .unwrap();
+    let tail = s.tail().unwrap().bytes.len();
+    assert!(tail < size / 20, "{tail} for a picture of {size}");
+    let bytes = whole(&mut s);
+    let Some(seen) = look(&bytes, None, 0) else {
+        return;
+    };
+    let width = geometry(0).view_size().0;
+    let [a, b, c, d] = quarters(&Pixels::new(&seen.drawn, width), area).map(colour_name);
+    assert_eq!([a, b, c, d], ['r', 'r', 'b', 'b']);
+}
+
+#[test]
 fn a_text_stamp_is_framed_and_read_back_as_it_is_drawn() {
     for rotate in [0, 90, 180, 270] {
         let (width, height) = geometry(rotate).view_size();
