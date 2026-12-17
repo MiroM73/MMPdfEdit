@@ -179,7 +179,7 @@ Highest risk of the roadmap: a wrong redaction or signature is worse than none.
 | 3 | #111 | Sanitize document | checklist over the cleaned-copy path (#60) and #91 | no | open (needs #91) |
 | 4 | #110 | Sign a document | incremental update with reserved `/Contents` and `/ByteRange`, CNG signing | **yes – whole flow** | open (needs #109) |
 
-## Phase 10 – Views and user interface
+## Phase 10 – Views and user interface (done, released in v0.13.0; moving a tab into its own window and New Window moved to phase 14, #130)
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
 | 1 | #117 | Shortcuts window, customise shortcuts, quick access toolbar, minimised ribbon | everything is generated from the command registry | no | done |
@@ -189,7 +189,7 @@ Highest risk of the roadmap: a wrong redaction or signature is worse than none.
 | 5 | #116 | Full screen and presentation mode | window state + layout switch, keep the screen awake | no | done |
 | 6 | #118 | Share tab: e-mail, copy file, open in the default program | MAPI | no | done |
 | 7 | #114 | Split View and New Window for the same document | several viewports on one `DocView`; shares the multi-window work of #130 | yes | done (Split View; New Window moved to #130) |
-| 8 | #130 | Move a tab into its own window (detach / attach, Move to New Window) | one process with several OS windows; built together with #114 | yes | open (split off #86) |
+| 8 | #130 | Move a tab into its own window (detach / attach, Move to New Window) | one process with several OS windows; built together with #114 | yes | moved to phase 14 (split off #86) |
 | 9 | #131 | Generate Bookmarks: drag and drop in the review window | `move_block` of a row with its sub-rows (pure), the zones of the Bookmarks pane | no | done (split off #85) |
 | 10 | #157 | View-mode button in the status bar (left from #112) | the registry commands in `statusbar.rs` | no | done |
 | 11 | #158 | Right-to-left spreads in the two-page modes | swap the slots of a layout row; `/Direction /R2L` | no | done |
@@ -224,6 +224,13 @@ Scanning exists; this phase makes the scanned documents easier to produce and sm
 | 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | open |
 | 6 | #128 | Installer and winget / Scoop manifests | per-user installer that keeps the updater (#42) working | yes – installer technology | open |
 | 7 | #129 | Linux build: release archive with `libpdfium.so` | Linux job in the release workflow; unsupported commands disabled with a hint | yes – is it worth it now | open |
+
+## Phase 14 – Several windows
+Moved here from phase 10 by the owner (2026-12-17): the program is built for one window, so this is the largest refactoring so far; it gets its own plan with the advisor first.
+
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| 1 | #130 | Move a tab into its own window (detach / attach, Move to New Window) and New Window for the same document (from #114) | one process with several OS windows: per-window state in a `WindowState` (one instance first, no behaviour change), then Move to New Window, then drag out / in; keys per window; session per window | **yes – process model, step 1 estimate** | open |
 
 Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it), #145 (Merge carries links, form fields and page labels), #146 (Insert / Replace Pages ignore the permissions of the source file).
 
