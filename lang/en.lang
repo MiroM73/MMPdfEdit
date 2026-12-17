@@ -152,7 +152,10 @@ prefs.clear_recent = Clear the list of recent files
 prefs.view_mode = Page layout:
 prefs.tile_cache = Memory for rendered pages:
 prefs.tile_cache.hint = Applies to documents opened next. More memory scrolls faster through big documents.
+prefs.presentation_advance = Presentation turns the page every:
+prefs.presentation_advance.hint = 0 = the page turns only by key or click. The timer stops at the last page.
 group.panes = Panes
+group.full_screen = Full Screen
 menu.view.side_pane = Navigation Pane
 pane.loading = Loading…
 pane.no_bookmarks = This document has no bookmarks.
@@ -1098,6 +1101,10 @@ crop.err.white = The pages are white: there is nothing to crop to.
 # Keyboard shortcuts, quick access toolbar, minimised ribbon (#117)
 menu.help.shortcuts = Keyboard Shortcuts…
 menu.view.minimize_ribbon = Minimise the Ribbon
+menu.view.full_screen = Full Screen
+menu.view.presentation = Presentation
+fullscreen.exit = Exit Full Screen
+fullscreen.esc_hint = Esc leaves full screen
 shortcuts.title = Keyboard Shortcuts
 shortcuts.search = Search:
 shortcuts.search.hint = Tab, command or shortcut

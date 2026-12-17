@@ -168,6 +168,9 @@ pub enum Action {
     ToggleSidePane,
     /// Only the tab names of the ribbon are shown (#117).
     ToggleRibbon,
+    /// View → Full Screen and Presentation (#116).
+    ToggleFullScreen,
+    Presentation,
     HandTool,
     SelectTextTool,
     SelectAll,
@@ -228,6 +231,9 @@ pub struct CommandState {
     pub side_pane_visible: bool,
     /// The ribbon is minimised to the tab names (#117).
     pub ribbon_minimized: bool,
+    /// The window shows the document on the whole screen / as a presentation (#116).
+    pub full_screen: bool,
+    pub presenting: bool,
     /// The Select Text tool is active.
     pub select_text: bool,
     /// The Typewriter tool is active (none of these: the Hand tool).
@@ -364,6 +370,10 @@ fn windows_only(_: &CommandState) -> bool {
 
 fn has_document(s: &CommandState) -> bool {
     s.has_document
+}
+
+fn has_document_or_full_screen(s: &CommandState) -> bool {
+    s.has_document || s.full_screen
 }
 
 /// Printing needs a document and the Windows print system.
@@ -605,6 +615,14 @@ fn is_side_pane_visible(s: &CommandState) -> bool {
 
 fn is_ribbon_minimized(s: &CommandState) -> bool {
     s.ribbon_minimized
+}
+
+fn is_full_screen(s: &CommandState) -> bool {
+    s.full_screen
+}
+
+fn is_presenting(s: &CommandState) -> bool {
+    s.presenting
 }
 
 const fn key(modifiers: Modifiers, key: Key) -> Option<KeyboardShortcut> {
@@ -1390,6 +1408,29 @@ pub const COMMANDS: &[Command] = &[
         always,
         Some(is_ribbon_minimized),
         Action::ToggleRibbon,
+    ),
+    cmd(
+        "view.full_screen",
+        "menu.view.full_screen",
+        "fit_page",
+        Tab::View,
+        "group.full_screen",
+        key(Modifiers::NONE, Key::F11),
+        // Leaving has to work with no document too (the last one was closed).
+        has_document_or_full_screen,
+        Some(is_full_screen),
+        Action::ToggleFullScreen,
+    ),
+    cmd(
+        "view.presentation",
+        "menu.view.presentation",
+        "presentation",
+        Tab::View,
+        "group.full_screen",
+        key(Modifiers::NONE, Key::F5),
+        has_document_or_full_screen,
+        Some(is_presenting),
+        Action::Presentation,
     ),
     cmd(
         "nav.next_page",

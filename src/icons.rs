@@ -88,6 +88,10 @@ const ICONS: &[(&str, &str)] = &[
         "fit_width",
         include_str!("../assets/icons/arrows-horizontal.svg"),
     ),
+    (
+        "presentation",
+        include_str!("../assets/icons/presentation.svg"),
+    ),
     ("single_page", include_str!("../assets/icons/file.svg")),
     (
         "continuous",

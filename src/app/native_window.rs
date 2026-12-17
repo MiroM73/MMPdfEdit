@@ -125,14 +125,12 @@ impl ToolWindow {
             });
             // Not inside `input`: the context is locked there.
             let ui_zoom = ctx.zoom_factor();
-            let (close_requested, esc, geometry) = ctx.input(|i| {
+            let (close_requested, geometry) = ctx.input(|i| {
                 let vp = i.viewport();
-                (
-                    vp.close_requested(),
-                    i.key_pressed(egui::Key::Escape),
-                    window_geometry(vp, ui_zoom),
-                )
+                (vp.close_requested(), window_geometry(vp, ui_zoom))
             });
+            // Consumed, so a full screen under it does not leave on the same Esc (#116).
+            let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
             if let Some((pos, size)) = geometry {
                 state.pos = pos;
                 state.size = Some(size);

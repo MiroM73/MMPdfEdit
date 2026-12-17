@@ -353,6 +353,18 @@ impl App {
                 self.toggle_two_page_cover();
             }
             ui.horizontal(|ui| {
+                ui.label(t!("prefs.presentation_advance"));
+                let changed = ui
+                    .add(
+                        egui::DragValue::new(&mut self.cfg.presentation_advance_secs)
+                            .range(0..=3600)
+                            .suffix(" s"),
+                    )
+                    .on_hover_text(t!("prefs.presentation_advance.hint"))
+                    .changed();
+                self.cfg_dirty |= changed;
+            });
+            ui.horizontal(|ui| {
                 ui.label(t!("prefs.tile_cache"));
                 let changed = ui
                     .add(

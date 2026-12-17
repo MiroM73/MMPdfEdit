@@ -142,6 +142,8 @@ pub struct Config {
     pub view_two_pages: bool,
     /// The two-page modes show the first page alone, as a book cover.
     pub two_page_cover: bool,
+    /// A presentation turns the page by itself every so many seconds (0 = off, #116).
+    pub presentation_advance_secs: u32,
     /// "fit_page", "fit_width" or "percent" (then `zoom_percent` is used).
     pub zoom_mode: String,
     pub zoom_percent: f32,
@@ -360,6 +362,7 @@ impl Default for Config {
             view_continuous: true,
             view_two_pages: false,
             two_page_cover: false,
+            presentation_advance_secs: 0,
             zoom_mode: "fit_width".into(),
             zoom_percent: 100.0,
             dark_start: false,
@@ -604,6 +607,10 @@ mod tests {
         assert!(!c.view_continuous && !c.view_two_pages && !c.two_page_cover);
         let c = Config::parse("{}").unwrap();
         assert!(c.view_continuous && !c.view_two_pages);
+        // The presentation timer (#116) is off in a file from before it.
+        assert_eq!(c.presentation_advance_secs, 0);
+        let c = Config::parse(r#"{ "presentation_advance_secs": 7 }"#).unwrap();
+        assert_eq!(c.presentation_advance_secs, 7);
     }
 
     #[test]

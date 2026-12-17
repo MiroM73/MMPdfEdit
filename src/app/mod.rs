@@ -21,6 +21,7 @@ mod findall;
 mod findbar;
 mod folderfind;
 mod forms;
+mod fullscreen;
 mod link_urls;
 mod links;
 mod loupe;
@@ -102,6 +103,9 @@ pub struct App {
     /// The Snapshot tool (#115): the picture being made, the last one; the loupe window.
     snapshot: snapshot::SnapshotState,
     loupe: loupe::LoupeState,
+    /// Full screen / presentation (#116); never saved. Dropping the `App` drops its guard that
+    /// keeps the screen awake.
+    full_screen: Option<fullscreen::FullScreen>,
     /// A minimised ribbon shows the content of this tab over the document until a command runs (#117).
     ribbon_popup: Option<commands::Tab>,
     stamps: stamps::StampState,
@@ -257,6 +261,7 @@ impl App {
             shortcuts_dlg: Default::default(),
             snapshot: Default::default(),
             loupe: Default::default(),
+            full_screen: None,
             ribbon_popup: None,
             stamps: Default::default(),
             clip: None,
@@ -537,6 +542,7 @@ impl eframe::App for App {
         self.poll_share();
         self.close_missing_session_tabs();
         self.handle_dropped_files(&ctx);
+        self.presentation_keys(&ctx);
         self.handle_shortcuts(&ctx);
         self.typewriter_frame(&ctx);
         self.comments_frame(&ctx);
@@ -547,25 +553,30 @@ impl eframe::App for App {
         self.prepare_for_eraser();
         self.update_title(&ctx);
 
-        egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
-        egui::Panel::top("tabs").show(ui, |ui| self.tab_strip(ui));
-        if self.find_open {
-            egui::Panel::top("find").show(ui, |ui| self.find_bar(ui));
+        if self.full_screen.is_none() {
+            egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
+            egui::Panel::top("tabs").show(ui, |ui| self.tab_strip(ui));
+            if self.find_open {
+                egui::Panel::top("find").show(ui, |ui| self.find_bar(ui));
+            }
+            if self.style_bar_shown() {
+                egui::Panel::top("style").show(ui, |ui| self.style_bar(ui));
+            } else if let Some(kind) = self.shape_bar_kind() {
+                egui::Panel::top("shape_bar").show(ui, |ui| self.shape_bar(ui, kind));
+            } else if self.cfg.tool == "stamp" && self.doc().is_some() {
+                egui::Panel::top("stamp_bar").show(ui, |ui| self.stamp_bar(ui));
+            } else if self.cfg.tool == "attach" && self.doc().is_some() {
+                egui::Panel::top("attach_bar").show(ui, |ui| self.attach_bar(ui));
+            } else if let Some(tool) = self.color_tool() {
+                egui::Panel::top("color_bar").show(ui, |ui| self.color_bar(ui, tool));
+            }
+            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+            self.side_panes(ui);
         }
-        if self.style_bar_shown() {
-            egui::Panel::top("style").show(ui, |ui| self.style_bar(ui));
-        } else if let Some(kind) = self.shape_bar_kind() {
-            egui::Panel::top("shape_bar").show(ui, |ui| self.shape_bar(ui, kind));
-        } else if self.cfg.tool == "stamp" && self.doc().is_some() {
-            egui::Panel::top("stamp_bar").show(ui, |ui| self.stamp_bar(ui));
-        } else if self.cfg.tool == "attach" && self.doc().is_some() {
-            egui::Panel::top("attach_bar").show(ui, |ui| self.attach_bar(ui));
-        } else if let Some(tool) = self.color_tool() {
-            egui::Panel::top("color_bar").show(ui, |ui| self.color_bar(ui, tool));
-        }
-        egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
-        self.side_panes(ui);
-        egui::CentralPanel::default().show(ui, |ui| self.central_panel(ui));
+        egui::CentralPanel::default()
+            .frame(self.central_frame(ui))
+            .show(ui, |ui| self.central_panel(ui));
+        self.full_screen_frame(&ctx);
         // A click of the Attach File tool is answered in the same frame: none may follow it.
         self.attach_frame(&ctx);
         self.import_frame(&ctx);
@@ -608,6 +619,7 @@ impl eframe::App for App {
         self.poll_folder_find();
         self.save_config(false);
         let session_pending = self.sync_session();
+        self.full_screen_end(&ctx);
         // Keep the status message timeout and the delayed settings write running while idle.
         let opening = self.tabs.iter().any(|t| t.opening.is_some());
         if self.cfg_dirty || self.status_info.is_some() || opening || session_pending {

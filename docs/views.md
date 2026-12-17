@@ -56,3 +56,27 @@ Shortcuts for the modes can be set in Help → Keyboard Shortcuts.
   zooms out one step (the clicked point stays under the pointer). Right click opens the page menu as usual.
 - **Loupe**: a small window with the area under the pointer magnified 2× – 6×. It enlarges what the view
   has already drawn, so it is soft at high magnifications.
+
+## Full screen and presentation (issue #116)
+
+View → *Full Screen* (F11) shows the document on the whole screen: the ribbon, the tabs, the bars,
+the side panes and the status bar are not shown (no setting is changed, so leaving restores the
+layout exactly). A mouse move shows a thin toolbar (first / previous / page n / next / last, Fit
+Page, Fit Width, Presentation, Exit Full Screen); it hides ~2 s after the last move. Esc leaves,
+unless a menu, a text field or a dialog uses it. Closing the last document leaves too.
+
+View → *Presentation* (F5) is a full screen with one page at a time, fitted to the screen, on
+black, the mouse cursor hides after ~2 s, and the screen saver / sleep do not start. The tab's own
+view mode and zoom are not changed (nothing to restore, nothing saved). A click on the page does
+not use the tool.
+
+| Key | Action |
+| --- | --- |
+| Right, Down, Page Down, Space, Enter, N, left click, wheel down | next page |
+| Left, Up, Page Up, Backspace, P, Shift+Space, right click, wheel up | previous page |
+| Home / End | first / last page |
+| B / W | black / white screen (a page key brings the page back) |
+| Esc, F5 | leave (F5 from a presentation started in full screen returns to the full screen) |
+
+Preferences → Page Display: *Presentation turns the page every N seconds* (0 = off; stops at the
+last page).

@@ -37,6 +37,8 @@ mod outline_text;
 mod pagelabels;
 mod panes;
 mod pdf;
+mod power;
+mod presentation;
 mod previews;
 mod print;
 mod recent;

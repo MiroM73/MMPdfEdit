@@ -790,6 +790,10 @@ impl App {
 
     /// The zoom mode of the active document (the default for a new one when there is none).
     pub(in crate::app) fn zoom_mode(&self) -> ZoomMode {
+        // A presentation shows the whole page; the tab keeps its own zoom (#116).
+        if self.presenting() {
+            return ZoomMode::FitPage;
+        }
         self.tabs.get(self.active).map_or_else(
             || ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent),
             |t| t.zoom,
@@ -798,6 +802,10 @@ impl App {
 
     /// The view mode of the active document (the default for a new one when there is none).
     pub(in crate::app) fn view_mode(&self) -> ViewMode {
+        // A presentation shows one page at a time; the tab keeps its own mode (#116).
+        if self.presenting() {
+            return ViewMode::Single;
+        }
         self.tabs
             .get(self.active)
             .map_or_else(|| self.default_view_mode(), |t| t.view)

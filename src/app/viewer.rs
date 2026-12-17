@@ -119,6 +119,8 @@ impl App {
         }
 
         let view_mode = self.view_mode();
+        // A presentation (#116) reads the keys and the wheel itself and has no tool.
+        let presenting = self.presenting();
         let commands = self.command_state();
         let zoom_mode = self.zoom_mode();
         let dark = self.tabs.get(self.active).map_or(Dark::Off, |t| t.dark);
@@ -218,6 +220,9 @@ impl App {
         let space_free = !forms::button_has_focus(ui.ctx());
         let over = ui.rect_contains_pointer(ui.max_rect());
         let (key_dx, key_dy, wheel, edge) = ui.input(|i| {
+            if presenting {
+                return (0.0, 0.0, 0.0, 0);
+            }
             let mut edge = 0i32;
             let mut dx = 0.0;
             let mut dy = 0.0;
@@ -312,7 +317,7 @@ impl App {
         let pdf = &self.pdf;
         let mut action = None;
         let style = self.typing.style.as_ref();
-        let locked = self.print_job.as_ref().is_some_and(|j| j.doc() == doc.id);
+        let locked = presenting || self.print_job.as_ref().is_some_and(|j| j.doc() == doc.id);
         let note_color = self.cfg.note_color;
         let shape_style = ShapeKind::from_id(&self.cfg.tool)
             .map(|kind| self.cfg.shapes.of(kind))
@@ -435,22 +440,25 @@ impl App {
             }
             // The tool handles the pointer, then the hits and the selection are drawn over the
             // pages (the tiles are drawn already).
-            action = canvas::tool_layer(
-                tool,
-                doc,
-                ui,
-                &content_response,
-                &on_screen_pages,
-                &canvas::ToolSettings {
-                    style,
-                    note_color,
-                    shape_style,
-                    stamp: stamp.as_ref(),
-                    locked,
-                    commands: &commands,
-                    snapshot_dpi,
-                },
-            );
+            // No tool acts in a presentation: a click turns the page.
+            if !presenting {
+                action = canvas::tool_layer(
+                    tool,
+                    doc,
+                    ui,
+                    &content_response,
+                    &on_screen_pages,
+                    &canvas::ToolSettings {
+                        style,
+                        note_color,
+                        shape_style,
+                        stamp: stamp.as_ref(),
+                        locked,
+                        commands: &commands,
+                        snapshot_dpi,
+                    },
+                );
+            }
             search::text_layer(doc, ui, &on_screen_pages, tool.uses_text(), pdf);
             if tool.follows_links() || link_borders {
                 for p in &on_screen_pages {

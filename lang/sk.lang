@@ -152,7 +152,10 @@ prefs.clear_recent = Vymazať zoznam posledných súborov
 prefs.view_mode = Rozloženie strán:
 prefs.tile_cache = Pamäť pre vykreslené strany:
 prefs.tile_cache.hint = Platí pre dokumenty otvorené nabudúce. Viac pamäte zrýchli posúvanie vo veľkých dokumentoch.
+prefs.presentation_advance = Prezentácia otočí stranu každých:
+prefs.presentation_advance.hint = 0 = strana sa otáča iba klávesom alebo kliknutím. Časovač sa zastaví na poslednej strane.
 group.panes = Panely
+group.full_screen = Celá obrazovka
 menu.view.side_pane = Navigačný panel
 pane.loading = Načítava sa…
 pane.no_bookmarks = Tento dokument nemá záložky.
@@ -1098,6 +1101,10 @@ crop.err.white = Strany sú biele: nie je na čo orezať.
 # Klávesové skratky, panel rýchleho prístupu, zbalený pás s nástrojmi (#117)
 menu.help.shortcuts = Klávesové skratky…
 menu.view.minimize_ribbon = Zbaliť pás s nástrojmi
+menu.view.full_screen = Celá obrazovka
+menu.view.presentation = Prezentácia
+fullscreen.exit = Ukončiť celú obrazovku
+fullscreen.esc_hint = Esc ukončí celú obrazovku
 shortcuts.title = Klávesové skratky
 shortcuts.search = Hľadať:
 shortcuts.search.hint = Karta, príkaz alebo skratka

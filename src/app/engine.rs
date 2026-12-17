@@ -21,6 +21,8 @@ impl App {
             tab_count: self.tabs.len(),
             side_pane_visible: self.cfg.side_pane_visible,
             ribbon_minimized: self.cfg.ribbon_collapsed,
+            full_screen: self.full_screen.is_some(),
+            presenting: self.presenting(),
             select_text: self.cfg.tool == "select_text",
             typewriter: self.cfg.tool == "typewriter",
             highlight: self.cfg.tool == "highlight",
@@ -187,6 +189,8 @@ impl App {
             Action::FindNext => self.find_step(true),
             Action::FindPrev => self.find_step(false),
             Action::ToggleRibbon => self.toggle_ribbon(),
+            Action::ToggleFullScreen => self.toggle_full_screen(ctx),
+            Action::Presentation => self.toggle_presentation(ctx),
             Action::ToggleSidePane => {
                 self.cfg.side_pane_visible = !self.cfg.side_pane_visible;
                 self.cfg_dirty = true;
