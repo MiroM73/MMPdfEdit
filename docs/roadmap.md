@@ -182,7 +182,7 @@ Highest risk of the roadmap: a wrong redaction or signature is worse than none.
 ## Phase 10 – Views and user interface
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
-| 1 | #117 | Shortcuts window, customise shortcuts, quick access toolbar, minimised ribbon | everything is generated from the command registry | no | open |
+| 1 | #117 | Shortcuts window, customise shortcuts, quick access toolbar, minimised ribbon | everything is generated from the command registry | no | done |
 | 2 | #115 | Snapshot, Zoom tool, loupe | three `Tool` implementations | no | open |
 | 3 | #112 | Two Pages and Two Pages Continuous (+ cover page) | one layout abstraction that every mode implements | yes – layout abstraction | open |
 | 4 | #113 | Rotate View | view rotation mapped through tools and text | no | open (easier after #112) |
@@ -190,7 +190,7 @@ Highest risk of the roadmap: a wrong redaction or signature is worse than none.
 | 6 | #118 | Share tab: e-mail, copy file, open in the default program | MAPI | no | open |
 | 7 | #114 | Split View and New Window for the same document | several viewports on one `DocView`; shares the multi-window work of #130 | yes | open |
 | 8 | #130 | Move a tab into its own window (detach / attach, Move to New Window) | one process with several OS windows; built together with #114 | yes | open (split off #86) |
-| 9 | #131 | Generate Bookmarks: drag and drop in the review window | `move_block` of a row with its sub-rows (pure), the zones of the Bookmarks pane | no | open (split off #85) |
+| 9 | #131 | Generate Bookmarks: drag and drop in the review window | `move_block` of a row with its sub-rows (pure), the zones of the Bookmarks pane | no | done (split off #85) |
 
 ## Phase 11 – Create, optimise, export
 Scanning exists; this phase makes the scanned documents easier to produce and smaller.

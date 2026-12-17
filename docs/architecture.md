@@ -283,7 +283,7 @@ HDC printing and page handles).
   up to 1.5× (`MAX_GROW`) so the label fits, and a label that still does not fit ends in `…` with the full label in
   the tooltip (#142). Every command has an icon (test `every_command_has_an_icon`, #139). A tab
   without commands shows a note (its commands come with their features). Double click on a tab or the arrow
-  at the right collapses the ribbon to the tab row. `Config::ribbon_tab` / `ribbon_collapsed` are remembered.
+  at the right minimises the ribbon to the tab row (#117, below). `Config::ribbon_tab` / `ribbon_collapsed` are remembered.
   A new feature only adds a row to the registry (with an icon id) and appears in the menu and the ribbon.
 - **Icons** (`src/icons.rs`, `assets/icons/`): the Tabler outline set (MIT, `assets/icons/LICENSE.txt`),
   embedded with `include_str!`, rendered by `egui_extras` (resvg, feature `svg`; no raster image decoders).
@@ -298,6 +298,30 @@ HDC printing and page handles).
   whole text in a tooltip when it was cut). When an info message and the elevation warning do not fit side by
   side, the warning becomes a warning sign in front of the message, with the text in its tooltip. The Cancel
   button of a print job comes before the progress text, so a narrow window cuts the text and not the button.
+
+### Shortcuts, quick access toolbar, minimised ribbon (issue #117)
+
+- **Effective shortcuts** (`src/shortcuts.rs`, pure + tested): `COMMANDS` keeps the built-in shortcut;
+  `Config::shortcuts: BTreeMap<command id, Option<String>>` holds the user's changes (`Some("Ctrl+Shift+K")` = changed,
+  `None` = removed; `format` / `parse` are the text form). `Effective::build` merges both (unknown ids, unparsable or
+  colliding entries are ignored) and `install` puts it into a process-wide `RwLock<Arc<Effective>>`; it is rebuilt only
+  at start and when the overrides change. `current()` / `of(cmd)` are read by the key dispatch (`App::handle_shortcuts`),
+  the ribbon and quick access tooltips and the page menu. The scope of a custom shortcut follows `text_field_uses`
+  (a key a text field needs works only as `Viewer`). `check` / `assign` refuse a taken shortcut (`Refused::Taken`
+  names the other command) and reserved keys (Esc, a lone Ctrl / Shift / Alt / Windows key – egui 0.37 reports those
+  as key presses of their own, `is_modifier_key`).
+- **Keyboard Shortcuts window** (`app/dialogs/shortcuts.rs`, Help → *Keyboard Shortcuts…*, a `ToolWindow`,
+  `Config::shortcuts_window`): search box (`matches` on tab, command, shortcut), the table from `shortcuts::rows`
+  (every command once, test), *Change…* captures the next key press with its modifiers (modifier keys alone are
+  skipped, Esc cancels, the captured key is removed from the frame's events and `handle_shortcuts` does nothing while
+  capturing), *Remove*, *Reset*, *Reset All*, *Copy* (tab-separated). Printing the table is not implemented.
+- **Quick access toolbar** (`app/quickaccess.rs`): a row of small icon buttons above the tab names from
+  `Config::quick_access` (command ids, default open / save / undo / print), enabled like their ribbon buttons; the
+  context menu of every ribbon button adds / removes it, the one of a toolbar button removes it.
+- **Minimised ribbon**: `Config::ribbon_collapsed` (double click on a tab, the arrow at the right, View → *Minimise the
+  Ribbon*, Ctrl+F1). A click on a tab of a minimised ribbon sets `App::ribbon_popup`: `ribbon_content` of that tab is
+  drawn in an `egui::Area` (`Order::Middle`) over the document; Esc, a click outside it (not on the tab row or a menu
+  opened from it) and a run command close it.
 
 ## No menu bar, Preferences, tool windows
 
@@ -1477,7 +1501,11 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   frame). The pages as they were (`PageState`, an empty order = the file's pages) are kept: a page operation cancels the reading and marks
   the window stale (`bookmark_gen_pages_changed` from `pages_answered`), Apply refuses a changed page state.
   Apply sends `BookmarkRequest::Generated` → `At { slot of the page, y of the heading }` → `TreeOp::Replace` (one
-  Undo step, waits for the session like every outline request). Drag and drop in the review list: #131.
+  Undo step, waits for the session like every outline request). Drag and drop in the review list (#131): every row has a grip `≡` as the drag source (the title is a
+  `TextEdit`) and is a drop target with the zones of the Bookmarks pane; the move is the pure
+  `outline_gen::move_to(items, from, onto, Zone)` → `move_block(items, from, to, level)`: the block (the row and the
+  deeper rows below it, `block_end`) shifts its levels by one delta, capped at one level below the row above it; rows outside the block keep
+  their levels (the generator's first row need not be level 0); a drop into the block itself is refused.
 
 ## Making and changing links (issue #96)
 

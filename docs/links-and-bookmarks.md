@@ -102,7 +102,9 @@ bookmarks in a window, where they can be checked before anything changes:
 
 In the window: the number of levels and the shortest title, the options above; every bookmark has a
 check box (unchecked ones are left out, their children move up), an editable title, its page, and
-↑ ↓ (move), ← → (level) and ✕ (delete). A `?` marks a page that was not confirmed (its title was not
+↑ ↓ (move), ← → (level) and ✕ (delete). A row can also be dragged by its grip `≡` (#131): onto the upper
+quarter of another row it goes before it, onto the lower quarter after it (and its sub-rows), onto the
+middle it becomes its last child; its own sub-rows move with it, and a drop into its own sub-rows is refused. A `?` marks a page that was not confirmed (its title was not
 found on it). *Add Bookmarks* replaces the bookmarks of the document, or adds them after the existing
 ones; it is one Undo step. A bookmark from a heading goes to the heading itself, not only to its page.
 When pages are deleted or moved while the window is open, it asks to generate again.

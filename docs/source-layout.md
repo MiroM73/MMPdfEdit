@@ -25,6 +25,7 @@ The files of `src/` and the conventions of the code.
 | `src/tilecache.rs` | LRU cache with a byte budget for the rendered tiles |
 | `src/app/document.rs`, `src/app/viewer.rs` | opening, polling the PDF worker, navigation / zoom; the scrolling page view |
 | `src/app/ribbon.rs`, `src/app/statusbar.rs` | the ribbon (from the command registry), the status bar |
+| `src/shortcuts.rs`, `src/app/dialogs/shortcuts.rs`, `src/app/quickaccess.rs` | custom keyboard shortcuts (#117): the effective table and conflict check (pure), the Keyboard Shortcuts window, the quick access toolbar |
 | `src/icons.rs`, `assets/icons/` | embedded Tabler SVG icons tinted by the theme |
 | `src/app/tabs.rs` | tab strip, closing / moving tabs, recent files list, session sync / restore |
 | `src/previews.rs` | low-resolution previews of the pages around the view (order, cache, one request at a time) |

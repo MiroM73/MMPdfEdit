@@ -60,7 +60,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - side panes (F4): Thumbnails (rendered lazily, click to go to the page), Bookmarks (outline tree, expand /
   collapse all, find box) and Comments
 - ribbon (Home, View, ... like PDF-XChange Editor) built from one command registry (no menu bar), status bar with page
-  navigation and a zoom slider; icons: [Tabler](https://tabler.io/icons) (MIT)
+  navigation and a zoom slider; icons: [Tabler](https://tabler.io/icons) (MIT); [customisable shortcuts, quick access
+  toolbar, minimised ribbon](docs/views.md)
 - Preferences window (Home → Settings, Ctrl+K): language, light / dark / system theme, windows, documents, page display; UI zoom (Ctrl + plus / minus)
 - [translatable user interface](docs/languages.md) (English, Slovenčina) – no recompiling
 - settings in `%APPDATA%\MMPdfEdit\config.json`
@@ -74,6 +75,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [Organizing pages](docs/organize.md)
 - [Filling forms](docs/forms.md)
 - [Links and bookmarks](docs/links-and-bookmarks.md)
+- [Views and user interface](docs/views.md)
 - [Command line and file association](docs/command-line.md)
 - [Development: tests, checks, CI](docs/development.md)
 - [Making a release](docs/releasing.md)
