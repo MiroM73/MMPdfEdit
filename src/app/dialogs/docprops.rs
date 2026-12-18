@@ -86,48 +86,37 @@ impl App {
                 .parent()
                 .map(|p| p.display().to_string())
                 .unwrap_or_default();
-            egui::Grid::new("props_grid")
-                .num_columns(2)
-                .spacing([16.0, 4.0])
-                .show(ui, |ui| {
-                    row(ui, &t!("props.file_name"), &name);
-                    ui.label(egui::RichText::new(t!("props.location")).weak());
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Label::new(&location).wrap().selectable(true));
-                        open_folder = ui
-                            .small_button("📂")
-                            .on_hover_text(t!("tabmenu.open_folder"))
-                            .clicked();
-                    });
-                    ui.end_row();
-                    match &state.result {
-                        Some(Ok(p)) => {
-                            let size = p.file_size.map(size_text).unwrap_or_default();
-                            row(ui, &t!("props.file_size"), &size);
-                            if let Some(f) = state.fields.as_mut() {
-                                edit_row(ui, &t!("props.title_field"), &mut f.title);
-                                edit_row(ui, &t!("props.author"), &mut f.author);
-                                edit_row(ui, &t!("props.subject"), &mut f.subject);
-                                edit_row(ui, &t!("props.keywords"), &mut f.keywords);
-                            }
-                            row(ui, &t!("props.producer"), &p.producer);
-                            row(ui, &t!("props.application"), &p.creator);
-                            row(ui, &t!("props.version"), &p.version);
-                            row(ui, &t!("props.created"), &p.created);
-                            row(ui, &t!("props.modified"), &p.modified);
+            props_grid(ui, |ui| {
+                row(ui, &t!("props.file_name"), &name);
+                open_folder = location_row(ui, &t!("props.location"), &location).clicked;
+                match &state.result {
+                    Some(Ok(p)) => {
+                        let size = p.file_size.map(size_text).unwrap_or_default();
+                        row(ui, &t!("props.file_size"), &size);
+                        if let Some(f) = state.fields.as_mut() {
+                            edit_row(ui, &t!("props.title_field"), &mut f.title);
+                            edit_row(ui, &t!("props.author"), &mut f.author);
+                            edit_row(ui, &t!("props.subject"), &mut f.subject);
+                            edit_row(ui, &t!("props.keywords"), &mut f.keywords);
                         }
-                        Some(Err(e)) => {
-                            row(ui, &t!("props.error"), e);
-                        }
-                        None => {
-                            row(ui, "", &t!("props.reading"));
-                        }
+                        row(ui, &t!("props.producer"), &p.producer);
+                        row(ui, &t!("props.application"), &p.creator);
+                        row(ui, &t!("props.version"), &p.version);
+                        row(ui, &t!("props.created"), &p.created);
+                        row(ui, &t!("props.modified"), &p.modified);
                     }
-                    row(ui, &t!("props.pages"), &state.pages.to_string());
-                    if let Some((w, h)) = state.page_size {
-                        row(ui, &t!("props.page_size"), &fileinfo::page_size_text(w, h));
+                    Some(Err(e)) => {
+                        row(ui, &t!("props.error"), e);
                     }
-                });
+                    None => {
+                        row(ui, "", &t!("props.reading"));
+                    }
+                }
+                row(ui, &t!("props.pages"), &state.pages.to_string());
+                if let Some((w, h)) = state.page_size {
+                    row(ui, &t!("props.page_size"), &fileinfo::page_size_text(w, h));
+                }
+            });
             if let (Some(Ok(p)), Some(f)) = (&state.result, &state.fields) {
                 let same = f.cleaned()
                     == crate::pdf::edit::InfoFields {
@@ -222,8 +211,155 @@ fn size_text(bytes: u64) -> String {
     fileinfo::size_text(bytes)
 }
 
-fn row(ui: &mut egui::Ui, label: &str, value: &str) {
+fn row(ui: &mut egui::Ui, label: &str, value: &str) -> egui::Rect {
     ui.label(egui::RichText::new(label).weak());
-    ui.add(egui::Label::new(value).wrap().selectable(true));
+    let rect = ui.add(egui::Label::new(value).wrap().selectable(true)).rect;
     ui.end_row();
+    rect
+}
+
+/// The grid of the properties window. Its last column gets the width that is left of the window
+/// (egui measures the other columns from the previous frame), which the wrapping values use.
+fn props_grid(ui: &mut egui::Ui, add_rows: impl FnOnce(&mut egui::Ui)) {
+    egui::Grid::new("props_grid")
+        .num_columns(2)
+        .spacing([16.0, 4.0])
+        .show(ui, add_rows);
+}
+
+/// Where the *Location* row put its parts.
+struct LocationRow {
+    /// The "open folder" button was clicked.
+    clicked: bool,
+    text: egui::Rect,
+    button: egui::Rect,
+}
+
+/// The *Location* row: the wrapping path and the small "open folder" button after it. The path
+/// is limited to the width left of the button; a plain `ui.horizontal` would give the label the
+/// whole line and push the button out of the window.
+fn location_row(ui: &mut egui::Ui, label: &str, location: &str) -> LocationRow {
+    ui.label(egui::RichText::new(label).weak());
+    let mut out = LocationRow {
+        clicked: false,
+        text: egui::Rect::NOTHING,
+        button: egui::Rect::NOTHING,
+    };
+    ui.horizontal(|ui| {
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let glyph = ui.fonts_mut(|f| {
+            f.layout_no_wrap("📂".into(), font, egui::Color32::PLACEHOLDER)
+                .size()
+                .x
+        });
+        // small_button: padding 2 px on both sides, plus the gap and a little slack.
+        let button_width = glyph + 4.0 + ui.spacing().item_spacing.x + 6.0;
+        let text_width = (ui.available_width() - button_width).max(60.0);
+        ui.scope(|ui| {
+            ui.set_max_width(text_width);
+            out.text = ui
+                .add(egui::Label::new(location).wrap().selectable(true))
+                .rect;
+        });
+        let button = ui
+            .small_button("📂")
+            .on_hover_text(t!("tabmenu.open_folder"));
+        out.clicked = button.clicked();
+        out.button = button.rect;
+    });
+    ui.end_row();
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PATH: &str = "C:\\Users\\someone\\Documents\\Projects\\A very long folder name with spaces\\Reports and invoices 2026\\Quarter three\\Final";
+    const TITLE: &str = "Quarterly report of the regional offices with the full list of appendices and the notes of the audit committee";
+
+    struct Measured {
+        title: egui::Rect,
+        location: egui::Rect,
+        button: egui::Rect,
+        grid: egui::Rect,
+        line: f32,
+    }
+
+    /// Runs the grid for several frames in a window of `width` points; returns the last frame.
+    fn run(ctx: &egui::Context, width: f32, path: &str, title: &str) -> Measured {
+        let mut result = None;
+        for _ in 0..6 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 600.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let (mut t, mut l) = (egui::Rect::NOTHING, None);
+                props_grid(ui, |ui| {
+                    t = row(ui, "Title", title);
+                    l = Some(location_row(ui, "Location", path));
+                    row(ui, "Pages", "12");
+                });
+                let l = l.unwrap();
+                let line = ui.text_style_height(&egui::TextStyle::Body);
+                result = Some(Measured {
+                    title: t,
+                    location: l.text,
+                    button: l.button,
+                    grid: ui.min_rect(),
+                    line,
+                });
+            });
+            output.textures_delta.clear();
+        }
+        result.unwrap()
+    }
+
+    fn lines(rect: egui::Rect, line: f32) -> usize {
+        (rect.height() / line).round() as usize
+    }
+
+    #[test]
+    fn long_values_wrap_to_the_window_width_and_reflow() {
+        let ctx = egui::Context::default();
+        let wide = run(&ctx, 700.0, PATH, TITLE);
+        let narrow = run(&ctx, 350.0, PATH, TITLE);
+        let wide_again = run(&ctx, 700.0, PATH, TITLE);
+        for (m, width) in [(&wide, 700.0), (&narrow, 350.0), (&wide_again, 700.0)] {
+            eprintln!(
+                "width {width}: title {:?} location {:?} button {:?} grid {:?}",
+                m.title, m.location, m.button, m.grid
+            );
+            // Everything stays inside the window, the button next to the path.
+            assert!(m.grid.right() <= width + 0.5, "grid {:?}", m.grid);
+            assert!(m.button.right() <= width + 0.5, "button {:?}", m.button);
+            // A wrapped value uses most of the line, not a narrow column.
+            assert!(m.title.width() > width * 0.5, "title {:?}", m.title);
+            assert!(
+                m.location.width() > width * 0.4,
+                "location {:?}",
+                m.location
+            );
+        }
+        assert!(lines(narrow.title, narrow.line) > lines(wide.title, wide.line));
+        assert!(lines(narrow.location, narrow.line) > lines(wide.location, wide.line));
+        assert!(lines(wide.title, wide.line) <= 3);
+        // Back to the wide window: the same layout, no growth from frame to frame.
+        assert_eq!(wide.grid, wide_again.grid);
+        assert_eq!(wide.title, wide_again.title);
+    }
+
+    #[test]
+    fn short_values_keep_their_natural_size() {
+        let ctx = egui::Context::default();
+        let m = run(&ctx, 700.0, "C:\\docs", "Short");
+        assert_eq!(lines(m.title, m.line), 1);
+        assert_eq!(lines(m.location, m.line), 1);
+        assert!(m.title.width() < 100.0 && m.location.width() < 100.0);
+        assert!(m.button.left() - m.location.right() < 20.0);
+    }
 }
