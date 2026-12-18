@@ -65,7 +65,7 @@ pub(super) const DISPLAY: &[Command] = &[
         Tab::View,
         "group.view_tools",
         None,
-        has_document,
+        can_export,
         Some(is_snapshot_tool),
         Action::SnapshotTool,
     ),

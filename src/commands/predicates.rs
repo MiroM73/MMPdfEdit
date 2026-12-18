@@ -24,7 +24,7 @@ pub(super) fn can_print(s: &CommandState) -> bool {
     s.has_document && cfg!(windows) && !s.print_denied
 }
 
-/// Pictures of the pages are "copying text and graphics" (#81).
+/// Pictures of the pages are "copying text and graphics" (#81); so is the Snapshot tool (#169).
 pub(super) fn can_export(s: &CommandState) -> bool {
     s.has_document && !s.copy_denied
 }
@@ -104,7 +104,9 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
         }
         Action::Print if !windows => Some("tabmenu.windows_only"),
         Action::Print if s.has_document && s.print_denied => Some("print.err.denied"),
-        Action::ExportImages if s.has_document && s.copy_denied => Some("convert.err.denied"),
+        Action::ExportImages | Action::SnapshotTool if s.has_document && s.copy_denied => {
+            Some("convert.err.denied")
+        }
         Action::Scan if !windows => Some("tabmenu.windows_only"),
         _ if !s.has_document => {
             // Only when a document is what the command misses.

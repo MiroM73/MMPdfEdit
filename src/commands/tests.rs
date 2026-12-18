@@ -436,3 +436,21 @@ fn page_commands_follow_the_position() {
     let rtl = by_id("view.right_to_left").enabled;
     assert!(rtl(&two(0, 4, false)) && !rtl(&state(0, 4)));
 }
+
+#[test]
+fn the_snapshot_tool_follows_the_copy_permission() {
+    let snap = COMMANDS.iter().find(|c| c.id == "tool.snapshot").unwrap();
+    let open = CommandState {
+        has_document: true,
+        ..Default::default()
+    };
+    let denied = CommandState {
+        copy_denied: true,
+        ..open
+    };
+    assert!((snap.enabled)(&open));
+    assert_eq!(disabled_reason(snap, &open), None);
+    assert!(!(snap.enabled)(&denied));
+    assert_eq!(disabled_reason(snap, &denied), Some("convert.err.denied"));
+    assert!(!(snap.enabled)(&CommandState::default()));
+}

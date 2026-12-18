@@ -78,6 +78,11 @@ impl App {
             self.info(t!("snapshot.busy"));
             return;
         }
+        // The tool stays chosen when the user switches to a protected tab (#169).
+        if self.doc().is_some_and(|d| d.copy_denied) {
+            self.info(t!("convert.err.denied"));
+            return;
+        }
         let Some((doc, upright)) = self.doc().and_then(|d| Some((d.id, *d.pages.get(page)?)))
         else {
             return;
@@ -120,7 +125,6 @@ impl App {
         // The text of the page is asked for while the picture renders.
         if cfg!(windows)
             && let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut())
-            && !doc.copy_denied
         {
             crate::app::search::want_text(doc, &self.pdf, page);
         }
