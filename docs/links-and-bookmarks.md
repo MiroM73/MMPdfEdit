@@ -47,7 +47,7 @@ The Bookmarks pane (F4) edits the outline of the document. Every change is one s
 | **Set the destination** | go to the place, right click the bookmark → *Set Destination to the Current View* |
 
 A click on a bookmark selects it and shows its place (with its zoom, when the bookmark has one);
-Previous View (Alt+Left) returns.
+Previous View (Alt+Left) returns to the exact place; the page number is that of the page that fills the view.
 
 Good to know:
 

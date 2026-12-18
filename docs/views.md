@@ -64,7 +64,8 @@ the document twice; *Remove Split* (or choosing the checked one again) goes back
 scrolls and zooms on its own; the divider can be dragged. The half last clicked or scrolled with the pointer
 over it is the focused one (thin accent outline): page navigation, the page box and zoom in the status bar,
 Find, links, Back / Forward, bookmarks and thumbnails act on it. Both halves show the same document, so a
-comment drawn in one appears in the other at once. Full screen and presentation show the focused half.
+comment drawn in one appears in the other at once. A click into a form field of the other half moves the focus
+and acts on the field with the same click; text being typed in the first half is kept (issue #170). Full screen and presentation show the focused half.
 The split is not kept when the program is closed.
 
 ## Rotate View (issue #113)
@@ -91,9 +92,10 @@ of the numeric keypad for the shortcuts (issue #162).
   page, also in Dark Pages mode. On Windows the text of the page inside the rectangle goes to the clipboard
   with the picture (issue #161): Ctrl+V gives the text in Notepad or Word and the picture in Paint.
   Characters count when their centre is inside the rectangle, in reading order with the line breaks of
-  Copy. A document that forbids copying gives the picture only, and so does a page without text. The
+  Copy. A page without text gives the picture only. The
   text of a page that has not been read yet is waited for up to 3 seconds. Other systems copy the
-  picture only.
+  picture only. A document whose permissions forbid copying gives **no snapshot** (issue #169): the button is
+  disabled and its tooltip says why.
 - **Zoom Tool**: drag a rectangle to zoom so that it fills the window; a click zooms in one step, Alt+click
   zooms out one step (the clicked point stays under the pointer). Right click opens the page menu as usual.
   The pointer is a magnifier with a plus; while Alt is held it shows a minus (issue #161).

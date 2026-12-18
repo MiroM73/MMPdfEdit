@@ -122,7 +122,8 @@ from the disk, so changes of an open document that are not saved are not include
 The merged file has the pages with their text, pictures, fonts and comments, as *Insert Pages* brings them.
 **Links, form fields, page labels and web-address bookmarks are not carried** (#145), signatures do
 not come along, and the new file has **no password**, also when a source has one. A file
-whose permissions do not allow changing its pages cannot be merged.
+whose permissions do not allow changing its pages can be merged only after its **owner password** was entered in its
+row (*Unlock*, #166).
 
 ## What is good to know
 
@@ -156,6 +157,7 @@ whose permissions do not allow changing its pages cannot be merged.
   refusal a **Password** field appears; a wrong password says so. The password goes only to the reading thread, is not
   saved or logged, and is forgotten when the window is closed or another file is chosen.
 - An encrypted file whose permissions do not allow changing the document (*assemble*) refuses the commands.
-- A **source file** whose permissions do not allow it (*assemble*) is refused by Insert Pages and Replace Pages with a
-  message, as Split Document and Merge Files do (#146). Its owner password cannot be entered there yet (#166).
+- A **source file** whose permissions do not allow it (*assemble*) is refused by Insert Pages, Replace Pages and
+  Merge Files with a message (#146), and the **Password** field appears: the file's **owner password** allows it (#166).
+  A wrong password is reported. A file that allows it is taken without a question.
 - While a print job of the document runs, the pages cannot be changed.

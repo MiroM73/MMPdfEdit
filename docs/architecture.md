@@ -351,8 +351,14 @@ HDC printing and page handles).
   are OS windows (egui immediate viewports) that can leave the main window; with
   `Config::separate_windows` off (Preferences -> General) or without native windows they are `egui::Window`s
   inside the main window. Position and size are kept in `Config::*_window` (`ToolWindowState`). Esc closes a separate
-  window; an embedded one only over a presentation (`set_esc_closes_windows`, the one on top, not while a menu is open,
-  #164), because embedded windows have no focus of their own (#168).
+  window, and the embedded one that has the **focus** (#168): `EmbeddedFocus` in the egui context data names the window
+  opened or pressed last; a press on the page, a pane or a bar clears it, a press on a menu or drop-down changes nothing,
+  and a closed window passes it to nobody. `claim_embedded_esc` runs at the start of the frame (from
+  `presentation_keys`), because the handlers of the page consume Esc long before the windows are shown: it takes the key
+  for that window, which closes when it is shown later in the frame. Not claimed while a menu is open, a shortcut is
+  captured, or the keyboard is in a text field outside the window (asked from the previous frame: egui takes the focus
+  off a text field on Esc before our code runs). Over a presentation the window on top closes, whoever has the focus
+  (`set_esc_closes_windows`, #164). The Find bar and the bookmark rename consume the Esc they act on.
 - The ribbon group names are centred under their own buttons (an earlier version stretched the first group
   across the whole ribbon, so only one group was shown).
 - **Tab strip under the ribbon** (like PDF-XChange): panel order is ribbon, tab strip, document.
@@ -1101,6 +1107,11 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
 - **Merge** (`pdf/edit/merge.rs`): `Merger::add` takes pages with `Source::take` (one source in memory at a
   time), shifts the set behind the objects already taken and collects a new outline whose slots are page indexes
   of the result; `finish` writes a flat `/Pages` root, catalog and outline. Insert Pages' limits apply (#145).
+- **Owner password of a source** (#166): lopdf tries the empty password first and then ignores the one given, and
+  `permissions()` is the raw `/P`, so `Source::open` checks the password itself when the file forbids assembling:
+  `security::password_guard` is a small document with only `/ID` and the re-encoded `/Encrypt`. The owner's password
+  makes `may_assemble()` true; another one is `WrongPassword` when the file opens without any, else the file stays
+  `PagesForbidden`. Insert, Replace and Merge show their password field for both.
 - `splitmerge.rs` adds the files (targets, progress + cancel flag, messages) for the window and the CLI
   (`cliconvert.rs`; neither path starts the PDF worker).
 - **GUI:** a split is a `Job` of `app/saving/` with `derive.split`, so it gets the document as shown (the
@@ -1412,7 +1423,9 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   Forward and link targets go through `DocView::goto_place` (`GotoPlace`), which the viewer resolves like `goto`
   but with the point at the **top left** (`goto_point` puts a hit in the upper third). Commands `nav.back` /
   `nav.forward` (Alt+Left / Alt+Right), mouse buttons Extra1 / Extra2 in `handle_shortcuts`. 100 places; cleared by
-  page operations.
+  page operations. **Current page after a jump** (`view::page_after_jump`, #167): a restored place (`GotoPlace::restored`,
+  set by `goto_for`) is recorded by the page at the top edge, which may be only a strip, so `show_view` sets no `sticky`
+  page for it and takes `Layout::most_visible` of the clamped scroll; links, bookmarks and the page box keep their target.
 
 ## Editing the outline (issue #94)
 
@@ -1694,7 +1707,8 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   encodes on a thread. **Clipboard** (#161, `src/winclip.rs`): egui writes text and image separately and the second
   replaces the first, so on Windows `CF_UNICODETEXT` and `CF_DIB` are set in one transaction (also used for `CF_HDROP` by
   `shellfile.rs`); the byte layouts are pure and tested. The text is that of the page inside the upright rectangle
-  (`text_in_rect`), asked for with `want_text` and waited for 3 s at most; none when copying is forbidden. Other systems
+  (`text_in_rect`), asked for with `want_text` and waited for 3 s at most. When copying is forbidden the command is disabled (`can_export`,
+  like Export Images) and `snapshot_drawn` refuses, because the tool stays chosen on a tab switch (#169). Other systems
   and a failure use `ctx.copy_image`, picture only.
 - **Zoom tool** (`tools/zoom.rs`): a rectangle → the percent at which it fills the view (`DocView::view_rect`, set
   in `canvas::tool_layer`) and a `goto_place` that centres it; click / Alt+click = `step_zoom` keeping the clicked
@@ -1814,6 +1828,11 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   tiles (`merge_frames`) and previews use `previews::order_of_views` – otherwise each view would cancel the other's
   requests every frame. `text.shown` is cleared once per frame and each view adds its pages. Keys, the Find reveal,
   form typing and the text box editor belong to the focused view only.
+- **Form fields of the other half** (#170): egui hit-tests a press against the widgets of the frame before, so the view
+  without the focus registers the same widgets (`forms::passive`: `Sense::CLICK`, not focusable, no action) and the press
+  that moves the focus already hits the field. Sibling uis share the `scope_id` in egui 0.37, so the **slot is part of
+  the id** (`forms::field_id`); without it the passive widget replaced the live one of the same field. Moving the focus
+  finishes the typing (`finish_field` in `show_split`).
 - Pure rules in `src/splitview.rs` (toggle, halves, divider drag 10–90 %, focus choice). Organize renumbering clamps
   both views; view mode / cover / turn changes keep both on their pages (`stay_on_shown_pages`). Full screen and
   presentation show the focused view. The split is not stored in the session.
