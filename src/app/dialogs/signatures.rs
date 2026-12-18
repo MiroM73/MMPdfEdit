@@ -234,6 +234,10 @@ fn signatures_ui(
                 ui.label(t!("signatures.none"));
             }
             Some(Outcome::Ready(report)) => {
+                // The next ones are below the visible part: say how many there are.
+                if report.signatures.len() > 1 {
+                    ui.label(t!("signatures.count", count = report.signatures.len()));
+                }
                 for (i, sig) in report.signatures.iter().enumerate() {
                     signature_block(ui, i, sig);
                     ui.add_space(6.0);
@@ -254,7 +258,8 @@ fn state_look(state: State, ui: &egui::Ui) -> (&'static str, &'static str, egui:
     let ok = egui::Color32::from_rgb(40, 150, 80);
     match state {
         State::Valid => ("✔", "signatures.state.valid", ok),
-        State::ValidModified => ("✔", "signatures.state.valid_modified", ok),
+        State::Qualified => ("⚠", "signatures.state.qualified", v.warn_fg_color),
+        State::Extended => ("⚠", "signatures.state.extended", v.warn_fg_color),
         State::UnknownSigner => ("?", "signatures.state.unknown", v.warn_fg_color),
         State::Modified => ("✖", "signatures.state.modified", v.error_fg_color),
         State::Invalid => ("✖", "signatures.state.invalid", v.error_fg_color),
@@ -282,6 +287,12 @@ fn signature_block(ui: &mut egui::Ui, index: usize, sig: &SigReport) {
             ui.label(egui::RichText::new(title).weak());
         });
         ui.add(egui::Label::new(egui::RichText::new(t!(state_hint(sig.state))).weak()).wrap());
+        // The state of an unknown signer does not say it by itself.
+        if sig.later != Later::Nothing && sig.state != State::Extended {
+            let warning =
+                egui::RichText::new(t!("signatures.added")).color(ui.visuals().warn_fg_color);
+            ui.add(egui::Label::new(warning).wrap());
+        }
         egui::Grid::new(("signature", index))
             .num_columns(2)
             .spacing([12.0, 4.0])
@@ -298,7 +309,8 @@ fn signature_block(ui: &mut egui::Ui, index: usize, sig: &SigReport) {
 fn state_hint(state: State) -> &'static str {
     match state {
         State::Valid => "signatures.hint.valid",
-        State::ValidModified => "signatures.hint.valid_modified",
+        State::Qualified => "signatures.hint.qualified",
+        State::Extended => "signatures.hint.extended",
         State::UnknownSigner => "signatures.hint.unknown",
         State::Modified => "signatures.hint.modified",
         State::Invalid => "signatures.hint.invalid",
@@ -402,25 +414,24 @@ fn lines(sig: &SigReport) -> Vec<(String, String)> {
         };
         add(&t!("signatures.docmdp"), format!("{which}: {}", t!(key)));
     }
-    if !sig.changes.is_empty() {
+    if !matches!(sig.later, Later::Nothing | Later::NotExamined) {
+        let verdict = t!(match sig.later {
+            Later::Allowed => "signatures.later.found",
+            Later::NotAllowed if sig.docmdp.is_some() => "signatures.later.not_allowed",
+            Later::NotAllowed => "signatures.later.found",
+            _ => "signatures.later.nothing_found",
+        });
         let list: Vec<String> = sig
             .changes
             .counts
             .iter()
             .map(|(k, n)| kind_text(*k, *n))
             .collect();
-        let verdict = match sig.later {
-            Later::Allowed => t!("signatures.later.allowed"),
-            Later::NotAllowed => t!("signatures.later.not_allowed"),
-            _ => String::new(),
-        };
         add(
             &t!("signatures.later"),
             format!("{verdict}\n{}", list.join("\n")).trim().to_owned(),
         );
-        if !sig.changes.others.is_empty() {
-            add(&t!("signatures.details"), sig.changes.others.join("\n"));
-        }
+        add(&t!("signatures.details"), sig.changes.others.join("\n"));
     }
     let remarks: Vec<String> = sig.notes.iter().map(note_text).collect();
     add(&t!("signatures.remarks"), remarks.join("\n"));
@@ -475,7 +486,7 @@ fn report_text(name: &str, report: &Report) -> String {
     out.push('\n');
     for (i, sig) in report.signatures.iter().enumerate() {
         let (symbol, key, _) = match sig.state {
-            State::Valid | State::ValidModified => ("+", state_key(sig.state), ()),
+            State::Valid => ("+", state_key(sig.state), ()),
             _ => ("-", state_key(sig.state), ()),
         };
         let title = if sig.field.is_empty() {
@@ -484,6 +495,9 @@ fn report_text(name: &str, report: &Report) -> String {
             sig.field.clone()
         };
         out.push_str(&format!("\n#{} {title}: [{symbol}] {}\n", i + 1, t!(key)));
+        if sig.later != Later::Nothing {
+            out.push_str(&format!("  {}\n", t!("signatures.added")));
+        }
         for (label, value) in lines(sig) {
             out.push_str(&format!("  {label}: {}\n", value.replace('\n', "\n    ")));
         }
@@ -494,7 +508,8 @@ fn report_text(name: &str, report: &Report) -> String {
 fn state_key(state: State) -> &'static str {
     match state {
         State::Valid => "signatures.state.valid",
-        State::ValidModified => "signatures.state.valid_modified",
+        State::Qualified => "signatures.state.qualified",
+        State::Extended => "signatures.state.extended",
         State::UnknownSigner => "signatures.state.unknown",
         State::Modified => "signatures.state.modified",
         State::Invalid => "signatures.state.invalid",

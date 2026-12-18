@@ -42,6 +42,9 @@ jpeg-encoder = "0.7"
 zune-jpeg = "0.5"
 # Reading XFDF comment files (#102): read-only, refuses a DTD.
 roxmltree = "0.21.3"
+# Reading a picture from the clipboard (#119); egui-winit uses the same crate, but gives the text when
+# the clipboard holds both.
+arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
 # Add when needed (versions as used in RusTrace / MM PortLens):
 #   egui_plot = "0.38"   memmap2 = "0.9"   encoding_rs = "0.8"
 

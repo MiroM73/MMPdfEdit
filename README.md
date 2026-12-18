@@ -42,6 +42,10 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [scanning](docs/scanning.md) (Convert → Scan…, Windows WIA): scan page after page in colour, grey or black
   and white into a new PDF or into the open document (with a paper size), and Convert → Enhance Scans…:
   crop dark edges, deskew, levels, despeckle, black and white
+- [digital signatures](docs/signatures.md) (Protect → Signatures…): who signed, whether the signature is intact and
+  trusted, what was added after signing
+- [create a PDF from pictures](docs/create-pdf.md) (Convert → Create PDF…: JPEG, PNG, BMP, TIFF, clipboard)
+- [log file without document content, Help → Report a Problem…](docs/diagnostics.md)
 - security (Protect → Security Properties…): set, change or remove the password to open and the permissions
   (AES-256) in a new file, see [saving](docs/saving.md)
 - [saving](docs/saving.md): Save (Ctrl+S) and Save As (Ctrl+Shift+S); changes are appended to
@@ -69,6 +73,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 
 ## Documentation
 
+- [Digital signatures](docs/signatures.md), [Create a PDF from pictures](docs/create-pdf.md), [Log file and reporting a problem](docs/diagnostics.md)
 - [Languages and translations](docs/languages.md)
 - [Printing](docs/printing.md)
 - [Typewriter](docs/typewriter.md)

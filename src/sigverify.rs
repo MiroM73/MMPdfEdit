@@ -23,14 +23,19 @@ use crate::pdf::signature_diff::{self, Changes};
 /// The state of one signature, from the best to the worst case of what is known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
-    /// Intact, the signer is trusted, nothing changed after it.
+    /// Intact, the signer is trusted and the signature covers the file to its last byte. The only
+    /// state that is shown as good.
     Valid,
-    /// Intact and trusted; the file was extended after signing by changes the signature allows
-    /// (or, with nothing found, by bytes the signature does not cover).
-    ValidModified,
+    /// Intact and trusted, but with a reservation: the certificate has expired since (the signing
+    /// time is only a claim) or the digest is SHA-1.
+    Qualified,
+    /// Intact and trusted, but the file goes on after the signed part. What was added is not
+    /// covered by the signature and can change what the pages show, so this is never "valid":
+    /// the list of changes is a help, not a proof (another program may read the file differently).
+    Extended,
     /// Intact, but the certificate chain does not lead to a trusted root.
     UnknownSigner,
-    /// The signed bytes differ from what was signed, or later changes are not allowed.
+    /// The signed bytes differ from what was signed.
     Modified,
     /// The signature is damaged, malformed or its certificate is revoked.
     Invalid,
@@ -59,6 +64,8 @@ pub enum Integrity {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trust {
     Trusted,
+    /// Trusted with a reservation (see [`State::Qualified`]).
+    Qualified,
     UnknownSigner,
     NotTrusted,
     Revoked,
@@ -72,8 +79,9 @@ pub enum Later {
     Nothing,
     /// Bytes follow, no change of an object was found.
     NoChangeFound,
-    /// Changes the signature allows (listed).
+    /// Only changes of kinds the rules of the signature allow were found.
     Allowed,
+    /// Among the changes found are some the rules do not allow, or that are not understood.
     NotAllowed,
     /// The revision could not be compared with the file.
     NotExamined,
@@ -111,9 +119,7 @@ pub fn derive(f: Facts) -> State {
     if f.integrity == Integrity::Broken || f.trust == Trust::Revoked {
         return State::Invalid;
     }
-    if f.integrity == Integrity::DigestMismatch
-        || matches!(f.later, Later::NotAllowed | Later::NotExamined)
-    {
+    if f.integrity == Integrity::DigestMismatch {
         return State::Modified;
     }
     if f.integrity == Integrity::Cannot || f.trust == Trust::Cannot {
@@ -122,8 +128,11 @@ pub fn derive(f: Facts) -> State {
     if matches!(f.trust, Trust::UnknownSigner | Trust::NotTrusted) {
         return State::UnknownSigner;
     }
-    if matches!(f.later, Later::Allowed | Later::NoChangeFound) {
-        return State::ValidModified;
+    if f.later != Later::Nothing {
+        return State::Extended;
+    }
+    if f.trust == Trust::Qualified {
+        return State::Qualified;
     }
     State::Valid
 }
@@ -287,8 +296,10 @@ pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, Veri
     let signatures = scan
         .entries
         .iter()
-        .map(|entry| {
+        .enumerate()
+        .map(|(index, entry)| {
             let mut ctx = Context {
+                too_many: index >= MAX_VERIFIED,
                 bytes,
                 password,
                 full: &loaded.doc,
@@ -306,7 +317,11 @@ pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, Veri
     })
 }
 
+/// More signatures than this are listed but not verified: each one hashes the whole file.
+const MAX_VERIFIED: usize = 100;
+
 struct Context<'a> {
+    too_many: bool,
     bytes: &'a [u8],
     password: Option<&'a str>,
     full: &'a lopdf::Document,
@@ -361,6 +376,14 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
         Content::Unsupported(u) => {
             facts.shape = Shape::Unsupported;
             report.notes.push(Note::Unsupported(u.clone()));
+        }
+        Content::Cms(located) if ctx.too_many => {
+            report.covers_whole_file = located.covers_whole_file;
+            report.bytes_after = located.bytes_after;
+            facts.later = Later::NotExamined;
+            report
+                .notes
+                .push(Note::System("too many signatures".into()));
         }
         Content::Cms(located) => {
             report.covers_whole_file = located.covers_whole_file;
@@ -533,9 +556,10 @@ fn judge(status: u32) -> (ChainVerdict, bool) {
     let mut worsen = |to: Trust, note: Option<Note>, trust: &mut Trust| {
         let rank = |t: Trust| match t {
             Trust::Trusted => 0,
-            Trust::UnknownSigner => 1,
-            Trust::NotTrusted => 2,
-            _ => 3,
+            Trust::Qualified => 1,
+            Trust::UnknownSigner => 2,
+            Trust::NotTrusted => 3,
+            _ => 4,
         };
         if rank(to) > rank(*trust) {
             *trust = to;
@@ -574,7 +598,9 @@ fn judge(status: u32) -> (ChainVerdict, bool) {
 
 /// The verdict for a chain built at the time of the check (`now`); when a certificate of it is
 /// out of its time, `at_signing` builds the chain again at the time the signer claims and gives
-/// its status (`None`: there is no such time).
+/// its status (`None`: there is no such time). The claimed time can excuse nothing but the time:
+/// every other error of the chain of now counts too (a revocation would disappear at a time before
+/// it), and the result is at best [`Trust::Qualified`], because the signer chooses the claim.
 pub fn judge_chain(now: u32, at_signing: impl FnOnce() -> Option<u32>) -> ChainVerdict {
     let (verdict, time_invalid) = judge(now);
     if !time_invalid {
@@ -592,14 +618,39 @@ pub fn judge_chain(now: u32, at_signing: impl FnOnce() -> Option<u32>) -> ChainV
     match at_signing() {
         None => not_valid(verdict),
         Some(status) => {
-            let (mut earlier, still_invalid) = judge(status);
+            let (mut earlier, still_invalid) = judge(status | (now & !trust_bits::NOT_TIME_VALID));
             if still_invalid {
                 return not_valid(earlier);
+            }
+            if earlier.trust == Trust::Trusted {
+                earlier.trust = Trust::Qualified;
             }
             earlier.notes.push(Note::ExpiredSince);
             earlier
         }
     }
+}
+
+/// Whether a certificate with these extended key usages may sign documents: no restriction, any
+/// use, e-mail protection, or a use made for documents. A certificate of a web server, which
+/// anybody gets for a domain, is not one.
+pub fn signs_documents(usages: Option<&[String]>) -> bool {
+    const FITTING: [&str; 5] = [
+        "2.5.29.37.0",             // any use
+        "1.3.6.1.5.5.7.3.4",       // e-mail protection
+        "1.3.6.1.5.5.7.3.36",      // document signing (RFC 9336)
+        "1.3.6.1.4.1.311.10.3.12", // document signing (Microsoft)
+        "1.2.840.113583.1.1.5",    // authentic documents (Adobe)
+    ];
+    usages.is_none_or(|list| list.iter().any(|u| FITTING.contains(&u.as_str())))
+}
+
+/// Whether the digest is so weak that the signature proves nothing (MD2, MD4, MD5).
+pub fn digest_is_broken(oid: &str) -> bool {
+    matches!(
+        oid,
+        "1.2.840.113549.2.2" | "1.2.840.113549.2.4" | "1.2.840.113549.2.5"
+    )
 }
 
 /// The name of a digest algorithm and whether it is weak (collisions are known).

@@ -3,4 +3,4 @@
 * text=auto eol=lf
 
 # Signed sample files (#109): byte exact, never converted.
-tests/signatures/* binary
+tests/signatures/** binary

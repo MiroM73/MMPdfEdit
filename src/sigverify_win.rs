@@ -22,7 +22,8 @@ use std::ffi::{CStr, c_void};
 use std::ptr::{null, null_mut};
 
 use crate::sigverify::{
-    CertInfo as ShownCert, Crypto, CryptoInput, Integrity, Note, Trust, digest_name, judge_chain,
+    CertInfo as ShownCert, Crypto, CryptoInput, Integrity, Note, Trust, digest_is_broken,
+    digest_name, judge_chain, signs_documents,
 };
 
 const ENCODING: u32 = 0x0001_0001; // X509_ASN_ENCODING | PKCS_7_ASN_ENCODING
@@ -57,7 +58,9 @@ const NTE_BAD_SIGNATURE: u32 = 0x8009_0006;
 const NTE_BAD_ALGID: u32 = 0x8009_0008;
 const NTE_NOT_SUPPORTED: u32 = 0x8009_0029;
 const CRYPT_E_UNKNOWN_ALGO: u32 = 0x8009_1002;
-const NTE_NO_PROVIDER: u32 = 0x8009_0017;
+const NTE_PROV_TYPE_NOT_DEF: u32 = 0x8009_0017;
+const CRYPT_E_NOT_FOUND: u32 = 0x8009_2004;
+const CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG: u32 = 0x2;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -147,14 +150,31 @@ struct VerifyPara {
     signer: *const c_void,
 }
 
-/// `CERT_CHAIN_PARA` without the optional fields; `RequestedUsage` stays empty (any use).
+/// `CTL_USAGE` / `CERT_ENHKEY_USAGE`.
+#[repr(C)]
+struct EnhKeyUsage {
+    count: u32,
+    oids: *mut *mut u8,
+}
+
+/// `CERT_USAGE_MATCH`.
+#[repr(C)]
+struct UsageMatch {
+    kind: u32,
+    usage: EnhKeyUsage,
+}
+
+/// `CERT_CHAIN_PARA` without the optional fields; `RequestedUsage` stays empty (any use: the
+/// extended key usage of the signer's certificate is checked by [`enhanced_usages`]).
 #[repr(C)]
 struct ChainPara {
     size: u32,
-    usage_type: u32,
-    usage_count: u32,
-    usages: *mut *mut u8,
+    requested: UsageMatch,
 }
+
+// The nested structures have their own alignment: a flat one would be too short.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<ChainPara>() == 32);
 
 #[link(name = "crypt32")]
 unsafe extern "system" {
@@ -220,6 +240,12 @@ unsafe extern "system" {
         flags: u32,
         out: *mut c_void,
         out_len: *mut u32,
+    ) -> i32;
+    fn CertGetEnhancedKeyUsage(
+        cert: *const CertContext,
+        flags: u32,
+        usage: *mut c_void,
+        len: *mut u32,
     ) -> i32;
     fn CertGetIntendedKeyUsage(
         encoding: u32,
@@ -420,9 +446,13 @@ fn chain_status(
 ) -> Result<u32, u32> {
     let para = ChainPara {
         size: size_of::<ChainPara>() as u32,
-        usage_type: 0,
-        usage_count: 0,
-        usages: null_mut(),
+        requested: UsageMatch {
+            kind: 0,
+            usage: EnhKeyUsage {
+                count: 0,
+                oids: null_mut(),
+            },
+        },
     };
     let mut chain: *const ChainContext = null();
     let time_ptr = time.as_ref().map_or(null(), |t| t as *const Filetime);
@@ -445,6 +475,49 @@ fn chain_status(
     let chain = Chain(chain);
     // SAFETY: a chain context starts with `size` and the trust status.
     Ok(unsafe { (*chain.0).trust.error })
+}
+
+/// The extended key usages of a certificate (its extension only); `None`: not restricted. An
+/// extension that cannot be read is an empty list: fit for nothing.
+fn enhanced_usages(cert: &Cert) -> Option<Vec<String>> {
+    let mut len = 0u32;
+    // SAFETY: asks for the size only (a null buffer); `len` is a valid out pointer.
+    let ok = unsafe {
+        CertGetEnhancedKeyUsage(
+            cert.0,
+            CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG,
+            null_mut(),
+            &mut len,
+        )
+    };
+    if ok == 0 {
+        return (last_error() != CRYPT_E_NOT_FOUND).then(Vec::new);
+    }
+    if (len as usize) < size_of::<EnhKeyUsage>() {
+        return Some(Vec::new());
+    }
+    let mut words = vec![0u64; (len as usize).div_ceil(8)];
+    // SAFETY: the buffer holds `len` bytes and is aligned to 8.
+    let ok = unsafe {
+        CertGetEnhancedKeyUsage(
+            cert.0,
+            CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG,
+            words.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    if ok == 0 {
+        return (last_error() != CRYPT_E_NOT_FOUND).then(Vec::new);
+    }
+    // SAFETY: the system wrote a CERT_ENHKEY_USAGE at the start of the buffer (checked to be large
+    // enough); its pointers point into the buffer, which lives to the end of this function.
+    let usage = unsafe { &*words.as_ptr().cast::<EnhKeyUsage>() };
+    if usage.count == 0 || usage.oids.is_null() {
+        return Some(Vec::new());
+    }
+    // SAFETY: the system gives `count` pointers to NUL-terminated identifiers.
+    let oids = unsafe { std::slice::from_raw_parts(usage.oids, usage.count as usize) };
+    Some(oids.iter().map(|&oid| cstr(oid)).collect())
 }
 
 /// The signing time attribute of the signer (a claim of the signer).
@@ -612,10 +685,15 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
     };
     // SAFETY: the buffer holds a CMSG_SIGNER_INFO (aligned), whose pointers point into itself.
     let signer_info = unsafe { &*signer.ptr::<SignerInfo>() };
-    let (digest, weak) = digest_name(&cstr(signer_info.hash_algorithm.oid));
+    let digest_oid = cstr(signer_info.hash_algorithm.oid);
+    let (digest, mut weak) = digest_name(&digest_oid);
     let mut notes = Vec::new();
     if weak {
         notes.push(Note::WeakDigest(digest));
+    } else if input.sha1_message {
+        // Whatever the message itself uses, the file is bound to it by SHA-1 only.
+        weak = true;
+        notes.push(Note::WeakDigest("SHA-1".into()));
     }
     let claimed = signing_time(signer_info).or(input.claimed_time);
     let has_attrs = signer_info.auth_attrs.count > 0;
@@ -680,7 +758,7 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
                 integrity = Integrity::Broken;
                 notes.push(system_note("CryptMsgControl", code));
             }
-            NTE_BAD_ALGID | NTE_NOT_SUPPORTED | CRYPT_E_UNKNOWN_ALGO | NTE_NO_PROVIDER => {
+            NTE_BAD_ALGID | NTE_NOT_SUPPORTED | CRYPT_E_UNKNOWN_ALGO | NTE_PROV_TYPE_NOT_DEF => {
                 integrity = Integrity::Cannot;
                 notes.push(Note::AlgorithmNotSupported);
             }
@@ -703,6 +781,10 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
                 notes.push(Note::ContentDigestMismatch);
             }
         }
+    }
+    if integrity == Integrity::Intact && digest_is_broken(&digest_oid) {
+        // Anybody can make another file with the same digest.
+        integrity = Integrity::Cannot;
     }
     if integrity != Integrity::Intact {
         return Crypto {
@@ -734,11 +816,20 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
     let mut usage = 0u8;
     // SAFETY: reads at most one byte of the key usage extension of a certificate we hold.
     let has_usage = unsafe { CertGetIntendedKeyUsage(ENCODING, cert.info(), &mut usage, 1) } != 0;
-    if has_usage && usage & (0x80 | 0x40) == 0 {
-        verdict.notes.push(Note::KeyUsage);
-        if verdict.trust == Trust::Trusted || verdict.trust == Trust::UnknownSigner {
+    let unfit = has_usage && usage & (0x80 | 0x40) == 0;
+    if unfit || !signs_documents(enhanced_usages(&cert).as_deref()) {
+        if !verdict.notes.contains(&Note::KeyUsage) {
+            verdict.notes.push(Note::KeyUsage);
+        }
+        if matches!(
+            verdict.trust,
+            Trust::Trusted | Trust::Qualified | Trust::UnknownSigner
+        ) {
             verdict.trust = Trust::NotTrusted;
         }
+    }
+    if weak && verdict.trust == Trust::Trusted {
+        verdict.trust = Trust::Qualified;
     }
     notes.extend(verdict.notes);
     Crypto {

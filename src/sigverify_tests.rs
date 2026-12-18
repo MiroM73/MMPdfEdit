@@ -14,8 +14,9 @@ const INTEGRITY: [Integrity; 4] = [
     Integrity::DigestMismatch,
     Integrity::Broken,
 ];
-const TRUST: [Trust; 5] = [
+const TRUST: [Trust; 6] = [
     Trust::Trusted,
+    Trust::Qualified,
     Trust::UnknownSigner,
     Trust::NotTrusted,
     Trust::Cannot,
@@ -55,12 +56,13 @@ fn all_facts() -> Vec<Facts> {
 fn rank(state: State) -> u8 {
     match state {
         State::Valid => 0,
-        State::ValidModified => 1,
-        State::UnknownSigner => 2,
-        State::CannotVerify => 3,
-        State::Modified => 4,
-        State::Invalid => 5,
-        State::Unsupported | State::NotSigned => 6,
+        State::Qualified => 1,
+        State::Extended => 2,
+        State::UnknownSigner => 3,
+        State::CannotVerify => 4,
+        State::Modified => 5,
+        State::Invalid => 6,
+        State::Unsupported | State::NotSigned => 7,
     }
 }
 
@@ -97,16 +99,16 @@ fn the_worst_thing_found_decides() {
         }
         if f.integrity == Integrity::Broken || f.trust == Trust::Revoked {
             assert_eq!(state, State::Invalid, "{f:?}");
-        } else if f.integrity == Integrity::DigestMismatch
-            || matches!(f.later, Later::NotAllowed | Later::NotExamined)
-        {
+        } else if f.integrity == Integrity::DigestMismatch {
             assert_eq!(state, State::Modified, "{f:?}");
         } else if f.integrity == Integrity::Cannot || f.trust == Trust::Cannot {
             assert_eq!(state, State::CannotVerify, "{f:?}");
         } else if matches!(f.trust, Trust::UnknownSigner | Trust::NotTrusted) {
             assert_eq!(state, State::UnknownSigner, "{f:?}");
-        } else if matches!(f.later, Later::Allowed | Later::NoChangeFound) {
-            assert_eq!(state, State::ValidModified, "{f:?}");
+        } else if f.later != Later::Nothing {
+            assert_eq!(state, State::Extended, "{f:?}");
+        } else if f.trust == Trust::Qualified {
+            assert_eq!(state, State::Qualified, "{f:?}");
         } else {
             assert_eq!(state, State::Valid, "{f:?}");
         }
@@ -122,6 +124,7 @@ fn a_worse_fact_never_improves_the_state() {
     // The orders from the best to the worst, as listed above (`Trust` and `Later` are in it).
     let trust_order = [
         Trust::Trusted,
+        Trust::Qualified,
         Trust::UnknownSigner,
         Trust::NotTrusted,
         Trust::Cannot,
@@ -254,9 +257,9 @@ fn an_unknown_revocation_state_is_only_a_remark() {
 
 #[test]
 fn an_expired_certificate_is_judged_at_the_time_of_signing() {
-    // Fine then: trusted with a remark.
+    // Fine then: trusted with a reservation, the time is only a claim.
     let v = judge_chain(NOT_TIME_VALID, || Some(0));
-    assert_eq!(v.trust, Trust::Trusted);
+    assert_eq!(v.trust, Trust::Qualified);
     assert_eq!(v.notes, [Note::ExpiredSince]);
     // Not valid then either, or no time to ask about: not trusted.
     let v = judge_chain(NOT_TIME_VALID, || Some(NOT_TIME_VALID));
@@ -273,8 +276,36 @@ fn an_expired_certificate_is_judged_at_the_time_of_signing() {
     assert_eq!(v.trust, Trust::NotTrusted);
 }
 
+/// A signer who dates the signature back gets rid of the expiry at most.
+#[test]
+fn the_claimed_time_does_not_hide_the_errors_of_now() {
+    for (bits, trust) in [
+        (REVOKED, Trust::Revoked),
+        (REVOKED | EXPLICIT_DISTRUST, Trust::Revoked),
+        (EXPLICIT_DISTRUST, Trust::NotTrusted),
+        (UNTRUSTED_ROOT, Trust::UnknownSigner),
+        (0x4000_0000, Trust::NotTrusted),
+    ] {
+        let v = judge_chain(NOT_TIME_VALID | bits, || Some(0));
+        assert_eq!(v.trust, trust, "{bits:#X}");
+    }
+}
+
+#[test]
+fn the_certificate_of_a_web_server_does_not_sign_documents() {
+    let list = |oids: &[&str]| oids.iter().map(|o| (*o).to_owned()).collect::<Vec<_>>();
+    assert!(signs_documents(None));
+    assert!(!signs_documents(Some(&[])));
+    let web = list(&["1.3.6.1.5.5.7.3.1", "1.3.6.1.5.5.7.3.2"]);
+    assert!(!signs_documents(Some(&web)));
+    for oid in ["2.5.29.37.0", "1.3.6.1.5.5.7.3.4", "1.3.6.1.5.5.7.3.36"] {
+        assert!(signs_documents(Some(&list(&["1.3.6.1.5.5.7.3.2", oid]))));
+    }
+}
+
 #[test]
 fn weak_digests_are_named() {
+    assert!(digest_is_broken("1.2.840.113549.2.5") && !digest_is_broken("1.3.14.3.2.26"));
     assert_eq!(digest_name("1.3.14.3.2.26"), ("SHA-1".to_owned(), true));
     assert_eq!(digest_name("1.2.840.113549.2.5"), ("MD5".to_owned(), true));
     assert_eq!(
@@ -396,7 +427,7 @@ mod samples {
         let at = find(&data, b"/Contents<", 0) + 10 + 600;
         data[at] = if data[at] == b'0' { b'1' } else { b'0' };
         let s = only(&data);
-        let better = matches!(s.state, State::Valid | State::ValidModified);
+        let better = matches!(s.state, State::Valid | State::Qualified | State::Extended);
         assert!(!better, "{s:?}");
     }
 
@@ -478,7 +509,7 @@ mod samples {
     }
 
     #[test]
-    fn a_comment_after_signing_is_listed_and_a_changed_page_is_modified() {
+    fn a_comment_and_a_changed_page_after_signing_are_listed() {
         let c = comment(selfsigned());
         let s = only(&c);
         assert_eq!(s.state, State::UnknownSigner);
@@ -492,7 +523,7 @@ mod samples {
             b.finish(1, 9, None);
         });
         let s = only(&changed);
-        assert_eq!(s.state, State::Modified);
+        assert_eq!(s.later, Later::NotAllowed);
         assert!(!s.changes.others.is_empty());
     }
 
@@ -514,34 +545,75 @@ mod samples {
         let _root = TrustedRoot::new(&cert);
         let s = only(&selfsigned());
         assert_eq!(s.state, State::Valid, "{:?}", s.notes);
-        // A comment after the signature: valid, modified in an allowed way.
+        // Whatever was added after the signature, it is not covered by it: never valid.
         let s = only(&comment(selfsigned()));
-        assert_eq!(s.state, State::ValidModified, "{:?}", s.notes);
-        // Changed page content: modified.
+        assert_eq!(s.state, State::Extended, "{:?}", s.notes);
         let changed = extended(selfsigned(), |b| {
             b.obj(4, "<</Length 20>>\nstream\nBT (Fake) Tj ET\nendstream");
             b.finish(1, 9, None);
         });
-        assert_eq!(only(&changed).state, State::Modified);
+        assert_eq!(only(&changed).state, State::Extended);
         // One byte of the signed range: modified.
         let mut flipped = selfsigned();
         let at = find(&flipped, b"Signed sample", 0);
         flipped[at] = b'X';
         assert_eq!(only(&flipped).state, State::Modified);
-        // SHA-1 is valid with a remark.
+        // SHA-1 is not simply valid.
         let s = only(&sample("signed_sha1_digest.pdf"));
-        assert_eq!(s.state, State::Valid, "{:?}", s.notes);
+        assert_eq!(s.state, State::Qualified, "{:?}", s.notes);
         assert!(s.notes.contains(&Note::WeakDigest("SHA-1".into())));
         let s = only(&sample("signed_pkcs7_sha1.pdf"));
-        assert_eq!(s.state, State::Valid, "{:?}", s.notes);
-        // Two signatures: the first is valid with an allowed change after it, the second valid.
+        assert_eq!(s.state, State::Qualified, "{:?}", s.notes);
+        // Two signatures: only the second covers the whole file.
         let report = verify_bytes(&sample("signed_two.pdf"), None).unwrap();
-        assert_eq!(report.signatures[0].state, State::ValidModified);
+        assert_eq!(report.signatures[0].state, State::Extended);
         assert_eq!(report.signatures[1].state, State::Valid);
         // Bytes after the range: never plain valid.
         let mut tail = selfsigned();
         tail.extend(b"\n");
-        assert_eq!(only(&tail).state, State::ValidModified);
+        assert_eq!(only(&tail).state, State::Extended);
+    }
+
+    /// The forgeries of the independent review (`tests/signatures/attacks/`): the signed bytes are
+    /// untouched and the signer is trusted, but in most of them the page shows another amount than
+    /// the signed one. The comparison with the signed revision does not see all of them, so no
+    /// state but "extended" may come out, also when a certification allows no change (P1).
+    #[test]
+    fn forgeries_after_signing_are_never_valid() {
+        let _root = TrustedRoot::new(&sample("attacks/root.der"));
+        let mut seen = 0;
+        for entry in std::fs::read_dir(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/signatures/attacks"),
+        )
+        .unwrap()
+        {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if !name.starts_with('1') && !name.starts_with('2') {
+                continue;
+            }
+            for s in verify_file(&path, None).unwrap().signatures {
+                if s.state != State::NotSigned {
+                    assert_eq!(s.state, State::Extended, "{name}: {:?}", s.notes);
+                }
+            }
+            seen += 1;
+        }
+        assert_eq!(seen, 10);
+    }
+
+    #[test]
+    fn the_certificate_must_fit_and_be_in_its_time() {
+        {
+            let _root = TrustedRoot::new(&sample("attacks/tls.der"));
+            let s = only(&sample("attacks/30_tls_cert.pdf"));
+            assert_eq!(s.state, State::UnknownSigner, "{:?}", s.notes);
+            assert!(s.notes.contains(&Note::KeyUsage));
+        }
+        let _root = TrustedRoot::new(&sample("attacks/expired.der"));
+        let s = only(&sample("attacks/31_expired_backdated.pdf"));
+        assert_eq!(s.state, State::Qualified, "{:?}", s.notes);
+        assert!(s.notes.contains(&Note::ExpiredSince));
     }
 }
 

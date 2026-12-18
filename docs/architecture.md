@@ -1807,6 +1807,61 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   replaced in review because of the cost on big files. `DocInfo::right_to_left`; `DocTab::rtl: Option<bool>`
   (None = follow the document, kept in the session), command `view.right_to_left`.
 
+## Digital signatures (issue #109)
+
+- **Opening** only counts them: `DocInfo::signatures` (PDFium, asked only for documents with a form because it visits
+  every object). The status bar shows *Signed*, without a tick: nothing is verified yet.
+- **The check** (`dialogs/signatures.rs` → `sigverify::verify_file`) runs on a thread of its own on the file on disk, with the
+  password from `PdfService::source_of`; not a job of the PDF worker.
+- **Parsing** (`pdf/signature.rs`, pure): signature fields (inherited `/FT`, depth and cycle bounds) and `/Perms`. `/ByteRange`
+  must be exactly `[0 a b c]` and the gap exactly one hex string; the CMS bytes are taken **from that gap in the raw file**,
+  never from `/Contents`.
+- **The state** is one pure function, `sigverify::derive(Facts)`, tested over all inputs. The rule: **`Valid` only when the
+  signature covers the file to its last byte** and the signer is trusted without a reservation. Anything after the
+  signed range = `Extended`, whatever the comparison says.
+- **Why so strict:** the first version called allowed later changes valid. The independent review forged ten files (a page
+  showing another amount, also under a certification that allows no change) that passed the comparison: objects
+  excused because an allowed change refers to them, streams typed `/XRef`, cross-reference tables that lopdf corrects
+  and PDFium rebuilds. They are in `tests/signatures/attacks/` with the test
+  `forgeries_after_signing_are_never_valid`. `pdf/signature_diff.rs` (the signed prefix against the whole file, by
+  object) therefore only fills the list in the window, whose texts say that it may be incomplete (#173).
+- **Cryptography** (`sigverify_win.rs`, crypt32 declared by hand, guards for every handle): detached CMS
+  (`adbe.pkcs7.detached`, `ETSI.CAdES.detached`) over the two ranges, `adbe.pkcs7.sha1` (SHA-1 of the ranges = the content of the
+  message); exactly one signer. MD2 / MD4 / MD5 prove nothing = cannot be verified; SHA-1 = `Qualified`.
+- **Certificate** (`judge_chain`, pure): `CertGetCertificateChain` with the cache-only flags, so opening the window never
+  contacts the network; a missing revocation answer is a remark. An unknown status bit = not trusted. An expired
+  certificate is looked at again at the time the signer claims, which excuses **only** the time: all other errors
+  of now stay (a revocation would vanish at an earlier time) and the result is at best `Qualified`. The key usage and the
+  extended key usage must fit (`signs_documents`): a web server certificate does not sign documents.
+- **Samples:** `tests/signatures/`, made by `scripts/make_signature_samples.py` with throw-away keys. Trust is tested with a chain
+  engine that has an exclusive root in memory; no certificate is ever installed.
+
+## Create PDF from pictures (issue #119)
+
+- `imagepdf_read.rs` finds the kind from the first bytes and makes `Picture`s: size, dpi (10–5000, else none), EXIF
+  orientation and the data: `Jpeg` = the bytes of the file, `Raw` = deflated grey / RGB / CMYK / indexed samples. More than
+  120 megapixels or a side over 60000 is refused before anything is allocated. `imagepdf_tiff.rs`: the pages of a TIFF
+  (`tiff` crate, also CCITT fax).
+- `imagepdf.rs` (pure): `place()` = page size and rectangle; `PdfBuilder` writes with lopdf, a page and an image object each;
+  the orientation goes into the matrix (`pdf::picture::orientation_matrix`), never into the pixels. `convert()` decodes one
+  picture at a time; `skip_failed` is on in the window and off on the command line.
+- `dialogs/create_pdf.rs`: files are looked at on threads, *Create* runs on a thread with `Progress`; the result is written with
+  `save::write` and opened, like in the Scan window. *From clipboard* reads the picture itself (`arboard`): a paste
+  request to the window answers with the text when the clipboard holds both, and that text would go into the document.
+
+## Diagnostics (issue #126)
+
+- `diag/mod.rs`: a logger of our own, no dependency. Nothing is written before `diag::init` (main only), so tests never touch the
+  settings folder; they use a `Log` in a temporary one. One `write_all` per line on a file opened for appending,
+  so several processes can write; over 512 KB the file becomes `mmpdfedit.old.log`.
+- **Privacy:** call sites log facts, not texts (`io_kind` instead of the message of an I/O error, `doc_label` = `doc 3`). As the
+  second line every text goes through `scrub.rs` (paths, user name, `*.pdf` names) and `escape` (no forged lines).
+- **Panics:** the hook of `install_panic_hook` writes thread, place and message and calls the previous hook. Messages of
+  the standard library can quote the string they worked on, so `without_values` cuts it out. The hook never waits for
+  the lock of the logger (`try_lock`), and a thread-local flag keeps the logger from calling itself.
+- **Report** (`diag/report.rs`, pure): built from fixed fields, shown completely in `dialogs/report.rs` before it is copied;
+  the address of the GitHub page has no content in it.
+
 ## Split View (issue #114)
 
 - **Per-view state** (#159): `ViewState` (`app/viewstate.rs`) holds what belongs to one view – current page, scroll,

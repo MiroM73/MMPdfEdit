@@ -18,9 +18,6 @@ use crate::splitmerge::{self, Progress};
 /// Row ids are never used twice: they name the widgets of a row, which moves with the row.
 static NEXT_ROW: AtomicU64 = AtomicU64::new(1);
 
-/// How long a click on *From clipboard* waits for the picture before it says there is none.
-const PASTE_WAIT: Duration = Duration::from_millis(900);
-
 /// What a thread tells of a picture added to the list.
 struct Loaded {
     width: u32,
@@ -68,7 +65,6 @@ pub(in crate::app) struct CreatePdfDialog {
     running: Option<Running>,
     /// Pictures of the clipboard that arrived at the main window while this one is part of it.
     pub(in crate::app) pasted: Vec<Arc<egui::ColorImage>>,
-    paste_asked: Option<Instant>,
     clipboard_pictures: usize,
 }
 
@@ -107,6 +103,16 @@ impl Choice {
     }
 }
 
+/// The picture on the clipboard, also when there is text beside it (a range of a spreadsheet): the
+/// paste event of the window gives only the text then, and it would go into the open document.
+fn clipboard_picture() -> Option<egui::ColorImage> {
+    let image = arboard::Clipboard::new().ok()?.get_image().ok()?;
+    let size = [image.width, image.height];
+    // The conversion panics on a wrong length.
+    (image.bytes.len() == size[0].checked_mul(size[1])?.checked_mul(4)?)
+        .then(|| egui::ColorImage::from_rgba_unmultiplied(size, &image.bytes))
+}
+
 fn spawn_reader(
     ctx: &egui::Context,
     work: impl FnOnce() -> Result<Loaded, ReadError> + Send + 'static,
@@ -126,11 +132,6 @@ fn spawn_reader(
 }
 
 impl CreatePdfDialog {
-    /// *From clipboard* was clicked and the picture did not come yet.
-    pub(in crate::app) fn waits_for_paste(&self) -> bool {
-        self.paste_asked.is_some()
-    }
-
     /// The PDF is being made.
     pub(in crate::app) fn running(&self) -> bool {
         self.running.is_some()
@@ -173,7 +174,6 @@ impl CreatePdfDialog {
         ctx: &egui::Context,
         image: Arc<egui::ColorImage>,
     ) {
-        self.paste_asked = None;
         self.clipboard_pictures += 1;
         let name = t!("create_pdf.clip_name", number = self.clipboard_pictures);
         let state = spawn_reader(ctx, move || {
@@ -327,14 +327,6 @@ impl App {
             self.create_pdf_dlg.add_clipboard(ctx, image);
         }
         self.create_pdf_dlg.poll_rows();
-        if let Some(asked) = self.create_pdf_dlg.paste_asked {
-            if asked.elapsed() > PASTE_WAIT {
-                self.create_pdf_dlg.paste_asked = None;
-                self.create_pdf_dlg.error = Some(t!("create_pdf.paste_none"));
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(100));
-            }
-        }
         let spec = ToolSpec {
             title: t!("create_pdf.title"),
             default_size: [640.0, 560.0],
@@ -381,11 +373,10 @@ impl App {
                     dlg.add_files(ctx, paths);
                 }
             }
-            Some(Request::Clipboard) if !busy => {
-                dlg.paste_asked = Some(Instant::now());
-                dlg.error = None;
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
-            }
+            Some(Request::Clipboard) if !busy => match clipboard_picture() {
+                Some(image) => dlg.add_clipboard(ctx, Arc::new(image)),
+                None => dlg.error = Some(t!("create_pdf.paste_none")),
+            },
             Some(Request::Scanner) => self.open_scan_dialog(),
             Some(Request::Sort) if !busy => dlg.sort_by_name(),
             Some(Request::Clear) if !busy => dlg.rows.clear(),

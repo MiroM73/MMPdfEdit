@@ -15,6 +15,8 @@ mmpdfedit [OPTIONS] [FILE]...
 | `--convert split` | (cannot be combined with `--page` or `--dpi`) write each FILE as several files; give one of `--split-every N`, `--split-ranges "1-3; 4-"` (groups separated by `;`, one file each), `--split-bookmarks` or `--split-size MB`. `--output` is the folder (default: that of the file). Existing files are replaced without a question, an input file never. Signatures are lost |
 | `--split-name TEMPLATE` | with `--convert split`: the file names, `{name}`, `{n}`, `{title}` (default `{name} - {n}`) |
 | `--convert merge` | write one file of all FILEs, in the order given, into `--output` (default `<first name> (merged).pdf`). `--no-bookmarks` leaves their bookmarks out, `--file-bookmarks` adds one per file |
+| `--convert images` | make one PDF of pictures (the FILEs: JPEG, PNG, BMP, TIFF), in the order given, into `--output` (default `<first name>.pdf`); a picture that cannot be read ends the run and nothing is written |
+| `--page-size SIZE` | with `--convert images`: `own` (the size of each picture, default), `a4` or `letter` |
 | `--ocr-lang TAG` | with `--convert ocr`: the language (tag of an installed OCR language, e.g. `sk`, `en-US`; default: the language of the system, else the first installed) |
 | `--dpi N` | with `--convert png|jpg`: the resolution, 36–1200 (default 150); a page that would have more than 150 megapixels is refused |
 | `--lang CODE` | UI language for this run only (not saved) |
@@ -40,6 +42,7 @@ mmpdfedit invoice.pdf --print --printer "HP LaserJet"
 mmpdfedit invoice.pdf --print --printer "Microsoft Print to PDF" --output invoice-copy.pdf
 mmpdfedit scan.pdf --convert png --dpi 200 --output pictures     # pictures\scan-01.png, scan-02.png, ...
 mmpdfedit report.pdf --convert txt --page 3 --output page3.txt
+mmpdfedit page1.jpg page2.png --convert images --page-size a4 --output scan.pdf
 mmpdfedit book.pdf --convert split --split-bookmarks --split-name "{n} {title}" --output chapters
 mmpdfedit cover.pdf text.pdf --convert merge --output book.pdf --file-bookmarks
 ```

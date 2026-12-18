@@ -175,10 +175,12 @@ Highest risk of the roadmap: a wrong redaction or signature is worse than none.
 
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
-| 1 | #109 | Show and verify digital signatures | CMS verification (crate or CryptoAPI), revisions after signing | yes – crate vs Win32, PAdES level | open |
+| 1 | #109 | Show and verify digital signatures | CMS verification (crate or CryptoAPI), revisions after signing | yes – crate vs Win32, PAdES level | done |
 | 2 | #108 | Redaction | content-stream rewriting, rasterise what cannot be rewritten, **never** an incremental save, verify afterwards | **yes – whole design first** | open |
 | 3 | #111 | Sanitize document | checklist over the cleaned-copy path (#60) and #91 | no | open (needs #91) |
 | 4 | #110 | Sign a document | incremental update with reserved `/Contents` and `/ByteRange`, CNG signing | **yes – whole flow** | open (needs #109) |
+
+Follow-up of #109: #173 (open the signed version, better comparison of revisions, time stamps).
 
 ## Phase 10 – Views and user interface (done, released in v0.13.0; moving a tab into its own window and New Window moved to phase 14, #130)
 | Order | Issue | What | Approach | Advisor | Status |
@@ -200,7 +202,7 @@ Scanning exists; this phase makes the scanned documents easier to produce and sm
 
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
-| 1 | #119 | Create a PDF from pictures (files, clipboard, scanner) | page size + JPEG pass-through, `--convert images` | no | open |
+| 1 | #119 | Create a PDF from pictures (files, clipboard, scanner) | page size + JPEG pass-through, `--convert images` | no | done |
 | 2 | #120 | Optimise: reduce the file size of scans | presets, downsample / recompress on a thread, cleaned-copy path | yes – codecs, risk to masks | open |
 | 3 | #22 | Optional Tesseract OCR engine (moved here from *Later*) | second `OcrEngine`; matters for Linux and more languages | yes | later → open when wanted |
 | 4 | #82 | Scan: document feeder (ADF) and duplex (moved here from *Later*) | needs a scanner with a feeder to check | no | later → open when a scanner is available |
@@ -218,7 +220,7 @@ Scanning exists; this phase makes the scanned documents easier to produce and sm
 ## Phase 13 – Reliability, distribution, maintenance
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
-| 1 | #126 | Diagnostics: log file, Help → Report a problem | small rolling log, no document content | no | open |
+| 1 | #126 | Diagnostics: log file, Help → Report a problem | small rolling log, no document content | no | done |
 | 2 | #27 | PDFium in a separate process (crash / hang affects one document) | the `PdfBackend` boundary already speaks in messages; shared memory for bitmaps | **yes – process model** | open (pull forward when crashes hurt) |
 | 3 | #64 | Reduce the memory an edited document takes | read the base from the file (`FILE_SHARE_DELETE`), no second copy in `IncrementalDocument` | yes | open |
 | 4 | #55 | Find: quadratic regular expressions, long pages searched in part | word-boundary rule inside the matcher (`regex-automata`) | yes | open |
