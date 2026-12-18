@@ -24,6 +24,10 @@ Changes work at once and are kept in `config.json` (`shortcuts`). A key a text f
 
 The small buttons above the ribbon tabs: Open, Save, Undo and Print at first. Right click any ribbon
 button → *Add to Quick Access Toolbar*; right click a toolbar button → *Remove from Quick Access Toolbar*.
+A disabled button (or toolbar entry) tells in its tooltip why it is disabled.
+
+The groups View → Zoom and Go To and Comment → Mark Text and Shapes show small icon buttons in two rows without
+labels (the name is in the tooltip); the other groups have large buttons.
 
 ## Minimised ribbon (issue #117)
 

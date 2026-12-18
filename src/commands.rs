@@ -378,6 +378,20 @@ impl PartialEq for Command {
 
 impl Eq for Command {}
 
+/// The ribbon groups drawn as small icon buttons in two rows, without labels (#137): the
+/// groups of related commands that would take much width as large buttons.
+pub const SMALL_GROUPS: &[(Tab, &str)] = &[
+    (Tab::View, "group.zoom"),
+    (Tab::View, "group.navigate"),
+    (Tab::Comment, "group.markup"),
+    (Tab::Comment, "group.shapes"),
+];
+
+/// Whether the group `group` of `tab` shows small icon buttons.
+pub fn small_group(tab: Tab, group: &str) -> bool {
+    SMALL_GROUPS.iter().any(|(t, g)| *t == tab && *g == group)
+}
+
 fn always(_: &CommandState) -> bool {
     true
 }
@@ -2269,6 +2283,23 @@ mod tests {
             let print = COMMANDS.iter().find(|c| c.action == Action::Print).unwrap();
             let denied = state(|s| s.print_denied = true);
             assert_eq!(disabled_reason(print, &denied), Some("print.err.denied"));
+        }
+    }
+
+    #[test]
+    fn the_small_groups_are_the_four_of_the_issue() {
+        assert!(small_group(Tab::View, "group.zoom"));
+        assert!(small_group(Tab::View, "group.navigate"));
+        assert!(small_group(Tab::Comment, "group.markup"));
+        assert!(small_group(Tab::Comment, "group.shapes"));
+        assert!(!small_group(Tab::Comment, "group.zoom"));
+        assert!(!small_group(Tab::Share, "group.share"));
+        // Every listed group exists in its tab.
+        for (tab, group) in SMALL_GROUPS {
+            assert!(
+                COMMANDS.iter().any(|c| c.tab == *tab && c.group == *group),
+                "{group}"
+            );
         }
     }
 

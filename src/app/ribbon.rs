@@ -10,6 +10,11 @@ use crate::commands::{Command, Tab};
 /// Size of the icon of a large ribbon button (points) and of the whole button.
 const ICON: f32 = 26.0;
 const BUTTON: egui::Vec2 = egui::vec2(66.0, 68.0);
+/// A small icon button (#137): two of them with the gap between fill the height of a large one.
+const SMALL: egui::Vec2 = egui::vec2(32.0, 32.0);
+const SMALL_ICON: f32 = 20.0;
+/// The space between the columns of small buttons, and between their two rows.
+const SMALL_GAP: egui::Vec2 = egui::vec2(2.0, BUTTON.y - 2.0 * SMALL.y);
 /// A label takes this many lines at most; more would run into the group name (#142).
 const LABEL_ROWS: usize = 2;
 /// A button grows up to this many times its normal width to keep a long label on two lines.
@@ -167,31 +172,38 @@ impl App {
                                 ui.separator();
                             }
                             ui.vertical(|ui| {
+                                let in_group: Vec<&'static Command> = commands
+                                    .iter()
+                                    .copied()
+                                    .filter(|c| c.group == *group)
+                                    .collect();
+                                let mut drawn = Vec::new();
                                 let row = ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 2.0;
-                                    for c in commands.iter().filter(|c| c.group == *group) {
-                                        let (clicked, response) = large_button(ui, c, state);
-                                        quick = quickaccess::ribbon_button_menu(
-                                            &response,
-                                            &self.cfg.quick_access,
-                                            c,
-                                        )
-                                        .or(quick);
-                                        if c.action == Action::RecentFiles {
-                                            let list = egui::Popup::menu(&response)
-                                                // A click into the filter field must not close the list.
-                                                .close_behavior(
-                                                    egui::PopupCloseBehavior::CloseOnClickOutside,
-                                                )
-                                                .show(|ui| self.recent_list(ui));
-                                            if list.is_none() {
-                                                self.recent_filter.clear();
-                                            }
-                                        } else if clicked {
-                                            run = Some(c.action);
-                                        }
-                                    }
+                                    let small = commands::small_group(tab, group);
+                                    drawn = group_buttons(ui, &in_group, small, state);
                                 });
+                                for (c, clicked, response) in drawn {
+                                    quick = quickaccess::ribbon_button_menu(
+                                        &response,
+                                        &self.cfg.quick_access,
+                                        c,
+                                    )
+                                    .or(quick);
+                                    if c.action == Action::RecentFiles {
+                                        let list = egui::Popup::menu(&response)
+                                            // A click into the filter field must not close the list.
+                                            .close_behavior(
+                                                egui::PopupCloseBehavior::CloseOnClickOutside,
+                                            )
+                                            .show(|ui| self.recent_list(ui));
+                                        if list.is_none() {
+                                            self.recent_filter.clear();
+                                        }
+                                    } else if clicked {
+                                        run = Some(c.action);
+                                    }
+                                }
                                 // The group name, centred under the buttons (not across the whole ribbon).
                                 ui.allocate_ui_with_layout(
                                     egui::vec2(row.response.rect.width(), 14.0),
@@ -210,6 +222,127 @@ impl App {
     }
 }
 
+/// The buttons of one group: small ones in two rows, or large ones side by side. For each the
+/// command, whether it was clicked and its response.
+fn group_buttons<'a>(
+    ui: &mut egui::Ui,
+    commands: &[&'a Command],
+    small: bool,
+    state: &commands::CommandState,
+) -> Vec<(&'a Command, bool, egui::Response)> {
+    if small {
+        let (area, _) =
+            ui.allocate_exact_size(small_group_size(commands.len()), egui::Sense::hover());
+        commands
+            .iter()
+            .enumerate()
+            .map(|(n, c)| {
+                let (clicked, response) = small_button(ui, small_cell_rect(area.min, n), c, state);
+                (*c, clicked, response)
+            })
+            .collect()
+    } else {
+        commands
+            .iter()
+            .map(|c| {
+                let (clicked, response) = large_button(ui, c, state);
+                (*c, clicked, response)
+            })
+            .collect()
+    }
+}
+
+/// The column and the row (0 or 1) of the `n`-th small button: the columns are filled one after
+/// the other, the first command on top.
+fn small_cell(n: usize) -> (usize, usize) {
+    (n / 2, n % 2)
+}
+
+/// The size of a group of `count` small buttons: as high as a large button.
+fn small_group_size(count: usize) -> egui::Vec2 {
+    let columns = count.div_ceil(2).max(1) as f32;
+    egui::vec2(columns * SMALL.x + (columns - 1.0) * SMALL_GAP.x, BUTTON.y)
+}
+
+/// The place of the `n`-th small button in a group whose top left corner is `origin`.
+fn small_cell_rect(origin: egui::Pos2, n: usize) -> egui::Rect {
+    let (column, row) = small_cell(n);
+    egui::Rect::from_min_size(
+        origin
+            + egui::vec2(
+                column as f32 * (SMALL.x + SMALL_GAP.x),
+                row as f32 * (SMALL.y + SMALL_GAP.y),
+            ),
+        SMALL,
+    )
+}
+
+/// What the two kinds of buttons share once they have their place: the tooltip (label, shortcut,
+/// why it is disabled), the accessible name, the frame (checked fill, hover, focus). Returns the
+/// response and the colour of the icon and the text.
+fn button_look(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    response: egui::Response,
+    c: &Command,
+    state: &commands::CommandState,
+    tip: String,
+) -> (egui::Response, egui::Color32) {
+    let enabled = (c.enabled)(state);
+    let checked = c.checked.is_some_and(|f| f(state));
+    let label = t!(c.label);
+    // The button is drawn by hand, so egui does not know it is a button: tell it (screen readers).
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, enabled, checked, label.clone())
+    });
+    let response = response.on_hover_text(tip);
+    let visuals = ui.style().interact(&response);
+    if checked {
+        ui.painter()
+            .rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
+    } else if enabled && (response.hovered() || response.has_focus()) {
+        ui.painter().rect(
+            rect,
+            4.0,
+            visuals.bg_fill,
+            visuals.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+    let tint = if !enabled {
+        ui.visuals().weak_text_color().gamma_multiply(0.6)
+    } else if checked {
+        ui.visuals().selection.stroke.color
+    } else {
+        ui.visuals().text_color()
+    };
+    (response, tint)
+}
+
+/// One small button (an icon, the label only in the tooltip) at `rect`: whether it was clicked,
+/// and its response.
+fn small_button(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    c: &Command,
+    state: &commands::CommandState,
+) -> (bool, egui::Response) {
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(("ribbon-small", c.id)),
+        egui::Sense::click(),
+    );
+    let tip = quickaccess::tooltip(ui.ctx(), c, state);
+    let (response, tint) = button_look(ui, rect, response, c, state, tip);
+    if let Some(img) = crate::icons::image(c.icon, SMALL_ICON, tint) {
+        img.paint_at(
+            ui,
+            egui::Rect::from_center_size(rect.center(), egui::vec2(SMALL_ICON, SMALL_ICON)),
+        );
+    }
+    ((c.enabled)(state) && response.clicked(), response)
+}
+
 /// One large button (icon above the label): whether it was clicked, and its response.
 fn large_button(
     ui: &mut egui::Ui,
@@ -217,7 +350,6 @@ fn large_button(
     state: &commands::CommandState,
 ) -> (bool, egui::Response) {
     let enabled = (c.enabled)(state);
-    let checked = c.checked.is_some_and(|f| f(state));
     let label = t!(c.label);
     // The label first: its width decides the width of the button (#142).
     let font = egui::FontId::proportional(11.0);
@@ -245,27 +377,7 @@ fn large_button(
         // The label had to be cut: the tooltip shows it whole.
         tip = format!("{label}\n{tip}");
     }
-    let response = response.on_hover_text(tip);
-    let visuals = ui.style().interact(&response);
-    if checked {
-        ui.painter()
-            .rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
-    } else if enabled && (response.hovered() || response.has_focus()) {
-        ui.painter().rect(
-            rect,
-            4.0,
-            visuals.bg_fill,
-            visuals.bg_stroke,
-            egui::StrokeKind::Inside,
-        );
-    }
-    let tint = if !enabled {
-        ui.visuals().weak_text_color().gamma_multiply(0.6)
-    } else if checked {
-        ui.visuals().selection.stroke.color
-    } else {
-        ui.visuals().text_color()
-    };
+    let (response, tint) = button_look(ui, rect, response, c, state, tip);
     if let Some(img) = crate::icons::image(c.icon, ICON, tint) {
         let icon_rect = egui::Rect::from_center_size(
             egui::pos2(rect.center().x, rect.min.y + 6.0 + ICON / 2.0),
@@ -312,6 +424,80 @@ mod tests {
         // Three lines below 80 pixels, two from there on.
         let w = fit_label_width(|w| if w < 80.0 { 3 } else { 2 });
         assert!((80.0..84.0).contains(&w), "{w}");
+    }
+
+    #[test]
+    fn small_buttons_fill_column_by_column() {
+        assert_eq!(small_cell(0), (0, 0));
+        assert_eq!(small_cell(1), (0, 1));
+        assert_eq!(small_cell(2), (1, 0));
+        assert_eq!(small_cell(4), (2, 0));
+        let origin = egui::pos2(10.0, 20.0);
+        let first = small_cell_rect(origin, 0);
+        let second = small_cell_rect(origin, 1);
+        let third = small_cell_rect(origin, 2);
+        assert_eq!(first.min, origin);
+        assert_eq!(second.min.x, first.min.x);
+        assert_eq!(second.min.y, first.max.y + SMALL_GAP.y);
+        assert_eq!(third.min.y, first.min.y);
+        assert_eq!(third.min.x, first.max.x + SMALL_GAP.x);
+        // Two buttons and the gap are as high as a large button.
+        assert_eq!(second.max.y - first.min.y, BUTTON.y);
+    }
+
+    #[test]
+    fn the_size_of_a_small_group_follows_the_columns() {
+        for count in 1..=8 {
+            let size = small_group_size(count);
+            assert_eq!(size.y, BUTTON.y);
+            let columns = count.div_ceil(2) as f32;
+            assert_eq!(size.x, columns * SMALL.x + (columns - 1.0) * SMALL_GAP.x);
+            // The last button lies inside the group.
+            let last = small_cell_rect(egui::Pos2::ZERO, count - 1);
+            assert!(last.max.x <= size.x && last.max.y <= size.y);
+        }
+        // An odd number leaves the last column with one button.
+        assert_eq!(small_group_size(5), small_group_size(6));
+    }
+
+    /// Draws the commands of a group in a headless context: the area they take.
+    fn group_area(tab: Tab, group: &str, small: bool) -> egui::Rect {
+        let cmds: Vec<&'static Command> = commands::COMMANDS
+            .iter()
+            .filter(|c| c.tab == tab && c.group == group)
+            .collect();
+        assert!(!cmds.is_empty());
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 600.0),
+            )),
+            ..Default::default()
+        };
+        let mut area = egui::Rect::NOTHING;
+        let mut out = ctx.run_ui(input, |ui| {
+            let state = commands::CommandState::default();
+            let row = ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let drawn = group_buttons(ui, &cmds, small, &state);
+                assert_eq!(drawn.len(), cmds.len());
+            });
+            area = row.response.rect;
+        });
+        out.textures_delta.clear();
+        area
+    }
+
+    #[test]
+    fn a_small_group_is_as_high_as_a_large_button_and_narrower() {
+        for (tab, group) in commands::SMALL_GROUPS {
+            let small = group_area(*tab, group, true);
+            let large = group_area(*tab, group, false);
+            assert_eq!(small.height(), BUTTON.y, "{group}");
+            assert!(small.height() >= large.height(), "{group}");
+            assert!(small.width() < large.width(), "{group}");
+        }
     }
 
     #[test]
