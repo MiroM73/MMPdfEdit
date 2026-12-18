@@ -9,7 +9,7 @@
 //! screen awake in `power.rs`.
 
 use crate::app::*;
-use crate::presentation::{self as pres, PAction, PKey, Screen};
+use crate::presentation::{self as pres, PAction, PKey, Screen, Wheel, WheelUnit};
 
 /// The state of a full screen / presentation; `App::full_screen` is `None` outside of both.
 pub(in crate::app) struct FullScreen {
@@ -24,13 +24,14 @@ pub(in crate::app) struct FullScreen {
     screen: Screen,
     /// When the page turns by itself next (`Config::presentation_advance_secs`).
     due: Option<Instant>,
-    /// The wheel moved so far (points) towards the next turn.
-    wheel: f32,
+    /// The raw wheel events not turned into a page yet.
+    wheel: Wheel,
     /// The document shown, to bring a tab switched to in view.
     shown: Option<DocId>,
     /// The toolbar of the last frame (the pointer on it keeps it shown).
     bar: Option<egui::Rect>,
-    /// A popup or a text field had Esc at the start of the frame: it is theirs, not ours.
+    /// A popup, a text field or a window inside the main window had Esc at the start of the
+    /// frame: it is theirs, not ours.
     esc_taken: bool,
     /// Keeps the screen and the computer awake; only in a presentation.
     _awake: Option<crate::power::AwakeGuard>,
@@ -50,7 +51,7 @@ impl FullScreen {
             } else {
                 None
             },
-            wheel: 0.0,
+            wheel: Wheel::default(),
             shown: None,
             bar: None,
             esc_taken: false,
@@ -163,16 +164,48 @@ impl App {
         let popup = egui::Popup::is_any_open(ctx);
         let capturing = self.shortcuts_dlg.capturing();
         let now = Instant::now();
+        // A tool window or a dialog inside the main window (`separate_windows` off) owns the keys
+        // (#164): typing in it, Space on its buttons, Esc closing it. The loupe is no such
+        // window: it has no keyboard input, so it must not stop the pages turning.
+        let loupe = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("loupe"));
+        let shielded = ctx.memory(|m| {
+            pres::windows_shield_keys(
+                m.areas()
+                    .visible_layer_ids()
+                    .into_iter()
+                    .map(|l| (l.order, l)),
+                &[loupe],
+            )
+        });
         let (pos, clicked, back_clicked, wheel) = ctx.input(|i| {
+            // The raw events, not the smoothed scroll (#164): it comes late and in pieces, so
+            // the first notch did not reach a page. Ctrl + wheel is the zoom, not ours.
+            let wheel: Vec<(WheelUnit, f32)> = i
+                .events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::MouseWheel {
+                        unit,
+                        delta,
+                        modifiers,
+                        ..
+                    } if !modifiers.command => Some((
+                        match unit {
+                            egui::MouseWheelUnit::Point => WheelUnit::Point,
+                            egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => {
+                                WheelUnit::Line
+                            }
+                        },
+                        delta.y,
+                    )),
+                    _ => None,
+                })
+                .collect();
             (
                 i.pointer.latest_pos(),
                 i.pointer.primary_clicked(),
                 i.pointer.secondary_clicked(),
-                if i.modifiers.command {
-                    0.0
-                } else {
-                    i.smooth_scroll_delta.y
-                },
+                wheel,
             )
         });
         // On the page, not on the toolbar, a window or a menu.
@@ -183,12 +216,12 @@ impl App {
         let Some(fs) = self.full_screen.as_mut() else {
             return;
         };
-        fs.esc_taken = typing || popup;
+        fs.esc_taken = typing || popup || shielded;
         if pos != fs.last_pos {
             fs.last_pos = pos;
             fs.last_move = now;
         }
-        if !fs.presentation || typing || popup || capturing {
+        if !fs.presentation || typing || popup || capturing || shielded {
             return;
         }
         // A presentation does not edit: Esc leaves at once and Delete does nothing, before the
@@ -237,13 +270,15 @@ impl App {
             if back_clicked {
                 actions.push(PAction::Prev);
             }
-            if wheel != 0.0 {
-                let (sum, turn) = pres::wheel_turn(fs.wheel, wheel);
-                fs.wheel = sum;
-                match turn {
-                    1 => actions.push(PAction::Next),
-                    -1 => actions.push(PAction::Prev),
-                    _ => {}
+            for (unit, delta) in wheel {
+                let turns = fs.wheel.feed(unit, delta);
+                let action = if turns > 0 {
+                    PAction::Next
+                } else {
+                    PAction::Prev
+                };
+                for _ in 0..turns.unsigned_abs() {
+                    actions.push(action);
                 }
             }
         }
@@ -362,14 +397,15 @@ impl App {
         let mut chosen: Option<Action> = None;
         let area = egui::Area::new(egui::Id::unique("full_screen_bar"))
             .order(egui::Order::Foreground)
-            .fixed_pos(screen.min)
+            // In the middle of the top edge, as wide as its content (as in PDF-XChange).
+            .pivot(egui::Align2::CENTER_TOP)
+            .fixed_pos(egui::pos2(screen.center().x, screen.min.y))
             .show(ctx, |ui| {
                 let fill = ui.visuals().panel_fill.gamma_multiply(0.92);
                 egui::Frame::new()
                     .fill(fill)
                     .inner_margin(egui::Margin::symmetric(8, 4))
                     .show(ui, |ui| {
-                        ui.set_width(screen.width() - 16.0);
                         ui.horizontal(|ui| {
                             let mut button = |ui: &mut egui::Ui, action: Action| {
                                 if bar_button(ui, &state, action) {
@@ -427,6 +463,8 @@ impl App {
         if esc && !taken {
             self.leave_full_screen(ctx);
         } else if hide_cursor {
+            // A custom cursor image (the Hand tool) would win over the icon.
+            ctx.set_cursor_image(None);
             ctx.set_cursor_icon(egui::CursorIcon::None);
         }
     }

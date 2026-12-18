@@ -2,6 +2,7 @@
 //! black / white screen toggles, how a page is stepped to, when the page advances by itself and
 //! when the toolbar and the mouse cursor hide. The UI part is `app/fullscreen.rs`.
 
+use eframe::egui;
 use std::time::{Duration, Instant};
 
 /// How long after the last mouse move the thin toolbar and the mouse cursor stay.
@@ -120,17 +121,104 @@ pub fn advance_tick(due: Option<Instant>, now: Instant, page: usize, count: usiz
     Some(page + 1 < count)
 }
 
-/// The wheel: the sum of the movement so far and the new `delta` (points, positive = up). Returns
-/// the sum left over and the turn: +1 next page (wheel down), -1 previous page (wheel up).
-pub fn wheel_turn(sum: f32, delta: f32) -> (f32, i32) {
-    let sum = sum + delta;
-    if sum <= -WHEEL_STEP {
-        (0.0, 1)
-    } else if sum >= WHEEL_STEP {
-        (0.0, -1)
-    } else {
-        (sum, 0)
+/// The unit of a raw wheel event (a page counts as a line).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WheelUnit {
+    /// A wheel with notches: one line per notch, a high-resolution wheel sends fractions.
+    Line,
+    /// A touchpad: points.
+    Point,
+}
+
+/// The wheel of a presentation: the movement of the raw events not turned into a page yet.
+/// Counting the raw events (not the smoothed scroll, which comes late and in pieces) makes the
+/// very first notch turn too.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Wheel {
+    lines: f32,
+    points: f32,
+}
+
+impl Wheel {
+    /// One raw event (`delta` positive = wheel up). Returns the pages to turn: positive = next
+    /// (wheel down), negative = previous. A notch is one page whatever the system setting for
+    /// the lines per notch says; fractions add up; the opposite direction drops the sum; a
+    /// touchpad adds up points to `WHEEL_STEP`.
+    pub fn feed(&mut self, unit: WheelUnit, delta: f32) -> i32 {
+        let (sum, step) = match unit {
+            WheelUnit::Line => (&mut self.lines, 1.0),
+            WheelUnit::Point => (&mut self.points, WHEEL_STEP),
+        };
+        if delta == 0.0 || !delta.is_finite() {
+            return 0;
+        }
+        if *sum * delta < 0.0 {
+            *sum = 0.0;
+        }
+        *sum += delta;
+        // A small tolerance: ten times 0.1 is not exactly one.
+        let whole = ((sum.abs() / step) + 1e-4).floor();
+        if whole < 1.0 {
+            return 0;
+        }
+        let sign = if *sum > 0.0 { -1 } else { 1 };
+        *sum = 0.0;
+        sign * whole as i32
     }
+}
+
+/// The commands that change the zoom or the view of the document (the settings and the tab),
+/// for the one decision `view_command_applies`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ViewCommand {
+    ZoomIn,
+    ZoomOut,
+    ActualSize,
+    FitPage,
+    FitWidth,
+    /// Single page, continuous, two pages, two pages continuous.
+    ViewMode,
+    CoverPage,
+    RightToLeft,
+    /// Ctrl + wheel, the pinch gesture, the zoom slider, the Zoom tool.
+    PointerZoom,
+    /// View -> Split Horizontally / Vertically / Remove Split.
+    Split,
+}
+
+/// Every command of `ViewCommand` (the tests walk it).
+#[cfg(test)]
+pub const VIEW_COMMANDS: [ViewCommand; 10] = [
+    ViewCommand::ZoomIn,
+    ViewCommand::ZoomOut,
+    ViewCommand::ActualSize,
+    ViewCommand::FitPage,
+    ViewCommand::FitWidth,
+    ViewCommand::ViewMode,
+    ViewCommand::CoverPage,
+    ViewCommand::RightToLeft,
+    ViewCommand::PointerZoom,
+    ViewCommand::Split,
+];
+
+/// Whether a zoom / view command takes effect. A presentation always shows one fitted page and
+/// nothing it shows reaches the settings (#116), so none does there; the plain full screen and
+/// the normal window run them all.
+pub fn view_command_applies(presenting: bool, _command: ViewCommand) -> bool {
+    !presenting
+}
+
+/// Whether the single-letter keys, Space, Enter, Backspace, the arrows and Esc belong to a window
+/// of the program shown inside the main window: a layer of the order `Middle` (what an
+/// `egui::Window` is; the toolbar, menus and tooltips are `Foreground` or `Tooltip`, the page
+/// `Background`) that is not one of `ignored` (the non-interactive loupe).
+pub fn windows_shield_keys<L: Copy + PartialEq>(
+    layers: impl IntoIterator<Item = (egui::Order, L)>,
+    ignored: &[L],
+) -> bool {
+    layers
+        .into_iter()
+        .any(|(order, id)| order == egui::Order::Middle && !ignored.contains(&id))
 }
 
 /// The thin toolbar shows while the mouse moved lately or the pointer is on it.
@@ -221,15 +309,65 @@ mod tests {
     }
 
     #[test]
-    fn wheel_turns_a_page_per_notch() {
-        assert_eq!(wheel_turn(0.0, -50.0), (0.0, 1));
-        assert_eq!(wheel_turn(0.0, 50.0), (0.0, -1));
-        // A touchpad: small steps add up.
-        let (s, t) = wheel_turn(0.0, -20.0);
-        assert_eq!(t, 0);
-        let (s, t) = wheel_turn(s, -20.0);
-        assert_eq!(t, 0);
-        assert_eq!(wheel_turn(s, -20.0), (0.0, 1));
+    fn every_notch_turns_one_page_the_first_included() {
+        let mut w = Wheel::default();
+        assert_eq!(w.feed(WheelUnit::Line, -1.0), 1);
+        assert_eq!(w.feed(WheelUnit::Line, -1.0), 1);
+        assert_eq!(w.feed(WheelUnit::Line, -1.0), 1);
+        assert_eq!(w.feed(WheelUnit::Line, 1.0), -1);
+    }
+
+    #[test]
+    fn fractions_of_a_line_add_up_and_the_opposite_direction_resets() {
+        let mut w = Wheel::default();
+        assert_eq!(w.feed(WheelUnit::Line, -0.25), 0);
+        assert_eq!(w.feed(WheelUnit::Line, -0.5), 0);
+        assert_eq!(w.feed(WheelUnit::Line, -0.25), 1);
+        assert_eq!(w.feed(WheelUnit::Line, -0.5), 0);
+        // Back: the half line down is dropped.
+        assert_eq!(w.feed(WheelUnit::Line, 0.5), 0);
+        assert_eq!(w.feed(WheelUnit::Line, 0.5), -1);
+        let mut w = Wheel::default();
+        for _ in 0..9 {
+            assert_eq!(w.feed(WheelUnit::Line, -0.1), 0);
+        }
+        assert_eq!(w.feed(WheelUnit::Line, -0.1), 1);
+    }
+
+    #[test]
+    fn a_touchpad_adds_up_points_to_the_step() {
+        let mut w = Wheel::default();
+        assert_eq!(w.feed(WheelUnit::Point, -20.0), 0);
+        assert_eq!(w.feed(WheelUnit::Point, -20.0), 0);
+        assert_eq!(w.feed(WheelUnit::Point, -20.0), 1);
+        assert_eq!(w.feed(WheelUnit::Point, 50.0), -1);
+        // Points and lines do not mix.
+        assert_eq!(w.feed(WheelUnit::Point, -30.0), 0);
+        assert_eq!(w.feed(WheelUnit::Line, -1.0), 1);
+        assert_eq!(w.feed(WheelUnit::Point, -30.0), 1);
+    }
+
+    #[test]
+    fn a_presentation_ignores_every_view_command() {
+        assert_eq!(VIEW_COMMANDS.len(), 10);
+        for c in VIEW_COMMANDS {
+            assert!(!view_command_applies(true, c), "{c:?}");
+            assert!(view_command_applies(false, c), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn only_windows_shield_the_keys() {
+        use egui::Order::*;
+        assert!(!windows_shield_keys(
+            [(Background, 1), (Foreground, 2)],
+            &[]
+        ));
+        assert!(!windows_shield_keys([(Tooltip, 3), (Debug, 4)], &[]));
+        assert!(windows_shield_keys([(Background, 1), (Middle, 5)], &[]));
+        // The loupe is on the list of the ignored ones.
+        assert!(!windows_shield_keys([(Middle, 5)], &[5]));
+        assert!(windows_shield_keys([(Middle, 5), (Middle, 6)], &[5]));
     }
 
     #[test]

@@ -342,7 +342,7 @@ impl App {
                     ui.radio_value(&mut mode, m, t!(key));
                 }
                 if mode != before {
-                    self.set_view_mode(mode);
+                    self.set_view_mode_chosen(mode);
                 }
             });
             let mut cover = self.cfg.two_page_cover;
@@ -350,7 +350,7 @@ impl App {
                 .checkbox(&mut cover, t!("menu.view.cover_page"))
                 .changed()
             {
-                self.toggle_two_page_cover();
+                self.toggle_two_page_cover_chosen();
             }
             ui.horizontal(|ui| {
                 ui.label(t!("prefs.presentation_advance"));

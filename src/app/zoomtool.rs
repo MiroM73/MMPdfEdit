@@ -5,6 +5,7 @@
 use crate::app::links::GotoPlace;
 use crate::app::*;
 use crate::pdf::text::TextRect;
+use crate::presentation::ViewCommand;
 use crate::tools::{PagePos, zoom};
 use crate::view::{self, ZoomMode};
 
@@ -51,6 +52,10 @@ impl App {
 
     /// Sets the zoom and the point of `page` at the top left of the view for the next frame.
     fn show_zoomed(&mut self, page: usize, percent: f32, (x, y): (f32, f32)) {
+        // Not in a presentation (#164): the zoom stays and so does the place.
+        if !self.view_command_allowed(ViewCommand::PointerZoom) {
+            return;
+        }
         self.set_zoom_mode(ZoomMode::Percent(percent));
         if let Some(doc) = self.doc_mut() {
             doc.view.goto_place = Some(GotoPlace {

@@ -2,6 +2,7 @@
 //! overrides), night reading and the page navigation commands.
 
 use crate::app::*;
+use crate::presentation::{ViewCommand, view_command_applies};
 use crate::view::{self, ViewMode, ZoomMode};
 
 impl App {
@@ -33,8 +34,18 @@ impl App {
         ViewMode::from_flags(self.cfg.view_continuous, self.cfg.view_two_pages)
     }
 
+    /// Whether a zoom / view command takes effect now: not in a presentation (#164), which shows
+    /// one fitted page and leaves the settings and the tab alone. Every route (shortcut, ribbon,
+    /// Ctrl + wheel, the Zoom tool, the status bar) ends in a function below that asks this.
+    pub(in crate::app) fn view_command_allowed(&self, command: ViewCommand) -> bool {
+        view_command_applies(self.presenting(), command)
+    }
+
     /// Sets the zoom of the active document; it is also the zoom the next new document starts with.
     pub(in crate::app) fn set_zoom_mode(&mut self, mode: ZoomMode) {
+        if !self.view_command_allowed(ViewCommand::PointerZoom) {
+            return;
+        }
         let (name, percent) = mode.to_config();
         self.cfg.zoom_mode = name.to_owned();
         self.cfg.zoom_percent = percent;
@@ -44,8 +55,23 @@ impl App {
         }
     }
 
+    /// A zoom command of the menu / shortcut with its own `command` for the decision.
+    pub(in crate::app) fn set_zoom_command(&mut self, command: ViewCommand, mode: ZoomMode) {
+        if self.view_command_allowed(command) {
+            self.set_zoom_mode(mode);
+        }
+    }
+
     /// Zoom In / Zoom Out: from the zoom shown now to the next step.
     pub(in crate::app) fn step_zoom(&mut self, up: bool) {
+        let command = if up {
+            ViewCommand::ZoomIn
+        } else {
+            ViewCommand::ZoomOut
+        };
+        if !self.view_command_allowed(command) {
+            return;
+        }
         let Some(doc) = self.doc() else { return };
         let target = view::step_zoom(doc.view.percent, up);
         self.set_zoom_mode(ZoomMode::Percent(target));
@@ -54,6 +80,15 @@ impl App {
     /// Sets the view mode of the active document; it is also the mode the next new document
     /// starts with.
     pub(in crate::app) fn set_view_mode(&mut self, mode: ViewMode) {
+        if self.view_command_allowed(ViewCommand::ViewMode) {
+            self.set_view_mode_chosen(mode);
+        }
+    }
+
+    /// The view mode chosen explicitly in Preferences (a window, so it can be open over a
+    /// presentation): saved and set on the tab even then (the presentation shows `Single`
+    /// anyway, `view_mode()`).
+    pub(in crate::app) fn set_view_mode_chosen(&mut self, mode: ViewMode) {
         if (self.cfg.view_continuous, self.cfg.view_two_pages) != (mode.scrolls(), mode.two_pages())
         {
             self.cfg.view_continuous = mode.scrolls();
@@ -75,6 +110,13 @@ impl App {
 
     /// View -> Show Cover Page in Two-Page View.
     pub(in crate::app) fn toggle_two_page_cover(&mut self) {
+        if self.view_command_allowed(ViewCommand::CoverPage) {
+            self.toggle_two_page_cover_chosen();
+        }
+    }
+
+    /// The cover page setting of Preferences: saved even over a presentation.
+    pub(in crate::app) fn toggle_two_page_cover_chosen(&mut self) {
         self.cfg.two_page_cover = !self.cfg.two_page_cover;
         self.cfg_dirty = true;
         if !self.view_mode().two_pages() {
@@ -96,6 +138,9 @@ impl App {
 
     /// View -> Right-to-Left Spreads.
     pub(in crate::app) fn toggle_right_to_left(&mut self) {
+        if !self.view_command_allowed(ViewCommand::RightToLeft) {
+            return;
+        }
         let now = self.right_to_left();
         let Some(tab) = self.tabs.get_mut(self.active) else {
             return;

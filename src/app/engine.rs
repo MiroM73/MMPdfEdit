@@ -5,6 +5,7 @@ use crate::app::comment_files::CopyOutput;
 use crate::app::*;
 use crate::pdf::annot::MarkupKind;
 use crate::pdf::marks::MarkKind;
+use crate::presentation::ViewCommand;
 use crate::view::{ViewMode, ZoomMode};
 
 impl App {
@@ -115,9 +116,11 @@ impl App {
             Action::SnapshotTool => self.set_tool("snapshot"),
             Action::ZoomTool => self.set_tool("zoom"),
             Action::Loupe => self.toggle_loupe(),
-            Action::ActualSize => self.set_zoom_mode(ZoomMode::Percent(100.0)),
-            Action::FitPage => self.set_zoom_mode(ZoomMode::FitPage),
-            Action::FitWidth => self.set_zoom_mode(ZoomMode::FitWidth),
+            Action::ActualSize => {
+                self.set_zoom_command(ViewCommand::ActualSize, ZoomMode::Percent(100.0))
+            }
+            Action::FitPage => self.set_zoom_command(ViewCommand::FitPage, ZoomMode::FitPage),
+            Action::FitWidth => self.set_zoom_command(ViewCommand::FitWidth, ZoomMode::FitWidth),
             Action::SinglePage => self.set_view_mode(ViewMode::Single),
             Action::ContinuousScroll => self.set_view_mode(ViewMode::Continuous),
             Action::TwoPages => self.set_view_mode(ViewMode::TwoPages),
@@ -127,9 +130,17 @@ impl App {
             Action::RotateViewCw => self.set_view_turn(self.view_turn().cw()),
             Action::RotateViewCcw => self.set_view_turn(self.view_turn().ccw()),
             Action::RotateViewReset => self.set_view_turn(Turn::R0),
-            Action::SplitHorizontal => self.choose_split(crate::splitview::SplitDir::Horizontal),
-            Action::SplitVertical => self.choose_split(crate::splitview::SplitDir::Vertical),
-            Action::RemoveSplit => self.remove_split(),
+            Action::SplitHorizontal if self.view_command_allowed(ViewCommand::Split) => {
+                self.choose_split(crate::splitview::SplitDir::Horizontal)
+            }
+            Action::SplitVertical if self.view_command_allowed(ViewCommand::Split) => {
+                self.choose_split(crate::splitview::SplitDir::Vertical)
+            }
+            Action::RemoveSplit if self.view_command_allowed(ViewCommand::Split) => {
+                self.remove_split()
+            }
+            // A presentation shows one page: the split commands do nothing there (#164).
+            Action::SplitHorizontal | Action::SplitVertical | Action::RemoveSplit => {}
             Action::DarkPages => self.toggle_dark_pages(),
             Action::DarkKeepImages => self.toggle_dark_keep_images(),
             Action::HighlightFields => {

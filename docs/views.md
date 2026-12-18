@@ -111,5 +111,14 @@ not use the tool.
 | B / W | black / white screen (a page key brings the page back) |
 | Esc, F5 | leave (F5 from a presentation started in full screen returns to the full screen) |
 
+In a presentation the thin toolbar is centred at the top edge (as wide as its content) and the
+zoom and view commands (Zoom In / Out, Actual Size, Fit Page / Width, the four view modes, cover
+page, right-to-left, split view, Ctrl + wheel, the Zoom tool) do nothing: neither the tab nor the
+settings change (Rotate View only turns the tab's view, no setting). Preferences stay editable.
+Every wheel notch turns one page (a touchpad adds its movement up); Ctrl + wheel does nothing. A
+tool window or a dialog shown inside the main window (*Open windows separately* off) keeps the
+keys (typing, Space, Esc) for itself – Esc closes it first, the next Esc leaves; the loupe does
+not hold them back.
+
 Preferences → Page Display: *Presentation turns the page every N seconds* (0 = off; stops at the
 last page).
