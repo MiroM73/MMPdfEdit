@@ -1,0 +1,365 @@
+//! The `enabled` / `checked` predicates of the commands, and why a command is disabled.
+
+use super::*;
+
+pub(super) fn always(_: &CommandState) -> bool {
+    true
+}
+
+/// The file association is a Windows registry matter.
+pub(super) fn windows_only(_: &CommandState) -> bool {
+    cfg!(windows)
+}
+
+pub(super) fn has_document(s: &CommandState) -> bool {
+    s.has_document
+}
+
+pub(super) fn has_document_or_full_screen(s: &CommandState) -> bool {
+    s.has_document || s.full_screen
+}
+
+/// Printing needs a document and the Windows print system.
+pub(super) fn can_print(s: &CommandState) -> bool {
+    s.has_document && cfg!(windows) && !s.print_denied
+}
+
+/// Pictures of the pages are "copying text and graphics" (#81).
+pub(super) fn can_export(s: &CommandState) -> bool {
+    s.has_document && !s.copy_denied
+}
+
+/// Scanning needs a scanner backend: WIA, so Windows.
+pub(super) fn can_scan(_: &CommandState) -> bool {
+    cfg!(windows)
+}
+
+/// The Share commands act on the file of the document (#118).
+pub(super) fn has_file(s: &CommandState) -> bool {
+    s.has_file
+}
+
+/// The file goes on the clipboard through the Windows shell, and only as it is saved: with
+/// unsaved changes the command is off, like the entry of the tab menu (#160).
+pub(super) fn can_copy_file(s: &CommandState) -> bool {
+    copy_file_why(
+        crate::shellfile::SUPPORTED,
+        s.has_document,
+        s.has_file,
+        s.unsaved,
+    )
+    .is_none()
+}
+
+/// Why *Copy File* is not possible (`None`: it is), as a translation key. The one rule of the
+/// Share tab, the quick access toolbar and the tab menu (#160). `has_file`: the document has a
+/// file of its own to copy.
+pub fn copy_file_why(
+    supported: bool,
+    has_document: bool,
+    has_file: bool,
+    unsaved: bool,
+) -> Option<&'static str> {
+    if !supported {
+        Some("tabmenu.windows_only")
+    } else if !has_document {
+        Some("command.no_document")
+    } else if unsaved {
+        Some("tabmenu.save_first")
+    } else if !has_file {
+        Some("share.no_file")
+    } else {
+        None
+    }
+}
+
+/// Why a command is disabled now, as a translation key (`None`: it is enabled, or there is
+/// nothing more to say than its label). Shown under the label in the tooltip of the ribbon and
+/// the quick access toolbar (#160). Keyed by the action where the reason is special; the rest
+/// get "open a document" when a document is all they miss.
+pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
+    if (c.enabled)(s) {
+        return None;
+    }
+    let windows = cfg!(windows);
+    match c.action {
+        Action::ShareCopyFile => copy_file_why(
+            crate::shellfile::SUPPORTED,
+            s.has_document,
+            s.has_file,
+            s.unsaved,
+        ),
+        Action::ShareOpenWith if !windows => Some("tabmenu.windows_only"),
+        Action::ShareEmail
+        | Action::ShareOpenDefault
+        | Action::ShareOpenWith
+        | Action::ShareShowInFolder => {
+            if !s.has_document {
+                Some("command.no_document")
+            } else if !s.has_file {
+                Some("share.no_file")
+            } else {
+                None
+            }
+        }
+        Action::Print if !windows => Some("tabmenu.windows_only"),
+        Action::Print if s.has_document && s.print_denied => Some("print.err.denied"),
+        Action::ExportImages if s.has_document && s.copy_denied => Some("convert.err.denied"),
+        Action::Scan if !windows => Some("tabmenu.windows_only"),
+        _ if !s.has_document => {
+            // Only when a document is what the command misses.
+            let with_document = CommandState {
+                has_document: true,
+                ..*s
+            };
+            (c.enabled)(&with_document).then_some("command.no_document")
+        }
+        _ => None,
+    }
+}
+
+/// The "Open with" dialog is a Windows one.
+pub(super) fn can_open_with(s: &CommandState) -> bool {
+    s.has_file && cfg!(windows)
+}
+
+pub(super) fn has_tab(s: &CommandState) -> bool {
+    s.tab_count > 0
+}
+
+pub(super) fn has_tabs_to_switch(s: &CommandState) -> bool {
+    s.tab_count > 1
+}
+
+/// The page (or spread, in the two-page modes) `delta` away is another one.
+pub(super) fn can_step(s: &CommandState, delta: isize) -> bool {
+    let two = s.view.two_pages();
+    s.has_document
+        && view::step_spread(s.page, delta, s.page_count, two, s.two_page_cover) != s.page
+}
+
+pub(super) fn has_prev_page(s: &CommandState) -> bool {
+    can_step(s, -1)
+}
+
+pub(super) fn can_add_bookmark(s: &CommandState) -> bool {
+    s.has_document && s.pages_allowed
+}
+
+pub(super) fn can_go_back(s: &CommandState) -> bool {
+    s.can_go_back
+}
+
+pub(super) fn can_go_forward(s: &CommandState) -> bool {
+    s.can_go_forward
+}
+
+pub(super) fn has_next_page(s: &CommandState) -> bool {
+    can_step(s, 1)
+}
+
+pub(super) fn is_continuous(s: &CommandState) -> bool {
+    s.view == ViewMode::Continuous
+}
+
+pub(super) fn is_single(s: &CommandState) -> bool {
+    s.view == ViewMode::Single
+}
+
+pub(super) fn is_two_pages(s: &CommandState) -> bool {
+    s.view == ViewMode::TwoPages
+}
+
+pub(super) fn is_two_pages_continuous(s: &CommandState) -> bool {
+    s.view == ViewMode::TwoPagesContinuous
+}
+
+/// The cover page option matters only in the two-page modes.
+pub(super) fn has_two_pages(s: &CommandState) -> bool {
+    s.has_document && s.view.two_pages()
+}
+
+pub(super) fn is_cover_page(s: &CommandState) -> bool {
+    s.two_page_cover
+}
+
+pub(super) fn is_right_to_left(s: &CommandState) -> bool {
+    s.right_to_left
+}
+
+/// Reset View Rotation: only when the view is turned.
+pub(super) fn is_view_turned(s: &CommandState) -> bool {
+    s.has_document && s.view_turned
+}
+
+pub(super) fn is_split_horizontal(s: &CommandState) -> bool {
+    s.split == Some(SplitDir::Horizontal)
+}
+
+pub(super) fn is_split_vertical(s: &CommandState) -> bool {
+    s.split == Some(SplitDir::Vertical)
+}
+
+/// Remove Split: only when the view is split.
+pub(super) fn is_split(s: &CommandState) -> bool {
+    s.has_document && s.split.is_some()
+}
+
+pub(super) fn is_select_text(s: &CommandState) -> bool {
+    s.select_text
+}
+
+pub(super) fn is_hand(s: &CommandState) -> bool {
+    !(s.select_text
+        || s.typewriter
+        || s.highlight
+        || s.underline
+        || s.strikeout
+        || s.sticky_note
+        || s.callout
+        || s.attach
+        || s.shape.is_some()
+        || s.link_tool
+        || s.eraser
+        || s.snapshot_tool
+        || s.zoom_tool
+        || s.stamp)
+}
+
+pub(super) fn is_rectangle(s: &CommandState) -> bool {
+    s.shape == Some(ShapeKind::Rectangle)
+}
+
+pub(super) fn is_oval(s: &CommandState) -> bool {
+    s.shape == Some(ShapeKind::Oval)
+}
+
+pub(super) fn is_line(s: &CommandState) -> bool {
+    s.shape == Some(ShapeKind::Line)
+}
+
+pub(super) fn is_arrow(s: &CommandState) -> bool {
+    s.shape == Some(ShapeKind::Arrow)
+}
+
+pub(super) fn is_typewriter(s: &CommandState) -> bool {
+    s.typewriter
+}
+
+pub(super) fn is_highlight(s: &CommandState) -> bool {
+    s.highlight
+}
+
+pub(super) fn is_underline(s: &CommandState) -> bool {
+    s.underline
+}
+
+pub(super) fn is_strikeout(s: &CommandState) -> bool {
+    s.strikeout
+}
+
+pub(super) fn is_callout(s: &CommandState) -> bool {
+    s.callout
+}
+pub(super) fn is_attach(s: &CommandState) -> bool {
+    s.attach
+}
+pub(super) fn is_sticky_note(s: &CommandState) -> bool {
+    s.sticky_note
+}
+
+pub(super) fn is_pencil(s: &CommandState) -> bool {
+    s.shape == Some(ShapeKind::Pencil)
+}
+
+pub(super) fn is_eraser(s: &CommandState) -> bool {
+    s.eraser
+}
+
+pub(super) fn is_stamp(s: &CommandState) -> bool {
+    s.stamp
+}
+
+pub(super) fn can_cut(s: &CommandState) -> bool {
+    s.can_cut
+}
+
+pub(super) fn can_copy(s: &CommandState) -> bool {
+    s.can_copy
+}
+
+pub(super) fn can_paste(s: &CommandState) -> bool {
+    s.can_paste
+}
+
+pub(super) fn can_delete(s: &CommandState) -> bool {
+    s.can_delete
+}
+
+pub(super) fn is_link_tool(s: &CommandState) -> bool {
+    s.link_tool
+}
+
+pub(super) fn is_snapshot_tool(s: &CommandState) -> bool {
+    s.snapshot_tool
+}
+
+pub(super) fn is_zoom_tool(s: &CommandState) -> bool {
+    s.zoom_tool
+}
+
+pub(super) fn has_loupe(s: &CommandState) -> bool {
+    s.loupe
+}
+
+pub(super) fn has_link_borders(s: &CommandState) -> bool {
+    s.link_borders
+}
+
+pub(super) fn can_save(s: &CommandState) -> bool {
+    s.can_save
+}
+
+pub(super) fn can_organize(s: &CommandState) -> bool {
+    s.has_document && s.pages_allowed
+}
+
+pub(super) fn can_undo(s: &CommandState) -> bool {
+    s.can_undo
+}
+
+pub(super) fn can_redo(s: &CommandState) -> bool {
+    s.can_redo
+}
+
+pub(super) fn is_dark_pages(s: &CommandState) -> bool {
+    s.dark_pages
+}
+
+pub(super) fn is_dark_keep_images(s: &CommandState) -> bool {
+    s.dark_keep_images
+}
+
+pub(super) fn has_dark_pages(s: &CommandState) -> bool {
+    s.has_document && s.dark_pages
+}
+
+pub(super) fn is_highlight_fields(s: &CommandState) -> bool {
+    s.highlight_fields
+}
+
+pub(super) fn is_side_pane_visible(s: &CommandState) -> bool {
+    s.side_pane_visible
+}
+
+pub(super) fn is_ribbon_minimized(s: &CommandState) -> bool {
+    s.ribbon_minimized
+}
+
+pub(super) fn is_full_screen(s: &CommandState) -> bool {
+    s.full_screen
+}
+
+pub(super) fn is_presenting(s: &CommandState) -> bool {
+    s.presenting
+}

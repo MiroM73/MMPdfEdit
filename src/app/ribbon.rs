@@ -1,5 +1,5 @@
 //! The ribbon: tabs (Home, View, ...) and, under them, the groups of buttons of the selected tab,
-//! built from the command registry (`commands.rs`). Double click on a tab (or the arrow at the right,
+//! built from the command registry (`commands/`). Double click on a tab (or the arrow at the right,
 //! or Ctrl+F1) minimises the ribbon to the tab row; a click on a tab then shows its content over the
 //! document until a command is run (#117). Above the tabs: the quick access toolbar (`quickaccess.rs`). A tab without commands shows a short note: the commands
 //! come with their features.

@@ -1,0 +1,438 @@
+use super::*;
+use std::collections::HashSet;
+
+/// The order of `COMMANDS` is behaviour (shortcuts are consumed in it, the first command wins
+/// a collision, the shortcuts window lists in it): the parts joined must keep it.
+#[test]
+fn the_commands_keep_their_order() {
+    const IDS: [&str; 115] = [
+        "file.open",
+        "file.save",
+        "file.save_as",
+        "file.clean_copy",
+        "edit.cut",
+        "edit.copy",
+        "edit.paste",
+        "edit.delete",
+        "protect.security",
+        "convert.images",
+        "convert.ocr",
+        "convert.scan",
+        "convert.enhance",
+        "file.print",
+        "file.recent",
+        "file.close",
+        "edit.undo",
+        "edit.redo",
+        "tool.typewriter",
+        "tool.sticky_note",
+        "tool.callout",
+        "tool.attach",
+        "tool.link",
+        "link.add_urls",
+        "tool.highlight",
+        "tool.underline",
+        "tool.strikeout",
+        "tool.rectangle",
+        "tool.oval",
+        "tool.line",
+        "tool.arrow",
+        "tool.pencil",
+        "tool.eraser",
+        "tool.stamp",
+        "stamp.add_image",
+        "comments.import",
+        "comments.export",
+        "comments.summary",
+        "comments.flatten",
+        "tool.hand",
+        "tool.select_text",
+        "edit.select_page",
+        "edit.select_all",
+        "find.find",
+        "find.prev",
+        "find.next",
+        "app.preferences",
+        "file.exit",
+        "view.zoom_in",
+        "view.zoom_out",
+        "view.actual_size",
+        "view.fit_page",
+        "view.fit_width",
+        "tool.snapshot",
+        "tool.zoom",
+        "view.loupe",
+        "view.single_page",
+        "view.continuous",
+        "view.two_pages",
+        "view.two_pages_continuous",
+        "view.cover_page",
+        "view.right_to_left",
+        "view.dark_pages",
+        "view.dark_keep_images",
+        "view.highlight_fields",
+        "view.link_borders",
+        "view.rotate_view_cw",
+        "view.rotate_view_ccw",
+        "view.rotate_view_reset",
+        "view.split_horizontal",
+        "view.split_vertical",
+        "view.remove_split",
+        "view.side_pane",
+        "view.minimize_ribbon",
+        "view.full_screen",
+        "view.presentation",
+        "nav.next_page",
+        "nav.prev_page",
+        "nav.first_page",
+        "nav.last_page",
+        "bookmark.add",
+        "bookmark.generate",
+        "bookmark.import",
+        "bookmark.export",
+        "bookmark.copy_text",
+        "bookmark.delete_all",
+        "nav.back",
+        "nav.forward",
+        "nav.prev_tab",
+        "nav.next_tab",
+        "help.about",
+        "help.shortcuts",
+        "help.updates",
+        "help.default_app",
+        "pages.rotate_left",
+        "pages.rotate_right",
+        "pages.delete",
+        "pages.insert",
+        "share.email",
+        "share.copy_file",
+        "share.open_default",
+        "share.open_with",
+        "share.show_in_folder",
+        "pages.replace",
+        "pages.duplicate",
+        "pages.number",
+        "pages.crop",
+        "pages.header_footer",
+        "pages.watermark",
+        "pages.bates",
+        "pages.blank",
+        "pages.extract",
+        "pages.split",
+        "pages.merge",
+        "convert.merge",
+    ];
+    let now: Vec<_> = COMMANDS.iter().map(|c| c.id).collect();
+    assert_eq!(now, IDS);
+}
+
+/// Every command is a ribbon button, so none may lack an icon (#139).
+#[test]
+fn every_command_has_an_icon() {
+    for c in COMMANDS {
+        assert!(!c.icon.is_empty(), "command {} has no icon", c.id);
+    }
+}
+
+#[test]
+fn rotate_view_commands() {
+    let of = |a| COMMANDS.iter().find(|c| c.action == a).unwrap();
+    let (cw, ccw, reset) = (
+        of(Action::RotateViewCw),
+        of(Action::RotateViewCcw),
+        of(Action::RotateViewReset),
+    );
+    let shift_ctrl = Modifiers::COMMAND.plus(Modifiers::SHIFT);
+    assert_eq!(cw.shortcut, key(shift_ctrl, Key::Plus));
+    assert_eq!(ccw.shortcut, key(shift_ctrl, Key::Minus));
+    assert_eq!(reset.shortcut, None);
+    // Ctrl+Shift+Plus is also what egui's UI zoom (Ctrl+Plus) takes, which ignores an extra
+    // Shift: the commands must be consumed first (`handle_shortcuts`), so the scope is global.
+    let zoom = KeyboardShortcut::new(Modifiers::COMMAND, Key::Plus);
+    assert!(shift_ctrl.matches_logically(zoom.modifiers));
+    assert_eq!(cw.scope, ShortcutScope::Global);
+    let doc = CommandState {
+        has_document: true,
+        ..Default::default()
+    };
+    assert!((cw.enabled)(&doc) && (ccw.enabled)(&doc));
+    assert!(!(reset.enabled)(&doc), "upright: nothing to reset");
+    let turned = CommandState {
+        view_turned: true,
+        ..doc
+    };
+    assert!((reset.enabled)(&turned));
+    // The group follows Page Display in the View tab.
+    let groups: Vec<_> = COMMANDS
+        .iter()
+        .filter(|c| c.tab == Tab::View)
+        .map(|c| c.group)
+        .collect();
+    let after = groups
+        .iter()
+        .rposition(|g| *g == "group.page_display")
+        .unwrap();
+    assert_eq!(groups[after + 1], "group.rotate_view");
+}
+
+#[test]
+fn split_view_commands() {
+    let of = |a| COMMANDS.iter().find(|c| c.action == a).unwrap();
+    let (h, v, remove) = (
+        of(Action::SplitHorizontal),
+        of(Action::SplitVertical),
+        of(Action::RemoveSplit),
+    );
+    let doc = CommandState {
+        has_document: true,
+        ..Default::default()
+    };
+    assert!((h.enabled)(&doc) && (v.enabled)(&doc));
+    assert!(!(remove.enabled)(&doc), "nothing to remove");
+    assert!(!(h.checked.unwrap())(&doc) && !(v.checked.unwrap())(&doc));
+    let split = CommandState {
+        split: Some(SplitDir::Horizontal),
+        ..doc
+    };
+    assert!((remove.enabled)(&split));
+    assert!((h.checked.unwrap())(&split) && !(v.checked.unwrap())(&split));
+    assert!(!(h.enabled)(&CommandState::default()));
+    // The group follows Rotate View in the View tab.
+    let groups: Vec<_> = COMMANDS
+        .iter()
+        .filter(|c| c.tab == Tab::View)
+        .map(|c| c.group)
+        .collect();
+    let after = groups
+        .iter()
+        .rposition(|g| *g == "group.rotate_view")
+        .unwrap();
+    assert_eq!(groups[after + 1], "group.split_view");
+}
+
+#[test]
+fn share_commands_need_a_file() {
+    let share: Vec<_> = COMMANDS.iter().filter(|c| c.tab == Tab::Share).collect();
+    assert_eq!(share.len(), 5);
+    assert!(share.iter().all(|c| c.shortcut.is_none()));
+    let none = CommandState::default();
+    let file = CommandState {
+        has_document: true,
+        has_file: true,
+        ..Default::default()
+    };
+    for c in &share {
+        assert!(!(c.enabled)(&none), "{} without a file", c.id);
+    }
+    let email = share.iter().find(|c| c.id == "share.email").unwrap();
+    assert!((email.enabled)(&file));
+}
+
+/// The states a command can be in that matter for the reasons (#160).
+fn reason_states() -> Vec<CommandState> {
+    let file = CommandState {
+        has_document: true,
+        has_file: true,
+        ..Default::default()
+    };
+    vec![
+        CommandState::default(),
+        // A recovered copy: a document, but no file of its own.
+        CommandState {
+            has_document: true,
+            ..Default::default()
+        },
+        file,
+        CommandState {
+            unsaved: true,
+            ..file
+        },
+        CommandState {
+            print_denied: true,
+            copy_denied: true,
+            ..file
+        },
+    ]
+}
+
+#[test]
+fn a_disabled_share_command_says_why_and_an_enabled_one_does_not() {
+    for s in reason_states() {
+        for c in COMMANDS {
+            let why = disabled_reason(c, &s);
+            if (c.enabled)(&s) {
+                assert_eq!(why, None, "{} is enabled but has a reason", c.id);
+            } else if c.tab == Tab::Share {
+                assert!(why.is_some(), "{} is disabled without a reason", c.id);
+            }
+            if let Some(key) = why {
+                assert_ne!(crate::i18n::tr(key), key, "no text for {key}");
+            }
+        }
+    }
+}
+
+#[test]
+fn copy_file_is_off_with_unsaved_changes_everywhere() {
+    let copy = COMMANDS.iter().find(|c| c.id == "share.copy_file").unwrap();
+    let saved = CommandState {
+        has_document: true,
+        has_file: true,
+        ..Default::default()
+    };
+    let unsaved = CommandState {
+        unsaved: true,
+        ..saved
+    };
+    assert_eq!((copy.enabled)(&saved), crate::shellfile::SUPPORTED);
+    assert!(!(copy.enabled)(&unsaved));
+    if crate::shellfile::SUPPORTED {
+        assert_eq!(disabled_reason(copy, &unsaved), Some("tabmenu.save_first"));
+        assert_eq!(
+            copy_file_why(true, true, true, true),
+            Some("tabmenu.save_first")
+        );
+        assert_eq!(copy_file_why(true, true, true, false), None);
+    }
+    assert_eq!(
+        copy_file_why(false, true, true, false),
+        Some("tabmenu.windows_only")
+    );
+    assert_eq!(
+        copy_file_why(true, false, false, false),
+        Some("command.no_document")
+    );
+}
+
+#[test]
+fn other_reasons_follow_the_state() {
+    let state = |f: fn(&mut CommandState)| {
+        let mut s = CommandState {
+            has_document: true,
+            has_file: true,
+            ..Default::default()
+        };
+        f(&mut s);
+        s
+    };
+    let by_id = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap();
+    // Something that needs a document says so.
+    let bookmark = by_id("bookmark.copy_text");
+    assert_eq!(
+        disabled_reason(bookmark, &CommandState::default()),
+        Some("command.no_document")
+    );
+    // Something that is always there has no reason.
+    let exit = by_id("file.exit");
+    assert_eq!(disabled_reason(exit, &CommandState::default()), None);
+    if cfg!(windows) {
+        let print = COMMANDS.iter().find(|c| c.action == Action::Print).unwrap();
+        let denied = state(|s| s.print_denied = true);
+        assert_eq!(disabled_reason(print, &denied), Some("print.err.denied"));
+    }
+}
+
+#[test]
+fn the_small_groups_are_the_four_of_the_issue() {
+    assert!(small_group(Tab::View, "group.zoom"));
+    assert!(small_group(Tab::View, "group.navigate"));
+    assert!(small_group(Tab::Comment, "group.markup"));
+    assert!(small_group(Tab::Comment, "group.shapes"));
+    assert!(!small_group(Tab::Comment, "group.zoom"));
+    assert!(!small_group(Tab::Share, "group.share"));
+    // Every listed group exists in its tab.
+    for (tab, group) in SMALL_GROUPS {
+        assert!(
+            COMMANDS.iter().any(|c| c.tab == *tab && c.group == *group),
+            "{group}"
+        );
+    }
+}
+
+#[test]
+fn ids_and_shortcuts_are_unique() {
+    let mut ids = HashSet::new();
+    let mut shortcuts = HashSet::new();
+    for c in COMMANDS {
+        assert!(ids.insert(c.id), "duplicate command id {}", c.id);
+        if let Some(s) = c.shortcut {
+            assert!(
+                shortcuts.insert((s.modifiers, s.logical_key)),
+                "shortcut of {} is used twice",
+                c.id
+            );
+        }
+    }
+}
+
+/// A shortcut a text field handles itself must be a `Viewer` one (it stays with the focused
+/// field), and the check must really see those keys.
+#[test]
+fn text_field_shortcuts_are_viewer_scoped() {
+    for c in COMMANDS {
+        if let Some(s) = c.shortcut {
+            assert_eq!(
+                text_field_uses(&s),
+                c.scope == ShortcutScope::Viewer,
+                "scope of {} does not match its shortcut",
+                c.id
+            );
+        }
+    }
+    let k = |m, k| KeyboardShortcut::new(m, k);
+    assert!(text_field_uses(&k(Modifiers::NONE, Key::PageUp)));
+    assert!(text_field_uses(&k(Modifiers::COMMAND, Key::End)));
+    assert!(text_field_uses(&k(Modifiers::COMMAND, Key::A)));
+    assert!(!text_field_uses(&k(Modifiers::NONE, Key::F3)));
+    assert!(!text_field_uses(&k(Modifiers::COMMAND, Key::F)));
+    assert!(!text_field_uses(&k(Modifiers::COMMAND, Key::Tab)));
+}
+
+/// Every label, group and tab key exists in every built-in language.
+#[test]
+fn translation_keys_exist() {
+    for (code, map) in crate::i18n::builtin_catalogs() {
+        let mut keys: Vec<&str> = Tab::ALL.iter().map(|t| t.label()).collect();
+        for c in COMMANDS {
+            keys.push(c.label);
+            keys.push(c.group);
+        }
+        for k in keys {
+            assert!(map.contains_key(k), "{code}: missing translation key {k}");
+        }
+    }
+}
+
+#[test]
+fn page_commands_follow_the_position() {
+    let state = |page, page_count| CommandState {
+        has_document: true,
+        page,
+        page_count,
+        ..CommandState::default()
+    };
+    let by_id = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap();
+    let (next, prev) = (
+        by_id("nav.next_page").enabled,
+        by_id("nav.prev_page").enabled,
+    );
+    assert!(!next(&state(2, 3)) && prev(&state(2, 3)));
+    assert!(next(&state(0, 3)) && !prev(&state(0, 3)));
+    assert!(
+        !next(&CommandState::default()),
+        "no document, nothing to do"
+    );
+    // Two pages: the last spread has no next one, from either of its pages (#112).
+    let two = |page, page_count, two_page_cover| CommandState {
+        view: ViewMode::TwoPagesContinuous,
+        two_page_cover,
+        ..state(page, page_count)
+    };
+    assert!(!next(&two(2, 4, false)) && !next(&two(3, 4, false)));
+    assert!(next(&two(1, 4, false)) && !prev(&two(1, 4, false)));
+    assert!(next(&two(2, 4, true)) && prev(&two(1, 4, true)));
+    let cover = by_id("view.cover_page").enabled;
+    assert!(cover(&two(0, 4, false)) && !cover(&state(0, 4)));
+    let rtl = by_id("view.right_to_left").enabled;
+    assert!(rtl(&two(0, 4, false)) && !rtl(&state(0, 4)));
+}

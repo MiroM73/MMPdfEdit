@@ -28,7 +28,7 @@ The owner says for example: *"Spusti paralelných agentov podľa docs/parallel-a
 2. Lists the open issues of the phase (`docs/roadmap.md`, `gh issue list`) and the drafts in
    `docs/issues/`.
 3. Puts them into **batches of at most 3** issues that do not touch the same files. Typical
-   collisions: `src/commands.rs` + `src/app/ribbon.rs` (ribbon), `src/app/mod.rs`, the worker protocol
+   collisions: `src/commands/` + `src/app/ribbon.rs` (ribbon), `src/app/mod.rs`, the worker protocol
    (`src/pdf/service*.rs`), `Cargo.toml` (two new dependencies). `lang/*.lang` is fine in parallel
    (the coordinator resolves the appended keys).
 4. Issues marked *advisor: yes*, with `unsafe` / COM code or a worker-protocol change: the coordinator
