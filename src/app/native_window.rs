@@ -151,6 +151,7 @@ impl ToolWindow {
             ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
         }
         let mut open = true;
+        let popup = egui::Popup::is_any_open(ctx);
         egui::Window::new(&spec.title)
             .id(id)
             .open(&mut open)
@@ -159,7 +160,14 @@ impl ToolWindow {
             .default_size(spec.default_size)
             .min_size(spec.min_size)
             .show(ctx, content);
-        !open
+        // Esc closes the window on top, as a separate window closes on its Esc (#164). Consumed,
+        // so one press closes one window and a full screen under it stays. The Esc that closes a
+        // menu is the menu's.
+        let top = ctx.top_layer_id() == Some(egui::LayerId::new(egui::Order::Middle, id));
+        let esc = top
+            && !popup
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+        !open || esc
     }
 }
 
@@ -180,6 +188,46 @@ fn window_geometry(vp: &egui::ViewportInfo, zoom: f32) -> Option<(Option<[f32; 2
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn esc_closes_the_embedded_window_on_top_only() {
+        let ctx = egui::Context::default();
+        let spec = ToolSpec {
+            title: "t".into(),
+            default_size: [100.0, 80.0],
+            min_size: [50.0, 40.0],
+            on_top: false,
+        };
+        let (mut below, mut above) = (ToolWindow::new("below"), ToolWindow::new("above"));
+        let mut frame = |esc: bool| {
+            let mut input = egui::RawInput::default();
+            if esc {
+                input.events.push(egui::Event::Key {
+                    key: egui::Key::Escape,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let mut closed = (false, false);
+            let mut left = false;
+            let mut out = ctx.run_ui(input, |ui| {
+                let ctx = ui.ctx().clone();
+                closed = (
+                    below.show_embedded(&ctx, &spec, |_| {}),
+                    above.show_embedded(&ctx, &spec, |_| {}),
+                );
+                left = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            });
+            out.textures_delta.clear();
+            (closed, left)
+        };
+        frame(false);
+        assert_eq!(frame(false), ((false, false), false));
+        // Closed by one press, which nobody else sees.
+        assert_eq!(frame(true), ((false, true), false));
+    }
 
     #[test]
     fn geometry_in_logical_pixels() {

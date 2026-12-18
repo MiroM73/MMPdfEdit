@@ -165,17 +165,15 @@ impl App {
         let capturing = self.shortcuts_dlg.capturing();
         let now = Instant::now();
         // A tool window or a dialog inside the main window (`separate_windows` off) owns the keys
-        // (#164): typing in it, Space on its buttons, Esc closing it. The loupe is no such
-        // window: it has no keyboard input, so it must not stop the pages turning.
+        // (#164): typing in it, Space on its buttons, Esc closing it. The loupe has no keyboard
+        // input, so it does not stop the pages turning, but Esc closes it too.
         let loupe = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("loupe"));
-        let shielded = ctx.memory(|m| {
-            pres::windows_shield_keys(
-                m.areas()
-                    .visible_layer_ids()
-                    .into_iter()
-                    .map(|l| (l.order, l)),
-                &[loupe],
-            )
+        let (shielded, window_esc) = ctx.memory(|m| {
+            let layers = m.areas().visible_layer_ids();
+            let shield = |ignored: &[egui::LayerId]| {
+                pres::windows_shield_keys(layers.iter().map(|l| (l.order, *l)), ignored)
+            };
+            (shield(&[loupe]), shield(&[]))
         });
         let (pos, clicked, back_clicked, wheel) = ctx.input(|i| {
             // The raw events, not the smoothed scroll (#164): it comes late and in pieces, so
@@ -216,12 +214,12 @@ impl App {
         let Some(fs) = self.full_screen.as_mut() else {
             return;
         };
-        fs.esc_taken = typing || popup || shielded;
+        fs.esc_taken = typing || popup || window_esc;
         if pos != fs.last_pos {
             fs.last_pos = pos;
             fs.last_move = now;
         }
-        if !fs.presentation || typing || popup || capturing || shielded {
+        if !fs.presentation || typing || popup || capturing {
             return;
         }
         // A presentation does not edit: Esc leaves at once and Delete does nothing, before the
@@ -230,8 +228,8 @@ impl App {
         let (esc, _delete) = ctx.input_mut(|i| {
             let none = egui::Modifiers::NONE;
             (
-                i.consume_key(none, egui::Key::Escape),
-                i.consume_key(none, egui::Key::Delete),
+                !window_esc && i.consume_key(none, egui::Key::Escape),
+                !shielded && i.consume_key(none, egui::Key::Delete),
             )
         });
         if esc {
@@ -241,6 +239,9 @@ impl App {
         let mut actions: Vec<PAction> = Vec::new();
         ctx.input_mut(|i| {
             for key in pres::ALL_KEYS {
+                if shielded {
+                    break;
+                }
                 let shift_space = key == PKey::ShiftSpace;
                 let m = i.modifiers;
                 let free = !m.alt && !m.command && !m.ctrl;

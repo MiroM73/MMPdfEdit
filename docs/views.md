@@ -117,8 +117,8 @@ page, right-to-left, split view, Ctrl + wheel, the Zoom tool) do nothing: neithe
 settings change (Rotate View only turns the tab's view, no setting). Preferences stay editable.
 Every wheel notch turns one page (a touchpad adds its movement up); Ctrl + wheel does nothing. A
 tool window or a dialog shown inside the main window (*Open windows separately* off) keeps the
-keys (typing, Space, Esc) for itself – Esc closes it first, the next Esc leaves; the loupe does
-not hold them back.
+keys (typing, Space, Esc) for itself – Esc closes it first, the next Esc leaves; the loupe leaves
+the page keys to the presentation, only Esc closes it first. A click or the wheel on the page still turns it.
 
 Preferences → Page Display: *Presentation turns the page every N seconds* (0 = off; stops at the
 last page).
