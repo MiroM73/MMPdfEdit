@@ -129,10 +129,22 @@ it again – `docs/reuse.md` says where each feature lives.
 
 ## Before starting an issue
 - Read its draft `docs/issues/NN-*.md` (file `NN` = issue `#NN+1`). When it has an
-  **Implementation plan**, follow it step by step – it names traps in the existing code – and call
-  the advisor at **every checkpoint the plan lists**, not only at the start and the end. Bigger,
-  harder parts (more than one module, worker protocol, `unsafe`, a design choice the plan does not
-  cover) are always consulted with the advisor before writing the code.
+  **Implementation plan**, follow it step by step – it names traps in the existing code. Where it
+  lists an advisor checkpoint, see *Advisor and independent review* below.
+
+## Advisor and independent review
+- **The main session runs on Opus → the advisor stays off** (owner's decision, 2026-12-18): it would be
+  the same model advising itself. Opus writes the plan of a harder part (more than one module, worker
+  protocol, `unsafe`, a design choice) itself before the code and asks the owner about the
+  fundamental choices.
+- **Risky changes** (redaction #108, signatures #109 / #110, process model, `unsafe` beyond a simple
+  call) get a review of the finished code by a **separate Opus agent with a clean context**: it gets the
+  issue, the diff and the acceptance criteria, not the reasoning behind the code. Where possible the
+  result is also compared with another program (PDF-XChange Editor).
+- **The main session runs on a weaker model (Sonnet) → the advisor (Opus) is on:** consult it before
+  finalizing a plan that touches more than one module or any `unsafe` Win32 code, at every checkpoint
+  a plan lists, when the same compile or test error appears a second time, and before the final
+  commit of such a change.
 
 ## Working economically
 - `docs/architecture.md` and `docs/history.md` grow large – never read them whole. Grep for the
@@ -146,6 +158,3 @@ it again – `docs/reuse.md` says where each feature lives.
   `cargo clippy -q --all-targets --locked -- -D warnings` (and the Linux clippy when platform code changed).
 - When a test fails, rerun only that test (`cargo test -q <name>`) until it passes, then run the
   whole suite once.
-- When an advisor is configured: consult it before finalizing a plan that touches more than one
-  module or any `unsafe` Win32 code, when the same compile or test error appears a second time,
-  and before the final commit of such a change.

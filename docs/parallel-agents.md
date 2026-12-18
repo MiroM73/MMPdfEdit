@@ -15,9 +15,11 @@ when a release is made. Agreed with the owner on 2026-12-17 after a pilot (#133 
   `isolation: worktree` (own git worktree and branch under `.claude/worktrees/`, ignored by git).
   Each one implements one issue, runs fmt / clippy / tests and makes one commit ending with
   `Closes #N`. No push, no GUI.
-- **Advisor:** `advisorModel: opus` (`.claude/settings.json`). The coordinator consults it before a
-  plan that touches more than one module, before an issue marked *advisor: yes* in
-  `docs/roadmap.md`, and before the final push of a batch.
+- **Advisor: off.** The coordinator is Opus itself, so an Opus advisor would only repeat its own
+  view (`/advisor off`; rules in `CLAUDE.md` → Advisor and independent review).
+- **Independent reviewer:** for risky issues (redaction, signatures, process model, larger `unsafe`
+  parts) a fresh `Agent` with `model: opus`, started after the worker finished. It gets the issue, the
+  acceptance criteria and the commit, not the plan's reasoning, looks for faults and changes nothing.
 
 ## Starting a run
 
@@ -31,8 +33,9 @@ The owner says for example: *"Spusti paralelných agentov podľa docs/parallel-a
    collisions: `src/commands/` + `src/app/ribbon.rs` (ribbon), `src/app/mod.rs`, the worker protocol
    (`src/pdf/service*.rs`), `Cargo.toml` (two new dependencies). `lang/*.lang` is fine in parallel
    (the coordinator resolves the appended keys).
-4. Issues marked *advisor: yes*, with `unsafe` / COM code or a worker-protocol change: the coordinator
-   consults the advisor on the plan first and puts the plan into the brief; if the issue is too risky
+4. Issues marked *advisor: yes* in `docs/roadmap.md`, with `unsafe` / COM code or a worker-protocol change:
+   the coordinator writes the plan itself first (reading the code it touches), asks the owner about
+   fundamental choices and puts the plan into the brief; if the issue is too risky
    for Sonnet, the worker gets `model: opus` or the coordinator does it alone, serially.
 5. Shows the owner nothing more and starts the batch (the owner already said go).
 
@@ -72,7 +75,7 @@ Every brief is complete on its own (the worker starts cold):
    `Refs #N`.
 5. `git worktree remove` and `git branch -D` for every worker (each worktree has its own `target\`
    of several GB).
-6. Advisor check, then `git push origin master` – the `Closes #N` lines close the issues.
+6. Independent review of the risky issues done and its findings fixed, then `git push origin master` – the `Closes #N` lines close the issues.
 
 ## Usage limits
 
@@ -108,7 +111,7 @@ Claude pushes and releases on its own (decided by the owner on 2026-12-17):
 
 - The coordinator's own work costs most (pilot: Opus $3.40, both Sonnet workers $0.59). So: UI
   verification once per batch; short diff reviews for small non-UI issues; deep reviews and the
-  advisor only for the hard ones; no re-reading of large files (grep the function, read its range).
+  independent reviewer only for the hard ones; no re-reading of large files (grep the function, read its range).
 - Context of the coordinator: start a **fresh session (`/clear`) after each phase or release**, not
   in the middle of a batch. This file, `CLAUDE.md` and the memory carry everything needed to go on.
 

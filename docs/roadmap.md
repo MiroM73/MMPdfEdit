@@ -119,7 +119,8 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
   owner picks the next one. Recommended order: **5 → 6 → 7 → 8 → 9 → 10 → 11 → 12 → 13**, with the reliability
   issues #27 / #64 / #55 pulled forward whenever a big file or a hostile PDF hurts.
 - **Advisor column:** *yes* = the issue changes the worker protocol, the edit layer, `unsafe` Win32 code or needs a
-  design choice, so it is discussed with the advisor **before** the first code (CLAUDE.md). The questions are in
+  design choice, so it needs a written plan **before** the first code – by the Opus main session itself, or with the
+  advisor when the main session runs on a weaker model (`CLAUDE.md` → Advisor and independent review). The questions are in
   the issue (section *To discuss with the advisor*) and summarised at the end of this file.
 - Every issue also follows the procedure at the top of this file.
 
