@@ -114,6 +114,7 @@ keeps them for the next start.
   The message opens in the mail program registered for Simple MAPI (e.g. classic Outlook, also when
   another mail app is used every day). If no message window opens, the default mail program may not
   support Simple MAPI: set one that does.
-- **Copy File** puts the file on the clipboard (paste it into a folder in Explorer or into a mail).
+- **Copy File** puts the file on the clipboard (paste it into a folder in Explorer or into a mail). Disabled while the
+  document has unsaved changes (#160): save first.
 - **Open in Default Program** / **Open With…** open the saved file in another program.
 - **Show in Folder** opens Explorer with the file selected.

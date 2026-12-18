@@ -285,6 +285,12 @@ HDC printing and page handles).
   without commands shows a note (its commands come with their features). Double click on a tab or the arrow
   at the right minimises the ribbon to the tab row (#117, below). `Config::ribbon_tab` / `ribbon_collapsed` are remembered.
   A new feature only adds a row to the registry (with an icon id) and appears in the menu and the ribbon.
+  Groups in `commands::SMALL_GROUPS` (View → Zoom, Go To; Comment → Mark Text, Shapes; #137) show 32 × 32 icon buttons
+  in two rows, column by column, exactly as high as a large button; the label is only in the tooltip. `button_look`
+  is shared by both kinds; `button_info` tells screen readers the label, and *toggle button* only for `checked` commands.
+- **Why a command is disabled** (#160): `commands::disabled_reason(command, state)` gives a translation key, shown on a line
+  of its own in the tooltip of the ribbon and the quick access toolbar. `commands::copy_file_why` is the one rule for Copy
+  File (ribbon, toolbar, tab menu): off with unsaved changes.
 - **Icons** (`src/icons.rs`, `assets/icons/`): the Tabler outline set (MIT, `assets/icons/LICENSE.txt`),
   embedded with `include_str!`, rendered by `egui_extras` (resvg, feature `svg`; no raster image decoders).
   The SVGs use `stroke="currentColor"`: it is replaced by white at start and the image is tinted with the
@@ -344,7 +350,8 @@ HDC printing and page handles).
 - **Tool windows** (`app/native_window.rs`, from MM PortLens without the text zoom): About and Preferences
   are OS windows (egui immediate viewports) that can leave the main window; with
   `Config::separate_windows` off (Preferences -> General) or without native windows they are `egui::Window`s
-  inside the main window. Position and size are kept in `Config::*_window` (`ToolWindowState`).
+  inside the main window. Position and size are kept in `Config::*_window` (`ToolWindowState`). Esc closes a separate
+  window and, since #164, also the embedded one on top (`show_embedded`; not while a menu is open).
 - The ribbon group names are centred under their own buttons (an earlier version stretched the first group
   across the whole ribbon, so only one group was shown).
 - **Tab strip under the ribbon** (like PDF-XChange): panel order is ribbon, tab strip, document.
@@ -1722,13 +1729,22 @@ is drawn at a lower resolution (`ocr::dpi_for`).
 - **Jumps**: `GotoPlace` has an `upright` flag; links, bookmarks and places recorded upright show what follows the
   destination at any turn. `ViewPlace.y` keeps its meaning (the highest page point in view, the value bookmarks
   store); `ViewPlace.exact` holds the top-left page point recorded in a turned view, so Back returns exactly.
+  At another turn than the recorded one `rotateview::goto_for` puts `ViewPlace::centre` of `centre_page` (the page in the
+  middle of the view, not the strip at its top) in the middle again (#163).
+- **Resize pointers and the combo arrow** (#163): the tools name directions on the page, `pageview::turned_cursor` turns them
+  once in `canvas::tool_layer`; `forms::arrow_rect` takes the page-right end of the field through the transform.
+- **Pointers drawn in code** (#141, `src/cursors.rs`): open / closed hand, cross with an I-beam, one bitmap per size, kept
+  (egui-winit uploads again only when the `Arc` changes). egui-winit prefers a bitmap over an icon, so the canvas only
+  `request`s one and sets the system icon as the fallback; `cursors::apply` at the end of `App::ui` sets the bitmap only
+  if that icon is still the final one – whatever sets another pointer later wins. `Tool::cursor_at` / `cursor_picture` get a
+  `CursorContext` (place, scale, document, text, button held).
 - **Typing only upright** (`app/rotateview.rs`): egui's `TextEdit` cannot draw turned text, so in a turned view a
   form text-field draft is cancelled and a text box being typed is finished every frame, with the status message
   `view.rotate.upright_to_type`; check boxes, radio buttons and lists work through the mapped rects.
 - Commands `view.rotate_view_cw` (Ctrl+Shift+Plus), `view.rotate_view_ccw` (Ctrl+Shift+Minus),
   `view.rotate_view_reset` in `group.rotate_view`; the shortcut loop consumes them before egui's own UI zoom
-  (Ctrl+Plus / Minus, run at the end of the frame, ignores an extra Shift) can see them. On layouts with an unshifted
-  `+` the main-row key arrives as `Num1` and is taken by Ctrl+1 – issue #162.
+  (Ctrl+Plus / Minus, run at the end of the frame, ignores an extra Shift) can see them. Layouts with an unshifted
+  `+`: `src/keylayout.rs` (#162, see *Shortcuts*).
 
 ## Full screen and presentation (issue #116)
 
@@ -1741,6 +1757,10 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   (pure mapping, black / white screen, auto-advance and wheel accumulation in `src/presentation.rs`); the viewer reads
   one `presenting` flag that skips its key / wheel block, locks editing and does not call `canvas::tool_layer`.
   `Config::presentation_advance_secs` (0 = off).
+- **Edges of a presentation** (#164): `presentation::view_command_applies` stops every zoom / view command in the functions of
+  `viewmode.rs` that write the settings (Preferences uses the `*_chosen` variants). `presentation::Wheel` counts raw
+  `MouseWheel` events: one page per notch, touchpad points add up. A window inside the main window (a layer of order
+  `Middle`, `windows_shield_keys`) keeps the keys; the loupe only Esc; clicks and the wheel on the page still turn it.
 - **Esc** leaves at the end of the frame only if nobody consumed it and no popup / text edit had it; tool windows
   (`native_window.rs`) now consume the Esc they act on. In a presentation `presentation_keys` takes Esc (leaves at
   once) and Delete (ignored) first, so the comment / text box handlers later in the frame cannot drop or delete a
