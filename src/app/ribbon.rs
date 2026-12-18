@@ -277,6 +277,19 @@ fn small_cell_rect(origin: egui::Pos2, n: usize) -> egui::Rect {
     )
 }
 
+/// The button for screen readers: a toggle button only when the command is a state (a tool, a view
+/// mode), a plain button otherwise.
+fn button_info(c: &Command, state: &commands::CommandState) -> egui::WidgetInfo {
+    let enabled = (c.enabled)(state);
+    let label = t!(c.label);
+    match c.checked {
+        Some(checked) => {
+            egui::WidgetInfo::selected(egui::Role::Button, enabled, checked(state), label)
+        }
+        None => egui::WidgetInfo::labeled(egui::Role::Button, enabled, label),
+    }
+}
+
 /// What the two kinds of buttons share once they have their place: the tooltip (label, shortcut,
 /// why it is disabled), the accessible name, the frame (checked fill, hover, focus). Returns the
 /// response and the colour of the icon and the text.
@@ -290,11 +303,8 @@ fn button_look(
 ) -> (egui::Response, egui::Color32) {
     let enabled = (c.enabled)(state);
     let checked = c.checked.is_some_and(|f| f(state));
-    let label = t!(c.label);
     // The button is drawn by hand, so egui does not know it is a button: tell it (screen readers).
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, enabled, checked, label.clone())
-    });
+    response.widget_info(|| button_info(c, state));
     let response = response.on_hover_text(tip);
     let visuals = ui.style().interact(&response);
     if checked {
@@ -413,6 +423,16 @@ fn fit_label_width(mut rows_at: impl FnMut(f32) -> usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_command_with_a_state_is_a_toggle_button() {
+        let state = commands::CommandState::default();
+        for c in commands::COMMANDS {
+            let info = button_info(c, &state);
+            assert_eq!(info.selected.is_some(), c.checked.is_some(), "{}", c.id);
+            assert_eq!(info.label, Some(t!(c.label)), "{}", c.id);
+        }
+    }
 
     #[test]
     fn a_short_label_keeps_the_normal_width() {
