@@ -29,6 +29,9 @@ impl ShortcutsDialog {
 /// cancels the capture.
 fn pressed(ui: &egui::Ui) -> Option<Option<KeyboardShortcut>> {
     ui.input_mut(|i| {
+        // As on a US layout the capture records Ctrl+Shift+Plus for the main-row `+` key (#162);
+        // a combination that is taken is not an exception here.
+        crate::keylayout::rewrite(&mut i.events, crate::keylayout::system_aliases, |_| false);
         let found = i.events.iter().find_map(|e| match e {
             // Ctrl / Shift / Alt pressed first come as keys of their own: wait for the real key.
             egui::Event::Key {

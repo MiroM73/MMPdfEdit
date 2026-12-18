@@ -66,7 +66,7 @@ The split is not kept when the program is closed.
 ## Rotate View (issue #113)
 
 View → Rotate View → *Rotate View Clockwise* (Ctrl+Shift+Plus) / *Counterclockwise* (Ctrl+Shift+Minus)
-turns the display of the document by 90°, for a sideways scan; *Reset View Rotation* turns it back. Only
+turns the display of the document by 90° (the keypad keys and the main-row `+` / `-` keys work, also on layouts such as Slovak where those need no Shift), for a sideways scan; *Reset View Rotation* turns it back. Only
 the view turns: the file, printing, the thumbnails and Organize → Rotate Pages are not affected. Every
 document keeps its own turn (also in the session); a new document starts upright. All tools, the text
 selection, Find, links, comments, Snapshot, the Zoom tool and the loupe work on the turned pages; in the

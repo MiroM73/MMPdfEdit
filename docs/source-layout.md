@@ -39,6 +39,7 @@ The files of `src/` and the conventions of the code.
 | `src/session.rs`, `src/instance.rs` | `session.json` (open tabs, crash flag); single instance (loopback TCP + token) |
 | `src/cli.rs`, `src/cliprint.rs`, `src/console.rs`, `src/fileassoc.rs`, `src/app/dialogs/assoc.rs` | command line parser (tested), silent `--print`, console output, `.pdf` file association (registry) and its window |
 | `src/modal.rs` | the system's file and message dialogs: the only place that shows them (#151) |
+| `src/keylayout.rs` | Ctrl+Shift+Plus / Minus with the main-row `+` / `-` keys of layouts without Shift (#162): the layout query (Win32) and the pure event rewrite |
 | `src/elevation.rs` | is the program running as administrator (warning in the status bar) |
 | `src/commands.rs` | command registry (ribbon, shortcuts) |
 | `src/tools.rs`, `src/app/canvas.rs` | the `Tool` trait, Hand, Select Text, Typewriter; `tools/comments.rs` the markup tools (Highlight, Underline, Strikeout), Sticky Note and the menu of a comment on the page; pointer events in page coordinates, menu and overlay of the active tool |

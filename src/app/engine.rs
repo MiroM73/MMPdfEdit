@@ -224,12 +224,23 @@ impl App {
         if self.shortcuts_dlg.capturing() {
             return;
         }
+        let effective = crate::shortcuts::current();
+        // The main-row `+` / `-` keys of layouts that type them without Shift (#162).
+        ctx.input_mut(|i| {
+            crate::keylayout::rewrite(&mut i.events, crate::keylayout::system_aliases, |key| {
+                effective
+                    .owner(&egui::KeyboardShortcut::new(
+                        crate::keylayout::ctrl_shift(),
+                        key,
+                    ))
+                    .is_some()
+            })
+        });
         let state = self.command_state();
         // Keys a text field uses itself stay with it (and are not consumed, or it never sees them).
         let typing = ctx.text_edit_focused();
         // A shortcut also matches with an extra Shift: those with Shift are asked first, or
         // Ctrl+Shift+S would be taken by Ctrl+S.
-        let effective = crate::shortcuts::current();
         let shifted =
             |c: &&commands::Command| effective.get(c).is_some_and(|(s, _)| s.modifiers.shift);
         let all = || commands::COMMANDS.iter();
