@@ -245,7 +245,7 @@ fn location_row(ui: &mut egui::Ui, label: &str, location: &str) -> LocationRow {
         text: egui::Rect::NOTHING,
         button: egui::Rect::NOTHING,
     };
-    ui.horizontal(|ui| {
+    ui.horizontal_top(|ui| {
         let font = egui::TextStyle::Button.resolve(ui.style());
         let glyph = ui.fonts_mut(|f| {
             f.layout_no_wrap("📂".into(), font, egui::Color32::PLACEHOLDER)
@@ -282,6 +282,8 @@ mod tests {
         title: egui::Rect,
         location: egui::Rect,
         button: egui::Rect,
+        /// The value of the row below the location.
+        below: egui::Rect,
         grid: egui::Rect,
         line: f32,
     }
@@ -298,11 +300,11 @@ mod tests {
                 ..Default::default()
             };
             let mut output = ctx.run_ui(input, |ui| {
-                let (mut t, mut l) = (egui::Rect::NOTHING, None);
+                let (mut t, mut l, mut below) = (egui::Rect::NOTHING, None, egui::Rect::NOTHING);
                 props_grid(ui, |ui| {
                     t = row(ui, "Title", title);
                     l = Some(location_row(ui, "Location", path));
-                    row(ui, "Pages", "12");
+                    below = row(ui, "Pages", "12");
                 });
                 let l = l.unwrap();
                 let line = ui.text_style_height(&egui::TextStyle::Body);
@@ -310,6 +312,7 @@ mod tests {
                     title: t,
                     location: l.text,
                     button: l.button,
+                    below,
                     grid: ui.min_rect(),
                     line,
                 });
@@ -330,9 +333,13 @@ mod tests {
         let narrow = run(&ctx, 350.0, PATH, TITLE);
         let wide_again = run(&ctx, 700.0, PATH, TITLE);
         for (m, width) in [(&wide, 700.0), (&narrow, 350.0), (&wide_again, 700.0)] {
-            eprintln!(
-                "width {width}: title {:?} location {:?} button {:?} grid {:?}",
-                m.title, m.location, m.button, m.grid
+            // The rows do not overlap.
+            assert!(
+                m.title.bottom() <= m.location.top() && m.location.bottom() <= m.below.top(),
+                "title {:?} location {:?} below {:?}",
+                m.title,
+                m.location,
+                m.below
             );
             // Everything stays inside the window, the button next to the path.
             assert!(m.grid.right() <= width + 0.5, "grid {:?}", m.grid);
