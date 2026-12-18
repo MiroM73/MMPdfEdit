@@ -310,6 +310,13 @@ HDC printing and page handles).
   (a key a text field needs works only as `Viewer`). `check` / `assign` refuse a taken shortcut (`Refused::Taken`
   names the other command) and reserved keys (Esc, a lone Ctrl / Shift / Alt / Windows key – egui 0.37 reports those
   as key presses of their own, `is_modifier_key`).
+- **Main-row `+` / `-` without Shift** (#162, `src/keylayout.rs`): egui reports the character of the shifted key or, when
+  it has no egui key, the US position, so on a Slovak layout Ctrl+Shift+`+` arrives as `Num1` and Ctrl+Shift+`-` as
+  `Slash`. `rewrite` turns such events into `Plus` / `Minus` before the shortcuts are matched (and in the capture of the
+  shortcuts window). Which physical key types `+` / `-` without Shift is asked from Windows (`VkKeyScanExW`,
+  `MapVirtualKeyExW`) only when a Ctrl+Shift key press is there. A command that has exactly the pressed combination
+  wins. Ctrl+Shift+digit stays a way to Ctrl+digit: digits need Shift on that layout. Limit: Ctrl+Shift + keypad `/`
+  cannot be told from the Slovak `-` key.
 - **Keyboard Shortcuts window** (`app/dialogs/shortcuts.rs`, Help → *Keyboard Shortcuts…*, a `ToolWindow`,
   `Config::shortcuts_window`): search box (`matches` on tab, command, shortcut), the table from `shortcuts::rows`
   (every command once, test), *Change…* captures the next key press with its modifiers (modifier keys alone are

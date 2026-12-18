@@ -232,7 +232,7 @@ Moved here from phase 10 by the owner (2026-12-17): the program is built for one
 |-------|-------|------|----------|---------|--------|
 | 1 | #130 | Move a tab into its own window (detach / attach, Move to New Window) and New Window for the same document (from #114) | one process with several OS windows: per-window state in a `WindowState` (one instance first, no behaviour change), then Move to New Window, then drag out / in; keys per window; session per window | **yes – process model, step 1 estimate** | open |
 
-Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it), #145 (Merge carries links, form fields and page labels), #146 (Insert / Replace Pages ignore the permissions of the source file).
+Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it), #145 (Merge carries links, form fields and page labels), #146 (Insert / Replace Pages ignore the permissions of the source file; done 2026-12-18), #166 (offer the owner password of such a source file).
 
 ## Later / ideas (no issue yet)
 - Accessibility: document language, tag check, reading order, read aloud (Windows speech); accessibility of the program itself.

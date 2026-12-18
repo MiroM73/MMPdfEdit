@@ -156,4 +156,6 @@ whose permissions do not allow changing its pages cannot be merged.
   refusal a **Password** field appears; a wrong password says so. The password goes only to the reading thread, is not
   saved or logged, and is forgotten when the window is closed or another file is chosen.
 - An encrypted file whose permissions do not allow changing the document (*assemble*) refuses the commands.
+- A **source file** whose permissions do not allow it (*assemble*) is refused by Insert Pages and Replace Pages with a
+  message, as Split Document and Merge Files do (#146). Its owner password cannot be entered there yet (#166).
 - While a print job of the document runs, the pages cannot be changed.
