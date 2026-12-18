@@ -108,7 +108,7 @@ HDC printing and page handles).
   stopped). Tests and
   `--print` do not turn the check on. Left open: a share that goes down between the check and the open.
   Tests use `pdf/mock.rs` (no DLL); `pdfium.rs` has one real-engine test that skips itself without the DLL.
-- **Commands** (`src/commands.rs`): `COMMANDS` is the single list (id, label key, icon, ribbon tab + group,
+- **Commands** (`src/commands/`): `COMMANDS` is the single list, joined from the files of the folder (its order is behaviour, a test keeps it) (id, label key, icon, ribbon tab + group,
   shortcut, enabled predicate, `Action`). The ribbon (`app/ribbon.rs`, #5) and the keyboard
   shortcuts (`app/engine.rs`) are generated from it (the menu bar was removed); the shortcuts window
   will be generated from it later.
@@ -117,7 +117,7 @@ HDC printing and page handles).
   always work, `Viewer` ones (keys a text field uses itself: PageUp / PageDown, Ctrl+Home / End; set with
   `.viewer()` on the table row) are skipped without being consumed while `ctx.text_edit_focused()`. The test
   `text_field_shortcuts_are_viewer_scoped` (`text_field_uses`) fails when a new command takes such a key as `Global`.
-- **Tools** (`src/tools.rs`, routed since #32): the active `Tool` (`Config::tool`, kept in `App::tools`, an
+- **Tools** (`src/tools.rs` the trait, `src/tools/` each tool, routed since #32): the active `Tool` (`Config::tool`, kept in `App::tools`, an
   unknown id = Hand) says whether a drag scrolls the pages (`drag_scrolls`: the canvas then only senses hover
   and the tool gets no events), its cursor, whether it works with the text (`uses_text`: page text is fetched
   and Ctrl+C copies the selection), its right-click menu (`menu_at` / `menu`) and an overlay. `app/canvas.rs`
@@ -208,7 +208,7 @@ HDC printing and page handles).
 
 ## Document tabs, session, single instance (issue #4)
 
-- **Tabs** (`app/document.rs`, `app/tabs.rs`): `App::tabs: Vec<DocTab>` + `active`. A `DocTab` holds the path,
+- **Tabs** (`app/document.rs`, `app/tabs/`): `App::tabs: Vec<DocTab>` + `active`. A `DocTab` holds the path,
   the zoom of that document, the page to go to, and `doc: Option<DocView>`; without a `doc` the tab is being
   opened (`opening`), waits for its first activation (restored session) or has an `error` (the viewer then
   shows the message and an *Open again* button). The strip: click selects, middle click / x closes, drag
@@ -446,7 +446,7 @@ HDC printing and page handles).
   above) decides the drag: Hand scrolls the page, Select Text selects (`ScrollSource::drag` Never, content
   with `Sense::click_and_drag`). Find: Ctrl+F (bar under the tabs, focus in the box), Enter / Shift+Enter, F3 / Shift+F3, Esc closes
   (and clears the hits), "n of m" count (`m+` while running), match-case option (`Config::find_match_case`).
-- **Selection and copy (#33, `tools.rs`, `app/selection.rs`):** `Selection { anchor, head }` of `TextPos { page,
+- **Selection and copy (#33, `tools/select_text.rs`, `app/selection.rs`):** `Selection { anchor, head }` of `TextPos { page,
   index }`, both ends included, in either order; `range_on(page)` is the one place that says which characters of
   a page are selected (painting, menu, copy). `PAGE_END` (`usize::MAX`) stands for the last character, so
   *Select All* (Ctrl+A) and *Select Page* (Ctrl+Shift+A, listed first in the registry because a shortcut without
@@ -926,14 +926,14 @@ The user's view is in `docs/saving.md`.
   The UI then updates the tab (`path`, `lexical`, `canonical`), recent files, `edit.stamp` and the session, and tells
   the service (`PdfService::relocated`). Blocked (with a hint) when the document has unsaved changes, is recovered,
   saved, printed or not open yet (`relocate_blocked`); `DocTab::relocating` guards the time in between.
-  **#92 additions:** *Close Other Tabs / to the Right* are `App::request_close_tabs` (`saving.rs`, `Then::CloseTabs`
+  **#92 additions:** *Close Other Tabs / to the Right* are `App::request_close_tabs` (`saving/closing.rs`, `Then::CloseTabs`
   through the same `Closing` machinery as closing the window, the clicked tab is re-activated afterwards; refused while
   another closing question is open). *Tab Title Style* is `tabs::TitleStyle` + `tab_label` (`Config::tab_title`).
   *Copy File* / *Move to Trash* live in `shellfile.rs` (`CF_HDROP` block, `SHFileOperationW` with
   `FOF_ALLOWUNDO | FOF_WANTNUKEWARNING`; 64-bit Windows only, stubs elsewhere). Trash closes the tab, sends
   `Request::Release` (answered by `Response::Released` after the worker closed the document) and only then moves the file
   (`App::trashing`); on failure the file is opened again.
-- **Tab drag** (#86, `app/tabs.rs`): `TabDrag` is made when a drag starts, from the tab rectangles of the last frame
+- **Tab drag** (#86, `app/tabs/strip.rs`): `TabDrag` is made when a drag starts, from the tab rectangles of the last frame
   (`App::tab_rects`, nothing shifted yet). `drag_target` (pure) counts the other tabs whose middle is left of the pointer;
   a gap of the held tab's width is opened before the tab at that index, every gap width animated with
   `animate_value_with_time` (0.12 s; 0 when `Config::animations` is off or `motion::system_reduces_motion()` – Windows
@@ -951,7 +951,7 @@ The user's view is in `docs/saving.md`.
   tab when written (the one-tab-per-file rule stays). **Properties** (`PdfBackend::properties`, `Response::Properties`)
   reads the Info entries, version and file size on the worker; dates through `fileinfo::pdf_date_text`; read-only
   (editing: #91). Open folder uses `explorer /select,"<path>"` through `raw_arg` (quoting by hand).
-- **Closing** (`app/saving.rs`, `dialogs/unsaved.rs`): `request_close_tab` is for the user's paths, `close_tab`
+- **Closing** (`app/saving/closing.rs`, `dialogs/unsaved.rs`): `request_close_tab` is for the user's paths, `close_tab`
   stays for internal ones (tabs without a document). `guard_window_close` (in `App::logic`, so it also runs for a
   minimized window, #148) cancels the viewport's close request while something is unsaved or being written; the updater restarts through the same flow. `advance_closing`
   asks about one document at a time and waits for its write. The question is always on top: a native window
@@ -1103,7 +1103,7 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   of the result; `finish` writes a flat `/Pages` root, catalog and outline. Insert Pages' limits apply (#145).
 - `splitmerge.rs` adds the files (targets, progress + cancel flag, messages) for the window and the CLI
   (`cliconvert.rs`; neither path starts the PDF worker).
-- **GUI:** a split is a `Job` of `app/saving.rs` with `derive.split`, so it gets the document as shown (the
+- **GUI:** a split is a `Job` of `app/saving/` with `derive.split`, so it gets the document as shown (the
   worker's `Snapshot`) like Extract Pages; its thread asks about signatures and existing files through
   `CopyEvent`. `app/dialogs/merge.rs` has its own threads (page count per file, then the merge) and never touches
   the worker. Files dropped while the Merge window is embedded go to it (`handle_dropped_files`): Windows gives
@@ -1137,7 +1137,7 @@ reachable from `/Fields`; `Names` / `Nums` are not lists (their pairs stay pairs
 element below it is (`dead_structure` / `element_is_gone`, #74): bottom-up with the page inherited from the element
 above, every child visited (one that stays must not hide the others), memoised per element, depth-capped; an element
 with a marked-content reference on a kept page stays with its `/ActualText` / `/Alt`.
-`app/saving.rs`: a `Job` with `derive` is not a save: after the worker's `Snapshot` (base + tail + the password
+`app/saving/copies.rs`: a `Job` with `derive` is not a save: after the worker's `Snapshot` (base + tail + the password
 of an encrypted file, `Secret` with a redacted `Debug`; a document that was never edited carries its path and
 stamp instead, and the thread reads the file – never the PDF worker) a thread concatenates, cleans and writes the new file with `save::write`
 (`Content::Bytes`), the tab, its path and its unsaved state stay untouched. The tests search the bytes **and every
@@ -1654,7 +1654,7 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   (`parse::annotation`) and adds it with `apply`; only what is understood fully; parents before replies;
   names already there skipped. `EditOp::Import` is one history step. A box whose font is missing gets the
   style font of the typewriter.
-- Export, summary and flattened copy are **copies** (`app/saving.rs`, `app/comment_files.rs::CopyOutput`):
+- Export, summary and flattened copy are **copies** (`app/saving/copies.rs`, `app/comment_files.rs::CopyOutput`):
   made on a thread from the snapshot with the changes not saved, so the open document is untouched.
 - `pdf/edit/flatten_comments.rs`: called by `rewrite(.., flatten_comments)`. The appearance picked by `/AS`
   is placed by the rule of the specification (`BBox`×`Matrix` fitted to `/Rect`), `NoRotate` turned back on a
@@ -1804,7 +1804,10 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   focused_slot, other }>` holds the second one. Moving the focus swaps them, so every command that used `doc.view`
   (navigation, zoom, page box, Find reveal, links, Back / Forward, bookmarks, thumbnails, the session zoom) acts on the
   focused view without changes. The focus moves at the start of the frame to the half under a button press, wheel or
-  pinch (not over a menu or window), so the click belongs to the newly focused view.
+  pinch (not over a menu or window), so the click belongs to the newly focused view. Only raw wheel events count
+  (`splitview::takes_focus`, #165): the smoothed scroll coasts on and would take the focus when the pointer crosses over.
+- **Loupe**: `ViewState::hover_pass` is the egui pass the hover was set in; `DocView::hovered_place` gives the place and the
+  zoom of the half hovered last, so the loupe works in either half without moving the focus (#165).
 - **Drawing** (`app/viewport.rs` `show_view`, `app/viewer.rs` coordinates): the other view is swapped into
   `doc.view` while it is drawn, so `view_rect`, `hover`, `view_centre`, `top` land in it; scroll-area id
   `("document", id, slot)`. Pending tiles are cancelled once per frame against the **union** of both views' wanted
