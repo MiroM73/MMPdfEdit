@@ -142,6 +142,13 @@ pub enum TreeOp {
         after: Option<Vec<usize>>,
         node: OutlineNode,
     },
+    /// A new bookmark that becomes the one at `path` (the others from there on move down); the
+    /// parent is opened so it can be seen. Used when the place follows from where the bookmark
+    /// leads (#140).
+    Insert {
+        path: Vec<usize>,
+        node: OutlineNode,
+    },
     /// A new bookmark as the last child of `parent`.
     AddChild {
         parent: Vec<usize>,
@@ -206,6 +213,20 @@ pub fn apply(tree: &[OutlineNode], op: &TreeOp) -> Option<Edited> {
                     at
                 }
             }
+        }
+        TreeOp::Insert { path, node } => {
+            let mut node = node.clone();
+            node.title = clean_title(&node.title);
+            let (&index, parent) = path.split_last()?;
+            if !parent.is_empty() {
+                node_at_mut(&mut t, parent)?.open = true;
+            }
+            let list = list_mut(&mut t, parent)?;
+            if index > list.len() {
+                return None;
+            }
+            list.insert(index, node);
+            path.clone()
         }
         TreeOp::AddChild { parent, node } => {
             let mut node = node.clone();
@@ -412,6 +433,36 @@ mod tests {
 
     fn run(op: TreeOp) -> Option<(String, Vec<usize>)> {
         apply(&tree(), &op).map(|(t, at)| (titles(&t), at))
+    }
+
+    #[test]
+    fn inserting_at_a_path() {
+        let node = || OutlineNode::new("New", OutlineTarget::None);
+        let at = |path: Vec<usize>| run(TreeOp::Insert { path, node: node() });
+        assert_eq!(at(vec![0]), Some(("New A(a1 a2) B C".into(), vec![0])));
+        assert_eq!(at(vec![3]), Some(("A(a1 a2) B C New".into(), vec![3])));
+        assert_eq!(
+            at(vec![0, 0]),
+            Some(("A(New a1 a2) B C".into(), vec![0, 0]))
+        );
+        assert_eq!(
+            at(vec![0, 2]),
+            Some(("A(a1 a2 New) B C".into(), vec![0, 2]))
+        );
+        assert_eq!(at(vec![4]), None);
+        assert_eq!(at(vec![1, 0]).map(|r| r.1), Some(vec![1, 0]));
+        assert_eq!(at(vec![5, 0]), None);
+        // The parent is opened, the title cleaned.
+        let (t, _) = apply(
+            &tree(),
+            &TreeOp::Insert {
+                path: vec![0, 0],
+                node: OutlineNode::new(" a \n b ", OutlineTarget::None),
+            },
+        )
+        .unwrap();
+        assert!(t[0].open);
+        assert_eq!(t[0].children[0].title, "a b");
     }
 
     #[test]

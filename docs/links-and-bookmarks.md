@@ -39,6 +39,7 @@ The Bookmarks pane (F4) edits the outline of the document. Every change is one s
 | What | How |
 |------|-----|
 | **Add** a bookmark for the place in view | Bookmarks → *Add Bookmark* (Ctrl+Shift+B), the `+` button of the pane, the page menu (right click on a page) or *Add Bookmark* in the empty pane. It comes after the selected bookmark (at the end when none is selected) and its title is ready to be typed |
+| a bookmark from **selected text** (#140) | right click the selected text → *Add Bookmark*. The title is the text (lines and repeated blanks become one space, a long text is cut at a word), it leads to the top of the first selected line, and it is put **among the existing bookmarks by that place**: it follows the last bookmark (in the order of the list) that leads to the selection or before it, as its first child when that bookmark has children, else as its next sibling; before every bookmark it becomes the first one. The Bookmarks pane is shown, the new bookmark selected and its title ready to be changed. The selection stays; one Undo step removes the bookmark. Grayed while the document is printed or its pages must not be changed; not offered when copying is forbidden |
 | a **child** bookmark | right click a bookmark → *Add Child Bookmark* |
 | **Rename** | double click, F2 or right click → *Rename*; Enter or a click elsewhere keeps the title, Esc cancels |
 | **Delete** | Delete key (pointer over the pane) or right click → *Delete* (its children go with it) |

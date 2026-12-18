@@ -29,6 +29,8 @@ const COPY_WINDOW: usize = 64;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::app) enum Purpose {
     Clipboard,
+    /// A bookmark from the selected text (#140).
+    Bookmark,
     Mark(MarkupKind, [u8; 3]),
 }
 
@@ -251,11 +253,78 @@ impl App {
                 let text = job.text();
                 self.finish_copy(ctx, text, job.failed);
             }
+            Purpose::Bookmark => {
+                let text = job.text();
+                let start = job.selection.ordered().0.page;
+                let rects = job.rects();
+                self.finish_bookmark(ctx, doc, text, start, &rects);
+            }
             Purpose::Mark(kind, color) => {
                 let rects = job.rects();
                 self.finish_mark(doc, rects, kind, color, job.failed);
             }
         }
+    }
+
+    /// Add Bookmark in the menu of the selected text (#140): a bookmark titled with the text,
+    /// leading to the top of its first line, put among the others by that place. The text comes
+    /// at once when its pages are known, else from the worker like a copy; the selection stays.
+    /// Not when copying is forbidden (the title would be the text).
+    pub(in crate::app) fn start_bookmark_from_selection(&mut self, ctx: &egui::Context) {
+        let Some(doc) = self.doc() else {
+            return;
+        };
+        if doc.copy_denied {
+            self.info(t!("status.copy_denied"));
+            return;
+        }
+        let Some(selection) = doc.selection else {
+            return;
+        };
+        let (id, pages) = (doc.id, doc.pages.len());
+        let start = selection.ordered().0.page;
+        if let (Some(text), Some(rects)) = (doc.known_selected_text(), doc.known_selected_rects()) {
+            self.finish_bookmark(ctx, id, text, start, &rects);
+            return;
+        }
+        if let Some(mut old) = self.copy_job.take() {
+            old.cancel();
+        }
+        self.next_copy += 1;
+        let job = CopyJob::new(self.next_copy, id, selection, pages, Purpose::Bookmark);
+        if let Some(mut job) = job {
+            job.send(&self.pdf);
+            self.info(t!("status.copying", done = 0, total = job.total()));
+            self.copy_job = Some(job);
+        }
+    }
+
+    /// The text and the lines of a selection are known: the bookmark is requested for the top
+    /// of the first line (`start` is the page the selection begins on, for text without lines).
+    fn finish_bookmark(
+        &mut self,
+        ctx: &egui::Context,
+        doc: DocId,
+        text: String,
+        start: usize,
+        rects: &[(usize, Vec<TextLine>)],
+    ) {
+        let Some(view) = self.doc().filter(|d| d.id == doc) else {
+            return;
+        };
+        let (page, y) = rects
+            .iter()
+            .find_map(|(page, lines)| lines.first().map(|l| (*page, l.rect.y0)))
+            .unwrap_or((start, 0.0));
+        let height = view.pages.get(page).map_or(f32::MAX, |p| p.height);
+        let title = crate::panes::bookmarks_edit::title_from_text(&text, &t!("bookmarks.untitled"));
+        let request = crate::panes::bookmarks_edit::BookmarkRequest::AddAt {
+            title,
+            page,
+            y: y.clamp(0.0, height),
+        };
+        self.status_info = None;
+        self.bookmark_request(ctx, request);
     }
 
     /// Marks the selected text of the active document (Highlight, Underline, Strikeout): at once

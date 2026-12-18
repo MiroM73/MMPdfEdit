@@ -20,6 +20,14 @@ pub enum BookmarkRequest {
         after: Option<Vec<usize>>,
         child: bool,
     },
+    /// A new bookmark made from selected text (#140): the title is the text, it leads to `y`
+    /// (view points from the top) of `page` (0-based, as shown) and is put among the others by
+    /// that place ([`place_for`]).
+    AddAt {
+        title: String,
+        page: usize,
+        y: f32,
+    },
     /// The bookmark at `path` leads to the place in view now.
     SetHere {
         path: Vec<usize>,
@@ -88,6 +96,70 @@ pub fn path_of(items: &[OutlineItem], id: usize) -> Option<Vec<usize>> {
     }
     let mut path = Vec::new();
     go(items, id, &mut 0, &mut path).then_some(path)
+}
+
+/// The longest title made from selected text; longer text is cut at a word.
+pub const SELECTION_TITLE_MAX: usize = 200;
+
+/// The title of a bookmark made from selected text: lines and repeated blanks become one space;
+/// a long text is cut on a word boundary (with `…`); nothing left gives `untitled`.
+pub fn title_from_text(text: &str, untitled: &str) -> String {
+    let one = crate::pdf::edit::outline::clean_title(text);
+    if one.is_empty() {
+        return untitled.to_owned();
+    }
+    if one.chars().count() <= SELECTION_TITLE_MAX {
+        return one;
+    }
+    let head: String = one.chars().take(SELECTION_TITLE_MAX).collect();
+    // Whole words only, unless the text is one long word.
+    let cut = match head.rfind(' ') {
+        Some(i) if i > 0 => &head[..i],
+        _ => &head[..],
+    };
+    format!("{}…", cut.trim_end())
+}
+
+/// Where a new bookmark for the place `y` (view points from the top) of `page` goes (#140): the
+/// path it is inserted at. The last bookmark in the order of the list that leads to the place or
+/// before it (page, then height; a bookmark without a height leads to the top of its page) is
+/// taken: when the next one in the list is its child, the new one becomes its first child,
+/// otherwise its next sibling; when there is none, the new one is the first of the list.
+/// Bookmarks without a page are skipped, the list need not be sorted.
+pub fn place_for(items: &[OutlineItem], page: usize, y: f32) -> Vec<usize> {
+    fn go(
+        items: &[OutlineItem],
+        (page, y): (usize, f32),
+        path: &mut Vec<usize>,
+        best: &mut Option<(Vec<usize>, bool)>,
+    ) {
+        for (i, item) in items.iter().enumerate() {
+            path.push(i);
+            if let Some(p) = item.page {
+                let top = item.top.unwrap_or(0.0).max(0.0);
+                if p < page || (p == page && top <= y) {
+                    *best = Some((path.clone(), !item.children.is_empty()));
+                }
+            }
+            go(&item.children, (page, y), path, best);
+            path.pop();
+        }
+    }
+    let mut best = None;
+    go(items, (page, y), &mut Vec::new(), &mut best);
+    match best {
+        None => vec![0],
+        Some((mut path, true)) => {
+            path.push(0);
+            path
+        }
+        Some((mut path, false)) => {
+            if let Some(last) = path.last_mut() {
+                *last += 1;
+            }
+            path
+        }
+    }
 }
 
 /// The pre-order id of the bookmark at `path`.
@@ -394,6 +466,114 @@ mod tests {
         other = nodes;
         other[1].title = "C".into();
         assert!(!same_shape(&other, &items()));
+    }
+
+    fn at(
+        title: &str,
+        page: Option<usize>,
+        top: Option<f32>,
+        children: Vec<OutlineItem>,
+    ) -> OutlineItem {
+        OutlineItem {
+            title: title.into(),
+            page,
+            top,
+            children,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_new_bookmark_is_placed_by_where_it_leads() {
+        // No bookmarks: the first of the list.
+        assert_eq!(place_for(&[], 3, 10.0), vec![0]);
+        // Chapter 1 (page 5), Chapter 2 (page 30), 0-based pages 4 and 29.
+        let flat = vec![
+            at("1", Some(4), None, vec![]),
+            at("2", Some(29), None, vec![]),
+        ];
+        assert_eq!(place_for(&flat, 2, 0.0), vec![0], "before the first");
+        assert_eq!(place_for(&flat, 11, 300.0), vec![1], "between two");
+        assert_eq!(place_for(&flat, 40, 0.0), vec![2], "after the last");
+        // Equal page: the height decides, equal height counts as "before the selection".
+        let heights = vec![
+            at("a", Some(4), Some(100.0), vec![]),
+            at("b", Some(4), Some(300.0), vec![]),
+        ];
+        assert_eq!(place_for(&heights, 4, 50.0), vec![0]);
+        assert_eq!(place_for(&heights, 4, 100.0), vec![1]);
+        assert_eq!(place_for(&heights, 4, 200.0), vec![1]);
+        assert_eq!(place_for(&heights, 4, 300.0), vec![2]);
+        // A bookmark without a height leads to the top of its page.
+        assert_eq!(place_for(&flat, 4, 0.0), vec![1]);
+    }
+
+    #[test]
+    fn a_new_bookmark_goes_into_nested_lists() {
+        // 1(1.1 1.2(1.2.1)) 2
+        let tree = vec![
+            at(
+                "1",
+                Some(0),
+                None,
+                vec![
+                    at("1.1", Some(1), None, vec![]),
+                    at(
+                        "1.2",
+                        Some(5),
+                        None,
+                        vec![at("1.2.1", Some(6), None, vec![])],
+                    ),
+                ],
+            ),
+            at("2", Some(10), None, vec![]),
+        ];
+        assert_eq!(place_for(&tree, 0, 50.0), vec![0, 0], "first child of 1");
+        assert_eq!(place_for(&tree, 3, 0.0), vec![0, 1], "next sibling of 1.1");
+        assert_eq!(
+            place_for(&tree, 5, 20.0),
+            vec![0, 1, 0],
+            "first child of 1.2"
+        );
+        assert_eq!(
+            place_for(&tree, 8, 0.0),
+            vec![0, 1, 1],
+            "end of a nested list"
+        );
+        assert_eq!(place_for(&tree, 12, 0.0), vec![2], "after the last");
+    }
+
+    #[test]
+    fn bookmarks_without_a_page_are_skipped_and_the_last_one_in_list_order_wins() {
+        let tree = vec![
+            at("late", Some(20), None, vec![]),
+            at("none", None, None, vec![]),
+            at("early", Some(2), None, vec![]),
+            at("web", None, None, vec![]),
+        ];
+        // Unsorted: "early" is the last in the list that leads before page 5.
+        assert_eq!(place_for(&tree, 5, 0.0), vec![3]);
+        // Only "late" and "early" count: before everything gives the first of the list.
+        assert_eq!(place_for(&tree, 0, 0.0), vec![0]);
+        let only_none = vec![at("n", None, None, vec![])];
+        assert_eq!(place_for(&only_none, 5, 0.0), vec![0]);
+    }
+
+    #[test]
+    fn the_title_of_a_selection_is_one_short_line() {
+        assert_eq!(
+            title_from_text("  1.  Intro\n duction \t", "New"),
+            "1. Intro duction"
+        );
+        assert_eq!(title_from_text(" \n\t ", "New"), "New");
+        let words = "word ".repeat(100);
+        let title = title_from_text(&words, "New");
+        assert!(title.ends_with("word…") && title.chars().count() <= SELECTION_TITLE_MAX + 1);
+        let long = "x".repeat(500);
+        assert_eq!(
+            title_from_text(&long, "New").chars().count(),
+            SELECTION_TITLE_MAX + 1
+        );
     }
 
     #[test]

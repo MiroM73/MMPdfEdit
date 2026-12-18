@@ -262,6 +262,7 @@ impl App {
     fn run_tool_action(&mut self, ctx: &egui::Context, action: tools::ToolAction) {
         match action {
             tools::ToolAction::Copy => self.start_copy(ctx),
+            tools::ToolAction::AddBookmark => self.start_bookmark_from_selection(ctx),
             tools::ToolAction::Clip(key, op) => self.clip_op(ctx, key, op),
             tools::ToolAction::PasteAt(at) => self.paste_clip(Some(at)),
             tools::ToolAction::SaveAttachment(key) => self.save_attachment(ctx, key),

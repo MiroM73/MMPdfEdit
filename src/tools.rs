@@ -191,6 +191,8 @@ pub enum ToolAction {
     PickListed(PagePos),
     /// Copy the selection, as Ctrl+C does.
     Copy,
+    /// A bookmark from the selected text, placed by where the text is (#140).
+    AddBookmark,
     /// An entry of the menu of a comment (#101).
     Clip(AnnotKey, ClipOp),
     /// Paste, chosen in the page menu at this point.
@@ -645,12 +647,24 @@ impl Tool for SelectTextTool {
         })
     }
 
-    fn menu(&mut self, ui: &mut egui::Ui, _ctx: &mut ToolContext) -> Option<ToolAction> {
-        if !ui.button(t!("menu.copy")).clicked() {
-            return None;
+    fn menu(&mut self, ui: &mut egui::Ui, ctx: &mut ToolContext) -> Option<ToolAction> {
+        let mut chosen = None;
+        if ui.button(t!("menu.copy")).clicked() {
+            chosen = Some(ToolAction::Copy);
         }
-        ui.close();
-        Some(ToolAction::Copy)
+        // The same conditions as Bookmarks → Add Bookmark: not while printing, not in a document
+        // whose pages may not be changed or that cannot be edited.
+        let bookmarks = !ctx.locked && ctx.edit.pages_allowed && ctx.edit.failure.is_none();
+        if ui
+            .add_enabled(bookmarks, egui::Button::new(t!("bookmarks.add")))
+            .clicked()
+        {
+            chosen = Some(ToolAction::AddBookmark);
+        }
+        if chosen.is_some() {
+            ui.close();
+        }
+        chosen
     }
 }
 

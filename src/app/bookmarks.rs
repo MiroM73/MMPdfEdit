@@ -161,8 +161,24 @@ impl App {
             slot,
             y: doc.view.top.y.max(0.0),
         };
-        let rename = matches!(request, BookmarkRequest::AddHere { .. });
+        let rename = matches!(
+            request,
+            BookmarkRequest::AddHere { .. } | BookmarkRequest::AddAt { .. }
+        );
+        let from_text = matches!(request, BookmarkRequest::AddAt { .. });
         let op = match request {
+            BookmarkRequest::AddAt { title, page, y } => {
+                let slot = if order.is_empty() {
+                    page
+                } else {
+                    order.get(page).copied().unwrap_or(page)
+                };
+                let node = OutlineNode::new(title, OutlineTarget::At { slot, y });
+                TreeOp::Insert {
+                    path: bookmarks_edit::place_for(shown, page, y),
+                    node,
+                }
+            }
             BookmarkRequest::AddHere { after, child } => {
                 let node = OutlineNode::new(t!("bookmarks.untitled"), here);
                 match (after, child) {
@@ -216,6 +232,12 @@ impl App {
         };
         if doc.edit.request_outline(tree) {
             doc.pane.marks.pending_select = Some((path, rename));
+            if from_text {
+                // The new bookmark is to be seen and its title changed: show the pane.
+                self.cfg.side_pane_visible = true;
+                "bookmarks".clone_into(&mut self.cfg.side_pane_active);
+                self.cfg_dirty = true;
+            }
         } else {
             self.info(t!("edit.error.busy"));
         }
