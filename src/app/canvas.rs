@@ -240,6 +240,7 @@ pub(in crate::app) fn tool_layer(
             edit: ctx.edit,
             text: ctx.text,
             pressed: held,
+            modifiers: ui.input(|i| i.modifiers),
         };
         // A picture drawn in code, or a system pointer.
         if let Some(kind) = tool.cursor_picture(&cx) {

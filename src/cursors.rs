@@ -29,17 +29,32 @@ pub enum CursorKind {
     ClosedHand,
     /// The Select Text tool outside of text: a cross with a small I-beam.
     CrossIBeam,
+    /// The Zoom tool: a magnifier with a plus (winit shows `ZoomIn` as the plain arrow on Windows).
+    ZoomIn,
+    /// The Zoom tool with Alt held (Alt+click zooms out): a magnifier with a minus.
+    ZoomOut,
 }
+
+/// How many pointers have a picture (the size of the cache).
+const KINDS: usize = 5;
 
 impl CursorKind {
     #[cfg(test)]
-    const ALL: [Self; 3] = [Self::OpenHand, Self::ClosedHand, Self::CrossIBeam];
+    const ALL: [Self; KINDS] = [
+        Self::OpenHand,
+        Self::ClosedHand,
+        Self::CrossIBeam,
+        Self::ZoomIn,
+        Self::ZoomOut,
+    ];
 
     fn index(self) -> usize {
         match self {
             Self::OpenHand => 0,
             Self::ClosedHand => 1,
             Self::CrossIBeam => 2,
+            Self::ZoomIn => 3,
+            Self::ZoomOut => 4,
         }
     }
 
@@ -49,6 +64,8 @@ impl CursorKind {
             Self::OpenHand => CursorIcon::Grab,
             Self::ClosedHand => CursorIcon::Grabbing,
             Self::CrossIBeam => CursorIcon::Crosshair,
+            Self::ZoomIn => CursorIcon::ZoomIn,
+            Self::ZoomOut => CursorIcon::ZoomOut,
         }
     }
 
@@ -58,6 +75,8 @@ impl CursorKind {
             Self::OpenHand => (16.0, 17.0),
             Self::ClosedHand => (16.0, 18.5),
             Self::CrossIBeam => (16.0, 16.0),
+            // The middle of the lens.
+            Self::ZoomIn | Self::ZoomOut => (13.0, 13.0),
         }
     }
 }
@@ -91,6 +110,8 @@ enum Prim {
     Capsule((f32, f32), (f32, f32), f32),
     /// A rectangle with the centre, the half sizes and the corner radius.
     Round((f32, f32), (f32, f32), f32),
+    /// A ring: the centre, the radius of its middle line and the half width.
+    Ring((f32, f32), f32, f32),
 }
 
 impl Prim {
@@ -107,6 +128,7 @@ impl Prim {
                 };
                 (px - dx * t).hypot(py - dy * t) - r
             }
+            Self::Ring(c, r, w) => ((x - c.0).hypot(y - c.1) - r).abs() - w,
             Self::Round(c, h, r) => {
                 let qx = (x - c.0).abs() - (h.0 - r);
                 let qy = (y - c.1).abs() - (h.1 - r);
@@ -178,11 +200,38 @@ const CROSS_IBEAM: Drawing = Drawing {
     ink: &[],
 };
 
+/// The rim of the lens of the magnifiers, drawn black.
+const RING: Prim = Prim::Ring((13.0, 13.0), 8.0, 0.9);
+
+/// The magnifier: the lens (white glass), the handle, and the sign in the lens as ink.
+const ZOOM_IN: Drawing = Drawing {
+    body: &[
+        Prim::Capsule((13.0, 13.0), (13.0, 13.0), 9.0),
+        Prim::Capsule((20.0, 20.0), (27.5, 27.5), 2.4),
+    ],
+    ink: &[
+        Prim::Round((13.0, 13.0), (4.6, 1.0), 0.0),
+        Prim::Round((13.0, 13.0), (1.0, 4.6), 0.0),
+        // The ring of the lens.
+        RING,
+    ],
+};
+
+const ZOOM_OUT: Drawing = Drawing {
+    body: &[
+        Prim::Capsule((13.0, 13.0), (13.0, 13.0), 9.0),
+        Prim::Capsule((20.0, 20.0), (27.5, 27.5), 2.4),
+    ],
+    ink: &[Prim::Round((13.0, 13.0), (4.6, 1.0), 0.0), RING],
+};
+
 fn drawing(kind: CursorKind) -> &'static Drawing {
     match kind {
         CursorKind::OpenHand => &OPEN_HAND,
         CursorKind::ClosedHand => &CLOSED_HAND,
         CursorKind::CrossIBeam => &CROSS_IBEAM,
+        CursorKind::ZoomIn => &ZOOM_IN,
+        CursorKind::ZoomOut => &ZOOM_OUT,
     }
 }
 
@@ -236,7 +285,8 @@ fn rasterise(kind: CursorKind, size: u16) -> Vec<u8> {
 /// The picture of `kind` at `size` (one of [`SIZES`]); made once, later calls return clones that
 /// share the same pixels.
 pub fn image(kind: CursorKind, size: u16) -> CustomCursorImage {
-    static CACHE: [OnceLock<CustomCursorImage>; 12] = [const { OnceLock::new() }; 12];
+    static CACHE: [OnceLock<CustomCursorImage>; KINDS * SIZES.len()] =
+        [const { OnceLock::new() }; KINDS * SIZES.len()];
     let at = SIZES.iter().position(|s| *s == size).unwrap_or(0);
     CACHE[kind.index() * SIZES.len() + at]
         .get_or_init(|| make(kind, SIZES[at]))
@@ -372,6 +422,16 @@ mod tests {
         let c = image(CursorKind::CrossIBeam, 32);
         assert_ne!(a.rgba, b.rgba);
         assert_ne!(a.rgba, c.rgba);
+    }
+
+    #[test]
+    fn the_magnifiers_differ_by_their_sign() {
+        let plus = image(CursorKind::ZoomIn, 32);
+        let minus = image(CursorKind::ZoomOut, 32);
+        assert_ne!(plus.rgba, minus.rgba);
+        assert_eq!(plus.hotspot, minus.hotspot);
+        assert_eq!(CursorKind::ZoomIn.fallback(), CursorIcon::ZoomIn);
+        assert_eq!(CursorKind::ZoomOut.fallback(), CursorIcon::ZoomOut);
     }
 
     #[test]

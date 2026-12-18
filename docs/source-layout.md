@@ -66,6 +66,7 @@ The files of `src/` and the conventions of the code.
 | `src/fonts.rs` | installed fonts usable in a PDF; the copy of a font egui can draw |
 | `src/app/edits.rs` | changes in the program: reading the file on first use, sending them to the worker, the answers, undo |
 | `src/app/typewriter.rs`, `texteditor.rs`, `typebar.rs` | typewriter in the program: fonts and style; the editor on the page; the style bar, and the colour bar of the markup and Sticky Note tools |
+| `src/winclip.rs`, `src/shellfile.rs` | the Windows clipboard written in one transaction (several formats: a file for Explorer, the picture and text of a snapshot; DIB and UTF-16 bytes are pure, tested), files and the shell (Recycle Bin, Open With) |
 | `src/save.rs` | writing a file safely: temporary file, stamp check, replace (tested) |
 | `src/app/saving.rs`, `dialogs/unsaved.rs` | Save, Save As, and asking before unsaved changes are closed |
 | `src/ocr.rs`, `src/ocr_windows.rs`, `src/pdf/edit/ocrlayer.rs`, `src/app/dialogs/ocr.rs` | OCR (#20): `OcrEngine` trait + result types (pure), the Windows.Media.Ocr engine, the invisible text layer, the OCR window |
@@ -81,7 +82,7 @@ The files of `src/` and the conventions of the code.
 | `src/config.rs` | `Config` (serde defaults), load / atomic save |
 | `src/i18n.rs` | `t!()` macro, language files, built-in languages, completeness test |
 | `src/icon.rs` | the icon drawn in code (window icon, `.ico` for `build.rs`) |
-| `src/cursors.rs` | mouse pointers drawn in code (open / closed hand, cross with an I-beam) and the one end-of-frame call that applies them |
+| `src/cursors.rs` | mouse pointers drawn in code (open / closed hand, cross with an I-beam, the zoom magnifiers) and the one end-of-frame call that applies them |
 | `build.rs` | embeds the icon and version information into the exe (Windows) |
 | `lang/*.lang` | built-in translations (en, sk) |
 

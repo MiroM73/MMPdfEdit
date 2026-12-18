@@ -166,6 +166,8 @@ pub struct CursorContext<'a> {
     pub text: &'a HashMap<usize, PageText>,
     /// The primary button is held down on the pages.
     pub pressed: bool,
+    /// The modifier keys held now (the Zoom tool shows *zoom out* with Alt).
+    pub modifiers: egui::Modifiers,
 }
 
 impl CursorContext<'_> {
@@ -740,6 +742,7 @@ mod tests {
             edit: &edit,
             text: &text,
             pressed,
+            modifiers: egui::Modifiers::NONE,
         };
         // Select Text: the I-beam over text, the cross with an I-beam beside it (the same
         // distance as the start of a selection), also off the pages.

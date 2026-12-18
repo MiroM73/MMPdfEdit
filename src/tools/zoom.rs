@@ -5,6 +5,7 @@
 
 use eframe::egui::{self, CursorIcon, Painter, Stroke, Vec2};
 
+use crate::cursors::CursorKind;
 use crate::editing::DocEdit;
 use crate::pageview::Turn;
 use crate::pdf::text::TextRect;
@@ -38,6 +39,11 @@ pub fn top_left_keeping(point: (f32, f32), offset: Vec2, percent: f32, turn: Tur
     (point.0 + back.x, point.1 + back.y)
 }
 
+/// Alt+click zooms out (the same test as the click: `PointerEvent::alt` is the Alt modifier).
+fn zooms_out(modifiers: egui::Modifiers) -> bool {
+    modifiers.alt
+}
+
 #[derive(Default)]
 pub struct ZoomTool {
     /// Where the drag began and where it is.
@@ -68,9 +74,21 @@ impl Tool for ZoomTool {
         Some(CursorIcon::ZoomIn)
     }
 
-    fn cursor_at(&self, _cx: &CursorContext) -> Option<CursorIcon> {
-        // Alt zooms out; the modifier is not known here, the cursor of the tool stays.
-        self.cursor()
+    fn cursor_at(&self, cx: &CursorContext) -> Option<CursorIcon> {
+        Some(if zooms_out(cx.modifiers) {
+            CursorIcon::ZoomOut
+        } else {
+            CursorIcon::ZoomIn
+        })
+    }
+
+    /// Winit shows both as the plain arrow on Windows: the magnifiers are drawn in code.
+    fn cursor_picture(&self, cx: &CursorContext) -> Option<CursorKind> {
+        Some(if zooms_out(cx.modifiers) {
+            CursorKind::ZoomOut
+        } else {
+            CursorKind::ZoomIn
+        })
     }
 
     fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
@@ -175,5 +193,29 @@ mod tests {
             let seen = at.to_screen(300.0, 400.0) - at.to_screen(x, y);
             assert!((seen - offset).length() < 0.01, "{turn:?}: {seen:?}");
         }
+    }
+
+    #[test]
+    fn alt_turns_the_pointer_to_zoom_out() {
+        let edit = DocEdit::default();
+        let text = std::collections::HashMap::new();
+        let cx = |modifiers| CursorContext {
+            at: None,
+            scale: 1.0,
+            edit: &edit,
+            text: &text,
+            pressed: false,
+            modifiers,
+        };
+        let tool = ZoomTool::default();
+        let plain = cx(egui::Modifiers::NONE);
+        assert_eq!(tool.cursor_at(&plain), Some(CursorIcon::ZoomIn));
+        assert_eq!(tool.cursor_picture(&plain), Some(CursorKind::ZoomIn));
+        let alt = cx(egui::Modifiers::ALT);
+        assert_eq!(tool.cursor_at(&alt), Some(CursorIcon::ZoomOut));
+        assert_eq!(tool.cursor_picture(&alt), Some(CursorKind::ZoomOut));
+        // Other modifiers do not change it (Ctrl+click is no zoom out).
+        let ctrl = cx(egui::Modifiers::CTRL | egui::Modifiers::SHIFT);
+        assert_eq!(tool.cursor_at(&ctrl), Some(CursorIcon::ZoomIn));
     }
 }

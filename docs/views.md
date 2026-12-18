@@ -88,11 +88,20 @@ of the numeric keypad for the shortcuts (issue #162).
   clipboard as a picture at the chosen resolution (right click: 72 / 96 / 150 / 300 / 600 dpi, default
   150) and a message tells its size. *Save as PNG…* in the same menu saves the last snapshot. A very large
   area is made at a lower resolution (the message says which). The picture shows the real colours of the
-  page, also in Dark Pages mode. Only the picture is copied, not the text in it.
+  page, also in Dark Pages mode. On Windows the text of the page inside the rectangle goes to the clipboard
+  with the picture (issue #161): Ctrl+V gives the text in Notepad or Word and the picture in Paint.
+  Characters count when their centre is inside the rectangle, in reading order with the line breaks of
+  Copy. A document that forbids copying gives the picture only, and so does a page without text. The
+  text of a page that has not been read yet is waited for up to 3 seconds. Other systems copy the
+  picture only.
 - **Zoom Tool**: drag a rectangle to zoom so that it fills the window; a click zooms in one step, Alt+click
   zooms out one step (the clicked point stays under the pointer). Right click opens the page menu as usual.
+  The pointer is a magnifier with a plus; while Alt is held it shows a minus (issue #161).
 - **Loupe**: a small window with the area under the pointer magnified 2× – 6×. It enlarges what the view
-  has already drawn, so it is soft at high magnifications.
+  has already drawn (soft at high magnifications), and when the pointer rests for about 0.15 s on a place the
+  program renders that part of the page at the magnified zoom and draws it over, so it becomes sharp
+  (issue #161). Moving a little keeps the sharp picture; leaving it asks for a new one. Only one such
+  render is under way at a time, at low priority. A very large page at 6× is rendered at a lower zoom.
 
 ## Full screen and presentation (issue #116)
 

@@ -7,7 +7,7 @@ use eframe::egui::{self, CursorIcon, Painter, Stroke};
 
 use crate::editing::DocEdit;
 use crate::pdf::Tile;
-use crate::pdf::text::TextRect;
+use crate::pdf::text::{PageText, TextRect};
 use crate::t;
 use crate::tools::{
     PagePos, PageToScreen, PointerEvent, PointerKind, Tool, ToolAction, ToolContext,
@@ -200,6 +200,63 @@ impl Tool for SnapshotTool {
     }
 }
 
+/// The text of the page inside `rect` (upright page points), in reading order with the line
+/// breaks Copy gives: a character belongs to it when the centre of its box is inside. Characters
+/// without a box (spaces and generated line breaks) belong to it when the characters around them
+/// do. Pieces that are not neighbours (another column in between) are joined by a line break when
+/// the text had one there, else by a space.
+pub fn text_in_rect(text: &PageText, rect: TextRect) -> String {
+    let chars = &text.chars;
+    let inside = |c: &crate::pdf::text::TextChar| {
+        let r = c.rect;
+        !r.is_empty() && {
+            let (cx, cy) = ((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0);
+            cx >= rect.x0 && cx <= rect.x1 && cy >= rect.y0 && cy <= rect.y1
+        }
+    };
+    // Whether the nearest character with a box before / after each one is inside.
+    let mut before = vec![false; chars.len()];
+    let mut last = false;
+    for (i, c) in chars.iter().enumerate() {
+        before[i] = last;
+        if !c.rect.is_empty() {
+            last = inside(c);
+        }
+    }
+    let mut kept = vec![false; chars.len()];
+    let mut next = false;
+    for (i, c) in chars.iter().enumerate().rev() {
+        if c.rect.is_empty() {
+            kept[i] = before[i] && next;
+        } else {
+            next = inside(c);
+            kept[i] = next;
+        }
+    }
+    let mut out = String::new();
+    let mut run_end: Option<usize> = None;
+    let mut i = 0;
+    while i < chars.len() {
+        if !kept[i] {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < chars.len() && kept[i] {
+            i += 1;
+        }
+        if let Some(end) = run_end {
+            let broken = chars[end..start]
+                .iter()
+                .any(|c| matches!(c.ch, '\r' | '\n'));
+            out.push_str(if broken { "\r\n" } else { " " });
+        }
+        out.push_str(&text.text_between(start, i - 1));
+        run_end = Some(i);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -301,5 +358,55 @@ mod tests {
             h: 2,
         };
         assert_eq!(super::bands(wide, 1_000_000).len(), 2);
+    }
+
+    fn page(lines: &[&str]) -> PageText {
+        use crate::pdf::text::{TextChar, TextDir};
+        let mut chars = Vec::new();
+        for (row, line) in lines.iter().enumerate() {
+            for (i, ch) in line.chars().enumerate() {
+                let (x, y) = (i as f32 * 10.0, row as f32 * 20.0);
+                let boxed = ch != ' ';
+                chars.push(TextChar {
+                    ch,
+                    rect: if boxed {
+                        rect(x, y, x + 10.0, y + 10.0)
+                    } else {
+                        TextRect::default()
+                    },
+                    dir: TextDir::Right,
+                });
+            }
+            if row + 1 < lines.len() {
+                for ch in ['\r', '\n'] {
+                    chars.push(TextChar {
+                        ch,
+                        rect: TextRect::default(),
+                        dir: TextDir::Right,
+                    });
+                }
+            }
+        }
+        PageText { chars }
+    }
+
+    #[test]
+    fn the_text_of_the_rectangle_is_read_by_the_centres_of_the_characters() {
+        let text = page(&["abc def", "ghi jkl"]);
+        // "bc de" of the first line: centres of b..e are inside, a (centre 5) and f are not.
+        assert_eq!(text_in_rect(&text, rect(6.0, 0.0, 59.0, 10.0)), "bc de");
+        // Two lines, the middle columns.
+        assert_eq!(text_in_rect(&text, rect(11.0, 0.0, 29.0, 30.0)), "bc\r\nhi");
+        // A tail and a head: the line break stays between them.
+        assert_eq!(
+            text_in_rect(&text, rect(50.0, 0.0, 100.0, 30.0)),
+            "ef\r\nkl"
+        );
+        // Nothing inside.
+        assert_eq!(text_in_rect(&text, rect(200.0, 0.0, 300.0, 30.0)), "");
+        assert_eq!(
+            text_in_rect(&PageText::default(), rect(0.0, 0.0, 9.0, 9.0)),
+            ""
+        );
     }
 }

@@ -155,6 +155,11 @@ impl App {
                 {
                     self.snapshot_tile(ctx, spec, result)
                 }
+                Response::Rendered { spec, result }
+                    if spec.revision == super::loupe::LOUPE_REVISION =>
+                {
+                    self.loupe_tile(ctx, spec, result)
+                }
                 Response::Rendered { spec, result } if spec.revision == dialogs::OCR_REVISION => {
                     self.ocr_tile(ctx, spec, result)
                 }

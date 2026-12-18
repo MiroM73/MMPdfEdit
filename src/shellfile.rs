@@ -1,5 +1,5 @@
 //! Files and the Windows shell (tab menu, #92): put a file on the clipboard so Explorer can paste
-//! it (`CF_HDROP`), and move a file to the Recycle Bin. The Win32 calls are declared directly (see
+//! it (`CF_HDROP`, written by `winclip.rs`), and move a file to the Recycle Bin. The Win32 calls are declared directly (see
 //! `fileassoc.rs`); other systems get stand-ins that report "unsupported" and the commands are
 //! disabled there.
 
@@ -80,9 +80,6 @@ mod os {
 
     type Handle = isize;
 
-    const CF_HDROP: u32 = 15;
-    const GMEM_MOVEABLE: u32 = 0x0002;
-    const GMEM_ZEROINIT: u32 = 0x0040;
     const FO_DELETE: u32 = 3;
     const FOF_NOCONFIRMATION: u16 = 0x0010;
     const FOF_ALLOWUNDO: u16 = 0x0040;
@@ -107,18 +104,6 @@ mod os {
     unsafe extern "system" {
         #[link_name = "GetActiveWindow"]
         fn active_window() -> *mut c_void;
-        fn OpenClipboard(owner: Handle) -> i32;
-        fn EmptyClipboard() -> i32;
-        fn SetClipboardData(format: u32, memory: Handle) -> Handle;
-        fn CloseClipboard() -> i32;
-    }
-
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GlobalAlloc(flags: u32, bytes: usize) -> Handle;
-        fn GlobalLock(memory: Handle) -> *mut c_void;
-        fn GlobalUnlock(memory: Handle) -> i32;
-        fn GlobalFree(memory: Handle) -> Handle;
     }
 
     /// `OPENASINFO` of `shobjidl.h`.
@@ -149,58 +134,10 @@ mod os {
     pub const SUPPORTED: bool = true;
 
     /// Puts the file on the clipboard like Explorer's *Copy* does (Ctrl+V in a folder pastes a
-    /// copy). The clipboard is opened for the active window of this thread: with no owner window
-    /// `SetClipboardData` fails after `EmptyClipboard`.
+    /// copy); the clipboard transaction is in `winclip.rs`.
     pub fn copy_file_to_clipboard(path: &Path) -> io::Result<()> {
         let bytes = dropfiles_bytes(&plain_path(path));
-        // SAFETY: the window handle is only passed on; a 0 handle is refused below.
-        let owner = unsafe { active_window() as Handle };
-        if owner == 0 {
-            return Err(io::Error::other("no active window"));
-        }
-        // SAFETY: GlobalAlloc returns a movable block of `bytes.len()` bytes or 0.
-        let memory = unsafe { GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, bytes.len()) };
-        if memory == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: `memory` is a valid movable block of `bytes.len()` bytes, locked while it is
-        // written and unlocked right after.
-        let filled = unsafe {
-            let target = GlobalLock(memory).cast::<u8>();
-            if target.is_null() {
-                false
-            } else {
-                std::ptr::copy_nonoverlapping(bytes.as_ptr(), target, bytes.len());
-                GlobalUnlock(memory);
-                true
-            }
-        };
-        if !filled {
-            let error = io::Error::last_os_error();
-            // SAFETY: the block is ours and was never given to the clipboard.
-            unsafe { GlobalFree(memory) };
-            return Err(error);
-        }
-        // SAFETY: every path out closes the clipboard again; the block is freed only when the
-        // clipboard did not take it over (after a successful SetClipboardData it belongs to it).
-        unsafe {
-            if OpenClipboard(owner) == 0 {
-                let error = io::Error::last_os_error();
-                GlobalFree(memory);
-                return Err(error);
-            }
-            EmptyClipboard();
-            let set = SetClipboardData(CF_HDROP, memory);
-            let result = if set == 0 {
-                let error = io::Error::last_os_error();
-                GlobalFree(memory);
-                Err(error)
-            } else {
-                Ok(())
-            };
-            CloseClipboard();
-            result
-        }
+        crate::winclip::set_clipboard(&[(crate::winclip::CF_HDROP, &bytes)])
     }
 
     /// Share → Open With…: the "Open with" dialog of Windows for the file; the chosen program

@@ -60,6 +60,7 @@ mod tools;
 mod undo;
 mod update;
 mod view;
+mod winclip;
 
 use std::cell::Cell;
 use std::panic::AssertUnwindSafe;

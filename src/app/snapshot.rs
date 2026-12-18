@@ -1,9 +1,13 @@
 //! The Snapshot tool (#115): the dragged area of a page is rendered by the PDF worker in bands (as
 //! for Export to images, marked with `SNAPSHOT_REVISION` so that the viewer ignores them), put
-//! together and given to the system clipboard as a picture. The last picture can be saved as a
-//! PNG file (written by a thread of its own). The geometry is in `tools/snapshot.rs`.
+//! together and given to the system clipboard as a picture. On Windows the text of the page inside
+//! the area goes with it (#161: one clipboard transaction, `winclip.rs`; the text of the page is
+//! asked for from the worker when it is not known and waited for a moment, never for ever). The
+//! last picture can be saved as a PNG file (written by a thread of its own). The geometry and the
+//! text of the area are in `tools/snapshot.rs`.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Instant;
 
 use crate::app::*;
 use crate::export::{Format, PageImage};
@@ -13,9 +17,13 @@ use crate::pdf::service::Priority;
 use crate::pdf::text::TextRect;
 use crate::pdf::{Bitmap, RenderSpec, Tile};
 use crate::tools::snapshot::{self, Plan};
+use crate::winclip;
 
 /// Marks the renders of a snapshot (like `EXPORT_REVISION`).
 pub(in crate::app) const SNAPSHOT_REVISION: u32 = u32::MAX - 4;
+
+/// How long the picture waits for the text of the page before it goes to the clipboard alone.
+const TEXT_WAIT: Duration = Duration::from_secs(3);
 
 /// A snapshot being rendered.
 struct Job {
@@ -28,6 +36,10 @@ struct Job {
     bands: Vec<Tile>,
     next: usize,
     image: PageImage,
+    /// The area on the upright page (points): what the text is taken from.
+    upright: TextRect,
+    /// When the last band arrived: the picture waits for the text from then on.
+    finished: Option<Instant>,
 }
 
 impl Job {
@@ -70,6 +82,7 @@ impl App {
         else {
             return;
         };
+        let upright_rect = rect;
         // What is seen is copied: in a turned view (#113) the area and the page turned with it.
         let turn = self.view_turn();
         let size = turn.turned(upright);
@@ -97,11 +110,20 @@ impl App {
             bands: snapshot::bands(plan.tile, snapshot::STRIP_PIXELS),
             next: 0,
             image: PageImage::new(plan.tile.w, plan.tile.h),
+            upright: upright_rect,
+            finished: None,
         };
         if let Some(spec) = job.spec() {
             self.pdf.render(spec, Priority::High);
         }
         self.snapshot.job = Some(job);
+        // The text of the page is asked for while the picture renders.
+        if cfg!(windows)
+            && let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut())
+            && !doc.copy_denied
+        {
+            crate::app::search::want_text(doc, &self.pdf, page);
+        }
         ctx.request_repaint();
     }
 
@@ -142,15 +164,43 @@ impl App {
             self.pdf.render(next, Priority::High);
             return;
         }
+        job.finished = Some(Instant::now());
+        self.snapshot_finish(ctx);
+    }
+
+    /// The picture is complete: it goes to the clipboard when the text of the page is there (or
+    /// is not coming), else this is called again by the next frame.
+    fn snapshot_finish(&mut self, ctx: &egui::Context) {
+        let Some(job) = self.snapshot.job.as_ref() else {
+            return;
+        };
+        let Some(since) = job.finished else {
+            return;
+        };
+        let mut text = None;
+        if cfg!(windows)
+            && let Some(doc) = self
+                .tabs
+                .iter_mut()
+                .filter_map(|t| t.doc.as_mut())
+                .find(|d| d.id == job.doc)
+            && !doc.copy_denied
+        {
+            match doc.text.pages.get(&job.page) {
+                Some(page) => text = Some(snapshot::text_in_rect(page, job.upright)),
+                None if since.elapsed() < TEXT_WAIT => {
+                    crate::app::search::want_text(doc, &self.pdf, job.page);
+                    ctx.request_repaint_after(Duration::from_millis(50));
+                    return;
+                }
+                None => {}
+            }
+        }
         let Some(job) = self.snapshot.job.take() else {
             return;
         };
         let (width, height) = (job.plan.tile.w, job.plan.tile.h);
-        let picture =
-            egui::ColorImage::from_rgb([width as usize, height as usize], job.image.rgb());
-        // Only the picture goes to the clipboard: the text and the picture are separate
-        // clipboard writes, and the last one replaces the first.
-        ctx.copy_image(picture);
+        put_on_clipboard(ctx, &job, text.as_deref());
         self.snapshot.last = Some(Arc::new(job.image));
         let message = if job.plan.lowered {
             t!(
@@ -204,6 +254,7 @@ impl App {
 
     /// Polls the file being written.
     pub(in crate::app) fn snapshot_frame(&mut self, ctx: &egui::Context) {
+        self.snapshot_finish(ctx);
         let Some(receive) = &self.snapshot.writing else {
             return;
         };
@@ -218,4 +269,30 @@ impl App {
         }
         self.snapshot.writing = None;
     }
+}
+
+/// Puts the picture, and the text when there is some, on the clipboard. On Windows both go in one
+/// transaction (egui writes them separately and the second replaces the first); anything else, or
+/// a failure, leaves the picture alone to egui.
+fn put_on_clipboard(ctx: &egui::Context, job: &Job, text: Option<&str>) {
+    if cfg!(windows)
+        && let Some(dib) = winclip::dib_bytes(
+            job.plan.tile.w,
+            job.plan.tile.h,
+            job.image.rgb(),
+            job.plan.dpi,
+        )
+    {
+        let text = text.and_then(winclip::unicode_text_bytes);
+        let mut items: Vec<(u32, &[u8])> = Vec::new();
+        if let Some(text) = &text {
+            items.push((winclip::CF_UNICODETEXT, text));
+        }
+        items.push((winclip::CF_DIB, &dib));
+        if winclip::set_clipboard(&items).is_ok() {
+            return;
+        }
+    }
+    let (width, height) = (job.plan.tile.w as usize, job.plan.tile.h as usize);
+    ctx.copy_image(egui::ColorImage::from_rgb([width, height], job.image.rgb()));
 }
