@@ -404,11 +404,14 @@ fn sharp_layer(
     // A picture or a request of something else is of no use any more.
     if sharp.kept.as_ref().is_some_and(|k| k.key != key) {
         sharp.kept = None;
+        // Back at the same spot it has to be asked for again.
+        sharp.asked = None;
     }
     if sharp.pending.as_ref().is_some_and(|p| p.key != key)
         && let Some(p) = sharp.pending.take()
     {
         p.cancel.cancel();
+        sharp.asked = None;
     }
     // The area in the pixels of the render, around the pointer.
     let centre = (
