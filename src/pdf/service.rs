@@ -309,8 +309,11 @@ impl PdfService {
         let spawned = thread::Builder::new()
             .name("pdf-print-open".into())
             .spawn(move || {
-                let result = catch_unwind(AssertUnwindSafe(|| open(doc, &job)))
-                    .unwrap_or_else(|_| Err(PdfError::Failed(INTERNAL_ERROR.into())));
+                let result =
+                    catch_unwind(AssertUnwindSafe(|| open(doc, &job))).unwrap_or_else(|_| {
+                        caught("opening the printer");
+                        Err(PdfError::Failed(INTERNAL_ERROR.into()))
+                    });
                 let request = Request::PrintOpened {
                     id,
                     doc,
@@ -403,6 +406,7 @@ impl PdfService {
             .spawn(move || {
                 let load = || edit::load_file(&path, password.as_deref());
                 let result = catch_unwind(AssertUnwindSafe(load)).unwrap_or_else(|_| {
+                    caught("reading a document for editing");
                     Err(EditError::Unreadable("internal error while reading".into()))
                 });
                 let _ = tx.send(Job {
@@ -436,6 +440,7 @@ impl PdfService {
             .spawn(move || {
                 let list = || edit::list_file(&path, password.as_deref());
                 let result = catch_unwind(AssertUnwindSafe(list)).unwrap_or_else(|_| {
+                    caught("listing the comments");
                     Err(EditError::Unreadable("internal error while reading".into()))
                 });
                 let _ = tx.send(Job {
@@ -466,6 +471,7 @@ impl PdfService {
             .spawn(move || {
                 let read = || edit::extract_file(&path, password.as_deref(), stream);
                 done(catch_unwind(AssertUnwindSafe(read)).unwrap_or_else(|_| {
+                    caught("reading an attachment");
                     Err(EditError::Unreadable("internal error while reading".into()))
                 }));
             });
@@ -629,8 +635,10 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
     let request = match request {
         Request::EditLoaded { doc, result } => {
             let install = || result.and_then(|loaded| b.edit_install(doc, loaded));
-            let result = catch_unwind(AssertUnwindSafe(install))
-                .unwrap_or_else(|_| Err(EditError::Engine(INTERNAL_ERROR.into())));
+            let result = catch_unwind(AssertUnwindSafe(install)).unwrap_or_else(|_| {
+                caught("starting an edit session");
+                Err(EditError::Engine(INTERNAL_ERROR.into()))
+            });
             return Some(Response::EditReady { doc, result });
         }
         Request::PrintOpened {
@@ -640,14 +648,18 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             result,
         } => {
             let start = || result.and_then(|opened| b.print_start(id, doc, &settings, opened));
-            let result = catch_unwind(AssertUnwindSafe(start))
-                .unwrap_or_else(|_| Err(PdfError::Failed(INTERNAL_ERROR.into())));
+            let result = catch_unwind(AssertUnwindSafe(start)).unwrap_or_else(|_| {
+                caught("starting a print job");
+                Err(PdfError::Failed(INTERNAL_ERROR.into()))
+            });
             return Some(Response::PrintStarted { id, result });
         }
         Request::Listed { doc, result } => {
             let check = || result.and_then(|listing| b.listed(doc, listing));
-            let result = catch_unwind(AssertUnwindSafe(check))
-                .unwrap_or_else(|_| Err(EditError::Engine(INTERNAL_ERROR.into())));
+            let result = catch_unwind(AssertUnwindSafe(check)).unwrap_or_else(|_| {
+                caught("listing the comments");
+                Err(EditError::Engine(INTERNAL_ERROR.into()))
+            });
             return Some(Response::Annotations { doc, result });
         }
         other => other,
@@ -657,17 +669,28 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             doc,
             path,
             password,
-        } => Some(Response::Opened {
-            doc: *doc,
-            path: path.clone(),
-            result: b.open(*doc, path, password.as_deref()),
-        }),
+        } => {
+            let started = std::time::Instant::now();
+            let result = b.open(*doc, path, password.as_deref());
+            log_open(*doc, path, password.is_some(), started.elapsed(), &result);
+            Some(Response::Opened {
+                doc: *doc,
+                path: path.clone(),
+                result,
+            })
+        }
         // Found by the check: the engine is not asked.
-        Request::Unreachable { doc, path } => Some(Response::Opened {
-            doc: *doc,
-            path: path.clone(),
-            result: Err(PdfError::Unreachable),
-        }),
+        Request::Unreachable { doc, path } => {
+            crate::diag::warn(
+                "open",
+                format!("{} is unreachable", crate::diag::doc_label(*doc, path)),
+            );
+            Some(Response::Opened {
+                doc: *doc,
+                path: path.clone(),
+                result: Err(PdfError::Unreachable),
+            })
+        }
         Request::Render(spec) => Some(Response::Rendered {
             spec: *spec,
             result: b.render(spec),
@@ -781,7 +804,65 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
         // Taken out above.
         Request::EditLoaded { .. } | Request::Listed { .. } => None,
     }));
-    result.unwrap_or_else(|_| failure(&request, PdfError::Failed(INTERNAL_ERROR.into())))
+    result.unwrap_or_else(|_| {
+        caught("a job of the worker");
+        failure(&request, PdfError::Failed(INTERNAL_ERROR.into()))
+    })
+}
+
+/// A panic that was caught and became an error answer (the panic hook wrote where and why).
+fn caught(what: &str) {
+    crate::diag::error("engine", format!("a panic was caught in {what}"));
+}
+
+/// The log entry of an open: the number of the document, never its text or title.
+fn log_open(
+    doc: DocId,
+    path: &std::path::Path,
+    password: bool,
+    took: std::time::Duration,
+    result: &Result<super::DocInfo, PdfError>,
+) {
+    let label = crate::diag::doc_label(doc, path);
+    match result {
+        Ok(info) => {
+            let size = std::fs::metadata(path).map_or_else(
+                |_| "size unknown".to_owned(),
+                |m| format!("{} bytes", m.len()),
+            );
+            let mut flags = Vec::new();
+            for (on, name) in [
+                (password, "password"),
+                (info.has_form, "form"),
+                (info.xfa, "xfa"),
+                (!info.may_print, "printing denied"),
+                (!info.may_copy, "copying denied"),
+            ] {
+                if on {
+                    flags.push(name);
+                }
+            }
+            crate::diag::info(
+                "open",
+                format!(
+                    "{label} opened: {} pages, {size}, {} ms{}{}",
+                    info.pages.len(),
+                    took.as_millis(),
+                    if flags.is_empty() { "" } else { ", " },
+                    flags.join(", ")
+                ),
+            );
+        }
+        // `Password` is a question, not a failure.
+        Err(PdfError::Password) => crate::diag::info(
+            "open",
+            format!(
+                "{label} needs a password{}",
+                if password { " (wrong)" } else { "" }
+            ),
+        ),
+        Err(e) => crate::diag::warn("open", format!("{label} failed: {e}")),
+    }
 }
 
 #[cfg(test)]

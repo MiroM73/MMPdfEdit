@@ -228,12 +228,14 @@ impl PdfiumBackend {
                 Ok(bindings) => {
                     let pdfium: &'static Pdfium = Box::leak(Box::new(Pdfium::new(bindings)));
                     let _ = SHARED.set(pdfium);
+                    crate::diag::pdfium_loaded(&path);
                     return Ok(Self::with(pdfium));
                 }
                 Err(e) => last = format!("{}: {e}", path.display()),
             }
         }
         let name = Pdfium::pdfium_platform_library_name();
+        crate::diag::pdfium_failed(&last);
         Err(PdfError::Library(format!(
             "{} ({last})",
             name.to_string_lossy()

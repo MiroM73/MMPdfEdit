@@ -109,6 +109,8 @@ impl App {
             Action::Shortcuts => self.shortcuts_win.open(),
             Action::CheckUpdates => self.show_updates(ctx),
             Action::DefaultApp => self.open_assoc_dialog(),
+            Action::OpenLogFolder => self.open_log_folder(),
+            Action::ReportProblem => self.open_report(ctx),
             Action::Preferences => self.preferences.open(),
             // A drop-down list of the ribbon (`ribbon.rs`), nothing to run.
             Action::RecentFiles => {}

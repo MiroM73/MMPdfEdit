@@ -237,6 +237,10 @@ pub struct Config {
     pub update_skipped: String,
     pub update_window: ToolWindowState,
     pub about_window: ToolWindowState,
+    /// Help → Report a Problem (#126).
+    pub report_window: ToolWindowState,
+    /// The log names the documents it opens (the file name, never the folder); off = `doc 3` only.
+    pub log_file_names: bool,
     /// The window with the stamps (#99).
     pub stamp_window: ToolWindowState,
     /// Text stamps get a line with the date and the name of the author.
@@ -417,6 +421,8 @@ impl Default for Config {
             update_skipped: String::new(),
             update_window: ToolWindowState::default(),
             about_window: ToolWindowState::default(),
+            report_window: ToolWindowState::default(),
+            log_file_names: false,
             stamp_window: ToolWindowState::default(),
             stamp_dated: true,
             stamp_opacity: 1.0,

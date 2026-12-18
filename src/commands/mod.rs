@@ -129,6 +129,10 @@ pub enum Action {
     Shortcuts,
     CheckUpdates,
     DefaultApp,
+    /// Help → Open Log Folder (#126).
+    OpenLogFolder,
+    /// Help → Report a Problem (#126).
+    ReportProblem,
     ZoomIn,
     ZoomOut,
     ActualSize,

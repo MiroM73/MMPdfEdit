@@ -37,6 +37,7 @@ impl PrefCategory {
                 "prefs.animations",
                 "lang.reload",
                 "update.when",
+                "prefs.log_file_names",
             ],
             Self::Documents => &[
                 "prefs.restore_session",
@@ -214,6 +215,16 @@ impl App {
             ui.weak(t!("prefs.animations.hint"));
         });
         section(ui, "prefs.sec.updates", |ui| self.update_when_ui(ui));
+        section(ui, "prefs.sec.diagnostics", |ui| {
+            if ui
+                .checkbox(&mut self.cfg.log_file_names, t!("prefs.log_file_names"))
+                .changed()
+            {
+                crate::diag::set_file_names(self.cfg.log_file_names);
+                self.cfg_dirty = true;
+            }
+            ui.weak(t!("prefs.log_file_names.hint"));
+        });
     }
 
     fn prefs_documents(&mut self, ui: &mut egui::Ui) {

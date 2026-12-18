@@ -136,6 +136,9 @@ impl App {
     fn print_failed(&mut self, id: PrintId, error: PdfError) {
         self.pdf.print_abort(id);
         self.print_job = None;
+        if error != PdfError::Cancelled {
+            crate::diag::warn("print", format!("job failed: {error}"));
+        }
         if error == PdfError::Cancelled {
             self.info(t!("print.cancelled"));
         } else {

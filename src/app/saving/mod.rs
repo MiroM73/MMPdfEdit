@@ -129,6 +129,21 @@ impl SaveState {
 }
 
 fn failure(error: &SaveError) -> String {
+    // The kind only: the text of an I/O error names the file.
+    crate::diag::warn(
+        "save",
+        match error {
+            SaveError::Changed => "failed: the file was changed by another program".to_owned(),
+            SaveError::ReadOnly => "failed: the file is read-only".to_owned(),
+            SaveError::Io(e) => format!("failed: {}", crate::diag::io_kind(e)),
+            SaveError::Stranded { error, .. } => {
+                format!(
+                    "failed, the new version stays in a temporary file: {}",
+                    crate::diag::io_kind(error)
+                )
+            }
+        },
+    );
     match error {
         SaveError::Changed => t!("save.error.changed"),
         SaveError::ReadOnly => t!("save.error.read_only"),

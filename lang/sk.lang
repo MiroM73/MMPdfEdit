@@ -1173,3 +1173,20 @@ filter.png = Obrázok PNG
 loupe.title = Lupa
 loupe.zoom = Zväčšenie
 loupe.hint = Posuň ukazovateľ nad stranu.
+
+# Diagnostika: súbor so záznamom a Nahlásiť problém (#126)
+menu.help.open_log = Otvoriť priečinok so záznamom
+menu.help.report = Nahlásiť problém…
+prefs.sec.diagnostics = Diagnostika
+prefs.log_file_names = Zapisovať názvy súborov do záznamu
+prefs.log_file_names.hint = Záznam (Pomocník → Otvoriť priečinok so záznamom) pomenúva dokumenty ako „doc 3“. Keď je to zapnuté, zapíše aj názov súboru, nikdy priečinok ani to, čo dokument obsahuje.
+report.title = Nahlásiť problém
+report.intro = Toto je všetko, čo správa obsahuje. Prečítaj si ju pred odoslaním: výrobca je z informácií otvoreného dokumentu, posledné riadky sú zo súboru so záznamom.
+report.nothing_sent = Program nič neposiela sám. Skopíruj text a vlož ho do nového problému (issue) na GitHube.
+report.producer_note = Výrobca a aplikácia, ktorá dokument vytvorila, sa čítajú z informácií o dokumente aktívneho dokumentu.
+report.copy = Kopírovať
+report.copy_open = Kopírovať a otvoriť GitHub
+report.copy_open.hint = Skopíruje text a otvorí stránku pre nový problém. Vlož tam text (Ctrl+V).
+report.open_folder = Otvoriť priečinok so záznamom
+report.copied = Správa je skopírovaná. Vlož ju do nového problému.
+report.folder_failed = Priečinok so záznamom sa nepodarilo otvoriť: {error}

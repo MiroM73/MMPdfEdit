@@ -99,6 +99,9 @@ impl App {
                 };
                 // A passing problem of GitHub / the network does not count as a check: the daily
                 // check is tried again at the next start.
+                if let Err(e) = &res {
+                    crate::diag::warn("update", format!("check failed: {}", e.message));
+                }
                 if !matches!(&res, Err(e) if e.transient) {
                     self.cfg.update_last_check = now();
                     self.cfg_dirty = true;

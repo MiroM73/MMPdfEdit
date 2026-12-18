@@ -201,6 +201,9 @@ impl FontCache {
             .spawn(move || {
                 // A panic must not leave the font pending: changes wait for it.
                 let font = std::panic::catch_unwind(|| load(&entry).ok());
+                if font.is_err() {
+                    crate::diag::error("fonts", "a panic was caught while reading a font file");
+                }
                 let _ = send.send((wanted, font.ok().flatten()));
                 wake();
             });

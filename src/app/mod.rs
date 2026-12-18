@@ -103,6 +103,9 @@ pub struct App {
     lang_code: String,
     /// The About and Preferences windows, the category chosen in Preferences and its search box.
     about: native_window::ToolWindow,
+    /// Help → Report a Problem (#126).
+    report_win: native_window::ToolWindow,
+    report: Option<dialogs::ReportDialog>,
     /// The Keyboard Shortcuts window and what it edits (#117).
     shortcuts_win: native_window::ToolWindow,
     shortcuts_dlg: dialogs::ShortcutsDialog,
@@ -263,6 +266,8 @@ impl App {
             cfg_dirty: false,
             last_save: Instant::now(),
             about: native_window::ToolWindow::new("about"),
+            report_win: native_window::ToolWindow::new("report"),
+            report: None,
             shortcuts_win: native_window::ToolWindow::new("shortcuts"),
             shortcuts_dlg: Default::default(),
             snapshot: Default::default(),
@@ -380,6 +385,16 @@ impl App {
             }
         }
         cc.egui_ctx.set_zoom_factor(app.cfg.ui_zoom);
+        crate::diag::info(
+            "start",
+            format!(
+                "{} ({}), {}, language {}",
+                base_title(),
+                dialogs::build_info(),
+                crate::diag::windows_version(),
+                app.lang_code
+            ),
+        );
         // Only the instance that listens for the other processes owns the session (with
         // `single_instance` off, several windows would overwrite each other's session).
         if app.cfg.single_instance
@@ -389,6 +404,12 @@ impl App {
             let repaint = cc.egui_ctx.clone();
             app.instance = crate::instance::Server::start(&dir, move || repaint.request_repaint());
             app.owns_session = app.instance.is_some();
+        }
+        if app.owns_session && Session::load().running {
+            crate::diag::warn(
+                "start",
+                "the previous run did not end properly (the session was still marked as running)",
+            );
         }
         let restore = app.cfg.restore_session || startup.after_update;
         if app.owns_session && restore && app.restore_session(&cc.egui_ctx) {
@@ -594,6 +615,7 @@ impl eframe::App for App {
         self.recovery_window(&ctx);
 
         self.about_window(&ctx);
+        self.report_window(&ctx);
         self.shortcuts_window(&ctx);
         self.snapshot_frame(&ctx);
         self.loupe_window(&ctx);
@@ -639,6 +661,7 @@ impl eframe::App for App {
         self.save_config(true);
         self.save_session_at_exit();
         self.recovery_exit();
+        crate::diag::info("exit", "clean exit");
     }
 }
 

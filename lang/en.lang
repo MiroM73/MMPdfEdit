@@ -1173,3 +1173,20 @@ filter.png = PNG image
 loupe.title = Loupe
 loupe.zoom = Magnification
 loupe.hint = Move the pointer over a page.
+
+# Diagnostics: log file and Report a Problem (#126)
+menu.help.open_log = Open Log Folder
+menu.help.report = Report a Problem…
+prefs.sec.diagnostics = Diagnostics
+prefs.log_file_names = Write file names to the log
+prefs.log_file_names.hint = The log (Help → Open Log Folder) names the documents as "doc 3". With this on it also writes the file name, never the folder and never what the document says.
+report.title = Report a Problem
+report.intro = This is everything the report contains. Read it before you send it: the producer comes from the information of the open document, the last lines are from the log file.
+report.nothing_sent = The program sends nothing by itself. Copy the text and paste it into a new issue on GitHub.
+report.producer_note = The producer and the creator application are read from the document information of the active document.
+report.copy = Copy
+report.copy_open = Copy and Open GitHub
+report.copy_open.hint = Copies the text and opens the page for a new issue. Paste the text there (Ctrl+V).
+report.open_folder = Open Log Folder
+report.copied = The report was copied. Paste it into the new issue.
+report.folder_failed = The log folder could not be opened: {error}

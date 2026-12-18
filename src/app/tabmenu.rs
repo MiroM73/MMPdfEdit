@@ -384,6 +384,7 @@ impl App {
         doc: DocId,
         result: Result<DocProperties, PdfError>,
     ) {
+        self.report_properties(doc, &result);
         if let Some(state) = self.properties.as_mut()
             && state.doc == doc
         {

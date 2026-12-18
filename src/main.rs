@@ -13,6 +13,7 @@ mod config;
 mod console;
 mod cropbox;
 mod cursors;
+mod diag;
 mod editing;
 mod elevation;
 mod endsession;
@@ -225,12 +226,14 @@ fn command_line(cfg: &config::Config) -> Startup {
                 file_bookmarks: opts.file_bookmarks,
             },
         };
+        diag::info("cli", "--convert started");
         match cliconvert::run(&job) {
             Ok(report) => {
                 console::out(&report);
                 std::process::exit(0)
             }
             Err(e) => {
+                diag::warn("cli", format!("--convert failed: {e}"));
                 console::err(&e);
                 std::process::exit(1)
             }
@@ -245,12 +248,14 @@ fn command_line(cfg: &config::Config) -> Startup {
             printer: opts.printer,
             output: opts.output,
         };
+        diag::info("cli", "--print started");
         match cliprint::run(&job, cfg) {
             Ok(report) => {
                 console::out(&report);
                 std::process::exit(0)
             }
             Err(e) => {
+                diag::warn("cli", format!("--print failed: {e}"));
                 console::err(&e);
                 std::process::exit(1)
             }
@@ -273,12 +278,22 @@ fn main() -> eframe::Result {
         update::wait_for_exit(pid);
     }
     let (cfg, _) = config::Config::load();
+    // The log and the panic hook first: whatever follows can be investigated (#126).
+    if let Some(dir) = config::Config::dir() {
+        diag::init(&dir);
+    }
+    diag::set_file_names(cfg.log_file_names);
+    diag::install_panic_hook();
     let startup = command_line(&cfg);
     // Only one window: the first process owns it, the others hand their files over and end.
     if cfg.single_instance
         && let Some(dir) = config::Config::dir()
         && instance::claim(&dir, &startup.files, startup.page) == instance::Role::Forwarded
     {
+        diag::info(
+            "start",
+            "second start: the files went to the running window",
+        );
         return Ok(());
     }
     update::cleanup_old();
@@ -298,8 +313,14 @@ fn start(startup: &Startup) -> eframe::Result {
     };
     let fallback = renderer == eframe::Renderer::Glow && forced.is_none();
     if !fallback {
+        diag::set_renderer(if renderer == eframe::Renderer::Wgpu {
+            "wgpu (forced by MMPDFEDIT_RENDERER)"
+        } else {
+            "OpenGL (glow)"
+        });
         return run(renderer, &Cell::new(false), startup);
     }
+    diag::set_renderer("OpenGL (glow)");
     // eframe's OpenGL start-up can also panic (e.g. no matching pixel format), so a panic before
     // the app exists falls back too; later panics and errors are passed on.
     let created = Cell::new(false);
@@ -307,10 +328,14 @@ fn start(startup: &Startup) -> eframe::Result {
     match res {
         Ok(Err(e)) if !created.get() => {
             eprintln!("OpenGL renderer failed ({e}), using wgpu");
+            diag::warn("start", format!("OpenGL renderer failed ({e}), using wgpu"));
+            diag::set_renderer("wgpu (fallback: OpenGL failed)");
             run(eframe::Renderer::Wgpu, &created, startup)
         }
         Err(_) if !created.get() => {
             eprintln!("OpenGL renderer failed, using wgpu");
+            diag::warn("start", "OpenGL start-up panicked, using wgpu");
+            diag::set_renderer("wgpu (fallback: OpenGL failed)");
             run(eframe::Renderer::Wgpu, &created, startup)
         }
         Ok(res) => res,
