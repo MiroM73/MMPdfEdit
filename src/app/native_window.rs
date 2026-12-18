@@ -149,7 +149,14 @@ impl ToolWindow {
         if self.focus {
             self.focus = false;
             ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
+            // Just opened: Esc is this window's until the page or a pane is pressed (#168).
+            with_focus(ctx, |s| s.focused = Some(id));
         }
+        with_focus(ctx, |s| s.shown.push(id));
+        let field = ctx
+            .text_edit_focused()
+            .then(|| ctx.memory(|m| m.focused()))
+            .flatten();
         let mut open = true;
         let popup = egui::Popup::is_any_open(ctx);
         egui::Window::new(&spec.title)
@@ -160,16 +167,101 @@ impl ToolWindow {
             .default_size(spec.default_size)
             .min_size(spec.min_size)
             .show(ctx, content);
+        // Outside of a presentation the window with the focus claimed its Esc at the start of the
+        // frame (`claim_embedded_esc`), before the page could act on it.
+        let claimed = with_focus(ctx, |s| {
+            let c = s.closing == Some(id);
+            if c {
+                s.closing = None;
+            }
+            c
+        });
         // Over a presentation Esc closes the window on top before it leaves the presentation
-        // (#164). Consumed, so one press closes one window. The Esc that closes a menu is the
-        // menu's. Elsewhere Esc stays with the page: these windows have no focus of their own, so
-        // it is not known whether the key was meant for them (#168).
+        // (#164), whoever has the focus. Consumed, so one press closes one window. The Esc that
+        // closes a menu is the menu's.
         let top = ctx.top_layer_id() == Some(egui::LayerId::new(egui::Order::Middle, id));
         let esc = esc_closes_windows(ctx)
             && top
             && !popup
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        !open || esc
+        with_focus(ctx, |s| s.text_field = field);
+        let close = !open || esc || claimed;
+        if close {
+            with_focus(ctx, |s| {
+                if s.focused == Some(id) {
+                    s.focused = None;
+                }
+            });
+        }
+        close
+    }
+}
+
+/// Which embedded window has the keyboard (Esc), kept in the egui context (#168).
+#[derive(Clone, Default)]
+struct EmbeddedFocus {
+    /// Opened or pressed last; a press on the page or a pane takes it away.
+    focused: Option<egui::Id>,
+    /// Shown in the previous frame / in this one.
+    live: Vec<egui::Id>,
+    shown: Vec<egui::Id>,
+    /// The text field that had the keyboard at the end of the previous frame: egui takes the
+    /// focus off a text field on Esc before our code runs, so it cannot be asked at the start.
+    text_field: Option<egui::Id>,
+    /// The focused window whose Esc was claimed at the start of this frame: it closes when shown.
+    closing: Option<egui::Id>,
+}
+
+fn with_focus<R>(ctx: &egui::Context, f: impl FnOnce(&mut EmbeddedFocus) -> R) -> R {
+    ctx.data_mut(|d| {
+        f(d.get_temp_mut_or_default::<EmbeddedFocus>(egui::Id::unique("embedded_focus")))
+    })
+}
+
+/// The start of the frame, before anything reads Esc: a press moves the focus (to the embedded
+/// window under the pointer, or to nobody when it hit the page, a pane or a bar; a menu or a
+/// drop-down above the windows changes nothing), and an Esc is consumed for the window with the
+/// focus, which closes when it is shown later in the frame. Not over a presentation (there Esc
+/// closes the window on top, #164), not while a shortcut is being captured, not while a menu is
+/// open, and not when the keyboard is in a text field outside the window (Find bar).
+pub(in crate::app) fn claim_embedded_esc(ctx: &egui::Context, capturing: bool) {
+    let presenting = esc_closes_windows(ctx);
+    let (live, mut focused, text_field) = with_focus(ctx, |s| {
+        s.live = std::mem::take(&mut s.shown);
+        s.closing = None;
+        (s.live.clone(), s.focused, s.text_field)
+    });
+    let layer_of = |id: egui::Id| egui::LayerId::new(egui::Order::Middle, id);
+    let press = ctx
+        .input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()))
+        .flatten();
+    if let Some(pos) = press {
+        match ctx.layer_id_at(pos) {
+            Some(l) if l.order != egui::Order::Middle && l.order != egui::Order::Background => {}
+            Some(l) => focused = live.iter().copied().find(|id| layer_of(*id) == l),
+            None => focused = None,
+        }
+        with_focus(ctx, |s| s.focused = focused);
+    }
+    let Some(id) = focused.filter(|id| live.contains(id)) else {
+        return;
+    };
+    if presenting || capturing || egui::Popup::is_any_open(ctx) {
+        return;
+    }
+    if !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        return;
+    }
+    if let Some(field) = text_field {
+        let inside = ctx
+            .read_response(field)
+            .is_some_and(|r| r.layer_id == layer_of(id));
+        if !inside {
+            return;
+        }
+    }
+    if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        with_focus(ctx, |s| s.closing = Some(id));
     }
 }
 
@@ -204,6 +296,222 @@ fn window_geometry(vp: &egui::ViewportInfo, zoom: f32) -> Option<(Option<[f32; 2
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn spec() -> ToolSpec {
+        ToolSpec {
+            title: "t".into(),
+            default_size: [100.0, 80.0],
+            min_size: [50.0, 40.0],
+            on_top: false,
+        }
+    }
+
+    fn esc_event() -> egui::Event {
+        egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn press_at(pos: egui::Pos2) -> Vec<egui::Event> {
+        vec![
+            egui::Event::PointerMoved(pos),
+            egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    }
+
+    /// Two windows and a page with a text field, the way `App::ui` orders them.
+    struct Harness {
+        ctx: egui::Context,
+        wins: [ToolWindow; 2],
+        open_popup: bool,
+        focus_page_field: bool,
+        focus_inner_field: bool,
+        field: String,
+        inner: String,
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Out {
+        closed: [bool; 2],
+        page_saw_esc: bool,
+    }
+
+    impl Harness {
+        fn new() -> Self {
+            Self {
+                ctx: egui::Context::default(),
+                wins: [ToolWindow::new("a"), ToolWindow::new("b")],
+                open_popup: false,
+                focus_page_field: false,
+                focus_inner_field: false,
+                field: String::new(),
+                inner: String::new(),
+            }
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>, window_field: bool) -> Out {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut out = Out {
+                closed: [false; 2],
+                page_saw_esc: false,
+            };
+            let spec = spec();
+            let ctx = self.ctx.clone();
+            let mut full = ctx.run_ui(input, |ui| {
+                claim_embedded_esc(&ctx, false);
+                let page_field = egui::Id::unique("page_field");
+                egui::CentralPanel::default().show(ui, |ui| {
+                    let r = ui.add(egui::TextEdit::singleline(&mut self.field).id(page_field));
+                    if std::mem::take(&mut self.focus_page_field) {
+                        r.request_focus();
+                    }
+                });
+                if self.open_popup {
+                    egui::Popup::open_id(&ctx, egui::Id::unique("menu"));
+                }
+                for (i, w) in self.wins.iter_mut().enumerate() {
+                    if w.open {
+                        let inner = &mut self.inner;
+                        let want = std::mem::take(&mut self.focus_inner_field);
+                        out.closed[i] = w.show_embedded(&ctx, &spec, |ui| {
+                            if window_field {
+                                let r = ui.text_edit_singleline(inner);
+                                if want {
+                                    r.request_focus();
+                                }
+                            }
+                        });
+                        if out.closed[i] {
+                            w.close();
+                        }
+                    }
+                }
+                out.page_saw_esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            });
+            full.textures_delta.clear();
+            out
+        }
+
+        fn rect_of(&self, key: &'static str) -> egui::Rect {
+            self.ctx
+                .memory(|m| m.area_rect(egui::Id::unique(key)))
+                .expect("window was shown")
+        }
+    }
+
+    #[test]
+    fn a_just_opened_window_closes_on_esc_and_nobody_else_sees_it() {
+        let mut h = Harness::new();
+        h.wins[0].open();
+        h.frame(vec![], false);
+        h.frame(vec![], false);
+        let out = h.frame(vec![esc_event()], false);
+        assert_eq!(
+            out,
+            Out {
+                closed: [true, false],
+                page_saw_esc: false
+            }
+        );
+        // Closed: it swallows nothing any more.
+        let out = h.frame(vec![esc_event()], false);
+        assert!(out.page_saw_esc && out.closed == [false, false]);
+    }
+
+    #[test]
+    fn the_clicked_window_closes_and_one_press_closes_one() {
+        let mut h = Harness::new();
+        h.wins[0].open();
+        h.wins[1].open();
+        h.frame(vec![], false);
+        h.frame(vec![], false);
+        // Press on `a`; wherever it overlaps `b` the top one gets it, so aim at a spot of `a`
+        // outside `b`, or accept `b` when they sit on each other.
+        let (ra, rb) = (h.rect_of("a"), h.rect_of("b"));
+        let target = if ra.intersects(rb) && rb.contains(ra.center()) {
+            "b"
+        } else {
+            "a"
+        };
+        let pos = h.rect_of(target).center();
+        h.frame(press_at(pos), false);
+        let out = h.frame(vec![esc_event()], false);
+        let idx = usize::from(target == "b");
+        assert!(out.closed[idx] && !out.closed[1 - idx] && !out.page_saw_esc);
+        // The other one does not inherit the focus.
+        let out = h.frame(vec![esc_event()], false);
+        assert_eq!(out.closed, [false, false]);
+        assert!(out.page_saw_esc);
+    }
+
+    #[test]
+    fn a_press_on_the_page_takes_the_focus_away() {
+        let mut h = Harness::new();
+        h.wins[0].open();
+        h.frame(vec![], false);
+        h.frame(vec![], false);
+        let r = h.rect_of("a");
+        let page = egui::pos2(r.max.x + 300.0, r.max.y + 300.0);
+        h.frame(press_at(page), false);
+        let out = h.frame(vec![esc_event()], false);
+        assert_eq!(
+            out,
+            Out {
+                closed: [false, false],
+                page_saw_esc: true
+            }
+        );
+        // A press on the window gives it back.
+        h.frame(press_at(r.center()), false);
+        let out = h.frame(vec![esc_event()], false);
+        assert!(out.closed[0] && !out.page_saw_esc);
+    }
+
+    #[test]
+    fn an_open_menu_keeps_the_window() {
+        let mut h = Harness::new();
+        h.wins[0].open();
+        h.frame(vec![], false);
+        h.open_popup = true;
+        h.frame(vec![], false);
+        let out = h.frame(vec![esc_event()], false);
+        assert_eq!(out.closed, [false, false]);
+        assert!(out.page_saw_esc);
+    }
+
+    #[test]
+    fn a_text_field_outside_keeps_its_esc_and_one_inside_does_not() {
+        let mut h = Harness::new();
+        h.wins[0].open();
+        h.focus_page_field = true;
+        h.frame(vec![], true);
+        h.frame(vec![], true);
+        h.frame(vec![], true);
+        let out = h.frame(vec![esc_event()], true);
+        assert_eq!(out.closed, [false, false]);
+        assert!(out.page_saw_esc);
+        // The keyboard in the window's own field: Esc closes the window.
+        let mut h = Harness::new();
+        h.wins[0].open();
+        h.focus_inner_field = true;
+        h.frame(vec![], true);
+        h.frame(vec![], true);
+        h.frame(vec![], true);
+        let out = h.frame(vec![esc_event()], true);
+        assert!(out.closed[0] && !out.page_saw_esc);
+    }
 
     #[test]
     fn over_a_presentation_esc_closes_the_embedded_window_on_top() {
@@ -241,7 +549,8 @@ mod tests {
         };
         frame(false);
         assert_eq!(frame(false), ((false, false), false));
-        // Outside of a presentation the key is not taken.
+        // Neither window has the focus-claim here (`claim_embedded_esc` did not run), and outside
+        // of a presentation `show_embedded` does not take the key itself.
         assert_eq!(frame(true), ((false, false), true));
         // Over one it closes one window, and nobody else sees it.
         set_esc_closes_windows(&ctx, true);

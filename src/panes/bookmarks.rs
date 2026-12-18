@@ -410,7 +410,8 @@ impl SidePane for Bookmarks {
                             output.state.cursor.set_char_range(Some(all));
                             output.state.store(ui.ctx(), edit.id);
                         }
-                        if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+                        {
                             renamed = Some(None);
                         } else if edit.lost_focus() {
                             renamed = Some(Some(r.text.clone()));

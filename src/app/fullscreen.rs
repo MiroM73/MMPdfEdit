@@ -158,6 +158,7 @@ impl App {
     /// `handle_shortcuts`.
     pub(in crate::app) fn presentation_keys(&mut self, ctx: &egui::Context) {
         native_window::set_esc_closes_windows(ctx, self.presenting());
+        native_window::claim_embedded_esc(ctx, self.shortcuts_dlg.capturing());
         if self.full_screen.is_none() {
             return;
         }

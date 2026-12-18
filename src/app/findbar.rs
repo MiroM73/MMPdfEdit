@@ -37,11 +37,12 @@ impl App {
                 restart = true;
             }
             if response.has_focus() || response.lost_focus() {
-                let (enter, shift, escape) = ui.input(|i| {
+                // Esc is consumed: whatever runs later in the frame must not act on it too (#168).
+                let (enter, shift, escape) = ui.input_mut(|i| {
                     (
                         i.key_pressed(egui::Key::Enter),
                         i.modifiers.shift,
-                        i.key_pressed(egui::Key::Escape),
+                        i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
                     )
                 });
                 if enter && folder && !shift {
