@@ -1,6 +1,6 @@
 //! The documents and their tabs: `DocView` (an open document, its views in `viewstate.rs`),
 //! `DocTab` and the keys that tell two paths of the same file apart. Every document lives in a tab
-//! (`DocTab`, tab strip and session in `tabs.rs`); opening and the answers of the PDF worker are in
+//! (`DocTab`, tab strip and session in `tabs/`); opening and the answers of the PDF worker are in
 //! `opening.rs`, the zoom and the page navigation in `viewmode.rs`.
 
 use std::collections::HashMap;
