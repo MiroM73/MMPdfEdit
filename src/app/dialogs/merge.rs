@@ -118,10 +118,19 @@ impl MergeDialog {
             row.state = match result {
                 Ok(pages) => State::Pages(pages),
                 Err(e) => {
-                    let text = splitmerge::input_message(&e);
+                    // The owner password allows what the permissions forbid (#166), so the field
+                    // is offered for a forbidden file as well.
+                    let text = match e {
+                        InputError::Pdf(EditError::PagesForbidden) => t!("merge.err.forbidden"),
+                        _ => splitmerge::input_message(&e),
+                    };
                     if matches!(
                         e,
-                        InputError::Pdf(EditError::Encrypted | EditError::WrongPassword)
+                        InputError::Pdf(
+                            EditError::Encrypted
+                                | EditError::WrongPassword
+                                | EditError::PagesForbidden
+                        )
                     ) {
                         row.locked = true;
                         State::Locked(text)

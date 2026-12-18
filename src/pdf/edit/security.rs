@@ -123,22 +123,40 @@ pub(super) fn authorise(bytes: &[u8], security: &Security) -> Result<(), EditErr
     if let Some(new) = &change.new {
         new.check()?;
     }
-    let mut doc = Document::load_mem(bytes).map_err(|e| EditError::Unreadable(e.to_string()))?;
-    // lopdf tries the empty password while it loads: a file that opens without a password (only
-    // restrictions) comes back decrypted, without its /Encrypt. It is put back from the state
-    // that was read, so the owner password can be checked against it all the same.
-    if !doc.is_encrypted() {
-        let Some(state) = doc.encryption_state.clone() else {
-            return Ok(());
-        };
-        let dictionary = state
-            .encode()
-            .map_err(|e| EditError::Unreadable(e.to_string()))?;
-        let id = doc.add_object(dictionary);
-        doc.trailer.set("Encrypt", id);
+    let doc = Document::load_mem(bytes).map_err(|e| EditError::Unreadable(e.to_string()))?;
+    // A file that needs a user password is still encrypted here and checks itself.
+    if doc.is_encrypted() {
+        return doc
+            .authenticate_owner_password(&change.current_owner)
+            .map_err(|_| EditError::OwnerPassword);
     }
-    doc.authenticate_owner_password(&change.current_owner)
+    let Some(guard) = password_guard(&doc)? else {
+        return Ok(());
+    };
+    guard
+        .authenticate_owner_password(&change.current_owner)
         .map_err(|_| EditError::OwnerPassword)
+}
+
+/// A small document that can check passwords of a file lopdf already decrypted. lopdf tries the
+/// empty password while it loads: a file that opens without a password (only restrictions) comes
+/// back decrypted, without its /Encrypt. The guard holds the trailer /ID and the /Encrypt
+/// dictionary encoded from the state that was read, nothing else, so the pages of `doc` are never
+/// touched and `doc` itself does not get its /Encrypt back. `None`: the file is not protected.
+pub(super) fn password_guard(doc: &Document) -> Result<Option<Document>, EditError> {
+    let Some(state) = &doc.encryption_state else {
+        return Ok(None);
+    };
+    let dictionary = state
+        .encode()
+        .map_err(|e| EditError::Unreadable(e.to_string()))?;
+    let mut guard = Document::new();
+    if let Ok(id) = doc.trailer.get(b"ID") {
+        guard.trailer.set("ID", id.clone());
+    }
+    let id = guard.add_object(dictionary);
+    guard.trailer.set("Encrypt", id);
+    Ok(Some(guard))
 }
 
 /// What a file allows its readers and whether it asks for a password.

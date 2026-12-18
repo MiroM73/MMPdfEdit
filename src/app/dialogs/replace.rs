@@ -205,7 +205,9 @@ impl App {
                 let dlg = &mut self.replace_dlg;
                 if matches!(
                     failure,
-                    Failure::Edit(EditError::Encrypted | EditError::WrongPassword)
+                    Failure::Edit(
+                        EditError::Encrypted | EditError::WrongPassword | EditError::PagesForbidden
+                    )
                 ) {
                     dlg.ask_password = true;
                     dlg.clear_password();

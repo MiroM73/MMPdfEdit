@@ -226,7 +226,9 @@ impl App {
                 let dlg = &mut self.insert_dlg;
                 if matches!(
                     failure,
-                    Failure::Edit(EditError::Encrypted | EditError::WrongPassword)
+                    Failure::Edit(
+                        EditError::Encrypted | EditError::WrongPassword | EditError::PagesForbidden
+                    )
                 ) {
                     dlg.ask_password = true;
                     dlg.clear_password();
@@ -412,6 +414,8 @@ mod tests {
         );
         std::fs::write(&plain_path, plain).unwrap();
         std::fs::write(&owned_path, owned).unwrap();
+        let with_owner = read_pages(&owned_path, "", Some("majitel"));
+        let wrong = read_pages(&owned_path, "", Some("zle"));
         let refused = read_pages(&owned_path, "", None);
         let refused_range = read_pages(&owned_path, "1", None);
         let allowed = read_pages(&plain_path, "", None);
@@ -423,5 +427,11 @@ mod tests {
             assert_eq!(message(&failure), t!("insert.err.forbidden"));
         }
         assert!(allowed.is_ok());
+        // The owner password allows it (#166); a wrong one is reported.
+        assert_eq!(with_owner.ok().expect("owner").len(), 1);
+        assert!(matches!(
+            wrong,
+            Err(Failure::Edit(EditError::WrongPassword))
+        ));
     }
 }

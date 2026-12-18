@@ -363,3 +363,152 @@ fn an_encrypted_source_asks_for_its_password_and_the_parts_stay_encrypted() {
 fn refused_ref(error: &InputError) -> bool {
     matches!(error, InputError::Pdf(EditError::PagesForbidden))
 }
+
+/// A file whose permissions forbid assembling: the owner password allows it (#166).
+#[test]
+fn the_owner_password_allows_a_source_that_forbids_assembling() {
+    let forbid = Permissions::all() - Permissions::ASSEMBLABLE - Permissions::MODIFIABLE;
+    let content_of = |out: &[u8]| -> Vec<String> {
+        let doc = Document::load_mem(out).unwrap();
+        assert!(!doc.is_encrypted() && doc.encryption_state.is_none());
+        doc.get_pages()
+            .into_values()
+            .map(|id| String::from_utf8_lossy(&doc.get_page_content(id)).into_owned())
+            .collect()
+    };
+    // Opens freely: (file, owner password).
+    let mut free = Vec::new();
+    for aes256 in [false, true] {
+        free.push((super::tests::encrypted(aes256, "", forbid), "owner"));
+    }
+    let security = |open: &str| {
+        Security::Change(SecurityChange {
+            current_owner: String::new(),
+            new: Some(NewSecurity {
+                open: open.into(),
+                owner: "majitel".into(),
+                permissions: forbid,
+            }),
+        })
+    };
+    free.push((
+        clean_with(&book(), None, None, &security(""))
+            .unwrap()
+            .bytes,
+        "majitel",
+    ));
+    for (bytes, owner) in &free {
+        for none in [None, Some("")] {
+            assert!(!Source::open(bytes, none).unwrap().may_assemble());
+        }
+        assert_eq!(
+            Source::open(bytes, Some("wrong")).err(),
+            Some(EditError::WrongPassword)
+        );
+        let source = Source::open(bytes, Some(owner)).unwrap();
+        assert!(source.may_assemble());
+        let mut merger = Merger::new(true, false);
+        merger.add(&source, &[0, 1], "owned").unwrap();
+        let out = merger.finish().unwrap();
+        assert_eq!(content_of(&out).len(), 2);
+        // The same file reads as before for the one who opened it.
+        let _ = ImportSet::from_file(bytes, Some(owner), &[0]).unwrap();
+    }
+    let out = {
+        let source = Source::open(&free[2].0, Some("majitel")).unwrap();
+        let mut merger = Merger::new(true, false);
+        merger.add(&source, &[1, 2], "owned").unwrap();
+        merger.finish().unwrap()
+    };
+    let text = content_of(&out);
+    assert!(
+        text[0].contains("PART-2") && text[1].contains("PART-3"),
+        "{text:?}"
+    );
+
+    // Needs a user password and forbids assembling.
+    let mut locked = vec![(super::tests::encrypted(false, "heslo", forbid), "owner")];
+    locked.push((super::tests::encrypted(true, "heslo", forbid), "owner"));
+    locked.push((
+        clean_with(&book(), None, None, &security("heslo"))
+            .unwrap()
+            .bytes,
+        "majitel",
+    ));
+    for (bytes, owner) in &locked {
+        assert_eq!(Source::open(bytes, None).err(), Some(EditError::Encrypted));
+        assert!(!Source::open(bytes, Some("heslo")).unwrap().may_assemble());
+        assert!(Source::open(bytes, Some(owner)).unwrap().may_assemble());
+        assert_eq!(
+            Source::open(bytes, Some("wrong")).err(),
+            Some(EditError::WrongPassword)
+        );
+    }
+
+    // A source that allows it behaves as before, whatever password comes along.
+    let open = clean_with(&book(), None, None, &Security::Keep)
+        .unwrap()
+        .bytes;
+    assert!(Source::open(&open, None).unwrap().may_assemble());
+    assert!(
+        Source::open(&open, Some("superfluous"))
+            .unwrap()
+            .may_assemble()
+    );
+    let allowed = super::tests::encrypted(true, "", Permissions::all());
+    assert!(
+        Source::open(&allowed, Some("superfluous"))
+            .unwrap()
+            .may_assemble()
+    );
+}
+
+/// The window and the merge: `splitmerge::page_count` and `merge` take the owner password.
+#[test]
+fn merge_takes_the_owner_password_of_a_forbidding_file() {
+    let forbid = Permissions::all() - Permissions::ASSEMBLABLE - Permissions::MODIFIABLE;
+    let security = Security::Change(SecurityChange {
+        current_owner: String::new(),
+        new: Some(NewSecurity {
+            open: String::new(),
+            owner: "majitel".into(),
+            permissions: forbid,
+        }),
+    });
+    let owned = clean_with(&book(), None, None, &security).unwrap().bytes;
+    let path = std::env::temp_dir().join(format!("mmpdfedit-owner-{}.pdf", std::process::id()));
+    std::fs::write(&path, &owned).unwrap();
+    let input = |password: Option<&str>| MergeInput {
+        path: path.clone(),
+        password: password.map(str::to_string),
+        range: "2-3".into(),
+    };
+    let denied = |e: &InputError| matches!(e, InputError::Pdf(EditError::PagesForbidden));
+    assert!(denied(&page_count(&input(None)).unwrap_err()));
+    assert!(matches!(
+        page_count(&input(Some("zle"))),
+        Err(InputError::Pdf(EditError::WrongPassword))
+    ));
+    assert_eq!(page_count(&input(Some("majitel"))).unwrap(), 5);
+    let run = |password| {
+        merge(
+            &[input(password)],
+            MergeOptions::default(),
+            &Progress::default(),
+            &|| {},
+        )
+    };
+    assert!(matches!(run(None), Err(MergeError::Input(0, e)) if denied(&e)));
+    assert!(matches!(
+        run(Some("zle")),
+        Err(MergeError::Input(
+            0,
+            InputError::Pdf(EditError::WrongPassword)
+        ))
+    ));
+    let out = run(Some("majitel")).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let doc = Document::load_mem(&out).unwrap();
+    assert_eq!(doc.get_pages().len(), 2);
+    assert!(doc.encryption_state.is_none());
+}

@@ -179,17 +179,33 @@ impl ImportSet {
 /// A file pages are taken from.
 pub struct Source {
     pub(super) doc: lopdf::Document,
+    /// The password given is the owner password of the file: its permissions do not bind.
+    owner: bool,
 }
 
 impl Source {
     pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Self, EditError> {
         let (doc, _) = read_document(bytes, password)?;
-        Ok(Self { doc })
+        let mut owner = false;
+        // lopdf opens a file that has only restrictions with the empty password and ignores the
+        // one given, so the owner password is checked here (#166).
+        if !super::split::may_assemble(&doc)
+            && let Some(password) = password.filter(|p| !p.is_empty())
+            && let Some(guard) = super::security::password_guard(&doc)?
+        {
+            owner = guard.authenticate_owner_password(password).is_ok();
+            // Not the owner's, and the file needs no password: the one given is wrong.
+            if !owner && guard.authenticate_password("").is_ok() {
+                return Err(EditError::WrongPassword);
+            }
+        }
+        Ok(Self { doc, owner })
     }
 
-    /// Whether the permissions of a protected file allow putting its pages elsewhere.
+    /// Whether the permissions of a protected file allow putting its pages elsewhere, or the
+    /// owner password was given.
     pub fn may_assemble(&self) -> bool {
-        super::split::may_assemble(&self.doc)
+        self.owner || super::split::may_assemble(&self.doc)
     }
 
     pub fn count(&self) -> usize {
