@@ -636,3 +636,29 @@ fn right_to_left_does_not_change_page_lookup_or_one_page_modes() {
         );
     }
 }
+
+/// Back / Forward (#167): a place whose top edge shows only a strip or the gap of page 3 while
+/// page 4 fills the view makes page 4 current; a link keeps its target page.
+#[test]
+fn page_after_jump_restored_place() {
+    let page = PageSize {
+        width: 200.0,
+        height: 400.0,
+    };
+    let pages = [page; 10];
+    let l = Layout::new(&pages, ViewMode::Continuous, 0, false, 100.0, 1.0, 400.0);
+    let h = l.rects[0].height();
+    // Only a 10 px strip of page 3 at the top, the rest of the view is page 4.
+    let y0 = l.rects[3].max.y - 10.0;
+    let y1 = y0 + h * 0.9;
+    assert_eq!(l.page_at(y0), 3);
+    assert_eq!(super::page_after_jump(&l, 3, true, y0, y1), 4);
+    // The gap above page 4 at the top.
+    let y0 = l.rects[4].min.y - PAGE_GAP / 2.0;
+    assert_eq!(super::page_after_jump(&l, 3, true, y0, y0 + h * 0.9), 4);
+    // A link or a bookmark keeps the page it went to.
+    assert_eq!(super::page_after_jump(&l, 3, false, y0, y0 + h * 0.9), 3);
+    // A restored place whose top page fills the view stays.
+    let y0 = l.rects[2].min.y;
+    assert_eq!(super::page_after_jump(&l, 2, true, y0, y0 + h * 0.9), 2);
+}

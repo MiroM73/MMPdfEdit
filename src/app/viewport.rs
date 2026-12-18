@@ -513,7 +513,19 @@ impl App {
             doc.view.top = top;
         }
         if let Some(target) = jumped_to {
-            doc.view.sticky = Some((target, doc.view.scroll.y));
+            // A restored place (Back / Forward) shows the page that fills the view, as after
+            // scrolling; the page of a link, a bookmark ... stays the target (#167).
+            if place.is_some_and(|p| p.restored) && view_mode.scrolls() {
+                shown_page = view::page_after_jump(
+                    &layout,
+                    target,
+                    true,
+                    doc.view.scroll.y,
+                    doc.view.scroll.y + avail.y,
+                );
+            } else {
+                doc.view.sticky = Some((target, doc.view.scroll.y));
+            }
         }
         if view_mode.scrolls() {
             match doc.view.sticky {

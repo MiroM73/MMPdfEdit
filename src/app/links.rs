@@ -142,6 +142,7 @@ impl App {
             y,
             upright: true,
             centred: false,
+            restored: false,
         });
     }
 
@@ -253,4 +254,7 @@ pub(in crate::app) struct GotoPlace {
     pub upright: bool,
     /// The point goes to the middle of the view, not to its top left (Back at another turn, #163).
     pub centred: bool,
+    /// The place comes from Back / Forward: the current page is the one that fills the view, not
+    /// the page of the place (#167).
+    pub restored: bool,
 }

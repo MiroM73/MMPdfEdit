@@ -64,6 +64,7 @@ impl App {
                 y: Some(y),
                 upright: false,
                 centred: false,
+                restored: false,
             });
         }
     }

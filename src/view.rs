@@ -281,6 +281,18 @@ pub struct Row {
     pub bottom: f32,
 }
 
+/// The current page after a jump to `target` in a scrolling mode. A restored place (Back /
+/// Forward) is recorded relative to the page at the top edge, which can be only a strip or the gap
+/// of the previous page: the page that fills the band `y0..y1` is current, as after scrolling.
+/// Any other jump (a link, a bookmark, a thumbnail) keeps the target, e.g. a short last page.
+pub fn page_after_jump(layout: &Layout, target: usize, restored: bool, y0: f32, y1: f32) -> usize {
+    if restored {
+        layout.most_visible(y0, y1)
+    } else {
+        target
+    }
+}
+
 impl Layout {
     /// Single mode lays out only the `current` page, Two Pages only its spread, the continuous
     /// modes all of them (centred, with a gap). In a row of two pages the pair is centred as one

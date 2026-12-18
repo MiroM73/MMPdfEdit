@@ -115,6 +115,7 @@ pub(in crate::app) fn goto_for(place: ViewPlace, turn: Turn) -> GotoPlace {
             // A place left in the upright view is its top: shown like a link in a turned one.
             upright: place.exact.is_none(),
             centred: false,
+            restored: true,
         };
     }
     GotoPlace {
@@ -123,6 +124,7 @@ pub(in crate::app) fn goto_for(place: ViewPlace, turn: Turn) -> GotoPlace {
         y: Some(place.centre.1),
         upright: false,
         centred: true,
+        restored: true,
     }
 }
 
