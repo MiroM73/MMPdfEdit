@@ -131,9 +131,12 @@ impl App {
         let area = ui.available_rect_before_wrap();
         let (halves, divider) = splitview::halves(area, dir, ratio);
         let (pointer, active) = ui.input(|i| {
-            let active = i.pointer.any_pressed()
-                || i.smooth_scroll_delta != egui::Vec2::ZERO
-                || i.zoom_delta() != 1.0;
+            // Raw wheel events, not the smoothed scroll: that coasts on after the last notch (#165).
+            let active = splitview::takes_focus(
+                i.pointer.any_pressed(),
+                &i.events,
+                i.multi_touch().is_some(),
+            );
             (i.pointer.hover_pos(), active)
         });
         // A click into a menu or a window over the pages is not a click into a half.

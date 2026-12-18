@@ -218,12 +218,15 @@ impl App {
             let (response, painter) =
                 ui.allocate_painter(ui.available_size(), egui::Sense::hover());
             painter.rect_filled(response.rect, 0.0, egui::Color32::from_gray(90));
-            match doc {
-                Some(doc) if doc.view.hover.is_some() => {
+            // The half hovered last, whichever has the focus; its zoom counts (#165).
+            let seen = doc.as_ref().and_then(|d| d.hovered_place());
+            match (doc, seen) {
+                (Some(doc), Some(seen)) => {
                     paint(
                         &painter,
                         response.rect,
                         doc,
+                        seen,
                         (zoom, ppp, dark, turn),
                         (sharp, pdf, ui.ctx()),
                     );
@@ -262,16 +265,15 @@ fn paint(
     painter: &egui::Painter,
     area: egui::Rect,
     doc: &mut DocView,
+    (at, percent): (crate::tools::PagePos, f32),
     (zoom, ppp, dark, turn): (f32, f32, Dark, Turn),
     (sharp, pdf, ctx): (&mut Sharp, &PdfService, &egui::Context),
 ) {
-    let Some(at) = doc.view.hover else { return };
     let Some(upright) = doc.pages.get(at.page).copied() else {
         return;
     };
     // The page as the view shows it (turned, #113): the tiles are of the turned page.
     let size = turn.turned(upright);
-    let percent = doc.view.percent;
     let (pw, ph) = view::page_pixels(size, percent, ppp);
     // The page in the loupe's logical pixels: its size and where its top left lies.
     let page_size = egui::vec2(pw as f32, ph as f32) / ppp * zoom;

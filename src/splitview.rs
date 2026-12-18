@@ -78,6 +78,18 @@ pub fn dragged_ratio(rect: egui::Rect, dir: SplitDir, ratio: f32, delta: egui::V
     clamp_ratio(ratio + moved / room)
 }
 
+/// Whether this frame's input moves the focus (#165): a button was pressed, a notch of the wheel
+/// (or Ctrl + wheel) arrived, a pinch gesture is under way. The raw events count, not the
+/// smoothed scroll and zoom of egui: those coast on for a while after the last notch and would
+/// take the focus when the pointer crosses into the other half right after a scroll.
+pub fn takes_focus(pressed: bool, events: &[egui::Event], multi_touch: bool) -> bool {
+    pressed
+        || multi_touch
+        || events
+            .iter()
+            .any(|e| matches!(e, egui::Event::MouseWheel { .. } | egui::Event::Zoom(_)))
+}
+
 /// The half with the focus after this frame's input: the one under the pointer when a button was
 /// pressed or the wheel turned (`active`), else the one that had it.
 pub fn focus_after(
@@ -155,5 +167,36 @@ mod tests {
         // A click outside of both halves (the ribbon, the divider) keeps it.
         assert_eq!(focus_after(1, &h, Some(egui::pos2(50.0, 5.0)), true), 1);
         assert_eq!(focus_after(1, &h, None, true), 1);
+    }
+
+    #[test]
+    fn a_coasting_wheel_does_not_take_the_focus_a_notch_does() {
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, -1.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let ctrl_wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.0, 1.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Wheel,
+            modifiers: egui::Modifiers::CTRL,
+        };
+        let (h, _) = halves(rect(), SplitDir::Horizontal, 0.5);
+        let in_second = Some(egui::pos2(50.0, 200.0));
+        // The smoothed scroll still runs but no raw event arrived: nothing moves.
+        let coasting = takes_focus(false, &[egui::Event::PointerGone], false);
+        assert_eq!(focus_after(0, &h, in_second, coasting), 0);
+        // A real notch (also with Ctrl, the zoom) over the other half moves it.
+        for event in [wheel, ctrl_wheel, egui::Event::Zoom(1.1)] {
+            let active = takes_focus(false, &[event], false);
+            assert_eq!(focus_after(0, &h, in_second, active), 1);
+        }
+        assert!(takes_focus(true, &[], false));
+        assert!(takes_focus(false, &[], true));
+        assert!(!takes_focus(false, &[], false));
     }
 }

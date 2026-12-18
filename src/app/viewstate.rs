@@ -20,6 +20,8 @@ pub(in crate::app) struct ViewState {
     /// the Zoom tool and the loupe).
     pub view_rect: egui::Rect,
     pub hover: Option<crate::tools::PagePos>,
+    /// The pass of the frame `hover` was set in (the loupe shows the view hovered last, #165).
+    pub hover_pass: u64,
     /// Scroll position and content size of the last frame (to keep the place when zooming).
     pub scroll: egui::Vec2,
     pub content: egui::Vec2,
@@ -56,6 +58,7 @@ impl ViewState {
             view_centre: None,
             view_rect: egui::Rect::NOTHING,
             hover: None,
+            hover_pass: 0,
             scroll: egui::Vec2::ZERO,
             content: egui::Vec2::ZERO,
             percent: 0.0,
@@ -92,6 +95,7 @@ impl ViewState {
             to_bottom: false,
             history: Default::default(),
             hover: None,
+            hover_pass: 0,
             ..self.clone()
         }
     }
@@ -107,7 +111,19 @@ impl ViewState {
         self.goto_place = None;
         self.sticky = None;
         self.hover = None;
+        self.hover_pass = 0;
         self.view_centre = None;
+    }
+}
+
+/// Which of two views the loupe takes from, given the pass each one's hover was set in (`None`:
+/// nothing hovered): the later one; the focused view (0) when both are the same.
+pub fn hovered_last(focused: Option<u64>, other: Option<u64>) -> Option<usize> {
+    match (focused, other) {
+        (None, None) => None,
+        (Some(_), None) => Some(0),
+        (None, Some(_)) => Some(1),
+        (Some(a), Some(b)) => Some(usize::from(b > a)),
     }
 }
 
@@ -130,6 +146,22 @@ impl DocView {
 
     pub fn views(&self) -> impl Iterator<Item = &ViewState> {
         std::iter::once(&self.view).chain(self.split.as_ref().map(|s| &s.other))
+    }
+
+    /// The page point under the pointer and the zoom (percent) of the view hovered last: the
+    /// loupe shows it whichever half has the focus (#165).
+    pub fn hovered_place(&self) -> Option<(crate::tools::PagePos, f32)> {
+        let other = self.split.as_ref().map(|s| &s.other);
+        let pick = hovered_last(
+            self.view.hover.map(|_| self.view.hover_pass),
+            other.and_then(|o| o.hover.map(|_| o.hover_pass)),
+        )?;
+        let view = if pick == 0 {
+            &self.view
+        } else {
+            other.unwrap_or(&self.view)
+        };
+        Some((view.hover?, view.percent))
     }
 
     /// The layout changes (view mode, cover page, Rotate View): every view shows the page it
@@ -201,6 +233,16 @@ impl App {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_loupe_takes_from_the_view_hovered_last() {
+        assert_eq!(hovered_last(None, None), None);
+        assert_eq!(hovered_last(Some(3), None), Some(0));
+        assert_eq!(hovered_last(None, Some(3)), Some(1));
+        assert_eq!(hovered_last(Some(3), Some(7)), Some(1));
+        assert_eq!(hovered_last(Some(7), Some(3)), Some(0));
+        assert_eq!(hovered_last(Some(5), Some(5)), Some(0));
+    }
+
     use super::*;
 
     fn doc() -> DocView {

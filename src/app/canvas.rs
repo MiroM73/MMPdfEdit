@@ -181,6 +181,7 @@ pub(in crate::app) fn tool_layer(
     let hover = response.hover_pos().and_then(|pos| under(pages, pos));
     if hover.is_some() {
         doc.view.hover = hover;
+        doc.view.hover_pass = ui.ctx().cumulative_pass_nr();
     }
     let (text, selection, caret, edit, sizes, listed) = doc.tool_state();
     let locked = settings.locked;
