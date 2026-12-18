@@ -233,7 +233,8 @@ fn command_line(cfg: &config::Config) -> Startup {
                 std::process::exit(0)
             }
             Err(e) => {
-                diag::warn("cli", format!("--convert failed: {e}"));
+                // Not the message: it names the file.
+                diag::warn("cli", "--convert failed");
                 console::err(&e);
                 std::process::exit(1)
             }
@@ -255,7 +256,7 @@ fn command_line(cfg: &config::Config) -> Startup {
                 std::process::exit(0)
             }
             Err(e) => {
-                diag::warn("cli", format!("--print failed: {e}"));
+                diag::warn("cli", "--print failed");
                 console::err(&e);
                 std::process::exit(1)
             }

@@ -432,3 +432,30 @@ fn a_report_without_document_and_log_says_so() {
     let text = report_text(&ReportInput::default());
     assert!(text.contains("(no document open)") && text.contains("(the log is empty)"));
 }
+
+/// The messages of the standard library that quote the text they worked on.
+#[test]
+fn a_panic_entry_has_no_text_of_the_document() {
+    let secret = "Zmluva `č. 7` \"tajné\" koniec";
+    let slice = std::panic::catch_unwind(|| {
+        let at = secret.find('č').unwrap() + 1;
+        secret[at..].len()
+    });
+    let payload = slice.unwrap_err();
+    let real = payload.downcast_ref::<String>().unwrap();
+    for message in [
+        real.clone(),
+        format!("byte index 3 is not a char boundary; it is inside 'x' (bytes 2..4) of `{secret}`"),
+        format!("byte index 900 is out of bounds of `{secret}`[...]"),
+        format!("called `Result::unwrap()` on an `Err` value: Bad({secret:?})"),
+        format!("assertion `left == right` failed\n  left: {secret:?}\n right: \"x\""),
+    ] {
+        let entry = describe_panic("worker", &message, "src/a.rs:1", "");
+        assert!(
+            !entry.contains("Zmluva") && !entry.contains("tajn"),
+            "{entry}"
+        );
+    }
+    let plain = "called `Option::unwrap()` on a `None` value";
+    assert!(describe_panic("t", plain, "p", "").ends_with(plain));
+}

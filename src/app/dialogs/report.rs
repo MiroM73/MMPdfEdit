@@ -88,10 +88,12 @@ impl App {
     /// What is known now, as the input of the pure text builder.
     fn report_input(&self, dialog: &ReportDialog) -> ReportInput {
         let facts = crate::diag::facts();
+        // The document the window was opened for: another tab may be active when its answer comes.
         let document = self
             .tabs
-            .get(self.active)
-            .and_then(|t| t.doc.as_ref())
+            .iter()
+            .filter_map(|t| t.doc.as_ref())
+            .find(|d| Some(d.id) == dialog.doc)
             .map(|d| {
                 let mut flags = Vec::new();
                 for (on, name) in [

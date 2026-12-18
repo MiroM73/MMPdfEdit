@@ -404,8 +404,31 @@ fn panic_text(info: &std::panic::PanicHookInfo<'_>) -> String {
     describe_panic(thread.name().unwrap_or("?"), &message, &place, &trace)
 }
 
+/// The message of a panic without the values in it. The standard library puts the text it worked on
+/// into some messages (``byte index 3 is not a char boundary ... of `the text` ``, the `Debug` form of
+/// an error or of the sides of `assert_eq!`), and that can be text of a document.
+fn without_values(message: &str) -> String {
+    let mut text = message.to_owned();
+    if let Some(from) = text.find(" of `").map(|i| i + 5) {
+        let to = text
+            .rfind('`')
+            .filter(|&to| to > from)
+            .unwrap_or(text.len());
+        text.replace_range(from..to, "<text>");
+    }
+    if let Some(from) = text.find('"').map(|i| i + 1) {
+        let to = text
+            .rfind('"')
+            .filter(|&to| to >= from)
+            .unwrap_or(text.len());
+        text.replace_range(from..to, "<text>");
+    }
+    text
+}
+
 /// The text of a panic entry.
 pub fn describe_panic(thread: &str, message: &str, place: &str, trace: &str) -> String {
+    let message = without_values(message);
     let mut text = format!("thread '{thread}' panicked at {place}: {message}");
     if !trace.is_empty() {
         text.push_str(" | backtrace: ");
