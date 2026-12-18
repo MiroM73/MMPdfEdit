@@ -217,15 +217,36 @@ pub(in crate::app) fn tool_layer(
         }
     }
     let scale = pages.first().map_or(1.0, |p| p.scale);
+    // A drag that scrolls the pages is taken by the scroll area, and `response` is then no longer
+    // hovered or pressed: the gesture is read from the input. The press began on the pages (not on
+    // a window or a pane over them) and the button is still down.
+    let held = tool.drag_scrolls()
+        && ui.input(|i| i.pointer.primary_down())
+        && ui
+            .input(|i| i.pointer.press_origin())
+            .is_some_and(|origin| {
+                ui.clip_rect().contains(origin)
+                    && ui.ctx().layer_id_at(origin) == Some(ui.layer_id())
+            });
     if response.hovered()
         && let Some(target) = &over_link
     {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         response.clone().on_hover_text_at_pointer(target);
-    } else if response.hovered()
-        && let Some(cursor) = tool.cursor_at(hover, scale, ctx.edit)
-    {
-        ui.ctx().set_cursor_icon(cursor);
+    } else if response.hovered() || held {
+        let cx = tools::CursorContext {
+            at: hover,
+            scale,
+            edit: ctx.edit,
+            text: ctx.text,
+            pressed: held,
+        };
+        // A picture drawn in code, or a system pointer.
+        if let Some(kind) = tool.cursor_picture(&cx) {
+            crate::cursors::request(ui.ctx(), kind);
+        } else if let Some(cursor) = tool.cursor_at(&cx) {
+            ui.ctx().set_cursor_icon(cursor);
+        }
     }
     // egui closes a context menu that is not shown every frame, so whether the right click was on
     // something is remembered.

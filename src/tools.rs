@@ -9,6 +9,7 @@
 
 use std::collections::HashMap;
 
+use crate::cursors::CursorKind;
 use eframe::egui::{self, Color32, CursorIcon, Painter, Pos2, Rect, Stroke, StrokeKind, Vec2};
 
 use crate::editing::{Active, DocEdit, Handle, Phase, Style};
@@ -153,6 +154,32 @@ pub struct ToolContext<'a> {
     pub snapshot_dpi: u32,
 }
 
+/// What the cursor of a tool may depend on: where the pointer is, the document state and the text
+/// of the pages in view.
+pub struct CursorContext<'a> {
+    /// The position on the page under the pointer.
+    pub at: Option<PagePos>,
+    /// Screen points per point of the page.
+    pub scale: f32,
+    pub edit: &'a DocEdit,
+    /// The text of the pages that is known.
+    pub text: &'a HashMap<usize, PageText>,
+    /// The primary button is held down on the pages.
+    pub pressed: bool,
+}
+
+impl CursorContext<'_> {
+    /// Whether the pointer is over selectable text: the same test as the start of a selection.
+    pub fn over_text(&self) -> bool {
+        self.at.is_some_and(|p| {
+            self.text
+                .get(&p.page)
+                .and_then(|t| t.char_at(p.x, p.y, PICK_DISTANCE))
+                .is_some()
+        })
+    }
+}
+
 /// What a tool asks the application to do (chosen in its menu, or done with the mouse).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ToolAction {
@@ -259,8 +286,14 @@ pub trait Tool {
     }
 
     /// The cursor over a point of a page.
-    fn cursor_at(&self, _at: Option<PagePos>, _scale: f32, _edit: &DocEdit) -> Option<CursorIcon> {
+    fn cursor_at(&self, _cx: &CursorContext) -> Option<CursorIcon> {
         self.cursor()
+    }
+
+    /// A pointer drawn in code (#141) for the point, shown instead of the system one where the
+    /// window can; `cursor_at` still gives the system pointer that is the fallback.
+    fn cursor_picture(&self, _cx: &CursorContext) -> Option<CursorKind> {
+        None
     }
 
     fn pointer(&mut self, _event: &PointerEvent, _ctx: &mut ToolContext) {}
@@ -320,8 +353,8 @@ impl Tool for TypewriterTool {
         Some(CursorIcon::Text)
     }
 
-    fn cursor_at(&self, at: Option<PagePos>, scale: f32, edit: &DocEdit) -> Option<CursorIcon> {
-        let p = at?;
+    fn cursor_at(&self, cx: &CursorContext) -> Option<CursorIcon> {
+        let (p, scale, edit) = (cx.at?, cx.scale, cx.edit);
         if edit
             .leader_at(p.page, p.x, p.y, HANDLE_REACH / scale)
             .is_some()
@@ -458,6 +491,20 @@ impl Tool for HandTool {
     fn follows_links(&self) -> bool {
         true
     }
+    fn cursor_at(&self, cx: &CursorContext) -> Option<CursorIcon> {
+        Some(if cx.pressed {
+            CursorIcon::Grabbing
+        } else {
+            CursorIcon::Grab
+        })
+    }
+    fn cursor_picture(&self, cx: &CursorContext) -> Option<CursorKind> {
+        Some(if cx.pressed {
+            CursorKind::ClosedHand
+        } else {
+            CursorKind::OpenHand
+        })
+    }
 
     /// Gets only clicks: a press may start a scroll.
     fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
@@ -512,6 +559,18 @@ impl Tool for SelectTextTool {
     }
     fn cursor(&self) -> Option<CursorIcon> {
         Some(CursorIcon::Text)
+    }
+    /// The I-beam over text, a cross with a small I-beam elsewhere (#141; the system fallback of
+    /// that is the cross).
+    fn cursor_at(&self, cx: &CursorContext) -> Option<CursorIcon> {
+        Some(if cx.over_text() {
+            CursorIcon::Text
+        } else {
+            CursorIcon::Crosshair
+        })
+    }
+    fn cursor_picture(&self, cx: &CursorContext) -> Option<CursorKind> {
+        (!cx.over_text()).then_some(CursorKind::CrossIBeam)
     }
     fn uses_text(&self) -> bool {
         true
@@ -655,6 +714,45 @@ mod tests {
         let hand = HandTool::default();
         assert!(hand.drag_scrolls() && !SelectTextTool.drag_scrolls());
         assert!(hand.cursor().is_none() && !hand.uses_text());
+    }
+
+    #[test]
+    fn the_pointer_follows_the_tool_and_the_place() {
+        let text = HashMap::from([(0, sample("Hello world"))]);
+        let edit = DocEdit::default();
+        let cx = |x: f32, y: f32, pressed: bool| CursorContext {
+            at: Some(PagePos { page: 0, x, y }),
+            scale: 1.0,
+            edit: &edit,
+            text: &text,
+            pressed,
+        };
+        // Select Text: the I-beam over text, the cross with an I-beam beside it (the same
+        // distance as the start of a selection), also off the pages.
+        let select = SelectTextTool;
+        let on = cx(15.0, 5.0, false);
+        assert!(on.over_text());
+        assert_eq!(select.cursor_at(&on), Some(CursorIcon::Text));
+        assert_eq!(select.cursor_picture(&on), None);
+        let off = cx(400.0, 600.0, false);
+        assert!(!off.over_text());
+        assert_eq!(select.cursor_at(&off), Some(CursorIcon::Crosshair));
+        assert_eq!(select.cursor_picture(&off), Some(CursorKind::CrossIBeam));
+        let outside = CursorContext {
+            at: None,
+            ..cx(0.0, 0.0, false)
+        };
+        assert_eq!(
+            select.cursor_picture(&outside),
+            Some(CursorKind::CrossIBeam)
+        );
+        // The Hand: open, closed while the button is down.
+        let hand = HandTool::default();
+        assert_eq!(hand.cursor_picture(&on), Some(CursorKind::OpenHand));
+        assert_eq!(hand.cursor_at(&on), Some(CursorIcon::Grab));
+        let held = cx(15.0, 5.0, true);
+        assert_eq!(hand.cursor_picture(&held), Some(CursorKind::ClosedHand));
+        assert_eq!(hand.cursor_at(&held), Some(CursorIcon::Grabbing));
     }
 
     /// Page and position of an event.

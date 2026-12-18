@@ -4,10 +4,11 @@
 use eframe::egui::{self, Color32, CursorIcon, Vec2};
 
 use super::{
-    ClipOp, PagePos, PointerEvent, PointerKind, SelectTextTool, Tool, ToolAction, ToolContext,
+    ClipOp, CursorContext, PagePos, PointerEvent, PointerKind, SelectTextTool, Tool, ToolAction,
+    ToolContext,
 };
 use crate::editing::clipboard::copyable;
-use crate::editing::{COLORS, CommentOp, DocEdit, NoteClick, commentable, recolorable};
+use crate::editing::{COLORS, CommentOp, NoteClick, commentable, recolorable};
 use crate::pdf::annot::{Access, Annot, MarkupKind};
 use crate::pdf::edit::AnnotKey;
 use crate::t;
@@ -206,7 +207,8 @@ impl Tool for NoteTool {
         true
     }
 
-    fn cursor_at(&self, at: Option<PagePos>, _scale: f32, edit: &DocEdit) -> Option<CursorIcon> {
+    fn cursor_at(&self, cx: &CursorContext) -> Option<CursorIcon> {
+        let (at, edit) = (cx.at, cx.edit);
         let on_comment = at.is_some_and(|p| edit.hit_comment(p.page, p.x, p.y).is_some());
         Some(if edit.moving().is_some() {
             CursorIcon::Grabbing

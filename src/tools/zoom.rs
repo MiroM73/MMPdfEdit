@@ -9,7 +9,7 @@ use crate::editing::DocEdit;
 use crate::pageview::Turn;
 use crate::pdf::text::TextRect;
 use crate::tools::{
-    PagePos, PageToScreen, PointerEvent, PointerKind, Tool, ToolAction, ToolContext,
+    CursorContext, PagePos, PageToScreen, PointerEvent, PointerKind, Tool, ToolAction, ToolContext,
 };
 use crate::view::{PAGE_GAP, ZOOM_MAX, ZOOM_MIN, scale};
 
@@ -68,7 +68,7 @@ impl Tool for ZoomTool {
         Some(CursorIcon::ZoomIn)
     }
 
-    fn cursor_at(&self, _at: Option<PagePos>, _scale: f32, _edit: &DocEdit) -> Option<CursorIcon> {
+    fn cursor_at(&self, _cx: &CursorContext) -> Option<CursorIcon> {
         // Alt zooms out; the modifier is not known here, the cursor of the tool stays.
         self.cursor()
     }

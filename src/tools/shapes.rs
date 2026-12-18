@@ -5,7 +5,8 @@
 use eframe::egui::{self, Color32, CursorIcon, Painter, Pos2, Rect, Shape as Paint, Stroke};
 
 use super::{
-    PagePos, PageToScreen, PointerEvent, PointerKind, Tool, ToolAction, ToolContext, comments,
+    CursorContext, PagePos, PageToScreen, PointerEvent, PointerKind, Tool, ToolAction, ToolContext,
+    comments,
 };
 use crate::editing::DocEdit;
 use crate::pdf::edit::AnnotKey;
@@ -55,7 +56,8 @@ impl Tool for ShapeTool {
         true
     }
 
-    fn cursor_at(&self, at: Option<PagePos>, scale: f32, edit: &DocEdit) -> Option<CursorIcon> {
+    fn cursor_at(&self, cx: &CursorContext) -> Option<CursorIcon> {
+        let (at, scale, edit) = (cx.at, cx.scale, cx.edit);
         let grab = at.and_then(|p| edit.grab_at(p.page, p.x, p.y, REACH / scale, self.kind));
         match grab {
             Some((_, grab)) if edit.shaping().is_none() => Some(cursor_of(grab)),

@@ -9,7 +9,7 @@ use crate::pdf::annot::Access;
 use crate::pdf::edit::AnnotKey;
 use crate::pdf::text::TextRect;
 use crate::tools::{
-    PagePos, PageToScreen, PointerEvent, PointerKind, Tool, ToolAction, ToolContext,
+    CursorContext, PagePos, PageToScreen, PointerEvent, PointerKind, Tool, ToolAction, ToolContext,
 };
 
 /// How close (screen points) the pointer must be to a corner to resize.
@@ -108,8 +108,8 @@ impl Tool for LinkTool {
         true
     }
 
-    fn cursor_at(&self, at: Option<PagePos>, scale: f32, edit: &DocEdit) -> Option<CursorIcon> {
-        let p = at?;
+    fn cursor_at(&self, cx: &CursorContext) -> Option<CursorIcon> {
+        let (p, scale, edit) = (cx.at?, cx.scale, cx.edit);
         Some(match edit.link_at(p.page, p.x, p.y) {
             Some((_, l, Access::Full))
                 if corner_at(&l.rect, p.x, p.y, CORNER / scale).is_some() =>

@@ -39,7 +39,8 @@ impl Tool for StampTool {
         true
     }
 
-    fn cursor_at(&self, at: Option<PagePos>, scale: f32, edit: &DocEdit) -> Option<CursorIcon> {
+    fn cursor_at(&self, cx: &CursorContext) -> Option<CursorIcon> {
+        let (at, scale, edit) = (cx.at, cx.scale, cx.edit);
         match at.and_then(|p| edit.stamp_grab_at(p.page, p.x, p.y, REACH / scale)) {
             Some((_, grab)) => Some(shapes::cursor_of(grab)),
             None => self.cursor(),

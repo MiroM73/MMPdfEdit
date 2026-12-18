@@ -81,6 +81,7 @@ The files of `src/` and the conventions of the code.
 | `src/config.rs` | `Config` (serde defaults), load / atomic save |
 | `src/i18n.rs` | `t!()` macro, language files, built-in languages, completeness test |
 | `src/icon.rs` | the icon drawn in code (window icon, `.ico` for `build.rs`) |
+| `src/cursors.rs` | mouse pointers drawn in code (open / closed hand, cross with an I-beam) and the one end-of-frame call that applies them |
 | `build.rs` | embeds the icon and version information into the exe (Windows) |
 | `lang/*.lang` | built-in translations (en, sk) |
 

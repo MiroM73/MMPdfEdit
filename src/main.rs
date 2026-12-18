@@ -12,6 +12,7 @@ mod commands;
 mod config;
 mod console;
 mod cropbox;
+mod cursors;
 mod editing;
 mod elevation;
 mod endsession;
