@@ -351,7 +351,8 @@ HDC printing and page handles).
   are OS windows (egui immediate viewports) that can leave the main window; with
   `Config::separate_windows` off (Preferences -> General) or without native windows they are `egui::Window`s
   inside the main window. Position and size are kept in `Config::*_window` (`ToolWindowState`). Esc closes a separate
-  window and, since #164, also the embedded one on top (`show_embedded`; not while a menu is open).
+  window; an embedded one only over a presentation (`set_esc_closes_windows`, the one on top, not while a menu is open,
+  #164), because embedded windows have no focus of their own (#168).
 - The ribbon group names are centred under their own buttons (an earlier version stretched the first group
   across the whole ribbon, so only one group was shown).
 - **Tab strip under the ribbon** (like PDF-XChange): panel order is ribbon, tab strip, document.

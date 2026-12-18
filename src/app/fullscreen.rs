@@ -157,6 +157,7 @@ impl App {
     /// viewer do not act on them too), the click, the wheel and the mouse move. Before
     /// `handle_shortcuts`.
     pub(in crate::app) fn presentation_keys(&mut self, ctx: &egui::Context) {
+        native_window::set_esc_closes_windows(ctx, self.presenting());
         if self.full_screen.is_none() {
             return;
         }
@@ -214,7 +215,7 @@ impl App {
         let Some(fs) = self.full_screen.as_mut() else {
             return;
         };
-        fs.esc_taken = typing || popup || window_esc;
+        fs.esc_taken = typing || popup || (fs.presentation && window_esc);
         if pos != fs.last_pos {
             fs.last_pos = pos;
             fs.last_move = now;

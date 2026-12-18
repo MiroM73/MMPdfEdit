@@ -160,15 +160,31 @@ impl ToolWindow {
             .default_size(spec.default_size)
             .min_size(spec.min_size)
             .show(ctx, content);
-        // Esc closes the window on top, as a separate window closes on its Esc (#164). Consumed,
-        // so one press closes one window and a full screen under it stays. The Esc that closes a
-        // menu is the menu's.
+        // Over a presentation Esc closes the window on top before it leaves the presentation
+        // (#164). Consumed, so one press closes one window. The Esc that closes a menu is the
+        // menu's. Elsewhere Esc stays with the page: these windows have no focus of their own, so
+        // it is not known whether the key was meant for them (#168).
         let top = ctx.top_layer_id() == Some(egui::LayerId::new(egui::Order::Middle, id));
-        let esc = top
+        let esc = esc_closes_windows(ctx)
+            && top
             && !popup
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
         !open || esc
     }
+}
+
+fn esc_flag() -> egui::Id {
+    egui::Id::unique("esc_closes_embedded_windows")
+}
+
+/// Whether Esc closes an embedded window; set every frame before the windows are shown
+/// (`App::presentation_keys`).
+pub(in crate::app) fn set_esc_closes_windows(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(esc_flag(), on));
+}
+
+fn esc_closes_windows(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(esc_flag())).unwrap_or(false)
 }
 
 /// The position and size of a native window in logical pixels (egui points include the zoom);
@@ -190,7 +206,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn esc_closes_the_embedded_window_on_top_only() {
+    fn over_a_presentation_esc_closes_the_embedded_window_on_top() {
         let ctx = egui::Context::default();
         let spec = ToolSpec {
             title: "t".into(),
@@ -225,7 +241,10 @@ mod tests {
         };
         frame(false);
         assert_eq!(frame(false), ((false, false), false));
-        // Closed by one press, which nobody else sees.
+        // Outside of a presentation the key is not taken.
+        assert_eq!(frame(true), ((false, false), true));
+        // Over one it closes one window, and nobody else sees it.
+        set_esc_closes_windows(&ctx, true);
         assert_eq!(frame(true), ((false, true), false));
     }
 
