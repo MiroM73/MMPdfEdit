@@ -242,10 +242,13 @@ fn recv_ends_when_the_worker_is_gone() {
     assert_eq!(answers, Ok(0), "recv did not end");
 }
 
-/// The fake file check of the tests: "gone" files are unreachable, "slow" ones take 300 ms.
+/// The fake file check of the tests: "gone" files are unreachable, "slow" ones take 300 ms,
+/// "gated" ones wait for their gate (`mock::make_gate` with the file name, unique to the test).
 fn fake_check(path: &std::path::Path) -> std::io::Result<bool> {
     let name = path.to_string_lossy();
-    if name.contains("slow") {
+    if name.starts_with("gated") {
+        crate::pdf::mock::wait_at_gate(&name);
+    } else if name.contains("slow") {
         thread::sleep(Duration::from_millis(300));
     }
     Ok(!name.contains("gone"))
@@ -277,12 +280,16 @@ fn a_slow_check_does_not_hold_up_other_documents() {
     svc.check_before_open(fake_check);
     let a = svc.open("a.pdf".into(), None);
     wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-    let slow = svc.open("slow.pdf".into(), None);
+    // The check of this file blocks until the gate is opened: the render can only be answered
+    // first when the worker is not held up by the check.
+    let gate = crate::pdf::mock::make_gate("gated-slow-check.pdf");
+    let slow = svc.open("gated-slow-check.pdf".into(), None);
     svc.render(spec(a, 0, 2, 2), Priority::High);
     let first = wait_for(&svc, |r| {
         matches!(r, Response::Rendered { .. } | Response::Opened { .. })
     });
     assert!(matches!(first, Response::Rendered { .. }), "{first:?}");
+    gate.send(()).unwrap();
     let r = wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
     assert!(matches!(r, Response::Opened { doc, result: Ok(_), .. } if doc == slow));
 }
@@ -356,16 +363,23 @@ fn a_slow_printer_does_not_hold_the_worker_and_an_abort_cancels_it() {
     let mut svc = PdfService::start(move || Ok(backend), || {});
     let doc = svc.open("a.pdf".into(), None);
     wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-    svc.print_start(10, doc, print_settings("slow"));
+    // The printer is held at its gate until the test opens it.
+    let gate = crate::pdf::mock::make_gate("gated-slow-printer");
+    svc.print_start(10, doc, print_settings("gated-slow-printer"));
     // The worker answers other jobs while the printer is being opened.
-    let begun = std::time::Instant::now();
     svc.render(spec(doc, 0, 1, 1), Priority::High);
     wait_for(&svc, |r| matches!(r, Response::Rendered { .. }));
-    assert!(
-        begun.elapsed() < Duration::from_millis(300),
-        "the worker waited"
-    );
     svc.print_abort(10);
+    // Open the gate only after the worker has processed the abort (it logs "abort").
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while !prints.lock().unwrap().contains(&"abort".to_string()) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the worker never processed the abort"
+        );
+        thread::sleep(Duration::from_millis(2));
+    }
+    gate.send(()).unwrap();
     let r = wait_for(&svc, |r| matches!(r, Response::PrintStarted { id: 10, .. }));
     assert!(matches!(
         r,

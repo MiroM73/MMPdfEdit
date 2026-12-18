@@ -10,6 +10,29 @@ use super::{
     Bitmap, DocId, DocInfo, OutlineItem, PageSize, PdfBackend, PdfError, PrintOpened, RenderSpec,
 };
 
+/// Gates for the things the mock does on threads where it has no `self` (the printer is opened
+/// by an associated function, the file check is a plain `fn`). A test registers a gate under a
+/// name that is unique to it (the printer name, the file name); the code that is to be held up
+/// calls [`wait_at_gate`] with that name and blocks until the test opens the gate.
+static GATES: std::sync::LazyLock<Mutex<std::collections::HashMap<String, Receiver<()>>>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Registers the gate `name`; the returned sender opens it (send, or drop it).
+pub fn make_gate(name: &str) -> Sender<()> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    GATES.lock().unwrap().insert(name.to_owned(), rx);
+    tx
+}
+
+/// Blocks until the gate `name` is opened. A gate that was never registered does not block.
+/// Gives up after 30 s so a broken test ends with an error and not a hung process.
+pub fn wait_at_gate(name: &str) {
+    let gate = GATES.lock().unwrap().remove(name);
+    if let Some(gate) = gate {
+        let _ = gate.recv_timeout(std::time::Duration::from_secs(30));
+    }
+}
+
 #[derive(Default)]
 pub struct MockBackend {
     /// When set, the first `render` blocks until something arrives here.
@@ -115,9 +138,10 @@ impl PdfBackend for MockBackend {
         if settings.printer == "broken" {
             return Err(PdfError::Failed("no such printer".into()));
         }
-        // A driver that shows a box and waits for the user.
-        if settings.printer == "slow" {
-            std::thread::sleep(std::time::Duration::from_millis(400));
+        // A driver that shows a box and waits for the user: the test opens the gate (`make_gate`
+        // with the printer name) when it has seen what it wants to see.
+        if settings.printer.starts_with("gated") {
+            wait_at_gate(&settings.printer);
         }
         Ok(PrintOpened::default())
     }
