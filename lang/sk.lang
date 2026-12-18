@@ -456,6 +456,7 @@ insert.err.read = Súbor sa nedá prečítať: {error}
 insert.err.password = Súbor vyžaduje heslo: zadaj ho nižšie.
 insert.err.wrong_password = Heslo súbor neotvára.
 insert.password = Heslo
+insert.err.forbidden = Súbor zakazuje skladať dokument z jeho strán (oprávnenia), preto sa z neho nedajú vziať strany.
 insert.err.unreadable = Zo súboru sa nedajú vziať strany ({error}).
 insert.err.moved = Dokument, pre ktorý boli strany určené, sa už nezobrazuje.
 menu.file.clean_copy = Vyčistená kópia…

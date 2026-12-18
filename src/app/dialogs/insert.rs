@@ -89,6 +89,11 @@ pub(super) fn read_pages(
 ) -> Result<ImportSet, Failure> {
     let bytes = std::fs::read(path).map_err(|e| Failure::Io(e.to_string()))?;
     let source = Source::open(&bytes, password).map_err(Failure::Edit)?;
+    // As Split and Merge: a file whose permissions forbid assembling is not taken apart, or its
+    // pages would end up in a document without the protection.
+    if !source.may_assemble() {
+        return Err(Failure::Edit(EditError::PagesForbidden));
+    }
     let count = source.count();
     let pages = if range.trim().is_empty() {
         (0..count).collect()
@@ -103,6 +108,7 @@ pub(super) fn message(failure: &Failure) -> String {
         Failure::Io(e) => t!("insert.err.read", error = e),
         Failure::Edit(EditError::Encrypted) => t!("insert.err.password"),
         Failure::Edit(EditError::WrongPassword) => t!("insert.err.wrong_password"),
+        Failure::Edit(EditError::PagesForbidden) => t!("insert.err.forbidden"),
         Failure::Edit(e) => t!("insert.err.unreadable", error = format!("{e:?}")),
         Failure::Range(e) => match e {
             RangeError::Empty => t!("print.err.empty"),
@@ -366,5 +372,56 @@ mod tests {
         assert_eq!(Place::Start.index(2, 3), 0);
         assert_eq!(Place::End.index(1, 3), 3);
         assert_eq!(Place::After.index(9, 3), 3);
+    }
+
+    #[test]
+    fn a_source_that_forbids_assembling_is_refused() {
+        use crate::pdf::edit::{NewSecurity, Security, SecurityChange, clean_with};
+        use lopdf::{Document, Object, Permissions, dictionary};
+        let locked = Security::Change(SecurityChange {
+            current_owner: String::new(),
+            new: Some(NewSecurity {
+                open: String::new(),
+                owner: "majitel".into(),
+                permissions: Permissions::all()
+                    - Permissions::ASSEMBLABLE
+                    - Permissions::MODIFIABLE,
+            }),
+        });
+        let mut doc = Document::with_version("1.7");
+        let pages = doc.new_object_id();
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages,
+            "MediaBox" => vec![0.into(), 0.into(), 300.into(), 200.into()],
+        });
+        doc.objects.insert(
+            pages,
+            dictionary! { "Type" => "Pages", "Count" => 1, "Kids" => vec![Object::from(page)] }
+                .into(),
+        );
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+        doc.trailer.set("Root", catalog);
+        let mut plain = Vec::new();
+        doc.save_to(&mut plain).unwrap();
+        let owned = clean_with(&plain, None, None, &locked).unwrap().bytes;
+        let dir = std::env::temp_dir();
+        let id = std::process::id();
+        let (plain_path, owned_path) = (
+            dir.join(format!("mmpdfedit-insert-plain-{id}.pdf")),
+            dir.join(format!("mmpdfedit-insert-owned-{id}.pdf")),
+        );
+        std::fs::write(&plain_path, plain).unwrap();
+        std::fs::write(&owned_path, owned).unwrap();
+        let refused = read_pages(&owned_path, "", None);
+        let refused_range = read_pages(&owned_path, "1", None);
+        let allowed = read_pages(&plain_path, "", None);
+        let _ = std::fs::remove_file(&plain_path);
+        let _ = std::fs::remove_file(&owned_path);
+        for r in [refused, refused_range] {
+            let failure = r.expect_err("refused");
+            assert!(matches!(failure, Failure::Edit(EditError::PagesForbidden)));
+            assert_eq!(message(&failure), t!("insert.err.forbidden"));
+        }
+        assert!(allowed.is_ok());
     }
 }
