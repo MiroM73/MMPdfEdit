@@ -1,0 +1,431 @@
+//! Save, Save As and not losing changes (#14). The bytes of an edited document come from the
+//! worker, the file is written by a thread of its own (`save.rs`), and closing a tab or the window
+//! waits until every unsaved document is saved or given up. The question is in
+//! `dialogs/unsaved.rs`.
+
+mod closing;
+mod copies;
+use copies::{start_cleaning, start_splitting};
+
+use crate::app::comment_files::{CopyOutput, comment_file};
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
+
+use crate::app::document::{lexical_key, path_key};
+use crate::app::*;
+use crate::editing::{Phase, Saved};
+use crate::ocr::OcrPage;
+use crate::pdf::edit::{EditError, Security, Snapshot, Splitter, Stamp, rewrite};
+use crate::save::{self, Content, SaveError};
+use crate::splitmerge::{self, Progress, SplitSpec};
+
+/// One save on its way.
+struct Job {
+    doc: DocId,
+    target: PathBuf,
+    /// The tab goes to `target`, whatever is there now. Otherwise `target` is its own file and
+    /// is replaced only if nothing else changed it.
+    save_as: bool,
+    stage: Stage,
+    /// A new file is made from the document (a cleaned copy, extracted pages); the document stays
+    /// as it is.
+    derive: Option<Derive>,
+}
+
+/// What a copy is made of.
+struct Derive {
+    output: CopyOutput,
+    /// The pages (as shown) that make the copy; `None`: all of them.
+    keep: Option<Vec<usize>>,
+    /// What the copy gets for passwords and permissions (#19).
+    security: Security,
+    /// The recognised pages whose text is added (#20).
+    layers: Vec<(usize, OcrPage)>,
+    /// What happens when the copy is written.
+    after: AfterCopy,
+    /// Several files instead of one (Split Document, #105); the job's target is their folder.
+    split: Option<SplitRun>,
+}
+
+/// What is done with a copy once it is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum AfterCopy {
+    Nothing,
+    /// The copy is opened in a tab (Duplicate Tab, #87).
+    Open,
+    /// The copy is attached to a new e-mail (Share → Send by E-mail, #118).
+    Mail,
+}
+
+/// A split on its way.
+#[derive(Clone)]
+struct SplitRun {
+    spec: SplitSpec,
+    progress: Arc<Progress>,
+}
+
+/// Why a copy could not be made.
+enum CopyFailure {
+    Clean(EditError),
+    Save(SaveError),
+    /// The user did not want the signatures lost, or stopped a split.
+    Cancelled,
+    /// A split that failed, after writing this many files.
+    Split(usize, String),
+}
+
+enum Stage {
+    /// The bytes are asked for after the changes still to be sent.
+    Ask,
+    Asked,
+    /// With the text boxes in the bytes (`None`: an unchanged file is copied).
+    Writing(Receiver<Result<Stamp, SaveError>>, Option<Box<Saved>>),
+    /// A copy is cleaned and written; the sender answers its question about signatures.
+    Cleaning(Receiver<CopyEvent>, Sender<bool>),
+}
+
+/// What happens once nothing is unsaved.
+#[derive(Clone)]
+pub(in crate::app) enum Then {
+    CloseTab(DocId),
+    /// Several tabs (Close Other Tabs, Close Tabs to the Right, #92): the documents that have
+    /// something to lose. `keep` (`DocTab::lexical`) is the tab to show again afterwards.
+    CloseTabs {
+        ids: Vec<DocId>,
+        keep: Option<String>,
+    },
+    CloseWindow,
+    /// An update was installed: start it and close the window.
+    Restart(PathBuf),
+}
+
+/// A tab or the window waits to be closed.
+pub(in crate::app) struct Closing {
+    pub then: Then,
+    /// The documents whose changes the user gave up.
+    pub discarded: HashSet<DocId>,
+    /// The document the question is about.
+    pub asking: Option<DocId>,
+}
+
+#[derive(Default)]
+pub(in crate::app) struct SaveState {
+    jobs: Vec<Job>,
+    pub closing: Option<Closing>,
+    /// The next request to close the window is ours: let it through.
+    allow_close: bool,
+}
+
+impl SaveState {
+    pub fn busy(&self, doc: DocId) -> bool {
+        self.jobs.iter().any(|j| j.doc == doc)
+    }
+
+    /// Something is being saved or copied.
+    pub fn active(&self) -> bool {
+        !self.jobs.is_empty()
+    }
+}
+
+fn failure(error: &SaveError) -> String {
+    match error {
+        SaveError::Changed => t!("save.error.changed"),
+        SaveError::ReadOnly => t!("save.error.read_only"),
+        SaveError::Io(e) => t!("save.error.io", error = e),
+        SaveError::Stranded { temporary, error } => t!(
+            "save.error.stranded",
+            error = error,
+            path = temporary.display()
+        ),
+    }
+}
+
+/// What the thread that makes a copy tells.
+enum CopyEvent {
+    /// The copy is ready but the file had signatures that it cannot keep: the thread waits for the
+    /// answer (write it or not).
+    Signed(usize),
+    /// A split would replace this many files: the thread waits for the answer.
+    Exists(usize),
+    /// How many pages kept their own text instead of getting a recognised one (#20).
+    Done(Result<usize, CopyFailure>),
+}
+
+/// Writes on a thread of its own: a large file or a share that stopped answering takes long.
+fn start_writing(
+    ctx: &egui::Context,
+    target: PathBuf,
+    content: Content,
+    expected: Option<Stamp>,
+) -> Receiver<Result<Stamp, SaveError>> {
+    let (tx, rx) = channel();
+    let repaint = ctx.clone();
+    let failed = tx.clone();
+    let spawned = std::thread::Builder::new()
+        .name("pdf-save".into())
+        .spawn(move || {
+            let _ = tx.send(save::write(&target, &content, expected));
+            repaint.request_repaint();
+        });
+    if let Err(e) = spawned {
+        let _ = failed.send(Err(SaveError::Io(e)));
+        ctx.request_repaint();
+    }
+    rx
+}
+
+impl App {
+    pub(in crate::app) fn tab_of(&self, id: DocId) -> Option<usize> {
+        self.tabs
+            .iter()
+            .position(|t| t.doc.as_ref().is_some_and(|d| d.id == id))
+    }
+
+    /// Whether closing the tab with the document `id` would lose something.
+    pub(in crate::app) fn would_lose(&self, id: DocId) -> bool {
+        self.saving.busy(id)
+            || self
+                .tabs
+                .iter()
+                .filter_map(|t| t.doc.as_ref())
+                .any(|d| d.id == id && d.edit.unsaved())
+    }
+
+    /// File → Save: writes the changes into the file of the document.
+    pub(in crate::app) fn save(&mut self, id: DocId) {
+        let Some(index) = self.tab_of(id) else {
+            return;
+        };
+        let target = self.tabs[index].path.clone();
+        let Some(doc) = self.tabs[index].doc.as_mut() else {
+            return;
+        };
+        doc.edit.finish_all();
+        if doc.edit.unsaved() && !self.saving.busy(id) {
+            self.saving.jobs.push(Job {
+                doc: id,
+                target,
+                save_as: false,
+                stage: Stage::Ask,
+                derive: None,
+            });
+        }
+    }
+
+    /// File → Save As: the document goes to a new file and the tab with it.
+    pub(in crate::app) fn save_as(&mut self, ctx: &egui::Context) {
+        self.finish_typing();
+        let Some(tab) = self.tabs.get(self.active) else {
+            return;
+        };
+        let Some(doc) = tab.doc.as_ref() else {
+            return;
+        };
+        let (id, phase) = (doc.id, doc.edit.phase);
+        if phase == Phase::Preparing || self.saving.busy(id) {
+            self.info(t!("save.busy"));
+            return;
+        }
+        let source = tab.path.clone();
+        // A recovered document is read from the copy made for it.
+        let read = tab.read_from.clone().unwrap_or_else(|| source.clone());
+        let mut dialog = rfd::FileDialog::new()
+            .set_title(t!("dialog.save_pdf"))
+            .add_filter(t!("filter.pdf"), &["pdf"]);
+        if let Some(dir) = source.parent() {
+            dialog = dialog.set_directory(dir);
+        }
+        let stem = source.file_stem().unwrap_or_default().to_string_lossy();
+        dialog = dialog.set_file_name(format!("{}.pdf", t!("dialog.copy_name", name = stem)));
+        let Some(target) = crate::modal::save_file(dialog) else {
+            return;
+        };
+        if self.open_elsewhere(&target) {
+            self.info(t!("save.error.open"));
+            return;
+        }
+        let stage = if phase == Phase::Ready {
+            Stage::Ask
+        } else if self.is_tab_file(self.active, &target) {
+            // The unchanged file onto itself: there is nothing to do.
+            self.info(t!("edit.saved", path = target.display()));
+            return;
+        } else {
+            let content = Content::CopyOf(read);
+            Stage::Writing(start_writing(ctx, target.clone(), content, None), None)
+        };
+        self.saving.jobs.push(Job {
+            doc: id,
+            target,
+            save_as: true,
+            stage,
+            derive: None,
+        });
+    }
+
+    fn is_tab_file(&self, index: usize, path: &Path) -> bool {
+        let Some(tab) = self.tabs.get(index) else {
+            return false;
+        };
+        // `path` comes from the file dialog, which has just read its folder.
+        tab.matches(&lexical_key(path)) || (path.exists() && tab.matches(&path_key(path)))
+    }
+
+    /// Another tab shows `path`, or another document is being saved there.
+    pub(in crate::app) fn open_elsewhere(&self, path: &Path) -> bool {
+        let key = lexical_key(path);
+        (0..self.tabs.len()).any(|i| i != self.active && self.is_tab_file(i, path))
+            || self
+                .saving
+                .jobs
+                .iter()
+                .any(|j| lexical_key(&j.target) == key)
+    }
+
+    /// Asks for the bytes of the documents to save. Called after the changes were sent; a
+    /// document whose changes still wait for a font is asked later.
+    pub(in crate::app) fn ask_snapshots(&mut self) {
+        for job in &mut self.saving.jobs {
+            let held = self
+                .tabs
+                .iter()
+                .filter_map(|t| t.doc.as_ref())
+                .any(|d| d.id == job.doc && d.edit.has_outbox())
+                || self.recovery.asking(job.doc)
+                || self.page_copy.asking(job.doc);
+            if matches!(job.stage, Stage::Ask) && !held {
+                self.pdf.snapshot(job.doc);
+                job.stage = Stage::Asked;
+            }
+        }
+        self.ask_page_copy();
+    }
+
+    /// A change was refused: a file without it must not be reported as saved, and nothing is
+    /// closed.
+    pub(in crate::app) fn change_refused(&mut self, id: DocId) {
+        self.saving
+            .jobs
+            .retain(|j| j.doc != id || matches!(j.stage, Stage::Writing(..)));
+        self.cancel_closing();
+    }
+
+    /// The bytes to save arrived: write them.
+    pub(in crate::app) fn snapshot_received(
+        &mut self,
+        ctx: &egui::Context,
+        id: DocId,
+        result: Result<Snapshot, EditError>,
+    ) {
+        if self.recovery_snapshot(ctx, id, &result) || self.page_copy_snapshot(ctx, id, &result) {
+            return;
+        }
+        let asked = |j: &Job| j.doc == id && matches!(j.stage, Stage::Asked);
+        let Some(at) = self.saving.jobs.iter().position(asked) else {
+            return;
+        };
+        let doc = self.tab_of(id).and_then(|i| self.tabs[i].doc.as_ref());
+        let (Ok(snapshot), Some(doc)) = (result, doc) else {
+            self.saving.jobs.remove(at);
+            self.cancel_closing();
+            self.info(t!("save.error.snapshot"));
+            return;
+        };
+        // The worker answers in order, so these are the boxes in the bytes.
+        let boxes = doc.edit.current();
+        let stamp = doc.edit.stamp;
+        let job = &mut self.saving.jobs[at];
+        if let Some(derive) = &job.derive {
+            if let Some(run) = &derive.split {
+                let open = self.tabs.iter().map(|t| t.lexical.clone()).collect();
+                let (rx, answer) = start_splitting(ctx, snapshot, run.clone(), open);
+                job.stage = Stage::Cleaning(rx, answer);
+                return;
+            }
+            let (rx, answer) = start_cleaning(
+                ctx,
+                job.target.clone(),
+                snapshot,
+                derive.keep.clone(),
+                derive.security.clone(),
+                derive.layers.clone(),
+                derive.output,
+            );
+            job.stage = Stage::Cleaning(rx, answer);
+            return;
+        }
+        let expected = (!job.save_as).then_some(stamp);
+        let content = Content::Edited(snapshot);
+        let rx = start_writing(ctx, job.target.clone(), content, expected);
+        job.stage = Stage::Writing(rx, Some(Box::new(boxes)));
+    }
+
+    /// Takes the answers of the writing threads.
+    pub(in crate::app) fn poll_saves(&mut self) {
+        self.poll_copies();
+        let mut done = Vec::new();
+        let mut at = 0;
+        while at < self.saving.jobs.len() {
+            let result = match &self.saving.jobs[at].stage {
+                Stage::Writing(rx, _) => match rx.try_recv() {
+                    Ok(result) => Some(result),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => Some(Err(SaveError::Io(
+                        std::io::Error::other("internal error while writing"),
+                    ))),
+                },
+                _ => None,
+            };
+            match result {
+                Some(result) => done.push((self.saving.jobs.remove(at), result)),
+                None => at += 1,
+            }
+        }
+        for (job, result) in done {
+            match result {
+                Ok(stamp) => self.saved(job, stamp),
+                Err(error) => {
+                    self.cancel_closing();
+                    self.info(failure(&error));
+                }
+            }
+        }
+    }
+
+    fn saved(&mut self, job: Job, stamp: Stamp) {
+        self.info(t!("edit.saved", path = job.target.display()));
+        let Some(index) = self.tab_of(job.doc) else {
+            return;
+        };
+        let tab = &mut self.tabs[index];
+        if let (Stage::Writing(_, Some(boxes)), Some(doc)) = (job.stage, tab.doc.as_mut()) {
+            doc.edit.mark_saved(*boxes, stamp);
+        }
+        if let Some(doc) = tab.doc.as_mut() {
+            // Read from the other file again when it is needed.
+            doc.pane.comments = crate::panes::CommentList::Unknown;
+        }
+        self.pdf.moved(job.doc, job.target.clone(), stamp);
+        // The file written is the base and the changes: the copy made for a recovered document is
+        // not read any more.
+        tab.read_from = None;
+        Self::forget_restored(tab.restored.take());
+        if !job.save_as {
+            return;
+        }
+        let key = lexical_key(&job.target);
+        // The folder has just answered, so the file system may be asked here (#57).
+        tab.canonical = Some(path_key(&job.target));
+        tab.lexical = key.clone();
+        tab.path = job.target;
+        let path = tab.path.to_string_lossy().into_owned();
+        self.cfg
+            .recent_files
+            .retain(|p| lexical_key(Path::new(p)) != key);
+        self.cfg.push_recent(&path);
+        self.cfg_dirty = true;
+        self.session_structure_changed = true;
+        self.scroll_to_active_tab = true;
+    }
+}

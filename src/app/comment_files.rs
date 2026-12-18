@@ -1,6 +1,6 @@
 //! Comments as files (#102): *Import comments* reads an XFDF file on a thread of its own and hands
 //! its comments to the document. Export, summary and flattening are copies of the document
-//! (`saving.rs`).
+//! (`saving/`).
 
 use std::io::Read as _;
 use std::path::Path;

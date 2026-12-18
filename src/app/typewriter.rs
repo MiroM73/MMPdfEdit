@@ -1,5 +1,5 @@
 //! The typewriter in the program (#12): the installed fonts and the style of the text boxes. The way
-//! of the changes to the PDF worker and back is in `edits.rs`, saving in `saving.rs`. What the pointer does is in `editing.rs`, the
+//! of the changes to the PDF worker and back is in `edits.rs`, saving in `saving/`. What the pointer does is in `editing.rs`, the
 //! editor on the page in `texteditor.rs`, the style bar in `typebar.rs`.
 
 use std::sync::mpsc::{Receiver, channel};

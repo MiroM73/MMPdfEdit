@@ -1,5 +1,5 @@
 //! The way of the changes of a document to the PDF worker and back (#12): reading the file on the
-//! first use, sending the outbox, the answers, and undo / redo. Saving is in `saving.rs`.
+//! first use, sending the outbox, the answers, and undo / redo. Saving is in `saving/`.
 
 use crate::app::typewriter::Fonts;
 use crate::app::*;
