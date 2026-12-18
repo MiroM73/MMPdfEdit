@@ -1425,6 +1425,10 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   The pane's operations are `TreeOp`s applied by the pure `outline::apply` (add, add child, rename, delete, up / down,
   indent / outdent, `MoveTo` with the drop place given in the tree as shown, set target); `count_of` / `root_count`
   give `/Count` (open: +shown below, closed: −shown below when opened, root: all shown).
+- **From selected text** (#140): the menu of the selection sends `BookmarkRequest::AddAt` (title = the text as one line, at
+  most 200 characters; the top of the first selected line). `bookmarks_edit::place_for` (pure) finds the path after the
+  last bookmark in list order that leads there or before, `TreeOp::Insert` puts it exactly there. `BookmarkEdit::reveal`
+  scrolls the pane to a new bookmark and the filter is cleared. Refused when copying is forbidden (the title is the text).
 - **Reading** (`outline_io::read`, lopdf on the base): `/First` / `/Next` with a visited set, `MAX_OUTLINE_DEPTH` /
   `MAX_OUTLINE_ITEMS`; `/Dest` or `/A /S /GoTo /D`; names from the `/Names /Dests` name tree (`/Kids`, `/Names`,
   value array or `<< /D >>`) and the PDF 1.1 catalog `/Dests`; a page object → slot, an integer → slot of that page;
@@ -1685,15 +1689,22 @@ is drawn at a lower resolution (`ocr::dpi_for`).
 - **Snapshot** (`tools/snapshot.rs`, tool id `snapshot`): the rubber band of the Crop tool → `ToolAction` with the
   page rectangle. The area is rendered with the existing `Request::Render` (no protocol change) in bands of at most
   4 Mpx at the page width of the chosen dpi, marked with `SNAPSHOT_REVISION`, stitched into an `export::PageImage`
-  and put on the clipboard with `ctx.copy_image` (egui-winit → arboard). Pure helpers: pixel size at a dpi, clipping
+  and put on the clipboard. Pure helpers: pixel size at a dpi, clipping
   to the page with outward rounding, the bands, lowering the dpi above 64 Mpx. `Config::snapshot_dpi`; *Save as PNG…*
-  encodes on a thread. Text is not copied with the picture: egui writes text and image as separate clipboard
-  writes, the second replaces the first.
+  encodes on a thread. **Clipboard** (#161, `src/winclip.rs`): egui writes text and image separately and the second
+  replaces the first, so on Windows `CF_UNICODETEXT` and `CF_DIB` are set in one transaction (also used for `CF_HDROP` by
+  `shellfile.rs`); the byte layouts are pure and tested. The text is that of the page inside the upright rectangle
+  (`text_in_rect`), asked for with `want_text` and waited for 3 s at most; none when copying is forbidden. Other systems
+  and a failure use `ctx.copy_image`, picture only.
 - **Zoom tool** (`tools/zoom.rs`): a rectangle → the percent at which it fills the view (`DocView::view_rect`, set
   in `canvas::tool_layer`) and a `goto_place` that centres it; click / Alt+click = `step_zoom` keeping the clicked
-  point under the pointer. It sets `goto_place` directly, so no Back entry is made.
+  point under the pointer. It sets `goto_place` directly, so no Back entry is made. The pointer is a magnifier with
+  plus, with minus while Alt is held (`cursors.rs`; winit shows both system pointers as the arrow on Windows).
 - **Loupe** (`app/loupe.rs`, a `ToolWindow`, `Config::loupe_window` / `loupe_zoom`): draws the tiles the view has
-  already rendered around `DocView::hover` scaled up – no render jobs, repainted with the main window.
+  already rendered around `DocView::hover` scaled up, repainted with the main window. Over them a sharp picture (#161):
+  when the pointer has rested 150 ms and the kept picture does not cover the area, one tile at the magnified zoom is
+  rendered (`LOUPE_REVISION`, low priority, one at a time, bounded size). One texture is kept; its `Key` (document, page,
+  content revision, size, scale, turn, dark mode) decides whether it still belongs to what is shown.
 
 ## Share tab (issue #118)
 
