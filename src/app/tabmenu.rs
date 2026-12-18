@@ -83,11 +83,19 @@ impl App {
         let right = index + 1 < self.tabs.len();
         let not_open = Some(t!("tabmenu.not_open"));
         let windows_only = (!crate::shellfile::SUPPORTED).then(|| t!("tabmenu.windows_only"));
-        // The file of a document that is not open is not asked for on this thread (#57).
-        let copy_why = windows_only
-            .clone()
-            .or_else(|| unsaved.then(|| t!("tabmenu.save_first")))
-            .or_else(|| (!has_doc).then(|| t!("tabmenu.not_open")));
+        // The file of a document that is not open is not asked for on this thread (#57). The rule
+        // is the one of the Share tab and the quick access toolbar (#160); here a tab that is not
+        // loaded yet is what "no document" means.
+        let copy_why =
+            commands::copy_file_why(crate::shellfile::SUPPORTED, has_doc, has_doc, unsaved).map(
+                |key| {
+                    if key == "command.no_document" {
+                        t!("tabmenu.not_open")
+                    } else {
+                        t!(key)
+                    }
+                },
+            );
         let trash_why = windows_only.or_else(|| blocked.clone());
         let item =
             |ui: &mut egui::Ui, cmd: TabCmd, key: &str, why: &Option<String>| -> Option<TabCmd> {

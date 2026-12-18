@@ -279,6 +279,8 @@ pub struct CommandState {
     pub loupe: bool,
     /// The document has changes that are not saved (and no save is on its way).
     pub can_save: bool,
+    /// The document has changes that are not saved (a save may be on its way, #160).
+    pub unsaved: bool,
     /// The permissions of the document allow changing its pages (#16).
     pub pages_allowed: bool,
     /// The permissions of the document forbid printing / copying (#81).
@@ -413,9 +415,83 @@ fn has_file(s: &CommandState) -> bool {
     s.has_file
 }
 
-/// The file goes on the clipboard through the Windows shell.
+/// The file goes on the clipboard through the Windows shell, and only as it is saved: with
+/// unsaved changes the command is off, like the entry of the tab menu (#160).
 fn can_copy_file(s: &CommandState) -> bool {
-    s.has_file && crate::shellfile::SUPPORTED
+    copy_file_why(
+        crate::shellfile::SUPPORTED,
+        s.has_document,
+        s.has_file,
+        s.unsaved,
+    )
+    .is_none()
+}
+
+/// Why *Copy File* is not possible (`None`: it is), as a translation key. The one rule of the
+/// Share tab, the quick access toolbar and the tab menu (#160). `has_file`: the document has a
+/// file of its own to copy.
+pub fn copy_file_why(
+    supported: bool,
+    has_document: bool,
+    has_file: bool,
+    unsaved: bool,
+) -> Option<&'static str> {
+    if !supported {
+        Some("tabmenu.windows_only")
+    } else if !has_document {
+        Some("command.no_document")
+    } else if unsaved {
+        Some("tabmenu.save_first")
+    } else if !has_file {
+        Some("share.no_file")
+    } else {
+        None
+    }
+}
+
+/// Why a command is disabled now, as a translation key (`None`: it is enabled, or there is
+/// nothing more to say than its label). Shown under the label in the tooltip of the ribbon and
+/// the quick access toolbar (#160). Keyed by the action where the reason is special; the rest
+/// get "open a document" when a document is all they miss.
+pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
+    if (c.enabled)(s) {
+        return None;
+    }
+    let windows = cfg!(windows);
+    match c.action {
+        Action::ShareCopyFile => copy_file_why(
+            crate::shellfile::SUPPORTED,
+            s.has_document,
+            s.has_file,
+            s.unsaved,
+        ),
+        Action::ShareOpenWith if !windows => Some("tabmenu.windows_only"),
+        Action::ShareEmail
+        | Action::ShareOpenDefault
+        | Action::ShareOpenWith
+        | Action::ShareShowInFolder => {
+            if !s.has_document {
+                Some("command.no_document")
+            } else if !s.has_file {
+                Some("share.no_file")
+            } else {
+                None
+            }
+        }
+        Action::Print if !windows => Some("tabmenu.windows_only"),
+        Action::Print if s.has_document && s.print_denied => Some("print.err.denied"),
+        Action::ExportImages if s.has_document && s.copy_denied => Some("convert.err.denied"),
+        Action::Scan if !windows => Some("tabmenu.windows_only"),
+        _ if !s.has_document => {
+            // Only when a document is what the command misses.
+            let with_document = CommandState {
+                has_document: true,
+                ..*s
+            };
+            (c.enabled)(&with_document).then_some("command.no_document")
+        }
+        _ => None,
+    }
 }
 
 /// The "Open with" dialog is a Windows one.
@@ -2090,6 +2166,110 @@ mod tests {
         }
         let email = share.iter().find(|c| c.id == "share.email").unwrap();
         assert!((email.enabled)(&file));
+    }
+
+    /// The states a command can be in that matter for the reasons (#160).
+    fn reason_states() -> Vec<CommandState> {
+        let file = CommandState {
+            has_document: true,
+            has_file: true,
+            ..Default::default()
+        };
+        vec![
+            CommandState::default(),
+            // A recovered copy: a document, but no file of its own.
+            CommandState {
+                has_document: true,
+                ..Default::default()
+            },
+            file,
+            CommandState {
+                unsaved: true,
+                ..file
+            },
+            CommandState {
+                print_denied: true,
+                copy_denied: true,
+                ..file
+            },
+        ]
+    }
+
+    #[test]
+    fn a_disabled_share_command_says_why_and_an_enabled_one_does_not() {
+        for s in reason_states() {
+            for c in COMMANDS {
+                let why = disabled_reason(c, &s);
+                if (c.enabled)(&s) {
+                    assert_eq!(why, None, "{} is enabled but has a reason", c.id);
+                } else if c.tab == Tab::Share {
+                    assert!(why.is_some(), "{} is disabled without a reason", c.id);
+                }
+                if let Some(key) = why {
+                    assert_ne!(crate::i18n::tr(key), key, "no text for {key}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn copy_file_is_off_with_unsaved_changes_everywhere() {
+        let copy = COMMANDS.iter().find(|c| c.id == "share.copy_file").unwrap();
+        let saved = CommandState {
+            has_document: true,
+            has_file: true,
+            ..Default::default()
+        };
+        let unsaved = CommandState {
+            unsaved: true,
+            ..saved
+        };
+        assert_eq!((copy.enabled)(&saved), crate::shellfile::SUPPORTED);
+        assert!(!(copy.enabled)(&unsaved));
+        if crate::shellfile::SUPPORTED {
+            assert_eq!(disabled_reason(copy, &unsaved), Some("tabmenu.save_first"));
+            assert_eq!(
+                copy_file_why(true, true, true, true),
+                Some("tabmenu.save_first")
+            );
+            assert_eq!(copy_file_why(true, true, true, false), None);
+        }
+        assert_eq!(
+            copy_file_why(false, true, true, false),
+            Some("tabmenu.windows_only")
+        );
+        assert_eq!(
+            copy_file_why(true, false, false, false),
+            Some("command.no_document")
+        );
+    }
+
+    #[test]
+    fn other_reasons_follow_the_state() {
+        let state = |f: fn(&mut CommandState)| {
+            let mut s = CommandState {
+                has_document: true,
+                has_file: true,
+                ..Default::default()
+            };
+            f(&mut s);
+            s
+        };
+        let by_id = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap();
+        // Something that needs a document says so.
+        let bookmark = by_id("bookmark.copy_text");
+        assert_eq!(
+            disabled_reason(bookmark, &CommandState::default()),
+            Some("command.no_document")
+        );
+        // Something that is always there has no reason.
+        let exit = by_id("file.exit");
+        assert_eq!(disabled_reason(exit, &CommandState::default()), None);
+        if cfg!(windows) {
+            let print = COMMANDS.iter().find(|c| c.action == Action::Print).unwrap();
+            let denied = state(|s| s.print_denied = true);
+            assert_eq!(disabled_reason(print, &denied), Some("print.err.denied"));
+        }
     }
 
     #[test]

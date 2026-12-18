@@ -28,12 +28,22 @@ pub(in crate::app) fn toggle(ids: &mut Vec<String>, id: &str) -> bool {
     }
 }
 
-/// The text of a button's tooltip: the label and its shortcut.
-pub(in crate::app) fn tooltip(ctx: &egui::Context, c: &Command) -> String {
-    match crate::shortcuts::of(c) {
+/// The text of a button's tooltip: the label and its shortcut, and, on a line of its own, why
+/// the command is disabled when it is (#160). Used by the ribbon and the toolbar.
+pub(in crate::app) fn tooltip(
+    ctx: &egui::Context,
+    c: &Command,
+    state: &commands::CommandState,
+) -> String {
+    let mut tip = match crate::shortcuts::of(c) {
         Some(s) => format!("{} ({})", t!(c.label), ctx.format_shortcut(&s)),
         None => t!(c.label),
+    };
+    if let Some(why) = commands::disabled_reason(c, state) {
+        tip.push('\n');
+        tip.push_str(&t!(why));
     }
+    tip
 }
 
 /// The context menu of a ribbon button: add it to the quick access toolbar or take it out.
@@ -82,9 +92,10 @@ impl App {
                 let enabled = (c.enabled)(state);
                 let (rect, response) =
                     ui.allocate_exact_size(egui::vec2(BUTTON, BUTTON), egui::Sense::click());
+                let tip = tooltip(ui.ctx(), c, state);
                 let response = response
-                    .on_hover_text(tooltip(ui.ctx(), c))
-                    .on_disabled_hover_text(tooltip(ui.ctx(), c));
+                    .on_hover_text(tip.clone())
+                    .on_disabled_hover_text(tip);
                 if enabled && response.hovered() {
                     let visuals = ui.style().interact(&response);
                     ui.painter().rect(

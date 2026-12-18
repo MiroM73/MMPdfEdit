@@ -240,7 +240,7 @@ fn large_button(
     let galley = layout(text_width, LABEL_ROWS);
     let size = egui::vec2(BUTTON.x.max(text_width + 4.0), BUTTON.y);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
-    let mut tip = quickaccess::tooltip(ui.ctx(), c);
+    let mut tip = quickaccess::tooltip(ui.ctx(), c, state);
     if galley.elided {
         // The label had to be cut: the tooltip shows it whole.
         tip = format!("{label}\n{tip}");
