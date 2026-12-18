@@ -64,6 +64,22 @@ impl App {
                 .on_hover_text(t!("status.form_xfa"));
             ui.separator();
         }
+        // A signed document (#109): says only that there are signatures, never that they are fine;
+        // the Signatures window verifies.
+        if self.doc().is_some_and(|d| d.signatures > 0) {
+            let signed = ui
+                .add(
+                    egui::Label::new(t!("status.signed_short"))
+                        .truncate()
+                        .sense(egui::Sense::click()),
+                )
+                .on_hover_text(t!("status.signed"))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if signed.clicked() {
+                self.open_signatures_dialog();
+            }
+            ui.separator();
+        }
         let message = self.status_info.as_ref().map(|(s, _)| s.as_str());
         let warning = self.elevated.then(|| t!("warn.elevated"));
         // A message and the warning that do not fit side by side: the warning becomes an icon.

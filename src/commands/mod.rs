@@ -214,6 +214,7 @@ pub enum Action {
     ShareOpenWith,
     ShareShowInFolder,
     Security,
+    Signatures,
     ExportImages,
     Ocr,
     Enhance,
@@ -308,6 +309,8 @@ pub struct CommandState {
     pub dark_keep_images: bool,
     /// Form fields are shown on a coloured background (#15).
     pub highlight_fields: bool,
+    /// The document has signed signature fields (#109).
+    pub has_signatures: bool,
 }
 
 /// Where a keyboard shortcut works.

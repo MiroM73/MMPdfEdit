@@ -60,6 +60,27 @@ fn xfa_form_is_recognised() {
     assert!(!backend.open(2, &plain, None).unwrap().xfa);
 }
 
+/// Needs `pdfium.dll` (skipped without it): the hint of a signed document (#109) counts signed
+/// signature fields of a form only; a plain file and a file with an empty field have none.
+#[test]
+fn signed_documents_are_counted() {
+    let _engine = lock_engine();
+    let mut backend = match PdfiumBackend::load() {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("skipped, no PDFium: {e}");
+            return;
+        }
+    };
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/signatures");
+    let signed = dir.join("signed_two.pdf");
+    assert_eq!(backend.open(1, &signed, None).unwrap().signatures, 2);
+    let one = dir.join("signed_selfsigned.pdf");
+    assert_eq!(backend.open(2, &one, None).unwrap().signatures, 1);
+    let plain = write_temp("plain-signatures", MINIMAL_PDF);
+    assert_eq!(backend.open(3, &plain, None).unwrap().signatures, 0);
+}
+
 /// Needs `pdfium.dll` (skipped without it): PDFium reads what #19 writes - the passwords of an
 /// AES-256 file (also with diacritics), restrictions without a password (annotations forbidden), and a file without
 /// security after Remove.

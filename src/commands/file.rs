@@ -106,6 +106,17 @@ pub(super) const FILE: &[Command] = &[
         Action::Security,
     ),
     cmd(
+        "protect.signatures",
+        "protect.signatures",
+        "signatures",
+        Tab::Protect,
+        "group.security",
+        None,
+        has_signatures,
+        None,
+        Action::Signatures,
+    ),
+    cmd(
         "convert.create_pdf",
         "convert.create_pdf",
         "create_pdf",

@@ -421,6 +421,11 @@ impl PdfService {
         }
     }
 
+    /// The file and password a document was opened with (the signature check reads the file).
+    pub fn source_of(&self, doc: DocId) -> Option<(PathBuf, Option<String>)> {
+        self.sources.borrow().get(&doc).cloned()
+    }
+
     /// Reads the comments of a document without an edit session (answer:
     /// [`Response::Annotations`]). Like [`prepare_edit`](Self::prepare_edit) on a thread of its
     /// own; the document is dropped once listed, so looking at the comments of a file does not

@@ -253,6 +253,8 @@ pub struct Config {
     pub print_window: ToolWindowState,
     pub insert_window: ToolWindowState,
     pub split_window: ToolWindowState,
+    /// The Signatures window (#109).
+    pub signatures_window: ToolWindowState,
     pub merge_window: ToolWindowState,
     pub replace_window: ToolWindowState,
     pub number_window: ToolWindowState,
@@ -440,6 +442,7 @@ impl Default for Config {
             print_window: ToolWindowState::default(),
             insert_window: ToolWindowState::default(),
             split_window: ToolWindowState::default(),
+            signatures_window: ToolWindowState::default(),
             merge_window: ToolWindowState::default(),
             replace_window: ToolWindowState::default(),
             number_window: ToolWindowState::default(),

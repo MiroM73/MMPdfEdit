@@ -57,6 +57,9 @@ mod scan_wia;
 mod session;
 mod shellfile;
 mod shortcuts;
+mod sigverify;
+#[cfg(windows)]
+mod sigverify_win;
 mod splitmerge;
 mod splitview;
 mod tilecache;

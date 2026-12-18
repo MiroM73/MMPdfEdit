@@ -76,6 +76,7 @@ impl PdfBackend for MockBackend {
             ],
             has_form: false,
             xfa: false,
+            signatures: 0,
             may_print: true,
             may_copy: true,
             labels: Vec::new(),

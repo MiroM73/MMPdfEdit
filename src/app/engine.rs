@@ -60,6 +60,7 @@ impl App {
             can_redo: self.doc().is_some_and(|d| d.edit.can_redo()),
             dark_pages: self.tabs.get(self.active).is_some_and(|t| t.dark.is_on()),
             highlight_fields: self.cfg.highlight_fields,
+            has_signatures: self.doc().is_some_and(|d| d.signatures > 0),
             dark_keep_images: self
                 .tabs
                 .get(self.active)
@@ -205,6 +206,7 @@ impl App {
             Action::ShareOpenWith => self.share_open_with(),
             Action::ShareShowInFolder => self.share_tab_command(ctx, tabmenu::TabCmd::OpenFolder),
             Action::Security => self.open_security_dialog(),
+            Action::Signatures => self.open_signatures_dialog(),
             Action::ExportImages => self.open_export_dialog(),
             Action::Ocr => self.open_ocr_dialog(),
             Action::Scan => self.open_scan_dialog(),

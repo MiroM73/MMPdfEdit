@@ -1,0 +1,505 @@
+//! The Signatures window (Protect → Signatures…, #109): every signature of the active document
+//! with the result of its verification. The check reads the file **on disk** on a thread of its
+//! own (it needs the whole file and the system's certificate functions) and never touches the
+//! network; unsaved changes of the open document are not part of it, and the window says so.
+
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Duration;
+
+use crate::app::native_window::{ToolSpec, ToolWindow};
+use crate::app::*;
+use crate::pdf::edit::Stamp;
+use crate::pdf::signature::{Structure, Unsupported};
+use crate::pdf::signature_diff::ChangeKind;
+use crate::sigverify::{self, Later, Note, Report, SigReport, State, VerifyError};
+
+/// What the window shows for a document.
+enum Outcome {
+    Ready(Box<Report>),
+    Failed(String),
+}
+
+#[derive(Default)]
+pub(in crate::app) struct SignaturesDialog {
+    /// The document the window was opened for; another one is checked in its turn.
+    doc: Option<DocId>,
+    /// A check is wanted in the next frame.
+    start: bool,
+    job: Option<Receiver<Result<Report, VerifyError>>>,
+    outcome: Option<Outcome>,
+}
+
+enum Request {
+    Again,
+    Copy(String),
+    Close,
+}
+
+/// What the window knows of the document it shows.
+struct Subject {
+    id: DocId,
+    path: PathBuf,
+    password: Option<String>,
+    name: String,
+    signatures: usize,
+    unsaved: bool,
+    /// The file the open document was read from (or last saved to), when known.
+    stamp: Stamp,
+}
+
+impl App {
+    /// Protect → Signatures… (and a click on the "Signed" hint of the status bar).
+    pub(in crate::app) fn open_signatures_dialog(&mut self) {
+        if !self.signatures_win.is_open() {
+            // A window that was closed starts a new check.
+            self.signatures_dlg.doc = None;
+        }
+        self.signatures_win.open();
+    }
+
+    pub(in crate::app) fn signatures_window(&mut self, ctx: &egui::Context) {
+        self.poll_signatures(ctx);
+        if !self.signatures_win.is_open() {
+            return;
+        }
+        let Some(subject) = self.signatures_subject() else {
+            self.signatures_win.close();
+            return;
+        };
+        if self.signatures_dlg.doc != Some(subject.id) {
+            let dlg = &mut self.signatures_dlg;
+            dlg.doc = Some(subject.id);
+            dlg.job = None;
+            dlg.outcome = None;
+            dlg.start = subject.signatures > 0;
+        }
+        if self.signatures_dlg.start {
+            self.signatures_dlg.start = false;
+            self.start_signature_check(ctx, &subject);
+        }
+        let native = self.cfg.separate_windows && !ctx.embed_viewports();
+        let spec = ToolSpec {
+            title: t!("signatures.title"),
+            default_size: [620.0, 520.0],
+            min_size: [460.0, 300.0],
+            on_top: false,
+        };
+        let mut window = std::mem::replace(&mut self.signatures_win, ToolWindow::new("signatures"));
+        let mut state = std::mem::take(&mut self.cfg.signatures_window);
+        let before = state.clone();
+        let running = self.signatures_dlg.job.is_some();
+        let outcome = self.signatures_dlg.outcome.take();
+        let mut request = None;
+        window.show(ctx, native, &spec, &mut state, |ui| {
+            request = signatures_ui(ui, &subject, outcome.as_ref(), running);
+        });
+        self.signatures_dlg.outcome = outcome;
+        self.signatures_win = window;
+        if state != before {
+            self.cfg_dirty = true;
+        }
+        self.cfg.signatures_window = state;
+        match request {
+            Some(Request::Again) => self.signatures_dlg.start = true,
+            Some(Request::Copy(text)) => ctx.copy_text(text),
+            Some(Request::Close) => self.signatures_win.close(),
+            None => {}
+        }
+    }
+
+    fn signatures_subject(&self) -> Option<Subject> {
+        let tab = self.tabs.get(self.active)?;
+        let doc = tab.doc.as_ref()?;
+        let (path, password) = self.pdf.source_of(doc.id)?;
+        Some(Subject {
+            id: doc.id,
+            name: crate::app::document::file_name(&path),
+            path,
+            password,
+            signatures: doc.signatures,
+            unsaved: doc.edit.unsaved(),
+            stamp: doc.edit.stamp,
+        })
+    }
+
+    /// The check runs on a thread of its own; panics are caught and reported as a failure.
+    fn start_signature_check(&mut self, ctx: &egui::Context, subject: &Subject) {
+        let (tx, rx) = channel();
+        let (path, password) = (subject.path.clone(), subject.password.clone());
+        let repaint = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("signatures".into())
+            .spawn(move || {
+                let check = || sigverify::verify_file(&path, password.as_deref());
+                let result = catch_unwind(AssertUnwindSafe(check))
+                    .unwrap_or_else(|_| Err(VerifyError::Unreadable("internal error".into())));
+                let _ = tx.send(result);
+                repaint.request_repaint();
+            });
+        let dlg = &mut self.signatures_dlg;
+        match spawned {
+            Ok(_) => {
+                dlg.job = Some(rx);
+                dlg.outcome = None;
+            }
+            Err(e) => dlg.outcome = Some(Outcome::Failed(e.to_string())),
+        }
+    }
+
+    fn poll_signatures(&mut self, ctx: &egui::Context) {
+        let dlg = &mut self.signatures_dlg;
+        let Some(rx) = &dlg.job else {
+            return;
+        };
+        let result = match rx.try_recv() {
+            Ok(result) => result,
+            Err(TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(150));
+                return;
+            }
+            Err(TryRecvError::Disconnected) => {
+                Err(VerifyError::Unreadable("internal error".into()))
+            }
+        };
+        dlg.job = None;
+        dlg.outcome = Some(match result {
+            Ok(report) => Outcome::Ready(Box::new(report)),
+            Err(e) => Outcome::Failed(error_text(&e)),
+        });
+    }
+}
+
+fn error_text(e: &VerifyError) -> String {
+    match e {
+        VerifyError::Read(e) => t!("signatures.err.read", error = e),
+        VerifyError::WrongPassword => t!("signatures.err.password"),
+        VerifyError::Unreadable(e) => t!("signatures.err.unreadable", error = e),
+        VerifyError::Changed => t!("signatures.err.changed"),
+    }
+}
+
+fn signatures_ui(
+    ui: &mut egui::Ui,
+    subject: &Subject,
+    outcome: Option<&Outcome>,
+    running: bool,
+) -> Option<Request> {
+    let mut request = None;
+    ui.label(t!("signatures.file", name = &subject.name));
+    ui.add(egui::Label::new(egui::RichText::new(t!("signatures.disk_only")).weak()).wrap());
+    if subject.unsaved {
+        ui.colored_label(ui.visuals().warn_fg_color, t!("signatures.unsaved"));
+    }
+    if let Some(Outcome::Ready(report)) = outcome
+        && report.stamp.is_some()
+        && subject.stamp.is_some()
+        && report.stamp != subject.stamp
+    {
+        ui.colored_label(ui.visuals().warn_fg_color, t!("signatures.file_changed"));
+    }
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        if ui
+            .add_enabled(!running, egui::Button::new(t!("signatures.again")))
+            .clicked()
+        {
+            request = Some(Request::Again);
+        }
+        if let Some(Outcome::Ready(report)) = outcome
+            && ui.button(t!("signatures.copy")).clicked()
+        {
+            request = Some(Request::Copy(report_text(&subject.name, report)));
+        }
+        if running {
+            ui.spinner();
+            ui.label(t!("signatures.checking"));
+        }
+    });
+    ui.separator();
+    let height = (ui.available_height() - 34.0).max(60.0);
+    egui::ScrollArea::vertical()
+        .max_height(height)
+        .auto_shrink([false, false])
+        .show(ui, |ui| match outcome {
+            _ if running => {}
+            None if subject.signatures == 0 => {
+                ui.label(t!("signatures.none"));
+            }
+            None => {}
+            Some(Outcome::Failed(e)) => {
+                ui.colored_label(ui.visuals().error_fg_color, e);
+            }
+            Some(Outcome::Ready(report)) if report.signatures.is_empty() => {
+                ui.label(t!("signatures.none"));
+            }
+            Some(Outcome::Ready(report)) => {
+                for (i, sig) in report.signatures.iter().enumerate() {
+                    signature_block(ui, i, sig);
+                    ui.add_space(6.0);
+                }
+            }
+        });
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        if ui.button(t!("insert.close")).clicked() {
+            request = Some(Request::Close);
+        }
+    });
+    request
+}
+
+/// The look of a state: a symbol (so it does not depend on colour alone), the text key.
+fn state_look(state: State, ui: &egui::Ui) -> (&'static str, &'static str, egui::Color32) {
+    let v = ui.visuals();
+    let ok = egui::Color32::from_rgb(40, 150, 80);
+    match state {
+        State::Valid => ("✔", "signatures.state.valid", ok),
+        State::ValidModified => ("✔", "signatures.state.valid_modified", ok),
+        State::UnknownSigner => ("?", "signatures.state.unknown", v.warn_fg_color),
+        State::Modified => ("✖", "signatures.state.modified", v.error_fg_color),
+        State::Invalid => ("✖", "signatures.state.invalid", v.error_fg_color),
+        State::Unsupported => ("–", "signatures.state.unsupported", v.weak_text_color()),
+        State::NotSigned => ("○", "signatures.state.not_signed", v.weak_text_color()),
+        State::CannotVerify => ("⚠", "signatures.state.cannot", v.warn_fg_color),
+    }
+}
+
+fn signature_block(ui: &mut egui::Ui, index: usize, sig: &SigReport) {
+    egui::Frame::group(ui.style()).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let (symbol, key, color) = state_look(sig.state, ui);
+        let title = if sig.field.is_empty() {
+            t!("signatures.unnamed")
+        } else {
+            sig.field.clone()
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(
+                egui::RichText::new(format!("{symbol} {}", t!(key)))
+                    .color(color)
+                    .strong(),
+            );
+            ui.label(egui::RichText::new(title).weak());
+        });
+        ui.add(egui::Label::new(egui::RichText::new(t!(state_hint(sig.state))).weak()).wrap());
+        egui::Grid::new(("signature", index))
+            .num_columns(2)
+            .spacing([12.0, 4.0])
+            .show(ui, |ui| {
+                for (label, value) in lines(sig) {
+                    ui.label(label);
+                    ui.add(egui::Label::new(value).wrap());
+                    ui.end_row();
+                }
+            });
+    });
+}
+
+fn state_hint(state: State) -> &'static str {
+    match state {
+        State::Valid => "signatures.hint.valid",
+        State::ValidModified => "signatures.hint.valid_modified",
+        State::UnknownSigner => "signatures.hint.unknown",
+        State::Modified => "signatures.hint.modified",
+        State::Invalid => "signatures.hint.invalid",
+        State::Unsupported => "signatures.hint.unsupported",
+        State::NotSigned => "signatures.hint.not_signed",
+        State::CannotVerify => "signatures.hint.cannot",
+    }
+}
+
+fn time_text(unix: i64) -> String {
+    chrono::DateTime::from_timestamp(unix, 0)
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+fn kind_text(kind: ChangeKind, count: usize) -> String {
+    let key = match kind {
+        ChangeKind::Signature => "signatures.kind.signature",
+        ChangeKind::TimeStamp => "signatures.kind.timestamp",
+        ChangeKind::Dss => "signatures.kind.dss",
+        ChangeKind::FormFill => "signatures.kind.form",
+        ChangeKind::Comment => "signatures.kind.comment",
+        ChangeKind::Metadata => "signatures.kind.metadata",
+        ChangeKind::Other => "signatures.kind.other",
+    };
+    t!(key, count = count)
+}
+
+/// The label / value rows of one signature; the window and the copied report share them.
+fn lines(sig: &SigReport) -> Vec<(String, String)> {
+    let mut rows: Vec<(String, String)> = Vec::new();
+    let mut add = |label: &str, value: String| {
+        if !value.trim().is_empty() {
+            rows.push((label.to_owned(), value));
+        }
+    };
+    if let Some(cert) = &sig.signer {
+        add(&t!("signatures.signer"), cert.subject.clone());
+        add(&t!("signatures.issuer"), cert.issuer.clone());
+        if let (Some(from), Some(to)) = (cert.not_before, cert.not_after) {
+            add(
+                &t!("signatures.cert_valid"),
+                t!(
+                    "signatures.range",
+                    from = time_text(from),
+                    to = time_text(to)
+                ),
+            );
+        }
+        add(&t!("signatures.serial"), cert.serial.clone());
+    }
+    if let Some(name) = &sig.name {
+        add(&t!("signatures.claimed_name"), name.clone());
+    }
+    if let Some(time) = sig.signing_time {
+        add(
+            &t!("signatures.time"),
+            t!("signatures.time_claimed", time = time_text(time)),
+        );
+    }
+    add(
+        &t!("signatures.reason"),
+        sig.reason.clone().unwrap_or_default(),
+    );
+    add(
+        &t!("signatures.location"),
+        sig.location.clone().unwrap_or_default(),
+    );
+    if !sig.field.is_empty() {
+        let page = sig
+            .page
+            .map(|p| t!("signatures.on_page", page = p + 1))
+            .unwrap_or_default();
+        add(
+            &t!("signatures.field"),
+            format!("{} {page}", sig.field).trim().to_owned(),
+        );
+    }
+    if sig.state != State::NotSigned && sig.state != State::Unsupported {
+        let covers = if sig.covers_whole_file {
+            t!("signatures.covers_all")
+        } else {
+            t!("signatures.covers_part", bytes = sig.bytes_after)
+        };
+        add(&t!("signatures.covers"), covers);
+    }
+    if let Some(level) = sig.docmdp {
+        let key = match level {
+            1 => "signatures.docmdp.1",
+            2 => "signatures.docmdp.2",
+            _ => "signatures.docmdp.3",
+        };
+        let which = if sig.certifying {
+            t!("signatures.certifying")
+        } else {
+            t!("signatures.restricted")
+        };
+        add(&t!("signatures.docmdp"), format!("{which}: {}", t!(key)));
+    }
+    if !sig.changes.is_empty() {
+        let list: Vec<String> = sig
+            .changes
+            .counts
+            .iter()
+            .map(|(k, n)| kind_text(*k, *n))
+            .collect();
+        let verdict = match sig.later {
+            Later::Allowed => t!("signatures.later.allowed"),
+            Later::NotAllowed => t!("signatures.later.not_allowed"),
+            _ => String::new(),
+        };
+        add(
+            &t!("signatures.later"),
+            format!("{verdict}\n{}", list.join("\n")).trim().to_owned(),
+        );
+        if !sig.changes.others.is_empty() {
+            add(&t!("signatures.details"), sig.changes.others.join("\n"));
+        }
+    }
+    let remarks: Vec<String> = sig.notes.iter().map(note_text).collect();
+    add(&t!("signatures.remarks"), remarks.join("\n"));
+    rows
+}
+
+fn note_text(note: &Note) -> String {
+    match note {
+        Note::Structure(s) => t!(match s {
+            Structure::NoDictionary => "signatures.note.no_dictionary",
+            Structure::NoByteRange => "signatures.note.no_byterange",
+            Structure::ByteRangeMalformed => "signatures.note.byterange_malformed",
+            Structure::ByteRangeOutsideFile => "signatures.note.byterange_outside",
+            Structure::GapNotOneHexString => "signatures.note.gap",
+            Structure::NoContents => "signatures.note.no_contents",
+            Structure::ContentsDiffer => "signatures.note.contents_differ",
+            Structure::BadBlob => "signatures.note.bad_blob",
+            Structure::NotInSignedRevision => "signatures.note.not_in_revision",
+        }),
+        Note::Unsupported(Unsupported::IndefiniteLength) => t!("signatures.note.indefinite"),
+        Note::Unsupported(Unsupported::TimeStamp) => t!("signatures.note.timestamp"),
+        Note::Unsupported(Unsupported::SubFilter(name)) => {
+            t!("signatures.note.subfilter", name = name)
+        }
+        Note::NotWindows => t!("signatures.note.not_windows"),
+        Note::CmsUnreadable => t!("signatures.note.cms_unreadable"),
+        Note::NoSignerCertificate => t!("signatures.note.no_signer_cert"),
+        Note::MoreThanOneSigner => t!("signatures.note.multiple_signers"),
+        Note::AlgorithmNotSupported => t!("signatures.note.algorithm"),
+        Note::DigestMismatch => t!("signatures.note.digest_mismatch"),
+        Note::ContentDigestMismatch => t!("signatures.note.content_digest_mismatch"),
+        Note::System(what) => t!("signatures.note.system", what = what),
+        Note::UntrustedRoot => t!("signatures.note.untrusted_root"),
+        Note::PartialChain => t!("signatures.note.partial_chain"),
+        Note::Revoked => t!("signatures.note.revoked"),
+        Note::NotTrusted(code) => t!("signatures.note.not_trusted", code = code),
+        Note::ExplicitDistrust => t!("signatures.note.distrust"),
+        Note::KeyUsage => t!("signatures.note.key_usage"),
+        Note::NotValidAtSigning => t!("signatures.note.not_valid_at_signing"),
+        Note::WeakDigest(name) => t!("signatures.note.weak_digest", name = name),
+        Note::RevocationNotChecked => t!("signatures.note.revocation"),
+        Note::ExpiredSince => t!("signatures.note.expired_since"),
+        Note::Damaged => t!("signatures.note.damaged"),
+        Note::NotExamined(why) => t!("signatures.note.not_examined", why = why),
+    }
+}
+
+/// The report as plain text, for the clipboard.
+fn report_text(name: &str, report: &Report) -> String {
+    let mut out = format!("{}\n", t!("signatures.file", name = name));
+    out.push_str(&t!("signatures.disk_only"));
+    out.push('\n');
+    for (i, sig) in report.signatures.iter().enumerate() {
+        let (symbol, key, _) = match sig.state {
+            State::Valid | State::ValidModified => ("+", state_key(sig.state), ()),
+            _ => ("-", state_key(sig.state), ()),
+        };
+        let title = if sig.field.is_empty() {
+            t!("signatures.unnamed")
+        } else {
+            sig.field.clone()
+        };
+        out.push_str(&format!("\n#{} {title}: [{symbol}] {}\n", i + 1, t!(key)));
+        for (label, value) in lines(sig) {
+            out.push_str(&format!("  {label}: {}\n", value.replace('\n', "\n    ")));
+        }
+    }
+    out
+}
+
+fn state_key(state: State) -> &'static str {
+    match state {
+        State::Valid => "signatures.state.valid",
+        State::ValidModified => "signatures.state.valid_modified",
+        State::UnknownSigner => "signatures.state.unknown",
+        State::Modified => "signatures.state.modified",
+        State::Invalid => "signatures.state.invalid",
+        State::Unsupported => "signatures.state.unsupported",
+        State::NotSigned => "signatures.state.not_signed",
+        State::CannotVerify => "signatures.state.cannot",
+    }
+}

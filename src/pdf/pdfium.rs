@@ -314,6 +314,13 @@ impl PdfBackend for PdfiumBackend {
                 PdfFormType::XfaFull | PdfFormType::XfaForeground
             )
         });
+        // PDFium visits every object to count, so a document without a form is not asked (a
+        // signature field belongs to the form).
+        let signatures = if document.form().is_some() {
+            usize::from(document.signatures().len())
+        } else {
+            0
+        };
         let labels = page_labels(&document);
         let (may_print, may_copy) = (
             document.permissions().print_bit(),
@@ -342,6 +349,7 @@ impl PdfBackend for PdfiumBackend {
             pages,
             has_form,
             xfa,
+            signatures,
             may_print,
             may_copy,
             labels,

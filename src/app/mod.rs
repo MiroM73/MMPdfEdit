@@ -130,6 +130,8 @@ pub struct App {
     print_win: native_window::ToolWindow,
     insert_win: native_window::ToolWindow,
     split_win: native_window::ToolWindow,
+    signatures_win: native_window::ToolWindow,
+    signatures_dlg: dialogs::SignaturesDialog,
     split_dlg: dialogs::SplitDialog,
     merge_win: native_window::ToolWindow,
     merge_dlg: dialogs::MergeDialog,
@@ -287,6 +289,8 @@ impl App {
             print_win: native_window::ToolWindow::new("print"),
             insert_win: native_window::ToolWindow::new("insert"),
             split_win: native_window::ToolWindow::new("split"),
+            signatures_win: native_window::ToolWindow::new("signatures"),
+            signatures_dlg: dialogs::SignaturesDialog::default(),
             split_dlg: dialogs::SplitDialog::default(),
             merge_win: native_window::ToolWindow::new("merge"),
             merge_dlg: dialogs::MergeDialog::default(),
@@ -629,6 +633,7 @@ impl eframe::App for App {
         self.print_window(&ctx);
         self.insert_window(&ctx);
         self.split_window(&ctx);
+        self.signatures_window(&ctx);
         self.merge_window(&ctx);
         self.replace_window(&ctx);
         self.number_window(&ctx);

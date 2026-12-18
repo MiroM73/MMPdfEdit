@@ -24,6 +24,7 @@ mod report;
 mod scan;
 mod security;
 mod shortcuts;
+mod signatures;
 mod split;
 mod unsaved;
 
@@ -46,6 +47,7 @@ pub(in crate::app) use report::ReportDialog;
 pub(in crate::app) use scan::ScanDialog;
 pub(in crate::app) use security::SecurityDialog;
 pub(in crate::app) use shortcuts::ShortcutsDialog;
+pub(in crate::app) use signatures::SignaturesDialog;
 pub(in crate::app) use split::SplitDialog;
 mod update;
 pub(in crate::app) use update::UpdateState;

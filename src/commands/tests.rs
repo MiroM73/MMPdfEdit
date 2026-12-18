@@ -5,7 +5,7 @@ use std::collections::HashSet;
 /// a collision, the shortcuts window lists in it): the parts joined must keep it.
 #[test]
 fn the_commands_keep_their_order() {
-    const IDS: [&str; 118] = [
+    const IDS: [&str; 119] = [
         "file.open",
         "file.save",
         "file.save_as",
@@ -15,6 +15,7 @@ fn the_commands_keep_their_order() {
         "edit.paste",
         "edit.delete",
         "protect.security",
+        "protect.signatures",
         "convert.create_pdf",
         "convert.images",
         "convert.ocr",
@@ -325,6 +326,28 @@ fn other_reasons_follow_the_state() {
         disabled_reason(bookmark, &CommandState::default()),
         Some("command.no_document")
     );
+    // Signatures: a document is needed, and one that has signatures.
+    let signatures = by_id("protect.signatures");
+    assert_eq!(
+        disabled_reason(signatures, &CommandState::default()),
+        Some("command.no_document")
+    );
+    let unsigned = CommandState {
+        has_document: true,
+        ..CommandState::default()
+    };
+    assert_eq!(
+        disabled_reason(signatures, &unsigned),
+        Some("signatures.none")
+    );
+    assert!((signatures.enabled)(&CommandState {
+        has_signatures: true,
+        ..unsigned
+    }));
+    assert!(!(signatures.enabled)(&CommandState {
+        has_signatures: true,
+        ..CommandState::default()
+    }));
     // Something that is always there has no reason.
     let exit = by_id("file.exit");
     assert_eq!(disabled_reason(exit, &CommandState::default()), None);

@@ -26,6 +26,8 @@ mod protocol;
 pub mod service;
 pub mod shape;
 pub mod shape_ap;
+pub mod signature;
+pub mod signature_diff;
 pub mod stamp;
 pub mod stamp_ap;
 pub mod styles;
@@ -108,6 +110,9 @@ pub struct DocInfo {
     pub has_form: bool,
     /// The form is an XFA form (Adobe LiveCycle), which this program cannot show (#79).
     pub xfa: bool,
+    /// The number of signed signature fields of a document with a form (PDFium's count, #109); 0
+    /// for a document without a form. Only a hint: nothing is verified when a file is opened.
+    pub signatures: usize,
     /// The permissions of the file allow printing and copying text and pictures (#81); the owner
     /// password allows everything.
     pub may_print: bool,

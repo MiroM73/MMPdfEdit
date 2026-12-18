@@ -202,6 +202,7 @@ const ICONS: &[(&str, &str)] = &[
     ),
     ("clean_copy", include_str!("../assets/icons/file-check.svg")),
     ("security", include_str!("../assets/icons/lock.svg")),
+    ("signatures", include_str!("../assets/icons/file-check.svg")),
     ("export_images", include_str!("../assets/icons/photo.svg")),
     ("ocr", include_str!("../assets/icons/typography.svg")),
     ("scan", include_str!("../assets/icons/scan.svg")),

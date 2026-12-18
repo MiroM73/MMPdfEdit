@@ -15,6 +15,11 @@ pub(super) fn has_document(s: &CommandState) -> bool {
     s.has_document
 }
 
+/// The Signatures window lists the signatures of a signed document (#109).
+pub(super) fn has_signatures(s: &CommandState) -> bool {
+    s.has_document && s.has_signatures
+}
+
 pub(super) fn has_document_or_full_screen(s: &CommandState) -> bool {
     s.has_document || s.full_screen
 }
@@ -108,6 +113,8 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
             Some("convert.err.denied")
         }
         Action::Scan if !windows => Some("tabmenu.windows_only"),
+        Action::Signatures if !s.has_document => Some("command.no_document"),
+        Action::Signatures => Some("signatures.none"),
         _ if !s.has_document => {
             // Only when a document is what the command misses.
             let with_document = CommandState {

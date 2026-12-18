@@ -1,0 +1,622 @@
+//! Verification of digital signatures (#109): the result types, the rules that turn the facts
+//! about a signature into one state, and the walk over a file. The parsing of the file is
+//! `pdf::signature` / `pdf::signature_diff`; the cryptography is `sigverify_win` (CryptoAPI) on
+//! Windows, and on other systems an honest "cannot be verified here".
+//!
+//! One rule decides everything: **a wrong "valid" is the worst result**. Every doubt is reported
+//! as the worse state, and the state is derived by one pure function ([`derive`]) with a table
+//! test over all inputs.
+
+// Most of the facts and notes are produced by the Windows cryptography only; the other systems
+// answer "cannot be verified here" and the rest is tested but not constructed.
+#![cfg_attr(not(windows), allow(dead_code))]
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use crate::pdf::edit::{Stamp, file_stamp};
+use crate::pdf::signature::{
+    self, Content, Located, ScanError, SigEntry, Structure, Unsupported, pdf_date_to_unix,
+};
+use crate::pdf::signature_diff::{self, Changes};
+
+/// The state of one signature, from the best to the worst case of what is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum State {
+    /// Intact, the signer is trusted, nothing changed after it.
+    Valid,
+    /// Intact and trusted; the file was extended after signing by changes the signature allows
+    /// (or, with nothing found, by bytes the signature does not cover).
+    ValidModified,
+    /// Intact, but the certificate chain does not lead to a trusted root.
+    UnknownSigner,
+    /// The signed bytes differ from what was signed, or later changes are not allowed.
+    Modified,
+    /// The signature is damaged, malformed or its certificate is revoked.
+    Invalid,
+    /// A kind of signature this program does not verify (listed only).
+    Unsupported,
+    /// A signature field that was not signed.
+    NotSigned,
+    /// The program cannot decide on this system.
+    CannotVerify,
+}
+
+/// What the cryptography says of the signature itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Integrity {
+    /// The signature over the signed bytes is correct.
+    Intact,
+    /// The digest of the signed bytes is not the one that was signed.
+    DigestMismatch,
+    /// Anything else wrong with the signature.
+    Broken,
+    /// Could not be checked (no crypto, an error of the system).
+    Cannot,
+}
+
+/// What the certificate chain says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trust {
+    Trusted,
+    UnknownSigner,
+    NotTrusted,
+    Revoked,
+    Cannot,
+}
+
+/// What came after the signed range.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Later {
+    /// The signed range reaches the end of the file.
+    Nothing,
+    /// Bytes follow, no change of an object was found.
+    NoChangeFound,
+    /// Changes the signature allows (listed).
+    Allowed,
+    NotAllowed,
+    /// The revision could not be compared with the file.
+    NotExamined,
+}
+
+/// How the signed bytes are laid out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shape {
+    Fine,
+    Malformed,
+    Unsupported,
+}
+
+/// Everything [`derive`] looks at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Facts {
+    pub signed: bool,
+    pub shape: Shape,
+    pub integrity: Integrity,
+    pub trust: Trust,
+    pub later: Later,
+}
+
+/// The state from the facts. The order is the severity: the worst thing found wins, and `Valid`
+/// needs every single fact to be the best one.
+pub fn derive(f: Facts) -> State {
+    if !f.signed {
+        return State::NotSigned;
+    }
+    match f.shape {
+        Shape::Malformed => return State::Invalid,
+        Shape::Unsupported => return State::Unsupported,
+        Shape::Fine => {}
+    }
+    if f.integrity == Integrity::Broken || f.trust == Trust::Revoked {
+        return State::Invalid;
+    }
+    if f.integrity == Integrity::DigestMismatch
+        || matches!(f.later, Later::NotAllowed | Later::NotExamined)
+    {
+        return State::Modified;
+    }
+    if f.integrity == Integrity::Cannot || f.trust == Trust::Cannot {
+        return State::CannotVerify;
+    }
+    if matches!(f.trust, Trust::UnknownSigner | Trust::NotTrusted) {
+        return State::UnknownSigner;
+    }
+    if matches!(f.later, Later::Allowed | Later::NoChangeFound) {
+        return State::ValidModified;
+    }
+    State::Valid
+}
+
+/// A reason or a remark of a signature; the dialog turns each into a translated sentence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Note {
+    Structure(Structure),
+    Unsupported(Unsupported),
+    #[cfg_attr(windows, allow(dead_code))]
+    NotWindows,
+    /// The CMS blob is not a signed-data message the system reads.
+    CmsUnreadable,
+    NoSignerCertificate,
+    MoreThanOneSigner,
+    AlgorithmNotSupported,
+    /// The digest differs from the signed one.
+    DigestMismatch,
+    /// `adbe.pkcs7.sha1`: the digest in the message is not the SHA-1 of the signed bytes.
+    ContentDigestMismatch,
+    /// A system error (name of the function and its code).
+    System(String),
+    UntrustedRoot,
+    PartialChain,
+    Revoked,
+    /// The chain has an error that makes it not trusted (a hex bit mask).
+    NotTrusted(String),
+    ExplicitDistrust,
+    KeyUsage,
+    /// The certificate was not valid at the (claimed) time of signing, or there is no such time.
+    NotValidAtSigning,
+    // Remarks (do not change the state).
+    WeakDigest(String),
+    RevocationNotChecked,
+    /// The certificate has expired since; checked at the time the signer claims.
+    ExpiredSince,
+    /// The file's structure was rebuilt; what is shown may differ from what other programs show.
+    Damaged,
+    /// The later revision could not be compared (reason).
+    NotExamined(String),
+}
+
+/// What is shown of a certificate.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CertInfo {
+    pub subject: String,
+    pub issuer: String,
+    pub serial: String,
+    /// Seconds since 1970 (UTC).
+    pub not_before: Option<i64>,
+    pub not_after: Option<i64>,
+}
+
+/// The answer of the cryptography for one signature.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Crypto {
+    pub integrity: Integrity,
+    pub trust: Trust,
+    pub signer: Option<CertInfo>,
+    /// The signing time of the message (a claim of the signer).
+    pub signing_time: Option<i64>,
+    pub notes: Vec<Note>,
+}
+
+impl Crypto {
+    pub fn cannot(note: Note) -> Self {
+        Self {
+            integrity: Integrity::Cannot,
+            trust: Trust::Cannot,
+            signer: None,
+            signing_time: None,
+            notes: vec![note],
+        }
+    }
+}
+
+/// What the cryptography gets.
+pub struct CryptoInput<'a> {
+    pub bytes: &'a [u8],
+    pub located: &'a Located,
+    /// `adbe.pkcs7.sha1`: the message is attached and holds the SHA-1 of the ranges.
+    pub sha1_message: bool,
+    /// The time of `/M`, the claim used when the message has none.
+    pub claimed_time: Option<i64>,
+}
+
+#[cfg(windows)]
+fn crypto(input: &CryptoInput) -> Crypto {
+    crate::sigverify_win::verify(input)
+}
+
+#[cfg(not(windows))]
+fn crypto(_: &CryptoInput) -> Crypto {
+    Crypto::cannot(Note::NotWindows)
+}
+
+/// One signature in the report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SigReport {
+    pub field: String,
+    pub page: Option<usize>,
+    pub sub_filter: String,
+    pub name: Option<String>,
+    pub reason: Option<String>,
+    pub location: Option<String>,
+    /// `/M` as written.
+    pub date: Option<String>,
+    pub docmdp: Option<u8>,
+    pub certifying: bool,
+    pub state: State,
+    /// Reasons of a bad state first, then remarks.
+    pub notes: Vec<Note>,
+    pub signer: Option<CertInfo>,
+    /// The signing time the signer claims (message first, then `/M`), seconds since 1970.
+    pub signing_time: Option<i64>,
+    pub covers_whole_file: bool,
+    pub bytes_after: usize,
+    pub changes: Changes,
+    /// What came after the signed range, as the state function saw it.
+    pub later: Later,
+}
+
+/// The result for a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    pub file_len: usize,
+    pub stamp: Stamp,
+    pub signatures: Vec<SigReport>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VerifyError {
+    Read(String),
+    WrongPassword,
+    Unreadable(String),
+    /// The file was replaced while it was read.
+    Changed,
+}
+
+/// Verifies every signature of a file on disk. Slow for a large file: not for the UI thread.
+/// No network access: certificates are judged with what the system has in its caches.
+pub fn verify_file(path: &Path, password: Option<&str>) -> Result<Report, VerifyError> {
+    let before = file_stamp(path);
+    let bytes = std::fs::read(path).map_err(|e| VerifyError::Read(e.to_string()))?;
+    if file_stamp(path) != before {
+        return Err(VerifyError::Changed);
+    }
+    let mut report = verify_bytes(&bytes, password)?;
+    report.stamp = before;
+    Ok(report)
+}
+
+/// [`verify_file`] for a file already read.
+pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, VerifyError> {
+    let loaded = signature::load(bytes, password).map_err(|e| match e {
+        ScanError::WrongPassword => VerifyError::WrongPassword,
+        ScanError::Unreadable(e) => VerifyError::Unreadable(e),
+    })?;
+    let scan = signature::scan_document(&loaded.doc, bytes, loaded.damaged);
+    let mut revisions: HashMap<usize, Option<signature::Loaded>> = HashMap::new();
+    let signatures = scan
+        .entries
+        .iter()
+        .map(|entry| {
+            let mut ctx = Context {
+                bytes,
+                password,
+                full: &loaded.doc,
+                damaged: scan.damaged,
+                doc_mdp: scan.doc_mdp,
+                revisions: &mut revisions,
+            };
+            report_of(entry, &mut ctx)
+        })
+        .collect();
+    Ok(Report {
+        file_len: bytes.len(),
+        stamp: None,
+        signatures,
+    })
+}
+
+struct Context<'a> {
+    bytes: &'a [u8],
+    password: Option<&'a str>,
+    full: &'a lopdf::Document,
+    damaged: bool,
+    doc_mdp: Option<u8>,
+    /// The signed revisions already parsed, by their end.
+    revisions: &'a mut HashMap<usize, Option<signature::Loaded>>,
+}
+
+/// The tighter of two DocMDP levels.
+fn tighter(a: Option<u8>, b: Option<u8>) -> Option<u8> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
+    let docmdp = tighter(entry.docmdp, ctx.doc_mdp);
+    let mut report = SigReport {
+        field: entry.field.clone(),
+        page: entry.page,
+        sub_filter: entry.sub_filter.clone(),
+        name: entry.name.clone(),
+        reason: entry.reason.clone(),
+        location: entry.location.clone(),
+        date: entry.date.clone(),
+        docmdp,
+        certifying: entry.certifying,
+        state: State::NotSigned,
+        notes: Vec::new(),
+        signer: None,
+        signing_time: entry.date.as_deref().and_then(pdf_date_to_unix),
+        covers_whole_file: false,
+        bytes_after: 0,
+        changes: Changes::default(),
+        later: Later::Nothing,
+    };
+    let mut facts = Facts {
+        signed: true,
+        shape: Shape::Fine,
+        integrity: Integrity::Cannot,
+        trust: Trust::Cannot,
+        later: Later::Nothing,
+    };
+    match &entry.content {
+        Content::Unsigned => facts.signed = false,
+        Content::Invalid(s) => {
+            facts.shape = Shape::Malformed;
+            report.notes.push(Note::Structure(*s));
+        }
+        Content::Unsupported(u) => {
+            facts.shape = Shape::Unsupported;
+            report.notes.push(Note::Unsupported(u.clone()));
+        }
+        Content::Cms(located) => {
+            report.covers_whole_file = located.covers_whole_file;
+            report.bytes_after = located.bytes_after;
+            let (later, changes, notes) = later_changes(entry, located, docmdp, ctx);
+            facts.later = later;
+            report.changes = changes;
+            if notes.contains(&Note::Structure(Structure::NotInSignedRevision)) {
+                facts.shape = Shape::Malformed;
+            }
+            report.notes.extend(notes);
+            if facts.shape == Shape::Fine {
+                let answer = crypto(&CryptoInput {
+                    bytes: ctx.bytes,
+                    located,
+                    sha1_message: entry.sub_filter == "adbe.pkcs7.sha1",
+                    claimed_time: report.signing_time,
+                });
+                facts.integrity = answer.integrity;
+                facts.trust = answer.trust;
+                report.signer = answer.signer;
+                if answer.signing_time.is_some() {
+                    report.signing_time = answer.signing_time;
+                }
+                report.notes.extend(answer.notes);
+            }
+        }
+    }
+    report.later = facts.later;
+    report.state = derive(facts);
+    report
+}
+
+/// What came after the signed range of `entry`.
+fn later_changes(
+    entry: &SigEntry,
+    located: &Located,
+    docmdp: Option<u8>,
+    ctx: &mut Context,
+) -> (Later, Changes, Vec<Note>) {
+    let none = Changes::default();
+    if located.covers_whole_file {
+        return if ctx.damaged {
+            (Later::NoChangeFound, none, vec![Note::Damaged])
+        } else {
+            (Later::Nothing, none, Vec::new())
+        };
+    }
+    let not_examined = |why: String| {
+        (
+            Later::NotExamined,
+            Changes::default(),
+            vec![Note::NotExamined(why)],
+        )
+    };
+    if ctx.damaged {
+        return not_examined("the cross-reference table of the file was rebuilt".into());
+    }
+    let end = located.covered.end;
+    let password = ctx.password;
+    let bytes = ctx.bytes;
+    let revision = ctx.revisions.entry(end).or_insert_with(|| {
+        let prefix = &bytes[..end];
+        signature::load(prefix, password).ok()
+    });
+    let Some(revision) = revision.as_ref() else {
+        return not_examined("the signed revision cannot be read".into());
+    };
+    if revision.damaged {
+        return not_examined("the signed revision has no usable cross-reference table".into());
+    }
+    // The signature dictionary must be part of the signed revision, unchanged.
+    let in_revision = entry.dict_id.is_some_and(|id| {
+        let before = revision.doc.objects.get(&id);
+        before.is_some() && before == ctx.full.objects.get(&id)
+    });
+    if !in_revision {
+        return (
+            Later::NotExamined,
+            none,
+            vec![Note::Structure(Structure::NotInSignedRevision)],
+        );
+    }
+    let changes = signature_diff::compare(&revision.doc, ctx.full);
+    let later = if changes.is_empty() {
+        Later::NoChangeFound
+    } else if changes.all_allowed(docmdp) {
+        Later::Allowed
+    } else {
+        Later::NotAllowed
+    };
+    (later, changes, Vec::new())
+}
+
+// ---------------------------------------------------------------------------------------------
+// The certificate chain: what the status bits of the system mean. Pure, so it is tested here.
+
+/// The bits of `CERT_TRUST_STATUS::dwErrorStatus` (wincrypt.h).
+pub mod trust_bits {
+    pub const NOT_TIME_VALID: u32 = 0x1;
+    pub const NOT_TIME_NESTED: u32 = 0x2;
+    pub const REVOKED: u32 = 0x4;
+    pub const NOT_SIGNATURE_VALID: u32 = 0x8;
+    pub const NOT_VALID_FOR_USAGE: u32 = 0x10;
+    pub const UNTRUSTED_ROOT: u32 = 0x20;
+    pub const REVOCATION_STATUS_UNKNOWN: u32 = 0x40;
+    pub const CYCLIC: u32 = 0x80;
+    pub const INVALID_EXTENSION: u32 = 0x100;
+    pub const INVALID_POLICY_CONSTRAINTS: u32 = 0x200;
+    pub const INVALID_BASIC_CONSTRAINTS: u32 = 0x400;
+    pub const INVALID_NAME_CONSTRAINTS: u32 = 0x800;
+    pub const HAS_NOT_SUPPORTED_NAME_CONSTRAINT: u32 = 0x1000;
+    pub const HAS_NOT_DEFINED_NAME_CONSTRAINT: u32 = 0x2000;
+    pub const HAS_NOT_PERMITTED_NAME_CONSTRAINT: u32 = 0x4000;
+    pub const HAS_EXCLUDED_NAME_CONSTRAINT: u32 = 0x8000;
+    pub const PARTIAL_CHAIN: u32 = 0x10000;
+    pub const CTL_NOT_TIME_VALID: u32 = 0x20000;
+    pub const CTL_NOT_SIGNATURE_VALID: u32 = 0x40000;
+    pub const CTL_NOT_VALID_FOR_USAGE: u32 = 0x80000;
+    pub const HAS_WEAK_SIGNATURE: u32 = 0x100000;
+    pub const OFFLINE_REVOCATION: u32 = 0x100_0000;
+    pub const NO_ISSUANCE_CHAIN_POLICY: u32 = 0x200_0000;
+    pub const EXPLICIT_DISTRUST: u32 = 0x400_0000;
+    pub const NOT_SUPPORTED_CRITICAL_EXT: u32 = 0x800_0000;
+
+    /// The bits that make a chain not trusted whatever else is true.
+    pub const NOT_TRUSTED: u32 = NOT_TIME_NESTED
+        | NOT_SIGNATURE_VALID
+        | NOT_VALID_FOR_USAGE
+        | CYCLIC
+        | INVALID_EXTENSION
+        | INVALID_POLICY_CONSTRAINTS
+        | INVALID_BASIC_CONSTRAINTS
+        | INVALID_NAME_CONSTRAINTS
+        | HAS_NOT_SUPPORTED_NAME_CONSTRAINT
+        | HAS_NOT_DEFINED_NAME_CONSTRAINT
+        | HAS_NOT_PERMITTED_NAME_CONSTRAINT
+        | HAS_EXCLUDED_NAME_CONSTRAINT
+        | CTL_NOT_TIME_VALID
+        | CTL_NOT_SIGNATURE_VALID
+        | CTL_NOT_VALID_FOR_USAGE
+        | HAS_WEAK_SIGNATURE
+        | NO_ISSUANCE_CHAIN_POLICY
+        | EXPLICIT_DISTRUST
+        | NOT_SUPPORTED_CRITICAL_EXT;
+    /// Remarks only.
+    pub const REVOCATION_UNKNOWN: u32 = REVOCATION_STATUS_UNKNOWN | OFFLINE_REVOCATION;
+    /// Every bit this program knows; any other bit is "not trusted".
+    pub const KNOWN: u32 = NOT_TIME_VALID
+        | REVOKED
+        | UNTRUSTED_ROOT
+        | PARTIAL_CHAIN
+        | NOT_TRUSTED
+        | REVOCATION_UNKNOWN;
+}
+
+/// What the status of a chain means.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChainVerdict {
+    pub trust: Trust,
+    pub notes: Vec<Note>,
+}
+
+/// The meaning of one error status. `time_invalid` is returned apart: it needs the second look at
+/// the time of signing.
+fn judge(status: u32) -> (ChainVerdict, bool) {
+    use trust_bits::*;
+    let mut notes = Vec::new();
+    let mut trust = Trust::Trusted;
+    let mut worsen = |to: Trust, note: Option<Note>, trust: &mut Trust| {
+        let rank = |t: Trust| match t {
+            Trust::Trusted => 0,
+            Trust::UnknownSigner => 1,
+            Trust::NotTrusted => 2,
+            _ => 3,
+        };
+        if rank(to) > rank(*trust) {
+            *trust = to;
+        }
+        notes.extend(note);
+    };
+    if status & REVOKED != 0 {
+        worsen(Trust::Revoked, Some(Note::Revoked), &mut trust);
+    }
+    if status & EXPLICIT_DISTRUST != 0 {
+        worsen(Trust::NotTrusted, Some(Note::ExplicitDistrust), &mut trust);
+    }
+    if status & NOT_VALID_FOR_USAGE != 0 {
+        worsen(Trust::NotTrusted, Some(Note::KeyUsage), &mut trust);
+    }
+    let other = status & (NOT_TRUSTED & !EXPLICIT_DISTRUST & !NOT_VALID_FOR_USAGE);
+    let unknown = status & !KNOWN;
+    if other | unknown != 0 {
+        worsen(
+            Trust::NotTrusted,
+            Some(Note::NotTrusted(format!("0x{:08X}", other | unknown))),
+            &mut trust,
+        );
+    }
+    if status & UNTRUSTED_ROOT != 0 {
+        worsen(Trust::UnknownSigner, Some(Note::UntrustedRoot), &mut trust);
+    }
+    if status & PARTIAL_CHAIN != 0 {
+        worsen(Trust::UnknownSigner, Some(Note::PartialChain), &mut trust);
+    }
+    if status & REVOCATION_UNKNOWN != 0 {
+        notes.push(Note::RevocationNotChecked);
+    }
+    (ChainVerdict { trust, notes }, status & NOT_TIME_VALID != 0)
+}
+
+/// The verdict for a chain built at the time of the check (`now`); when a certificate of it is
+/// out of its time, `at_signing` builds the chain again at the time the signer claims and gives
+/// its status (`None`: there is no such time).
+pub fn judge_chain(now: u32, at_signing: impl FnOnce() -> Option<u32>) -> ChainVerdict {
+    let (verdict, time_invalid) = judge(now);
+    if !time_invalid {
+        return verdict;
+    }
+    let not_valid = |mut v: ChainVerdict| {
+        v.trust = if v.trust == Trust::Revoked {
+            Trust::Revoked
+        } else {
+            Trust::NotTrusted
+        };
+        v.notes.push(Note::NotValidAtSigning);
+        v
+    };
+    match at_signing() {
+        None => not_valid(verdict),
+        Some(status) => {
+            let (mut earlier, still_invalid) = judge(status);
+            if still_invalid {
+                return not_valid(earlier);
+            }
+            earlier.notes.push(Note::ExpiredSince);
+            earlier
+        }
+    }
+}
+
+/// The name of a digest algorithm and whether it is weak (collisions are known).
+pub fn digest_name(oid: &str) -> (String, bool) {
+    match oid {
+        "1.2.840.113549.2.2" => ("MD2".into(), true),
+        "1.2.840.113549.2.4" => ("MD4".into(), true),
+        "1.2.840.113549.2.5" => ("MD5".into(), true),
+        "1.3.14.3.2.26" => ("SHA-1".into(), true),
+        "2.16.840.1.101.3.4.2.4" => ("SHA-224".into(), false),
+        "2.16.840.1.101.3.4.2.1" => ("SHA-256".into(), false),
+        "2.16.840.1.101.3.4.2.2" => ("SHA-384".into(), false),
+        "2.16.840.1.101.3.4.2.3" => ("SHA-512".into(), false),
+        other => (other.to_owned(), false),
+    }
+}
+
+#[cfg(test)]
+#[path = "sigverify_tests.rs"]
+mod tests;
