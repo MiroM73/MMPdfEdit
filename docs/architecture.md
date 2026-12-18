@@ -708,7 +708,7 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
 - **Groups:** the worker gets a list of `Change`s (`EditSession::apply_group`): all of them or none, one
   rebuild of the document and one undo step. Every page of a group is checked before anything is changed; a
   mismatch afterwards takes the whole group back (`revert`) and answers with one error.
-- **Edit session** (`pdf/edit.rs`, `edit/write.rs`, `edit_parse.rs`): the file as it was read, a `lopdf::IncrementalDocument`
+- **Edit session** (`pdf/edit.rs`, `edit/types.rs`, `edit/tail.rs`, `edit/write.rs`, `edit_parse.rs`): the file as it was read, a `lopdf::IncrementalDocument`
   and one entry per annotation (`AnnotKey`). `apply(key, new value)` returns the old value, so undo is
   applying that; a new annotation gets its key from the session and keeps it through undo / redo. `tail()`
   rebuilds **one** update from scratch against the base: an annotation equal to its value in the base is not
@@ -747,7 +747,7 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
   one of the specification) stays Right, so a recoloured mark of another program is not drawn turned. A note is written with
   `/F` | 28 (NoRotate), `/Name /Comment` and `/Rect` hanging from the view's top left corner
   (`note_rect`); its stream is an upright 20 x 18 bubble scaled to the note. Checked by rendering with PDFium on
-  a cropped page in all four turns (`pdf/markup_tests.rs`), also that the line rectangles of PDFium's text
+  a cropped page in all four turns (`pdf/markup_tests.rs`), also (`pdf/edit_textrect_tests.rs`) that the line rectangles of PDFium's text
   (Copy / Find) are the view coordinates of the session: on a page turned by 90 / 270 a line of the file runs
   down / up the screen and is one line with that direction (#66).
 - **Typewriter boxes of PDF-XChange Editor** (checked with version installed in 2026-12): `/IT
@@ -774,7 +774,7 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
 
 ### The user interface
 
-- **State** (`editing.rs`, `editing/textbox.rs`, pure, tested): `DocEdit` per document – the annotations as the UI knows them,
+- **State** (`editing.rs`, `editing/history.rs`, `editing/textbox.rs`, pure, tested): `DocEdit` per document – the annotations as the UI knows them,
   what is going on (`Active`: idle, selected, dragging, typing), the undo history and an outbox. The pointer
   only changes this state; `App::send_edits` sends the outbox after the central panel, and every request is
   answered in order (`answered`). Undo applies the previous value of one annotation; a refused change gives
@@ -971,7 +971,7 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   get further slots later). `PageState { order, turn }` = the slots in view order + the extra turn of a slot
   (90 / 180 / 270). Operations (`rotated`, `deleted`) return a new state; **undo is applying the old state**
   (`PageOp::Set`), so do / undo / redo are one code path. A *view index* is the position in `order`.
-- **Session** (`pdf/edit.rs`): `Entry::page` is a slot; the boundary converts. `annotations()` / `Applied` /
+- **Session** (`pdf/edit.rs`, `edit/pagestate.rs`): `Entry::page` is a slot; the boundary converts. `annotations()` / `Applied` /
   `page_of` / `annot_count` / `view_size` speak view indexes, `apply` ignores the page of an old value for an
   existing key (a new annotation names a view page and is converted), so annotation steps made before a move
   still undo. A deleted page's annotations are not listed and cannot be applied until the page comes back.

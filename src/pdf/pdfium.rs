@@ -773,13 +773,13 @@ pub(crate) fn lock_engine() -> std::sync::MutexGuard<'static, ()> {
     ENGINE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The labels of the pages of `document` as the user interface shows them (#80): none when no
-/// page has a label of its own.
 /// Whether the NUL-terminated name of `/Direction` is `R2L`.
 fn is_right_to_left(name: &[u8]) -> bool {
     name.split(|&b| b == 0).next() == Some(b"R2L")
 }
 
+/// The labels of the pages of `document` as the user interface shows them (#80): none when no
+/// page has a label of its own.
 pub(crate) fn page_labels(document: &PdfDocument) -> Vec<String> {
     let count = document.pages().len() as u32;
     crate::pagelabels::worth_showing((0..count).map(|i| document.page_label(i)).collect())

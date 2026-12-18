@@ -4,7 +4,6 @@ use super::tests::{MINIMAL_PDF, TempPdf, write_temp};
 use super::*;
 use crate::pdf::Tile;
 
-/// Needs `pdfium.dll`: skipped (with a note) where the library is not available, e.g. on CI.
 /// A scan-like file: `n` pages, each with its own 1700 x 2200 grey picture (run-length coded).
 fn scan_pdf(n: usize) -> Vec<u8> {
     let (w, h) = (1700usize, 2200usize);
@@ -219,8 +218,6 @@ fn reopens_the_document_when_the_caches_grew() {
     }
 }
 
-/// #80: the labels of `/PageLabels` come with the document; a document without any (or with
-/// only the plain numbers) has none.
 #[test]
 fn direction_names() {
     assert!(is_right_to_left(b"R2L\0xx"));
@@ -247,6 +244,8 @@ trailer<</Root 1 0 R/Size 4>>
     assert!(!backend.open(2, &plain, None).unwrap().right_to_left);
 }
 
+/// #80: the labels of `/PageLabels` come with the document; a document without any (or with
+/// only the plain numbers) has none.
 #[test]
 fn page_labels_come_with_the_document() {
     const LABELLED: &str = "%PDF-1.4

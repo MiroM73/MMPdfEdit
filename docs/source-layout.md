@@ -10,13 +10,13 @@ The files of `src/` and the conventions of the code.
 | `src/app/mod.rs` | the `App` struct, helper types / consts, `App::new`, the frame loop (`eframe::App::ui`) |
 | `src/app/native_window.rs`, `src/app/dialogs/preferences.rs` | tool windows (OS window or inside the main window); the Preferences window |
 | `src/app/dialogs/` | one file per window (`about.rs`) |
-| `src/pdf/` | PDF engine: `mod.rs` (`PdfBackend` trait, types), `pdfium.rs` (PDFium), `service.rs` (worker thread, jobs), `mock.rs` (tests) |
-| `src/pdf/annot.rs` | text annotations: their data, view <-> PDF user space (page box, rotation), line breaks (pure, tested) |
+| `src/pdf/` | PDF engine: `mod.rs` (`PdfBackend` trait, types), `pdfium.rs` (PDFium: the backend struct, loading the library and the one `impl PdfBackend` block, kept whole although it is slightly over 800 lines), `pdfium_read.rs` (outline, links and text of a page); tests: `pdfium_tests.rs` (open, render, security, outline, text and the shared helpers), `pdfium_print_tests.rs`, `pdfium_reopen_tests.rs` (caches, reopening, labels, moved file), `pdfium_dark_tests.rs`; `service.rs` (worker thread, jobs), `mock.rs` (tests) |
+| `src/pdf/annot.rs` (tests: `annot_tests.rs`) | text annotations: their data, view <-> PDF user space (page box, rotation), line breaks (pure, tested) |
 | `src/pdf/appearance.rs` (tests: `appearance_tests.rs`) | the embedded font subset and the appearance stream of a text annotation (`lopdf` objects) |
-| `src/pdf/edit.rs`, `edit/scan.rs`, `edit/write.rs`, `edit_parse.rs` (tests: `edit_tests.rs`) | the edit session: comment annotations of a file, changes written as one incremental update (`lopdf`) |
+| `src/pdf/edit.rs`, `edit/types.rs`, `edit/pagestate.rs`, `edit/tail.rs`, `edit/scan.rs`, `edit/write.rs`, `edit_parse.rs` (tests: `edit_tests.rs` with the shared helpers, its children `edit_comments_tests.rs`, `edit_turned_tests.rs`) | the edit session: comment annotations of a file, changes written as one incremental update (`lopdf`). `edit.rs` holds the session and `apply` / `revert`, `types.rs` the data types, errors and file functions (re-exported from `edit`), `pagestate.rs` the pages as shown and the page operations, `tail.rs` the building of the update |
 | `src/pdf/form.rs`, `form_ap.rs`, `edit/fields.rs` (tests: `edit_form_tests.rs`) | form fields (#15): reading the field tree, the appearance stream of a value, writing `/V` / `/AS` / `/AP` into the update |
-| `src/editing/fields.rs`, `src/app/forms.rs` | what a click or typing does with a field (`FieldOp`, grouped widgets, draft); the fields on the page (egui) |
-| `src/pdf/markup.rs` (tests: `markup_tests.rs`, a child of `edit_tests.rs`) | appearance streams and geometry of highlights, underlines, strikeouts and notes |
+| `src/editing/fields.rs`, `src/app/forms.rs` (tests: `forms_tests.rs`) | what a click or typing does with a field (`FieldOp`, grouped widgets, draft); the fields on the page (egui) |
+| `src/pdf/markup.rs` (tests: `markup_tests.rs`, a child of `edit_tests.rs`; its children include `edit_shapes_tests.rs`, `edit_textrect_tests.rs`) | appearance streams and geometry of highlights, underlines, strikeouts and notes |
 | `src/pdf/protocol.rs`, `src/pdf/pdfium_edit.rs` | requests / answers of the PDF worker; showing an edited document from memory |
 | `src/pagelabels.rs` | page labels in the UI: name of a page, which page a typed label means (pure, tested) |
 | `src/pdf/dark.rs` | night reading: lightness inversion of a rendered tile (pure, tested), picture rectangles kept |
@@ -34,7 +34,7 @@ The files of `src/` and the conventions of the code.
 | `src/icons.rs`, `assets/icons/` | embedded Tabler SVG icons tinted by the theme |
 | `src/app/tabs/` | tabs: `mod.rs` activating, closing, switching, labels and the title style; `strip.rs` the tab strip, the sorted tab list, moving and dragging; `remember.rs` the recent files list, session sync / restore |
 | `src/previews.rs` | low-resolution previews of the pages around the view (order, cache, one request at a time) |
-| `src/update.rs`, `src/http.rs`, `src/app/dialogs/update.rs` | update check over WinHTTP, download, in-place installation of exe + `pdfium.dll`, restart; the Updates window |
+| `src/update.rs` (tests: `update_tests.rs`), `src/http.rs`, `src/app/dialogs/update.rs` | update check over WinHTTP, download, in-place installation of exe + `pdfium.dll`, restart; the Updates window |
 | `src/recent.rs` | labels of the Recent Files list, background check for missing files |
 | `src/session.rs`, `src/instance.rs` | `session.json` (open tabs, crash flag); single instance (loopback TCP + token) |
 | `src/cli.rs`, `src/cliprint.rs`, `src/console.rs`, `src/fileassoc.rs`, `src/app/dialogs/assoc.rs` | command line parser (tested), silent `--print`, console output, `.pdf` file association (registry) and its window |
@@ -49,7 +49,7 @@ The files of `src/` and the conventions of the code.
 | `editing/clipboard.rs`, `app/clipboard.rs` | cut, copy, paste and duplicate of comments (#101) |
 | `pdf/callout.rs`, `pdf/attach.rs`, `app/attach.rs` | callouts and files attached to a page (#100) |
 | `panes/comment_filter.rs`, `pdf/xfdf.rs`, `pdf/edit/xfdf_import.rs`, `pdf/edit/flatten_comments.rs`, `app/comment_files.rs` | filter and sort of the comments, XFDF and the summary, import into the session, the flattened copy (#102) |
-| `src/pdf/text.rs`, `src/app/search.rs` | page text with boxes and the pure find / selection helpers; painting of selection and hits, the search state |
+| `src/pdf/text.rs` (tests: `text_tests.rs`), `src/app/search.rs` | page text with boxes and the pure find / selection helpers; painting of selection and hits, the search state |
 | `src/pdf/links.rs`, `src/app/links.rs` | links of a page (#93): targets, the pure rules (link under a point, allowed web addresses, file of a link, Back / Forward history); the UI cache, following a link, Previous / Next View |
 | `src/pdf/edit/outline.rs`, `outline_io.rs`, `outline_session.rs`, `src/panes/bookmarks_edit.rs`, `src/app/bookmarks.rs` | the outline in the edit session (#94): the pure tree and its operations, reading / writing it with lopdf, the session methods; the editing part of the Bookmarks pane (paths, menu, rename); turning the pane's requests into trees for the session |
 | `src/outline_text.rs`, `src/app/dialogs/bookmarks_import.rs` | bookmarks as text (#95): the pure `Title<TAB>page` format (export, tolerant parse with reported lines); the Import window |
@@ -62,7 +62,7 @@ The files of `src/` and the conventions of the code.
 | `src/panes/`, `src/app/sidepane.rs` | `SidePane` trait and `PaneState` (`mod.rs`), the Thumbnails, Bookmarks and Comments panes (pure layout / row functions + thin UI); the side area (pane strip, requests, F4) |
 | `src/recovery.rs`, `src/app/recover.rs`, `src/app/dialogs/recovery.rs`, `src/endsession.rs` | recovery copies of unsaved changes (#62): the record file (pure, tested), the delayed writing and the offer at start, the window, the Windows end-of-session hook |
 | `src/undo.rs` | undo / redo stack with a byte budget |
-| `src/editing.rs`, `editing/textbox.rs`, `editing/comments.rs` (tests: `editing_tests.rs`) | the changes of a document: annotations, saved state, undo, outbox; selecting, dragging and typing text boxes; what the Comments pane does (pick, comment draft, delete with replies, colour, actions waiting for the session) (pure, tested) |
+| `src/editing.rs`, `editing/history.rs` (undo / redo and the worker's answers), `editing/textbox.rs`, `editing/comments.rs` (tests: `editing_tests.rs`, its children `editing_tests_comments.rs`, `editing_tests_pages.rs`) | the changes of a document: annotations, saved state, undo, outbox; selecting, dragging and typing text boxes; what the Comments pane does (pick, comment draft, delete with replies, colour, actions waiting for the session) (pure, tested) |
 | `src/fonts.rs` | installed fonts usable in a PDF; the copy of a font egui can draw |
 | `src/app/edits.rs` | changes in the program: reading the file on first use, sending them to the worker, the answers, undo |
 | `src/app/typewriter.rs`, `texteditor.rs`, `typebar.rs` | typewriter in the program: fonts and style; the editor on the page; the style bar, and the colour bar of the markup and Sticky Note tools |
