@@ -114,12 +114,23 @@ impl App {
             return;
         }
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
-        let pdfs: Vec<PathBuf> = dropped
+        let (pdfs, others): (Vec<PathBuf>, Vec<PathBuf>) = dropped
             .into_iter()
             .map(|f| f.path().to_path_buf())
-            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")))
-            .collect();
+            .partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")));
         self.open_files(pdfs);
+        // Pictures (found by their first bytes, not by their name) go to the Create PDF window,
+        // which inside the main window takes its own drops while it is open.
+        if self.create_pdf_win.is_open() && !(self.cfg.separate_windows && !ctx.embed_viewports()) {
+            return;
+        }
+        let pictures: Vec<PathBuf> = others
+            .into_iter()
+            .filter(|p| crate::imagepdf::is_picture_file(p))
+            .collect();
+        if !pictures.is_empty() {
+            self.add_to_create_pdf(ctx, pictures);
+        }
     }
 
     /// Takes the answers the PDF worker has queued (called every frame, cheap when there are none).

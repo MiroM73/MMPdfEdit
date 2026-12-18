@@ -276,6 +276,16 @@ pub struct Config {
     pub ocr_language: String,
     pub ocr_output: u8,
     pub scan_window: ToolWindowState,
+    /// Create PDF (#119): the window, the page size (0 own, 1 A4, 2 Letter), the orientation
+    /// (0 automatic, 1 portrait, 2 landscape), the margins in mm, whether a JPEG is embedded as it
+    /// is, the JPEG quality of a recompressed one, and the folder of the last result.
+    pub create_pdf_window: ToolWindowState,
+    pub create_pdf_size: u8,
+    pub create_pdf_orientation: u8,
+    pub create_pdf_margin: f32,
+    pub create_pdf_keep_jpeg: bool,
+    pub create_pdf_quality: u8,
+    pub create_pdf_folder: String,
     /// Enhance Scans (#18): what is done and the window.
     pub enhance: EnhanceSettings,
     pub enhance_window: ToolWindowState,
@@ -447,6 +457,13 @@ impl Default for Config {
             ocr_language: String::new(),
             ocr_output: 0,
             scan_window: ToolWindowState::default(),
+            create_pdf_window: ToolWindowState::default(),
+            create_pdf_size: 0,
+            create_pdf_orientation: 0,
+            create_pdf_margin: 0.0,
+            create_pdf_keep_jpeg: true,
+            create_pdf_quality: 85,
+            create_pdf_folder: String::new(),
             enhance: EnhanceSettings::default(),
             enhance_window: ToolWindowState::default(),
             scan_device: String::new(),

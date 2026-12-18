@@ -26,6 +26,9 @@ mod http;
 mod i18n;
 mod icon;
 mod icons;
+mod imagepdf;
+mod imagepdf_read;
+mod imagepdf_tiff;
 mod instance;
 mod keylayout;
 mod mail;
@@ -221,6 +224,7 @@ fn command_line(cfg: &config::Config) -> Startup {
             ocr_language: opts.ocr_lang,
             split: opts.split,
             split_name: opts.split_name,
+            page_size: opts.page_size,
             merge: splitmerge::MergeOptions {
                 keep_bookmarks: !opts.no_bookmarks,
                 file_bookmarks: opts.file_bookmarks,

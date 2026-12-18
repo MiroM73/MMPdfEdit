@@ -796,6 +796,10 @@ mod ocr_tests;
 mod turn_tests;
 
 #[cfg(test)]
+#[path = "pdfium_imagepdf_tests.rs"]
+mod imagepdf_tests;
+
+#[cfg(test)]
 #[path = "pdfium_tests.rs"]
 mod tests;
 

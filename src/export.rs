@@ -52,6 +52,8 @@ pub enum Target {
     Split,
     /// One file made of several (#105).
     Merge,
+    /// One PDF made of pictures (#119).
+    Images,
 }
 
 impl Target {
@@ -62,6 +64,7 @@ impl Target {
             "ocr" => Some(Target::Ocr),
             "split" => Some(Target::Split),
             "merge" => Some(Target::Merge),
+            "images" | "pictures" => Some(Target::Images),
             other => Format::parse(other).map(Target::Image),
         }
     }

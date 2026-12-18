@@ -106,6 +106,17 @@ pub(super) const FILE: &[Command] = &[
         Action::Security,
     ),
     cmd(
+        "convert.create_pdf",
+        "convert.create_pdf",
+        "create_pdf",
+        Tab::Convert,
+        "group.create",
+        None,
+        always,
+        None,
+        Action::CreatePdf,
+    ),
+    cmd(
         "convert.images",
         "convert.images",
         "export_images",

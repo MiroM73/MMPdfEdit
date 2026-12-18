@@ -2233,6 +2233,7 @@ dependencies = [
  "sha2",
  "subsetter",
  "sys-locale",
+ "tiff",
  "ttf-parser",
  "windows",
  "windows-core",

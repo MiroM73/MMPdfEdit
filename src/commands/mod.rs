@@ -218,6 +218,7 @@ pub enum Action {
     Ocr,
     Enhance,
     Scan,
+    CreatePdf,
     Find,
     FindNext,
     FindPrev,

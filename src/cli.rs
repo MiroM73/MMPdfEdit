@@ -41,6 +41,8 @@ pub struct Options {
     pub dpi: Option<u32>,
     /// `--ocr-lang TAG`: the language of `--convert ocr` (default: the first installed).
     pub ocr_lang: Option<String>,
+    /// `--page-size own|a4|letter`: the page size of `--convert images`.
+    pub page_size: Option<crate::imagepdf::PageSize>,
     /// UI language for this run only (not saved).
     pub lang: Option<String>,
     pub help: bool,
@@ -80,6 +82,10 @@ pub enum CliError {
     },
     /// `--page` or `--dpi` with `--convert split` or `merge`.
     NotWithPages(String),
+    /// `--page-size` with a value that is not `own`, `a4` or `letter`.
+    InvalidPageSize(String),
+    /// `--page-size` without `--convert images`.
+    NeedsImages(String),
     /// `--page` with `--print`: the whole document would be printed.
     PageWithPrint,
     /// `--output` with more than one FILE: every file would overwrite the previous one.
@@ -110,6 +116,8 @@ impl CliError {
                 t!("cli.error.split_value", option = option, value = value)
             }
             CliError::NotWithPages(o) => t!("cli.error.split_pages", option = o),
+            CliError::InvalidPageSize(v) => t!("cli.error.page_size", value = v),
+            CliError::NeedsImages(o) => t!("cli.error.needs_images", option = o),
             CliError::PageWithPrint => t!("cli.error.page_print"),
             CliError::OutputNeedsOneFile => t!("cli.error.output_one_file"),
         };
@@ -151,6 +159,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
                 | "--convert"
                 | "--dpi"
                 | "--ocr-lang"
+                | "--page-size"
                 | "--split-every"
                 | "--split-ranges"
                 | "--split-size"
@@ -199,6 +208,12 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
                 );
             }
             "--ocr-lang" => o.ocr_lang = Some(value),
+            "--page-size" => {
+                o.page_size = Some(
+                    crate::imagepdf::PageSize::parse(&value)
+                        .ok_or(CliError::InvalidPageSize(value))?,
+                );
+            }
             "--split-every" => {
                 let n = value.trim().parse::<usize>().ok().filter(|&n| n >= 1);
                 o.split = Some(SplitBy::Every(n.ok_or(CliError::InvalidSplit {
@@ -246,6 +261,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
     if o.ocr_lang.is_some() && o.convert != Some(crate::export::Target::Ocr) {
         return Err(CliError::NeedsConvert("--ocr-lang".into()));
     }
+    if o.page_size.is_some() && o.convert != Some(crate::export::Target::Images) {
+        return Err(CliError::NeedsImages("--page-size".into()));
+    }
     check_split(&o)?;
     if o.files.is_empty() && !o.help && !o.version {
         for (set, name) in [
@@ -261,7 +279,11 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
     if o.print && o.page.is_some() {
         return Err(CliError::PageWithPrint);
     }
-    if o.output.is_some() && o.files.len() > 1 && o.convert != Some(crate::export::Target::Merge) {
+    let one_output = matches!(
+        o.convert,
+        Some(crate::export::Target::Merge | crate::export::Target::Images)
+    );
+    if o.output.is_some() && o.files.len() > 1 && !one_output {
         return Err(CliError::OutputNeedsOneFile);
     }
     Ok(o)
@@ -272,6 +294,7 @@ fn check_split(o: &Options) -> Result<(), CliError> {
     use crate::export::Target;
     let split = o.convert == Some(Target::Split);
     let merge = o.convert == Some(Target::Merge);
+    let images = o.convert == Some(Target::Images);
     if split && o.split.is_none() {
         return Err(CliError::SplitNeedsMode);
     }
@@ -293,7 +316,7 @@ fn check_split(o: &Options) -> Result<(), CliError> {
             return Err(CliError::NeedsMerge(name.into()));
         }
     }
-    if split || merge {
+    if split || merge || images {
         for (set, name) in [(o.page.is_some(), "--page"), (o.dpi.is_some(), "--dpi")] {
             if set {
                 return Err(CliError::NotWithPages(name.into()));
@@ -326,11 +349,11 @@ pub fn check_lang(value: &str, available: &[String]) -> Result<String, CliError>
 /// its description are separated by a tab (message box) instead of padding (console).
 pub fn help_text(languages: &str, tabs: bool) -> String {
     let meta = |key: &str| format!("<{}>", t!(key));
-    let opts: [(String, String); 18] = [
+    let opts: [(String, String); 19] = [
         ("--page <N>".into(), t!("cli.opt.page")),
         ("--print".into(), t!("cli.opt.print")),
         (
-            "--convert <png|jpg|txt|ocr|split|merge>".into(),
+            "--convert <png|jpg|txt|ocr|split|merge|images>".into(),
             t!("cli.opt.convert"),
         ),
         ("--split-every <N>".into(), t!("cli.opt.split_every")),
@@ -349,6 +372,10 @@ pub fn help_text(languages: &str, tabs: bool) -> String {
         ("--no-bookmarks".into(), t!("cli.opt.no_bookmarks")),
         ("--file-bookmarks".into(), t!("cli.opt.file_bookmarks")),
         ("--dpi <N>".into(), t!("cli.opt.dpi")),
+        (
+            "--page-size <own|a4|letter>".into(),
+            t!("cli.opt.page_size"),
+        ),
         (
             format!("--ocr-lang {}", meta("cli.meta.name")),
             t!("cli.opt.ocr_lang"),
@@ -387,6 +414,7 @@ pub fn help_text(languages: &str, tabs: bool) -> String {
     s.push_str("\nmmpdfedit report.pdf --page 12");
     s.push_str("\nmmpdfedit invoice.pdf --print");
     s.push_str("\nmmpdfedit scan.pdf --convert png --dpi 200 --output pictures");
+    s.push_str("\nmmpdfedit a.jpg b.png --convert images --page-size a4 --output album.pdf");
     s
 }
 
@@ -471,6 +499,58 @@ mod tests {
             p(&["a.pdf", "--page", "2", "--page", "4"]).unwrap().page,
             Some(4)
         );
+    }
+
+    #[test]
+    fn convert_images_takes_pictures_a_page_size_and_one_output() {
+        use crate::export::Target;
+        use crate::imagepdf::PageSize;
+        let o = p(&[
+            "a.jpg",
+            "b.png",
+            "--convert",
+            "images",
+            "--output",
+            "out.pdf",
+        ])
+        .unwrap();
+        assert_eq!(o.convert, Some(Target::Images));
+        assert_eq!((o.files.len(), o.page_size), (2, None));
+        assert_eq!(o.output, Some(PathBuf::from("out.pdf")));
+        let o = p(&["a.jpg", "--convert=images", "--page-size", "A4"]).unwrap();
+        assert_eq!(o.page_size, Some(PageSize::A4));
+        let o = p(&["a.jpg", "--convert=images", "--page-size=letter"]).unwrap();
+        assert_eq!(o.page_size, Some(PageSize::Letter));
+        let o = p(&["a.jpg", "--convert=images", "--page-size=own"]).unwrap();
+        assert_eq!(o.page_size, Some(PageSize::Own));
+        assert_eq!(
+            p(&["a.jpg", "--convert=images", "--page-size=a3"]),
+            Err(CliError::InvalidPageSize("a3".into()))
+        );
+        assert_eq!(
+            p(&["a.jpg", "--page-size=a4"]),
+            Err(CliError::NeedsImages("--page-size".into()))
+        );
+        assert_eq!(
+            p(&["a.pdf", "--convert=png", "--page-size=a4"]),
+            Err(CliError::NeedsImages("--page-size".into()))
+        );
+        assert_eq!(
+            p(&["--convert", "images"]),
+            Err(CliError::NeedsFile("--convert".into()))
+        );
+        // The pages of a PDF and the resolution of its pictures mean nothing here.
+        assert_eq!(
+            p(&["a.jpg", "--convert=images", "--dpi", "200"]),
+            Err(CliError::NotWithPages("--dpi".into()))
+        );
+        assert_eq!(
+            p(&["a.jpg", "--convert=images", "--page", "2"]),
+            Err(CliError::NotWithPages("--page".into()))
+        );
+        // The help knows both.
+        let help = help_text("en, sk", false);
+        assert!(help.contains("--page-size <own|a4|letter>") && help.contains("images"));
     }
 
     #[test]

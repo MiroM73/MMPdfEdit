@@ -35,6 +35,8 @@ pub struct Job {
     pub split_name: Option<String>,
     /// `--convert merge`: the bookmarks.
     pub merge: MergeOptions,
+    /// `--convert images`: the page size.
+    pub page_size: Option<crate::imagepdf::PageSize>,
 }
 
 /// Converts the files one after another. `Ok` = the report, `Err` = the message for the first
@@ -44,6 +46,7 @@ pub fn run(job: &Job) -> Result<String, String> {
     match job.target {
         Target::Split => return split(job),
         Target::Merge => return merge(job),
+        Target::Images => return images(job),
         _ => {}
     }
     let mut pdf = PdfService::start(PdfiumBackend::load, || {});
@@ -163,10 +166,55 @@ fn merge(job: &Job) -> Result<String, String> {
             other => splitmerge::merge_message(&other),
         },
     )?;
-    save::write(&target, &Content::Bytes(bytes), None).map_err(|e| format!("{e:?}"))?;
+    save::write(&target, &Content::Bytes(bytes), None).map_err(|e| splitmerge::save_message(&e))?;
     Ok(t!(
         "cli.convert.merged",
         count = inputs.len(),
+        file = target.display()
+    ))
+}
+
+/// `--convert images`: one PDF of the pictures (JPEG, PNG, BMP, TIFF), a page each (a TIFF: a page
+/// per image). The first picture that cannot be read ends the run and nothing is written.
+fn images(job: &Job) -> Result<String, String> {
+    use crate::imagepdf::{self, Options, Outcome, Source};
+    let Some(first) = job.files.first() else {
+        return Err(t!("merge.err.empty"));
+    };
+    let target = job.output.clone().unwrap_or_else(|| {
+        first
+            .parent()
+            .unwrap_or_else(|| Path::new(""))
+            .join(format!("{}.pdf", splitmerge::stem(first)))
+    });
+    if job.files.iter().any(|f| same_file(&target, f)) {
+        return Err(t!("cli.convert.input_file"));
+    }
+    let options = Options {
+        size: job.page_size.unwrap_or_default(),
+        ..Options::default()
+    };
+    let (bytes, pages) = match imagepdf::convert(
+        &Source::files(&job.files),
+        &options,
+        &Progress::default(),
+        false,
+    ) {
+        Outcome::Done { pdf, pages, .. } => (pdf, pages),
+        Outcome::Failed(f) => {
+            return Err(t!(
+                "cli.convert.failed",
+                file = name_of(&f.path),
+                error = f.error.message()
+            ));
+        }
+        Outcome::Write(e) => return Err(e),
+        Outcome::Cancelled | Outcome::Empty => return Err(t!("create_pdf.err.none")),
+    };
+    save::write(&target, &Content::Bytes(bytes), None).map_err(|e| splitmerge::save_message(&e))?;
+    Ok(t!(
+        "cli.convert.images",
+        count = pages,
         file = target.display()
     ))
 }
@@ -217,7 +265,7 @@ fn convert_file(pdf: &mut PdfService, file: &Path, job: &Job) -> Result<usize, S
         Target::Image(format) => write_images(pdf, doc, &info, &pages, &stem, file, job, format),
         Target::Text => write_text(pdf, doc, &pages, &stem, file, job),
         Target::Ocr => write_ocr(pdf, doc, &info, &pages, &stem, file, job),
-        Target::Split | Target::Merge => Err("not a page format".to_owned()),
+        Target::Split | Target::Merge | Target::Images => Err("not a page format".to_owned()),
     };
     pdf.close(doc);
     result

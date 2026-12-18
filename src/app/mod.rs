@@ -142,6 +142,8 @@ pub struct App {
     enhance_dlg: dialogs::EnhanceDialog,
     scan_win: native_window::ToolWindow,
     scan_dlg: dialogs::ScanDialog,
+    create_pdf_win: native_window::ToolWindow,
+    create_pdf_dlg: dialogs::CreatePdfDialog,
     security_dlg: dialogs::SecurityDialog,
     insert_dlg: dialogs::InsertDialog,
     /// The Default app window: the state of the registration while it is open.
@@ -306,6 +308,8 @@ impl App {
             enhance_dlg: dialogs::EnhanceDialog::default(),
             scan_win: native_window::ToolWindow::new("scan"),
             scan_dlg: dialogs::ScanDialog::default(),
+            create_pdf_win: native_window::ToolWindow::new("create_pdf"),
+            create_pdf_dlg: dialogs::CreatePdfDialog::default(),
             security_dlg: dialogs::SecurityDialog::default(),
             insert_dlg: dialogs::InsertDialog::default(),
             assoc: None,
@@ -527,6 +531,7 @@ impl App {
             || self.ocr_dlg.running()
             || self.enhance_dlg.running()
             || self.scan_dlg.running()
+            || self.create_pdf_dlg.running()
             || self.merge_dlg.running()
             || self.bookmark_gen.as_ref().is_some_and(|g| g.running())
             || self.url_job.is_some()
@@ -634,6 +639,7 @@ impl eframe::App for App {
         self.export_window(&ctx);
         self.ocr_window(&ctx);
         self.scan_window(&ctx);
+        self.create_pdf_window(&ctx);
         self.enhance_window(&ctx);
         self.assoc_window(&ctx);
         self.rename_window(&ctx);

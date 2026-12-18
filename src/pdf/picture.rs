@@ -54,16 +54,7 @@ impl EncodedImage {
 
     /// The matrix that shows the stored picture upright in the unit square.
     pub fn matrix(&self) -> [i8; 6] {
-        match self.orientation {
-            2 => [-1, 0, 0, 1, 1, 0],
-            3 => [-1, 0, 0, -1, 1, 1],
-            4 => [1, 0, 0, -1, 0, 1],
-            5 => [0, -1, -1, 0, 1, 1],
-            6 => [0, -1, 1, 0, 0, 1],
-            7 => [0, 1, 1, 0, 0, 0],
-            8 => [0, 1, -1, 0, 1, 0],
-            _ => [1, 0, 0, 1, 0, 0],
-        }
+        orientation_matrix(self.orientation)
     }
 
     /// A PNG or JPEG file. `max_side`: a decoded picture with a longer side is made smaller
@@ -270,6 +261,21 @@ impl EncodedImage {
             dict.set("SMask", Object::Reference(id));
         }
         doc.add_object(stream(dict, &self.data))
+    }
+}
+
+/// The matrix that shows a picture stored with an EXIF orientation (1 to 8) upright in the unit
+/// square.
+pub fn orientation_matrix(orientation: u8) -> [i8; 6] {
+    match orientation {
+        2 => [-1, 0, 0, 1, 1, 0],
+        3 => [-1, 0, 0, -1, 1, 1],
+        4 => [1, 0, 0, -1, 0, 1],
+        5 => [0, -1, -1, 0, 1, 1],
+        6 => [0, -1, 1, 0, 0, 1],
+        7 => [0, 1, 1, 0, 0, 0],
+        8 => [0, 1, -1, 0, 1, 0],
+        _ => [1, 0, 0, 1, 0, 0],
     }
 }
 

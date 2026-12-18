@@ -70,6 +70,15 @@ impl App {
                         self.paste_text(text, None);
                     }
                 }
+                // The Create PDF window gets the picture it asked for (*From clipboard* asks through the
+                // main window, also when it is a window of its own), and inside the main window every one.
+                egui::Event::PasteImage(image)
+                    if self.create_pdf_win.is_open()
+                        && (self.create_pdf_dlg.waits_for_paste()
+                            || !(self.cfg.separate_windows && !ctx.embed_viewports())) =>
+                {
+                    self.create_pdf_dlg.pasted.push(image);
+                }
                 egui::Event::PasteImage(image) if !self.printing_active() => {
                     self.paste_picture(ctx, image);
                 }

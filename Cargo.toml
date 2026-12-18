@@ -36,6 +36,8 @@ getrandom = "0.4"
 ttf-parser = "0.25"
 subsetter = { version = "0.2", default-features = false }
 png = "0.18"
+# Reading TIFF pictures (#119) for Create PDF: pure Rust, MIT; CCITT fax, LZW, deflate, JPEG in TIFF.
+tiff = "0.11"
 jpeg-encoder = "0.7"
 zune-jpeg = "0.5"
 # Reading XFDF comment files (#102): read-only, refuses a DTD.
