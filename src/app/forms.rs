@@ -12,9 +12,11 @@ use crate::app::document::DocView;
 use crate::app::search::PageOnScreen;
 use crate::app::*;
 use crate::editing::{FieldOp, Phase};
+use crate::pageview::Turn;
 use crate::panes::CommentList;
 use crate::pdf::annot::{Access, Annot, Field, FieldKind};
 use crate::pdf::edit::{AnnotKey, Stamp};
+use crate::pdf::text::TextRect;
 
 /// The tint of a field when the fields are highlighted.
 const HIGHLIGHT: egui::Color32 = egui::Color32::from_rgba_premultiplied(18, 28, 46, 46);
@@ -33,14 +35,28 @@ pub(in crate::app) fn button_has_focus(ctx: &egui::Context) -> bool {
         .is_some_and(|pass| ctx.cumulative_pass_nr() <= pass + 2)
 }
 
-/// The drop-down button on the right end of a combo box (#75).
-fn arrow_rect(screen: egui::Rect) -> egui::Rect {
-    let width = screen.height().clamp(10.0, 22.0).min(screen.width() / 2.0);
-    egui::Rect::from_min_max(egui::pos2(screen.right() - width, screen.top()), screen.max)
+/// The drop-down button on the page-right end of a combo box (#75), on the screen through the
+/// transform of the turned view (#163). Its size follows the field's height along the page, 10 to
+/// 22 screen points, at most half of the field's length.
+fn arrow_rect(page: &PageOnScreen, field: &TextRect) -> egui::Rect {
+    let (left, right) = (field.x0.min(field.x1), field.x0.max(field.x1));
+    let (top, bottom) = (field.y0.min(field.y1), field.y0.max(field.y1));
+    let scale = page.scale.max(f32::MIN_POSITIVE);
+    let width = ((bottom - top) * scale)
+        .clamp(10.0, 22.0)
+        .min((right - left) * scale / 2.0)
+        / scale;
+    page.to_screen(&TextRect {
+        x0: right - width,
+        y0: top,
+        x1: right,
+        y1: bottom,
+    })
 }
 
 /// Paints the drop-down button: a light square with a dark triangle, readable on every page colour.
-fn paint_arrow(painter: &egui::Painter, arrow: egui::Rect) {
+/// `turn`: the triangle points to the page-bottom, which is turned with the view.
+fn paint_arrow(painter: &egui::Painter, arrow: egui::Rect, turn: Turn) {
     painter.rect_filled(arrow, 0.0, egui::Color32::from_gray(228));
     painter.rect_stroke(
         arrow,
@@ -51,11 +67,13 @@ fn paint_arrow(painter: &egui::Painter, arrow: egui::Rect) {
     let c = arrow.center();
     let r = (arrow.width().min(arrow.height()) * 0.22).max(2.0);
     painter.add(egui::Shape::convex_polygon(
-        vec![
-            egui::pos2(c.x - r, c.y - r * 0.5),
-            egui::pos2(c.x + r, c.y - r * 0.5),
-            egui::pos2(c.x, c.y + r * 0.7),
-        ],
+        [
+            egui::vec2(-r, -r * 0.5),
+            egui::vec2(r, -r * 0.5),
+            egui::vec2(0.0, r * 0.7),
+        ]
+        .map(|v| c + turn.rotate_vec(v))
+        .to_vec(),
         egui::Color32::from_gray(50),
         egui::Stroke::NONE,
     ));
@@ -382,8 +400,8 @@ pub(in crate::app) fn layer(
             // A combo box shows its drop-down button; on an editable one it opens the choices (a click
             // elsewhere in the field types).
             if matches!(field.kind, FieldKind::Combo { .. }) {
-                let arrow = arrow_rect(screen);
-                paint_arrow(ui.painter(), arrow);
+                let arrow = arrow_rect(page, &field.rect);
+                paint_arrow(ui.painter(), arrow, page.turn());
                 if matches!(field.kind, FieldKind::Combo { editable: true, .. }) {
                     let button = ui.interact(arrow, id.with("arrow"), egui::Sense::click());
                     if button.hovered() {
@@ -496,7 +514,45 @@ pub(in crate::app) fn layer(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pdf::text::TextRect;
+
+    /// The arrow is at the page-right end of the field at every turn: on the screen it lies inside
+    /// the field, touches the screen edge the page-right end went to, and has the field's extent
+    /// across (#163).
+    #[test]
+    fn the_combo_arrow_sits_at_the_page_right_end_at_every_turn() {
+        let size = crate::pdf::PageSize {
+            width: 600.0,
+            height: 800.0,
+        };
+        let field = TextRect {
+            x0: 100.0,
+            y0: 200.0,
+            x1: 300.0,
+            y1: 220.0,
+        };
+        for turn in Turn::ALL {
+            let b = turn.turned(size);
+            let rect = egui::Rect::from_min_size(
+                egui::pos2(10.0, 10.0),
+                egui::vec2(b.width * 2.0, b.height * 2.0),
+            );
+            let page = PageOnScreen::new(0, rect, size, turn);
+            let (whole, arrow) = (page.to_screen(&field), arrow_rect(&page, &field));
+            assert!(whole.expand(0.01).contains_rect(arrow), "{turn:?}");
+            // 20 points high on the page = 40 screen points: the arrow is 22 wide, 200 x 2 long.
+            let (along, across) = if turn.swaps() {
+                (arrow.height(), arrow.width())
+            } else {
+                (arrow.width(), arrow.height())
+            };
+            assert!((along - 22.0).abs() < 0.01, "{turn:?}: {along}");
+            assert!((across - 40.0).abs() < 0.01, "{turn:?}: {across}");
+            // The page-right end of the field: the arrow's centre is on the page at x > centre.
+            let (cx, cy) = page.to_page(arrow.center());
+            assert!(cx > 290.0 - 12.0 && cx < 300.0, "{turn:?}: {cx}");
+            assert!((cy - 210.0).abs() < 0.01, "{turn:?}: {cy}");
+        }
+    }
 
     fn text(page: usize, y: f32, x: f32) -> Field {
         Field {

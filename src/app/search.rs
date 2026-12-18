@@ -244,6 +244,11 @@ impl PageOnScreen {
         }
     }
 
+    /// How the view is turned (#113).
+    pub fn turn(&self) -> Turn {
+        self.transform.turn
+    }
+
     /// The view is turned (text is not typed then, #113).
     pub fn turned(&self) -> bool {
         self.transform.turn != Turn::R0

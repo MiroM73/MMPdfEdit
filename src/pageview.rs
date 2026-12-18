@@ -6,7 +6,7 @@
 //! (the page's own `/Rotate` applied), y down – the space of `pdf::text`. The turned box is the page
 //! turned clockwise by the [`Turn`]; at 90° and 270° it is as wide as the page is high.
 
-use eframe::egui::{Pos2, Rect, Vec2, pos2, vec2};
+use eframe::egui::{CursorIcon, Pos2, Rect, Vec2, pos2, vec2};
 
 use crate::pdf::PageSize;
 use crate::pdf::text::TextRect;
@@ -22,7 +22,7 @@ pub enum Turn {
 }
 
 impl Turn {
-    const ALL: [Self; 4] = [Self::R0, Self::R90, Self::R180, Self::R270];
+    pub const ALL: [Self; 4] = [Self::R0, Self::R90, Self::R180, Self::R270];
 
     fn quarters(self) -> usize {
         match self {
@@ -110,6 +110,38 @@ impl Turn {
             Self::R180 => pos2(1.0 - f.x, 1.0 - f.y),
             Self::R270 => pos2(1.0 - f.y, f.x),
         }
+    }
+}
+
+/// The resize pointer for a handle of the page as it points on the screen of a view turned by
+/// `turn` (#163): the tools name the direction on the page, the screen shows it turned. Other
+/// pointers stay as they are.
+pub fn turned_cursor(icon: CursorIcon, turn: Turn) -> CursorIcon {
+    use CursorIcon::*;
+    // The eight directions clockwise from the north; a quarter turn moves two places on.
+    const RING: [CursorIcon; 8] = [
+        ResizeNorth,
+        ResizeNorthEast,
+        ResizeEast,
+        ResizeSouthEast,
+        ResizeSouth,
+        ResizeSouthWest,
+        ResizeWest,
+        ResizeNorthWest,
+    ];
+    let shift = 2 * turn.quarters();
+    let ring = |from: CursorIcon| {
+        RING.iter()
+            .position(|i| *i == from)
+            .map(|at| RING[(at + shift) % 8])
+    };
+    let odd = turn.swaps();
+    match icon {
+        ResizeHorizontal | ResizeColumn if odd => ResizeVertical,
+        ResizeVertical | ResizeRow if odd => ResizeHorizontal,
+        ResizeNwSe if odd => ResizeNeSw,
+        ResizeNeSw if odd => ResizeNwSe,
+        other => ring(other).unwrap_or(other),
     }
 }
 
@@ -234,6 +266,39 @@ mod tests {
 
     fn close(a: Pos2, b: Pos2) -> bool {
         (a - b).length() < 0.001
+    }
+
+    #[test]
+    fn resize_cursors_turn_with_the_view() {
+        use CursorIcon::*;
+        for t in [Turn::R0, Turn::R180] {
+            for i in [ResizeHorizontal, ResizeVertical, ResizeNwSe, ResizeNeSw] {
+                assert_eq!(turned_cursor(i, t), i, "{t:?} {i:?}");
+            }
+        }
+        for t in [Turn::R90, Turn::R270] {
+            assert_eq!(turned_cursor(ResizeHorizontal, t), ResizeVertical);
+            assert_eq!(turned_cursor(ResizeVertical, t), ResizeHorizontal);
+            assert_eq!(turned_cursor(ResizeNwSe, t), ResizeNeSw);
+            assert_eq!(turned_cursor(ResizeNeSw, t), ResizeNwSe);
+        }
+        // One-sided: the page north is the screen east after a clockwise quarter turn.
+        assert_eq!(turned_cursor(ResizeNorth, Turn::R90), ResizeEast);
+        assert_eq!(turned_cursor(ResizeNorth, Turn::R180), ResizeSouth);
+        assert_eq!(turned_cursor(ResizeNorth, Turn::R270), ResizeWest);
+        assert_eq!(turned_cursor(ResizeNorthEast, Turn::R90), ResizeSouthEast);
+        assert_eq!(turned_cursor(ResizeSouthWest, Turn::R270), ResizeSouthEast);
+        // The others are not directions.
+        for t in Turn::ALL {
+            assert_eq!(turned_cursor(Move, t), Move);
+            assert_eq!(turned_cursor(Crosshair, t), Crosshair);
+        }
+        // A handle that follows the page agrees with the transform of its direction.
+        for t in Turn::ALL {
+            let east = t.rotate_vec(vec2(1.0, 0.0));
+            let icon = turned_cursor(ResizeHorizontal, t);
+            assert_eq!(icon == ResizeHorizontal, east.x != 0.0, "{t:?}");
+        }
     }
 
     #[test]

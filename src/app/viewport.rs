@@ -174,8 +174,14 @@ impl App {
                 && let Some(prect) = layout.page_rect(target)
             {
                 let (x, y) = placed(doc.pages[target], prect).scroll_to(p.x, p.y, p.upright, avail);
-                let x = x.map_or(doc.view.scroll.x, |x| x.max(0.0));
-                let y = y.unwrap_or(prect.min.y - PAGE_GAP);
+                // Centred: the point is in the middle of the view, not at its top left.
+                let (half_x, half_y) = if p.centred {
+                    (avail.x / 2.0, avail.y / 2.0)
+                } else {
+                    (0.0, 0.0)
+                };
+                let x = x.map_or(doc.view.scroll.x, |x| (x - half_x).max(0.0));
+                let y = y.map_or(prect.min.y - PAGE_GAP, |y| y - half_y);
                 doc.view.jump = Some(egui::vec2(x, y.max(0.0)));
             }
         } else if doc.view.percent > 0.0 && (doc.view.percent - percent).abs() > 0.01 {

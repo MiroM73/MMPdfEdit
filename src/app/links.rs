@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::app::document::DocView;
 use crate::app::*;
 use crate::config::WebLinks;
-use crate::pdf::links::{self, LinkTarget, PageLink, UriKind, ViewPlace};
+use crate::pdf::links::{self, LinkTarget, PageLink, UriKind};
 use crate::tools::PagePos;
 use crate::view::{self, ZoomMode};
 
@@ -141,6 +141,7 @@ impl App {
             x,
             y,
             upright: true,
+            centred: false,
         });
     }
 
@@ -152,16 +153,18 @@ impl App {
     }
 
     pub(in crate::app) fn nav_back(&mut self) {
+        let turn = self.view_turn();
         let Some(doc) = self.doc_mut() else { return };
         if let Some(to) = doc.view.history.back(doc.view.top) {
-            doc.view.goto_place = Some(GotoPlace::from(to));
+            doc.view.goto_place = Some(rotateview::goto_for(to, turn));
         }
     }
 
     pub(in crate::app) fn nav_forward(&mut self) {
+        let turn = self.view_turn();
         let Some(doc) = self.doc_mut() else { return };
         if let Some(to) = doc.view.history.forward(doc.view.top) {
-            doc.view.goto_place = Some(GotoPlace::from(to));
+            doc.view.goto_place = Some(rotateview::goto_for(to, turn));
         }
     }
 
@@ -248,20 +251,6 @@ pub(in crate::app) struct GotoPlace {
     pub x: Option<f32>,
     pub y: Option<f32>,
     pub upright: bool,
-}
-
-impl From<ViewPlace> for GotoPlace {
-    fn from(p: ViewPlace) -> Self {
-        let (x, y) = match p.exact {
-            Some((x, y)) => (Some(x), y),
-            None => (None, p.y),
-        };
-        Self {
-            page: p.page,
-            x,
-            y: Some(y),
-            // A place left in the upright view is its top: shown like a link in a turned one.
-            upright: p.exact.is_none(),
-        }
-    }
+    /// The point goes to the middle of the view, not to its top left (Back at another turn, #163).
+    pub centred: bool,
 }

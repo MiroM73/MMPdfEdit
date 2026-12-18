@@ -6,6 +6,7 @@
 //! egui cannot draw a text field turned, so text is typed only in the upright view: a form text
 //! field or a text box being typed in a turned view is dropped with a word in the status bar.
 
+use crate::app::links::GotoPlace;
 use crate::app::*;
 use crate::pageview::PageTransform;
 use crate::pdf::PageSize;
@@ -79,6 +80,36 @@ pub(in crate::app) fn view_place(
         page,
         y,
         exact: (turn != Turn::R0).then(|| at.to_page(view.min)),
+        turn,
+        centre: at.to_page(view.center()),
+    }
+}
+
+/// Where the view of a [`GotoPlace`] Back / Forward goes: `place` was recorded at `place.turn`, the
+/// view is now turned by `turn`. At the same turn the exact top left is restored (as before); at
+/// another one the recorded centre is put in the middle of the view through the current transform,
+/// so the same content is shown.
+pub(in crate::app) fn goto_for(place: ViewPlace, turn: Turn) -> GotoPlace {
+    if place.turn == turn {
+        let (x, y) = match place.exact {
+            Some((x, y)) => (Some(x), y),
+            None => (None, place.y),
+        };
+        return GotoPlace {
+            page: place.page,
+            x,
+            y: Some(y),
+            // A place left in the upright view is its top: shown like a link in a turned one.
+            upright: place.exact.is_none(),
+            centred: false,
+        };
+    }
+    GotoPlace {
+        page: place.page,
+        x: Some(place.centre.0),
+        y: Some(place.centre.1),
+        upright: false,
+        centred: true,
     }
 }
 
@@ -161,6 +192,51 @@ mod tests {
                 highest.iter().all(|&h| h >= p.y - 0.01),
                 "{turn:?}: highest"
             );
+        }
+    }
+
+    /// Back after turning shows the same content: the centre recorded at one turn is in the middle
+    /// of the view when it is replayed at another (#163); at the same turn the exact top left.
+    #[test]
+    fn back_after_turning_returns_to_the_same_content() {
+        let size = PageSize {
+            width: 600.0,
+            height: 800.0,
+        };
+        let avail = egui::vec2(300.0, 200.0);
+        // The box of the page turned by `turn` at 2 screen points per point, at (10, 10).
+        let prect = |turn: Turn| {
+            let b = turn.turned(size);
+            egui::Rect::from_min_size(
+                egui::pos2(10.0, 10.0),
+                egui::vec2(b.width * 2.0, b.height * 2.0),
+            )
+        };
+        let view = |scroll: egui::Vec2| egui::Rect::from_min_size(scroll.to_pos2(), avail);
+        for from in Turn::ALL {
+            let recorded = view_place(2, size, from, prect(from), view(egui::vec2(310.0, 410.0)));
+            for to in Turn::ALL {
+                let go = goto_for(recorded, to);
+                let at = PageTransform::new(size, to, 2.0, prect(to).min);
+                if from == to {
+                    // As before: the exact top left (turned) or the top (upright).
+                    assert!(!go.centred, "{from:?}");
+                    assert_eq!(go.y, Some(recorded.exact.map_or(recorded.y, |e| e.1)));
+                    assert_eq!(go.upright, recorded.exact.is_none());
+                    continue;
+                }
+                assert!(go.centred && !go.upright, "{from:?} -> {to:?}");
+                let (x, y) = at.scroll_to(go.x, go.y, go.upright, avail);
+                let scroll = egui::vec2(x.unwrap() - avail.x / 2.0, y.unwrap() - avail.y / 2.0);
+                let back = view_place(2, size, to, prect(to), view(scroll));
+                assert!(
+                    (back.centre.0 - recorded.centre.0).abs() < 0.01
+                        && (back.centre.1 - recorded.centre.1).abs() < 0.01,
+                    "{from:?} -> {to:?}: {:?} vs {:?}",
+                    back.centre,
+                    recorded.centre
+                );
+            }
         }
     }
 }

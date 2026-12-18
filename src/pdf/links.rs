@@ -159,6 +159,12 @@ pub struct ViewPlace {
     /// In a turned view (#113): the point of the page exactly at the top left of the view, so that
     /// Back returns to the same place; `None` upright (`y` says it all then).
     pub exact: Option<(f32, f32)>,
+    /// How the view was turned when the place was recorded (#163).
+    pub turn: crate::pageview::Turn,
+    /// The point of the page (page coordinates of both axes, also outside the page) in the middle
+    /// of the view. Back at a different turn than `turn` puts it in the middle again, so the same
+    /// content is shown; at the same turn the exact top left (`exact` / `y`) is restored.
+    pub centre: (f32, f32),
 }
 
 /// How many places Back keeps.
@@ -349,6 +355,8 @@ mod tests {
             page,
             y: 0.0,
             exact: None,
+            turn: Default::default(),
+            centre: (0.0, 0.0),
         };
         let mut h = History::default();
         assert_eq!(h.back(p(0)), None);

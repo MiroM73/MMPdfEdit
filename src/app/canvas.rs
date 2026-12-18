@@ -245,7 +245,10 @@ pub(in crate::app) fn tool_layer(
         if let Some(kind) = tool.cursor_picture(&cx) {
             crate::cursors::request(ui.ctx(), kind);
         } else if let Some(cursor) = tool.cursor_at(&cx) {
-            ui.ctx().set_cursor_icon(cursor);
+            // The tools name the direction on the page; the screen shows it turned (#163).
+            let turn = pages.first().map_or(Default::default(), |p| p.turn());
+            ui.ctx()
+                .set_cursor_icon(crate::pageview::turned_cursor(cursor, turn));
         }
     }
     // egui closes a context menu that is not shown every frame, so whether the right click was on
