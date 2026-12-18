@@ -81,8 +81,21 @@ pub(in crate::app) fn view_place(
         y,
         exact: (turn != Turn::R0).then(|| at.to_page(view.min)),
         turn,
-        centre: at.to_page(view.center()),
+        centre_page: page,
+        centre: at.to_page(view.center().clamp(prect.min, prect.max)),
     }
+}
+
+/// The page the middle of the view is on, or the nearest one to it (#163): `pages` are the pages in
+/// view with their boxes.
+pub(in crate::app) fn centre_page(
+    pages: impl Iterator<Item = (usize, egui::Rect)>,
+    middle: egui::Pos2,
+) -> Option<(usize, egui::Rect)> {
+    pages.min_by(|a, b| {
+        a.1.distance_sq_to_pos(middle)
+            .total_cmp(&b.1.distance_sq_to_pos(middle))
+    })
 }
 
 /// Where the view of a [`GotoPlace`] Back / Forward goes: `place` was recorded at `place.turn`, the
@@ -105,7 +118,7 @@ pub(in crate::app) fn goto_for(place: ViewPlace, turn: Turn) -> GotoPlace {
         };
     }
     GotoPlace {
-        page: place.page,
+        page: place.centre_page,
         x: Some(place.centre.0),
         y: Some(place.centre.1),
         upright: false,
@@ -193,6 +206,34 @@ mod tests {
                 "{turn:?}: highest"
             );
         }
+    }
+
+    /// Only a strip of page 2 is at the top of the view, page 3 fills the rest: Back at another turn
+    /// goes to page 3 (found in the UI check of #163: it went to page 2).
+    #[test]
+    fn the_centre_is_on_the_page_in_the_middle() {
+        let size = PageSize {
+            width: 600.0,
+            height: 800.0,
+        };
+        let page =
+            |top: f32| egui::Rect::from_min_size(egui::pos2(0.0, top), egui::vec2(600.0, 800.0));
+        let pages = [(2, page(0.0)), (3, page(810.0))];
+        let view = egui::Rect::from_min_size(egui::pos2(0.0, 790.0), egui::vec2(600.0, 500.0));
+        let (middle, prect) = centre_page(pages.into_iter(), view.center()).unwrap();
+        assert_eq!(middle, 3);
+        let centre = view_place(middle, size, Turn::R0, prect, view);
+        let place = ViewPlace {
+            centre_page: centre.centre_page,
+            centre: centre.centre,
+            ..view_place(2, size, Turn::R0, page(0.0), view)
+        };
+        assert_eq!(goto_for(place, Turn::R0).page, 2, "the exact top");
+        let go = goto_for(place, Turn::R90);
+        assert_eq!((go.page, go.x, go.y), (3, Some(300.0), Some(230.0)));
+        // Beside the pages the point is still on the page.
+        let beside = view.translate(egui::vec2(-900.0, 0.0));
+        assert_eq!(view_place(3, size, Turn::R0, prect, beside).centre.0, 0.0);
     }
 
     /// Back after turning shows the same content: the centre recorded at one turn is in the middle

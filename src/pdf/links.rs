@@ -161,9 +161,11 @@ pub struct ViewPlace {
     pub exact: Option<(f32, f32)>,
     /// How the view was turned when the place was recorded (#163).
     pub turn: crate::pageview::Turn,
-    /// The point of the page (page coordinates of both axes, also outside the page) in the middle
-    /// of the view. Back at a different turn than `turn` puts it in the middle again, so the same
-    /// content is shown; at the same turn the exact top left (`exact` / `y`) is restored.
+    /// The page in the middle of the view (`page` may be only a strip at its top edge) and the
+    /// point of it there (page coordinates of both axes, always on the page). Back at a different
+    /// turn than `turn` puts it in the middle again, so the same content is shown; at the same
+    /// turn the exact top left (`exact` / `y`) is restored.
+    pub centre_page: usize,
     pub centre: (f32, f32),
 }
 
@@ -356,6 +358,7 @@ mod tests {
             y: 0.0,
             exact: None,
             turn: Default::default(),
+            centre_page: page,
             centre: (0.0, 0.0),
         };
         let mut h = History::default();

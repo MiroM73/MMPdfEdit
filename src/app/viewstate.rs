@@ -71,6 +71,7 @@ impl ViewState {
                 y: 0.0,
                 exact: None,
                 turn: Default::default(),
+                centre_page: 0,
                 centre: (0.0, 0.0),
             },
             goto_place: None,

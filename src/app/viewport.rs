@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::app::document::MAX_PENDING_TILES;
-use crate::app::rotateview::{paint_turned, view_place};
+use crate::app::rotateview::{centre_page, paint_turned, view_place};
 use crate::app::viewer::{paint_texture, thumbnail_of};
 use crate::app::*;
 use crate::pageview::{PageTransform, turned_sizes};
@@ -502,7 +502,15 @@ impl App {
             // Negative in the gap above the page, so Back returns to exactly this offset; in a
             // turned view also the point at the top left (#113).
             let view = egui::Rect::from_min_size(doc.view.scroll.to_pos2(), avail);
-            doc.view.top = view_place(top_page, doc.pages[top_page], turn, prect, view);
+            let mut top = view_place(top_page, doc.pages[top_page], turn, prect, view);
+            let boxes = in_view
+                .clone()
+                .filter_map(|n| layout.page_rect(n).map(|r| (n, r)));
+            if let Some((middle, prect)) = centre_page(boxes, view.center()) {
+                let centre = view_place(middle, doc.pages[middle], turn, prect, view);
+                (top.centre_page, top.centre) = (middle, centre.centre);
+            }
+            doc.view.top = top;
         }
         if let Some(target) = jumped_to {
             doc.view.sticky = Some((target, doc.view.scroll.y));
