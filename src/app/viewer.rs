@@ -149,6 +149,9 @@ impl App {
             && let Some(doc) = tab.doc.as_mut()
         {
             if focus != focused {
+                // The text typed into a field ends as it does when the field loses the focus
+                // within one view; the other view has no editor of it (#170).
+                doc.edit.finish_field();
                 doc.focus_other();
             }
             // The zoom of the tab is the focused view's (the session stores it).

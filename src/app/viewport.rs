@@ -317,8 +317,10 @@ impl App {
             font: self.cfg.type_font.clone(),
             paper,
             // The fields work with the Hand tool and with Select Text, like in PDF-XChange (#75).
-            // Typed into in the focused view only (#114): one editor of a field at a time.
-            enabled: (tool.drag_scrolls() || tool.id() == "select_text") && !locked && focused,
+            // Typed into in the focused view only (#114): one editor of a field at a time; the other
+            // view holds passive widgets (#170).
+            enabled: (tool.drag_scrolls() || tool.id() == "select_text") && !locked,
+            focused,
         };
         let out = area.show_viewport(ui, |ui, viewport| {
             // A drag scrolls the view (the scroll area takes it); a click is the tool's.

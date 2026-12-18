@@ -88,6 +88,10 @@ pub(in crate::app) struct FormLook {
     pub paper: egui::Color32,
     /// The tool and the state of the document let the fields be used.
     pub enabled: bool,
+    /// This is the focused view (#114). The other one only holds the same widgets, so that the
+    /// first click into it already hits a field (egui hit-tests against the widgets of the frame
+    /// before), see [`passive`] (#170).
+    pub focused: bool,
 }
 
 type Fields = Vec<(AnnotKey, Field, Access)>;
@@ -338,6 +342,43 @@ fn choices_menu(
     });
 }
 
+/// The widgets of a field in the view without the focus (#170): the same ids as in the focused
+/// view, so a press that moves the focus there hits the field, and the click it ends in acts on
+/// it from that frame on (the view is focused then). Nothing is done here: no editor, no menu,
+/// no keys. The sense takes clicks but not the keyboard focus, so Tab and Space never reach it.
+fn passive(ui: &mut egui::Ui, page: &PageOnScreen, field: &Field, id: egui::Id) {
+    // The editor of the field starts anew when the view gets the focus back.
+    ui.data_mut(|d| d.remove_temp::<bool>(id.with("edit")));
+    let sense = egui::Sense::CLICK;
+    let response = ui.interact(screen_rect(page, field), id, sense);
+    if matches!(field.kind, FieldKind::Combo { .. }) {
+        let arrow = arrow_rect(page, &field.rect);
+        paint_arrow(ui.painter(), arrow, page.turn());
+        if matches!(field.kind, FieldKind::Combo { editable: true, .. }) {
+            let button = ui.interact(arrow, id.with("arrow"), sense);
+            if button.hovered() {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                return;
+            }
+        }
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(field_cursor(&field.kind));
+    }
+}
+
+/// The mouse cursor over a field: the I-beam where a click types.
+fn field_cursor(kind: &FieldKind) -> egui::CursorIcon {
+    if matches!(
+        kind,
+        FieldKind::Text { .. } | FieldKind::Combo { editable: true, .. }
+    ) {
+        egui::CursorIcon::Text
+    } else {
+        egui::CursorIcon::PointingHand
+    }
+}
+
 /// Lays the fields of the pages in view over them, and handles what the pointer and the keys do
 /// with them.
 pub(in crate::app) fn layer(
@@ -369,6 +410,10 @@ pub(in crate::app) fn layer(
             let drafted = doc.edit.field_draft().is_some_and(|d| d.key == key);
             if drafted && page.turned() {
                 // egui cannot type turned text: the viewer drops the draft and says so (#113).
+                continue;
+            }
+            if !look.focused {
+                passive(ui, page, field, id);
                 continue;
             }
             if drafted {
@@ -413,17 +458,8 @@ pub(in crate::app) fn layer(
                     }
                 }
             }
-            let typed = matches!(
-                field.kind,
-                FieldKind::Text { .. } | FieldKind::Combo { editable: true, .. }
-            );
             if response.hovered() {
-                let cursor = if typed {
-                    egui::CursorIcon::Text
-                } else {
-                    egui::CursorIcon::PointingHand
-                };
-                ui.ctx().set_cursor_icon(cursor);
+                ui.ctx().set_cursor_icon(field_cursor(&field.kind));
             }
             match &field.kind {
                 FieldKind::Check { .. } | FieldKind::Radio { .. } => {
@@ -599,5 +635,173 @@ mod tests {
         assert_eq!(neighbour(&order, 4, -1), Some(1));
         assert_eq!(neighbour(&order, 3, 1), Some(2));
         assert_eq!(neighbour(&order, 9, 1), None);
+    }
+
+    /// Headless frames of the layer over one page of 200 x 200 points at scale 1: a text field at
+    /// (20, 20), a check box at (20, 60), a combo box at (20, 100).
+    struct Rig {
+        ctx: egui::Context,
+        doc: DocView,
+        page: PageOnScreen,
+        time: f64,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let mut doc = DocView::for_test();
+            let mut check = text(0, 60.0, 20.0);
+            check.kind = FieldKind::Check { on: "Yes".into() };
+            let mut combo = text(0, 100.0, 20.0);
+            combo.kind = FieldKind::Combo {
+                choices: vec![crate::pdf::annot::Choice {
+                    export: "a".into(),
+                    label: "A".into(),
+                }],
+                editable: false,
+            };
+            let annots = [(1, text(0, 20.0, 20.0)), (2, check), (3, combo)]
+                .into_iter()
+                .map(|(key, field)| crate::pdf::edit::Listed {
+                    key,
+                    annot: Annot::Field(field),
+                    access: Access::Full,
+                    meta: Default::default(),
+                })
+                .collect();
+            doc.pane.comments = CommentList::Loaded(crate::pdf::edit::Listing {
+                annots,
+                pages: 1,
+                scripts: false,
+                stamp: Some((1, std::time::SystemTime::UNIX_EPOCH)),
+            });
+            let size = crate::pdf::PageSize {
+                width: 200.0,
+                height: 200.0,
+            };
+            let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 200.0));
+            Rig {
+                ctx: egui::Context::default(),
+                doc,
+                page: PageOnScreen::new(0, rect, size, Turn::R0),
+                time: 0.0,
+            }
+        }
+
+        fn centre(&self, y: f32) -> egui::Pos2 {
+            self.page.to_screen(&text(0, y, 20.0).rect).center()
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>, focused: bool) {
+            self.time += 0.1;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(300.0, 300.0),
+                )),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let look = FormLook {
+                highlight: false,
+                font: String::new(),
+                paper: egui::Color32::WHITE,
+                enabled: true,
+                focused,
+            };
+            let (doc, page) = (&mut self.doc, &self.page);
+            let mut out = self.ctx.run_ui(input, |ui| {
+                layer(ui, doc, std::slice::from_ref(page), &look);
+            });
+            out.textures_delta.clear();
+        }
+
+        fn press(at: egui::Pos2, pressed: bool) -> egui::Event {
+            egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }
+        }
+
+        /// The view is passive for a frame (the pointer arrives), the press moves the focus there
+        /// (so the next frames are focused), and the release ends the click.
+        fn click_into_other_half(&mut self, at: egui::Pos2) {
+            self.frame(vec![egui::Event::PointerMoved(at)], false);
+            self.frame(vec![Self::press(at, true)], true);
+            self.frame(vec![Self::press(at, false)], true);
+        }
+    }
+
+    #[test]
+    fn one_click_into_a_text_field_of_the_other_half_opens_it() {
+        let mut rig = Rig::new();
+        rig.click_into_other_half(rig.centre(20.0));
+        assert_eq!(rig.doc.edit.field_draft().map(|d| d.key), Some(1));
+    }
+
+    #[test]
+    fn one_click_into_a_check_box_of_the_other_half_toggles_it_once() {
+        let mut rig = Rig::new();
+        rig.click_into_other_half(rig.centre(60.0));
+        assert!(rig.doc.edit.has_queued());
+        assert!(rig.doc.edit.field_draft().is_none());
+    }
+
+    #[test]
+    fn one_click_into_a_combo_box_of_the_other_half_opens_its_choices() {
+        let mut rig = Rig::new();
+        rig.click_into_other_half(rig.centre(100.0));
+        assert!(egui::Popup::is_any_open(&rig.ctx));
+    }
+
+    #[test]
+    fn a_click_beside_the_fields_does_nothing_to_them() {
+        let mut rig = Rig::new();
+        rig.click_into_other_half(egui::pos2(150.0, 150.0));
+        assert!(rig.doc.edit.field_draft().is_none());
+        assert!(!rig.doc.edit.has_queued());
+        assert!(!egui::Popup::is_any_open(&rig.ctx));
+    }
+
+    #[test]
+    fn a_passive_field_never_acts_by_itself() {
+        let mut rig = Rig::new();
+        let at = rig.centre(60.0);
+        rig.frame(vec![egui::Event::PointerMoved(at)], false);
+        for key in [egui::Key::Tab, egui::Key::Space, egui::Key::Enter] {
+            for pressed in [true, false] {
+                let event = egui::Event::Key {
+                    key,
+                    physical_key: Some(key),
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                rig.frame(vec![event], false);
+            }
+        }
+        assert!(rig.doc.edit.field_draft().is_none());
+        assert!(!rig.doc.edit.has_queued());
+        assert!(rig.ctx.memory(|m| m.focused().is_none()));
+    }
+
+    #[test]
+    fn the_editor_takes_the_keyboard_focus_again_after_the_view_was_passive() {
+        let mut rig = Rig::new();
+        rig.doc.edit.begin_field(1, String::new(), "", None);
+        rig.frame(Vec::new(), true);
+        rig.frame(Vec::new(), true);
+        assert!(rig.ctx.memory(|m| m.focused().is_some()));
+        // The view loses the focus: the typing ends, and the field forgets its editor.
+        rig.doc.edit.finish_field();
+        rig.frame(Vec::new(), false);
+        rig.frame(Vec::new(), false);
+        assert!(rig.ctx.memory(|m| m.focused().is_none()));
+        rig.doc.edit.begin_field(1, String::new(), "", None);
+        rig.frame(Vec::new(), true);
+        rig.frame(Vec::new(), true);
+        assert!(rig.ctx.memory(|m| m.focused().is_some()));
     }
 }
