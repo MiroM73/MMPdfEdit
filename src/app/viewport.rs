@@ -321,6 +321,7 @@ impl App {
             // view holds passive widgets (#170).
             enabled: (tool.drag_scrolls() || tool.id() == "select_text") && !locked,
             focused,
+            slot,
         };
         let out = area.show_viewport(ui, |ui, viewport| {
             // A drag scrolls the view (the scroll area takes it); a click is the tool's.

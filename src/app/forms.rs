@@ -92,6 +92,9 @@ pub(in crate::app) struct FormLook {
     /// first click into it already hits a field (egui hit-tests against the widgets of the frame
     /// before), see [`passive`] (#170).
     pub focused: bool,
+    /// Which half of a split document this is. Part of the ids of the fields: both halves have the
+    /// same scope in egui, and the same field may be in both at once.
+    pub slot: usize,
 }
 
 type Fields = Vec<(AnnotKey, Field, Access)>;
@@ -367,6 +370,11 @@ fn passive(ui: &mut egui::Ui, page: &PageOnScreen, field: &Field, id: egui::Id) 
     }
 }
 
+/// The id of the widget of a field in the half `slot` (#170).
+fn field_id(ui: &egui::Ui, doc: u64, slot: usize, key: AnnotKey) -> egui::Id {
+    ui.scope_id().with(("form-field", doc, slot, key))
+}
+
 /// The mouse cursor over a field: the I-beam where a click types.
 fn field_cursor(kind: &FieldKind) -> egui::CursorIcon {
     if matches!(
@@ -406,7 +414,7 @@ pub(in crate::app) fn layer(
             if !look.enabled || access != Access::Full {
                 continue;
             }
-            let id = ui.scope_id().with(("form-field", doc.id, key));
+            let id = field_id(ui, doc.id, look.slot, key);
             let drafted = doc.edit.field_draft().is_some_and(|d| d.key == key);
             if drafted && page.turned() {
                 // egui cannot type turned text: the viewer drops the draft and says so (#113).
@@ -536,7 +544,7 @@ pub(in crate::app) fn layer(
             FieldKind::Check { .. } | FieldKind::Radio { .. }
         ) {
             // The next stop is a button: it takes the keyboard focus (Space toggles it).
-            let id = ui.scope_id().with(("form-field", doc.id, next));
+            let id = field_id(ui, doc.id, look.slot, next);
             doc.edit.finish_field();
             ui.memory_mut(|m| m.request_focus(id));
         } else {
@@ -708,6 +716,7 @@ mod tests {
                 paper: egui::Color32::WHITE,
                 enabled: true,
                 focused,
+                slot: 0,
             };
             let (doc, page) = (&mut self.doc, &self.page);
             let mut out = self.ctx.run_ui(input, |ui| {
@@ -754,6 +763,54 @@ mod tests {
         let mut rig = Rig::new();
         rig.click_into_other_half(rig.centre(100.0));
         assert!(egui::Popup::is_any_open(&rig.ctx));
+    }
+
+    /// Both halves of a split show the same fields in one frame: the widgets of one must not take
+    /// the place of those of the other (they shared their ids, and no field reacted any more).
+    #[test]
+    fn a_field_shown_in_both_halves_reacts_in_each_of_them() {
+        for (clicked, before) in [(0, 0), (1, 1), (0, 1), (1, 0)] {
+            let mut rig = Rig::new();
+            let size = crate::pdf::PageSize {
+                width: 200.0,
+                height: 200.0,
+            };
+            let pages = [0.0, 250.0].map(|x| {
+                let rect = egui::Rect::from_min_size(egui::pos2(x, 0.0), egui::vec2(200.0, 200.0));
+                PageOnScreen::new(0, rect, size, Turn::R0)
+            });
+            let at = pages[clicked].to_screen(&text(0, 20.0, 20.0).rect).center();
+            let steps = [
+                (vec![egui::Event::PointerMoved(at)], before),
+                (vec![Rig::press(at, true)], clicked),
+                (vec![Rig::press(at, false)], clicked),
+            ];
+            for (events, focus) in steps {
+                rig.time += 0.1;
+                let input = egui::RawInput {
+                    time: Some(rig.time),
+                    events,
+                    ..Default::default()
+                };
+                let doc = &mut rig.doc;
+                let mut out = rig.ctx.run_ui(input, |ui| {
+                    for (slot, page) in pages.iter().enumerate() {
+                        let look = FormLook {
+                            highlight: false,
+                            font: String::new(),
+                            paper: egui::Color32::WHITE,
+                            enabled: true,
+                            focused: slot == focus,
+                            slot,
+                        };
+                        layer(ui, doc, std::slice::from_ref(page), &look);
+                    }
+                });
+                out.textures_delta.clear();
+            }
+            let open = rig.doc.edit.field_draft().map(|d| d.key);
+            assert_eq!(open, Some(1), "half {clicked}, focus before in {before}");
+        }
     }
 
     #[test]
