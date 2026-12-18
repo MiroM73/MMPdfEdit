@@ -366,8 +366,11 @@ impl SidePane for Bookmarks {
             .auto_shrink([false, false]);
         // The current bookmark changed: put its row in the middle (the rows are fixed in height,
         // and the rows are worked out after the ancestors were opened, so its place is known).
-        if std::mem::take(&mut follow.scroll)
-            && let Some(index) = rows.iter().position(|r| Some(r.id) == follow.current)
+        // A bookmark just added goes before it.
+        let to_current = std::mem::take(&mut follow.scroll).then_some(follow.current);
+        let wanted = marks.reveal.take().or(to_current.flatten());
+        if wanted.is_some()
+            && let Some(index) = rows.iter().position(|r| Some(r.id) == wanted)
         {
             let step = row_height + ui.spacing().item_spacing.y;
             let offset = index as f32 * step - (ui.available_height() - row_height) / 2.0;

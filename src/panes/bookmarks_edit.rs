@@ -76,6 +76,9 @@ pub struct BookmarkEdit {
     pub pending_select: Option<(Vec<usize>, bool)>,
     /// Once the new outline is read: select the bookmark at this path (and rename it).
     pub select_after: Option<(Vec<usize>, bool)>,
+    /// Scroll the list to this bookmark in the next frame: a new one may be far from the rows in
+    /// view (#140).
+    pub reveal: Option<usize>,
 }
 
 /// The path of the bookmark with the pre-order id `id`.
@@ -268,6 +271,9 @@ pub fn outline_replaced(state: &mut crate::panes::PaneState, new: &[OutlineItem]
         state.open.extend(ids_above(new, &path));
         marks.selected = Some(id);
         if rename && let Some(item) = item_at(new, &path) {
+            // A new bookmark is seen: scrolled to, and not hidden by the filter.
+            marks.reveal = Some(id);
+            state.filter.clear();
             marks.rename = Some(Rename {
                 id,
                 text: item.title.clone(),
@@ -557,6 +563,27 @@ mod tests {
         assert_eq!(place_for(&tree, 0, 0.0), vec![0]);
         let only_none = vec![at("n", None, None, vec![])];
         assert_eq!(place_for(&only_none, 5, 0.0), vec![0]);
+    }
+
+    #[test]
+    fn a_new_bookmark_is_revealed_even_when_the_filter_hid_it() {
+        let new = vec![at(
+            "1",
+            Some(0),
+            None,
+            vec![at("New", Some(1), None, vec![])],
+        )];
+        let mut state = crate::panes::PaneState::new(1000);
+        state.filter = "xyz".into();
+        // Selected only: the list and the filter stay.
+        state.marks.select_after = Some((vec![0], false));
+        outline_replaced(&mut state, &new);
+        assert_eq!((state.marks.reveal, state.filter.as_str()), (None, "xyz"));
+        // Added (its title is typed next).
+        state.marks.select_after = Some((vec![0, 0], true));
+        outline_replaced(&mut state, &new);
+        assert_eq!(state.marks.reveal, Some(1));
+        assert!(state.filter.is_empty() && state.open.contains(&0));
     }
 
     #[test]
