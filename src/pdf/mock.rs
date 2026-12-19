@@ -8,6 +8,7 @@ use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded};
 use super::text::PageText;
 use super::{
     Bitmap, DocId, DocInfo, OutlineItem, PageSize, PdfBackend, PdfError, PrintOpened, RenderSpec,
+    Rights, UnlockError,
 };
 
 /// Gates for the things the mock does on threads where it has no `self` (the printer is opened
@@ -79,10 +80,28 @@ impl PdfBackend for MockBackend {
             signatures: 0,
             may_print: true,
             may_copy: true,
+            // Files whose name contains "restricted" forbid printing and copying (owner "owner").
+            rights: if path.to_string_lossy().contains("restricted") {
+                Rights {
+                    may_print: false,
+                    may_copy: false,
+                    ..Rights::ALL
+                }
+            } else {
+                Rights::ALL
+            },
             labels: Vec::new(),
             title: String::new(),
             right_to_left: false,
         })
+    }
+
+    fn unlock(&mut self, _doc: DocId, password: &str) -> Result<Rights, UnlockError> {
+        if password == "owner" {
+            Ok(Rights::ALL)
+        } else {
+            Err(UnlockError::Password)
+        }
     }
 
     fn render(&mut self, spec: &RenderSpec) -> Result<Bitmap, PdfError> {

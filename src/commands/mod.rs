@@ -214,6 +214,8 @@ pub enum Action {
     ShareOpenWith,
     ShareShowInFolder,
     Security,
+    /// Protect → Enter Owner Password…: unlocks the restrictions of the open document (#172).
+    EnterOwnerPassword,
     Signatures,
     ExportImages,
     Ocr,
@@ -311,6 +313,9 @@ pub struct CommandState {
     pub highlight_fields: bool,
     /// The document has signed signature fields (#109).
     pub has_signatures: bool,
+    /// Something is forbidden by the permissions of the active document, and its owner password
+    /// was not entered (#172).
+    pub restricted: bool,
 }
 
 /// Where a keyboard shortcut works.

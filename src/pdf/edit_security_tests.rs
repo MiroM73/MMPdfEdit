@@ -242,3 +242,37 @@ fn a_restriction_is_not_void_because_both_passwords_are_one() {
     // Nothing forbidden: one password for both is fine.
     assert!(rewrite(&plain(), None, &set("same", "same", Permissions::all())).is_ok());
 }
+
+/// The owner password of a file that also has an open password reads the file like the open
+/// password does (#172: an unlocked document is read again by the threads that list its comments,
+/// extract its pages or check its signatures, with the owner password).
+#[test]
+fn the_owner_password_reads_a_file_like_the_open_password() {
+    for aes256 in [true, false] {
+        let base = encrypted_with(
+            aes256,
+            "user",
+            Permissions::all() - Permissions::ANNOTABLE - Permissions::ASSEMBLABLE,
+            |doc| {
+                let info = doc
+                    .add_object(lopdf::dictionary! { "Title" => Object::string_literal(SECRET) });
+                doc.trailer.set("Info", info);
+            },
+        );
+        for password in ["user", "owner"] {
+            let out = rewrite(&base, Some(password), &remove("owner")).unwrap();
+            let (doc, _) = read_document(&out, None).unwrap();
+            assert_eq!(doc.get_pages().len(), 2, "aes256: {aes256}, {password}");
+            assert!(
+                text(&out, SECRET),
+                "aes256: {aes256}, {password}: the strings are readable"
+            );
+        }
+        // The comments are listed, and the session is read, with either of them.
+        for password in ["user", "owner"] {
+            let (doc, _) = read_document(&base, Some(password)).unwrap();
+            assert_eq!(doc.get_pages().len(), 2, "aes256: {aes256}, {password}");
+            assert!(EditSession::load(base.clone(), Some(password)).is_ok());
+        }
+    }
+}

@@ -66,6 +66,8 @@ pub(in crate::app) struct DocView {
     /// The permissions of the file forbid printing / copying (#81).
     pub print_denied: bool,
     pub copy_denied: bool,
+    /// What the permissions allow; everything once the owner password was entered (#172).
+    pub rights: crate::pdf::Rights,
     /// The links of the pages near the view (#93).
     pub links: crate::app::links::LinkCache,
     /// A change of the outline asked for before the session was ready, with the outline the
@@ -348,6 +350,7 @@ impl DocView {
             signatures: 0,
             print_denied: false,
             copy_denied: false,
+            rights: crate::pdf::Rights::ALL,
             links: Default::default(),
             outline_queued: None,
         }

@@ -41,6 +41,8 @@ pub struct PdfService {
     /// File and password of every document that is open or being opened: a session for editing
     /// reads the file again ([`prepare_edit`](Self::prepare_edit)). In memory only.
     sources: RefCell<HashMap<DocId, (PathBuf, Option<String>)>>,
+    /// The passwords of the unlock jobs that are not answered yet (#172).
+    unlocking: RefCell<HashMap<DocId, edit::Secret>>,
     /// The page layout of each document, shared with the worker (see [`Layouts`]).
     layouts: Layouts,
     /// Opens a printer (the backend's `open_print`); runs on a thread of its own.
@@ -72,6 +74,7 @@ impl PdfService {
             open_check: None,
             checking: Arc::default(),
             sources: RefCell::default(),
+            unlocking: RefCell::default(),
             layouts,
             open_print: B::open_print,
         }
@@ -366,6 +369,7 @@ impl PdfService {
     /// Closes a document; one whose open still waits for its check is just never opened.
     pub fn close(&self, doc: DocId) {
         self.sources.borrow_mut().remove(&doc);
+        self.unlocking.borrow_mut().remove(&doc);
         let mut pending = lock(&self.checking);
         if pending.remove(&doc) {
             return;
@@ -499,15 +503,44 @@ impl PdfService {
         self.send(request, Priority::Normal, CancelToken::default());
     }
 
+    /// Asks the worker to open the document again with `password`, in place (answer:
+    /// [`Response::Unlocked`], #172). The password stays here until the answer: when it was the
+    /// owner password it replaces the one the file and the threads that read it again are opened
+    /// with ([`source_of`](Self::source_of)); it is never kept otherwise.
+    pub fn unlock(&self, doc: DocId, password: String) {
+        self.unlocking
+            .borrow_mut()
+            .insert(doc, edit::Secret(password.clone()));
+        let request = Request::Unlock {
+            doc,
+            password: edit::Secret(password),
+        };
+        self.send(request, Priority::High, CancelToken::default());
+    }
+
+    /// Looks at an answer on its way to the UI: a successful unlock changes the password of the
+    /// document.
+    fn seen(&self, response: Response) -> Response {
+        if let Response::Unlocked { doc, result } = &response {
+            let password = self.unlocking.borrow_mut().remove(doc);
+            if let (Ok(_), Some(password), Some(source)) =
+                (result, password, self.sources.borrow_mut().get_mut(doc))
+            {
+                source.1 = Some(password.0);
+            }
+        }
+        response
+    }
+
     /// The next answer of the worker, waiting for it (the command line `--print`); `None` when
     /// the worker is gone (it panicked or never started).
     pub fn recv(&self) -> Option<Response> {
-        self.rx.recv().ok()
+        self.rx.recv().ok().map(|r| self.seen(r))
     }
 
     /// The next answer of the worker, if there is one.
     pub fn poll(&self) -> Option<Response> {
-        self.rx.try_recv().ok()
+        self.rx.try_recv().ok().map(|r| self.seen(r))
     }
 
     fn send(&self, request: Request, priority: Priority, cancel: CancelToken) {
@@ -806,6 +839,21 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             doc: *doc,
             result: b.snapshot(*doc),
         }),
+        Request::Unlock { doc, password } => {
+            let result = b.unlock(*doc, &password.0);
+            crate::diag::info(
+                "unlock",
+                format!(
+                    "document {doc}: {}",
+                    if result.is_ok() {
+                        "unlocked"
+                    } else {
+                        "refused"
+                    }
+                ),
+            );
+            Some(Response::Unlocked { doc: *doc, result })
+        }
         // Taken out above.
         Request::EditLoaded { .. } | Request::Listed { .. } => None,
     }));

@@ -26,6 +26,7 @@ mod security;
 mod shortcuts;
 mod signatures;
 mod split;
+mod unlock;
 mod unsaved;
 
 pub(in crate::app) use about::build_info;
@@ -49,6 +50,7 @@ pub(in crate::app) use security::SecurityDialog;
 pub(in crate::app) use shortcuts::ShortcutsDialog;
 pub(in crate::app) use signatures::SignaturesDialog;
 pub(in crate::app) use split::SplitDialog;
+pub(in crate::app) use unlock::UnlockDialog;
 pub(in crate::app) use update::update_when_row;
 mod update;
 pub(in crate::app) use update::UpdateState;

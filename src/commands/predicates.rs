@@ -20,6 +20,11 @@ pub(super) fn has_signatures(s: &CommandState) -> bool {
     s.has_document && s.has_signatures
 }
 
+/// The owner password helps a document whose permissions forbid something (#172).
+pub(super) fn can_enter_owner_password(s: &CommandState) -> bool {
+    s.has_document && s.restricted
+}
+
 pub(super) fn has_document_or_full_screen(s: &CommandState) -> bool {
     s.has_document || s.full_screen
 }
@@ -113,6 +118,8 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
             Some("convert.err.denied")
         }
         Action::Scan if !windows => Some("tabmenu.windows_only"),
+        Action::EnterOwnerPassword if !s.has_document => Some("command.no_document"),
+        Action::EnterOwnerPassword if !s.restricted => Some("unlock.none"),
         Action::Signatures if !s.has_document => Some("command.no_document"),
         Action::Signatures => Some("signatures.none"),
         _ if !s.has_document => {

@@ -105,7 +105,7 @@ pub(super) fn encrypted(aes256: bool, user: &str, permissions: Permissions) -> V
 }
 
 /// As `encrypted`; `prepare` changes the plain document before it is encrypted.
-pub(super) fn encrypted_with(
+pub(crate) fn encrypted_with(
     aes256: bool,
     user: &str,
     permissions: Permissions,

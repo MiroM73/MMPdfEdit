@@ -6,12 +6,13 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded, Snapshot, Stamp};
+use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded, Secret, Snapshot, Stamp};
 use super::links::{FoundUrl, PageLink};
 use super::styles::PageStyles;
 use super::text::{Copied, Matcher, PageFound, PageText};
 use super::{
     Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PdfError, PrintId, PrintOpened, RenderSpec,
+    Rights, UnlockError,
 };
 use crate::print::PrintSettings;
 
@@ -153,6 +154,12 @@ pub enum Request {
     /// The bytes of a document with its changes, to be written to a file.
     Snapshot {
         doc: DocId,
+    },
+    /// Opens the document again with its owner password, in place (#172). The password is a
+    /// [`Secret`]: it never shows in a `Debug` output.
+    Unlock {
+        doc: DocId,
+        password: Secret,
     },
     /// The document is in another file now (see `PdfBackend::moved`).
     Moved {
@@ -329,6 +336,11 @@ pub enum Response {
         doc: DocId,
         result: Result<Snapshot, EditError>,
     },
+    /// The answer to [`Request::Unlock`].
+    Unlocked {
+        doc: DocId,
+        result: Result<Rights, UnlockError>,
+    },
     /// The comments of a document without an edit session; with one, the session's.
     Annotations {
         doc: DocId,
@@ -436,6 +448,10 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
         Request::Snapshot { doc } => Some(Response::Snapshot {
             doc: *doc,
             result: Err(EditError::Engine(error.to_string())),
+        }),
+        Request::Unlock { doc, .. } => Some(Response::Unlocked {
+            doc: *doc,
+            result: Err(UnlockError::Other(error)),
         }),
         Request::Release { doc } => Some(Response::Released { doc: *doc }),
         Request::PrintAbort { .. } | Request::Moved { .. } | Request::Close { .. } => None,

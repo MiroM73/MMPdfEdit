@@ -106,6 +106,17 @@ pub(super) const FILE: &[Command] = &[
         Action::Security,
     ),
     cmd(
+        "protect.owner_password",
+        "protect.owner_password",
+        "unlock",
+        Tab::Protect,
+        "group.security",
+        None,
+        can_enter_owner_password,
+        None,
+        Action::EnterOwnerPassword,
+    ),
+    cmd(
         "protect.signatures",
         "protect.signatures",
         "signatures",

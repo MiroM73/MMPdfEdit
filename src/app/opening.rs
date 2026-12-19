@@ -147,6 +147,7 @@ impl App {
                     self.info(t!("error.pdf_engine", error = e));
                 }
                 Response::EditReady { doc, result } => self.edit_ready(doc, result),
+                Response::Unlocked { doc, result } => self.unlocked(doc, result),
                 Response::Annotations { doc, result } => self.comments_listed(doc, result),
                 Response::Edited { doc, result } => self.edit_answered(ctx, doc, result),
                 Response::Snapshot { doc, result } => self.snapshot_received(ctx, doc, result),
@@ -268,6 +269,7 @@ impl App {
                 doc.signatures = info.signatures;
                 doc.print_denied = !info.may_print;
                 doc.copy_denied = !info.may_copy;
+                doc.rights = info.rights;
                 doc.pane.labels = info.labels;
                 doc.edit.restored = tab.restored.is_some();
                 if tab.page > 0 {

@@ -75,6 +75,15 @@ impl App {
         let before = geometry.clone();
         let mut open_folder = false;
         let mut apply = false;
+        let mut unlock = false;
+        // What the permissions of the document forbid (#172).
+        let restrictions: Vec<String> = self
+            .tabs
+            .iter()
+            .filter_map(|t| t.doc.as_ref())
+            .find(|d| d.id == state.doc)
+            .map(|d| d.rights.denied().into_iter().map(|key| t!(key)).collect())
+            .unwrap_or_default();
         window.show(ctx, native, &spec, &mut geometry, |ui| {
             let name = state
                 .path
@@ -116,7 +125,14 @@ impl App {
                 if let Some((w, h)) = state.page_size {
                     row(ui, &t!("props.page_size"), &fileinfo::page_size_text(w, h));
                 }
+                if !restrictions.is_empty() {
+                    row(ui, &t!("props.restrictions"), &restrictions.join(", "));
+                }
             });
+            if !restrictions.is_empty() {
+                ui.add_space(6.0);
+                unlock = ui.button(t!("unlock.button")).clicked();
+            }
             if let (Some(Ok(p)), Some(f)) = (&state.result, &state.fields) {
                 let same = f.cleaned()
                     == crate::pdf::edit::InfoFields {
@@ -135,6 +151,15 @@ impl App {
                     .clicked();
             }
         });
+        if unlock
+            && let Some(index) = self
+                .tabs
+                .iter()
+                .position(|t| t.doc.as_ref().is_some_and(|d| d.id == state.doc))
+        {
+            self.activate_tab(index);
+            self.open_unlock_dialog();
+        }
         if apply && let Some(fields) = state.fields.clone() {
             self.apply_info(&mut state, fields);
         }

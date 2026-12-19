@@ -138,6 +138,7 @@ pub struct App {
     merge_win: native_window::ToolWindow,
     merge_dlg: dialogs::MergeDialog,
     security_win: native_window::ToolWindow,
+    unlock_win: native_window::ToolWindow,
     export_win: native_window::ToolWindow,
     export_dlg: dialogs::ExportDialog,
     ocr_win: native_window::ToolWindow,
@@ -149,6 +150,7 @@ pub struct App {
     create_pdf_win: native_window::ToolWindow,
     create_pdf_dlg: dialogs::CreatePdfDialog,
     security_dlg: dialogs::SecurityDialog,
+    unlock_dlg: dialogs::UnlockDialog,
     insert_dlg: dialogs::InsertDialog,
     /// The Default app window: the state of the registration while it is open.
     assoc: Option<crate::fileassoc::Info>,
@@ -308,6 +310,7 @@ impl App {
             crop_dlg: dialogs::CropDialog::default(),
             marks_dlg: dialogs::MarksDialog::default(),
             security_win: native_window::ToolWindow::new("security"),
+            unlock_win: native_window::ToolWindow::new("unlock"),
             export_win: native_window::ToolWindow::new("export"),
             export_dlg: dialogs::ExportDialog::default(),
             ocr_win: native_window::ToolWindow::new("ocr"),
@@ -319,6 +322,7 @@ impl App {
             create_pdf_win: native_window::ToolWindow::new("create_pdf"),
             create_pdf_dlg: dialogs::CreatePdfDialog::default(),
             security_dlg: dialogs::SecurityDialog::default(),
+            unlock_dlg: dialogs::UnlockDialog::default(),
             insert_dlg: dialogs::InsertDialog::default(),
             assoc: None,
             assoc_win: native_window::ToolWindow::new("assoc"),
@@ -646,6 +650,7 @@ impl eframe::App for App {
         self.marks_window(&ctx);
         self.poll_page_copy(&ctx);
         self.security_window(&ctx);
+        self.unlock_window(&ctx);
         self.export_window(&ctx);
         self.ocr_window(&ctx);
         self.scan_window(&ctx);

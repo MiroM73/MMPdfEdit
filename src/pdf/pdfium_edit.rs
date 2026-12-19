@@ -10,13 +10,12 @@ use std::sync::Arc;
 use pdfium_render::prelude::*;
 
 use super::PdfiumBackend;
-use crate::pdf::DocId;
-#[cfg(windows)]
-use crate::pdf::PdfError;
 use crate::pdf::annot::Annot;
+use crate::pdf::edit::file_stamp;
 use crate::pdf::edit::{
     EditError, EditInfo, EditOp, EditSession, Edited, Listing, Loaded, PageOp, Snapshot,
 };
+use crate::pdf::{DocId, PdfError, Rights, UnlockError};
 
 /// The edit session of an open document.
 pub(super) struct Editing {
@@ -71,6 +70,18 @@ impl Seek for Composite {
         };
         self.position = position.ok_or(std::io::ErrorKind::InvalidInput)?;
         Ok(self.position)
+    }
+}
+
+/// What the permissions of a document allow, as far as this program asks.
+pub(super) fn rights_of(permissions: &PdfPermissions) -> Rights {
+    Rights {
+        may_print: permissions.print_bit(),
+        may_copy: permissions.copy_bit(),
+        may_assemble: permissions.assemble_bit(),
+        may_modify: permissions.modify_bit(),
+        may_annotate: permissions.annotation_bit(),
+        may_fill: permissions.form_fill_bit(),
     }
 }
 
@@ -134,6 +145,69 @@ impl PdfiumBackend {
         self.pdfium
             .load_pdf_from_file(&source.path, source.password.as_deref())
             .map_err(failed)
+    }
+
+    /// Opens the document again with `password` and shows that from now on, when the password is
+    /// the owner password (#172). PDFium checks a non-empty password as the owner password first,
+    /// then as the user password, and refuses one that is neither, also for a file that opens
+    /// without a password; a user password opens the file with the permissions it had, which is
+    /// not the owner's. The edit session, its changes and the view stay as they are: a document
+    /// with a session is read again from memory, one without from its file, and only while that
+    /// is still the file that was opened. Nothing changes unless everything succeeded.
+    pub(super) fn unlock_document(
+        &mut self,
+        doc: DocId,
+        password: &str,
+    ) -> Result<Rights, UnlockError> {
+        #[cfg(windows)]
+        if self.prints.values().any(|p| p.doc == doc) {
+            return Err(UnlockError::Printing);
+        }
+        let no_such = || UnlockError::Other(PdfError::NoSuchTarget);
+        let source = self.sources.get(&doc).ok_or_else(no_such)?;
+        let shown = self.docs.get(&doc).ok_or_else(no_such)?;
+        let loaded = if let Some(editing) = self.edits.get(&doc) {
+            let reader = Composite {
+                base: editing.session.base(),
+                tail: editing.tail.clone(),
+                position: 0,
+            };
+            self.pdfium.load_pdf_from_reader(reader, Some(password))
+        } else {
+            if file_stamp(&source.path) != source.stamp {
+                return Err(UnlockError::Changed);
+            }
+            self.pdfium.load_pdf_from_file(&source.path, Some(password))
+        };
+        let document = loaded.map_err(|e| match super::map_open_error(e) {
+            PdfError::Password => UnlockError::Password,
+            other => UnlockError::Other(other),
+        })?;
+        if document.pages().len() != shown.pages().len() {
+            return Err(UnlockError::Other(PdfError::Failed(
+                "the document has another number of pages now".into(),
+            )));
+        }
+        let permissions = document.permissions();
+        let rights = rights_of(permissions);
+        // The user password opens the file with the permissions it has: not the owner's.
+        if !rights.all() {
+            return Err(UnlockError::Password);
+        }
+        self.docs.insert(doc, document);
+        self.pictures.forget(doc);
+        if let Some(editing) = self.edits.get_mut(&doc) {
+            editing.may_annotate = rights.may_annotate;
+            editing.may_fill = rights.may_fill;
+            editing.may_assemble = rights.may_assemble;
+            editing.may_modify = rights.may_modify;
+        }
+        if let Some(source) = self.sources.get_mut(&doc) {
+            source.password = Some(password.to_owned());
+            source.touched.clear();
+            source.baseline = super::process_memory().unwrap_or(source.baseline);
+        }
+        Ok(rights)
     }
 
     pub(super) fn install_session(
@@ -547,3 +621,7 @@ impl PdfiumBackend {
 #[cfg(test)]
 #[path = "pdfium_edit_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "pdfium_unlock_tests.rs"]
+mod unlock_tests;

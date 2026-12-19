@@ -682,7 +682,7 @@ fn field_value_fits(field: &crate::pdf::annot::Field) -> bool {
 
 #[cfg(test)]
 #[path = "edit_tests.rs"]
-mod tests;
+pub(crate) mod tests;
 
 #[cfg(test)]
 #[path = "edit_info_tests.rs"]

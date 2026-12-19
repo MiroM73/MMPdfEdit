@@ -245,7 +245,7 @@ fn convert_file(pdf: &mut PdfService, file: &Path, job: &Job) -> Result<usize, S
     // file, which the permissions of the original file do not cover.
     if !info.may_copy && job.target != Target::Ocr {
         pdf.close(doc);
-        return Err(t!("convert.err.denied"));
+        return Err(t!("cli.convert.denied"));
     }
     let pages: Vec<usize> = match job.page {
         Some(n) if n <= info.pages.len() => vec![n - 1],

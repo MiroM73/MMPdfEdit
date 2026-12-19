@@ -328,6 +328,7 @@ impl PdfBackend for PdfiumBackend {
             document.permissions().print_bit(),
             document.permissions().copy_bit(),
         );
+        let rights = editing::rights_of(document.permissions());
         let title = document
             .metadata()
             .get(PdfDocumentMetadataTagType::Title)
@@ -354,6 +355,7 @@ impl PdfBackend for PdfiumBackend {
             signatures,
             may_print,
             may_copy,
+            rights,
             labels,
             title,
             right_to_left,
@@ -583,6 +585,10 @@ impl PdfBackend for PdfiumBackend {
             self.docs.insert(doc, document);
             self.pictures.forget(doc);
         }
+    }
+
+    fn unlock(&mut self, doc: DocId, password: &str) -> Result<super::Rights, super::UnlockError> {
+        self.unlock_document(doc, password)
     }
 
     fn properties(&mut self, doc: DocId) -> Result<DocProperties, PdfError> {

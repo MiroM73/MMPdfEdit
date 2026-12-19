@@ -275,6 +275,7 @@ pub struct Config {
     /// Replace Pages (#103): the new pages get the comments of the old ones.
     pub replace_keep_comments: bool,
     pub security_window: ToolWindowState,
+    pub unlock_window: ToolWindowState,
     pub export_window: ToolWindowState,
     /// Export Images (#21): PNG (else JPEG), the resolution and the JPEG quality.
     pub export_png: bool,
@@ -462,6 +463,7 @@ impl Default for Config {
             mark_presets: Vec::new(),
             replace_keep_comments: true,
             security_window: ToolWindowState::default(),
+            unlock_window: ToolWindowState::default(),
             export_window: ToolWindowState::default(),
             export_png: true,
             export_dpi: 150,

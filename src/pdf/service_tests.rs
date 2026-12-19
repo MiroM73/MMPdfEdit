@@ -586,3 +586,51 @@ fn jobs_sent_before_a_page_operation_are_dropped() {
         );
     }
 }
+
+/// The owner password of an open document (#172): a wrong one changes nothing, the right one
+/// becomes the password of the document for the threads that read the file again, and no
+/// `Debug` output of a job shows it.
+#[test]
+fn unlocking_replaces_the_password_of_the_document_only_when_it_is_the_owners() {
+    let mut svc = PdfService::start(|| Ok(MockBackend::default()), || {});
+    let doc = svc.open("restricted.pdf".into(), None);
+    let Response::Opened { result, .. } = wait_for(&svc, |r| matches!(r, Response::Opened { .. }))
+    else {
+        unreachable!()
+    };
+    let rights = result.unwrap().rights;
+    assert!(!rights.may_print && !rights.may_copy && rights.may_assemble);
+    assert_eq!(svc.source_of(doc).unwrap().1, None);
+
+    svc.unlock(doc, "nope".into());
+    let Response::Unlocked { result, .. } =
+        wait_for(&svc, |r| matches!(r, Response::Unlocked { .. }))
+    else {
+        unreachable!()
+    };
+    assert_eq!(result.unwrap_err(), crate::pdf::UnlockError::Password);
+    assert_eq!(svc.source_of(doc).unwrap().1, None);
+
+    svc.unlock(doc, "owner".into());
+    let Response::Unlocked {
+        doc: answered,
+        result,
+    } = wait_for(&svc, |r| matches!(r, Response::Unlocked { .. }))
+    else {
+        unreachable!()
+    };
+    assert_eq!(answered, doc);
+    assert!(result.unwrap().all());
+    assert_eq!(svc.source_of(doc).unwrap().1.as_deref(), Some("owner"));
+
+    // A closed document is forgotten with its pending password.
+    svc.unlock(doc, "owner2".into());
+    svc.close(doc);
+    assert!(svc.unlocking.borrow().is_empty());
+
+    let job = Request::Unlock {
+        doc,
+        password: crate::pdf::edit::Secret("owner".into()),
+    };
+    assert!(!format!("{job:?}").contains("owner"));
+}

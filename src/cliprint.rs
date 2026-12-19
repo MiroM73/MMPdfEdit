@@ -84,7 +84,7 @@ fn print_file(
                 let info = result?;
                 if !info.may_print {
                     pdf.close(doc);
-                    return Err(PdfError::Failed(t!("print.err.denied")));
+                    return Err(PdfError::Failed(t!("cli.print.denied")));
                 }
                 break info.pages.len();
             }

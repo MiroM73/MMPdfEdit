@@ -119,12 +119,72 @@ pub struct DocInfo {
     /// password allows everything.
     pub may_print: bool,
     pub may_copy: bool,
+    /// Everything the permissions can forbid (#172); the owner password allows all of it.
+    pub rights: Rights,
     /// The label of every page (`/PageLabels`, #80); empty when no page has one of its own.
     pub labels: Vec<String>,
     /// The title of the document information (`/Info /Title`); empty when there is none (#92).
     pub title: String,
     /// The document asks for right-to-left spreads (`/ViewerPreferences /Direction /R2L`, #158).
     pub right_to_left: bool,
+}
+
+/// What an open document allows after its owner password was entered (#172): everything the
+/// permissions can forbid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rights {
+    pub may_print: bool,
+    pub may_copy: bool,
+    /// Inserting, turning and deleting pages (and with it Split Document).
+    pub may_assemble: bool,
+    /// Changing what is on the pages (marks, redaction).
+    pub may_modify: bool,
+    /// Adding and changing comments.
+    pub may_annotate: bool,
+    pub may_fill: bool,
+}
+
+impl Rights {
+    pub const ALL: Self = Self {
+        may_print: true,
+        may_copy: true,
+        may_assemble: true,
+        may_modify: true,
+        may_annotate: true,
+        may_fill: true,
+    };
+
+    /// Nothing is forbidden.
+    pub fn all(self) -> bool {
+        self == Self::ALL
+    }
+
+    /// The translation keys of what is forbidden, for the window that asks for the owner password.
+    pub fn denied(self) -> Vec<&'static str> {
+        [
+            (self.may_print, "unlock.denied.print"),
+            (self.may_copy, "unlock.denied.copy"),
+            (self.may_assemble, "unlock.denied.assemble"),
+            (self.may_modify, "unlock.denied.modify"),
+            (self.may_annotate, "unlock.denied.annotate"),
+            (self.may_fill, "unlock.denied.fill"),
+        ]
+        .into_iter()
+        .filter_map(|(allowed, key)| (!allowed).then_some(key))
+        .collect()
+    }
+}
+
+/// Why a document could not be unlocked with a password; nothing about the document changed.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UnlockError {
+    /// Not the owner password (a user password, or a wrong one, belongs here too).
+    Password,
+    /// The file on disk is not the one that was opened: the document would change under the user.
+    Changed,
+    /// The document is being printed.
+    Printing,
+    Other(PdfError),
 }
 
 /// One entry of the outline (bookmarks) of a document. `page` is 0-based; it is `None` when the
@@ -351,6 +411,13 @@ pub trait PdfBackend {
     /// that is open. Answers the stamp of the file at `to` (#87).
     fn relocate(&mut self, _doc: DocId, _to: &Path) -> Result<edit::Stamp, PdfError> {
         Err(PdfError::NoSuchTarget)
+    }
+
+    /// Opens an open document again with its owner password, in place (#172): the document stays
+    /// as it is (edit session, unsaved changes), only its permissions change. Succeeds only when
+    /// `password` is the owner password; any failure leaves the document untouched.
+    fn unlock(&mut self, _doc: DocId, _password: &str) -> Result<Rights, UnlockError> {
+        Err(UnlockError::Other(PdfError::NoSuchTarget))
     }
 
     /// Forgets the document and frees its memory.
