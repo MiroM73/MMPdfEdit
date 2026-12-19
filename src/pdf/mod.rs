@@ -183,6 +183,7 @@ pub enum UnlockError {
     /// The file on disk is not the one that was opened: the document would change under the user.
     Changed,
     /// The document is being printed.
+    #[cfg_attr(not(windows), allow(dead_code))]
     Printing,
     Other(PdfError),
 }
