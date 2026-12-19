@@ -130,7 +130,7 @@ impl App {
         let can_step = |delta| view::step_spread(page, delta, pages, two, cover) != page;
         let (has_next, has_prev) = (can_step(1), can_step(-1));
         if icon_button(ui, "last_page", has_next, "menu.view.last_page") {
-            self.go_to_page(usize::MAX);
+            self.jump_to_page(usize::MAX);
         }
         if icon_button(ui, "next_page", has_next, "menu.view.next_page") {
             self.go_relative(1);
@@ -151,8 +151,34 @@ impl App {
             self.go_relative(-1);
         }
         if icon_button(ui, "first_page", has_prev, "menu.view.first_page") {
-            self.go_to_page(0);
+            self.jump_to_page(0);
         }
+        // Previous / Next View (#175), always in reach: the same commands as in View → Navigate.
+        ui.separator();
+        let (can_back, can_forward) = self.doc().map_or((false, false), |d| {
+            (
+                d.view.history.can_go_back(),
+                d.view.history.can_go_forward(),
+            )
+        });
+        if self.nav_button(ui, "nav.forward", can_forward) {
+            self.nav_forward();
+        }
+        if self.nav_button(ui, "nav.back", can_back) {
+            self.nav_back();
+        }
+    }
+
+    /// The icon button of a registry command with its shortcut in the tooltip.
+    fn nav_button(&self, ui: &mut egui::Ui, id: &str, enabled: bool) -> bool {
+        let Some(c) = crate::commands::COMMANDS.iter().find(|c| c.id == id) else {
+            return false;
+        };
+        let tip = match crate::shortcuts::of(c) {
+            Some(s) => format!("{} ({})", t!(c.label), ui.ctx().format_shortcut(&s)),
+            None => t!(c.label),
+        };
+        icon_button_with(ui, c.icon, enabled, &tip)
     }
 
     /// The page display button (#157): its face is the icon of the current mode, its menu lists the
@@ -218,7 +244,7 @@ impl App {
                 .doc()
                 .and_then(|d| crate::pagelabels::resolve(&d.pane.labels, &self.page_input));
             if let Some(target) = target {
-                self.go_to_page(target);
+                self.jump_to_page(target);
             }
         }
         if labelled {
@@ -259,6 +285,11 @@ fn text_width(ui: &egui::Ui, text: &str) -> f32 {
 
 /// A small icon button without a frame; `true` when clicked (never when disabled).
 fn icon_button(ui: &mut egui::Ui, icon: &str, enabled: bool, hint_key: &str) -> bool {
+    icon_button_with(ui, icon, enabled, &t!(hint_key))
+}
+
+/// Like `icon_button` with the tooltip text itself.
+fn icon_button_with(ui: &mut egui::Ui, icon: &str, enabled: bool, hint: &str) -> bool {
     let tint = if enabled {
         ui.visuals().text_color()
     } else {
@@ -268,7 +299,7 @@ fn icon_button(ui: &mut egui::Ui, icon: &str, enabled: bool, hint_key: &str) -> 
         return false;
     };
     ui.add_enabled(enabled, egui::Button::image(img).frame(false))
-        .on_hover_text(t!(hint_key))
+        .on_hover_text(hint)
         .clicked()
 }
 

@@ -123,6 +123,7 @@ impl App {
             return;
         }
         let tab = self.tabs.remove(index);
+        self.places_closed(&tab);
         Self::forget_restored(tab.restored);
         if let Some(mut doc) = tab.doc {
             for token in doc.pending.values() {

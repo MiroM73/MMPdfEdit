@@ -130,6 +130,8 @@ pub(in crate::app) struct DocTab {
     pub restored: Option<recover::Restored>,
     /// The file is being moved or renamed (#87).
     pub relocating: bool,
+    /// The tab comes from the last session (it opens where it was, #175).
+    pub from_session: bool,
 }
 
 /// The state of the password form of a tab.
@@ -163,6 +165,7 @@ impl DocTab {
             read_from: None,
             restored: None,
             relocating: false,
+            from_session: false,
         }
     }
 

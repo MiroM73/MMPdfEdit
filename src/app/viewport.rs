@@ -136,6 +136,10 @@ impl App {
             None
         };
         if let Some((page, _, _)) = reveal {
+            // A found text a page or more away is a jump: Previous View leads back (#175).
+            if !presenting && page.abs_diff(doc.view.top.page) >= 1 {
+                doc.record_jump();
+            }
             doc.view.goto = Some(page);
         } else if let Some(p) = place {
             doc.view.goto = Some(p.page.min(doc.pages.len().saturating_sub(1)));
@@ -526,6 +530,16 @@ impl App {
                 0.0
             };
             let id = ui.scope_id().with(("document-track", doc.id, slot));
+            // The place the button went down at (a drag of the handle or a click into the track),
+            // for the record of a long move when it is released (#175).
+            let pressed = ui.input(|i| i.pointer.primary_pressed());
+            if pressed
+                && ui
+                    .input(|i| i.pointer.interact_pos())
+                    .is_some_and(|p| bar.track.contains(p))
+            {
+                doc.view.bar_press = Some(doc.view.top);
+            }
             if let Some(side) = scrolltrack::page_press(ui, id, &bar, corner)
                 && doc.view.jump.is_none()
                 && !doc.pages.is_empty()
@@ -555,6 +569,54 @@ impl App {
                 (top.centre_page, top.centre) = (middle, centre.centre);
             }
             doc.view.top = top;
+        }
+        // The places reached by reading, a long move with the scroll bar and the arrival of a jump
+        // (#175).
+        {
+            let released = ui.input(|i| i.pointer.primary_released());
+            let sig = Some((
+                (percent * 10.0).round() as i32,
+                avail.x.round() as i32,
+                avail.y.round() as i32,
+                view_mode,
+                turn,
+            ));
+            // Zoom, the size of the view, the view mode and Rotate View move the place seen
+            // without the reader moving: no record.
+            let rebased = doc.view.layout_sig != sig;
+            doc.view.layout_sig = sig;
+            let top = doc.view.top;
+            let from_bar = if released {
+                doc.view.bar_press.take()
+            } else {
+                None
+            };
+            let pages = &doc.pages;
+            let height = |p: usize| pages.get(p).map_or(800.0, |s| s.height);
+            let far =
+                |a: &_, b: &_| crate::reading::distance_pages(a, b, height) >= crate::reading::FAR;
+            let long_bar_move = from_bar.filter(|from| !presenting && !rebased && far(from, &top));
+            if let Some(from) = long_bar_move {
+                doc.record_jump_from(from);
+            }
+            if rebased || (doc.view.arriving && (jumped_to.is_some() || long_bar_move.is_some())) {
+                doc.view.arriving = false;
+                doc.view.settled.arrived(top);
+            } else if !presenting {
+                let pages = &doc.pages;
+                let height = |p: usize| pages.get(p).map_or(800.0, |s| s.height);
+                let far = |a: &_, b: &_| {
+                    crate::reading::distance_pages(a, b, height) >= crate::reading::FAR
+                };
+                let seen = doc.view.settled.observe(ui.input(|i| i.time), top, far);
+                if let Some(left) = seen.push {
+                    doc.view.history.jumped(left);
+                }
+                if let Some(wait) = seen.wait {
+                    ui.ctx()
+                        .request_repaint_after(Duration::from_secs_f64(wait + 0.05));
+                }
+            }
         }
         if let Some(target) = jumped_to {
             // A restored place (Back / Forward) shows the page that fills the view, as after

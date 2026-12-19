@@ -169,32 +169,104 @@ pub struct ViewPlace {
     pub centre: (f32, f32),
 }
 
-/// How many places Back keeps.
-pub const MAX_HISTORY: usize = 100;
+impl ViewPlace {
+    /// Practically the same place (the same page, the top of the view within a few points): not
+    /// worth a second entry of the history.
+    pub fn almost(&self, other: &ViewPlace) -> bool {
+        self.page == other.page
+            && (self.y - other.y).abs() < SAME_PLACE
+            && match (self.exact, other.exact) {
+                (Some(a), Some(b)) => {
+                    (a.0 - b.0).abs() < SAME_PLACE && (a.1 - b.1).abs() < SAME_PLACE
+                }
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+/// How close (points) two places must be to count as one.
+const SAME_PLACE: f32 = 4.0;
+
+/// The default number of places a document remembers (Preferences, `Config::view_history_max`).
+pub const DEFAULT_HISTORY: usize = 20;
 
 /// The places the view jumped away from (Back) and back from (Forward), like a web browser.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct History {
     back: Vec<ViewPlace>,
     forward: Vec<ViewPlace>,
+    /// How many places each list keeps; the oldest are dropped first.
+    limit: usize,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self::new(DEFAULT_HISTORY)
+    }
 }
 
 impl History {
-    /// The view jumps away from `from`: it can be returned to; a new jump forgets the way forward.
-    pub fn jumped(&mut self, from: ViewPlace) {
-        if self.back.last() != Some(&from) {
-            self.back.push(from);
-            if self.back.len() > MAX_HISTORY {
-                self.back.remove(0);
+    pub fn new(limit: usize) -> Self {
+        Self {
+            back: Vec::new(),
+            forward: Vec::new(),
+            limit: limit.max(1),
+        }
+    }
+
+    pub fn limit(&self) -> usize {
+        self.limit
+    }
+
+    /// A history with these places (loaded from the store), cut to `limit`.
+    pub fn with_places(limit: usize, back: Vec<ViewPlace>, forward: Vec<ViewPlace>) -> Self {
+        let mut h = Self {
+            back,
+            forward,
+            limit: limit.max(1),
+        };
+        h.trim();
+        h
+    }
+
+    /// Changes the limit; a lower one drops the oldest places at once.
+    pub fn set_limit(&mut self, limit: usize) {
+        let limit = limit.max(1);
+        if limit != self.limit {
+            self.limit = limit;
+            self.trim();
+        }
+    }
+
+    fn trim(&mut self) {
+        for list in [&mut self.back, &mut self.forward] {
+            if list.len() > self.limit {
+                list.drain(..list.len() - self.limit);
             }
         }
+    }
+
+    /// The view jumps away from `from`: it can be returned to; a new jump forgets the way forward.
+    pub fn jumped(&mut self, from: ViewPlace) {
+        self.remember(from);
         self.forward.clear();
+    }
+
+    /// Adds `place` to the places Back leads to (not when it is practically the last one), and
+    /// leaves the way forward alone.
+    pub fn remember(&mut self, place: ViewPlace) {
+        if !self.back.last().is_some_and(|last| last.almost(&place)) {
+            self.back.push(place);
+            self.trim();
+        }
     }
 
     /// Goes back from `here`; returns the place to show.
     pub fn back(&mut self, here: ViewPlace) -> Option<ViewPlace> {
         let to = self.back.pop()?;
         self.forward.push(here);
+        self.trim();
         Some(to)
     }
 
@@ -202,6 +274,7 @@ impl History {
     pub fn forward(&mut self, here: ViewPlace) -> Option<ViewPlace> {
         let to = self.forward.pop()?;
         self.back.push(here);
+        self.trim();
         Some(to)
     }
 
@@ -211,6 +284,11 @@ impl History {
 
     pub fn can_go_forward(&self) -> bool {
         !self.forward.is_empty()
+    }
+
+    /// The places of the two lists, oldest first (for the store).
+    pub fn places(&self) -> (&[ViewPlace], &[ViewPlace]) {
+        (&self.back, &self.forward)
     }
 
     /// The pages changed (deleted, moved, inserted): the remembered places mean nothing now.
@@ -376,8 +454,8 @@ mod tests {
         h.jumped(p(5));
         assert!(!h.can_go_forward());
         // The same place twice in a row is kept once; the list is bounded.
-        let mut h = History::default();
-        for i in 0..MAX_HISTORY + 20 {
+        let mut h = History::new(30);
+        for i in 0..50 {
             h.jumped(p(i));
             h.jumped(p(i));
         }
@@ -387,8 +465,37 @@ mod tests {
             here = to;
             n += 1;
         }
-        assert_eq!(n, MAX_HISTORY);
+        assert_eq!(n, 30);
         assert_eq!(here, p(20));
+    }
+
+    #[test]
+    fn a_lower_limit_drops_the_oldest_places_at_once() {
+        let p = |page| ViewPlace {
+            page,
+            y: 0.0,
+            exact: None,
+            turn: Default::default(),
+            centre_page: page,
+            centre: (0.0, 0.0),
+        };
+        let mut h = History::new(10);
+        for i in 0..10 {
+            h.jumped(p(i));
+        }
+        h.set_limit(3);
+        let (back, _) = h.places();
+        assert_eq!(back, [p(7), p(8), p(9)]);
+        // Places a few points apart are one place; a limit of 0 is 1.
+        let mut q = p(7);
+        q.y = 2.0;
+        assert!(q.almost(&p(7)));
+        q.y = 40.0;
+        assert!(!q.almost(&p(7)));
+        h.jumped(p(9));
+        assert_eq!(h.places().0.len(), 3);
+        h.set_limit(0);
+        assert_eq!(h.places().0, [p(9)]);
     }
 }
 

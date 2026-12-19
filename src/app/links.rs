@@ -133,8 +133,11 @@ impl App {
                 (zoom * 100.0).clamp(view::ZOOM_MIN, view::ZOOM_MAX),
             ));
         }
+        let presenting = self.presenting();
         let Some(doc) = self.doc_mut() else { return };
-        doc.view.history.jumped(doc.view.top);
+        if !presenting {
+            doc.record_jump();
+        }
         let (x, y) = at.unwrap_or((None, None));
         doc.view.goto_place = Some(GotoPlace {
             page,
@@ -148,15 +151,26 @@ impl App {
 
     /// The bookmark / thumbnail panes jump to a page: Back returns from there too.
     pub(in crate::app) fn remember_place(&mut self) {
-        if let Some(doc) = self.doc_mut() {
-            doc.view.history.jumped(doc.view.top);
+        let presenting = self.presenting();
+        if !presenting && let Some(doc) = self.doc_mut() {
+            doc.record_jump();
         }
     }
 
+    /// Previous View (#93, #175). The place the view rested at last is remembered first when the
+    /// reader has moved a page or more on without resting, so Back leads to it and not past it.
     pub(in crate::app) fn nav_back(&mut self) {
         let turn = self.view_turn();
         let Some(doc) = self.doc_mut() else { return };
+        let pages = &doc.pages;
+        let height = |p: usize| pages.get(p).map_or(800.0, |s| s.height);
+        let far =
+            |a: &_, b: &_| crate::reading::distance_pages(a, b, height) >= crate::reading::FAR;
+        if let Some(settled) = doc.view.settled.unrecorded(&doc.view.top, far) {
+            doc.view.history.remember(settled);
+        }
         if let Some(to) = doc.view.history.back(doc.view.top) {
+            doc.view.arriving = true;
             doc.view.goto_place = Some(rotateview::goto_for(to, turn));
         }
     }
@@ -165,6 +179,7 @@ impl App {
         let turn = self.view_turn();
         let Some(doc) = self.doc_mut() else { return };
         if let Some(to) = doc.view.history.forward(doc.view.top) {
+            doc.view.arriving = true;
             doc.view.goto_place = Some(rotateview::goto_for(to, turn));
         }
     }

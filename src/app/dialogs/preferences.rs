@@ -42,6 +42,7 @@ impl PrefCategory {
             Self::Documents => &[
                 "prefs.restore_session",
                 "prefs.single_instance",
+                "prefs.view_history_max",
                 "prefs.sec.links",
                 "prefs.web_links",
                 "prefs.recovery",
@@ -150,6 +151,8 @@ impl App {
                 self.toggle_two_page_cover_chosen();
             }
             PrefEvent::RecoveryOff => self.recovery_turned_off(),
+            PrefEvent::ViewHistoryMax => self.apply_history_limit(),
+            PrefEvent::ClearPlaces => self.clear_places(),
         }
     }
 }
@@ -164,6 +167,10 @@ enum PrefEvent {
     ViewMode(ViewMode),
     TwoPageCover,
     RecoveryOff,
+    /// The number of remembered places changed (#175).
+    ViewHistoryMax,
+    /// The list of recent files was cleared: the remembered positions go too (#175).
+    ClearPlaces,
 }
 
 /// The result of drawing a category: settings changed and the effects to apply.
@@ -283,6 +290,20 @@ fn prefs_documents(ui: &mut egui::Ui, cfg: &mut Config, out: &mut PrefOut) {
             .checkbox(&mut cfg.single_instance, t!("prefs.single_instance"))
             .changed();
         ui.weak(t!("prefs.restart_hint"));
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t!("prefs.view_history_max"));
+            let changed = ui
+                .add(
+                    egui::DragValue::new(&mut cfg.view_history_max)
+                        .range(crate::config::VIEW_HISTORY_RANGE),
+                )
+                .changed();
+            if changed {
+                out.dirty = true;
+                out.events.push(PrefEvent::ViewHistoryMax);
+            }
+        });
+        ui.weak(t!("prefs.view_history_max.hint"));
     });
     section(ui, "prefs.sec.links", |ui| {
         use crate::config::WebLinks;
@@ -372,6 +393,7 @@ fn prefs_documents(ui: &mut egui::Ui, cfg: &mut Config, out: &mut PrefOut) {
         {
             cfg.recent_files.clear();
             out.dirty = true;
+            out.events.push(PrefEvent::ClearPlaces);
         }
     });
 }

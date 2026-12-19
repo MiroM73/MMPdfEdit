@@ -187,6 +187,19 @@ impl App {
         }
     }
 
+    /// First / Last Page and a typed page number (#175): a jump, so the place left is remembered
+    /// for Previous View (not in a presentation, and not when the page is the one shown).
+    pub(in crate::app) fn jump_to_page(&mut self, index: usize) {
+        let presenting = self.presenting();
+        if !presenting && let Some(doc) = self.doc_mut() {
+            let target = index.min(doc.pages.len().saturating_sub(1));
+            if target != doc.view.current {
+                doc.record_jump();
+            }
+        }
+        self.go_to_page(index);
+    }
+
     /// Next / Previous Page: by a page, in the two-page modes by a spread (#112).
     pub(in crate::app) fn go_relative(&mut self, delta: isize) {
         let two = self.view_mode().two_pages();

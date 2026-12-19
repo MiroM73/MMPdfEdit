@@ -153,8 +153,8 @@ impl App {
             }
             Action::NextPage => self.go_relative(1),
             Action::PrevPage => self.go_relative(-1),
-            Action::FirstPage => self.go_to_page(0),
-            Action::LastPage => self.go_to_page(usize::MAX),
+            Action::FirstPage => self.jump_to_page(0),
+            Action::LastPage => self.jump_to_page(usize::MAX),
             Action::NavBack => self.nav_back(),
             Action::NavForward => self.nav_forward(),
             Action::AddBookmark => self.add_bookmark(ctx),

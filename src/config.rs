@@ -88,6 +88,9 @@ pub enum WebLinks {
 pub const DEFAULT_MAX_RECENT_FILES: usize = 15;
 pub const MAX_RECENT_FILES_LIMIT: usize = 100;
 
+/// The range of `Config::view_history_max`.
+pub const VIEW_HISTORY_RANGE: std::ops::RangeInclusive<usize> = 1..=100;
+
 /// The style of each shape tool.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -223,6 +226,8 @@ pub struct Config {
     pub recent_full_path: bool,
     /// Recent Files leaves out files that no longer exist (they stay remembered).
     pub recent_hide_missing: bool,
+    /// How many places Previous / Next View remembers per document (#175); Preferences → Documents.
+    pub view_history_max: usize,
     /// Open the documents of the last session at start.
     pub restore_session: bool,
     /// Opening a PDF while the program runs hands it to the running window as a new tab.
@@ -427,6 +432,7 @@ impl Default for Config {
             max_recent_files: DEFAULT_MAX_RECENT_FILES,
             recent_full_path: false,
             recent_hide_missing: false,
+            view_history_max: crate::pdf::links::DEFAULT_HISTORY,
             restore_session: true,
             single_instance: true,
             separate_windows: true,
@@ -525,6 +531,13 @@ impl Config {
     }
 
     /// Drops the oldest recent files above the limit (also a hand-edited one: at most
+    /// How many places each document remembers, within `VIEW_HISTORY_RANGE` (a hand-edited
+    /// file may hold anything).
+    pub fn view_history_limit(&self) -> usize {
+        self.view_history_max
+            .clamp(*VIEW_HISTORY_RANGE.start(), *VIEW_HISTORY_RANGE.end())
+    }
+
     /// [`MAX_RECENT_FILES_LIMIT`]).
     pub fn trim_recent(&mut self) {
         self.recent_files
@@ -623,6 +636,16 @@ mod tests {
             c.push_recent(&format!("f{i}.pdf"));
         }
         assert_eq!(c.recent_files.len(), MAX_RECENT_FILES_LIMIT);
+    }
+
+    #[test]
+    fn the_number_of_remembered_views_is_kept_in_range() {
+        let c = Config::parse("{}").unwrap();
+        assert_eq!(c.view_history_limit(), 20);
+        let c = Config::parse(r#"{ "view_history_max": 0 }"#).unwrap();
+        assert_eq!(c.view_history_limit(), 1);
+        let c = Config::parse(r#"{ "view_history_max": 99999 }"#).unwrap();
+        assert_eq!(c.view_history_limit(), 100);
     }
 
     #[test]

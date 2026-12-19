@@ -52,6 +52,16 @@ pub(in crate::app) struct ViewState {
     pub top: crate::pdf::links::ViewPlace,
     /// Show this place in the next frame (a link, Back / Forward).
     pub goto_place: Option<crate::app::links::GotoPlace>,
+    /// The place the view rested at last, for the places reached by reading (#175).
+    pub settled: crate::reading::Settled,
+    /// An explicit jump (or Back / Forward, a restored place) is on its way: the place it reaches
+    /// is the settled one, nothing is recorded for it.
+    pub arriving: bool,
+    /// Where the top of the view was when the button went down on the scroll bar (#175).
+    pub bar_press: Option<crate::pdf::links::ViewPlace>,
+    /// What decides the look of the layout in the last frame (zoom, size, mode, turn): a change is
+    /// no move of the reader, the places seen are taken as they are (#175).
+    pub layout_sig: Option<(i32, i32, i32, crate::view::ViewMode, crate::pageview::Turn)>,
 }
 
 impl ViewState {
@@ -84,6 +94,10 @@ impl ViewState {
                 centre: (0.0, 0.0),
             },
             goto_place: None,
+            settled: Default::default(),
+            arriving: false,
+            bar_press: None,
+            layout_sig: None,
         }
     }
 
@@ -99,7 +113,10 @@ impl ViewState {
             sticky: None,
             overscroll: 0.0,
             to_bottom: false,
-            history: Default::default(),
+            history: crate::pdf::links::History::new(self.history.limit()),
+            settled: Default::default(),
+            arriving: false,
+            bar_press: None,
             hover: None,
             hover_pass: 0,
             ..self.clone()
@@ -111,6 +128,8 @@ impl ViewState {
     pub fn renumbered(&mut self, page: impl Fn(usize) -> Option<usize>, count: usize) {
         let last = count.saturating_sub(1);
         self.history.clear();
+        self.settled.reset();
+        self.bar_press = None;
         self.current = page(self.current).unwrap_or(self.current).min(last);
         self.goto = Some(self.current);
         self.goto_point = None;
@@ -145,6 +164,27 @@ pub(in crate::app) struct Split {
 }
 
 impl DocView {
+    /// The places of the view that were not recorded yet and are worth recording are pushed before
+    /// the view jumps away from `from` (#175): the place rested at last (when a page or more away)
+    /// and then `from`. The jump is explicit, so the place it reaches becomes the settled one
+    /// without a record of its own.
+    pub fn record_jump_from(&mut self, from: crate::pdf::links::ViewPlace) {
+        let pages = &self.pages;
+        let height = |p: usize| pages.get(p).map_or(800.0, |s| s.height);
+        let far =
+            |a: &_, b: &_| crate::reading::distance_pages(a, b, height) >= crate::reading::FAR;
+        if let Some(settled) = self.view.settled.unrecorded(&from, far) {
+            self.view.history.jumped(settled);
+        }
+        self.view.history.jumped(from);
+        self.view.arriving = true;
+    }
+
+    /// `record_jump_from` the place the view is at.
+    pub fn record_jump(&mut self) {
+        self.record_jump_from(self.view.top);
+    }
+
     /// Both views (the focused one first).
     pub fn views_mut(&mut self) -> impl Iterator<Item = &mut ViewState> {
         std::iter::once(&mut self.view).chain(self.split.as_mut().map(|s| &mut s.other))

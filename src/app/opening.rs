@@ -8,7 +8,6 @@ use crate::app::document::{DocView, duplicate_tab, file_name, lexical_key, path_
 use crate::app::*;
 use crate::panes::OutlineState;
 use crate::pdf::{DocId, OutlineItem, RenderSpec};
-use crate::view::ZoomMode;
 
 impl App {
     /// Opens a file in a tab (or shows the tab it is already open in). `activate`: show it.
@@ -42,7 +41,7 @@ impl App {
             .retain(|p| lexical_key(Path::new(p)) != key);
         self.cfg.push_recent(&path.to_string_lossy());
         self.cfg_dirty = true;
-        let zoom = ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent);
+        let zoom = self.zoom_for(&path);
         let mut tab = DocTab::new(path, zoom, self.default_view_mode(), page.unwrap_or(0));
         tab.dark = Dark::new(self.cfg.dark_start, self.cfg.dark_keep_images);
         self.tabs.push(tab);
@@ -62,6 +61,7 @@ impl App {
         tab.page = page;
         if let Some(doc) = tab.doc.as_mut() {
             doc.view.goto = Some(page.min(doc.pages.len().saturating_sub(1)));
+            doc.view.arriving = true;
         }
     }
 
@@ -248,6 +248,11 @@ impl App {
             }
             self.tabs[index].canonical = Some(canonical);
         }
+        // The places remembered of the document (#175), before `tab` borrows the tabs.
+        let history = match &result {
+            Ok(info) => self.opening_history(&self.tabs[index], info.pages.len()),
+            Err(_) => Default::default(),
+        };
         let tab = &mut self.tabs[index];
         let name = file_name(&path);
         let error = match result {
@@ -267,7 +272,11 @@ impl App {
                 doc.edit.restored = tab.restored.is_some();
                 if tab.page > 0 {
                     doc.view.goto = Some(tab.page.min(doc.pages.len().saturating_sub(1)));
+                    // Where a document opens is no move of the reader (#175).
+                    doc.view.arriving = true;
                 }
+                doc.view.history = history;
+                tab.from_session = false;
                 tab.doc = Some(doc);
                 tab.password = None;
                 let restored = tab.restored.is_some();

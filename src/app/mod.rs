@@ -30,6 +30,7 @@ mod native_window;
 mod opening;
 mod organize;
 mod page_copy;
+mod placesync;
 mod printing;
 mod quickaccess;
 mod recover;
@@ -190,6 +191,8 @@ pub struct App {
     /// the other processes that open files.
     owns_session: bool,
     session_saved: Session,
+    /// The remembered positions of the documents (#175).
+    places: placesync::PlacesState,
     session_written: Instant,
     /// Tabs were reordered / closed: write the session at once.
     session_structure_changed: bool,
@@ -344,6 +347,7 @@ impl App {
             active: 0,
             owns_session: false,
             session_saved: Session::default(),
+            places: placesync::PlacesState::new(),
             session_written: Instant::now(),
             session_structure_changed: false,
             scroll_to_active_tab: true,
@@ -658,7 +662,7 @@ impl eframe::App for App {
         self.poll_update(&ctx);
         self.poll_folder_find();
         self.save_config(false);
-        let session_pending = self.sync_session();
+        let session_pending = self.sync_session() | self.sync_places();
         self.full_screen_end(&ctx);
         // The last word about the pointer: the bitmaps of the page tools (#141).
         crate::cursors::apply(&ctx, self.cfg.pointer_size_percent);
@@ -672,6 +676,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_config(true);
         self.save_session_at_exit();
+        self.places_at_exit();
         self.recovery_exit();
         crate::diag::info("exit", "clean exit");
     }

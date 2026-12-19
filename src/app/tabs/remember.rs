@@ -72,6 +72,7 @@ impl App {
         ui.separator();
         if ui.button(t!("menu.file.recent_clear")).clicked() {
             self.cfg.recent_files.clear();
+            self.clear_places();
             self.cfg_dirty = true;
             ui.close();
         }
@@ -127,6 +128,7 @@ impl App {
             tab.dark = Dark::from_config(&e.dark);
             tab.turn = Turn::from_config(e.view_turn);
             tab.rtl = e.rtl;
+            tab.from_session = true;
             self.tabs.push(tab);
         }
         let wanted = last
