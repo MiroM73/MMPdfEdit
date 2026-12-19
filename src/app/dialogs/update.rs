@@ -368,15 +368,23 @@ impl App {
 
     /// When to look for a new version (the Updates window and Preferences).
     pub(in crate::app) fn update_when_ui(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            ui.label(t!("update.when"));
-            for when in UpdateCheck::ALL {
-                self.cfg_dirty |= ui
-                    .radio_value(&mut self.cfg.update_when, when, t!(when.label_key()))
-                    .changed();
-            }
-        });
+        self.cfg_dirty |= update_when_row(ui, &mut self.cfg);
     }
+}
+
+/// The choice of when to look for a new version; true when it changed.
+pub(in crate::app) fn update_when_row(ui: &mut egui::Ui, cfg: &mut Config) -> bool {
+    ui.horizontal_wrapped(|ui| {
+        let mut changed = false;
+        ui.label(t!("update.when"));
+        for when in UpdateCheck::ALL {
+            changed |= ui
+                .radio_value(&mut cfg.update_when, when, t!(when.label_key()))
+                .changed();
+        }
+        changed
+    })
+    .inner
 }
 
 /// Release notes as plain lines (headings bold).

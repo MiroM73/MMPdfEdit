@@ -669,25 +669,42 @@ fn preview_one(ui: &mut egui::Ui, kind: CursorKind, percent: u32) {
 }
 
 /// The hand, the cross and the magnifier at their real size on a light and on a dark ground.
+/// The two grounds lie side by side when there is room, else one below the other, and the
+/// pointers inside a ground wrap too (the window may be narrow and the size up to 300 %, #181).
 pub fn preview(ui: &mut egui::Ui, percent: u32) {
-    ui.horizontal(|ui| {
+    const KINDS: [CursorKind; 3] = [
+        CursorKind::OpenHand,
+        CursorKind::CrossIBeam,
+        CursorKind::ZoomIn,
+    ];
+    const MARGIN: f32 = 8.0;
+    let ctx = ui.ctx().clone();
+    let scale = current_scale(&ctx, percent);
+    let side = |kind| f32::from(pixel_size(kind, scale)) / ctx.pixels_per_point();
+    let spacing = ui.spacing().item_spacing;
+    let ground_width = KINDS.iter().map(|k| side(*k)).sum::<f32>()
+        + spacing.x * (KINDS.len() - 1) as f32
+        + 2.0 * MARGIN;
+    let side_by_side = ui.available_width() >= 2.0 * ground_width + spacing.x;
+    let grounds = |ui: &mut egui::Ui| {
         for ground in [egui::Color32::from_gray(235), egui::Color32::from_gray(40)] {
             egui::Frame::new()
                 .fill(ground)
-                .inner_margin(8.0)
+                .inner_margin(MARGIN)
                 .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        for kind in [
-                            CursorKind::OpenHand,
-                            CursorKind::CrossIBeam,
-                            CursorKind::ZoomIn,
-                        ] {
+                    ui.horizontal_wrapped(|ui| {
+                        for kind in KINDS {
                             preview_one(ui, kind, percent);
                         }
                     });
                 });
         }
-    });
+    };
+    if side_by_side {
+        ui.horizontal(grounds);
+    } else {
+        ui.vertical(grounds);
+    }
 }
 
 #[cfg(test)]
