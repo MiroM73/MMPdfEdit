@@ -548,6 +548,7 @@ impl<'a> PdfPageObject<'a> {
 
     #[cfg(any(
         feature = "pdfium_future",
+        feature = "pdfium_8179",
         feature = "pdfium_8125",
         feature = "pdfium_7881",
         feature = "pdfium_7763",
@@ -567,13 +568,14 @@ impl<'a> PdfPageObject<'a> {
             Ok(())
         } else {
             Err(PdfiumError::PdfiumLibraryInternalError(
-                PdfiumInternalError::Unknown,
+                crate::error::PdfiumInternalError::Unknown,
             ))
         }
     }
 
     #[cfg(any(
         feature = "pdfium_future",
+        feature = "pdfium_8179",
         feature = "pdfium_8125",
         feature = "pdfium_7881",
         feature = "pdfium_7763",
@@ -594,13 +596,14 @@ impl<'a> PdfPageObject<'a> {
             Ok(self.bindings().is_true(result))
         } else {
             Err(PdfiumError::PdfiumLibraryInternalError(
-                PdfiumInternalError::Unknown,
+                crate::error::PdfiumInternalError::Unknown,
             ))
         }
     }
 
     #[cfg(any(
         feature = "pdfium_future",
+        feature = "pdfium_8179",
         feature = "pdfium_8125",
         feature = "pdfium_7881",
         feature = "pdfium_7763",
@@ -620,13 +623,14 @@ impl<'a> PdfPageObject<'a> {
             Ok(())
         } else {
             Err(PdfiumError::PdfiumLibraryInternalError(
-                PdfiumInternalError::Unknown,
+                crate::error::PdfiumInternalError::Unknown,
             ))
         }
     }
 
     #[cfg(any(
         feature = "pdfium_future",
+        feature = "pdfium_8179",
         feature = "pdfium_8125",
         feature = "pdfium_7881",
         feature = "pdfium_7763",

@@ -15,3 +15,6 @@ Only `src/`, `Cargo.toml`, `build.rs` and the licence were copied (no `include/`
   thumbnails can show the labels of `/PageLabels` (issue #80).
 - `src/pdf/action/launch.rs`, `src/pdf/action/remote_destination.rs`: `file_path()` added (`FPDFAction_GetFilePath`), so a
   link to another file can name the file (issue #93).
+- `src/pdf/document/page/object.rs`: `is_active()`, `set_active()`, `set_inactive()`, `is_inactive()` are also built for
+  the `pdfium_8179` feature (`pdfium_latest`); upstream's `cfg` list stops at `pdfium_8125`. Dark pages draw a picture alone
+  by switching the other objects off (issue #177).

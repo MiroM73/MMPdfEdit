@@ -17,13 +17,15 @@ use super::PrintId;
 use super::{
     Bitmap, DocId, DocInfo, DocProperties, MAX_OUTLINE_DEPTH, MAX_OUTLINE_ITEMS, OutlineItem,
     PageSize, PdfBackend, PdfError, RenderSpec,
-    dark::{self, Dark},
     edit::{self, EditError, EditInfo, EditOp, Edited, Snapshot, Stamp, file_stamp},
     fileinfo,
     links::{LinkTarget, MAX_PAGE_LINKS, PageLink},
     pictures::{self, PictureCache},
     text::{MAX_PAGE_CHARS, PageText, TextChar, TextDir, TextRect},
 };
+
+#[cfg(test)]
+use super::dark::Dark;
 
 #[path = "pdfium_edit.rs"]
 mod editing;
@@ -382,15 +384,7 @@ impl PdfBackend for PdfiumBackend {
             .map_err(|e| PdfError::Failed(e.to_string()))?;
         let mut rgba = bitmap.as_rgba_bytes();
         if spec.dark.is_on() {
-            let keep = if spec.dark == Dark::KeepImages {
-                let boxes = self
-                    .pictures
-                    .get_or_walk(spec.doc, spec.page, || pictures::picture_boxes(&page));
-                pictures::tile_rects(&page, spec, boxes)
-            } else {
-                Vec::new()
-            };
-            dark::invert_lightness(&mut rgba, t.w, &keep);
+            pictures::dark_tile(&mut self.pictures, &page, spec, &mut rgba);
         }
         drop(page);
         self.trim_caches(spec.doc, spec.page);
@@ -822,6 +816,10 @@ mod reopen_tests;
 #[cfg(test)]
 #[path = "pdfium_dark_tests.rs"]
 mod dark_tests;
+
+#[cfg(test)]
+#[path = "pdfium_dark_picture_tests.rs"]
+mod dark_picture_tests;
 
 #[cfg(test)]
 #[path = "pdfium_links_tests.rs"]

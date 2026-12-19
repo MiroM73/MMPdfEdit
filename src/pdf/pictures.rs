@@ -1,7 +1,13 @@
-//! Where the pictures of a page are, for the dark pages that keep their colours (`dark.rs`).
+//! Where the pictures of a page are and what to do with each, for the dark pages that keep their
+//! colours (`dark.rs`).
 //!
 //! Pictures may sit directly on the page or inside Form XObjects (nested to any depth, e.g. a
 //! stamped letterhead or an imported page). Runs on the worker thread, like all PDFium calls.
+//!
+//! Per page (cached, #35) the walk finds every picture with its box and its place in the object
+//! tree; then each picture is drawn alone once (`picture_render`), classified (`picture_kind`:
+//! photo -> kept, line art / pale background -> inverted like the page) and, when it is opaque
+//! with a white background of its own, its paper mask is made (#177).
 
 use std::collections::HashMap;
 
@@ -9,7 +15,9 @@ use pdfium_render::prelude::*;
 
 use super::{
     DocId, RenderSpec,
-    dark::{self, PixelRect},
+    dark::{self, Dark, PixelRect},
+    picture_kind::{Kind, PaperMask},
+    picture_render::{self, Affine},
 };
 
 /// How deep Form XObjects are followed.
@@ -19,86 +27,222 @@ const MAX_FORM_DEPTH: usize = 16;
 /// multiply quickly. The objects of the page itself are not counted.
 const MAX_FORM_OBJECTS: usize = 100_000;
 
-/// How much the cache holds before it starts again: every page costs one plus its pictures.
+/// How much the cache holds before it starts again: every page costs one plus its pictures plus
+/// one per KiB of paper masks.
 const CACHE_BUDGET: usize = 50_000;
+
+/// A kept opaque picture with at least this many vector paths drawn over it is a part of a
+/// drawing and is inverted like the rest (case 4 of #177). A frame (a path as large as the
+/// picture) does not count.
+const MIXED_MIN_PATHS: usize = 8;
+
+/// A path with at least this share of the picture's area is a frame or a background, not a part
+/// of a drawing over it.
+const FRAME_SHARE: f32 = 0.9;
 
 /// The box around one picture, in the (unrotated) user space of the page.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct PictureBox {
-    left: f32,
-    bottom: f32,
-    right: f32,
-    top: f32,
+    pub(super) left: f32,
+    pub(super) bottom: f32,
+    pub(super) right: f32,
+    pub(super) top: f32,
 }
 
-/// The picture boxes of the pages rendered so far, so the objects of a page are walked once and
+impl PictureBox {
+    fn area(&self) -> f32 {
+        (self.right - self.left).max(0.0) * (self.top - self.bottom).max(0.0)
+    }
+
+    /// The area of the overlap with `other`.
+    fn overlap(&self, other: &PictureBox) -> f32 {
+        let w = self.right.min(other.right) - self.left.max(other.left);
+        let h = self.top.min(other.top) - self.bottom.max(other.bottom);
+        w.max(0.0) * h.max(0.0)
+    }
+}
+
+/// The white background of a picture and where it is, to find it again from the page.
+#[derive(Clone, Debug)]
+pub(super) struct Paper {
+    pub(super) mask: PaperMask,
+    /// Page points -> pixels of the mask.
+    pub(super) to_mask: Affine,
+}
+
+/// One picture of a page.
+#[derive(Clone, Debug)]
+pub(super) struct Picture {
+    pub(super) bounds: PictureBox,
+    /// The place in the object tree: the index in the page, then the indices inside the forms.
+    pub(super) path: Vec<u32>,
+    /// Shown in its own colours. A picture that is not kept is inverted like the page.
+    pub(super) keep: bool,
+    /// The picture could be drawn alone, so it is separated from what is around it exactly;
+    /// otherwise its box is kept as it is (the behaviour before #177).
+    pub(super) exact: bool,
+    pub(super) paper: Option<Paper>,
+}
+
+impl Picture {
+    fn cost(&self) -> usize {
+        1 + self.paper.as_ref().map_or(0, |p| p.mask.bytes() / 1024)
+    }
+}
+
+/// The pictures of the pages rendered so far, so the objects of a page are walked once and
 /// not for every tile. The boxes are in page space: one entry serves every zoom.
 #[derive(Default)]
 pub(super) struct PictureCache {
-    pages: HashMap<(DocId, usize), Vec<PictureBox>>,
+    pages: HashMap<(DocId, usize), Vec<Picture>>,
     cost: usize,
     /// How often a page had to be walked.
     #[cfg(test)]
     pub(super) walks: usize,
 }
 
+fn page_cost(pictures: &[Picture]) -> usize {
+    1 + pictures.iter().map(Picture::cost).sum::<usize>()
+}
+
 impl PictureCache {
-    /// The boxes of `page` of `doc`; `walk` finds them when they are not known yet.
+    /// The pictures of `page` of `doc`; `walk` finds them when they are not known yet.
     pub(super) fn get_or_walk(
         &mut self,
         doc: DocId,
         page: usize,
-        walk: impl FnOnce() -> Vec<PictureBox>,
-    ) -> &[PictureBox] {
+        walk: impl FnOnce() -> Vec<Picture>,
+    ) -> &[Picture] {
         if !self.pages.contains_key(&(doc, page)) {
-            let boxes = walk();
+            let pictures = walk();
             #[cfg(test)]
             {
                 self.walks += 1;
             }
             // Starting again is enough: filling the budget takes thousands of pages, and a page
             // that is dropped costs one more walk.
-            if self.cost + boxes.len() + 1 > CACHE_BUDGET {
+            let cost = page_cost(&pictures);
+            if self.cost + cost > CACHE_BUDGET {
                 self.pages.clear();
                 self.cost = 0;
             }
-            self.cost += boxes.len() + 1;
-            self.pages.insert((doc, page), boxes);
+            self.cost += cost;
+            self.pages.insert((doc, page), pictures);
         }
         &self.pages[&(doc, page)]
+    }
+
+    /// How many cached pictures are drawn alone (not as boxes).
+    #[cfg(test)]
+    pub(super) fn exact_pictures(&self) -> usize {
+        self.pages.values().flatten().filter(|p| p.exact).count()
     }
 
     /// Drops the pages of a document.
     pub(super) fn forget(&mut self, doc: DocId) {
         self.pages.retain(|&(d, _), _| d != doc);
-        self.cost = self.pages.values().map(|b| b.len() + 1).sum();
+        self.cost = self.pages.values().map(|p| page_cost(p)).sum();
     }
 }
 
-/// The pictures of a page.
-pub(super) fn picture_boxes(page: &PdfPage) -> Vec<PictureBox> {
+/// An image object found by the walk.
+struct Found {
+    path: Vec<u32>,
+    seq: u32,
+    bounds: PictureBox,
+}
+
+/// The pictures of a page, each decided: kept or inverted, with its paper.
+pub(super) fn pictures_of(page: &PdfPage) -> Vec<Picture> {
     let mut walk = Walk {
         forms: Vec::new(),
+        path: Vec::new(),
         budget: MAX_FORM_OBJECTS,
-        boxes: Vec::new(),
+        seq: 0,
+        images: Vec::new(),
+        strokes: Vec::new(),
     };
-    for object in page.objects().iter() {
+    for (index, object) in page.objects().iter().enumerate() {
+        walk.path.push(index as u32);
         walk.visit(&object);
+        walk.path.pop();
     }
-    walk.boxes
+    let Walk {
+        images, strokes, ..
+    } = walk;
+    let list: Vec<_> = images.iter().map(|f| (f.path.clone(), f.bounds)).collect();
+    let decided = picture_render::classify_all(page, &list);
+    images
+        .into_iter()
+        .enumerate()
+        .map(|(i, found)| {
+            let mut picture = Picture {
+                bounds: found.bounds,
+                path: found.path,
+                keep: true,
+                exact: false,
+                paper: None,
+            };
+            if let Some(d) = decided.as_ref().and_then(|d| d.get(i)) {
+                picture.exact = true;
+                picture.keep = d.kind == Kind::Keep;
+                // Opaque, and a drawing is made on top of it: a part of an illustration.
+                if picture.keep && d.opaque && drawn_over(&found.bounds, found.seq, &strokes) {
+                    picture.keep = false;
+                }
+                if picture.keep && d.opaque {
+                    picture.paper = d.paper.clone();
+                }
+            }
+            picture
+        })
+        .collect()
+}
+
+/// Whether enough vector paths are drawn over a picture (after it, overlapping it) for it to be a
+/// part of a drawing.
+fn drawn_over(picture: &PictureBox, seq: u32, strokes: &[(u32, PictureBox)]) -> bool {
+    let area = picture.area();
+    if area <= 0.0 {
+        return false;
+    }
+    let count = strokes
+        .iter()
+        .filter(|(s, b)| *s > seq && b.area() < FRAME_SHARE * area && picture.overlap(b) > 0.0)
+        .count();
+    count >= MIXED_MIN_PATHS
 }
 
 struct Walk {
     /// The matrices of the forms around the object being visited, outermost first.
     forms: Vec<PdfMatrix>,
+    /// The indices of the object being visited (see `Picture::path`).
+    path: Vec<u32>,
     budget: usize,
-    boxes: Vec<PictureBox>,
+    /// Counts the objects in drawing order.
+    seq: u32,
+    images: Vec<Found>,
+    /// The vector paths drawn after the first picture (the only ones that can lie over one).
+    strokes: Vec<(u32, PictureBox)>,
 }
 
 impl Walk {
     fn visit(&mut self, object: &PdfPageObject) {
+        self.seq += 1;
         if object.as_image_object().is_some() {
-            self.add(object);
+            if let Some(bounds) = self.page_box(object, true) {
+                self.images.push(Found {
+                    path: self.path.clone(),
+                    seq: self.seq,
+                    bounds,
+                });
+            }
+        } else if object.as_path_object().is_some() {
+            if !self.images.is_empty()
+                && let Some(b) = self.page_box(object, false)
+            {
+                self.strokes.push((self.seq, b));
+            }
         } else if let Some(form) = object.as_x_object_form_object() {
             if self.forms.len() >= MAX_FORM_DEPTH {
                 return;
@@ -111,7 +255,9 @@ impl Walk {
                 }
                 self.budget -= 1;
                 if let Ok(child) = form.get(index) {
+                    self.path.push(index as u32);
                     self.visit(&child);
+                    self.path.pop();
                 }
             }
             self.forms.pop();
@@ -119,9 +265,10 @@ impl Walk {
     }
 
     /// PDFium gives the bounds of an object inside a form in the space of that form, so the
-    /// corners go through the matrices of the forms, innermost first.
-    fn add(&mut self, image: &PdfPageObject) {
-        let Ok(q) = image.bounds() else { return };
+    /// corners go through the matrices of the forms, innermost first. `clip`: a picture is cut to
+    /// its clip paths.
+    fn page_box(&self, image: &PdfPageObject, clip: bool) -> Option<PictureBox> {
+        let q = image.bounds().ok()?;
         let mut corners = [
             (q.x1(), q.y1()),
             (q.x2(), q.y2()),
@@ -131,13 +278,10 @@ impl Walk {
         // What a clip path cuts away is not the picture: a cropped photo keeps only its visible
         // part (#51). The clip is in the space of the bounds, the form's own for an object in a
         // form, and its box includes that of the form's `/BBox`.
-        if let Some(clip) = clip_path_boxes(image) {
+        if clip && let Some(clip) = clip_path_boxes(image) {
             let mut area = corners.map(|c| (c.0.value, c.1.value));
             for rect in clip {
-                match cut(area, rect) {
-                    Some(cut) => area = cut,
-                    None => return,
-                }
+                area = cut(area, rect)?;
             }
             corners = area.map(|c| (PdfPoints::new(c.0), PdfPoints::new(c.1)));
         }
@@ -148,12 +292,12 @@ impl Walk {
         }
         let xs = corners.map(|c| c.0.value);
         let ys = corners.map(|c| c.1.value);
-        self.boxes.push(PictureBox {
+        Some(PictureBox {
             left: xs.into_iter().fold(f32::INFINITY, f32::min),
             bottom: ys.into_iter().fold(f32::INFINITY, f32::min),
             right: xs.into_iter().fold(f32::NEG_INFINITY, f32::max),
             top: ys.into_iter().fold(f32::NEG_INFINITY, f32::max),
-        });
+        })
     }
 }
 
@@ -210,48 +354,81 @@ fn cut(area: [(f32, f32); 4], clip: [f32; 4]) -> Option<[(f32, f32); 4]> {
     (l < r && b < t).then_some([(l, t), (r, t), (r, b), (l, b)])
 }
 
-/// The pictures as rectangles of the tile `spec` asks for (tile pixels). The boxes are converted
-/// by PDFium itself, so the page rotation and box are right.
-pub(super) fn tile_rects(
+/// Night reading of a rendered tile (`rgba`, BGRA turned to RGBA, still as the paper looks):
+/// the lightness is inverted; with `Dark::KeepImages` the pictures to keep are drawn alone on a
+/// transparent background and put back in their own colours over the dark paper, and
+/// what is drawn over them is left alone (#177).
+pub(super) fn dark_tile(
+    cache: &mut PictureCache,
     page: &PdfPage,
     spec: &RenderSpec,
-    boxes: &[PictureBox],
-) -> Vec<PixelRect> {
+    rgba: &mut [u8],
+) {
+    let t = spec.tile;
+    if spec.dark != Dark::KeepImages {
+        dark::invert_lightness(rgba, t.w, &[]);
+        return;
+    }
+    let pictures = cache.get_or_walk(spec.doc, spec.page, || pictures_of(page));
+    let here: Vec<(&Picture, PixelRect)> = pictures
+        .iter()
+        .filter(|p| p.keep)
+        .filter_map(|p| tile_rect(page, spec, &p.bounds).map(|r| (p, r)))
+        .collect();
+    if here.is_empty() {
+        dark::invert_lightness(rgba, t.w, &[]);
+        return;
+    }
+    if here.iter().all(|(p, _)| p.exact) {
+        let paths: Vec<&[u32]> = here.iter().map(|(p, _)| p.path.as_slice()).collect();
+        if let Some(image) = picture_render::render_kept(page, spec, &paths) {
+            let alpha = picture_render::paper_alpha(page, spec, &image, &here);
+            dark::compose_kept(rgba, &image, alpha.as_deref());
+            return;
+        }
+    }
+    // The pictures could not be drawn alone: their boxes are kept as they are.
+    let rects: Vec<PixelRect> = here.iter().map(|(_, r)| *r).collect();
+    dark::invert_lightness(rgba, t.w, &rects);
+}
+
+/// One picture as a rectangle of the tile `spec` asks for (tile pixels); `None` when it is not in
+/// the tile. The box is converted by PDFium itself, so the page rotation and box are right.
+pub(super) fn tile_rect(page: &PdfPage, spec: &RenderSpec, b: &PictureBox) -> Option<PixelRect> {
     // The same size and turn (#113) as the render of the tile.
-    let Ok(config) = super::pdfium::page_config(spec) else {
-        return Vec::new();
-    };
+    let config = super::pdfium::page_config(spec).ok()?;
     let t = spec.tile;
     let pixel = |x: f32, y: f32| {
         page.points_to_pixels(PdfPoints::new(x), PdfPoints::new(y), &config)
             .ok()
     };
-    boxes
-        .iter()
-        .filter_map(|b| {
-            let (ax, ay) = pixel(b.left, b.bottom)?;
-            let (bx, by) = pixel(b.right, b.top)?;
-            let rect = (
-                ax.min(bx) as f32,
-                ay.min(by) as f32,
-                ax.max(bx) as f32,
-                ay.max(by) as f32,
-            );
-            dark::clip_to_tile(rect, t.x, t.y, t.w, t.h)
-        })
-        .collect()
+    let (ax, ay) = pixel(b.left, b.bottom)?;
+    let (bx, by) = pixel(b.right, b.top)?;
+    let rect = (
+        ax.min(bx) as f32,
+        ay.min(by) as f32,
+        ax.max(bx) as f32,
+        ay.max(by) as f32,
+    );
+    dark::clip_to_tile(rect, t.x, t.y, t.w, t.h)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn boxes(n: usize) -> Vec<PictureBox> {
-        let one = PictureBox {
-            left: 0.0,
-            bottom: 0.0,
-            right: 1.0,
-            top: 1.0,
+    fn boxes(n: usize) -> Vec<Picture> {
+        let one = Picture {
+            bounds: PictureBox {
+                left: 0.0,
+                bottom: 0.0,
+                right: 1.0,
+                top: 1.0,
+            },
+            path: vec![0],
+            keep: true,
+            exact: true,
+            paper: None,
         };
         vec![one; n]
     }

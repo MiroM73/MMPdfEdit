@@ -73,15 +73,93 @@ pub struct PixelRect {
     pub y1: u32,
 }
 
+/// The sRGB <-> linear light tables of the contrast floor (built once).
+struct Tables {
+    to_linear: [f32; 256],
+    /// Linear light in 0..=1 sampled at 4096 steps -> sRGB byte.
+    from_linear: [u8; 4096],
+}
+
+fn tables() -> &'static Tables {
+    static TABLES: std::sync::OnceLock<Tables> = std::sync::OnceLock::new();
+    TABLES.get_or_init(|| {
+        let mut to_linear = [0.0f32; 256];
+        for (i, v) in to_linear.iter_mut().enumerate() {
+            let c = i as f32 / 255.0;
+            *v = if c <= 0.04045 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            };
+        }
+        let mut from_linear = [0u8; 4096];
+        for (i, v) in from_linear.iter_mut().enumerate() {
+            let l = i as f32 / 4095.0;
+            let c = if l <= 0.003_130_8 {
+                l * 12.92
+            } else {
+                1.055 * l.powf(1.0 / 2.4) - 0.055
+            };
+            *v = (c * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+        }
+        Tables {
+            to_linear,
+            from_linear,
+        }
+    })
+}
+
+/// Colours whose channels differ by less than this are left to the plain inversion: their
+/// luminance after it is so close to that of the grey they approximate that the contrast floor
+/// would move them by a few levels at most (checked by a test).
+const FLOOR_MIN_CHROMA: i16 = 16;
+
+/// The contrast a colour had on white, at most this much (relative luminance of the lightest
+/// colour that is still asked for: 0.30 is 7 : 1 against black).
+const FLOOR_MAX_LUMINANCE: f32 = 0.30;
+
+/// WCAG relative luminance of three linear channels.
+#[inline]
+fn luminance(r: f32, g: f32, b: f32) -> f32 {
+    0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
 /// Inverts the lightness of one pixel and keeps hue and saturation. In HSL, `L -> 1 - L` leaves
 /// the chroma alone and moves the channels by the same amount, which comes down to
 /// `c' = 1 + c - max - min` for every channel.
+///
+/// Then the contrast floor (issue #177): a saturated dark colour such as pure blue keeps its
+/// lightness and would sit on the black paper with a contrast of 1.4 : 1. The result is made at
+/// least as visible on black as the original colour was on white (at most 7 : 1) by mixing it
+/// towards white in linear light; it is only ever lightened. Greys, white, black, pure red and
+/// pure green come out as before. For saturated colours the function is therefore no longer an
+/// involution.
 #[inline]
 pub fn invert_pixel(r: u8, g: u8, b: u8) -> [u8; 3] {
     let max = i16::from(r.max(g).max(b));
     let min = i16::from(r.min(g).min(b));
     let f = |c: u8| (255 + i16::from(c) - max - min) as u8;
-    [f(r), f(g), f(b)]
+    let inverted = [f(r), f(g), f(b)];
+    if max - min < FLOOR_MIN_CHROMA {
+        return inverted;
+    }
+    let t = tables();
+    let lin = |c: u8| t.to_linear[usize::from(c)];
+    let before = luminance(lin(r), lin(g), lin(b));
+    let (ir, ig, ib) = (lin(inverted[0]), lin(inverted[1]), lin(inverted[2]));
+    let after = luminance(ir, ig, ib);
+    let target = (0.0525 / (before + 0.05) - 0.05).min(FLOOR_MAX_LUMINANCE);
+    if after >= target {
+        return inverted;
+    }
+    // Mixing c -> c + k (1 - c) with the same k for every channel raises the luminance by
+    // k (1 - L), so k is what is missing.
+    let k = (target - after) / (1.0 - after);
+    let out = |l: f32| {
+        let l = l + k * (1.0 - l);
+        t.from_linear[(l * 4095.0 + 0.5).clamp(0.0, 4095.0) as usize]
+    };
+    [out(ir), out(ig), out(ib)]
 }
 
 /// Inverts the lightness of a whole RGBA (or BGRA – the channel order does not matter) bitmap of
@@ -110,17 +188,67 @@ pub fn invert_lightness(rgba: &mut [u8], width: u32, keep: &[PixelRect]) {
             Some((*r, copy))
         })
         .collect();
+    // Neighbouring pixels are mostly equal (paper, flat areas): the last result is remembered.
+    let mut last = ([0u8; 3], invert_pixel(0, 0, 0));
     for px in rgba.as_chunks_mut::<4>().0 {
-        let [r, g, b] = invert_pixel(px[0], px[1], px[2]);
-        px[0] = r;
-        px[1] = g;
-        px[2] = b;
+        let key = [px[0], px[1], px[2]];
+        if key != last.0 {
+            last = (key, invert_pixel(key[0], key[1], key[2]));
+        }
+        [px[0], px[1], px[2]] = last.1;
     }
     for (r, copy) in saved {
         let row = (r.x1 - r.x0) as usize * 4;
         for (i, y) in (r.y0 as usize..r.y1 as usize).enumerate() {
             let at = (y * width + r.x0 as usize) * 4;
             rgba[at..at + row].copy_from_slice(&copy[i * row..(i + 1) * row]);
+        }
+    }
+}
+
+/// How far (per channel) the render of the page may differ from "the picture over bare white
+/// paper" for the pixel to count as bare.
+const BARE_TOLERANCE: u16 = 6;
+
+/// Night reading with the pictures kept (issue #177). `rgba` is the page as it looks on paper,
+/// `image` the pictures drawn alone on a transparent background (same size, straight alpha),
+/// `alpha` optionally the alpha of the pictures with the white background taken away (never more
+/// than the alpha of `image`). Per pixel, with `a` the alpha of the picture, `I` its colour and
+/// `inv` the inversion of the page:
+/// - no picture: `inv(page)`;
+/// - nothing but bare paper under the picture (the page equals `a I + (1 - a) white`): `a I`,
+///   the picture over the black paper, so a soft shadow or an edge leaves no light halo;
+/// - something drawn over the picture (text, a drawing): `a page + (1 - a) inv(page)`, so text
+///   over an opaque picture keeps its own colours and stays readable on it.
+#[allow(clippy::chunks_exact_to_as_chunks)]
+pub fn compose_kept(rgba: &mut [u8], image: &[u8], alpha: Option<&[u8]>) {
+    let mut last = ([0u8; 3], invert_pixel(0, 0, 0));
+    for (i, (px, im)) in rgba
+        .chunks_exact_mut(4)
+        .zip(image.chunks_exact(4))
+        .enumerate()
+    {
+        let key = [px[0], px[1], px[2]];
+        if key != last.0 {
+            last = (key, invert_pixel(key[0], key[1], key[2]));
+        }
+        let inv = last.1;
+        let own = u16::from(im[3]);
+        if own == 0 {
+            [px[0], px[1], px[2]] = inv;
+            continue;
+        }
+        let a = alpha.map_or(own, |al| u16::from(al[i]));
+        let bare = (0..3).all(|c| {
+            let expected = (own * u16::from(im[c]) + (255 - own) * 255 + 127) / 255;
+            u16::from(key[c]).abs_diff(expected) <= BARE_TOLERANCE
+        });
+        for c in 0..3 {
+            px[c] = if bare {
+                ((a * u16::from(im[c]) + 127) / 255) as u8
+            } else {
+                ((a * u16::from(key[c]) + (255 - a) * u16::from(inv[c]) + 127) / 255) as u8
+            };
         }
     }
 }
@@ -162,10 +290,121 @@ mod tests {
         // A light red becomes a dark red, the order of the channels stays.
         let [r, g, b] = invert_pixel(255, 200, 200);
         assert!(r > g && g == b && r < 100, "{r} {g} {b}");
-        // Applying it twice gives the original back (up to nothing: it is an involution).
-        for c in [(10, 120, 240), (200, 30, 90), (1, 2, 3)] {
+        // Pure green keeps its lightness too and is bright enough on black.
+        assert_eq!(invert_pixel(0, 255, 0), [0, 255, 0]);
+        // Colours that already have enough contrast are not an involution any more only where
+        // the floor lifts them (see below); one with a small chroma still is.
+        for c in [(10, 20, 24), (200, 190, 205), (1, 2, 3)] {
             let once = invert_pixel(c.0, c.1, c.2);
             assert_eq!(invert_pixel(once[0], once[1], once[2]), [c.0, c.1, c.2]);
+        }
+    }
+
+    /// WCAG relative luminance of an sRGB pixel.
+    fn lum(c: [u8; 3]) -> f32 {
+        let t = tables();
+        luminance(
+            t.to_linear[usize::from(c[0])],
+            t.to_linear[usize::from(c[1])],
+            t.to_linear[usize::from(c[2])],
+        )
+    }
+
+    /// Contrast of an sRGB colour against `other_lum`.
+    fn contrast(c: [u8; 3], other_lum: f32) -> f32 {
+        let l = lum(c);
+        (l.max(other_lum) + 0.05) / (l.min(other_lum) + 0.05)
+    }
+
+    #[test]
+    fn dark_blue_is_readable_on_black() {
+        // Issue #177 case 1: the blue of the Python shell stayed at 1.4 : 1.
+        for blue in [(0, 0, 255), (0, 0, 200), (30, 30, 180)] {
+            let out = invert_pixel(blue.0, blue.1, blue.2);
+            assert!(
+                contrast(out, 0.0) >= 4.5,
+                "{blue:?} -> {out:?}: {}",
+                contrast(out, 0.0)
+            );
+            assert!(out[2] > out[0], "hue kept: {out:?}");
+        }
+        // Red and green already have enough contrast and are left alone.
+        assert_eq!(invert_pixel(255, 0, 0), [255, 0, 0]);
+        assert_eq!(invert_pixel(0, 255, 0), [0, 255, 0]);
+        // Greys are exactly as before.
+        for v in 0..=255u8 {
+            assert_eq!(invert_pixel(v, v, v), [255 - v; 3]);
+        }
+    }
+
+    #[test]
+    fn the_floor_only_lightens_and_the_skipped_chroma_is_harmless() {
+        // Sampled over the whole cube: never darker than the plain inversion (by luminance), the
+        // contrast on black reaches what the colour had on white (at most 7 : 1, with a little
+        // slack for the 8-bit rounding), and colours below the chroma limit move by a few levels at
+        // most when the floor is forced on them.
+        let mut worst_unmet = 0.0f32;
+        for r in (0..=255u16).step_by(5) {
+            for g in (0..=255u16).step_by(5) {
+                for b in (0..=255u16).step_by(5) {
+                    let (r, g, b) = (r as u8, g as u8, b as u8);
+                    let max = i16::from(r.max(g).max(b));
+                    let min = i16::from(r.min(g).min(b));
+                    let plain = [r, g, b].map(|c| (255 + i16::from(c) - max - min) as u8);
+                    let out = invert_pixel(r, g, b);
+                    assert!(lum(out) + 0.002 >= lum(plain), "{r},{g},{b}");
+                    let wanted = (contrast([r, g, b], 1.0)).min(7.0);
+                    let got = contrast(out, 0.0);
+                    worst_unmet = worst_unmet.max(wanted - got);
+                    if max - min < FLOOR_MIN_CHROMA {
+                        // What the floor would have done to it.
+                        let want_l = (0.0525 / (lum([r, g, b]) + 0.05) - 0.05).min(0.3);
+                        let lift = (want_l - lum(plain)).max(0.0);
+                        assert!(lift < 0.015, "{r},{g},{b}: skipped but lift {lift}");
+                    }
+                }
+            }
+        }
+        assert!(worst_unmet < 0.35, "worst shortfall {worst_unmet}");
+    }
+
+    /// Timing of the whole-tile inversion (`cargo test --release -- --ignored dark_speed --nocapture`).
+    #[test]
+    #[ignore]
+    fn dark_speed() {
+        let mut state = 12345u32;
+        let mut noise = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 24) as u8
+        };
+        let n = 1024 * 1024;
+        let mut page = vec![255u8; n * 4];
+        // Text-like page: a few coloured rows on white.
+        for y in (0..1024).step_by(16) {
+            for x in 0..1024 {
+                let i = (y * 1024 + x) * 4;
+                page[i..i + 3].copy_from_slice(&[0, 0, 160]);
+            }
+        }
+        let mut photo: Vec<u8> = (0..n * 4).map(|_| noise()).collect();
+        for (name, buf) in [("page", &mut page), ("noise", &mut photo)] {
+            let t = std::time::Instant::now();
+            for _ in 0..10 {
+                invert_lightness(buf, 1024, &[]);
+            }
+            eprintln!("{name}: {:?} per 1024x1024 tile", t.elapsed() / 10);
+            // The plain HSL inversion without the contrast floor, as it was before #177.
+            let t = std::time::Instant::now();
+            for _ in 0..10 {
+                for px in buf.as_chunks_mut::<4>().0 {
+                    let max = i16::from(px[0].max(px[1]).max(px[2]));
+                    let min = i16::from(px[0].min(px[1]).min(px[2]));
+                    for c in &mut px[..3] {
+                        *c = (255 + i16::from(*c) - max - min) as u8;
+                    }
+                }
+            }
+            eprintln!("{name}: {:?} per tile, plain inversion", t.elapsed() / 10);
         }
     }
 

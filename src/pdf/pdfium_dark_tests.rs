@@ -3,6 +3,7 @@
 use super::tests::write_temp;
 use super::*;
 use crate::pdf::Tile;
+use crate::pdf::dark::Dark;
 
 /// A light pink picture on the left half of a 200 x 100 page; page 2 is the same rotated.
 const IMAGE_PDF: &str = "%PDF-1.4
@@ -204,6 +205,12 @@ fn dark_pages_keep_the_pictures_inside_forms() {
         assert_eq!(px(&b, 103, 50), black, "{what}: paper");
     }
     let turned = render(1, 100, 200);
+    // The pictures in the forms were drawn alone, not kept as boxes (#177).
+    assert_eq!(
+        backend.pictures.exact_pictures(),
+        3,
+        "isolated in nested forms"
+    );
     assert_eq!(px(&turned, 50, 50), pink, "rotated page: picture");
     assert_eq!(px(&turned, 50, 150), black, "rotated page: paper");
 }
