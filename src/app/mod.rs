@@ -36,6 +36,7 @@ mod recover;
 mod ribbon;
 mod rotateview;
 mod saving;
+mod scrolltrack;
 mod search;
 mod selection;
 mod shapebar;

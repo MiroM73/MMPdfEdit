@@ -323,6 +323,13 @@ impl App {
             focused,
             slot,
         };
+        // A press on the track beside the handle turns a page (#174): the bar must look the same
+        // hovered or not, because the areas over the track take the hover from it.
+        let scroll_style = ui.spacing().scroll;
+        let outer = ui.available_rect_before_wrap();
+        if !presenting {
+            scrolltrack::track_style(&mut ui.spacing_mut().scroll);
+        }
         let out = area.show_viewport(ui, |ui, viewport| {
             // A drag scrolls the view (the scroll area takes it); a click is the tool's.
             let sense = if tool.drag_scrolls() {
@@ -498,7 +505,39 @@ impl App {
             shown_page = layout.most_visible(viewport.min.y, viewport.max.y);
             in_view = layout.visible(viewport.min.y, viewport.max.y);
         });
+        ui.spacing_mut().scroll = scroll_style;
         doc.view.scroll = out.state.clamped_offset();
+        if !presenting
+            && let Some(bar) = scrolltrack::vertical_bar(
+                outer,
+                ui.clip_rect().max.x,
+                out.inner_rect,
+                out.content_size.y,
+                doc.view.scroll.y,
+                &scrolltrack::Metrics::of(&scroll_style),
+            )
+        {
+            // The corner of the horizontal bar stays its own.
+            let corner = if out.content_size.x > out.inner_rect.width() {
+                scroll_style.bar_width + 2.0 * scroll_style.bar_outer_margin
+            } else {
+                0.0
+            };
+            let id = ui.scope_id().with(("document-track", doc.id, slot));
+            if let Some(side) = scrolltrack::page_press(ui, id, &bar, corner)
+                && doc.view.jump.is_none()
+                && !doc.pages.is_empty()
+            {
+                // The same step as Next / Previous Page (`go_relative`).
+                let from = doc.view.goto.unwrap_or(doc.view.current);
+                let target =
+                    view::step_spread(from, side.delta(), doc.pages.len(), two_pages, cover);
+                if target != from {
+                    doc.view.goto = Some(target);
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
         // Where the top of the view is, for Back (#93).
         let top_page = layout.page_at(doc.view.scroll.y);
         if let Some(prect) = layout.page_rect(top_page) {
