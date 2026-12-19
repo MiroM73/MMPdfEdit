@@ -279,6 +279,69 @@ fn an_opaque_photo_on_white_loses_only_its_background() {
     assert!(is_dark(px(&b, 150, 50)), "paper beside the picture");
 }
 
+/// PDFium draws a picture on whole pixels, so one at a fractional place reaches a pixel over its
+/// box. No white line may be left there (the parrot of the book of #177).
+#[test]
+fn a_white_background_leaves_no_line_at_the_edge_of_the_picture() {
+    let _engine = lock_engine();
+    let (pixels, _) = photo_on_white();
+    let objects = vec![rgb_image(5, 40, 40, &pixels, None)];
+    let mut lines = Vec::new();
+    for (i, (x, y, side)) in [
+        (20.0, 20.0, 100.0),
+        (20.3, 20.7, 99.5),
+        (20.49, 20.51, 99.02),
+        (20.9, 20.1, 98.3),
+        (33.37, 21.63, 87.77),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let content = format!("q {side} 0 0 {side} {x} {y} cm /Im0 Do Q");
+        let doc = pdf(
+            "0 0 200 140",
+            "",
+            "/XObject<</Im0 5 0 R>>",
+            &content,
+            &objects,
+        );
+        let Some(mut rig) = open_rig(&format!("edge{i}"), &doc) else {
+            return;
+        };
+        for (w, h) in [
+            (200u32, 140u32),
+            (246, 172),
+            (315, 220),
+            (333, 233),
+            (500, 350),
+        ] {
+            let b = rig.whole((w, h), Dark::KeepImages);
+            let zoom = w as f32 / 200.0;
+            // The object starts 8 texels inside the picture: the 3 at its edge are background.
+            let inset = side / 40.0 * 3.0;
+            let (l, r) = ((x + inset) * zoom, (x + side - inset) * zoom);
+            let (top, bottom) = (
+                (140.0 - y - side + inset) * zoom,
+                (140.0 - y - inset) * zoom,
+            );
+            for py in 0..h as usize {
+                for px_ in 0..w as usize {
+                    let (fx, fy) = (px_ as f32, py as f32);
+                    let inside = fx > l && fx < r && fy > top && fy < bottom;
+                    if !inside && !is_dark(px(&b, px_, py)) {
+                        lines.push((i, w, px_, py));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        lines.is_empty(),
+        "{} light pixels, first {:?}",
+        lines.len(),
+        &lines[..lines.len().min(5)]
+    );
+}
 /// Black text over an opaque kept picture stays black (readable on it); the same text over bare
 /// paper is inverted (light on the dark paper). Text over the transparent part of a soft masked
 /// picture is inverted too.

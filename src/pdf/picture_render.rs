@@ -353,9 +353,13 @@ pub(super) fn classify_all(
     Some(out)
 }
 
+/// How far (tile pixels) a picture can reach over its box: PDFium draws it on whole pixels.
+const EDGE_REACH: u32 = 2;
+
 /// The alpha of the drawn pictures `image` (tile size) with the white background of the pictures
 /// that have one taken away: where the mask of a picture says paper and the pixel itself is
-/// white. `None` when no picture here has a background.
+/// white. The pixels just outside the box go by the nearest edge of the mask, otherwise a white
+/// line is left there. `None` when no picture here has a background.
 #[allow(clippy::chunks_exact_to_as_chunks)]
 pub(super) fn paper_alpha(
     page: &PdfPage,
@@ -376,10 +380,18 @@ pub(super) fn paper_alpha(
             continue;
         };
         let to_mask = tile_to_page.then(&paper.to_mask);
-        for y in rect.y0 as usize..rect.y1 as usize {
-            for x in rect.x0 as usize..rect.x1 as usize {
+        let xs = rect.x0.saturating_sub(EDGE_REACH)..(rect.x1 + EDGE_REACH).min(t.w);
+        let ys = rect.y0.saturating_sub(EDGE_REACH)..(rect.y1 + EDGE_REACH).min(t.h);
+        let (right, bottom) = (
+            i64::from(paper.mask.width) - 1,
+            i64::from(paper.mask.height) - 1,
+        );
+        for y in ys.start as usize..ys.end as usize {
+            for x in xs.start as usize..xs.end as usize {
                 let (mx, my) = to_mask.apply(x as f64 + 0.5, y as f64 + 0.5);
-                if !paper.mask.get(mx.floor() as i64, my.floor() as i64) {
+                let mx = (mx.floor() as i64).clamp(0, right);
+                let my = (my.floor() as i64).clamp(0, bottom);
+                if !paper.mask.get(mx, my) {
                     continue;
                 }
                 let i = y * width + x;

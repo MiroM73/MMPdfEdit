@@ -570,6 +570,8 @@ HDC printing and page handles).
   kept; mostly white or transparent ones with few colours (line art, screenshots of text, pale backgrounds) are
   inverted like the page; so is an opaque picture with 8 or more paths drawn over it (a part of an illustration). An
   opaque kept picture with a white edge gets a `PaperMask` (flood fill from the edge) that turns its background dark.
+  PDFium draws a picture on whole pixels, so it can reach over its box: `paper_alpha` also covers 2 px around the box
+  with the nearest edge of the mask, otherwise a white line stays there.
   Limits: a grey photo on white counts as line art, a turned picture gets no paper mask, strips of one scan are judged one by one.
 - **Fallback:** pages with over 60 000 objects or 200 pictures, or when PDFium refuses, keep the box of every picture as it is:
   the boxes are turned into pixel rectangles of the tile with PDFium's own page -> device conversion and their
