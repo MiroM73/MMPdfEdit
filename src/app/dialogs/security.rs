@@ -191,7 +191,7 @@ fn password_row(ui: &mut egui::Ui, label: String, text: &mut String, epoch: u32,
         egui::TextEdit::singleline(text)
             .id_salt((id, epoch))
             .password(true)
-            .desired_width(240.0),
+            .desired_width(uizoom::px(ui.ctx(), 240.0)),
     );
     ui.end_row();
 }

@@ -31,12 +31,23 @@ impl App {
         }
     }
 
-    /// The zooms of the settings: at the start and when Preferences changes one.
+    /// The zooms of the settings, at the start.
     pub(in crate::app) fn apply_zoom_settings(&self, ctx: &egui::Context) {
-        let set = |part, value: Option<f32>| uizoom::set_zoom(ctx, part, value.unwrap_or(1.0));
-        set(Part::Interface, self.cfg.zoom_interface);
-        set(Part::Pane, self.cfg.zoom_pane);
-        set(Part::Windows, self.cfg.zoom_windows);
+        for part in [Part::Interface, Part::Pane, Part::Windows] {
+            self.apply_zoom_setting(ctx, part);
+        }
+    }
+
+    /// The zoom of the settings for one part: Preferences changed it. The other parts keep the
+    /// zoom the wheel gave them.
+    pub(in crate::app) fn apply_zoom_setting(&self, ctx: &egui::Context, part: Part) {
+        let value = match part {
+            Part::Document => return,
+            Part::Interface => self.cfg.zoom_interface,
+            Part::Pane => self.cfg.zoom_pane,
+            Part::Windows => self.cfg.zoom_windows,
+        };
+        uizoom::set_zoom(ctx, part, value.unwrap_or(1.0));
     }
 
     /// The zoom a new document starts with when the settings say so (`None` = the last zoom used).

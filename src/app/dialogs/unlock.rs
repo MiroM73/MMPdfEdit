@@ -215,7 +215,7 @@ fn unlock_ui(
             egui::TextEdit::singleline(&mut dlg.password)
                 .id_salt(("unlock_password", dlg.epoch))
                 .password(true)
-                .desired_width(220.0),
+                .desired_width(uizoom::px(ui.ctx(), 220.0)),
         );
         if dlg.focus && !busy {
             dlg.focus = false;

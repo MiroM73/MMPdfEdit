@@ -162,7 +162,7 @@ impl App {
             PrefEvent::RecoveryOff => self.recovery_turned_off(),
             PrefEvent::ViewHistoryMax => self.apply_history_limit(),
             PrefEvent::ClearPlaces => self.clear_places(),
-            PrefEvent::Zoom => self.apply_zoom_settings(ctx),
+            PrefEvent::Zoom(part) => self.apply_zoom_setting(ctx, part),
         }
     }
 }
@@ -182,7 +182,7 @@ enum PrefEvent {
     /// The list of recent files was cleared: the remembered positions go too (#175).
     ClearPlaces,
     /// A start zoom of the interface, the left pane or the windows changed (#176).
-    Zoom,
+    Zoom(uizoom::Part),
 }
 
 /// The result of drawing a category: settings changed and the effects to apply.
@@ -512,17 +512,20 @@ fn prefs_page_display(ui: &mut egui::Ui, cfg: &mut Config, out: &mut PrefOut) {
 /// Default or a value) and the zoom of the documents the program has no zoom for.
 fn prefs_zoom(ui: &mut egui::Ui, cfg: &mut Config, out: &mut PrefOut) {
     section(ui, "prefs.sec.zoom", |ui| {
-        let mut changed = false;
-        for (key, value) in [
-            ("prefs.zoom_interface", &mut cfg.zoom_interface),
-            ("prefs.zoom_pane", &mut cfg.zoom_pane),
-            ("prefs.zoom_windows", &mut cfg.zoom_windows),
+        use uizoom::Part;
+        for (key, part, value) in [
+            (
+                "prefs.zoom_interface",
+                Part::Interface,
+                &mut cfg.zoom_interface,
+            ),
+            ("prefs.zoom_pane", Part::Pane, &mut cfg.zoom_pane),
+            ("prefs.zoom_windows", Part::Windows, &mut cfg.zoom_windows),
         ] {
-            changed |= zoom_row(ui, &t!(key), value);
-        }
-        if changed {
-            out.dirty = true;
-            out.events.push(PrefEvent::Zoom);
+            if zoom_row(ui, &t!(key), value) {
+                out.dirty = true;
+                out.events.push(PrefEvent::Zoom(part));
+            }
         }
         // New documents: Default (the last zoom used), Fit Page, Fit Width or a percentage.
         ui.horizontal_wrapped(|ui| {

@@ -228,7 +228,7 @@ impl App {
 
 fn edit_row(ui: &mut egui::Ui, label: &str, value: &mut String) {
     ui.label(egui::RichText::new(label).weak());
-    ui.add(egui::TextEdit::singleline(value).desired_width(260.0));
+    ui.add(egui::TextEdit::singleline(value).desired_width(uizoom::px(ui.ctx(), 260.0)));
     ui.end_row();
 }
 
