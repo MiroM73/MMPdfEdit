@@ -177,8 +177,8 @@ Highest risk of the roadmap: a wrong redaction or signature is worse than none.
 |-------|-------|------|----------|---------|--------|
 | 1 | #109 | Show and verify digital signatures | CMS verification (crate or CryptoAPI), revisions after signing | yes – crate vs Win32, PAdES level | done |
 | 2 | #108 | Redaction | content-stream rewriting, rasterise what cannot be rewritten, **never** an incremental save, verify afterwards | **yes – whole design first** | open |
-| 3 | #111 | Sanitize document | checklist over the cleaned-copy path (#60) and #91 | no | open (needs #91) |
-| 4 | #110 | Sign a document | incremental update with reserved `/Contents` and `/ByteRange`, CNG signing | **yes – whole flow** | open (needs #109) |
+| 3 | #111 | Sanitize document | checklist over the cleaned-copy path (#60) and #91 | no | open |
+| 4 | #110 | Sign a document | incremental update with reserved `/Contents` and `/ByteRange`, CNG signing | **yes – whole flow** | open |
 
 Follow-up of #109: #173 (open the signed version, better comparison of revisions, time stamps).
 
@@ -236,6 +236,18 @@ Moved here from phase 10 by the owner (2026-12-17): the program is built for one
 | 1 | #130 | Move a tab into its own window (detach / attach, Move to New Window) and New Window for the same document (from #114) | one process with several OS windows: per-window state in a `WindowState` (one instance first, no behaviour change), then Move to New Window, then drag out / in; keys per window; session per window | **yes – process model, step 1 estimate** | open |
 
 Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it), #145 (Merge carries links, form fields and page labels), #146 (Insert / Replace Pages ignore the permissions of the source file; done 2026-12-18), #166 (offer the owner password of such a source file).
+
+## Reading comfort (outside the phases)
+Found by the owner while reading (2026-12-19), done before the rest of phase 9. Released as patch versions.
+
+| Batch | Issue | What | Approach | Plan first | Status |
+|-------|-------|------|----------|------------|--------|
+| A | #174 | Scroll bar: a click beside the handle moves by one page | own press areas over the track of the `ScrollArea` | no | open |
+| A | #177 | Dark pages: unreadable or unnatural pictures, white boxes | contrast floor of the inversion; pictures rendered alone for their transparency | yes | open |
+| A | #178 | Mouse pointers as large as the system ones, size in Preferences | scale the drawn shapes | no | open |
+| B | #175 | Remember positions and the zoom of every document | `History` limit, a file of its own in the settings folder | no | open |
+| B | #172 | Enter the owner password of an open document | reopen with the password, permissions again | yes | open |
+| C | #176 | Zoom of the interface, the left pane and the windows | text zoom of MM PortLens in `ToolWindow`; after #175 | yes | open |
 
 ## Later / ideas (no issue yet)
 - Accessibility: document language, tag check, reading order, read aloud (Windows speech); accessibility of the program itself.
