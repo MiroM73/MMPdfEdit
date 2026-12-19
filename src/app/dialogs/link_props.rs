@@ -150,7 +150,8 @@ impl App {
                     Kind::File => {
                         ui.horizontal(|ui| {
                             ui.add(
-                                egui::TextEdit::singleline(&mut state.file).desired_width(300.0),
+                                egui::TextEdit::singleline(&mut state.file)
+                                    .desired_width(uizoom::px(ui.ctx(), 300.0)),
                             );
                             browse = ui.button(t!("link.props_browse")).clicked();
                         });

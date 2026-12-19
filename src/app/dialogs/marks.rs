@@ -556,7 +556,7 @@ fn preset_row(
     ui.horizontal(|ui| {
         ui.label(t!("marks.preset"));
         egui::ComboBox::from_id_salt("mark_preset")
-            .width(140.0)
+            .width(uizoom::px(ui.ctx(), 140.0))
             .selected_text(dlg.preset.as_str())
             .show_ui(ui, |ui| {
                 for preset in own.clone() {
@@ -571,7 +571,7 @@ fn preset_row(
             });
         ui.add(
             egui::TextEdit::singleline(&mut dlg.preset)
-                .desired_width(120.0)
+                .desired_width(uizoom::px(ui.ctx(), 120.0))
                 .hint_text(t!("marks.preset.name")),
         );
         let named = !dlg.preset.trim().is_empty();
@@ -605,7 +605,7 @@ fn header_footer(ui: &mut egui::Ui, settings: &mut MarkSettings) {
         .show(ui, |ui| {
             for (i, text) in settings.texts.iter_mut().enumerate() {
                 ui.label(place_name(i));
-                ui.add(egui::TextEdit::singleline(text).desired_width(320.0));
+                ui.add(egui::TextEdit::singleline(text).desired_width(uizoom::px(ui.ctx(), 320.0)));
                 ui.end_row();
             }
             ui.label(t!("marks.first_page"));
@@ -695,7 +695,7 @@ fn look_fields(ui: &mut egui::Ui, dlg: &mut MarksDialog, shown: &Shown) {
                     .find(|f| f.0 == shown.font)
                     .map_or(shown.font, |f| &f.1);
                 egui::ComboBox::from_id_salt("mark_font")
-                    .width(220.0)
+                    .width(uizoom::px(ui.ctx(), 220.0))
                     .height(300.0)
                     .selected_text(label)
                     .show_ui(ui, |ui| {

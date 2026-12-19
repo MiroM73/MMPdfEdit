@@ -30,11 +30,13 @@ pub struct Row {
     pub top: f32,
     /// Height of the picture; the label and the gap come below it.
     pub thumb_height: f32,
+    /// The label and the gap below the picture (they scale with the zoom of the pane).
+    pub below: f32,
 }
 
 impl Row {
     pub fn height(&self) -> f32 {
-        self.thumb_height + LABEL_HEIGHT + GAP
+        self.thumb_height + self.below
     }
 }
 
@@ -42,6 +44,8 @@ impl Row {
 pub struct ThumbLayout {
     pub rows: Vec<Row>,
     pub total: f32,
+    /// The gap between two rows.
+    pub gap: f32,
 }
 
 impl ThumbLayout {
@@ -53,13 +57,17 @@ impl ThumbLayout {
     }
 }
 
-/// The width of a thumbnail (points) in a pane `available` points wide: a multiple of `STEP`.
-pub fn thumb_width(available: f32) -> f32 {
-    (((available - 2.0 * MARGIN) / STEP).floor() * STEP).max(MIN_WIDTH)
+/// The width of a thumbnail (points) in a pane `available` points wide at the zoom `zoom` of the
+/// pane: a multiple of the step.
+pub fn thumb_width(available: f32, zoom: f32) -> f32 {
+    let step = STEP * zoom;
+    (((available - 2.0 * MARGIN * zoom) / step).floor() * step).max(MIN_WIDTH * zoom)
 }
 
-/// The rows of all pages for thumbnails `width` points wide (the page shape is kept).
-pub fn layout(pages: &[PageSize], width: f32) -> ThumbLayout {
+/// The rows of all pages for thumbnails `width` points wide (the page shape is kept) with the
+/// label and the gap at the zoom `zoom`.
+pub fn layout(pages: &[PageSize], width: f32, zoom: f32) -> ThumbLayout {
+    let below = (LABEL_HEIGHT + GAP) * zoom;
     let mut rows = Vec::with_capacity(pages.len());
     let mut top = 0.0;
     for p in pages {
@@ -68,11 +76,19 @@ pub fn layout(pages: &[PageSize], width: f32) -> ThumbLayout {
         } else {
             width
         };
-        let row = Row { top, thumb_height };
+        let row = Row {
+            top,
+            thumb_height,
+            below,
+        };
         top += row.height();
         rows.push(row);
     }
-    ThumbLayout { rows, total: top }
+    ThumbLayout {
+        rows,
+        total: top,
+        gap: GAP * zoom,
+    }
 }
 
 /// The request for the thumbnail of `page`: the whole page `width_px` x `height_px` big.
@@ -119,10 +135,11 @@ impl SidePane for Thumbnails {
         let printing = *printing;
         let (doc, current) = (*doc, *current_page);
         let available = ui.available_width();
-        let width = thumb_width(available);
+        let zoom = crate::app::zoom_of_pane(ui.ctx());
+        let width = thumb_width(available, zoom);
         let ppp = ui.ctx().pixels_per_point();
         let width_px = (width * ppp).round() as u32;
-        let layout = layout(pages, width);
+        let layout = layout(pages, width, zoom);
         keep_one_size(state, width_px);
 
         let mut go_to = None;
@@ -271,22 +288,23 @@ fn drag_page(
     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
     // At the top or the bottom of the pane the list moves.
     let view = ui.clip_rect();
-    let edge = 28.0;
+    let zoom = crate::app::zoom_of_pane(ui.ctx());
+    let edge = 28.0 * zoom;
     if pointer.y < view.min.y + edge {
-        ui.scroll_with_delta(egui::vec2(0.0, 14.0));
+        ui.scroll_with_delta(egui::vec2(0.0, 14.0 * zoom));
     } else if pointer.y > view.max.y - edge {
-        ui.scroll_with_delta(egui::vec2(0.0, -14.0));
+        ui.scroll_with_delta(egui::vec2(0.0, -14.0 * zoom));
     }
     ui.ctx().request_repaint();
     let to = drop_index(&layout.rows, pointer.y - area.min.y);
     // Dropped onto its own place nothing changes: no line, no move.
     state.moved(pages, to)?;
     let line_y = match layout.rows.get(to) {
-        Some(row) => row.top - GAP / 2.0,
+        Some(row) => row.top - layout.gap / 2.0,
         None => layout
             .rows
             .last()
-            .map_or(0.0, |row| row.top + row.height() - GAP / 2.0),
+            .map_or(0.0, |row| row.top + row.height() - layout.gap / 2.0),
     };
     let y = area.min.y + line_y;
     let stroke = egui::Stroke::new(3.0, ui.visuals().selection.stroke.color);
@@ -416,6 +434,7 @@ fn paint_thumb(
     (current, picked): (bool, bool),
     response: &egui::Response,
 ) {
+    let zoom = crate::app::zoom_of_pane(ui.ctx());
     let painter = ui.painter();
     if picked {
         let fill = ui.visuals().selection.bg_fill.gamma_multiply(0.5);
@@ -444,7 +463,7 @@ fn paint_thumb(
             picture.center(),
             egui::Align2::CENTER_CENTER,
             t!("pane.thumb_failed"),
-            egui::FontId::proportional(11.0),
+            egui::FontId::proportional(11.0 * zoom),
             egui::Color32::GRAY,
         );
     }
@@ -463,10 +482,10 @@ fn paint_thumb(
         visuals.text_color()
     };
     painter.text(
-        egui::pos2(cell.center().x, picture.max.y + 3.0),
+        egui::pos2(cell.center().x, picture.max.y + 3.0 * zoom),
         egui::Align2::CENTER_TOP,
         crate::pagelabels::label(&state.labels, page),
-        egui::FontId::proportional(11.0),
+        egui::FontId::proportional(11.0 * zoom),
         color,
     );
     if response.hovered() {
@@ -487,7 +506,7 @@ mod tests {
 
     #[test]
     fn a_drop_goes_before_the_row_whose_upper_half_it_is_in() {
-        let rows = layout(&[page(100.0, 100.0); 3], 100.0).rows;
+        let rows = layout(&[page(100.0, 100.0); 3], 100.0, 1.0).rows;
         let middle = |i: usize| rows[i].top + rows[i].height() / 2.0;
         assert_eq!(drop_index(&rows, -5.0), 0);
         assert_eq!(drop_index(&rows, middle(0) - 1.0), 0);
@@ -500,10 +519,22 @@ mod tests {
 
     #[test]
     fn the_width_is_a_multiple_of_the_step_with_a_minimum() {
-        assert_eq!(thumb_width(190.0), 160.0);
-        assert_eq!(thumb_width(200.0), 176.0);
-        assert_eq!(thumb_width(203.9), 176.0);
-        assert_eq!(thumb_width(10.0), MIN_WIDTH);
+        assert_eq!(thumb_width(190.0, 1.0), 160.0);
+        // At double zoom everything is twice as large: the same thumbnail in a pane twice as wide.
+        assert_eq!(thumb_width(380.0, 2.0), 320.0);
+        assert_eq!(thumb_width(200.0, 1.0), 176.0);
+        assert_eq!(thumb_width(203.9, 1.0), 176.0);
+        assert_eq!(thumb_width(10.0, 1.0), MIN_WIDTH);
+    }
+
+    #[test]
+    fn label_and_gap_scale_with_the_zoom_of_the_pane() {
+        let one = layout(&[page(100.0, 100.0); 2], 100.0, 1.0);
+        let two = layout(&[page(100.0, 100.0); 2], 200.0, 2.0);
+        assert_eq!(two.rows[0].height(), 2.0 * one.rows[0].height());
+        assert_eq!(two.total, 2.0 * one.total);
+        assert_eq!(two.gap, 2.0 * one.gap);
+        assert_eq!(drop_index(&two.rows, two.rows[1].top + 1.0), 1);
     }
 
     #[test]
@@ -511,6 +542,7 @@ mod tests {
         let l = layout(
             &[page(100.0, 200.0), page(200.0, 100.0), page(0.0, 0.0)],
             100.0,
+            1.0,
         );
         assert_eq!(l.rows[0].thumb_height, 200.0);
         assert_eq!(l.rows[1].thumb_height, 50.0);
@@ -524,13 +556,13 @@ mod tests {
             l.rows[2].top + 100.0 + LABEL_HEIGHT + GAP,
             "the content ends with the last row"
         );
-        assert!(layout(&[], 100.0).rows.is_empty());
+        assert!(layout(&[], 100.0, 1.0).rows.is_empty());
     }
 
     #[test]
     fn only_the_rows_in_view_are_visible() {
         // Ten equal rows, each 100 + 16 + 8 = 124 points high.
-        let l = layout(&[page(100.0, 100.0); 10], 100.0);
+        let l = layout(&[page(100.0, 100.0); 10], 100.0, 1.0);
         assert_eq!(l.visible(0.0, 10.0), 0..1);
         assert_eq!(
             l.visible(0.0, 124.0),
@@ -541,7 +573,7 @@ mod tests {
         assert_eq!(l.visible(124.0, 300.0), 1..3);
         assert_eq!(l.visible(5000.0, 6000.0), 10..10, "below the end: nothing");
         assert_eq!(l.visible(0.0, 100000.0), 0..10);
-        assert_eq!(layout(&[], 100.0).visible(0.0, 100.0), 0..0);
+        assert_eq!(layout(&[], 100.0, 1.0).visible(0.0, 100.0), 0..0);
     }
 
     #[test]

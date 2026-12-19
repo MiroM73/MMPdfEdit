@@ -44,14 +44,14 @@ impl PlacesState {
 
 impl App {
     /// The zoom a document the user opens starts with: the one it was closed with when the store
-    /// knows it, otherwise the last zoom used. The only place that decides it (#176 changes the
-    /// fallback).
+    /// knows it, otherwise the zoom set for new documents (#176) or the last zoom used. The only
+    /// place that decides it.
     pub(in crate::app) fn zoom_for(&self, path: &Path) -> ZoomMode {
         let key = lexical_key(path);
-        self.places
-            .store
-            .get(&key)
-            .map_or_else(|| self.last_zoom(), Entry::zoom)
+        self.places.store.get(&key).map_or_else(
+            || self.new_document_zoom().unwrap_or_else(|| self.last_zoom()),
+            Entry::zoom,
+        )
     }
 
     fn last_zoom(&self) -> ZoomMode {

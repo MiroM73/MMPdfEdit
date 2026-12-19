@@ -264,7 +264,7 @@ fn replace_ui(ui: &mut egui::Ui, dlg: &mut ReplaceDialog, keep: &mut bool) -> Op
                 !busy,
                 egui::TextEdit::singleline(&mut dlg.target_text)
                     .hint_text(t!("replace.targets.hint"))
-                    .desired_width(200.0),
+                    .desired_width(uizoom::px(ui.ctx(), 200.0)),
             );
             ui.end_row();
 
@@ -289,7 +289,7 @@ fn replace_ui(ui: &mut egui::Ui, dlg: &mut ReplaceDialog, keep: &mut bool) -> Op
                 !busy,
                 egui::TextEdit::singleline(&mut dlg.source_text)
                     .hint_text(t!("replace.source.hint"))
-                    .desired_width(200.0),
+                    .desired_width(uizoom::px(ui.ctx(), 200.0)),
             );
             ui.end_row();
 
@@ -300,7 +300,7 @@ fn replace_ui(ui: &mut egui::Ui, dlg: &mut ReplaceDialog, keep: &mut bool) -> Op
                     egui::TextEdit::singleline(&mut dlg.password)
                         .id_salt(("replace_password", dlg.password_epoch))
                         .password(true)
-                        .desired_width(200.0),
+                        .desired_width(uizoom::px(ui.ctx(), 200.0)),
                 );
                 if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     request = Some(Request::Replace);

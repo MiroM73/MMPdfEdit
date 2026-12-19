@@ -53,7 +53,16 @@ impl PrefCategory {
                 "prefs.recent_hide_missing",
                 "prefs.clear_recent",
             ],
-            Self::PageDisplay => &["prefs.view_mode", "prefs.tile_cache", "prefs.pointer_size"],
+            Self::PageDisplay => &[
+                "prefs.view_mode",
+                "prefs.tile_cache",
+                "prefs.pointer_size",
+                "prefs.sec.zoom",
+                "prefs.zoom_interface",
+                "prefs.zoom_pane",
+                "prefs.zoom_windows",
+                "prefs.zoom_new",
+            ],
         }
     }
 
@@ -93,7 +102,7 @@ impl App {
         let mut out = PrefOut::default();
         ui.horizontal_top(|ui| {
             ui.allocate_ui_with_layout(
-                egui::vec2(190.0, height),
+                egui::vec2(uizoom::px(ui.ctx(), 190.0), height),
                 egui::Layout::top_down(egui::Align::Min),
                 |ui| {
                     ui.add(
@@ -111,7 +120,7 @@ impl App {
                         let width = ui.available_width();
                         if ui
                             .add_sized(
-                                [width, 26.0],
+                                [width, uizoom::px(ui.ctx(), 26.0)],
                                 egui::Button::selectable(selected, t!(cat.label())),
                             )
                             .clicked()
@@ -153,6 +162,7 @@ impl App {
             PrefEvent::RecoveryOff => self.recovery_turned_off(),
             PrefEvent::ViewHistoryMax => self.apply_history_limit(),
             PrefEvent::ClearPlaces => self.clear_places(),
+            PrefEvent::Zoom => self.apply_zoom_settings(ctx),
         }
     }
 }
@@ -171,6 +181,8 @@ enum PrefEvent {
     ViewHistoryMax,
     /// The list of recent files was cleared: the remembered positions go too (#175).
     ClearPlaces,
+    /// A start zoom of the interface, the left pane or the windows changed (#176).
+    Zoom,
 }
 
 /// The result of drawing a category: settings changed and the effects to apply.
@@ -349,7 +361,7 @@ fn prefs_documents(ui: &mut egui::Ui, cfg: &mut Config, out: &mut PrefOut) {
                 .add(
                     egui::TextEdit::singleline(&mut cfg.comment_author)
                         .hint_text(t!("prefs.comment_author.empty"))
-                        .desired_width(240.0),
+                        .desired_width(uizoom::px(ui.ctx(), 240.0)),
                 )
                 .changed();
         });
@@ -493,6 +505,77 @@ fn prefs_page_display(ui: &mut egui::Ui, cfg: &mut Config, out: &mut PrefOut) {
         crate::cursors::preview(ui, cfg.pointer_size_percent);
         ui.weak(t!("prefs.pointer_size.hint"));
     });
+    prefs_zoom(ui, cfg, out);
+}
+
+/// The section Zoom (#176): the start zoom of the interface, the left pane and the windows (each
+/// Default or a value) and the zoom of the documents the program has no zoom for.
+fn prefs_zoom(ui: &mut egui::Ui, cfg: &mut Config, out: &mut PrefOut) {
+    section(ui, "prefs.sec.zoom", |ui| {
+        let mut changed = false;
+        for (key, value) in [
+            ("prefs.zoom_interface", &mut cfg.zoom_interface),
+            ("prefs.zoom_pane", &mut cfg.zoom_pane),
+            ("prefs.zoom_windows", &mut cfg.zoom_windows),
+        ] {
+            changed |= zoom_row(ui, &t!(key), value);
+        }
+        if changed {
+            out.dirty = true;
+            out.events.push(PrefEvent::Zoom);
+        }
+        // New documents: Default (the last zoom used), Fit Page, Fit Width or a percentage.
+        ui.horizontal_wrapped(|ui| {
+            ui.label(t!("prefs.zoom_new"));
+            let before = cfg.zoom_new_mode.clone();
+            for (mode, key) in [
+                ("", "prefs.zoom_default"),
+                ("fit_page", "menu.view.fit_page"),
+                ("fit_width", "menu.view.fit_width"),
+                ("percent", "prefs.zoom_value"),
+            ] {
+                ui.radio_value(&mut cfg.zoom_new_mode, mode.to_owned(), t!(key));
+            }
+            let percent = ui.add_enabled(
+                cfg.zoom_new_mode == "percent",
+                egui::DragValue::new(&mut cfg.zoom_new_percent)
+                    .range(crate::view::ZOOM_MIN..=crate::view::ZOOM_MAX)
+                    .speed(1.0)
+                    .max_decimals(0)
+                    .suffix(" %"),
+            );
+            out.dirty |= percent.changed() || cfg.zoom_new_mode != before;
+        });
+        ui.weak(t!("prefs.zoom.hint"));
+    });
+}
+
+/// One row of the start zoom of a part: Default or a percentage. Whether it changed.
+fn zoom_row(ui: &mut egui::Ui, label: &str, value: &mut Option<f32>) -> bool {
+    let mut changed = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.label(label);
+        let mut set = value.is_some();
+        let before = set;
+        ui.radio_value(&mut set, false, t!("prefs.zoom_default"));
+        ui.radio_value(&mut set, true, t!("prefs.zoom_value"));
+        let mut percent = value.map_or(100.0, |z| (z * 100.0).round());
+        let edited = ui
+            .add_enabled(
+                set,
+                egui::DragValue::new(&mut percent)
+                    .range(50.0..=300.0)
+                    .speed(1.0)
+                    .max_decimals(0)
+                    .suffix(" %"),
+            )
+            .changed();
+        if set != before || edited {
+            *value = set.then_some(percent / 100.0);
+            changed = true;
+        }
+    });
+    changed
 }
 
 /// A titled group of settings.

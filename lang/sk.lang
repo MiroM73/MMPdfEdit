@@ -158,6 +158,14 @@ prefs.tile_cache.hint = Platí pre dokumenty otvorené nabudúce. Viac pamäte z
 prefs.pointer_size = Veľkosť ukazovateľov ruka, kríž a lupa:
 prefs.pointer_size.reset = 100 %
 prefs.pointer_size.hint = Ukazovatele, ktoré program kreslí sám nad stranou. Veľkosť sa vzťahuje na ukazovatele Windows a sleduje veľkosť ukazovateľa nastavenú vo Windows (Nastavenia, Zjednodušenie ovládania, Ukazovateľ myši); tam sa nastavujú aj ostatné ukazovatele (šípka, text, odkazy, zmena veľkosti).
+prefs.sec.zoom = Priblíženie
+prefs.zoom_interface = Rozhranie (pás kariet, karty, stavový riadok):
+prefs.zoom_pane = Ľavý panel:
+prefs.zoom_windows = Okná:
+prefs.zoom_new = Nové dokumenty:
+prefs.zoom_default = Predvolené
+prefs.zoom_value = Hodnota
+prefs.zoom.hint = Počiatočné priblíženie rozhrania, ľavého panela a samostatných okien (predvolené je 100 %); použije sa pri každom spustení. Ctrl + koliesko myši alebo Ctrl + Plus / Mínus / 0 nad niektorou časťou zmení zatiaľ len túto časť; nad stranou priblížia dokument. Nové dokumenty sú tie, pre ktoré program ešte nemá uložené priblíženie (predvolené: naposledy použité).
 prefs.presentation_advance = Prezentácia otočí stranu každých:
 prefs.presentation_advance.hint = 0 = strana sa otáča iba klávesom alebo kliknutím. Časovač sa zastaví na poslednej strane.
 group.panes = Panely

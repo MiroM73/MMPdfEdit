@@ -349,6 +349,7 @@ impl SidePane for Bookmarks {
         // `show_rows` adds the spacing between rows itself; a row made with `ui.horizontal` is at
         // least `interact_size.y` high, so that is the height it has to be given (else the
         // scroll bar and the rows drift apart in a long outline).
+        let zoom = crate::app::zoom_of_pane(ui.ctx());
         let row_height = ui
             .text_style_height(&egui::TextStyle::Body)
             .max(ui.spacing().interact_size.y);
@@ -383,17 +384,17 @@ impl SidePane for Bookmarks {
             for row in &rows[range] {
                 let background = ui.painter().add(egui::Shape::Noop);
                 let line = ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    ui.add_space(row.depth as f32 * INDENT);
+                    ui.spacing_mut().item_spacing.x = 2.0 * zoom;
+                    ui.add_space(row.depth as f32 * INDENT * zoom);
                     if row.has_children {
                         let icon = if row.open { "next_page" } else { "next_tab" };
-                        if let Some(img) = crate::icons::image(icon, ARROW, tint)
+                        if let Some(img) = crate::icons::image(icon, ARROW * zoom, tint)
                             && ui.add(egui::Button::image(img).frame(false)).clicked()
                         {
                             toggle = Some(row.id);
                         }
                     } else {
-                        ui.add_space(ARROW + ui.spacing().button_padding.x * 2.0);
+                        ui.add_space(ARROW * zoom + ui.spacing().button_padding.x * 2.0);
                     }
                     if let Some(r) = rename.as_mut().filter(|r| r.id == row.id) {
                         let mut output = egui::TextEdit::singleline(&mut r.text)

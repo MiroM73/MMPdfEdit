@@ -466,7 +466,7 @@ fn row_ui(
             ui.add(
                 egui::TextEdit::singleline(&mut row.range)
                     .hint_text(t!("merge.all_pages"))
-                    .desired_width(160.0),
+                    .desired_width(uizoom::px(ui.ctx(), 160.0)),
             );
             if unsaved.contains(&lexical_key(&row.path)) {
                 ui.colored_label(ui.visuals().warn_fg_color, t!("merge.unsaved"));
@@ -478,7 +478,7 @@ fn row_ui(
                 egui::TextEdit::singleline(&mut row.password)
                     .password(true)
                     .hint_text(t!("merge.password"))
-                    .desired_width(160.0),
+                    .desired_width(uizoom::px(ui.ctx(), 160.0)),
             );
             let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             if ui.button(t!("merge.unlock")).clicked() || enter {

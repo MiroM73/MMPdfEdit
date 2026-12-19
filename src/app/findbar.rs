@@ -27,7 +27,7 @@ impl App {
         ui.horizontal(|ui| {
             let field = egui::TextEdit::singleline(&mut self.find_input)
                 .hint_text(t!("find.placeholder"))
-                .desired_width(220.0);
+                .desired_width(uizoom::px(ui.ctx(), 220.0));
             let response = ui.add(field);
             if std::mem::take(&mut self.find_focus) {
                 response.request_focus();
@@ -70,7 +70,7 @@ impl App {
                 (true, "next_page", "find.next"),
             ] {
                 let tint = ui.visuals().text_color();
-                if let Some(img) = crate::icons::image(icon, 14.0, tint)
+                if let Some(img) = crate::icons::image(icon, uizoom::px(ui.ctx(), 14.0), tint)
                     && ui
                         .add(egui::Button::image(img))
                         .on_hover_text(t!(key))
@@ -120,7 +120,7 @@ impl App {
         };
         egui::ComboBox::from_id_salt("find_scope")
             .selected_text(t!(key(self.cfg.find_scope)))
-            .width(170.0)
+            .width(uizoom::px(ui.ctx(), 170.0))
             .show_ui(ui, |ui| {
                 for scope in [FindScope::Document, FindScope::AllOpen, FindScope::Folder] {
                     if ui
@@ -144,7 +144,7 @@ impl App {
             ui.label(t!("find.folder"));
             let field = egui::TextEdit::singleline(&mut self.cfg.find_folder)
                 .hint_text(t!("find.folder_hint"))
-                .desired_width(360.0);
+                .desired_width(uizoom::px(ui.ctx(), 360.0));
             if ui.add(field).changed() {
                 self.cfg_dirty = true;
             }
@@ -182,14 +182,14 @@ impl App {
             FindScope::AllOpen if self.find_all.started => {
                 ui.label(self.find_all_summary());
                 if self.find_all.running() {
-                    ui.add(egui::Spinner::new().size(14.0));
+                    ui.add(egui::Spinner::new().size(uizoom::px(ui.ctx(), 14.0)));
                 }
                 return;
             }
             FindScope::Folder if self.folder_find.phase != crate::app::folderfind::Phase::Idle => {
                 ui.label(self.folder_summary());
                 if self.folder_find.active() {
-                    ui.add(egui::Spinner::new().size(14.0));
+                    ui.add(egui::Spinner::new().size(uizoom::px(ui.ctx(), 14.0)));
                 }
                 return;
             }
@@ -221,7 +221,7 @@ impl App {
         };
         ui.label(text + &limit_notes(find.limited, find.cut_pages));
         if find.running {
-            ui.add(egui::Spinner::new().size(14.0));
+            ui.add(egui::Spinner::new().size(uizoom::px(ui.ctx(), 14.0)));
         }
     }
 }

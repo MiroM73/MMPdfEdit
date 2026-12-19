@@ -22,6 +22,11 @@ use crate::t;
 /// Indent of a reply (points).
 const INDENT: f32 = 14.0;
 
+/// `v` points at the zoom of the pane.
+fn uizoom_px(ui: &egui::Ui, v: f32) -> f32 {
+    v * crate::app::zoom_of_pane(ui.ctx())
+}
+
 pub struct Comments {
     /// The comment field of this annotation was asked for (Edit): focus it once it is shown.
     focus: Option<AnnotKey>,
@@ -338,7 +343,7 @@ impl SidePane for Comments {
                 for row in &rows {
                     if page != Some(row.page) {
                         page = Some(row.page);
-                        ui.add_space(4.0);
+                        ui.add_space(uizoom_px(ui, 4.0));
                         ui.strong(t!("comments.page", page = row.page + 1));
                     }
                     let picked = ctx.edit.picked() == Some(row.key);
@@ -390,13 +395,18 @@ impl Comments {
         };
         let frame = egui::Frame::new()
             .fill(fill)
-            .inner_margin(egui::Margin::symmetric(4, 2))
+            .inner_margin(egui::Margin::symmetric(
+                uizoom_px(ui, 4.0).round() as i8,
+                uizoom_px(ui, 2.0).round() as i8,
+            ))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    ui.add_space(row.depth as f32 * INDENT);
-                    let (rect, _) =
-                        ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
+                    ui.add_space(row.depth as f32 * INDENT * crate::app::zoom_of_pane(ui.ctx()));
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(uizoom_px(ui, 10.0), uizoom_px(ui, 10.0)),
+                        egui::Sense::hover(),
+                    );
                     match row.annot.color() {
                         Some(c) => ui.painter().rect_filled(rect, 2.0, color32(c)),
                         None => ui.painter().rect_stroke(
@@ -421,7 +431,9 @@ impl Comments {
                 let comment = row.annot.comment();
                 if !picked && !comment.trim().is_empty() {
                     ui.horizontal(|ui| {
-                        ui.add_space(row.depth as f32 * INDENT + 14.0);
+                        ui.add_space(
+                            (row.depth as f32 * INDENT + 14.0) * crate::app::zoom_of_pane(ui.ctx()),
+                        );
                         ui.add(egui::Label::new(comment).wrap().truncate());
                     });
                 }
@@ -500,8 +512,10 @@ impl Comments {
             if recolorable(&row.annot, row.access) {
                 for color in COLORS {
                     let current = row.annot.color() == Some(color);
-                    let (rect, response) =
-                        ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::click());
+                    let (rect, response) = ui.allocate_exact_size(
+                        egui::vec2(uizoom_px(ui, 14.0), uizoom_px(ui, 14.0)),
+                        egui::Sense::click(),
+                    );
                     ui.painter().rect_filled(rect, 2.0, color32(color));
                     if current {
                         let stroke = egui::Stroke::new(2.0, ui.visuals().strong_text_color());

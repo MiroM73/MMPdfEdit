@@ -134,8 +134,16 @@ pub struct Config {
     pub theme: String,
     /// Language code of the user interface; empty = the language of the operating system.
     pub language: String,
-    /// UI zoom factor (Ctrl + plus / minus).
-    pub ui_zoom: f32,
+    /// The zoom the interface, the left pane and the separate windows start with (`None` =
+    /// Default = 100 %), applied at every start; a zoom changed with the wheel or the keys is not
+    /// saved (#176).
+    pub zoom_interface: Option<f32>,
+    pub zoom_pane: Option<f32>,
+    pub zoom_windows: Option<f32>,
+    /// The zoom of a document the program knows nothing about: "" = Default (the last zoom used),
+    /// "fit_page", "fit_width" or "percent" (with `zoom_new_percent`).
+    pub zoom_new_mode: String,
+    pub zoom_new_percent: f32,
     /// Memory the undo history of the edits may use, in MB (oldest entries are dropped first).
     pub undo_budget_mb: u32,
     /// The view mode a new document starts with (the last one chosen): continuous scrolling (true)
@@ -382,7 +390,11 @@ impl Default for Config {
         Self {
             theme: "system".into(),
             language: String::new(),
-            ui_zoom: 1.0,
+            zoom_interface: None,
+            zoom_pane: None,
+            zoom_windows: None,
+            zoom_new_mode: String::new(),
+            zoom_new_percent: 100.0,
             undo_budget_mb: 256,
             view_continuous: true,
             view_two_pages: false,
@@ -585,11 +597,21 @@ mod tests {
     fn partial_file_gets_defaults() {
         let cfg = Config::parse(r#"{ "theme": "dark" }"#).unwrap();
         assert_eq!(cfg.theme, "dark");
-        assert_eq!(cfg.ui_zoom, 1.0);
+        assert_eq!(cfg.zoom_interface, None);
+        assert_eq!(cfg.zoom_new_mode, "");
         assert_eq!(cfg.undo_budget_mb, 256);
         // An old file without the pointer size gets 100 %, not 0 (#178).
         assert_eq!(cfg.pointer_size_percent, 100);
         assert_eq!(Config::parse("{}").unwrap(), Config::default());
+    }
+
+    /// The zoom of the interface used to be one value that carried over (#176): an old file with
+    /// it still loads, and the value is not used.
+    #[test]
+    fn an_old_file_with_ui_zoom_loads() {
+        let cfg = Config::parse(r#"{ "ui_zoom": 1.5, "zoom_pane": 1.25 }"#).unwrap();
+        assert_eq!(cfg.zoom_interface, None);
+        assert_eq!(cfg.zoom_pane, Some(1.25));
     }
 
     #[test]

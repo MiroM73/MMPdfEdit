@@ -260,7 +260,7 @@ fn number_ui(
                 );
                 egui::ComboBox::from_id_salt(("number_style", at))
                     .selected_text(style_name(row.style))
-                    .width(110.0)
+                    .width(uizoom::px(ui.ctx(), 110.0))
                     .show_ui(ui, |ui| {
                         for style in STYLES {
                             ui.selectable_value(&mut row.style, style, style_name(style));

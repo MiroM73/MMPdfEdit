@@ -9,8 +9,17 @@ use crate::panes::{PaneAction, PaneContext};
 /// Width of the strip of pane buttons and the size of their icons (points).
 const STRIP_WIDTH: f32 = 36.0;
 const STRIP_ICON: f32 = 20.0;
-/// How wide the pane may get (points).
+/// How wide the pane may get (points, unzoomed).
 const PANE_WIDTH_RANGE: std::ops::RangeInclusive<f32> = 120.0..=600.0;
+
+/// The least and the largest width of the pane at `zoom` in a window `window` wide: the range
+/// scaled, but never more than 70 % of the window (the pages need room), and never less than the
+/// smallest.
+fn pane_width_range(zoom: f32, window: f32) -> (f32, f32) {
+    let min = PANE_WIDTH_RANGE.start() * zoom;
+    let max = (PANE_WIDTH_RANGE.end() * zoom).min(window * 0.7).max(min);
+    (min, max)
+}
 /// How many thumbnail requests may be waiting in the worker at once.
 const MAX_PENDING_THUMBS: usize = 16;
 
@@ -22,10 +31,14 @@ impl App {
         if self.doc().is_none() {
             return;
         }
+        let ctx = ui.ctx().clone();
+        let zoom = uizoom::zoom(&ctx, uizoom::Part::Pane);
         egui::Panel::left("side_pane_strip")
             .resizable(false)
-            .exact_size(STRIP_WIDTH)
-            .show(ui, |ui| self.pane_strip(ui));
+            .exact_size(STRIP_WIDTH * zoom)
+            .show(ui, |ui| {
+                uizoom::with_zoom(ui, uizoom::Part::Pane, |ui| self.pane_strip(ui))
+            });
         if !self.cfg.side_pane_visible {
             // Nobody looks at thumbnails: what is waiting for the worker is not needed.
             if let Some(doc) = self.doc_mut() {
@@ -33,16 +46,29 @@ impl App {
             }
             return;
         }
-        let shown = egui::Panel::left("side_pane")
-            .resizable(true)
-            .default_size(self.cfg.side_pane_width)
-            .size_range(PANE_WIDTH_RANGE)
-            .show(ui, |ui| self.pane_content(ui));
+        // The width is kept unzoomed in the settings; the pane is as wide as that times its zoom,
+        // as far as the window allows. A new id per zoom gives it the new width at once.
+        let (min, max) = pane_width_range(zoom, ui.ctx().content_rect().width());
+        let wanted = (self.cfg.side_pane_width * zoom).clamp(min, max);
+        let shown = egui::Panel::left(egui::Id::unique((
+            "side_pane",
+            (zoom * 100.0).round() as i32,
+        )))
+        .resizable(true)
+        .default_size(wanted)
+        .size_range(min..=max)
+        .show(ui, |ui| {
+            uizoom::with_zoom(ui, uizoom::Part::Pane, |ui| self.pane_content(ui))
+        });
         // Remember the width, but only when the user changed it (a setting that is "changed" every
-        // frame would keep the program repainting).
+        // frame would keep the program repainting): not in the frame the zoom changed in, and not
+        // while the window holds it at another width than the wanted one.
         let width = shown.response.rect.width();
-        if (width - self.cfg.side_pane_width).abs() > 0.5 {
-            self.cfg.side_pane_width = width;
+        let seen_id = egui::Id::unique("pane_zoom_seen");
+        let seen = ctx.data(|d| d.get_temp::<f32>(seen_id)).unwrap_or(0.0);
+        ctx.data_mut(|d| d.insert_temp(seen_id, zoom));
+        if seen == zoom && (width - wanted).abs() > 0.5 {
+            self.cfg.side_pane_width = width / zoom;
             self.cfg_dirty = true;
         }
     }
@@ -51,7 +77,7 @@ impl App {
     fn pane_strip(&mut self, ui: &mut egui::Ui) {
         let mut chosen = None;
         ui.vertical_centered(|ui| {
-            ui.add_space(4.0);
+            ui.add_space(uizoom::px(ui.ctx(), 4.0));
             for pane in &self.panes {
                 let active = self.cfg.side_pane_visible && self.cfg.side_pane_active == pane.id();
                 let tint = if active {
@@ -59,12 +85,13 @@ impl App {
                 } else {
                     ui.visuals().text_color()
                 };
-                let Some(icon) = crate::icons::image(pane.id(), STRIP_ICON, tint) else {
+                let icon_size = uizoom::px(ui.ctx(), STRIP_ICON);
+                let Some(icon) = crate::icons::image(pane.id(), icon_size, tint) else {
                     continue;
                 };
                 let button = egui::Button::image(icon)
                     .selected(active)
-                    .min_size(egui::vec2(STRIP_ICON + 8.0, STRIP_ICON + 8.0));
+                    .min_size(egui::Vec2::splat(icon_size + uizoom::px(ui.ctx(), 8.0)));
                 if ui.add(button).on_hover_text(t!(pane.title())).clicked() {
                     chosen = Some(pane.id());
                 }

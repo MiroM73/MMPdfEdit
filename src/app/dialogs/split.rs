@@ -187,7 +187,8 @@ fn split_ui(
         ui.radio_value(&mut dlg.mode, Mode::Bookmarks, t!("split.bookmarks"));
         ui.horizontal(|ui| {
             ui.radio_value(&mut dlg.mode, Mode::Size, t!("split.size"));
-            let field = egui::TextEdit::singleline(&mut dlg.megabytes).desired_width(60.0);
+            let field = egui::TextEdit::singleline(&mut dlg.megabytes)
+                .desired_width(uizoom::px(ui.ctx(), 60.0));
             if ui.add(field).changed() {
                 dlg.mode = Mode::Size;
             }

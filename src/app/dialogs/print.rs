@@ -131,7 +131,7 @@ fn print_ui(
                 };
                 egui::ComboBox::from_id_salt("print_printer")
                     .selected_text(shown)
-                    .width(250.0)
+                    .width(uizoom::px(ui.ctx(), 250.0))
                     .show_ui(ui, |ui| {
                         for p in dlg.printers.clone() {
                             if ui
@@ -184,7 +184,7 @@ fn print_ui(
                     let edit = ui.add(
                         egui::TextEdit::singleline(&mut dlg.range_text)
                             .hint_text("1-3, 5, 8-")
-                            .desired_width(150.0),
+                            .desired_width(uizoom::px(ui.ctx(), 150.0)),
                     );
                     if edit.changed() || edit.gained_focus() {
                         dlg.range = RangeKind::Custom;

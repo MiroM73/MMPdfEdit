@@ -400,8 +400,8 @@ fn items_ui(ui: &mut egui::Ui, items: &mut Vec<GenItem>, pages: usize) {
             // The indentation comes out of the title, so the columns after it stay aligned.
             let indent = (item.level as f32 * 16.0).min(96.0);
             ui.add_space(indent);
-            let mut edit =
-                egui::TextEdit::singleline(&mut item.title).desired_width(280.0 - indent);
+            let mut edit = egui::TextEdit::singleline(&mut item.title)
+                .desired_width(uizoom::px(ui.ctx(), 280.0 - indent));
             if !item.keep {
                 edit = edit.text_color(ui.visuals().weak_text_color());
             }

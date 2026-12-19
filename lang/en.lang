@@ -158,6 +158,14 @@ prefs.tile_cache.hint = Applies to documents opened next. More memory scrolls fa
 prefs.pointer_size = Size of the hand, cross and magnifier pointers:
 prefs.pointer_size.reset = 100 %
 prefs.pointer_size.hint = The pointers the program draws itself over the page. The size is relative to the Windows pointers and follows the pointer size set in Windows (Settings, Accessibility, Mouse pointer), which also sets the other pointers (arrow, text, links, resizing).
+prefs.sec.zoom = Zoom
+prefs.zoom_interface = Interface (ribbon, tabs, status bar):
+prefs.zoom_pane = Left pane:
+prefs.zoom_windows = Windows:
+prefs.zoom_new = New documents:
+prefs.zoom_default = Default
+prefs.zoom_value = Value
+prefs.zoom.hint = The start zoom of the interface, the left pane and the separate windows (Default is 100 %); it is used at every start. Ctrl + mouse wheel or Ctrl + Plus / Minus / 0 over a part changes only that part for the time being; over the page they zoom the document. New documents are those the program has no zoom for yet (Default: the last zoom used).
 prefs.presentation_advance = Presentation turns the page every:
 prefs.presentation_advance.hint = 0 = the page turns only by key or click. The timer stops at the last page.
 group.panes = Panes

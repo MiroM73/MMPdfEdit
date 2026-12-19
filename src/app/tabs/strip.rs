@@ -72,15 +72,17 @@ impl App {
             .collect();
         sorted.sort_by_cached_key(|(_, name)| name.to_lowercase());
         // The scroll bar takes its own row instead of floating over the tab names.
-        ui.style_mut().spacing.scroll = egui::style::ScrollStyle::solid();
+        let mut solid = egui::style::ScrollStyle::solid();
+        uizoom::scale_scroll(&mut solid, uizoom::factor(ui.ctx()));
+        ui.style_mut().spacing.scroll = solid;
         let to_active = std::mem::take(&mut self.scroll_to_active_tab);
         ui.horizontal(|ui| {
             let list = ui.menu_button("≡", |ui| {
-                ui.set_min_width(320.0);
+                ui.set_min_width(uizoom::px(ui.ctx(), 320.0));
                 let edit = ui.add(
                     egui::TextEdit::singleline(&mut self.tab_filter)
                         .hint_text(t!("tab.filter"))
-                        .desired_width(220.0),
+                        .desired_width(uizoom::px(ui.ctx(), 220.0)),
                 );
                 if !edit.has_focus() && self.tab_filter.is_empty() {
                     edit.request_focus();
@@ -94,7 +96,7 @@ impl App {
                 // The size depends on all tabs, not on the filtered ones: a popup that shrank for a
                 // short result would stay small when the filter is cleared.
                 let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
-                let height = (sorted.len() as f32 * row).min(400.0);
+                let height = (sorted.len() as f32 * row).min(uizoom::px(ui.ctx(), 400.0));
                 egui::ScrollArea::vertical()
                     .min_scrolled_height(height)
                     .max_height(height)
@@ -252,7 +254,7 @@ impl App {
                             if x.clicked() {
                                 close = Some(i);
                             }
-                            ui.add_space(4.0);
+                            ui.add_space(uizoom::px(ui.ctx(), 4.0));
                         }
                         if self.tab_drag.is_some() && slot == Some(self.tabs.len()) {
                             let w = gap_of(ui, self.tabs.len(), gap_width);

@@ -86,12 +86,13 @@ impl App {
             return None;
         }
         let (mut run, mut remove) = (None, None);
+        let z = uizoom::factor(ui.ctx());
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = 2.0 * z;
             for c in list {
                 let enabled = (c.enabled)(state);
-                let (rect, response) =
-                    ui.allocate_exact_size(egui::vec2(BUTTON, BUTTON), egui::Sense::click());
+                let (rect, response) = ui
+                    .allocate_exact_size(egui::vec2(BUTTON * z, BUTTON * z), egui::Sense::click());
                 let tip = tooltip(ui.ctx(), c, state);
                 let response = response
                     .on_hover_text(tip.clone())
@@ -100,7 +101,7 @@ impl App {
                     let visuals = ui.style().interact(&response);
                     ui.painter().rect(
                         rect,
-                        4.0,
+                        4.0 * z,
                         visuals.bg_fill,
                         visuals.bg_stroke,
                         egui::StrokeKind::Inside,
@@ -111,10 +112,10 @@ impl App {
                 } else {
                     ui.visuals().weak_text_color().gamma_multiply(0.6)
                 };
-                if let Some(img) = crate::icons::image(c.icon, ICON, tint) {
+                if let Some(img) = crate::icons::image(c.icon, ICON * z, tint) {
                     img.paint_at(
                         ui,
-                        egui::Rect::from_center_size(rect.center(), egui::vec2(ICON, ICON)),
+                        egui::Rect::from_center_size(rect.center(), egui::vec2(ICON * z, ICON * z)),
                     );
                 }
                 if enabled && response.clicked() {

@@ -60,7 +60,7 @@ impl App {
                     } else {
                         ui.visuals().widgets.noninteractive.bg_stroke
                     })
-                    .min_size(egui::vec2(18.0, 18.0));
+                    .min_size(egui::Vec2::splat(uizoom::px(ui.ctx(), 18.0)));
                 if ui.add(button).clicked() {
                     chosen = Some(swatch);
                 }
@@ -135,7 +135,7 @@ impl App {
             }
             ui.label(t!("type.size"));
             egui::ComboBox::from_id_salt("type_size")
-                .width(56.0)
+                .width(uizoom::px(ui.ctx(), 56.0))
                 .selected_text(format!("{size}"))
                 .show_ui(ui, |ui| {
                     for s in SIZES {
@@ -154,7 +154,7 @@ impl App {
                     } else {
                         ui.visuals().widgets.noninteractive.bg_stroke
                     })
-                    .min_size(egui::vec2(18.0, 18.0));
+                    .min_size(egui::Vec2::splat(uizoom::px(ui.ctx(), 18.0)));
                 if ui.add(button).clicked() {
                     change = Some(Restyle::Color(swatch));
                 }
@@ -191,7 +191,7 @@ impl App {
         let typing = &mut self.typing;
         let mut filter = std::mem::take(&mut typing.filter);
         egui::ComboBox::from_id_salt("type_font")
-            .width(200.0)
+            .width(uizoom::px(ui.ctx(), 200.0))
             .height(360.0)
             .selected_text(label)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)

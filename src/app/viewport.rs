@@ -77,6 +77,7 @@ impl App {
         // Ctrl + mouse wheel (and the pinch gesture) zoom the document.
         let zoom_delta = ui.input(|i| i.zoom_delta());
         if zoom_delta != 1.0
+            && uizoom::document_is_target(ui.ctx())
             && focused
             && ui.rect_contains_pointer(ui.max_rect())
             && let Some(shown) = self.doc().map(|d| d.view.percent)

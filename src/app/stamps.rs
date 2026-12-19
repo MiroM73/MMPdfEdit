@@ -286,7 +286,7 @@ impl App {
             let percent = |v: f32| format!("{} %", (v * 100.0).round());
             egui::ComboBox::from_id_salt("stamp.opacity")
                 .selected_text(percent(self.cfg.stamp_opacity))
-                .width(70.0)
+                .width(uizoom::px(ui.ctx(), 70.0))
                 .show_ui(ui, |ui| {
                     for v in OPACITIES {
                         ui.selectable_value(&mut self.cfg.stamp_opacity, v, percent(v));

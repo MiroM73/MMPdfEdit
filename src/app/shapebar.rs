@@ -29,7 +29,7 @@ fn swatch(ui: &mut egui::Ui, color: [u8; 3], current: bool) -> bool {
         } else {
             ui.visuals().widgets.noninteractive.bg_stroke
         })
-        .min_size(egui::vec2(18.0, 18.0));
+        .min_size(egui::Vec2::splat(uizoom::px(ui.ctx(), 18.0)));
     ui.add(button).clicked()
 }
 
@@ -72,7 +72,7 @@ impl App {
             ui.separator();
             ui.label(t!("shapebar.width"));
             egui::ComboBox::from_id_salt("shape_width")
-                .width(56.0)
+                .width(uizoom::px(ui.ctx(), 56.0))
                 .selected_text(format!("{}", style.width))
                 .show_ui(ui, |ui| {
                     for width in WIDTHS {
@@ -85,7 +85,7 @@ impl App {
             ui.label(t!("shapebar.opacity"));
             let percent = |v: f32| format!("{:.0} %", v * 100.0);
             egui::ComboBox::from_id_salt("shape_opacity")
-                .width(64.0)
+                .width(uizoom::px(ui.ctx(), 64.0))
                 .selected_text(percent(style.opacity))
                 .show_ui(ui, |ui| {
                     for opacity in OPACITIES {

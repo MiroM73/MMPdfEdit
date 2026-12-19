@@ -51,10 +51,12 @@ mod tabs;
 mod texteditor;
 mod typebar;
 mod typewriter;
+mod uizoom;
 mod viewer;
 mod viewmode;
 mod viewport;
 mod viewstate;
+mod zoomparts;
 mod zoomtool;
 
 use std::path::PathBuf;
@@ -79,8 +81,6 @@ use findbar::limit_notes;
 
 /// How often changed settings are written to disk at most.
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
-/// The range of the UI zoom (Ctrl + plus / minus / mouse wheel).
-const UI_ZOOM_RANGE: std::ops::RangeInclusive<f32> = 0.5..=3.0;
 
 /// Program name and version, e.g. "MM PdfEdit v0.1.0".
 pub fn base_title() -> String {
@@ -94,6 +94,16 @@ pub fn window_title(document: Option<String>) -> String {
         Some(name) => format!("{} – {name}", base_title()),
         None => base_title(),
     }
+}
+
+/// The zoom of the left pane while it is drawn (1.0 elsewhere), for the panes in `panes/`.
+pub(crate) fn zoom_of_pane(ctx: &egui::Context) -> f32 {
+    uizoom::factor(ctx)
+}
+
+/// Draws a bar of the interface at the zoom of the interface (#176).
+fn in_interface<R>(ui: &mut egui::Ui, f: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    uizoom::with_zoom(ui, uizoom::Part::Interface, f)
 }
 
 pub struct App {
@@ -401,7 +411,10 @@ impl App {
                 );
             }
         }
-        cc.egui_ctx.set_zoom_factor(app.cfg.ui_zoom);
+        // The zoom of the parts is the program's own (`uizoom.rs`), not egui's.
+        cc.egui_ctx.set_zoom_factor(1.0);
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        app.apply_zoom_settings(&cc.egui_ctx);
         crate::diag::info(
             "start",
             format!(
@@ -462,17 +475,6 @@ impl App {
             i18n::set_language(code)
         };
         self.cfg_dirty = true;
-    }
-
-    /// Remembers the UI zoom changed with Ctrl + plus / minus / wheel.
-    fn track_zoom(&mut self, ctx: &egui::Context) {
-        let zoom = ctx
-            .zoom_factor()
-            .clamp(*UI_ZOOM_RANGE.start(), *UI_ZOOM_RANGE.end());
-        if (zoom - self.cfg.ui_zoom).abs() > 0.001 {
-            self.cfg.ui_zoom = zoom;
-            self.cfg_dirty = true;
-        }
     }
 
     /// Writes the settings when they changed (at most every `SAVE_INTERVAL`, or `force`d).
@@ -581,7 +583,6 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.track_zoom(&ctx);
         self.poll_pdf(&ctx);
         self.poll_saves();
         self.poll_share();
@@ -589,6 +590,7 @@ impl eframe::App for App {
         self.handle_dropped_files(&ctx);
         self.presentation_keys(&ctx);
         self.handle_shortcuts(&ctx);
+        self.route_zoom(&ctx);
         self.typewriter_frame(&ctx);
         self.comments_frame(&ctx);
         self.bookmarks_frame();
@@ -599,23 +601,27 @@ impl eframe::App for App {
         self.update_title(&ctx);
 
         if self.full_screen.is_none() {
-            egui::Panel::top("ribbon").show(ui, |ui| self.ribbon(ui));
-            egui::Panel::top("tabs").show(ui, |ui| self.tab_strip(ui));
+            egui::Panel::top("ribbon").show(ui, |ui| in_interface(ui, |ui| self.ribbon(ui)));
+            egui::Panel::top("tabs").show(ui, |ui| in_interface(ui, |ui| self.tab_strip(ui)));
             if self.find_open {
-                egui::Panel::top("find").show(ui, |ui| self.find_bar(ui));
+                egui::Panel::top("find").show(ui, |ui| in_interface(ui, |ui| self.find_bar(ui)));
             }
             if self.style_bar_shown() {
-                egui::Panel::top("style").show(ui, |ui| self.style_bar(ui));
+                egui::Panel::top("style").show(ui, |ui| in_interface(ui, |ui| self.style_bar(ui)));
             } else if let Some(kind) = self.shape_bar_kind() {
-                egui::Panel::top("shape_bar").show(ui, |ui| self.shape_bar(ui, kind));
+                egui::Panel::top("shape_bar")
+                    .show(ui, |ui| in_interface(ui, |ui| self.shape_bar(ui, kind)));
             } else if self.cfg.tool == "stamp" && self.doc().is_some() {
-                egui::Panel::top("stamp_bar").show(ui, |ui| self.stamp_bar(ui));
+                egui::Panel::top("stamp_bar")
+                    .show(ui, |ui| in_interface(ui, |ui| self.stamp_bar(ui)));
             } else if self.cfg.tool == "attach" && self.doc().is_some() {
-                egui::Panel::top("attach_bar").show(ui, |ui| self.attach_bar(ui));
+                egui::Panel::top("attach_bar")
+                    .show(ui, |ui| in_interface(ui, |ui| self.attach_bar(ui)));
             } else if let Some(tool) = self.color_tool() {
-                egui::Panel::top("color_bar").show(ui, |ui| self.color_bar(ui, tool));
+                egui::Panel::top("color_bar")
+                    .show(ui, |ui| in_interface(ui, |ui| self.color_bar(ui, tool)));
             }
-            egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+            egui::Panel::bottom("status").show(ui, |ui| in_interface(ui, |ui| self.status_bar(ui)));
             self.side_panes(ui);
         }
         egui::CentralPanel::default()

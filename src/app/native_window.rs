@@ -118,10 +118,14 @@ impl ToolWindow {
         let mut content = Some(content);
         ctx.show_viewport_immediate(viewport, builder, |ui, _class| {
             let ctx = ui.ctx().clone();
+            // A window of its own has its own input: the zoom events of the windows (#176).
+            uizoom::take_input(&ctx, native_under(&ctx), true, false);
             egui::CentralPanel::default().show(ui, |ui| {
-                if let Some(c) = content.take() {
-                    c(ui);
-                }
+                uizoom::with_zoom(ui, uizoom::Part::Windows, |ui| {
+                    if let Some(c) = content.take() {
+                        zoomed_content(ui, spec.min_size, c);
+                    }
+                });
             });
             // Not inside `input`: the context is locked there.
             let ui_zoom = ctx.zoom_factor();
@@ -159,14 +163,21 @@ impl ToolWindow {
             .flatten();
         let mut open = true;
         let popup = egui::Popup::is_any_open(ctx);
-        egui::Window::new(&spec.title)
-            .id(id)
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(true)
-            .default_size(spec.default_size)
-            .min_size(spec.min_size)
-            .show(ctx, content);
+        // The title bar, the frame and everything opened from the window are drawn with the
+        // scaled style of the context (#176).
+        let zoom = uizoom::zoom(ctx, uizoom::Part::Windows);
+        let screen = ctx.content_rect().size() * 0.9;
+        let default_size = (egui::Vec2::from(spec.default_size) * zoom).min(screen);
+        uizoom::with_ctx_zoom(ctx, zoom, || {
+            egui::Window::new(&spec.title)
+                .id(id)
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_size(default_size)
+                .min_size(spec.min_size)
+                .show(ctx, |ui| zoomed_content(ui, spec.min_size, content));
+        });
         // Outside of a presentation the window with the focus claimed its Esc at the start of the
         // frame (`claim_embedded_esc`), before the page could act on it.
         let claimed = with_focus(ctx, |s| {
@@ -194,6 +205,29 @@ impl ToolWindow {
             });
         }
         close
+    }
+}
+
+/// The content of a window at the zoom of the windows: up to 100 % as it is; larger, it is laid out
+/// in at least `min_size` times the zoom inside a scroll area (scroll bars only when needed), so
+/// that a window smaller than that does not cut it off.
+fn zoomed_content(ui: &mut egui::Ui, min_size: [f32; 2], content: impl FnOnce(&mut egui::Ui)) {
+    let zoom = uizoom::factor(ui.ctx());
+    if zoom > 1.001 {
+        uizoom::scrolling(ui, egui::Vec2::from(min_size) * zoom, content);
+    } else {
+        content(ui);
+    }
+}
+
+/// What lies at the pointer inside a window of its own: its content, or a menu / list above it.
+fn native_under(ctx: &egui::Context) -> uizoom::Under {
+    let layer = ctx
+        .input(|i| i.pointer.hover_pos())
+        .and_then(|p| ctx.layer_id_at(p));
+    match layer {
+        Some(l) if l.order > egui::Order::Middle => uizoom::Under::Nobody,
+        _ => uizoom::Under::Window,
     }
 }
 
@@ -263,6 +297,15 @@ pub(in crate::app) fn claim_embedded_esc(ctx: &egui::Context, capturing: bool) {
     if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         with_focus(ctx, |s| s.closing = Some(id));
     }
+}
+
+/// Whether `layer` is the layer of an embedded tool window shown in the last frame.
+pub(in crate::app) fn is_window_layer(ctx: &egui::Context, layer: egui::LayerId) -> bool {
+    with_focus(ctx, |s| {
+        s.live
+            .iter()
+            .any(|id| egui::LayerId::new(egui::Order::Middle, *id) == layer)
+    })
 }
 
 fn esc_flag() -> egui::Id {
@@ -555,6 +598,95 @@ mod tests {
         // Over one it closes one window, and nobody else sees it.
         set_esc_closes_windows(&ctx, true);
         assert_eq!(frame(true), ((false, true), false));
+    }
+
+    /// One frame of the main window the way `App::ui` starts it: the zoom decision, a page and one
+    /// embedded window. Returns the height of the body text inside the window.
+    fn zoom_frame(
+        ctx: &egui::Context,
+        win: &mut ToolWindow,
+        events: Vec<egui::Event>,
+    ) -> (f32, bool) {
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(900.0, 700.0),
+            )),
+            ..Default::default()
+        };
+        let spec = spec();
+        let (mut text, mut doc) = (0.0, false);
+        let mut out = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            uizoom::begin_frame(&ctx);
+            claim_embedded_esc(&ctx, false);
+            let under = crate::app::zoomparts::under_pointer(&ctx);
+            uizoom::take_input(&ctx, under, false, false);
+            doc = uizoom::document_is_target(&ctx);
+            egui::CentralPanel::default().show(ui, |_| {});
+            win.show_embedded(&ctx, &spec, |ui| {
+                text = ui.text_style_height(&egui::TextStyle::Body);
+            });
+        });
+        out.textures_delta.clear();
+        (text, doc)
+    }
+
+    #[test]
+    fn a_wheel_over_a_window_above_the_page_zooms_the_windows_only() {
+        let ctx = egui::Context::default();
+        let mut win = ToolWindow::new("zoomed");
+        win.open();
+        for _ in 0..3 {
+            zoom_frame(&ctx, &mut win, vec![]);
+        }
+        let rect = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("zoomed")))
+            .expect("shown");
+        let (base, _) = zoom_frame(&ctx, &mut win, vec![]);
+        let style_before = ctx.global_style();
+        // The pointer on the window: the windows get the zoom, the document does not.
+        let on_window = egui::Event::PointerMoved(rect.center());
+        let (_, doc) = zoom_frame(&ctx, &mut win, vec![on_window, egui::Event::Zoom(1.5)]);
+        assert!(!doc);
+        assert!((uizoom::zoom(&ctx, uizoom::Part::Windows) - 1.5).abs() < 1e-3);
+        assert_eq!(uizoom::zoom(&ctx, uizoom::Part::Interface), 1.0);
+        assert_eq!(uizoom::zoom(&ctx, uizoom::Part::Pane), 1.0);
+        // The text of the window grows, the style of the context is the one it was.
+        let (zoomed, _) = zoom_frame(&ctx, &mut win, vec![]);
+        assert!((zoomed - 1.5 * base).abs() < 0.5, "{base} -> {zoomed}");
+        assert_eq!(ctx.global_style(), style_before);
+        // The pointer on the page: the document gets it, the windows keep their zoom.
+        let page = egui::pos2(rect.max.x + 60.0, rect.max.y + 60.0);
+        let (_, doc) = zoom_frame(
+            &ctx,
+            &mut win,
+            vec![egui::Event::PointerMoved(page), egui::Event::Zoom(2.0)],
+        );
+        assert!(doc);
+        assert!((uizoom::zoom(&ctx, uizoom::Part::Windows) - 1.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn window_content_is_laid_out_at_every_zoom() {
+        for zoom in [0.5, 1.0, 2.0, 3.0] {
+            let ctx = egui::Context::default();
+            uizoom::set_zoom(&ctx, uizoom::Part::Windows, zoom);
+            let mut win = ToolWindow::new("fits");
+            win.open();
+            let mut texts = Vec::new();
+            for _ in 0..4 {
+                let (text, _) = zoom_frame(&ctx, &mut win, vec![]);
+                texts.push(text);
+            }
+            let base =
+                egui::Context::default().global_style().text_styles[&egui::TextStyle::Body].size;
+            assert!(
+                texts.last().unwrap() >= &(base * zoom * 0.9),
+                "{zoom}: {texts:?}"
+            );
+        }
     }
 
     #[test]

@@ -571,7 +571,7 @@ fn enhance_ui(
                         let edit = ui.add(
                             egui::TextEdit::singleline(&mut dlg.range_text)
                                 .hint_text(t!("insert.pages.hint"))
-                                .desired_width(150.0),
+                                .desired_width(uizoom::px(ui.ctx(), 150.0)),
                         );
                         if edit.changed() {
                             dlg.which = Which::Range;

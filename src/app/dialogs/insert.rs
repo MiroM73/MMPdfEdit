@@ -297,7 +297,7 @@ fn insert_ui(
                 !busy,
                 egui::TextEdit::singleline(&mut dlg.range_text)
                     .hint_text(t!("insert.pages.hint"))
-                    .desired_width(200.0),
+                    .desired_width(uizoom::px(ui.ctx(), 200.0)),
             );
             ui.end_row();
 
@@ -308,7 +308,7 @@ fn insert_ui(
                     egui::TextEdit::singleline(&mut dlg.password)
                         .id_salt(("insert_password", dlg.password_epoch))
                         .password(true)
-                        .desired_width(200.0),
+                        .desired_width(uizoom::px(ui.ctx(), 200.0)),
                 );
                 if field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                     request = Some(Request::Insert);

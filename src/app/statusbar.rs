@@ -116,7 +116,13 @@ impl App {
         let slider = egui::Slider::new(&mut value, view::ZOOM_MIN..=view::ZOOM_MAX)
             .logarithmic(true)
             .show_value(false);
-        if ui.add_sized([110.0, 18.0], slider).changed() {
+        if ui
+            .add_sized(
+                [uizoom::px(ui.ctx(), 110.0), uizoom::px(ui.ctx(), 18.0)],
+                slider,
+            )
+            .changed()
+        {
             self.set_zoom_mode(ZoomMode::Percent(value));
         }
         if icon_button(ui, "zoom_out", true, "menu.view.zoom_out") {
@@ -236,7 +242,7 @@ impl App {
         }
         let edit = egui::TextEdit::singleline(&mut self.page_input)
             .id(id)
-            .desired_width(if labelled { 64.0 } else { 44.0 })
+            .desired_width(uizoom::px(ui.ctx(), if labelled { 64.0 } else { 44.0 }))
             .align(egui::Align2::CENTER_CENTER);
         let response = ui.add(edit);
         if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
@@ -295,7 +301,7 @@ fn icon_button_with(ui: &mut egui::Ui, icon: &str, enabled: bool, hint: &str) ->
     } else {
         ui.visuals().weak_text_color().gamma_multiply(0.6)
     };
-    let Some(img) = crate::icons::image(icon, ICON, tint) else {
+    let Some(img) = crate::icons::image(icon, uizoom::px(ui.ctx(), ICON), tint) else {
         return false;
     };
     ui.add_enabled(enabled, egui::Button::image(img).frame(false))

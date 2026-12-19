@@ -20,6 +20,11 @@ const LABEL_ROWS: usize = 2;
 /// A button grows up to this many times its normal width to keep a long label on two lines.
 const MAX_GROW: f32 = 1.5;
 
+/// The id of the area with the content of a minimised ribbon.
+pub(in crate::app) fn popup_id() -> egui::Id {
+    egui::Id::unique("ribbon_popup")
+}
+
 impl App {
     pub(in crate::app) fn ribbon(&mut self, ui: &mut egui::Ui) {
         let state = self.command_state();
@@ -57,7 +62,7 @@ impl App {
                     ("prev_page", t!("ribbon.collapse"))
                 };
                 let tint = ui.visuals().text_color();
-                if let Some(img) = crate::icons::image(icon, 14.0, tint)
+                if let Some(img) = crate::icons::image(icon, uizoom::px(ui.ctx(), 14.0), tint)
                     && ui
                         .add(egui::Button::image(img).frame(false))
                         .on_hover_text(hint)
@@ -103,14 +108,14 @@ impl App {
     ) -> Option<Action> {
         let ctx = ui.ctx().clone();
         let screen = ctx.content_rect();
-        let pos = egui::pos2(screen.min.x, ui.min_rect().bottom() + 4.0);
-        let area = egui::Area::new(egui::Id::unique("ribbon_popup"))
+        let pos = egui::pos2(screen.min.x, ui.min_rect().bottom() + uizoom::px(&ctx, 4.0));
+        let area = egui::Area::new(popup_id())
             .order(egui::Order::Middle)
             .fixed_pos(pos)
             .show(&ctx, |ui| {
                 egui::Frame::popup(ui.style())
                     .show(ui, |ui| {
-                        ui.set_width(screen.width() - 24.0);
+                        ui.set_width(screen.width() - uizoom::px(&ctx, 24.0));
                         self.ribbon_content(ui, tab, state)
                     })
                     .inner
@@ -140,12 +145,17 @@ impl App {
         tab: Tab,
         state: &commands::CommandState,
     ) -> Option<Action> {
+        let ctx = &ui.ctx().clone();
         let commands: Vec<&'static Command> =
             commands::COMMANDS.iter().filter(|c| c.tab == tab).collect();
         if commands.is_empty() {
-            ui.allocate_ui(egui::vec2(ui.available_width(), BUTTON.y + 18.0), |ui| {
-                ui.centered_and_justified(|ui| ui.weak(t!("ribbon.empty")));
-            });
+            let z = uizoom::factor(ui.ctx());
+            ui.allocate_ui(
+                egui::vec2(ui.available_width(), (BUTTON.y + 18.0) * z),
+                |ui| {
+                    ui.centered_and_justified(|ui| ui.weak(t!("ribbon.empty")));
+                },
+            );
             return None;
         }
         // Groups in the order of their first command.
@@ -161,7 +171,9 @@ impl App {
             // The wheel scrolls it too (read from the `Ui` around the scroll area).
             ui.style_mut().always_scroll_the_only_direction = true;
             // A bar of its own space, so that it does not cover the group names.
-            ui.style_mut().spacing.scroll = egui::style::ScrollStyle::thin();
+            let mut thin = egui::style::ScrollStyle::thin();
+            uizoom::scale_scroll(&mut thin, uizoom::factor(ui.ctx()));
+            ui.style_mut().spacing.scroll = thin;
             // A window narrower than the groups scrolls them instead of cutting them off.
             egui::ScrollArea::horizontal()
                 .id_salt("ribbon-groups")
@@ -179,7 +191,7 @@ impl App {
                                     .collect();
                                 let mut drawn = Vec::new();
                                 let row = ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                    ui.spacing_mut().item_spacing.x = uizoom::px(ctx, 2.0);
                                     let small = commands::small_group(tab, group);
                                     drawn = group_buttons(ui, &in_group, small, state);
                                 });
@@ -206,7 +218,7 @@ impl App {
                                 }
                                 // The group name, centred under the buttons (not across the whole ribbon).
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(row.response.rect.width(), 14.0),
+                                    egui::vec2(row.response.rect.width(), uizoom::px(ctx, 14.0)),
                                     egui::Layout::top_down(egui::Align::Center),
                                     |ui| ui.label(egui::RichText::new(t!(group)).small().weak()),
                                 );
@@ -231,13 +243,15 @@ fn group_buttons<'a>(
     state: &commands::CommandState,
 ) -> Vec<(&'a Command, bool, egui::Response)> {
     if small {
+        let z = uizoom::factor(ui.ctx());
         let (area, _) =
-            ui.allocate_exact_size(small_group_size(commands.len()), egui::Sense::hover());
+            ui.allocate_exact_size(small_group_size(commands.len(), z), egui::Sense::hover());
         commands
             .iter()
             .enumerate()
             .map(|(n, c)| {
-                let (clicked, response) = small_button(ui, small_cell_rect(area.min, n), c, state);
+                let (clicked, response) =
+                    small_button(ui, small_cell_rect(area.min, n, z), c, state);
                 (*c, clicked, response)
             })
             .collect()
@@ -259,21 +273,21 @@ fn small_cell(n: usize) -> (usize, usize) {
 }
 
 /// The size of a group of `count` small buttons: as high as a large button.
-fn small_group_size(count: usize) -> egui::Vec2 {
+fn small_group_size(count: usize, z: f32) -> egui::Vec2 {
     let columns = count.div_ceil(2).max(1) as f32;
-    egui::vec2(columns * SMALL.x + (columns - 1.0) * SMALL_GAP.x, BUTTON.y)
+    egui::vec2(columns * SMALL.x + (columns - 1.0) * SMALL_GAP.x, BUTTON.y) * z
 }
 
 /// The place of the `n`-th small button in a group whose top left corner is `origin`.
-fn small_cell_rect(origin: egui::Pos2, n: usize) -> egui::Rect {
+fn small_cell_rect(origin: egui::Pos2, n: usize, z: f32) -> egui::Rect {
     let (column, row) = small_cell(n);
     egui::Rect::from_min_size(
         origin
             + egui::vec2(
                 column as f32 * (SMALL.x + SMALL_GAP.x),
                 row as f32 * (SMALL.y + SMALL_GAP.y),
-            ),
-        SMALL,
+            ) * z,
+        SMALL * z,
     )
 }
 
@@ -308,12 +322,15 @@ fn button_look(
     let response = response.on_hover_text(tip);
     let visuals = ui.style().interact(&response);
     if checked {
-        ui.painter()
-            .rect_filled(rect, 4.0, ui.visuals().selection.bg_fill);
+        ui.painter().rect_filled(
+            rect,
+            uizoom::px(ui.ctx(), 4.0),
+            ui.visuals().selection.bg_fill,
+        );
     } else if enabled && (response.hovered() || response.has_focus()) {
         ui.painter().rect(
             rect,
-            4.0,
+            uizoom::px(ui.ctx(), 4.0),
             visuals.bg_fill,
             visuals.bg_stroke,
             egui::StrokeKind::Inside,
@@ -344,10 +361,11 @@ fn small_button(
     );
     let tip = quickaccess::tooltip(ui.ctx(), c, state);
     let (response, tint) = button_look(ui, rect, response, c, state, tip);
-    if let Some(img) = crate::icons::image(c.icon, SMALL_ICON, tint) {
+    let icon = uizoom::px(ui.ctx(), SMALL_ICON);
+    if let Some(img) = crate::icons::image(c.icon, icon, tint) {
         img.paint_at(
             ui,
-            egui::Rect::from_center_size(rect.center(), egui::vec2(SMALL_ICON, SMALL_ICON)),
+            egui::Rect::from_center_size(rect.center(), egui::vec2(icon, icon)),
         );
     }
     ((c.enabled)(state) && response.clicked(), response)
@@ -362,7 +380,8 @@ fn large_button(
     let enabled = (c.enabled)(state);
     let label = t!(c.label);
     // The label first: its width decides the width of the button (#142).
-    let font = egui::FontId::proportional(11.0);
+    let z = uizoom::factor(ui.ctx());
+    let font = egui::FontId::proportional(11.0 * z);
     let layout = |text_width: f32, max_rows: usize| {
         let mut job = egui::text::LayoutJob::simple(
             label.clone(),
@@ -378,9 +397,9 @@ fn large_button(
         };
         ui.painter().layout_job(job)
     };
-    let text_width = fit_label_width(|w| layout(w, usize::MAX).rows.len());
+    let text_width = fit_label_width(|w| layout(w, usize::MAX).rows.len(), z);
     let galley = layout(text_width, LABEL_ROWS);
-    let size = egui::vec2(BUTTON.x.max(text_width + 4.0), BUTTON.y);
+    let size = egui::vec2((BUTTON.x * z).max(text_width + 4.0 * z), BUTTON.y * z);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let mut tip = quickaccess::tooltip(ui.ctx(), c, state);
     if galley.elided {
@@ -388,17 +407,18 @@ fn large_button(
         tip = format!("{label}\n{tip}");
     }
     let (response, tint) = button_look(ui, rect, response, c, state, tip);
-    if let Some(img) = crate::icons::image(c.icon, ICON, tint) {
+    let icon = ICON * z;
+    if let Some(img) = crate::icons::image(c.icon, icon, tint) {
         let icon_rect = egui::Rect::from_center_size(
-            egui::pos2(rect.center().x, rect.min.y + 6.0 + ICON / 2.0),
-            egui::vec2(ICON, ICON),
+            egui::pos2(rect.center().x, rect.min.y + 6.0 * z + icon / 2.0),
+            egui::vec2(icon, icon),
         );
         img.paint_at(ui, icon_rect);
     }
     // The label under the icon, on two lines at most.
     let pos = egui::pos2(
         rect.center().x - galley.size().x / 2.0,
-        rect.min.y + 6.0 + ICON + 3.0,
+        rect.min.y + (6.0 + ICON + 3.0) * z,
     );
     ui.painter().galley(pos, galley, tint);
     (enabled && response.clicked(), response)
@@ -407,15 +427,15 @@ fn large_button(
 /// The text width for a label: the normal one when the label fits on [`LABEL_ROWS`] lines, else
 /// the narrowest wider one (up to [`MAX_GROW`] times) that does, else the widest. `rows_at`
 /// gives the number of lines the whole label takes at a width.
-fn fit_label_width(mut rows_at: impl FnMut(f32) -> usize) -> f32 {
-    let base = BUTTON.x - 4.0;
+fn fit_label_width(mut rows_at: impl FnMut(f32) -> usize, z: f32) -> f32 {
+    let base = (BUTTON.x - 4.0) * z;
     let max = base * MAX_GROW;
     let mut width = base;
     while width < max {
         if rows_at(width) <= LABEL_ROWS {
             return width;
         }
-        width += 4.0;
+        width += 4.0 * z;
     }
     max
 }
@@ -436,13 +456,13 @@ mod tests {
 
     #[test]
     fn a_short_label_keeps_the_normal_width() {
-        assert_eq!(fit_label_width(|_| 2), BUTTON.x - 4.0);
+        assert_eq!(fit_label_width(|_| 2, 1.0), BUTTON.x - 4.0);
     }
 
     #[test]
     fn a_long_label_grows_the_button_to_two_lines() {
         // Three lines below 80 pixels, two from there on.
-        let w = fit_label_width(|w| if w < 80.0 { 3 } else { 2 });
+        let w = fit_label_width(|w| if w < 80.0 { 3 } else { 2 }, 1.0);
         assert!((80.0..84.0).contains(&w), "{w}");
     }
 
@@ -453,9 +473,9 @@ mod tests {
         assert_eq!(small_cell(2), (1, 0));
         assert_eq!(small_cell(4), (2, 0));
         let origin = egui::pos2(10.0, 20.0);
-        let first = small_cell_rect(origin, 0);
-        let second = small_cell_rect(origin, 1);
-        let third = small_cell_rect(origin, 2);
+        let first = small_cell_rect(origin, 0, 1.0);
+        let second = small_cell_rect(origin, 1, 1.0);
+        let third = small_cell_rect(origin, 2, 1.0);
         assert_eq!(first.min, origin);
         assert_eq!(second.min.x, first.min.x);
         assert_eq!(second.min.y, first.max.y + SMALL_GAP.y);
@@ -468,16 +488,16 @@ mod tests {
     #[test]
     fn the_size_of_a_small_group_follows_the_columns() {
         for count in 1..=8 {
-            let size = small_group_size(count);
+            let size = small_group_size(count, 1.0);
             assert_eq!(size.y, BUTTON.y);
             let columns = count.div_ceil(2) as f32;
             assert_eq!(size.x, columns * SMALL.x + (columns - 1.0) * SMALL_GAP.x);
             // The last button lies inside the group.
-            let last = small_cell_rect(egui::Pos2::ZERO, count - 1);
+            let last = small_cell_rect(egui::Pos2::ZERO, count - 1, 1.0);
             assert!(last.max.x <= size.x && last.max.y <= size.y);
         }
         // An odd number leaves the last column with one button.
-        assert_eq!(small_group_size(5), small_group_size(6));
+        assert_eq!(small_group_size(5, 1.0), small_group_size(6, 1.0));
     }
 
     /// Draws the commands of a group in a headless context: the area they take.
@@ -522,7 +542,7 @@ mod tests {
 
     #[test]
     fn the_growth_is_capped() {
-        let w = fit_label_width(|_| 3);
+        let w = fit_label_width(|_| 3, 1.0);
         assert_eq!(w, (BUTTON.x - 4.0) * MAX_GROW);
     }
 }

@@ -86,7 +86,7 @@ impl App {
     }
 
     /// What is known now, as the input of the pure text builder.
-    fn report_input(&self, dialog: &ReportDialog) -> ReportInput {
+    fn report_input(&self, ctx: &egui::Context, dialog: &ReportDialog) -> ReportInput {
         let facts = crate::diag::facts();
         // The document the window was opened for: another tab may be active when its answer comes.
         let document = self
@@ -125,7 +125,7 @@ impl App {
             renderer: facts.renderer,
             pdfium: facts.pdfium,
             language: self.lang_code.clone(),
-            scale: self.cfg.ui_zoom,
+            scale: uizoom::zoom(ctx, uizoom::Part::Interface),
             open_documents: self.tabs.iter().filter(|t| t.doc.is_some()).count(),
             document,
             log_lines: dialog.log_lines.clone().unwrap_or_default(),
@@ -143,7 +143,7 @@ impl App {
             dialog.dirty = true;
         }
         if dialog.dirty {
-            dialog.text = report_text(&self.report_input(&dialog));
+            dialog.text = report_text(&self.report_input(ctx, &dialog));
             dialog.dirty = false;
         }
         let native = self.cfg.separate_windows && !ctx.embed_viewports();

@@ -20,11 +20,11 @@ impl App {
         }
         self.recent_shown = frame;
         self.recent_check.poll();
-        ui.set_min_width(320.0);
+        ui.set_min_width(uizoom::px(ui.ctx(), 320.0));
         let edit = ui.add(
             egui::TextEdit::singleline(&mut self.recent_filter)
                 .hint_text(t!("tab.filter"))
-                .desired_width(220.0),
+                .desired_width(uizoom::px(ui.ctx(), 220.0)),
         );
         if !edit.has_focus() && self.recent_filter.is_empty() {
             edit.request_focus();
@@ -51,7 +51,7 @@ impl App {
         // The height comes from the whole list: a popup that shrank for a short result would stay
         // small when the filter is cleared.
         let row = ui.spacing().interact_size.y + ui.spacing().item_spacing.y;
-        let height = (existing.len() as f32 * row).min(400.0);
+        let height = (existing.len() as f32 * row).min(uizoom::px(ui.ctx(), 400.0));
         let mut open = None;
         egui::ScrollArea::vertical()
             .min_scrolled_height(height)

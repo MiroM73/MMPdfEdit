@@ -534,7 +534,7 @@ fn scan_ui(
                 ui.add_enabled_ui(!busy, |ui| {
                     egui::ComboBox::from_id_salt("scan_device")
                         .selected_text(shown)
-                        .width(260.0)
+                        .width(uizoom::px(ui.ctx(), 260.0))
                         .show_ui(ui, |ui| {
                             for d in &devices {
                                 ui.selectable_value(&mut choice.device, d.id.clone(), &d.name);
@@ -638,7 +638,7 @@ fn scan_ui(
             ui.add(
                 egui::ProgressBar::new(percent as f32 / 100.0)
                     .text(text)
-                    .desired_width(260.0),
+                    .desired_width(uizoom::px(ui.ctx(), 260.0)),
             );
             if ui.button(t!("scan.cancel")).clicked() {
                 request = Some(Request::Cancel);

@@ -98,7 +98,7 @@ fn choice<T: Clone + PartialEq>(
     let selected = value.as_ref().map(&name).unwrap_or_else(|| label.clone());
     egui::ComboBox::from_id_salt(&label)
         .selected_text(selected)
-        .width(80.0)
+        .width(80.0 * crate::app::zoom_of_pane(ui.ctx()))
         .show_ui(ui, |ui| {
             ui.selectable_value(value, None, t!("filter.comments.all"));
             for one in offered {
@@ -129,7 +129,7 @@ pub fn bar(ui: &mut egui::Ui, rows: &[Row], filter: &mut Filter, sort: &mut Sort
     ui.horizontal_wrapped(|ui| {
         egui::ComboBox::from_id_salt("comment-sort")
             .selected_text(sorted(*sort))
-            .width(80.0)
+            .width(80.0 * crate::app::zoom_of_pane(ui.ctx()))
             .show_ui(ui, |ui| {
                 for one in [Sort::Page, Sort::Date, Sort::Author] {
                     ui.selectable_value(sort, one, sorted(one));
@@ -175,7 +175,7 @@ pub fn bar(ui: &mut egui::Ui, rows: &[Row], filter: &mut Filter, sort: &mut Sort
                     let button = egui::Button::new("")
                         .fill(egui::Color32::from_rgb(r, g, b))
                         .selected(filter.color == Some(color))
-                        .min_size(egui::Vec2::splat(18.0));
+                        .min_size(egui::Vec2::splat(18.0 * crate::app::zoom_of_pane(ui.ctx())));
                     if ui.add(button).clicked() {
                         filter.color = Some(color);
                         ui.close();
