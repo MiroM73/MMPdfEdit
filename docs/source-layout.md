@@ -19,8 +19,10 @@ The files of `src/` and the conventions of the code.
 | `src/pdf/markup.rs` (tests: `markup_tests.rs`, a child of `edit_tests.rs`; its children include `edit_shapes_tests.rs`, `edit_textrect_tests.rs`) | appearance streams and geometry of highlights, underlines, strikeouts and notes |
 | `src/pdf/protocol.rs`, `src/pdf/pdfium_edit.rs` | requests / answers of the PDF worker; showing an edited document from memory |
 | `src/pagelabels.rs` | page labels in the UI: name of a page, which page a typed label means (pure, tested) |
-| `src/pdf/dark.rs` | night reading: lightness inversion of a rendered tile (pure, tested), picture rectangles kept |
-| `src/pdf/pictures.rs` | where the pictures of a page are (also inside Form XObjects), as rectangles of a tile |
+| `src/pdf/dark.rs` | night reading: lightness inversion of a rendered tile with a contrast floor, putting the kept pictures back (pure, tested) |
+| `src/pdf/pictures.rs` | the pictures of a page (also inside Form XObjects), what is done with each in the dark, their cache |
+| `src/pdf/picture_kind.rs` | photo or line art, the white background of a picture (pure, tested) |
+| `src/pdf/picture_render.rs` | drawing pictures alone: the other objects of the page are switched off meanwhile |
 | `src/tilecache.rs` | LRU cache with a byte budget for the rendered tiles |
 | `src/app/document.rs`, `src/app/opening.rs`, `src/app/viewmode.rs` | `DocView` / `DocTab`, path keys; opening files and the worker's answers; zoom / view-mode accessors, dark pages, page navigation (#159) |
 | `src/app/viewstate.rs`, `src/app/viewer.rs`, `src/app/viewport.rs`, `src/splitview.rs` | the per-view state (scroll, zoom, current page, Back / Forward); the central panel coordinating one or two views; one scrolling page view (`show_view`, `merge_frames`); pure split rules (#114) |
@@ -85,6 +87,7 @@ The files of `src/` and the conventions of the code.
 | `src/config.rs` | `Config` (serde defaults), load / atomic save |
 | `src/i18n.rs` | `t!()` macro, language files, built-in languages, completeness test |
 | `src/icon.rs` | the icon drawn in code (window icon, `.ico` for `build.rs`) |
+| `src/app/scrolltrack.rs` | a press beside the handle of the scroll bar moves by a page |
 | `src/cursors.rs` | mouse pointers drawn in code (open / closed hand, cross with an I-beam, the zoom magnifiers) and the one end-of-frame call that applies them |
 | `build.rs` | embeds the icon and version information into the exe (Windows) |
 | `lang/*.lang` | built-in translations (en, sk) |

@@ -21,6 +21,10 @@ use super::{
 /// tile would be slower than the pictures are worth); their pictures are kept as boxes.
 const MAX_ISOLATED_OBJECTS: usize = 60_000;
 
+/// Pages with more pictures than this (maps, tables made of small symbols) keep their boxes too: each
+/// picture needs a drawing of its own, which would hold the worker for too long.
+const MAX_CLASSIFIED_PICTURES: usize = 200;
+
 /// The long side (pixels) a picture is drawn at to be classified and to find its paper.
 const PICTURE_SIDE: f32 = 1024.0;
 
@@ -309,6 +313,9 @@ pub(super) fn classify_all(
 ) -> Option<Vec<Decided>> {
     if images.is_empty() {
         return Some(Vec::new());
+    }
+    if images.len() > MAX_CLASSIFIED_PICTURES {
+        return None;
     }
     let paths: Vec<&[u32]> = images.iter().map(|(p, _)| p.as_slice()).collect();
     let mut isolation = isolate(page, &paths)?;

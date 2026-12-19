@@ -726,3 +726,30 @@ fn dark_tile_speed() {
     time("keep, first", Dark::KeepImages, 1);
     time("keep, cached", Dark::KeepImages, 5);
 }
+
+/// Drawing every picture of a page alone takes too long when there are hundreds of them: such a page
+/// keeps the boxes of its pictures as they are, with their white background.
+#[test]
+fn a_page_with_hundreds_of_pictures_keeps_their_boxes() {
+    let _engine = lock_engine();
+    let (pixels, _) = photo_on_white();
+    let page = |count: usize| {
+        pdf(
+            "0 0 100 100",
+            "",
+            "/XObject<</Im0 5 0 R>>",
+            &"q 80 0 0 80 10 10 cm /Im0 Do Q\n".repeat(count),
+            &[rgb_image(5, 40, 40, &pixels, None)],
+        )
+    };
+    for (count, exact) in [(2, 2), (201, 0)] {
+        let Some(mut rig) = open_rig(&format!("many{count}"), &page(count)) else {
+            return;
+        };
+        let shown = rig.whole((100, 100), Dark::KeepImages);
+        assert_eq!(rig.backend.pictures.exact_pictures(), exact, "{count}");
+        assert!(is_dark(px(&shown, 4, 4)), "the paper is dark");
+        let corner = px(&shown, 14, 14);
+        assert_eq!(is_bright(corner), exact == 0, "{count}: {corner:?}");
+    }
+}

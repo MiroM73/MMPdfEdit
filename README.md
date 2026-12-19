@@ -22,7 +22,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - several documents in tabs (reorder, middle click closes, Ctrl+W / Ctrl+Tab), recent files (filter, optional full path, hiding of missing files), the last session is
   restored at start, and opening a PDF while the program runs adds a tab to the running window; a bad file
   only affects its own tab
-- dark pages (View → Dark Pages, Ctrl+Shift+D): lightness inverted with the hue kept, pictures optionally untouched; per document, remembered
+- dark pages (View → Dark Pages, Ctrl+Shift+D): lightness inverted with the hue kept, photos optionally in their own colours ([details](docs/views.md#dark-pages)); per document, remembered
 - text: Select Text tool (drag, also across pages, double click = word, Shift+click, Select All Ctrl+A / Select Page Ctrl+Shift+A, Ctrl+C, right-click menu), Find bar (Ctrl+F, Enter / F3, hits highlighted, "n of m"; *Match case*, *Whole words*, *Regular expression*; scope: this document, all open documents or the PDF files of a folder, with a results list; a search stops at 10 000 hits), Hand tool
 - [typewriter](docs/typewriter.md) (Comment → Typewriter): text boxes anywhere on a page with an
   installed font, size and colour; move, resize, undo

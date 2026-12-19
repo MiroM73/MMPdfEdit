@@ -36,6 +36,22 @@ View → *Minimise the Ribbon*: only the tab names stay and the document gets th
 then shows its buttons over the document until a command is run, Esc is pressed or you click elsewhere.
 Do the same again to bring the whole ribbon back.
 
+## Scroll bar and mouse pointers
+
+A click on the vertical scroll bar above or below the handle moves one page back or forward (issue #174), two pages
+in the two-page modes; hold the button to go on. Drag the handle to move to any place.
+
+The hand, the cross and the magnifier are as large as the other pointers of Windows. Preferences → Page Display →
+*Size of the hand, cross and magnifier pointers* makes them smaller or larger (75 % to 300 %, issue #178). The other pointers
+(arrow, text, links) are set in Windows: Settings → Accessibility → Mouse pointer.
+
+## Dark pages
+
+View → *Dark Pages* (Ctrl+Shift+D) turns the paper black and the text light. Dark colours such as blue are made
+lighter, so they stay readable. With *Keep Pictures* (issue #177) photos and colourful pictures keep their
+own colours and the white paper around them turns dark; line drawings, screenshots of text and pale
+backgrounds are inverted with the page. Pages with several hundred pictures keep each picture with its white box.
+
 ## Two pages (issue #112)
 
 View → *Two Pages* shows a spread of two pages side by side, *Two Pages Continuous* all spreads one

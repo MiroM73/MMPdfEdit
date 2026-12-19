@@ -556,11 +556,24 @@ HDC printing and page handles).
   just drops the old ones at once). `PdfiumBackend::render` renders as before and then calls
   `dark::invert_lightness`. Thumbnails stay as the paper looks (`dark` Off).
 - **The maths:** HSL `L -> 1 - L` with hue and saturation kept is `c' = 255 + c - max - min` per channel (white <->
-  black, a pure colour stays, applying it twice gives the original); alpha is untouched.
-- **Keep pictures** (`pdf/pictures.rs`): every image object of the page gets a box in page space; the boxes are
-  turned into pixel rectangles of the tile with PDFium's own page -> device conversion (rotation, page box right, like
-  the text boxes) and clipped to the tile (`dark::clip_to_tile`); their original pixels are copied before the inversion
-  and put back.
+  black, a pure colour stays); alpha is untouched.
+- **Contrast floor** (#177): HSL leaves pure blue as it is, which is unreadable on black. After the inversion a colour is
+  mixed towards white in linear light until its contrast on black is what it had on white, at most 7 : 1
+  (`FLOOR_MAX_LUMINANCE`). It only lightens; greys, red and green come out as before. So the function is no longer an
+  involution for saturated colours.
+- **Keep pictures** (#177; `pdf/pictures.rs` `dark_tile`): a kept picture is drawn **alone** in a second render of the tile
+  (`picture_render::isolate` switches every other object off with `FPDFPageObj_SetIsActive`, also inside forms, and on again in
+  `Drop`) on a transparent background, so its real alpha is known. `dark::compose_kept` then decides per pixel: no picture ->
+  inverted page; bare paper under it -> the picture over black; something drawn over it -> the page's own colours by the alpha.
+  Tiles without a kept picture need no second render.
+- **Which pictures** (`picture_kind::classify`, pure, on a 160 px copy): photos, colourful pictures and soft shadows are
+  kept; mostly white or transparent ones with few colours (line art, screenshots of text, pale backgrounds) are
+  inverted like the page; so is an opaque picture with 8 or more paths drawn over it (a part of an illustration). An
+  opaque kept picture with a white edge gets a `PaperMask` (flood fill from the edge) that turns its background dark.
+  Limits: a grey photo on white counts as line art, a turned picture gets no paper mask, strips of one scan are judged one by one.
+- **Fallback:** pages with over 60 000 objects or 200 pictures, or when PDFium refuses, keep the box of every picture as it is:
+  the boxes are turned into pixel rectangles of the tile with PDFium's own page -> device conversion and their
+  original pixels are put back after the inversion (`invert_lightness` with `keep`).
 - **Pictures inside Form XObjects** (#36): the walk descends into form objects (at most 16 levels and 100 000 objects
   inside forms per page). PDFium gives the bounds of a child in the space of its form (the form's `/Matrix` already
   applied), so the four corners go through the matrices of the surrounding form objects, innermost first.
@@ -570,7 +583,8 @@ HDC printing and page handles).
 - **Cache** (#35): the walk runs once per page, not once per tile: `PictureCache` in the backend keeps the boxes per
   (document, page). They are in page space, so one entry serves every zoom; only the conversion to tile pixels is done
   per tile. A document's entries go with `close` (a reopen by `trim_caches` keeps them: same file), and the whole
-  cache starts again when the cached pages and picture boxes together pass 50 000.
+  cache starts again when the cached pages and picture boxes together pass 50 000 (a paper mask
+  counts one per KiB).
 - **State:** `DocTab::dark` (per document), saved in `session.json` (`SessionEntry::dark`); `Config::dark_start` (on / off as
   the last document was left) and `Config::dark_keep_images` (the last picture choice) give the start value of newly
   opened documents (like the zoom); the combine / toggle rules are the pure `Dark::new` / `toggled` / `toggled_images`. Commands `view.dark_pages`
@@ -1696,6 +1710,11 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   row. The page sizes come in already oriented (a view rotation, #113, swaps them before the call).
 - The pointer finds its page by 2-D distance (`canvas::nearest`), so selection, comments and tools work on the
   right page without changes.
+- **Scroll bar** (#174, `app/scrolltrack.rs`): egui's bar centres the handle under a press beside it. Two own areas
+  registered after the `ScrollArea` lie over the track above and below the handle and take that press; it moves by
+  `step_spread` through `goto` (on the first / last page to the start / end), held it repeats after 0.4 s. The handle stays
+  egui's. The areas take the hover from the bar, so `track_style` draws it at full width all the time. The file has no
+  dependency on the rest of the program and can be taken over.
 
 ## Snapshot, Zoom tool, loupe (issue #115)
 
@@ -1760,7 +1779,9 @@ is drawn at a lower resolution (`ocr::dpi_for`).
 - **Resize pointers and the combo arrow** (#163): the tools name directions on the page, `pageview::turned_cursor` turns them
   once in `canvas::tool_layer`; `forms::arrow_rect` takes the page-right end of the field through the transform.
 - **Pointers drawn in code** (#141, `src/cursors.rs`): open / closed hand, cross with an I-beam, one bitmap per size, kept
-  (egui-winit uploads again only when the `Arc` changes). egui-winit prefers a bitmap over an icon, so the canvas only
+  (egui-winit uploads again only when the `Arc` changes). Size (#178): display scale x `Config::pointer_size_percent` x
+  `CursorBaseSize` / 32 of Windows (read at start and when the window gets the focus) x a fit per kind, so that the default is
+  as large as the Windows pointers (cross 19 x 19). The cross is built from whole pixels, outlines are at least one pixel. egui-winit prefers a bitmap over an icon, so the canvas only
   `request`s one and sets the system icon as the fallback; `cursors::apply` at the end of `App::ui` sets the bitmap only
   if that icon is still the final one – whatever sets another pointer later wins. `Tool::cursor_at` / `cursor_picture` get a
   `CursorContext` (place, scale, document, text, button held).
