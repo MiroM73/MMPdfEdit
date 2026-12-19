@@ -354,7 +354,7 @@ HDC printing and page handles).
   The categories are free functions over `&mut Config` (`category_content`); what needs the whole `App` comes back as
   a `PrefEvent`. Rows are `horizontal_wrapped`, because one row that does not wrap widens the group and cuts its hints
   off (#181); a test lays out every category at the default and the minimum width in both languages.
-- **Tool windows** (`app/native_window.rs`, from MM PortLens without the text zoom): About and Preferences
+- **Tool windows** (`app/native_window.rs`, from MM PortLens; the zoom: *Zoom of the parts*): About and Preferences
   are OS windows (egui immediate viewports) that can leave the main window; with
   `Config::separate_windows` off (Preferences -> General) or without native windows they are `egui::Window`s
   inside the main window. Position and size are kept in `Config::*_window` (`ToolWindowState`). Esc closes a separate
@@ -377,6 +377,24 @@ HDC printing and page handles).
   page. The plain Home / End live in the viewer key block, not in the registry. All of them
   are ignored while a text field has focus (#25); since #43 the registry skips its `Viewer`-scoped shortcuts
   (Ctrl+Home / End, PageUp / PageDown) the same way.
+
+## Zoom of the parts (issue #176)
+
+- `app/uizoom.rs` has nothing specific to this program, so other MM programs can take it over; `app/zoomparts.rs` is its
+  use in `App`. `Context::set_zoom_factor` stays 1.0 (it would zoom the pages and all windows together) and egui's
+  own zoom keys are off.
+- The zooms of the interface, the left pane and the windows live in the egui context data, so a native window can change
+  them from its own viewport. `with_zoom(ui, part, ..)` scales the style of the `ui` **and** of the context while the part
+  is drawn and puts both back: menus, lists and tooltips start from the context style. Setting it asks for no repaint.
+  **Hard-coded sizes need `uizoom::px`** (or `factor`) – also in new code.
+- **One event, one target:** `route_zoom` runs after `handle_shortcuts` (a user's shortcut wins) and `decide` picks the
+  part from the layer under the pointer and the rectangles the parts noted in the previous frame; a menu belongs to
+  nobody. The keys are removed from the events. egui's `zoom_delta` cannot be taken away, so whoever reads it has to ask
+  `document_is_target` first. A native window calls `take_input` with its own input.
+- `Config::zoom_interface / zoom_pane / zoom_windows` are only start values (`apply_zoom_settings`). The pane width in the
+  settings is unzoomed; the panel id holds the zoom, so a new zoom gives a new width at once.
+- Windows above 100 % lay their content out in at least `min_size` x zoom in a scroll area (`scrolling`); the geometry
+  saved does not depend on the zoom.
 
 ## Side panes: Thumbnails and Bookmarks (issue #6)
 
@@ -1823,8 +1841,8 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   form text-field draft is cancelled and a text box being typed is finished every frame, with the status message
   `view.rotate.upright_to_type`; check boxes, radio buttons and lists work through the mapped rects.
 - Commands `view.rotate_view_cw` (Ctrl+Shift+Plus), `view.rotate_view_ccw` (Ctrl+Shift+Minus),
-  `view.rotate_view_reset` in `group.rotate_view`; the shortcut loop consumes them before egui's own UI zoom
-  (Ctrl+Plus / Minus, run at the end of the frame, ignores an extra Shift) can see them. Layouts with an unshifted
+  `view.rotate_view_reset` in `group.rotate_view`; the shortcut loop consumes them before `route_zoom` (#176,
+  ignores an extra Shift) can see them. Layouts with an unshifted
   `+`: `src/keylayout.rs` (#162, see *Shortcuts*).
 
 ## Full screen and presentation (issue #116)

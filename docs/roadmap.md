@@ -245,9 +245,9 @@ Found by the owner while reading (2026-12-19), done before the rest of phase 9. 
 | A | #174 | Scroll bar: a click beside the handle moves by one page | own press areas over the track of the `ScrollArea` | no | open |
 | A | #177 | Dark pages: unreadable or unnatural pictures, white boxes | contrast floor of the inversion; pictures rendered alone for their transparency | yes | open |
 | A | #178 | Mouse pointers as large as the system ones, size in Preferences | scale the drawn shapes | no | open |
-| B | #175 | Remember positions and the zoom of every document | `History` limit, a file of its own in the settings folder | no | open |
-| B | #172 | Enter the owner password of an open document | reopen with the password, permissions again | yes | open |
-| C | #176 | Zoom of the interface, the left pane and the windows | text zoom of MM PortLens in `ToolWindow`; after #175 | yes | open |
+| B | #175 | Remember positions and the zoom of every document | `History` limit, a file of its own in the settings folder | no | done |
+| B | #172 | Enter the owner password of an open document | reopen with the password, permissions again | yes | done |
+| C | #176 | Zoom of the interface, the left pane and the windows | text zoom of MM PortLens in `ToolWindow`; after #175 | yes | done |
 
 ## Later / ideas (no issue yet)
 - Accessibility: document language, tag check, reading order, read aloud (Windows speech); accessibility of the program itself.

@@ -4,6 +4,22 @@ How the window can be arranged: keyboard shortcuts, the quick access toolbar and
 
 [← Back to README](../README.md)
 
+## Zoom of the interface, the left pane and the windows (issue #176)
+
+Ctrl + mouse wheel and Ctrl + Plus / Minus / 0 zoom only the part **under the mouse pointer**:
+
+| Pointer over | What is zoomed |
+|--------------|----------------|
+| the document | the document |
+| the ribbon, tabs, bars, status bar | the interface |
+| the left pane | the left pane (its width grows with it) |
+| a separate window (Preferences, Properties, ...) | the content of all windows; nothing in the main window |
+
+Preferences → Page Display → *Zoom* sets the zoom each part **starts with** (*Default* = 100 %); a zoom changed with the
+wheel lasts until the program ends. The fourth setting is for **new documents**: the last zoom used, *Fit Page*, *Fit
+Width* or a percentage. A document the program knows keeps the zoom it was closed with. A window too small for its zoomed
+content scrolls.
+
 ## Keyboard shortcuts (issue #117)
 
 **Help → Keyboard Shortcuts…** lists every command of the ribbon with its tab and shortcut. The search box

@@ -67,7 +67,9 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   navigation and a zoom slider; icons: [Tabler](https://tabler.io/icons) (MIT); [customisable shortcuts, quick access
   toolbar, minimised ribbon, two-page view, snapshot / zoom tool / loupe](docs/views.md)
 - [Share tab](docs/saving.md#share-tab-issue-118): send by e-mail (MAPI), copy the file, open in another program, show in folder
-- Preferences window (Home → Settings, Ctrl+K): language, light / dark / system theme, windows, documents, page display; UI zoom (Ctrl + plus / minus)
+- Preferences window (Home → Settings, Ctrl+K): language, light / dark / system theme, windows, documents, page display
+- [zoom of the document, the interface, the left pane or the windows](docs/views.md#zoom-of-the-interface-the-left-pane-and-the-windows-issue-176):
+  Ctrl + wheel over the part; every document keeps its zoom and its [last positions](docs/links-and-bookmarks.md#back-and-forward)
 - [translatable user interface](docs/languages.md) (English, Slovenčina) – no recompiling
 - settings in `%APPDATA%\MMPdfEdit\config.json`
 

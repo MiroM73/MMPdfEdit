@@ -38,6 +38,7 @@ The files of `src/` and the conventions of the code.
 | `src/previews.rs` | low-resolution previews of the pages around the view (order, cache, one request at a time) |
 | `src/update.rs` (tests: `update_tests.rs`), `src/http.rs`, `src/app/dialogs/update.rs` | update check over WinHTTP, download, in-place installation of exe + `pdfium.dll`, restart; the Updates window |
 | `src/recent.rs` | labels of the Recent Files list, background check for missing files |
+| `src/app/uizoom.rs`, `src/app/zoomparts.rs` | zoom of the interface, the left pane and the windows (#176): the portable mechanism, its use in `App` |
 | `src/places.rs`, `src/app/placesync.rs`, `src/reading.rs` | remembered positions and zoom of every document (#175): the store `places.json` with its writer thread, its use in `App`, the places reached by reading (pure) |
 | `src/session.rs`, `src/instance.rs` | `session.json` (open tabs, crash flag); single instance (loopback TCP + token) |
 | `src/cli.rs`, `src/cliprint.rs`, `src/console.rs`, `src/fileassoc.rs`, `src/app/dialogs/assoc.rs` | command line parser (tested), silent `--print`, console output, `.pdf` file association (registry) and its window |
