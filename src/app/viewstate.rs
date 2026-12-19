@@ -25,6 +25,10 @@ pub(in crate::app) struct ViewState {
     /// Scroll position and content size of the last frame (to keep the place when zooming).
     pub scroll: egui::Vec2,
     pub content: egui::Vec2,
+    /// The size of the view and the point of the content in its middle in the last frame (to keep
+    /// the place when the zoom or the size of the view changes).
+    pub size: egui::Vec2,
+    pub middle: Option<crate::view::Anchor>,
     /// The zoom (percent) of the last frame.
     pub percent: f32,
     /// Scroll to this offset in the next frame.
@@ -61,6 +65,8 @@ impl ViewState {
             hover_pass: 0,
             scroll: egui::Vec2::ZERO,
             content: egui::Vec2::ZERO,
+            size: egui::Vec2::ZERO,
+            middle: None,
             percent: 0.0,
             jump: None,
             goto: None,

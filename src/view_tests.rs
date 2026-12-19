@@ -662,3 +662,114 @@ fn page_after_jump_restored_place() {
     let y0 = l.rects[2].min.y;
     assert_eq!(super::page_after_jump(&l, 2, true, y0, y0 + h * 0.9), 2);
 }
+
+/// A book of `n` pages that differ in size (#180): a mix of A4, wide and small pages.
+fn book(n: usize) -> Vec<PageSize> {
+    (0..n)
+        .map(|i| match i % 7 {
+            0 => PageSize {
+                width: 842.0,
+                height: 595.0,
+            },
+            3 => PageSize {
+                width: 300.0,
+                height: 400.0,
+            },
+            _ => a4(),
+        })
+        .collect()
+}
+
+/// What the view does when its size changes with a fit zoom: the layout of the last frame, the
+/// scroll that keeps the middle (`keep_middle`) and the page that is current at the new scroll.
+fn resize(
+    pages: &[PageSize],
+    view: ViewMode,
+    mode: ZoomMode,
+    page: usize,
+    from: Vec2,
+    to: Vec2,
+) -> usize {
+    let layout_for = |current: usize, size: Vec2| {
+        let percent = effective_percent(mode, pages, view, current, false, size);
+        Layout::new(pages, view, current, false, percent, 1.0, size.x)
+    };
+    let old = layout_for(page, from);
+    let top = old.row_top(page).map_or(0.0, |t| t - PAGE_GAP);
+    let scroll = vec2(0.0, top);
+    let middle = old.anchor_at(scroll.y + from.y / 2.0);
+    let new = layout_for(page, to);
+    let jump = keep_middle(middle, (scroll, old.content, from), &new, to);
+    new.most_visible(jump.y, jump.y + to.y)
+}
+
+#[test]
+fn maximising_the_window_keeps_the_page_with_fit_page() {
+    let pages = book(314);
+    for (view, mode) in [
+        (ViewMode::Continuous, ZoomMode::FitPage),
+        (ViewMode::Continuous, ZoomMode::FitWidth),
+        (ViewMode::TwoPagesContinuous, ZoomMode::FitPage),
+        (ViewMode::Single, ZoomMode::FitPage),
+    ] {
+        for page in [0, 1, 50, 112, 200, 313] {
+            for (from, to) in [
+                (vec2(700.0, 450.0), vec2(1900.0, 1000.0)),
+                (vec2(1900.0, 1000.0), vec2(700.0, 450.0)),
+                (vec2(1200.0, 800.0), vec2(1150.0, 800.0)),
+            ] {
+                let page = if view.two_pages() { page & !1 } else { page };
+                assert_eq!(
+                    resize(&pages, view, mode, page, from, to),
+                    page,
+                    "{view:?} {mode:?} page {page} {from:?} -> {to:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_old_size_of_the_view_decides_where_the_middle_was() {
+    // The middle of the old view is found with the old size: a window that grew by 1000 points
+    // does not move the middle by 500 points of the old zoom.
+    let pages = book(50);
+    let (from, to) = (vec2(800.0, 400.0), vec2(800.0, 1400.0));
+    let old = Layout::new(&pages, ViewMode::Continuous, 20, false, 50.0, 1.0, from.x);
+    let scroll = vec2(0.0, old.row_top(20).unwrap());
+    let middle = old.anchor_at(scroll.y + from.y / 2.0);
+    // Same zoom, so the layout does not change: the middle stays where it was.
+    let jump = keep_middle(middle, (scroll, old.content, from), &old, to);
+    assert!((jump.y + to.y / 2.0 - (scroll.y + from.y / 2.0)).abs() < 0.01);
+}
+
+#[test]
+fn an_anchor_survives_a_zoom_and_the_gaps() {
+    let pages = book(30);
+    let layout = |percent| Layout::new(&pages, ViewMode::Continuous, 0, false, percent, 1.0, 600.0);
+    let (small, big) = (layout(40.0), layout(300.0));
+    for page in [0, 3, 10, 29] {
+        let row = &small.rows[page];
+        for frac in [0.0f32, 0.25, 1.0] {
+            let y = row.top + frac * (row.bottom - row.top);
+            let anchor = small.anchor_at(y).unwrap();
+            assert_eq!(anchor.page, page);
+            let back = big.y_of(&anchor).unwrap();
+            let again = big.anchor_at(back).unwrap();
+            assert_eq!(again.page, page);
+            assert!((again.frac - frac).abs() < 0.001, "{again:?} {frac}");
+        }
+    }
+    // In the gap above a page and beyond the last one: the same distance in pixels.
+    let gap = small.rows[5].top - 4.0;
+    let anchor = small.anchor_at(gap).unwrap();
+    assert_eq!((anchor.page, anchor.frac, anchor.px), (5, 0.0, -4.0));
+    assert_eq!(big.y_of(&anchor), Some(big.rows[5].top - 4.0));
+    let end = small.content.y + 3.0;
+    assert_eq!(small.anchor_at(end).unwrap().page, 29);
+    assert!(
+        Layout::new(&[], ViewMode::Continuous, 0, false, 50.0, 1.0, 600.0)
+            .anchor_at(10.0)
+            .is_none()
+    );
+}

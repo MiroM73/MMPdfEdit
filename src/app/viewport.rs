@@ -185,14 +185,13 @@ impl App {
                 doc.view.jump = Some(egui::vec2(x, y.max(0.0)));
             }
         } else if doc.view.percent > 0.0 && (doc.view.percent - percent).abs() > 0.01 {
-            // Zoom changed: keep the point in the middle of the view in the middle.
-            let ratio = egui::vec2(
-                (doc.view.scroll.x + avail.x / 2.0) / doc.view.content.x.max(1.0),
-                (doc.view.scroll.y + avail.y / 2.0) / doc.view.content.y.max(1.0),
-            );
-            doc.view.jump = Some(egui::vec2(
-                (ratio.x * layout.content.x - avail.x / 2.0).max(0.0),
-                (ratio.y * layout.content.y - avail.y / 2.0).max(0.0),
+            // Zoom changed (or the window, which moves a fit zoom): keep the point in the middle
+            // of the view in the middle (the middle of the old view, not of the new one).
+            doc.view.jump = Some(view::keep_middle(
+                doc.view.middle,
+                (doc.view.scroll, doc.view.content, doc.view.size),
+                &layout,
+                avail,
             ));
         }
         doc.view.percent = percent;
@@ -507,6 +506,8 @@ impl App {
         });
         ui.spacing_mut().scroll = scroll_style;
         doc.view.scroll = out.state.clamped_offset();
+        doc.view.size = avail;
+        doc.view.middle = layout.anchor_at(doc.view.scroll.y + avail.y / 2.0);
         if !presenting
             && let Some(bar) = scrolltrack::vertical_bar(
                 outer,

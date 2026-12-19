@@ -467,6 +467,69 @@ impl Layout {
     }
 }
 
+/// A point of the content that survives a change of the layout (a zoom, the size of the window):
+/// a row (named by its first page), the part of the row's height above the point and a distance
+/// in logical pixels beyond that (negative in the gap above the row, positive below the last
+/// one; the gaps do not scale with the zoom, the pages do).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Anchor {
+    pub page: usize,
+    pub frac: f32,
+    pub px: f32,
+}
+
+impl Layout {
+    /// The anchor of height `y`.
+    pub fn anchor_at(&self, y: f32) -> Option<Anchor> {
+        let last = self.rows.len().checked_sub(1)?;
+        let i = self.rows.partition_point(|r| r.bottom < y).min(last);
+        let row = &self.rows[i];
+        let height = row.bottom - row.top;
+        let (frac, px) = if y < row.top {
+            (0.0, y - row.top)
+        } else if y > row.bottom {
+            (1.0, y - row.bottom)
+        } else {
+            ((y - row.top) / height.max(f32::EPSILON), 0.0)
+        };
+        Some(Anchor {
+            page: row.pages.start,
+            frac,
+            px,
+        })
+    }
+
+    /// The height of an anchor in this layout (`None` when its page is not laid out).
+    pub fn y_of(&self, anchor: &Anchor) -> Option<f32> {
+        let row = self.rows.iter().find(|r| r.pages.contains(&anchor.page))?;
+        Some(row.top + anchor.frac * (row.bottom - row.top) + anchor.px)
+    }
+}
+
+/// The scroll offset that keeps the middle of the view in the middle after the layout changed
+/// (a zoom, or the window or the pane changed its size, which changes a fit zoom). `middle` is the
+/// anchor of the middle of the view of the last frame, `old` its scroll offset, content and size;
+/// `layout` and `size` are the new ones. The middle is found again by page and part of the page,
+/// not by the ratio of the whole content (pages differ in size and the gaps do not scale), and the
+/// old and the new size of the view are told apart (taking the new one for both put the middle
+/// about half of the growth of the window too far, one page and more in a long document).
+pub fn keep_middle(
+    middle: Option<Anchor>,
+    old: (Vec2, Vec2, Vec2),
+    layout: &Layout,
+    size: Vec2,
+) -> Vec2 {
+    let (scroll, content, old_size) = old;
+    let x_ratio = (scroll.x + old_size.x / 2.0) / content.x.max(1.0);
+    let y = middle
+        .and_then(|a| layout.y_of(&a))
+        .unwrap_or_else(|| (scroll.y + old_size.y / 2.0) / content.y.max(1.0) * layout.content.y);
+    vec2(
+        (x_ratio * layout.content.x - size.x / 2.0).max(0.0),
+        (y - size.y / 2.0).max(0.0),
+    )
+}
+
 /// The tiles of a page of `width` x `height` physical pixels that touch the area
 /// `x0..x1` x `y0..y1` (physical pixels of the page, may stick out of the page).
 pub fn tiles_in(width: u32, height: u32, x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<Tile> {
