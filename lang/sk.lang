@@ -153,6 +153,9 @@ prefs.clear_recent = Vymazať zoznam posledných súborov
 prefs.view_mode = Rozloženie strán:
 prefs.tile_cache = Pamäť pre vykreslené strany:
 prefs.tile_cache.hint = Platí pre dokumenty otvorené nabudúce. Viac pamäte zrýchli posúvanie vo veľkých dokumentoch.
+prefs.pointer_size = Veľkosť ukazovateľov ruka, kríž a lupa:
+prefs.pointer_size.reset = 100 %
+prefs.pointer_size.hint = Ukazovatele, ktoré program kreslí sám nad stranou. Veľkosť sa vzťahuje na ukazovatele Windows a sleduje veľkosť ukazovateľa nastavenú vo Windows (Nastavenia, Zjednodušenie ovládania, Ukazovateľ myši); tam sa nastavujú aj ostatné ukazovatele (šípka, text, odkazy, zmena veľkosti).
 prefs.presentation_advance = Prezentácia otočí stranu každých:
 prefs.presentation_advance.hint = 0 = strana sa otáča iba klávesom alebo kliknutím. Časovač sa zastaví na poslednej strane.
 group.panes = Panely

@@ -153,6 +153,9 @@ prefs.clear_recent = Clear the list of recent files
 prefs.view_mode = Page layout:
 prefs.tile_cache = Memory for rendered pages:
 prefs.tile_cache.hint = Applies to documents opened next. More memory scrolls faster through big documents.
+prefs.pointer_size = Size of the hand, cross and magnifier pointers:
+prefs.pointer_size.reset = 100 %
+prefs.pointer_size.hint = The pointers the program draws itself over the page. The size is relative to the Windows pointers and follows the pointer size set in Windows (Settings, Accessibility, Mouse pointer), which also sets the other pointers (arrow, text, links, resizing).
 prefs.presentation_advance = Presentation turns the page every:
 prefs.presentation_advance.hint = 0 = the page turns only by key or click. The timer stops at the last page.
 group.panes = Panes

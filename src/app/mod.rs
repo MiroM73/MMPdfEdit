@@ -661,7 +661,7 @@ impl eframe::App for App {
         let session_pending = self.sync_session();
         self.full_screen_end(&ctx);
         // The last word about the pointer: the bitmaps of the page tools (#141).
-        crate::cursors::apply(&ctx);
+        crate::cursors::apply(&ctx, self.cfg.pointer_size_percent);
         // Keep the status message timeout and the delayed settings write running while idle.
         let opening = self.tabs.iter().any(|t| t.opening.is_some());
         if self.cfg_dirty || self.status_info.is_some() || opening || session_pending {

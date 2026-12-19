@@ -155,6 +155,9 @@ pub struct Config {
     pub highlight_fields: bool,
     /// Memory of the cache of rendered page tiles (textures), in MB.
     pub tile_cache_mb: u32,
+    /// Size of the pointers the program draws itself (hand, cross, magnifier), in percent of the
+    /// size of the Windows ones (#178); used clamped to 75 to 300.
+    pub pointer_size_percent: u32,
     /// Memory of the cache of the thumbnails (textures) of one document, in MB.
     pub thumb_cache_mb: u32,
     /// The selected ribbon tab (`commands::Tab::id`) and whether the ribbon is collapsed.
@@ -385,6 +388,7 @@ impl Default for Config {
             dark_keep_images: false,
             highlight_fields: true,
             tile_cache_mb: 128,
+            pointer_size_percent: 100,
             thumb_cache_mb: 32,
             ribbon_tab: "home".into(),
             ribbon_collapsed: false,
@@ -568,6 +572,8 @@ mod tests {
         assert_eq!(cfg.theme, "dark");
         assert_eq!(cfg.ui_zoom, 1.0);
         assert_eq!(cfg.undo_budget_mb, 256);
+        // An old file without the pointer size gets 100 %, not 0 (#178).
+        assert_eq!(cfg.pointer_size_percent, 100);
         assert_eq!(Config::parse("{}").unwrap(), Config::default());
     }
 

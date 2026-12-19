@@ -52,7 +52,7 @@ impl PrefCategory {
                 "prefs.recent_hide_missing",
                 "prefs.clear_recent",
             ],
-            Self::PageDisplay => &["prefs.view_mode", "prefs.tile_cache"],
+            Self::PageDisplay => &["prefs.view_mode", "prefs.tile_cache", "prefs.pointer_size"],
         }
     }
 
@@ -387,6 +387,25 @@ impl App {
                 self.cfg_dirty |= changed;
             });
             ui.weak(t!("prefs.tile_cache.hint"));
+            ui.horizontal(|ui| {
+                ui.label(t!("prefs.pointer_size"));
+                let changed = ui
+                    .add(
+                        egui::Slider::new(
+                            &mut self.cfg.pointer_size_percent,
+                            crate::cursors::MIN_PERCENT..=crate::cursors::MAX_PERCENT,
+                        )
+                        .suffix(" %"),
+                    )
+                    .changed();
+                self.cfg_dirty |= changed;
+                if ui.button(t!("prefs.pointer_size.reset")).clicked() {
+                    self.cfg.pointer_size_percent = crate::cursors::DEFAULT_PERCENT;
+                    self.cfg_dirty = true;
+                }
+            });
+            crate::cursors::preview(ui, self.cfg.pointer_size_percent);
+            ui.weak(t!("prefs.pointer_size.hint"));
         });
     }
 }
