@@ -67,6 +67,9 @@ of the file would be invalid and the program asks first). The file may not be a 
   Export Images, `--convert png|jpg|txt`) when it opens such a file; a document opened with its owner password is
   not restricted. Searching stays allowed, "print in high quality" is not told apart from "print", and the OCR
   (Convert → OCR…) and the searchable copy are not blocked. A password to open is what really keeps others out.
+- **Entering the owner password of an open document** (#172): Protect → *Enter Owner Password…*, also in Document
+  Properties. Everything the document forbids is allowed until it is closed; unsaved changes, undo and the view stay. The
+  saved file keeps its passwords and restrictions. The password is kept only in memory.
 - Nothing is stored: the passwords live in the window and in the thread that writes the file and are wiped when the
   window is closed or the copy starts.
 

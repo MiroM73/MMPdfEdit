@@ -1241,6 +1241,20 @@ signature question as a cleaned copy); `CopyFailure::Clean(OwnerPassword | Owner
 message (`security_failed`). The document itself (PDFium, session, recovery) is not touched – there is no "change the open
 file in place", which would mean reloading the PDFium document, the session and `Source::password`.
 
+### Owner password of an open document (issue #172)
+
+- `Request::Unlock` loads the document again on the worker and replaces `docs[doc]` (`unlock_document`): from memory
+  (session base + tail) when it has an edit session, otherwise from its file, and only while its stamp is the one of the
+  opened file. Nothing changes unless everything succeeded; refused while the document is printed.
+- PDFium checks a non-empty password as the owner's first, then as the user's. A user password opens the file with the
+  old permissions, so only a result with **all** rights (`Rights::all`) counts, anything else is `UnlockError::Password`.
+- Then the `may_*` flags of the session and `Source.password` are updated and the picture cache is dropped. The session,
+  undo and the view are not touched; a session refused with `Forbidden` starts again at the next change.
+- `PdfService` holds the password (a `Secret`, never logged) until the answer and then makes it the password of
+  `source_of`, which the threads that read the file again use. lopdf ignores it for a file that opens without one;
+  `Source::open` checks it through `password_guard` (#166).
+- Saving writes the encryption state the session has read, so the file keeps its restrictions.
+
 ## Recovery of unsaved changes (issue #62)
 
 The user's view is in `docs/saving.md`; the plan is `docs/issues/61-recovery.md`.
@@ -1445,10 +1459,21 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   viewer writes `DocView::top` every frame; a link jump, a pane jump (`PaneAction::GoToPage`) push it; Back /
   Forward and link targets go through `DocView::goto_place` (`GotoPlace`), which the viewer resolves like `goto`
   but with the point at the **top left** (`goto_point` puts a hit in the upper third). Commands `nav.back` /
-  `nav.forward` (Alt+Left / Alt+Right), mouse buttons Extra1 / Extra2 in `handle_shortcuts`. 100 places; cleared by
+  `nav.forward` (Alt+Left / Alt+Right), mouse buttons Extra1 / Extra2 in `handle_shortcuts`. Cleared by
   page operations. **Current page after a jump** (`view::page_after_jump`, #167): a restored place (`GotoPlace::restored`,
   set by `goto_for`) is recorded by the page at the top edge, which may be only a strip, so `show_view` sets no `sticky`
   page for it and takes `Layout::most_visible` of the clamped scroll; links, bookmarks and the page box keep their target.
+- **Remembered positions** (#175). `History` has a limit (`Config::view_history_max`). `reading::Settled` (pure, in
+  every `ViewState`) sees the top of the view in each frame of `show_view`: after 2 s at rest a page or more from the last
+  settled place it gives that place to push, so Back never leads to the place already shown; it asks for one repaint
+  when the rest ends. Explicit jumps go through `DocView::record_jump` (the settled place not recorded yet, then the
+  current one) and set `arriving`: the frame that arrives makes the place the settled one without a record. A change of
+  the layout (zoom, size, mode, turn) does the same.
+- **Store** (`places.rs`, `app/placesync.rs`): `places.json` holds back, left, forward and the zoom of 200 documents by
+  `lexical_key` (no file access; another spelling of a path is another document). `sync_places` copies the open tabs into
+  it every frame; one `Writer` thread writes only the newest content, at most every 5 s, at once when a tab is closed, and
+  the exit waits for it. Only the instance that owns the session writes. A document opened by the user gets back + left,
+  a tab of the session back and forward. `App::zoom_for` is the only place that decides the zoom of an opened document.
 
 ## Editing the outline (issue #94)
 

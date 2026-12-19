@@ -38,6 +38,7 @@ The files of `src/` and the conventions of the code.
 | `src/previews.rs` | low-resolution previews of the pages around the view (order, cache, one request at a time) |
 | `src/update.rs` (tests: `update_tests.rs`), `src/http.rs`, `src/app/dialogs/update.rs` | update check over WinHTTP, download, in-place installation of exe + `pdfium.dll`, restart; the Updates window |
 | `src/recent.rs` | labels of the Recent Files list, background check for missing files |
+| `src/places.rs`, `src/app/placesync.rs`, `src/reading.rs` | remembered positions and zoom of every document (#175): the store `places.json` with its writer thread, its use in `App`, the places reached by reading (pure) |
 | `src/session.rs`, `src/instance.rs` | `session.json` (open tabs, crash flag); single instance (loopback TCP + token) |
 | `src/cli.rs`, `src/cliprint.rs`, `src/console.rs`, `src/fileassoc.rs`, `src/app/dialogs/assoc.rs` | command line parser (tested), silent `--print`, console output, `.pdf` file association (registry) and its window |
 | `src/modal.rs` | the system's file and message dialogs: the only place that shows them (#151) |
@@ -76,7 +77,7 @@ The files of `src/` and the conventions of the code.
 | `src/pdf/marks.rs`, `src/pdf/edit/marks.rs` (tests: `edit_marks_tests.rs`), `src/markset.rs`, `src/app/dialogs/marks.rs` | header & footer, watermark, Bates numbering (#106): what a mark is and how it is drawn (pure); writing and removing them in the edit session; window settings and presets (pure); the window |
 | `src/cropbox.rs`, `src/pdf/edit/crop.rs` (tests: `edit_crop_tests.rs`), `src/tools/crop.rs`, `src/app/dialogs/crop.rs` | Crop Pages (#104): margins, units and finding white margins (pure, tested); the crop box in the edit session; the drag tool; the window and the shading on the pages |
 | `src/export.rs`, `src/cliconvert.rs`, `src/app/dialogs/export.rs` | pages as pictures (#21): strips, PNG / JPEG encoders (pure, tested); `--convert`; the Export Images window |
-| `src/pdf/edit/security.rs` (tests: `edit_security_tests.rs`), `src/app/dialogs/security.rs` | change / remove the passwords and permissions (#19): AES-256 state with a random key, owner check; the Security Properties window |
+| `src/pdf/edit/security.rs` (tests: `edit_security_tests.rs`), `src/app/dialogs/security.rs` | change / remove the passwords and permissions (#19): AES-256 state with a random key, owner check; the Security Properties window; `src/app/dialogs/unlock.rs`: the owner password of an open document (#172) |
 | `src/pdf/signature.rs`, `src/pdf/signature_diff.rs`, `src/sigverify.rs`, `src/sigverify_win.rs` (tests: `*_tests.rs`), `src/app/dialogs/signatures.rs` | digital signatures (#109): parsing, what was added after signing, the state rules (pure), CryptoAPI; the Signatures window |
 | `src/imagepdf.rs`, `src/imagepdf_read.rs`, `src/imagepdf_tiff.rs` (tests: `imagepdf_tests.rs`, `pdf/pdfium_imagepdf_tests.rs`), `src/app/dialogs/create_pdf.rs` | Create PDF from pictures (#119): placement and the file, reading pictures, TIFF; the window |
 | `src/diag/`, `src/app/dialogs/report.rs` | the log file (#126): `mod.rs` the logger and the panic hook, `scrub.rs` taking out paths and names, `report.rs` the text of the report, `sys.rs` versions; the Report a Problem window |

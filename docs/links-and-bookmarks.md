@@ -21,15 +21,28 @@ do not follow links.
 
 ### Back and forward
 
-Every jump of a link (and every click in the Bookmarks or Thumbnails pane) remembers the place it left.
+Previous View leads back to the places you were at (#175). Remembered are:
+
+- the place left by a **jump**: a link, a bookmark, a thumbnail, First / Last Page, a typed page number, a found text
+  on another page, a long move with the scroll bar;
+- the places reached by **reading**: where the view rested for two seconds, at least about a page from the last
+  remembered place. Scrolling slowly does not fill the list.
+
+A presentation, zooming, resizing the window and changing the view mode remember nothing.
 
 | Command | Keys |
 |---------|------|
 | View → *Previous View* | Alt+Left, the "back" button of the mouse |
 | View → *Next View* | Alt+Right, the "forward" button of the mouse |
 
-The list holds the last 100 places of each document and starts empty when pages are deleted, moved or
-inserted (the remembered places would point at other pages).
+Both buttons are also in the status bar beside the page number, and can be put into the quick access toolbar.
+
+Each document has its own list of at most 20 places (Preferences → Documents → *Positions remembered per document*,
+1 – 100). It starts empty when pages are deleted, moved or inserted (the places would point at other pages).
+
+The places and the **zoom** of a document are kept after it is closed and after the program is restarted
+(`%APPDATA%\MMPdfEdit\places.json`, the last 200 documents). A document opened again has the zoom it was closed with,
+starts at its first page, and Previous View goes to where you stopped. *Clear list* of the recent files clears them too.
 
 ## Editing bookmarks (issue #94)
 
