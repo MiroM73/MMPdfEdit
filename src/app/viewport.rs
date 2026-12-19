@@ -532,10 +532,10 @@ impl App {
                 let from = doc.view.goto.unwrap_or(doc.view.current);
                 let target =
                     view::step_spread(from, side.delta(), doc.pages.len(), two_pages, cover);
-                if target != from {
-                    doc.view.goto = Some(target);
-                    ui.ctx().request_repaint();
-                }
+                // On the first / last page the rest of it: the start / the end of the document.
+                doc.view.to_bottom = target == from && side == scrolltrack::Side::Below;
+                doc.view.goto = Some(target);
+                ui.ctx().request_repaint();
             }
         }
         // Where the top of the view is, for Back (#93).
