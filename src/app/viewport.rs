@@ -292,9 +292,7 @@ impl App {
                 ..Default::default()
             })
             .id_salt(("document", doc.id, slot));
-        if let Some(offset) = doc.view.jump.take() {
-            area = area.scroll_offset(offset);
-        }
+        let jump = doc.view.jump.take();
 
         let mut wanted: HashSet<RenderSpec> = HashSet::new();
         let mut shown_page = doc.view.current;
@@ -328,6 +326,9 @@ impl App {
         let outer = ui.available_rect_before_wrap();
         if !presenting {
             scrolltrack::track_style(&mut ui.spacing_mut().scroll);
+        }
+        if let Some(offset) = jump {
+            area = jump_to(ui, area, offset);
         }
         let out = area.show_viewport(ui, |ui, viewport| {
             // A drag scrolls the view (the scroll area takes it); a click is the tool's.
@@ -600,10 +601,78 @@ impl App {
     }
 }
 
+/// Shows `area` at `offset` in this frame. egui compares the offset with the bounds of the **last**
+/// frame: when the content has just grown (a larger zoom), an offset beyond the old end counts as
+/// pulled over the edge and springs back, which ended many pages away (#180). So the spring is off
+/// in the frame of a jump (the caller restores the scroll style); egui then clamps the offset to the
+/// bounds of this frame.
+fn jump_to(ui: &mut egui::Ui, area: egui::ScrollArea, offset: egui::Vec2) -> egui::ScrollArea {
+    ui.spacing_mut().scroll.kinetic.rubber_band = false;
+    area.scroll_offset(offset)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::pdf::dark::Dark;
+
+    /// The offset of a scroll area after the content changed its height in the frame of a jump, and
+    /// some frames later.
+    fn offsets_after_jump(heights: (f32, f32), from: f32, to: f32) -> (f32, f32) {
+        let ctx = egui::Context::default();
+        let mut offset = 0.0;
+        let mut seen = Vec::new();
+        for frame in 0..40 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 600.0),
+                )),
+                time: Some(f64::from(frame) / 60.0),
+                ..Default::default()
+            };
+            let (height, jump) = match frame {
+                0..=4 => (heights.0, None),
+                5 => (heights.0, Some(from)),
+                6..=9 => (heights.0, None),
+                10 => (heights.1, Some(to)),
+                _ => (heights.1, None),
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let style = ui.spacing().scroll;
+                let mut area = egui::ScrollArea::both().auto_shrink([false, false]);
+                if let Some(y) = jump {
+                    area = jump_to(ui, area, egui::vec2(0.0, y));
+                }
+                let out = area.show_viewport(ui, |ui, _| {
+                    ui.allocate_exact_size(egui::vec2(400.0, height), egui::Sense::click());
+                });
+                ui.spacing_mut().scroll = style;
+                offset = out.state.clamped_offset().y;
+            });
+            output.textures_delta.clear();
+            seen.push(offset);
+        }
+        (seen[10], seen[39])
+    }
+
+    /// A jump beyond the end of the content of the last frame arrives and stays: a larger zoom near
+    /// the end of a long document (#180).
+    #[test]
+    fn a_jump_into_grown_content_does_not_spring_back() {
+        assert_eq!(
+            offsets_after_jump((100_000.0, 300_000.0), 95_000.0, 285_000.0),
+            (285_000.0, 285_000.0)
+        );
+        // Smaller content: as before.
+        assert_eq!(
+            offsets_after_jump((300_000.0, 100_000.0), 285_000.0, 95_000.0),
+            (95_000.0, 95_000.0)
+        );
+        // Beyond the new end: the end.
+        let (_, end) = offsets_after_jump((100_000.0, 300_000.0), 95_000.0, 400_000.0);
+        assert!((299_000.0..=300_000.0).contains(&end), "{end}");
+    }
 
     fn spec(page: usize) -> RenderSpec {
         let size = PageSize {

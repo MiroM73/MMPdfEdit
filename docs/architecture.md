@@ -163,7 +163,11 @@ HDC printing and page handles).
 - **Viewer** (`app/viewer.rs`): an `egui::ScrollArea::show_viewport`; per frame it asks for the tiles that
   touch the viewport (High) and half a viewport around it (Normal), draws the cached ones, and **cancels**
   the pending requests that are no longer wanted; a tile that still arrives after its request was
-  cancelled (already running, or the tab was left) is not cached (#31). Zoom changes keep the middle of the view; tiles of
+  cancelled (already running, or the tab was left) is not cached (#31). Zoom changes keep the middle of the view
+  (#180): `view::keep_middle` finds it again by an `Anchor` (page and part of its height) of the last frame, with the
+  old and the new size of the view told apart, because a window that changes its size changes a fit zoom. `jump_to` turns
+  the rubber band of egui off in the frame of a jump: egui compares the offset with the bounds of the last frame and
+  would pull it back when the content has just grown. Tiles of
   another zoom stay in the cache (the LRU evicts them) and **stand in as a placeholder** (#24): while a visible tile
   of the page is missing, `view::placeholders` lists the cached tiles of that page / document / dark mode at other
   zooms of the same shape (furthest zoom first), each is drawn scaled into the same fractions of the page
@@ -347,6 +351,9 @@ HDC printing and page handles).
   applied and saved at once. Categories now: General (language, theme, open windows separately), Documents
   (restore the last session, single instance), Recent files (number of remembered files, clear the list), Page Display (page layout, memory for
   rendered pages). New settings are added as a row in a category (`PrefCategory`, `keywords` for the search).
+  The categories are free functions over `&mut Config` (`category_content`); what needs the whole `App` comes back as
+  a `PrefEvent`. Rows are `horizontal_wrapped`, because one row that does not wrap widens the group and cuts its hints
+  off (#181); a test lays out every category at the default and the minimum width in both languages.
 - **Tool windows** (`app/native_window.rs`, from MM PortLens without the text zoom): About and Preferences
   are OS windows (egui immediate viewports) that can leave the main window; with
   `Config::separate_windows` off (Preferences -> General) or without native windows they are `egui::Window`s
