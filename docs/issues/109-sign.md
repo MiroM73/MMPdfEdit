@@ -15,7 +15,7 @@ verifies as valid here (#109) and in PDF-XChange / Acrobat Reader, and that show
   the second covers the file to its last byte.
 - Nothing the program does afterwards (Save, recovery, autosave) changes a signed file behind the owner's back.
 
-## Design (proposed, waiting for the owner)
+## Design (approved by the owner, 2026-12-20)
 
 Facts checked in the code before writing this (so the plan does not rest on guesses):
 
@@ -25,7 +25,7 @@ Facts checked in the code before writing this (so the plan does not rest on gues
 - `signature::locate` (#109) accepts exactly `/ByteRange [0 a b c]` with integers, `a` > 0 and the gap `bytes[a..b]` =
   `<hex>` including both brackets. The writer must produce exactly that; the verifier is acceptance test number 1.
 - The same writer **encrypts every appended object** of an encrypted file – `/Contents` too, which would break the
-  signature. Hence encrypted files are refused in the first version (open question 4).
+  signature. Hence encrypted files are refused in the first version (decision 4).
 - The sample script `scripts/make_signature_samples.py` (`sig_dict`, `fill`) is a working reference of the sequence
   placeholder → set the range at fixed width → hash → put the blob in.
 
@@ -106,19 +106,19 @@ Rules the tests pin down:
 - **The key** is opened with `CryptAcquireCertificatePrivateKey` (prefer CNG, *not* silent), on the signing thread, with
   the window handle of the main window so the PIN prompt of a smart card belongs to it. The program never sees or stores
   a PIN. A cancelled PIN is `Cancelled`, not an error message.
-- **The CMS** (proposed route (a), open question 1): `CryptMsgOpenToEncode` with `CMSG_DETACHED_FLAG`, one signer
+- **The CMS** (route (a), decision 1): `CryptMsgOpenToEncode` with `CMSG_DETACHED_FLAG`, one signer
   (`CMSG_SIGNER_ENCODE_INFO` with the NCrypt key handle and `CERT_NCRYPT_KEY_SPEC`), SHA-256, the certificate and its
   chain **without the root** in the message, `CryptMsgUpdate` called over the two ranges, `CMSG_CONTENT_PARAM` = the blob.
   crypt32 writes the DER; we add one signed attribute. Alternative (b) is a hand-built SignedData plus `NCryptSignHash`
   (as the issue text says): more DER to own and to get wrong, no advantage for the owner. **Step 0 of the work is a
   spike that proves (a)** with an ephemeral key (NCrypt handle accepted, RSA and ECDSA, the result read by our own
   verifier and by an independent one); only then is the rest built on it.
-- **Attributes (PAdES B-B).** Proposed subfilter `ETSI.CAdES.detached` (open question 2): signed attributes = content
+- **Attributes (PAdES B-B).** Subfilter `ETSI.CAdES.detached` (decision 2): signed attributes = content
   type, message digest and **signing-certificate-v2** (ESS, SHA-256 of the signer certificate) – the one thing crypt32
   does not add. Before the list is fixed the code reads ETSI EN 319 142-1 for what must / must not be present –
   specifically whether `signing-time` is allowed next to `/M` (the standard prefers `/M` only; crypt32 may add
   `signing-time` by itself, which has to be switched off or proven harmless). The time is claimed by the signer in either
-  case (the docs say so, as in #109); a trusted time needs a time stamp (open question 3).
+  case (the docs say so, as in #109); a trusted time needs a time stamp (decision 3).
 - **Reservation.** Computed, not guessed: DER size of the chain without root + the signature size of the key
   (`NCRYPT_..._LENGTH` / the public key) + 2 KB for the attributes and the envelope, rounded up to 1 KB. A signature
   that still does not fit would mean a **second PIN prompt**, so the margin is generous (a file of 4–8 KB reserved costs
@@ -128,7 +128,7 @@ Rules the tests pin down:
   and added as the unsigned attribute `id-aa-signatureTimeStampToken` with `CMSG_CTRL_ADD_SIGNER_UNAUTH_ATTR` on the
   decoded message; the reservation grows by 8 KB. A failed TSA never silently drops the stamp: the user chooses
   *sign without* (the signed CMS is kept, so no second PIN) or *cancel*. The verifier of #109 does not read stamps yet
-  (#173), so the window cannot confirm one – another reason to defer (question 3).
+  (#173), so the window cannot confirm one – another reason to defer (decision 3).
 
 ### Part C – the flow and the window
 
@@ -179,7 +179,7 @@ Protect → Sign Document…  (or: Place Signature tool, or a click on an empty 
    update → *Extended*; two signatures in a row).
 3. Appearance and the placement tool; the checks of the file (rotation, crop box).
 4. The window and the flow, registry command, Save As, reload of the tab, i18n, config.
-5. Time stamp (only if decided in).
+5. ~~Time stamp~~ – not in this issue (decision 3); a follow-up with #173.
 6. Documents (`docs/signatures.md` section *Signing*, `architecture.md` → Digital signatures, `history.md`, `source-layout.md`,
    README line), the checks in PDF-XChange (driven, as in the memory note) and in Acrobat Reader if available.
 7. **Independent review** of the finished code by a separate Opus agent with a clean context (CLAUDE.md: signatures are a
@@ -187,13 +187,11 @@ Protect → Sign Document…  (or: Place Signature tool, or a click on an empty 
    range that does not reach the end, a gap in a wrong place, a second `/ByteRange`, a certify level that was not
    asked for. Its forgeries become regression tests, as in #109.
 
-### Open questions for the owner
+### Decisions of the owner (2026-12-20)
 
-1. **CMS:** (a) crypt32 builds the message (`CryptMsgOpenToEncode`), we add one attribute – proposed; or (b) own DER plus
-   `NCryptSignHash`.
-2. **Subfilter / level:** `ETSI.CAdES.detached` (PAdES B-B, the European standard) – proposed; or `adbe.pkcs7.detached`
-   (the oldest, widest). Both are read by #109. No B-T / B-LT / B-LTA (needs revocation data and the network, #173).
-3. **Time stamps in this issue?** Proposed: **no**, a follow-up together with #173 (reading and showing them), because
+1. **CMS:** (a) crypt32 builds the message (`CryptMsgOpenToEncode`), we add one attribute – **chosen**, after the spike of step 0 proves it; (b) own DER plus `NCryptSignHash` was rejected.
+2. **Subfilter / level:** `ETSI.CAdES.detached` (PAdES B-B, the European standard) – **chosen**; `adbe.pkcs7.detached` was not. Both are read by #109. No B-T / B-LT / B-LTA (needs revocation data and the network, #173).
+3. **Time stamps in this issue?** **No**: a follow-up together with #173 (reading and showing them), because
    the verifier cannot confirm them yet.
-4. **Encrypted files in this issue?** Proposed: **refused** with a clear message; a follow-up writes the signature
+4. **Encrypted files in this issue?** **Refused** with a clear message; a follow-up writes the signature
    dictionary without encrypting `/Contents`.
