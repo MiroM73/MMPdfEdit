@@ -16,7 +16,7 @@ use crate::app::document::{lexical_key, path_key};
 use crate::app::*;
 use crate::editing::{Phase, Saved};
 use crate::ocr::OcrPage;
-use crate::pdf::edit::{EditError, Security, Snapshot, Splitter, Stamp, rewrite};
+use crate::pdf::edit::{EditError, Security, Snapshot, Splitter, Stamp, rewrite, sanitize};
 use crate::save::{self, Content, SaveError};
 use crate::splitmerge::{self, Progress, SplitSpec};
 

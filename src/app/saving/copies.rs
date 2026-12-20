@@ -36,21 +36,24 @@ pub(super) fn start_cleaning(
                     bytes.extend_from_slice(&snapshot.base);
                     bytes.extend_from_slice(&snapshot.tail);
                 }
-                let CopyOutput::Pdf { flatten } = output else {
-                    let data = comment_file(&bytes, password, output, &target)
-                        .map_err(CopyFailure::Clean)?;
-                    return save::write(&target, &Content::Bytes(data), None)
-                        .map(|_| 0)
-                        .map_err(CopyFailure::Save);
-                };
-                let cleaned = rewrite(
-                    &bytes,
-                    password,
-                    keep.as_deref(),
-                    &security,
-                    &layers,
-                    flatten,
-                )
+                let cleaned = match output {
+                    CopyOutput::Pdf { flatten } => rewrite(
+                        &bytes,
+                        password,
+                        keep.as_deref(),
+                        &security,
+                        &layers,
+                        flatten,
+                    ),
+                    CopyOutput::Sanitized(items) => sanitize(&bytes, password, items, &security),
+                    CopyOutput::Xfdf | CopyOutput::Summary => {
+                        let data = comment_file(&bytes, password, output, &target)
+                            .map_err(CopyFailure::Clean)?;
+                        return save::write(&target, &Content::Bytes(data), None)
+                            .map(|_| 0)
+                            .map_err(CopyFailure::Save);
+                    }
+                }
                 .map_err(CopyFailure::Clean)?;
                 let skipped = cleaned.ocr_skipped;
                 drop(bytes);
@@ -310,7 +313,9 @@ impl App {
         };
         let mut dialog = rfd::FileDialog::new().set_title(t!(title));
         dialog = match output {
-            CopyOutput::Pdf { .. } => dialog.add_filter(t!("filter.pdf"), &["pdf"]),
+            CopyOutput::Pdf { .. } | CopyOutput::Sanitized(_) => {
+                dialog.add_filter(t!("filter.pdf"), &["pdf"])
+            }
             CopyOutput::Xfdf => dialog.add_filter(t!("filter.xfdf"), &["xfdf"]),
             CopyOutput::Summary => dialog
                 .add_filter(t!("filter.text"), &["txt"])
@@ -321,7 +326,7 @@ impl App {
         }
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
         let extension = match output {
-            CopyOutput::Pdf { .. } => "pdf",
+            CopyOutput::Pdf { .. } | CopyOutput::Sanitized(_) => "pdf",
             CopyOutput::Xfdf => "xfdf",
             CopyOutput::Summary => "txt",
         };

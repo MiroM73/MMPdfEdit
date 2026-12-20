@@ -211,6 +211,7 @@ impl App {
             Action::ShareOpenWith => self.share_open_with(),
             Action::ShareShowInFolder => self.share_tab_command(ctx, tabmenu::TabCmd::OpenFolder),
             Action::Security => self.open_security_dialog(),
+            Action::Sanitize => self.open_sanitize_dialog(),
             Action::EnterOwnerPassword => self.open_unlock_dialog(),
             Action::Signatures => self.open_signatures_dialog(),
             Action::RedactArea => self.redact_tool(),

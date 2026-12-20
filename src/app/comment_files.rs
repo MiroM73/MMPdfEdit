@@ -15,6 +15,8 @@ use crate::pdf::xfdf::{self, MAX_BYTES, XfdfError};
 pub(in crate::app) enum CopyOutput {
     /// A PDF file; `flatten`: with the comments drawn into its pages (#102).
     Pdf { flatten: bool },
+    /// A PDF written again without the chosen items (Sanitize Document, #111).
+    Sanitized(crate::pdf::edit::Items),
     /// The comments as an XFDF file.
     Xfdf,
     /// The list of the comments, a `.txt` or `.html` by the name of the file.
@@ -100,6 +102,7 @@ impl App {
     pub(in crate::app) fn comment_copy(&mut self, output: CopyOutput) {
         let (title, name) = match output {
             CopyOutput::Pdf { .. } => ("dialog.flatten", "dialog.flatten_name"),
+            CopyOutput::Sanitized(_) => ("dialog.sanitize", "dialog.sanitize_name"),
             CopyOutput::Xfdf => ("dialog.export_xfdf", "dialog.comments_name"),
             CopyOutput::Summary => ("dialog.summary", "dialog.comments_name"),
         };

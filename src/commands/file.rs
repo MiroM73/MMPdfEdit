@@ -106,6 +106,17 @@ pub(super) const FILE: &[Command] = &[
         Action::Security,
     ),
     cmd(
+        "protect.sanitize",
+        "protect.sanitize",
+        "sanitize",
+        Tab::Protect,
+        "group.security",
+        None,
+        has_document,
+        None,
+        Action::Sanitize,
+    ),
+    cmd(
         "protect.owner_password",
         "protect.owner_password",
         "unlock",

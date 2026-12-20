@@ -1943,6 +1943,35 @@ Design, promises and limits: `docs/issues/107-redaction.md`; for the user `docs/
 - `pdf/inmemory.rs`: a thread asks the PDFium worker about bytes in memory and waits; the library is never used elsewhere.
 - UI: `tools/redact.rs`, `app/redact.rs`, `dialogs/redact_search.rs`, `dialogs/redact_apply.rs`.
 
+## Sanitize Document (issue #111)
+
+For the user `docs/sanitize.md`.
+
+- **Core** (`pdf/edit/sanitize.rs`, pure): `Item` (eight kinds), `Items` (a bit set, `Copy` so it can sit in `CopyOutput`),
+  `Found` (a count per item and the older revisions), `survey` and `sanitize`. Both go through one function, `strip`: the
+  survey strips a copy of everything and counts what went, so the number in the window is what the item removes.
+  `sanitize` reads the file, strips, and writes it with `clean::write_document` (`Security::Keep`, so an encrypted file stays
+  encrypted): older revisions and every object nothing reaches are gone, and removing an annotation from `/Annots` lets
+  `dead_objects` / `scrub` clean the references to it (`/Popup`, `/IRT`, structure tree).
+- Where each item lives: *Metadata* = trailer `/Info`, `/Metadata`, `/PieceInfo`, `/LastModified` on **every** object (pages,
+  images, forms); *Attachments* = `/Names /EmbeddedFiles`, `FileAttachment` annotations, `/AF`, `/Collection`; *Comments* =
+  the markup subtypes of `classify` (not `Link`, `Widget`, `Redact`); *Forms* = `Widget` annotations and `/AcroForm`
+  (clearing `/V` alone would leave the value in the appearance stream, so the whole form goes); *Scripts* = `/Names /JavaScript`,
+  `/AA` everywhere, `/A` and `/OpenAction` that are or lead (by `/Next`) to a JavaScript action, `/AcroForm /XFA`; *Links* =
+  `Link` annotations; *Thumbnails* = `/Thumb`; *Bookmarks* = `/Outlines` (and `/PageMode /UseOutlines` is reset).
+- Not covered, on purpose: content of switched-off layers and invisible text (#184). Never delete `/OCProperties` for that: the
+  content would become visible.
+- Where it runs: `CopyOutput::Sanitized(Items)` goes through the same thread as a cleaned copy (`saving/copies.rs`
+  `start_cleaning`): the file dialog, the check that the target is not an open tab and the question about signatures that a
+  rewrite ends all come from there.
+- UI: `dialogs/sanitize.rs` is a `ToolWindow`. It waits until the changes of the document are on the worker, then a thread asks the
+  worker for the bytes (`Engine::snapshot`, like Apply Redactions) and surveys them; a change of the document makes the list
+  again, and what the owner checked is kept. Not checked at the start: what only makes the document less interactive
+  (`Item::default_on`).
+- Tests (`pdf/edit_sanitize_tests.rs`): a file with a secret text in every item, as plain objects and in object streams; each
+  item alone removes its own texts and nothing else, all items leave a plain document, none changes nothing. The check reads the
+  copy **object by object** (the bytes of a copy written with object streams do not show a string).
+
 ## Create PDF from pictures (issue #119)
 
 - `imagepdf_read.rs` finds the kind from the first bytes and makes `Picture`s: size, dpi (10–5000, else none), EXIF

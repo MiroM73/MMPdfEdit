@@ -50,6 +50,7 @@ mod pages;
 mod pagestate;
 mod redact;
 mod redact_marks;
+mod sanitize;
 mod scan;
 mod scanpage;
 mod security;
@@ -87,6 +88,7 @@ pub use redact::{
 pub use redact_marks::{
     Marks, Place, content_only, has_marks, has_properties, marks_of, texts_of, without_properties,
 };
+pub use sanitize::{Found, Item, Items, sanitize, survey};
 use scan::{Scanner, scan};
 pub use security::{NewSecurity, Security, SecurityChange};
 pub use split::{Part, PlanError, SplitBy, Splitter, every, part_names, ranges};
@@ -721,6 +723,10 @@ mod scanpage_tests;
 #[cfg(test)]
 #[path = "edit_clean_tests.rs"]
 mod clean_tests;
+
+#[cfg(test)]
+#[path = "edit_sanitize_tests.rs"]
+mod sanitize_tests;
 
 #[cfg(test)]
 #[path = "edit_security_tests.rs"]
