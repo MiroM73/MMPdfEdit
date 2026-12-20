@@ -434,7 +434,7 @@ fn gone(object: &Object, dead: &HashSet<ObjectId>) -> bool {
 /// Takes every reference to a dead object out of `object`: from a list it leaves the list, from a
 /// dictionary the entry, and from any other array it leaves a null (so a destination keeps its
 /// shape).
-fn scrub(object: &mut Object, dead: &HashSet<ObjectId>, key: &[u8]) {
+pub(super) fn scrub(object: &mut Object, dead: &HashSet<ObjectId>, key: &[u8]) {
     match object {
         Object::Array(items) => {
             if LISTS.contains(&key) {

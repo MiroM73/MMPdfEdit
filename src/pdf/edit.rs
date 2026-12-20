@@ -47,6 +47,7 @@ mod outline_io;
 mod outline_session;
 mod pages;
 mod pagestate;
+mod redact;
 mod scan;
 mod scanpage;
 mod security;
@@ -78,6 +79,10 @@ pub use labels::{Range as LabelRange, Style as LabelStyle, format as format_labe
 pub use outline::{OutlineChange, OutlineNode};
 pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};
+#[allow(unused_imports)] // the program uses them from part B of #108 on
+pub use redact::{
+    Areas, Leftover, Raster, RasterReason, Rasters, Redacted, Removed, Survey, apply, check, verify,
+};
 use scan::{Scanner, scan};
 pub use security::{NewSecurity, Security, SecurityChange};
 pub use split::{Part, PlanError, SplitBy, Splitter, every, part_names, ranges};
@@ -745,3 +750,15 @@ mod split_tests;
 #[cfg(test)]
 #[path = "edit_marks_tests.rs"]
 mod marks_tests;
+
+#[cfg(test)]
+#[path = "edit_redact_tests.rs"]
+mod redact_tests;
+
+#[cfg(test)]
+#[path = "edit_redact_more_tests.rs"]
+mod redact_more_tests;
+
+#[cfg(test)]
+#[path = "edit_redact_pages_tests.rs"]
+mod redact_pages_tests;

@@ -76,6 +76,9 @@ pub enum EditError {
     PagesForbidden,
     /// A page operation that would change nothing (a crop that is there already).
     Unchanged,
+    /// These pages (0-based) cannot be redacted as they are: a picture of each is needed (#108).
+    #[allow(dead_code)] // made by `redact`, which the program calls from part B of #108 on
+    NeedsPicture(Vec<usize>),
     /// A print job is using the document.
     #[cfg_attr(not(windows), allow(dead_code))] // printing is Windows only
     Printing,
@@ -102,6 +105,10 @@ impl fmt::Display for EditError {
             Self::Changed => f.write_str("the file was changed on disk"),
             Self::Unchanged => f.write_str("there is nothing to change"),
             Self::Mismatch => f.write_str("the page cannot be edited safely"),
+            Self::NeedsPicture(pages) => {
+                let pages: Vec<String> = pages.iter().map(|p| (p + 1).to_string()).collect();
+                write!(f, "a picture is needed of page {}", pages.join(", "))
+            }
             Self::Printing => f.write_str("the document is being printed"),
             Self::Engine(e) => f.write_str(e),
         }
