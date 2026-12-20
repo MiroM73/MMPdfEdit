@@ -597,7 +597,7 @@ impl eframe::App for App {
         self.link_urls_frame();
         self.clipboard_frame(&ctx);
         self.open_active_tab();
-        self.prepare_for_eraser();
+        self.prepare_for_tool();
         self.update_title(&ctx);
 
         if self.full_screen.is_none() {

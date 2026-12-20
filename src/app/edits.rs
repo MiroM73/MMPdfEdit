@@ -92,10 +92,11 @@ impl App {
         self.pdf.prepare_edit(id);
     }
 
-    /// The Eraser needs the edit session at its first press: while it is the tool, the session of
-    /// the active document is prepared at once (#134). A no-op once started or failed.
-    pub(in crate::app) fn prepare_for_eraser(&mut self) {
-        if self.cfg.tool != "eraser" {
+    /// The Eraser needs the edit session at its first press, and the Stamp tool to pick a stamp of
+    /// the file instead of putting another one on it (#132): while one of them is the tool, the
+    /// session of the active document is prepared at once (#134). A no-op once started or failed.
+    pub(in crate::app) fn prepare_for_tool(&mut self) {
+        if !matches!(self.cfg.tool.as_str(), "eraser" | "stamp") {
             return;
         }
         let Some(doc) = self.doc() else {
