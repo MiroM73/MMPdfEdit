@@ -31,6 +31,10 @@ pub fn inline_dictionary(
             b"L" | b"Length" => continue,
             other => other,
         };
+        // Which of two counts is not the same in all programs.
+        if dict.has(key) {
+            return None;
+        }
         let mut value = object(value);
         if key == b"ColorSpace" {
             value = match value {
@@ -85,6 +89,10 @@ fn object(value: &Value) -> Object {
 /// How long the data of an inline picture are: worked out from the picture or from the data
 /// themselves, never by looking for `EI` (which may be a part of them). `None`: not certain.
 pub fn inline_length(doc: &Document, dict: &Dictionary, rest: &[u8]) -> Option<usize> {
+    // With a colour space PDFium counts other data than other programs.
+    if is_stencil(doc, dict) && dict.has(b"ColorSpace") {
+        return None;
+    }
     let filter = match dict.get(b"Filter") {
         Ok(Object::Array(list)) => list.first().map(Object::as_name).transpose().ok()?,
         Ok(other) => Some(other.as_name().ok()?),
@@ -94,6 +102,10 @@ pub fn inline_length(doc: &Document, dict: &Dictionary, rest: &[u8]) -> Option<u
         None => {
             let side = |key| dimension(doc, dict, key).ok();
             let (bits, components) = if is_stencil(doc, dict) {
+                let bits = side(b"BitsPerComponent").unwrap_or(1);
+                if bits != 1 {
+                    return None;
+                }
                 (1, 1)
             } else {
                 let space = Space::read(doc, dict.get(b"ColorSpace").ok()?)?;

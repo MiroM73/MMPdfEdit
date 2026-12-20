@@ -10,11 +10,15 @@ mod forms;
 mod marks;
 mod pictures;
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
+use super::decode::decoded;
+use super::drawn;
 use super::fonts::Font;
 use super::geom::{Matrix, Rect, meets_any};
 use super::images;
@@ -32,7 +36,11 @@ const MAX_OPS: usize = 20_000_000;
 const MAX_CONTENT: usize = 256 << 20;
 /// The most pixels of the pictures looked into for one page.
 const MAX_PIXELS: usize = 600_000_000;
+/// The most content written for one page, forms included.
+const MAX_WRITTEN: usize = 512 << 20;
 const MAX_STATES: usize = 4096;
+/// How many fonts are kept after they were read: a composite one may be 256 KB.
+const MAX_FONTS: usize = 256;
 /// How many forms may be open in each other, and drawn on one page.
 const MAX_OPEN_FORMS: usize = 24;
 const MAX_FORMS: usize = 50_000;
@@ -55,13 +63,25 @@ pub struct Walker<'a> {
     names: usize,
     /// The objects that hold what was removed: they may stay only where something else draws them.
     pub replaced: HashSet<ObjectId>,
+    /// Those that were removed as a whole, or replaced by a picture without the areas.
+    pub whole: HashSet<ObjectId>,
+    /// The forms that were written again, and the first new one of each.
+    pub rewritten: HashMap<ObjectId, ObjectId>,
+    /// In a form that is gone as a whole: it is only read for what was in it.
+    gone: bool,
     /// The marked content that lost something: the form it is in (`None`: the page) and its `/MCID`.
     pub lost: HashSet<(Option<ObjectId>, i64)>,
     ops_left: usize,
     content_left: usize,
     pixels_left: usize,
     forms_left: usize,
+    written_left: usize,
     fonts: HashMap<ObjectId, Rc<Font>>,
+    form_resources: HashMap<ObjectId, Rc<Dictionary>>,
+    page: ObjectId,
+    /// What draws on the page besides its content (annotations that stay, glyphs that are
+    /// drawings), with whose resources it uses when it has none.
+    pub drawings: Vec<(ObjectId, ObjectId)>,
     page_resources: Rc<Dictionary>,
     /// What forms took from the resources of the page because their own do not have it.
     page_used: Used,
@@ -72,9 +92,11 @@ pub struct Walker<'a> {
 }
 
 impl<'a> Walker<'a> {
-    pub fn new(doc: &'a Document, areas: &'a [Rect], next_id: u32, resources: Dictionary) -> Self {
+    pub fn new(doc: &'a Document, page: ObjectId, areas: &'a [Rect], next_id: u32) -> Self {
+        let resources = drawn::resources_of(doc, page).cloned().unwrap_or_default();
         Walker {
             doc,
+            page,
             areas,
             verify: false,
             reasons: BTreeSet::new(),
@@ -83,12 +105,18 @@ impl<'a> Walker<'a> {
             next_id,
             names: 0,
             replaced: HashSet::new(),
+            whole: HashSet::new(),
+            rewritten: HashMap::new(),
+            gone: false,
             lost: HashSet::new(),
             ops_left: MAX_OPS,
             content_left: MAX_CONTENT,
             pixels_left: MAX_PIXELS,
             forms_left: MAX_FORMS,
+            written_left: MAX_WRITTEN,
             fonts: HashMap::new(),
+            form_resources: HashMap::new(),
+            drawings: Vec::new(),
             page_resources: Rc::new(resources),
             page_used: Used::new(),
             open_forms: Vec::new(),
@@ -111,8 +139,7 @@ impl<'a> Walker<'a> {
 
     /// The decoded content of a stream.
     pub fn decoded(&mut self, stream: &Stream) -> Walked<Vec<u8>> {
-        let bytes =
-            images::decoded(self.doc, stream, self.content_left).ok_or(RasterReason::Unreadable)?;
+        let bytes = decoded(self.doc, stream, self.content_left).ok_or(RasterReason::Unreadable)?;
         self.content_left -= bytes.len().min(self.content_left);
         Ok(bytes)
     }
@@ -135,6 +162,8 @@ impl<'a> Walker<'a> {
         for (kind, entries) in std::mem::take(&mut self.page_used) {
             merge(&mut all, kind, &entries);
         }
+        let drawings = std::mem::take(&mut self.drawings);
+        drawn::borrowed(self.doc, self.page, drawings, &mut all);
         let resources = Rc::clone(&self.page_resources);
         let keep = keep_all.then_some(&self.replaced);
         Ok((out, written(self.doc, &resources, all, keep)))
@@ -171,6 +200,7 @@ fn written(
     let mut out = Dictionary::new();
     for kind in KINDS {
         let before = get(doc, old, kind.as_bytes()).and_then(|o| o.as_dict().ok());
+        let before = before.filter(|_| kind == "ColorSpace" || keep_all.is_some());
         let mut entries = used.get(kind).cloned().unwrap_or_default();
         for (name, value) in before.into_iter().flatten() {
             let default = kind == "ColorSpace" && name.starts_with(b"Default");
@@ -193,9 +223,11 @@ pub struct State {
     pub ctm: Matrix,
     /// The bounds of the clip path; `None`: none was set.
     pub clip: Option<Rect>,
+    /// The areas (by number) in which the clip path lets nothing be painted.
+    pub hidden: Rc<Vec<bool>>,
     /// Painting uses a pattern.
-    pub fill_pattern: bool,
-    pub stroke_pattern: bool,
+    pub fill_pattern: Option<Rc<Choice>>,
+    pub stroke_pattern: Option<Rc<Choice>>,
     pub line_width: f64,
     pub cap: f64,
     pub dash: Rc<(Vec<f64>, f64)>,
@@ -207,8 +239,9 @@ impl Default for State {
         State {
             ctm: Matrix::IDENTITY,
             clip: None,
-            fill_pattern: false,
-            stroke_pattern: false,
+            hidden: Rc::default(),
+            fill_pattern: None,
+            stroke_pattern: None,
             line_width: 1.0,
             cap: 0.0,
             dash: Rc::new((Vec::new(), 0.0)),
@@ -217,11 +250,36 @@ impl Default for State {
     }
 }
 
+impl State {
+    /// Something that stays is filled.
+    pub fn uses_fill(&self) {
+        if let Some(choice) = &self.fill_pattern {
+            choice.used.set(true);
+        }
+    }
+
+    pub fn uses_stroke(&self) {
+        if let Some(choice) = &self.stroke_pattern {
+            choice.used.set(true);
+        }
+    }
+}
+
+/// A font or a pattern that was chosen. When nothing that stays is painted with it, the choice goes
+/// and with it the object: a pattern may be a picture of what was under the area, and a font made
+/// for one word names its letters.
+pub struct Choice {
+    entry: Entry,
+    /// Where the operator is in the output.
+    at: Range<usize>,
+    pub used: Cell<bool>,
+}
+
 /// A resource and where it was found.
-struct Entry {
+pub struct Entry {
     kind: &'static str,
     name: Vec<u8>,
-    value: Object,
+    pub value: Object,
     /// In the resources of the page, not in those of the form.
     outer: bool,
 }
@@ -239,10 +297,11 @@ pub struct Run<'w, 'a> {
     pub text: TextPlace,
     pub path: Path,
     marks: Vec<Mark>,
+    choices: Vec<Rc<Choice>>,
     /// How many are open at the end.
     open_marks: usize,
     /// Changes of `out` made at the end: a mark is written before it is known to lose something.
-    patches: Vec<(std::ops::Range<usize>, Vec<u8>)>,
+    patches: Vec<(Range<usize>, Vec<u8>)>,
     /// Something was removed or replaced: the stream has to be written as a new one.
     changed: bool,
     /// The form, `None` for the page.
@@ -269,6 +328,7 @@ impl<'w, 'a> Run<'w, 'a> {
             text: TextPlace::default(),
             path: Path::default(),
             marks: Vec::new(),
+            choices: Vec::new(),
             open_marks: 0,
             patches: Vec::new(),
             changed: false,
@@ -285,11 +345,16 @@ impl<'w, 'a> Run<'w, 'a> {
             } else {
                 self.operator(&op)?;
             }
+            if self.out.len() > self.w.written_left {
+                return Err(RasterReason::Limit);
+            }
         }
         self.open_marks = self.marks.len();
         while let Some(mark) = self.marks.pop() {
             self.close(mark);
         }
+        self.settle_choices();
+        self.w.written_left -= self.out.len().min(self.w.written_left);
         if !self.patches.is_empty() {
             self.patches.sort_by_key(|(at, _)| at.start);
             let old = std::mem::take(&mut self.out);
@@ -302,6 +367,43 @@ impl<'w, 'a> Run<'w, 'a> {
             self.out.extend_from_slice(&old[done..]);
         }
         Ok(())
+    }
+
+    /// The fonts and patterns that nothing needs any more go. A form that lost nothing stays as it
+    /// is.
+    fn settle_choices(&mut self) {
+        let all = self.form.is_some() && !self.changed;
+        for choice in std::mem::take(&mut self.choices) {
+            if all || choice.used.get() {
+                self.note(&choice.entry);
+            } else {
+                self.patches.push((choice.at.clone(), Vec::new()));
+                let id = choice.entry.value.as_reference().ok();
+                if let Some(id) = id {
+                    drawn::gather(self.w.doc, id, &mut self.w.replaced);
+                }
+            }
+        }
+    }
+
+    /// Writes the operator that chooses a font or a pattern.
+    pub fn choose(&mut self, op: &Op, entry: Entry) -> Rc<Choice> {
+        let at = self.out.len();
+        self.keep(op);
+        let choice = Rc::new(Choice {
+            entry,
+            at: at..self.out.len(),
+            used: Cell::new(false),
+        });
+        self.choices.push(Rc::clone(&choice));
+        choice
+    }
+
+    /// Nobody knows what something that stays paints with.
+    fn uses_all(&self) {
+        self.state.uses_fill();
+        self.state.uses_stroke();
+        self.state.text.uses_font();
     }
 
     pub fn source(&self) -> &'w [u8] {
@@ -330,9 +432,14 @@ impl<'w, 'a> Run<'w, 'a> {
         }
     }
 
+    /// The stream has to be written as a new one, although nothing it says is lost.
+    pub fn change(&mut self) {
+        self.changed = true;
+    }
+
     /// A resource as the dictionary has it. Not yet noted as used: what is replaced must not be
     /// named by the new stream.
-    fn look_up(&self, kind: &'static str, name: &[u8]) -> Option<Entry> {
+    pub fn look_up(&self, kind: &'static str, name: &[u8]) -> Option<Entry> {
         let doc = self.w.doc;
         let look = |resources: &Dictionary| {
             let entries = get(doc, resources, kind.as_bytes())?.as_dict().ok()?;
@@ -367,7 +474,7 @@ impl<'w, 'a> Run<'w, 'a> {
     }
 
     /// A new object under a name no resource has.
-    fn add_drawn(&mut self, object: Stream) -> Vec<u8> {
+    fn add_drawn(&mut self, object: Stream) -> (Vec<u8>, ObjectId) {
         let name = loop {
             self.w.names += 1;
             let name = format!("MMRed{}", self.w.names).into_bytes();
@@ -383,7 +490,7 @@ impl<'w, 'a> Run<'w, 'a> {
         let id = self.w.add(object);
         let entries = self.used.entry("XObject").or_default();
         entries.set(name.clone(), Object::Reference(id));
-        name
+        (name, id)
     }
 
     fn draw(&mut self, name: &[u8]) {
@@ -403,7 +510,16 @@ impl<'w, 'a> Run<'w, 'a> {
                     return Rc::clone(font);
                 }
                 let font = Rc::new(read(object));
+                self.w.ops_left = self.w.ops_left.saturating_sub(font.cost());
+                if self.w.fonts.len() >= MAX_FONTS {
+                    self.w.fonts.clear();
+                }
                 self.w.fonts.insert(*id, Rc::clone(&font));
+                // The glyphs of a Type 3 font may draw with the resources of the page.
+                let glyphs = drawn::glyphs(doc, object, self.w.page);
+                if self.w.drawings.len() < MAX_FORMS {
+                    self.w.drawings.extend(glyphs);
+                }
                 font
             }
             other => Rc::new(read(other)),
@@ -471,36 +587,40 @@ impl<'w, 'a> Run<'w, 'a> {
             b"gs" => self.graphics_state(op)?,
             b"j" | b"M" | b"ri" | b"i" | b"BX" | b"EX" => self.keep(op),
             b"g" | b"rg" | b"k" | b"sc" => {
-                self.state.fill_pattern = false;
+                self.state.fill_pattern = None;
                 self.keep(op);
             }
             b"G" | b"RG" | b"K" | b"SC" => {
-                self.state.stroke_pattern = false;
+                self.state.stroke_pattern = None;
                 self.keep(op);
             }
             b"cs" | b"CS" => {
-                let name = op.operands.first().and_then(Value::name).ok_or(unusual)?;
+                let name = op.name_operand().ok_or(unusual)?;
                 // The device spaces are not found, which is fine.
                 self.find("ColorSpace", name);
                 match op.name[0] {
-                    b'c' => self.state.fill_pattern = false,
-                    _ => self.state.stroke_pattern = false,
+                    b'c' => self.state.fill_pattern = None,
+                    _ => self.state.stroke_pattern = None,
                 }
                 self.keep(op);
             }
             b"scn" | b"SCN" => {
                 let name = op.operands.last().and_then(Value::name);
-                if let Some(name) = name {
-                    self.find("Pattern", name);
-                }
+                let entry = name.and_then(|name| self.look_up("Pattern", name));
+                let choice = match entry {
+                    Some(entry) => Some(self.choose(op, entry)),
+                    None => {
+                        self.keep(op);
+                        None
+                    }
+                };
                 match op.name[0] {
-                    b's' => self.state.fill_pattern = name.is_some(),
-                    _ => self.state.stroke_pattern = name.is_some(),
+                    b's' => self.state.fill_pattern = choice,
+                    _ => self.state.stroke_pattern = choice,
                 }
-                self.keep(op);
             }
             b"sh" => {
-                let name = op.operands.first().and_then(Value::name).ok_or(unusual)?;
+                let name = op.name_operand().ok_or(unusual)?;
                 self.find("Shading", name);
                 // It fills the whole clip path.
                 let hit = match self.state.clip {
@@ -541,13 +661,16 @@ impl<'w, 'a> Run<'w, 'a> {
     /// An object that was removed or replaced, with the pictures and forms below it.
     fn forget(&mut self, id: Option<ObjectId>) {
         if let Some(id) = id {
-            super::gather(self.w.doc, id, &mut self.w.replaced);
+            let mut all = HashSet::new();
+            drawn::gather(self.w.doc, id, &mut all);
+            self.w.replaced.extend(&all);
+            self.w.whole.extend(&all);
         }
     }
 
     fn graphics_state(&mut self, op: &Op) -> Walked {
         let unusual = RasterReason::Unusual;
-        let name = op.operands.first().and_then(Value::name).ok_or(unusual)?;
+        let name = op.name_operand().ok_or(unusual)?;
         let doc = self.w.doc;
         let Some(entry) = self.find("ExtGState", name) else {
             return Ok(());
@@ -600,7 +723,7 @@ impl<'w, 'a> Run<'w, 'a> {
 
     fn drawn_object(&mut self, op: &Op) -> Walked {
         let unusual = RasterReason::Unusual;
-        let name = op.operands.first().and_then(Value::name).ok_or(unusual)?;
+        let name = op.name_operand().ok_or(unusual)?;
         self.flush();
         let doc = self.w.doc;
         // A name without an object draws nothing.

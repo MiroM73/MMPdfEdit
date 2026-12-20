@@ -8,7 +8,10 @@ use super::RasterReason;
 use super::fonts::{Font, Glyph};
 use super::geom::{Matrix, Rect, meets_any};
 use super::lexer::{Op, Value, number, write_hex};
-use super::walk::{Run, Walked};
+use super::walk::{Choice, Run, Walked};
+
+/// The largest offset that is written: readers keep numbers as 32 bit.
+const MAX_OFFSET: f64 = 1e9;
 
 /// The text part of the graphics state.
 #[derive(Clone)]
@@ -24,6 +27,18 @@ pub struct TextState {
     leading: f64,
     rise: f64,
     mode: u8,
+    /// The `Tf` that set the font, as long as nothing is known to use it.
+    choice: Option<Rc<Choice>>,
+    /// Set outside of this form: some programs start a form without them.
+    outer_frame: Frame,
+}
+
+/// The parts of the text state that PDFium does not hand to a form.
+#[derive(Clone, Copy, Default)]
+struct Frame {
+    stretch: bool,
+    rise: bool,
+    leading: bool,
 }
 
 impl Default for TextState {
@@ -38,13 +53,34 @@ impl Default for TextState {
             leading: 0.0,
             rise: 0.0,
             mode: 0,
+            choice: None,
+            outer_frame: Frame::default(),
         }
     }
 }
 
 impl TextState {
+    /// What a form starts with.
+    pub fn enter_form(&mut self) {
+        // A font from outside of the form is not what every reader takes.
+        self.font_sure = false;
+        self.outer_frame = Frame {
+            stretch: self.outer_frame.stretch || self.stretch != 1.0,
+            rise: self.outer_frame.rise || self.rise != 0.0,
+            leading: self.outer_frame.leading || self.leading != 0.0,
+        };
+    }
+
+    /// Something that stays is written with the font.
+    pub fn uses_font(&self) {
+        if let Some(choice) = &self.choice {
+            choice.used.set(true);
+        }
+    }
+
     pub fn set_font(&mut self, font: Rc<Font>, size: f64) {
         self.font = Some(font);
+        self.choice = None;
         self.size = size;
         self.font_sure = true;
     }
@@ -127,9 +163,18 @@ impl Run<'_, '_> {
         let t = &self.state.text;
         let unit = t.size * t.stretch / 1000.0;
         if pending != 0.0 && unit != 0.0 {
-            let offset = number(-pending / unit);
+            t.uses_font();
+            let offset = self.offset(-pending / unit);
             self.write(&format!("[{offset}] TJ\n"));
         }
+    }
+
+    /// A number for `TJ`.
+    fn offset(&mut self, value: f64) -> String {
+        if value.is_nan() || value.abs() > MAX_OFFSET {
+            self.raster(RasterReason::Unusual);
+        }
+        number(value)
     }
 
     /// `true`: `op` was an operator for text.
@@ -152,12 +197,23 @@ impl Run<'_, '_> {
                 let [Value::Name(name), Value::Number(size)] = &op.operands[..] else {
                     return Err(unusual);
                 };
-                self.flush();
-                let font = match self.find("Font", name) {
-                    Some(entry) => self.font(&entry),
-                    None => Rc::new(Font::unknown()),
+                // What is pending is a distance: it is written with the next text, and the font of
+                // the removed one is not needed for it.
+                if *size == 0.0 {
+                    self.flush();
+                }
+                let (font, choice) = match self.look_up("Font", name) {
+                    Some(entry) => {
+                        let font = self.font(&entry.value);
+                        (font, Some(self.choose(op, entry)))
+                    }
+                    None => (Rc::new(Font::unknown()), None),
                 };
                 self.state.text.set_font(font, *size);
+                self.state.text.choice = choice;
+                if self.state.text.choice.is_some() {
+                    return Ok(true);
+                }
             }
             b"Tc" | b"Tw" | b"Tz" | b"TL" | b"Ts" | b"Tr" => {
                 let [value] = op.numbers().ok_or(unusual)?;
@@ -168,9 +224,18 @@ impl Run<'_, '_> {
                 match op.name[1] {
                     b'c' => t.spacing = value,
                     b'w' => t.word_spacing = value,
-                    b'z' => t.stretch = value / 100.0,
-                    b'L' => t.leading = value,
-                    b's' => t.rise = value,
+                    b'z' => {
+                        t.stretch = value / 100.0;
+                        t.outer_frame.stretch = false;
+                    }
+                    b'L' => {
+                        t.leading = value;
+                        t.outer_frame.leading = false;
+                    }
+                    b's' => {
+                        t.rise = value;
+                        t.outer_frame.rise = false;
+                    }
                     _ if (0.0..=7.0).contains(&value) && value.fract() == 0.0 => {
                         t.mode = value as u8;
                     }
@@ -181,6 +246,7 @@ impl Run<'_, '_> {
                 let [x, y] = op.numbers().ok_or(unusual)?;
                 if op.name == b"TD" {
                     self.state.text.leading = -y;
+                    self.state.text.outer_frame.leading = false;
                 }
                 self.text.next_line(x, y);
             }
@@ -189,7 +255,7 @@ impl Run<'_, '_> {
                 self.text.sure = Sure::Yes;
                 self.text.set(m);
             }
-            b"T*" => self.text.next_line(0.0, -self.state.text.leading),
+            b"T*" => self.next_line(),
             b"Tj" | b"TJ" | b"'" | b"\"" => {
                 self.show(op)?;
                 return Ok(true);
@@ -198,6 +264,13 @@ impl Run<'_, '_> {
         }
         self.keep(op);
         Ok(true)
+    }
+
+    fn next_line(&mut self) {
+        self.text.next_line(0.0, -self.state.text.leading);
+        if self.state.text.outer_frame.leading {
+            self.text.sure = Sure::No;
+        }
     }
 
     fn show(&mut self, op: &Op) -> Walked {
@@ -237,17 +310,19 @@ impl Run<'_, '_> {
             return Err(unusual);
         }
         if !prefix.is_empty() {
-            self.text.next_line(0.0, -self.state.text.leading);
+            self.next_line();
         }
         if !self.text.open {
             // Readers show it somewhere; where, the specification does not say.
             self.raster(unusual);
-            self.keep(op);
+            self.keep_text(op);
             return Ok(());
         }
 
         let t = self.state.text.clone();
-        let font = t.font.clone().filter(|_| t.font_sure);
+        let frame = t.outer_frame;
+        let font = t.font.clone();
+        let font = font.filter(|_| t.font_sure && !frame.stretch && !frame.rise);
         let mut strings = Vec::new();
         for item in items {
             if let Value::Text(text) = item {
@@ -256,7 +331,7 @@ impl Run<'_, '_> {
                     _ => {
                         self.flush();
                         self.show_somewhere(items);
-                        self.keep(op);
+                        self.keep_text(op);
                         return Ok(());
                     }
                 }
@@ -322,23 +397,27 @@ impl Run<'_, '_> {
         };
         if removed == 0 {
             self.flush();
-            self.keep(op);
+            self.keep_text(op);
             return Ok(());
         }
         self.w.removed.characters += removed;
         if let Some(reason) = reason {
             self.flush();
             self.raster(reason);
-            self.keep(op);
+            self.keep_text(op);
             return Ok(());
         }
         self.lose();
         self.out.extend_from_slice(&prefix);
         if !pieces.is_empty() {
+            self.uses_text_state();
             self.out.push(b'[');
             for piece in &pieces {
                 match piece {
-                    Piece::Offset(v) => self.write(&number(-v / unit)),
+                    Piece::Offset(v) => {
+                        let offset = self.offset(-v / unit);
+                        self.write(&offset);
+                    }
                     Piece::Codes(codes) => write_hex(codes, &mut self.out),
                 }
             }
@@ -348,11 +427,29 @@ impl Run<'_, '_> {
         Ok(())
     }
 
+    /// The operator and what it paints with stay.
+    fn keep_text(&mut self, op: &Op) {
+        self.uses_text_state();
+        self.keep(op);
+    }
+
+    fn uses_text_state(&mut self) {
+        self.state.text.uses_font();
+        self.state.uses_fill();
+        self.state.uses_stroke();
+    }
+
     /// Text whose advances are not known: it is on its line, at most so far from the place where
     /// it starts. If that meets an area, the page has to become a picture.
     fn show_somewhere(&mut self, items: &[Value]) {
         let t = &self.state.text;
         let em = t.size.abs();
+        // Where a form starts without them the text is not stretched and not raised.
+        let stretch = if t.outer_frame.stretch {
+            t.stretch.abs().max(1.0)
+        } else {
+            t.stretch.abs()
+        };
         let font = t.font.as_ref().filter(|_| t.font_sure);
         let widest = font.map_or(1.0, |f| f.widest);
         let step = widest * em + t.spacing.abs() + t.word_spacing.abs();
@@ -364,7 +461,7 @@ impl Run<'_, '_> {
                 _ => 0.0,
             })
             .sum::<f64>()
-            * t.stretch.abs();
+            * stretch;
         let length = match self.text.sure {
             Sure::Yes => Some(length),
             Sure::Within(before) => Some(before + length),

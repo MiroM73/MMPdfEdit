@@ -19,12 +19,15 @@ const DESCENT: f64 = -0.25;
 const WIDEST: f64 = 3.0;
 /// The most widths read from one `/W`.
 const MAX_WIDTHS: usize = 1 << 20;
+/// A code of a composite font that `/W` does not name.
+const UNSET: f32 = f32::INFINITY;
 
 enum Widths {
     /// By code; `None`: the file does not say.
     Simple(Box<[Option<f64>; 256]>),
-    /// Two-byte codes that are the CIDs (`Identity-H`).
-    Wide(Vec<f32>),
+    /// Two-byte codes that are the CIDs (`Identity-H`), as far as `/W` goes, and the width of all
+    /// others. No number: the file says two things.
+    Wide(Vec<f32>, f32),
     Unknown,
 }
 
@@ -66,6 +69,14 @@ impl Font {
         }
     }
 
+    /// How much work it was to read.
+    pub fn cost(&self) -> usize {
+        match &self.widths {
+            Widths::Wide(widths, _) => 100 + widths.len(),
+            _ => 100,
+        }
+    }
+
     pub fn read(doc: &Document, dict: &Dictionary) -> Self {
         let kind = get(doc, dict, b"Subtype").and_then(|o| o.as_name().ok());
         match kind {
@@ -91,7 +102,12 @@ impl Font {
             for width in widths.iter_mut() {
                 *width = width.or(missing);
             }
-        } else {
+            beyond_last(doc, dict, &mut widths);
+        } else if !descriptor.is_some_and(|d| {
+            let files = [&b"FontFile"[..], b"FontFile2", b"FontFile3"];
+            files.iter().any(|key| d.has(key))
+        }) {
+            // One in the file may have the name of a standard font and other widths.
             standard_widths(doc, dict, &mut widths);
         }
         Font {
@@ -112,7 +128,24 @@ impl Font {
             Ok(o) => number(doc, o)?,
             Err(_) => 1000.0,
         };
-        let mut widths = vec![default / 1000.0; 1 << 16];
+        let default = default / 1000.0;
+        let mut widths: Vec<f32> = Vec::new();
+        // Of two widths for one CID some programs take the first and others the last.
+        let mut set = |cid: usize, width: f32| -> Option<()> {
+            if cid > usize::from(u16::MAX) {
+                return None;
+            }
+            if widths.len() <= cid {
+                widths.resize(cid + 1, UNSET);
+            }
+            let slot = &mut widths[cid];
+            *slot = if *slot == UNSET || *slot == width {
+                width
+            } else {
+                f32::NAN
+            };
+            Some(())
+        };
         if let Some(list) = get(doc, font, b"W") {
             let list = list.as_array().ok()?;
             let mut left = MAX_WIDTHS;
@@ -127,32 +160,35 @@ impl Font {
                 if let Ok(run) = second.as_array() {
                     left = left.checked_sub(run.len())?;
                     for (i, width) in run.iter().enumerate() {
-                        *widths.get_mut(first + i)? = number(doc, width)? / 1000.0;
+                        set(first + i, number(doc, width)? / 1000.0)?;
                     }
                     at += 2;
                 } else {
                     let last = code(second)?;
                     let width = number(doc, list.get(at + 2)?)? / 1000.0;
                     left = left.checked_sub((last + 1).checked_sub(first)?)?;
-                    widths.get_mut(first..=last)?.fill(width);
+                    for cid in first..=last {
+                        set(cid, width)?;
+                    }
                     at += 3;
                 }
             }
         }
         let descriptor = get(doc, font, b"FontDescriptor").and_then(|o| o.as_dict().ok());
-        let widest = widths.iter().fold(1.0f32, |m, w| m.max(w.abs())).into();
+        let known = widths.iter().filter(|w| w.is_finite());
+        let widest = known.fold(default.abs().max(1.0), |m, w| m.max(w.abs()));
         // The predefined encodings end with the direction they write in. Which glyph a code is
         // is only known for the simplest one.
         let simple = encoding == b"Identity-H";
         Some(Font {
             widths: if simple {
-                Widths::Wide(widths)
+                Widths::Wide(widths, default)
             } else {
                 Widths::Unknown
             },
             band: band(doc, descriptor),
             drawn: None,
-            widest,
+            widest: widest.into(),
             vertical: !encoding.ends_with(b"H"),
             wild: false,
         })
@@ -177,6 +213,11 @@ impl Font {
         }
         let mut widths = Box::new([None; 256]);
         read_widths(doc, dict, matrix.0[0], &mut widths);
+        beyond_last(doc, dict, &mut widths);
+        // A width of nothing: some programs take the one the drawing of the glyph states.
+        for width in widths.iter_mut() {
+            *width = width.filter(|w| *w != 0.0);
+        }
         Some(Font {
             widths: Widths::Simple(widths),
             band: (ASCENT, DESCENT),
@@ -206,7 +247,7 @@ impl Font {
                     })
                 })
                 .collect(),
-            Widths::Wide(widths) => {
+            Widths::Wide(widths, default) => {
                 let (codes, rest) = text.as_chunks::<2>();
                 if !rest.is_empty() {
                     return None;
@@ -215,9 +256,10 @@ impl Font {
                     .iter()
                     .map(|&code| {
                         let cid = usize::from(u16::from_be_bytes(code));
+                        let width = widths.get(cid).filter(|w| **w != UNSET);
                         Some(Glyph {
                             bytes: 2,
-                            width: sane(f64::from(widths[cid]))?,
+                            width: sane(f64::from(*width.unwrap_or(default)))?,
                             // Only the single-byte code 32 is a word space.
                             space: false,
                         })
@@ -255,6 +297,20 @@ fn read_widths(doc: &Document, dict: &Dictionary, unit: f64, widths: &mut [Optio
     };
     for (slot, width) in widths.iter_mut().skip(first).zip(list) {
         *slot = number(doc, width).map(|w| f64::from(w) * unit);
+    }
+}
+
+/// Widths of codes after `/LastChar` count for some programs only.
+fn beyond_last(doc: &Document, dict: &Dictionary, widths: &mut [Option<f64>; 256]) {
+    let Ok(last) = dict.get(b"LastChar") else {
+        return;
+    };
+    let last = number(doc, last).map_or(0, |v| v.clamp(0.0, 255.0) as usize);
+    let first = dict.get(b"FirstChar").ok().and_then(|o| number(doc, o));
+    let count = get(doc, dict, b"Widths").and_then(|o| Some(o.as_array().ok()?.len()));
+    let end = first.unwrap_or(0.0).max(0.0) as usize + count.unwrap_or(0);
+    if last + 1 < end {
+        widths[(last + 1).min(256)..end.min(256)].fill(None);
     }
 }
 

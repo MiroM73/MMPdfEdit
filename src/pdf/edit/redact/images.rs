@@ -10,6 +10,7 @@ use flate2::{Compression, write::ZlibEncoder};
 use lopdf::{Dictionary, Document, Object, Stream};
 
 use super::RasterReason;
+use super::decode::{decoded, run, steps};
 use super::geom::{Matrix, Point, Rect};
 use crate::pdf::edit_parse::{get, number, numbers, resolve};
 
@@ -18,7 +19,10 @@ pub const MAX_SAMPLES: usize = 300_000_000;
 const JPEG_QUALITY: u8 = 92;
 /// What a JPEG may make of a black area (checking a written file).
 const JPEG_NOISE: u16 = 60;
-const MAX_DEPTH: usize = 16;
+/// Pixels larger than this (in points) are made smaller before some of them are overwritten.
+const LARGE_PIXEL: f64 = 2.5;
+/// The most samples a picture is enlarged to.
+const MAX_ENLARGED: usize = 40_000_000;
 
 type Result<T> = std::result::Result<T, RasterReason>;
 const NO: RasterReason = RasterReason::Picture;
@@ -75,7 +79,7 @@ impl Space {
                 let base = Self::read_at(doc, list.get(1)?, depth + 1)?;
                 let colours = match item(3)? {
                     Object::String(bytes, _) => bytes.clone(),
-                    Object::Stream(s) => plain(doc, s).get_plain_content_with_limit(4096).ok()?,
+                    Object::Stream(s) => decoded(doc, s, 4096)?,
                     _ => return None,
                 };
                 let size = base.components().max(1);
@@ -95,53 +99,6 @@ impl Space {
             _ => return Self::read_at(doc, list.first().filter(|_| list.len() == 1)?, depth + 1),
         })
     }
-}
-
-/// `object` without references (the decoder of `lopdf` does not follow them).
-fn resolved(doc: &Document, object: &Object, depth: usize) -> Object {
-    if depth > MAX_DEPTH {
-        return Object::Null;
-    }
-    match resolve(doc, object) {
-        Some(Object::Array(list)) => {
-            Object::Array(list.iter().map(|o| resolved(doc, o, depth + 1)).collect())
-        }
-        Some(Object::Dictionary(dict)) => Object::Dictionary(
-            dict.iter()
-                .map(|(k, v)| (k.clone(), resolved(doc, v, depth + 1)))
-                .collect(),
-        ),
-        // Only the bytes of other streams are references in parameters (JBIG2).
-        Some(Object::Stream(_)) | None => Object::Null,
-        Some(other) => other.clone(),
-    }
-}
-
-/// A stream with its filters and their parameters written out.
-pub fn plain(doc: &Document, stream: &Stream) -> Stream {
-    let mut dict = Dictionary::new();
-    for key in [&b"Filter"[..], b"DecodeParms"] {
-        let value = stream.dict.get(key).map(|o| resolved(doc, o, 0));
-        if let Ok(value) = value
-            && value != Object::Null
-        {
-            dict.set(key, value);
-        }
-    }
-    Stream::new(dict, stream.content.clone())
-}
-
-/// The decoded bytes of a stream that is no picture. `None`: it cannot be decoded, is too large
-/// or its data are in another file.
-pub fn decoded(doc: &Document, stream: &Stream, limit: usize) -> Option<Vec<u8>> {
-    if stream.dict.has(b"F") {
-        return None;
-    }
-    let plain = plain(doc, stream);
-    if plain.dict.has(b"Filter") && plain.filters().is_err() {
-        return None;
-    }
-    plain.get_plain_content_with_limit(limit).ok()
 }
 
 /// The samples of a picture, as packed as the file has them.
@@ -208,32 +165,15 @@ fn samples(doc: &Document, stream: &Stream, space: &Space) -> Result<Samples> {
     if dict.has(b"F") {
         return Err(NO);
     }
-    let mut source = plain(doc, stream);
-    let mut filters: Vec<Vec<u8>> = match source.dict.get(b"Filter") {
-        Err(_) => Vec::new(),
-        Ok(_) => source
-            .filters()
-            .map_err(|_| NO)?
-            .into_iter()
-            .map(<[u8]>::to_vec)
-            .collect(),
-    };
-    let jpeg = matches!(
-        filters.last().map(Vec::as_slice),
-        Some(b"DCTDecode" | b"DCT")
-    );
-    if jpeg {
-        if colour_transform(&source, filters.len() - 1) {
-            return Err(NO);
-        }
-        filters.pop();
-        source.dict.set(
-            "Filter",
-            filters.into_iter().map(Object::Name).collect::<Vec<_>>(),
-        );
+    let mut filters = steps(doc, dict).ok_or(NO)?;
+    let last = filters.pop_if(|step| step.is_jpeg());
+    let jpeg = last.is_some();
+    // The parameters change how the colours of the JPEG are read.
+    if last.is_some_and(|step| step.has_effect()) {
+        return Err(NO);
     }
     let limit = MAX_SAMPLES + (1 << 20);
-    let bytes = source.get_plain_content_with_limit(limit).map_err(|_| NO)?;
+    let bytes = run(&filters, &stream.content, limit).ok_or(NO)?;
     if jpeg {
         if !matches!(space, Space::Gray | Space::Rgb) {
             return Err(NO);
@@ -271,16 +211,6 @@ fn samples(doc: &Document, stream: &Stream, space: &Space) -> Result<Samples> {
     }
     samples.data.truncate(length);
     Ok(samples)
-}
-
-/// Whether the parameters of the JPEG filter change how its colours are read.
-fn colour_transform(source: &Stream, index: usize) -> bool {
-    let params = match source.dict.get(b"DecodeParms") {
-        Ok(Object::Array(list)) => list.get(index).and_then(|o| o.as_dict().ok()),
-        Ok(Object::Dictionary(dict)) => Some(dict),
-        _ => None,
-    };
-    params.is_some_and(|p| p.has(b"ColorTransform"))
 }
 
 /// The grey or RGB samples of a JPEG of the usual kind; its size has to be the one the picture
@@ -432,7 +362,14 @@ fn overwritten(
     matrix: Matrix,
     areas: &[Rect],
 ) -> Result<Stream> {
-    let mut samples = samples(doc, stream, space)?;
+    let samples = samples(doc, stream, space)?;
+    let smooth = matches!(
+        get(doc, &stream.dict, b"Interpolate"),
+        Some(Object::Boolean(true))
+    );
+    let mut samples = enlarged(samples, matrix, smooth)?;
+    // Shades the JPEG coder changes a little would leave the range of a colour key.
+    samples.jpeg &= !matches!(get(doc, &stream.dict, b"Mask"), Some(Object::Array(_)));
     let value = filling(doc, &stream.dict, space, samples.bits);
     let n = samples.components;
     for area in areas {
@@ -461,6 +398,8 @@ fn overwritten(
             dict.set(key, value.clone());
         }
     }
+    dict.set("Width", samples.width as i64);
+    dict.set("Height", samples.height as i64);
     let data = if samples.jpeg {
         let side = |v: usize| u16::try_from(v).map_err(|_| NO);
         let color = if n == 1 {
@@ -488,6 +427,51 @@ fn overwritten(
     Ok(stream)
 }
 
+/// The picture with more and smaller pixels when its own are large on the page: the area needs whole
+/// pixels, and a page painted by a handful of them would go black far around it.
+fn enlarged(samples: Samples, matrix: Matrix, smooth: bool) -> Result<Samples> {
+    let [a, b, c, d, ..] = matrix.0;
+    let times = |length: f64, count: usize| {
+        let size = length / count as f64;
+        if size > LARGE_PIXEL { size.ceil() } else { 1.0 }
+    };
+    let (x, y) = (
+        times(a.hypot(b), samples.width),
+        times(c.hypot(d), samples.height),
+    );
+    if x == 1.0 && y == 1.0 {
+        return Ok(samples);
+    }
+    let count = (samples.width * samples.height * samples.components) as f64 * x * y;
+    // A smooth transition between large pixels would become steps.
+    if count.is_nan() || count > MAX_ENLARGED as f64 || smooth {
+        return Err(NO);
+    }
+    let (x, y, n) = (x as usize, y as usize, samples.components);
+    let mut new = Samples {
+        width: samples.width * x,
+        height: samples.height * y,
+        data: Vec::new(),
+        ..samples
+    };
+    let stride = new.stride();
+    new.data = vec![0; stride * new.height];
+    for row in 0..samples.height {
+        for column in 0..new.width {
+            for part in 0..n {
+                let value = samples.get(row, column / x * n + part);
+                new.set(row * y, column * n + part, value);
+            }
+        }
+        let first = row * y * stride;
+        for copy in 1..y {
+            new.data
+                .copy_within(first..first + stride, first + copy * stride);
+        }
+    }
+    Ok(new)
+}
+
 /// Whether the samples under the areas are all the same (what [`overwritten`] leaves).
 fn is_blank(
     doc: &Document,
@@ -499,6 +483,11 @@ fn is_blank(
     let samples = samples(doc, stream, space)?;
     let n = samples.components;
     let mut ranges = vec![(u16::MAX, 0u16); n];
+    if samples.jpeg {
+        // It may be a pale part of a picture nobody changed: what we leave is black.
+        let fill = filling(doc, &stream.dict, space, samples.bits);
+        ranges.fill((fill, fill));
+    }
     for area in areas {
         for (row, columns) in covered(matrix, (samples.width, samples.height), area, 0.0)? {
             for sample in columns.start * n..columns.end * n {
@@ -606,9 +595,9 @@ mod tests {
     #[test]
     fn samples_under_the_area_and_one_around_are_overwritten() {
         let doc = Document::new();
-        // 10 x 10 pixels of 10 pt each; the area covers columns 3 and 4 of rows 2 and 3.
-        let matrix = Matrix([100.0, 0.0, 0.0, 100.0, 0.0, 0.0]);
-        let area = [Rect::new(30.5, 60.5, 49.5, 79.5)];
+        // 10 x 10 pixels of 2 pt each; the area covers columns 3 and 4 of rows 2 and 3.
+        let matrix = Matrix([20.0, 0.0, 0.0, 20.0, 0.0, 0.0]);
+        let area = [Rect::new(6.1, 12.1, 9.9, 15.9)];
         for bits in [1usize, 2, 4, 8] {
             let stride = (10 * bits).div_ceil(8);
             let stream = picture(
@@ -627,6 +616,26 @@ mod tests {
             }
             assert!(blank(&doc, &new.stream, Some(&Space::Gray), matrix, &area).unwrap());
         }
+    }
+
+    #[test]
+    fn large_pixels_are_divided_first() {
+        let doc = Document::new();
+        // Two pixels of 50 x 100 pt, 0 and 255; the area is in the right one.
+        let matrix = Matrix([100.0, 0.0, 0.0, 100.0, 0.0, 0.0]);
+        let area = [Rect::new(70.0, 40.0, 80.0, 50.0)];
+        let mut dict = dictionary! { "Width" => 2, "Height" => 1, "BitsPerComponent" => 4 };
+        let stream = picture(dict.clone(), vec![0x0F]);
+        let new = redact(&doc, &stream, Some(&Space::Gray), matrix, &area).unwrap();
+        let after = samples(&doc, &new.stream, &Space::Gray).unwrap();
+        assert_eq!((after.width, after.height), (100, 100));
+        assert_eq!((after.get(0, 49), after.get(0, 50)), (0, 15));
+        assert_eq!((after.get(55, 75), after.get(55, 68)), (0, 15));
+        assert_eq!((after.get(48, 75), after.get(61, 75)), (15, 15));
+        // Smoothed by the reader: steps would be seen.
+        dict.set("Interpolate", true);
+        let stream = picture(dict, vec![0x0F]);
+        assert!(redact(&doc, &stream, Some(&Space::Gray), matrix, &area).is_err());
     }
 
     #[test]

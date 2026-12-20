@@ -13,8 +13,9 @@ pub struct Bad;
 
 /// The largest number: readers keep them as 32 bit.
 const MAX_NUMBER: f64 = 2_000_000_000.0;
-/// PDFium cuts longer strings and names.
+/// PDFium cuts longer strings, and longer names, numbers and operators.
 const MAX_STRING: usize = 32_767;
+const MAX_WORD: usize = 250;
 const MAX_DEPTH: usize = 32;
 /// More operands than any operator has (`scn` takes up to 33 with a pattern name).
 const MAX_OPERANDS: usize = 64;
@@ -137,6 +138,15 @@ impl Op {
             *slot = value.number()?;
         }
         Some(out)
+    }
+
+    /// The operand when it is a single name. Of several some programs take the first and others
+    /// the last.
+    pub fn name_operand(&self) -> Option<&[u8]> {
+        match &self.operands[..] {
+            [Value::Name(name)] => Some(name),
+            _ => None,
+        }
     }
 
     /// The operator as it was read, followed by a line break.
@@ -296,7 +306,7 @@ impl<'a> Lexer<'a> {
             self.at += 1;
         }
         let word = &self.bytes[start..self.at];
-        if word.iter().any(|b| !b.is_ascii_graphic()) {
+        if word.len() > MAX_WORD || word.iter().any(|b| !b.is_ascii_graphic()) {
             return Err(Bad);
         }
         Ok(match word {
@@ -310,6 +320,7 @@ impl<'a> Lexer<'a> {
 
     fn name(&mut self) -> Result<Vec<u8>, Bad> {
         self.at += 1;
+        let start = self.at;
         let mut out = Vec::new();
         while let Some(b) = self.peek().filter(|&b| is_regular(b)) {
             // PDFium takes these two for white space.
@@ -331,7 +342,7 @@ impl<'a> Lexer<'a> {
                 out.push(b);
             }
         }
-        if out.len() > MAX_STRING {
+        if self.at - start > MAX_WORD {
             return Err(Bad);
         }
         Ok(out)

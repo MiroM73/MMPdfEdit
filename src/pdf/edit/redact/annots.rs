@@ -7,6 +7,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::Removed;
 use super::geom::{Matrix, Point, Rect, meets_any};
+use crate::pdf::edit::info::decode_text;
 use crate::pdf::edit_parse::{self as parse, get, numbers, resolve};
 
 /// How deep the tree of form fields may be.
@@ -15,18 +16,14 @@ const MAX_FIELDS: usize = 64;
 /// What goes.
 #[derive(Default)]
 pub struct Gone {
-    /// The annotations, fields and popups that are objects of their own.
+    /// The annotations, fields and popups, and the values and files that belong to them alone.
     pub ids: HashSet<ObjectId>,
-    /// Annotations written into the list of their page, by page and place.
-    direct: HashSet<(ObjectId, usize)>,
     pub removed: Removed,
 }
 
 struct Item {
     page: ObjectId,
-    place: usize,
-    id: Option<ObjectId>,
-    dict: Dictionary,
+    id: ObjectId,
 }
 
 fn reference(dict: &Dictionary, key: &[u8]) -> Option<ObjectId> {
@@ -47,16 +44,9 @@ fn items(doc: &Document, pages: &[ObjectId]) -> Vec<Item> {
             continue;
         };
         let annots = get(doc, dict, b"Annots").and_then(|o| o.as_array().ok());
-        for (place, object) in annots.into_iter().flatten().enumerate() {
-            if let Some(dict) = resolve(doc, object).and_then(|o| o.as_dict().ok()) {
-                list.push(Item {
-                    page,
-                    place,
-                    id: object.as_reference().ok(),
-                    dict: dict.clone(),
-                });
-            }
-        }
+        let ids = annots.into_iter().flatten();
+        let ids = ids.filter_map(|o| o.as_reference().ok());
+        list.extend(ids.map(|id| Item { page, id }));
     }
     list
 }
@@ -105,32 +95,81 @@ fn is_hit(doc: &Document, dict: &Dictionary, rotate: i64, areas: &[Rect]) -> boo
     })
 }
 
-/// The object that holds the value of a widget: the field itself, or the highest one above it that
-/// has a value the field inherits.
-fn field_of(doc: &Document, start: &Dictionary, id: Option<ObjectId>) -> Option<ObjectId> {
-    const VALUES: [&[u8]; 5] = [b"V", b"DV", b"RV", b"Opt", b"DS"];
-    let mut found = id;
-    let mut named = start.has(b"T");
-    let mut dict = start;
-    for _ in 0..MAX_FIELDS {
-        let Some(parent) = reference(dict, b"Parent") else {
-            break;
-        };
-        let Ok(above) = doc.get_dictionary(parent) else {
-            break;
-        };
-        // The widgets of one field have no name of their own.
-        if !named || VALUES.iter().any(|key| above.has(key)) {
-            found = Some(parent);
+/// The form fields of a document.
+struct Fields {
+    /// What lists something in its `/Kids`: a widget need not say itself where it belongs.
+    above: HashMap<ObjectId, ObjectId>,
+}
+
+impl Fields {
+    fn read(doc: &Document) -> Self {
+        let mut above = HashMap::new();
+        for (&id, object) in &doc.objects {
+            // The page tree has a `/Count`.
+            let Some(dict) = object.as_dict().ok().filter(|d| !d.has(b"Count")) else {
+                continue;
+            };
+            let kids = get(doc, dict, b"Kids").and_then(|o| o.as_array().ok());
+            for kid in kids.into_iter().flatten() {
+                if let Ok(kid) = kid.as_reference() {
+                    above.insert(kid, id);
+                }
+            }
         }
-        named |= above.has(b"T");
-        dict = above;
+        Fields { above }
     }
-    found
+
+    fn parent<'a>(&self, doc: &'a Document, id: ObjectId) -> Option<(ObjectId, &'a Dictionary)> {
+        let own = doc.get_dictionary(id).ok();
+        let own = own.and_then(|dict| reference(dict, b"Parent"));
+        let own = own.and_then(|id| Some((id, doc.get_dictionary(id).ok()?)));
+        own.or_else(|| {
+            let &id = self.above.get(&id)?;
+            Some((id, doc.get_dictionary(id).ok()?))
+        })
+    }
+
+    /// The object that holds the value of a widget: the field itself, or the highest one above it
+    /// that has a value the field inherits.
+    fn field_of(&self, doc: &Document, id: ObjectId) -> ObjectId {
+        const VALUES: [&[u8]; 5] = [b"V", b"DV", b"RV", b"Opt", b"DS"];
+        let (mut found, mut at) = (id, id);
+        let mut named = doc.get_dictionary(id).is_ok_and(|d| d.has(b"T"));
+        for _ in 0..MAX_FIELDS {
+            let Some((parent, above)) = self.parent(doc, at) else {
+                break;
+            };
+            // The widgets of one field have no name of their own.
+            if !named || VALUES.iter().any(|key| above.has(key)) {
+                found = parent;
+            }
+            named |= above.has(b"T");
+            at = parent;
+        }
+        found
+    }
+
+    /// The whole name of a field; empty: it has none.
+    fn name(&self, doc: &Document, id: ObjectId) -> String {
+        let mut parts = Vec::new();
+        let mut at = Some((id, doc.get_dictionary(id).ok()));
+        for _ in 0..MAX_FIELDS {
+            let Some((id, Some(dict))) = at else {
+                break;
+            };
+            if let Some(Object::String(name, _)) = get(doc, dict, b"T") {
+                parts.push(decode_text(name));
+            }
+            at = self.parent(doc, id).map(|(id, dict)| (id, Some(dict)));
+        }
+        parts.reverse();
+        parts.join(".")
+    }
 }
 
 /// A field with everything below it.
-fn below(doc: &Document, field: ObjectId, ids: &mut HashSet<ObjectId>) {
+fn below(doc: &Document, field: ObjectId) -> HashSet<ObjectId> {
+    let mut ids = HashSet::new();
     let mut waiting = vec![field];
     while let Some(id) = waiting.pop() {
         if !ids.insert(id) {
@@ -141,11 +180,35 @@ fn below(doc: &Document, field: ObjectId, ids: &mut HashSet<ObjectId>) {
             .ok()
             .and_then(|d| get(doc, d, b"Kids"))
             .and_then(|o| o.as_array().ok());
-        waiting.extend(
-            kids.into_iter()
-                .flatten()
-                .filter_map(|o| o.as_reference().ok()),
-        );
+        let kids = kids.into_iter().flatten();
+        waiting.extend(kids.filter_map(|o| o.as_reference().ok()));
+    }
+    ids
+}
+
+/// The objects that hold what a field or an attached file says: something else may name them too
+/// (a signature is in the permissions of the document, a file in the list of attachments).
+fn own_data(doc: &Document, dict: &Dictionary, ids: &mut HashSet<ObjectId>) {
+    for key in [&b"V"[..], b"DV", b"RV"] {
+        let Some(id) = reference(dict, key) else {
+            continue;
+        };
+        let holds = match doc.get_object(id) {
+            Ok(Object::String(..) | Object::Stream(_) | Object::Array(_)) => true,
+            Ok(Object::Dictionary(value)) => value.has(b"Contents") && value.has(b"Filter"),
+            _ => false,
+        };
+        if holds {
+            ids.insert(id);
+        }
+    }
+    if kind(doc, dict) == b"FileAttachment"
+        && let Some(file) = get(doc, dict, b"FS").and_then(|o| o.as_dict().ok())
+    {
+        ids.extend(reference(dict, b"FS"));
+        let data = get(doc, file, b"EF").and_then(|o| o.as_dict().ok());
+        let streams = data.into_iter().flatten();
+        ids.extend(streams.filter_map(|(_, o)| o.as_reference().ok()));
     }
 }
 
@@ -153,94 +216,102 @@ fn below(doc: &Document, field: ObjectId, ids: &mut HashSet<ObjectId>) {
 pub fn find(doc: &Document, pages: &[ObjectId], areas: &HashMap<ObjectId, Vec<Rect>>) -> Gone {
     let items = items(doc, pages);
     let mut gone = Gone::default();
-    let mut fields = HashSet::new();
-    let mut done: HashSet<(ObjectId, usize)> = HashSet::new();
+    let mut waiting = Vec::new();
     for item in &items {
         let Some(areas) = areas.get(&item.page) else {
+            continue;
+        };
+        let Ok(dict) = doc.get_dictionary(item.id) else {
             continue;
         };
         let rotate = doc
             .get_dictionary(item.page)
             .map_or(0, |page| parse::page_geometry(doc, page).rotate.degrees());
-        if is_hit(doc, &item.dict, rotate, areas) {
-            match item.id {
-                Some(id) => gone.ids.insert(id),
-                None => gone.direct.insert((item.page, item.place)),
-            };
+        if is_hit(doc, dict, rotate, areas) {
+            waiting.push(item.id);
         }
     }
-    // What belongs to something that goes; that may have something that belongs to it.
-    let replies: Vec<(ObjectId, ObjectId)> = doc
-        .objects
-        .iter()
-        .filter_map(|(id, o)| Some((*id, reference(o.as_dict().ok()?, b"IRT")?)))
-        .collect();
-    loop {
-        let before = (gone.ids.len(), gone.direct.len());
-        for (reply, to) in &replies {
-            if gone.ids.contains(to) {
-                gone.ids.insert(*reply);
-            }
+    if waiting.is_empty() {
+        return gone;
+    }
+    let shown: HashSet<ObjectId> = items.iter().map(|item| item.id).collect();
+    // What belongs to something that goes: replies, and popups that name their comment.
+    let mut belongs: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
+    for (&id, object) in &doc.objects {
+        let Ok(dict) = object.as_dict() else {
+            continue;
+        };
+        let parent = || reference(dict, b"Parent").filter(|_| kind(doc, dict) == b"Popup");
+        if let Some(to) = reference(dict, b"IRT").or_else(parent) {
+            belongs.entry(to).or_default().push(id);
         }
-        for item in &items {
-            let is_gone = |gone: &Gone| match item.id {
-                Some(id) => gone.ids.contains(&id),
-                None => gone.direct.contains(&(item.page, item.place)),
-            };
-            let kind = kind(doc, &item.dict);
-            let follows = reference(&item.dict, b"IRT").or_else(|| {
-                let parent = reference(&item.dict, b"Parent");
-                parent.filter(|_| kind == b"Popup")
-            });
-            if follows.is_some_and(|id| gone.ids.contains(&id)) {
-                match item.id {
-                    Some(id) => gone.ids.insert(id),
-                    None => gone.direct.insert((item.page, item.place)),
-                };
-            }
-            if !is_gone(&gone) || !done.insert((item.page, item.place)) {
-                continue;
-            }
-            match kind {
-                b"Widget" => {
-                    let field = field_of(doc, &item.dict, item.id);
-                    if field.is_none_or(|field| fields.insert(field)) {
+    }
+    let is_widget =
+        |id: ObjectId| (doc.get_dictionary(id)).is_ok_and(|d| kind(doc, d) == b"Widget");
+    let tree = Fields::read(doc);
+    let mut names: HashMap<String, Vec<ObjectId>> = HashMap::new();
+    if waiting.iter().any(|&id| is_widget(id)) {
+        for &id in shown.iter().filter(|&&id| is_widget(id)) {
+            names.entry(tree.name(doc, id)).or_default().push(id);
+        }
+        names.remove("");
+    }
+    let mut fields = HashSet::new();
+    let mut counted: HashSet<String> = HashSet::new();
+    let mut data = HashSet::new();
+    while let Some(id) = waiting.pop() {
+        if !gone.ids.insert(id) {
+            continue;
+        }
+        waiting.extend(belongs.get(&id).into_iter().flatten());
+        let Ok(dict) = doc.get_dictionary(id) else {
+            continue;
+        };
+        own_data(doc, dict, &mut data);
+        match kind(doc, dict) {
+            b"Widget" => {
+                let field = tree.field_of(doc, id);
+                let name = tree.name(doc, id);
+                if fields.insert(field) {
+                    waiting.extend(below(doc, field));
+                    // Two fields of one name are one field, written twice.
+                    if name.is_empty() || counted.insert(name.clone()) {
                         gone.removed.fields += 1;
                     }
-                    if let Some(field) = field {
-                        below(doc, field, &mut gone.ids);
-                    }
                 }
-                b"Link" => gone.removed.links += 1,
-                b"Popup" => {}
-                _ => gone.removed.comments += 1,
+                waiting.extend(names.remove(&name).unwrap_or_default());
             }
-            if kind != b"Widget" {
-                gone.ids.extend(reference(&item.dict, b"Popup"));
+            // The upper part of a field.
+            b"" => {}
+            kind => {
+                waiting.extend(reference(dict, b"Popup"));
+                match kind {
+                    _ if !shown.contains(&id) => {}
+                    b"Link" => gone.removed.links += 1,
+                    b"Popup" => {}
+                    _ => gone.removed.comments += 1,
+                }
             }
-        }
-        if before == (gone.ids.len(), gone.direct.len()) {
-            break;
         }
     }
     if !fields.is_empty() {
-        empty_parents(doc, &fields, &mut gone.ids);
+        empty_parents(doc, &tree, &fields, &mut gone.ids);
     }
+    gone.ids.extend(data);
     gone
 }
 
 /// The groups of fields that have nothing left below them.
-fn empty_parents(doc: &Document, fields: &HashSet<ObjectId>, ids: &mut HashSet<ObjectId>) {
+fn empty_parents(
+    doc: &Document,
+    tree: &Fields,
+    fields: &HashSet<ObjectId>,
+    ids: &mut HashSet<ObjectId>,
+) {
     for &field in fields {
         let mut at = field;
         for _ in 0..MAX_FIELDS {
-            let parent = doc
-                .get_dictionary(at)
-                .ok()
-                .and_then(|dict| reference(dict, b"Parent"));
-            let Some((parent, dict)) =
-                parent.and_then(|id| Some((id, doc.get_dictionary(id).ok()?)))
-            else {
+            let Some((parent, dict)) = tree.parent(doc, at) else {
                 break;
             };
             let kids = get(doc, dict, b"Kids").and_then(|o| o.as_array().ok());
@@ -263,7 +334,7 @@ pub fn appearances(doc: &Document, gone: &Gone) -> HashSet<ObjectId> {
     for id in &gone.ids {
         if let Ok(dict) = doc.get_dictionary(*id) {
             for stream in drawn_by(doc, dict) {
-                super::gather(doc, stream, &mut ids);
+                super::drawn::gather(doc, stream, &mut ids);
             }
         }
     }
@@ -300,12 +371,7 @@ pub fn remove(doc: &mut Document, pages: &[ObjectId], gone: &Gone) {
         let Some(list) = get(doc, dict, b"Annots").and_then(|o| o.as_array().ok()) else {
             continue;
         };
-        let kept: Vec<Object> = list
-            .iter()
-            .enumerate()
-            .filter(|(place, item)| !gone.direct.contains(&(page, *place)) && stays(item))
-            .map(|(_, item)| item.clone())
-            .collect();
+        let kept: Vec<Object> = list.iter().filter(|item| stays(item)).cloned().collect();
         if kept.len() != list.len()
             && let Ok(dict) = doc.get_dictionary_mut(page)
         {

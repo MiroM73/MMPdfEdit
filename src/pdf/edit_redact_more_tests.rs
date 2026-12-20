@@ -287,7 +287,7 @@ fn lines_and_rectangles_are_cut() {
         ),
         (
             "4 w 150 150 m 250 150 l S",
-            "4 w\n202 150 m\n250 150 l\nS\n",
+            "4 w\n200 150 m\n250 150 l\nS\n",
         ),
         ("120 120 m 180 150 l 130 190 l S", ""),
         (
@@ -302,7 +302,7 @@ fn lines_and_rectangles_are_cut() {
         // Dashes go on as if the line was whole.
         (
             "0 w [3 2] 1 d 50 150 m 250 150 l S",
-            "0 w\n[3 2] 1 d\n[3 2] 1 d\n50 150 m\n100 150 l\nS\n[3 2] 151 d\n200 150 m\n250 150 l\nS\n[3 2] 1 d\n",
+            "0 w\n[3 2] 1 d\n50 150 m\n100 150 l\nS\n[3 2] 151 d\n200 150 m\n250 150 l\nS\n[3 2] 1 d\n",
         ),
         // Filled: a background, a bar, a notch; another part of the path is not touched.
         ("0 0 600 800 re f", "0 0 600 800 re\nf\n"),
@@ -315,8 +315,12 @@ fn lines_and_rectangles_are_cut() {
             "150 200 m\n200 200 l\n200 150 l\n250 150 l\n250 250 l\n150 250 l\nh\nf*\n",
         ),
         ("110 110 20 20 re f", ""),
-        // A clip path stays.
-        ("110 110 200 200 re W n", "110 110 200 200 re\nW\nn\n"),
+        // A clip path without an edge in the area stays; another one is cut like a rectangle.
+        ("10 10 400 400 re W n", "10 10 400 400 re\nW\nn\n"),
+        (
+            "150 150 100 100 re W n",
+            "150 200 m\n200 200 l\n200 150 l\n250 150 l\n250 250 l\n150 250 l\nh\nW\nn\n",
+        ),
     ] {
         assert_eq!(cut(before), normal(after), "{before}");
     }

@@ -8,8 +8,8 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::pdf::edit_parse::{get, resolve};
 
-/// How deep elements written into each other may be.
-const MAX_INLINE: usize = 64;
+/// The most values of one set of attributes; a list may contain itself.
+const MAX_VALUES: usize = 10_000;
 
 /// What of a page lost something.
 #[derive(Default)]
@@ -18,6 +18,8 @@ pub struct Lost {
     pub all: bool,
     /// The marked content, with the form it is in (`None`: the page).
     pub marks: HashSet<(Option<ObjectId>, i64)>,
+    /// Their numbers alone.
+    pub numbers: HashSet<i64>,
 }
 
 /// All that was lost.
@@ -25,8 +27,10 @@ pub struct Losses<'a> {
     pub pages: &'a HashMap<ObjectId, Lost>,
     /// Removed annotations.
     pub annotations: &'a HashSet<ObjectId>,
-    /// Pictures and forms that were removed or replaced.
+    /// Pictures and forms that were removed as a whole or replaced.
     pub objects: &'a HashSet<ObjectId>,
+    /// The forms that were written again and lost only a part, by page and old form.
+    pub rewritten: &'a HashMap<(ObjectId, ObjectId), ObjectId>,
 }
 
 fn reference(dict: &Dictionary, key: &[u8]) -> Option<ObjectId> {
@@ -36,7 +40,7 @@ fn reference(dict: &Dictionary, key: &[u8]) -> Option<ObjectId> {
 impl Losses<'_> {
     /// Whether the marked content `mcid` lost something. An unknown page may be any page.
     fn mark(&self, page: Option<ObjectId>, mcid: i64) -> bool {
-        let lost = |lost: &Lost| lost.all || lost.marks.iter().any(|(_, m)| *m == mcid);
+        let lost = |lost: &Lost| lost.all || lost.numbers.contains(&mcid);
         match page {
             Some(page) => self.pages.get(&page).is_some_and(lost),
             None => self.pages.values().any(lost),
@@ -51,10 +55,11 @@ impl Losses<'_> {
         }
         let mcid = get(doc, dict, b"MCID").and_then(|o| o.as_i64().ok());
         let stream = reference(dict, b"Stm").is_some_and(|stream| {
-            self.pages
-                .values()
-                .flat_map(|lost| &lost.marks)
-                .any(|(form, m)| *form == Some(stream) && Some(*m) == mcid)
+            self.objects.contains(&stream)
+                || mcid.is_some_and(|mcid| {
+                    let mut pages = self.pages.values();
+                    pages.any(|lost| lost.marks.contains(&(Some(stream), mcid)))
+                })
         });
         stream || mcid.is_some_and(|mcid| self.mark(page, mcid))
     }
@@ -66,37 +71,41 @@ impl Losses<'_> {
         dict: &Dictionary,
         page: Option<ObjectId>,
         kids: &mut Vec<ObjectId>,
-        depth: usize,
     ) -> bool {
         let page = reference(dict, b"Pg").or(page);
         let mut lost = page.is_some_and(|page| self.pages.get(&page).is_some_and(|l| l.all));
-        let Some(content) = dict.get(b"K").ok() else {
-            return lost;
-        };
-        let single = std::slice::from_ref(content);
-        let items = match resolve(doc, content) {
-            Some(Object::Array(list)) => list.as_slice(),
-            _ => single,
-        };
-        for item in items {
+        for item in content(doc, dict) {
             match resolve(doc, item) {
                 Some(Object::Integer(mcid)) => lost |= self.mark(page, *mcid),
                 Some(Object::Dictionary(inner)) if !inner.has(b"S") => {
                     lost |= self.item(doc, inner, page);
                 }
-                Some(Object::Dictionary(inner)) => match item.as_reference() {
-                    Ok(id) => kids.push(id),
-                    // An element written into the one above it.
-                    Err(_) if depth < MAX_INLINE => {
-                        lost |= self.element(doc, inner, page, kids, depth + 1);
-                    }
-                    Err(_) => lost = true,
-                },
+                // Every element is an object of its own (`prepare.rs`).
+                Some(Object::Dictionary(_)) => kids.extend(item.as_reference().ok()),
                 _ => {}
             }
         }
         lost
     }
+}
+
+/// The items of the `/K` of an element, also of lists in the list.
+fn content<'a>(doc: &'a Document, dict: &'a Dictionary) -> Vec<&'a Object> {
+    let mut list = Vec::new();
+    let mut waiting = Vec::from_iter(dict.get(b"K").ok());
+    let mut seen = HashSet::new();
+    while let Some(item) = waiting.pop() {
+        match resolve(doc, item) {
+            Some(Object::Array(items)) => {
+                if item.as_reference().map_or(true, |id| seen.insert(id)) {
+                    waiting.extend(items.iter().rev());
+                }
+            }
+            Some(_) => list.push(item),
+            None => {}
+        }
+    }
+    list
 }
 
 /// The page of an element: its own, or the one of the nearest element above it.
@@ -111,7 +120,14 @@ fn page_of(doc: &Document, dict: &Dictionary) -> Option<ObjectId> {
     None
 }
 
-/// Takes the texts from the elements that lost something and from those above them.
+/// Whether an object is an element of the structure, also one without its type.
+fn is_element(dict: &Dictionary) -> bool {
+    let typed = dict.get(b"Type").and_then(Object::as_name).ok() == Some(b"StructElem");
+    typed || (dict.has(b"S") && (dict.has(b"P") || dict.has(b"K")))
+}
+
+/// Takes the texts from the elements that lost something and from those above them, and lets the
+/// others name the forms as they are now.
 pub fn strip(doc: &mut Document, losses: &Losses) {
     if !doc.catalog().is_ok_and(|c| c.has(b"StructTreeRoot")) {
         return;
@@ -123,12 +139,11 @@ pub fn strip(doc: &mut Document, losses: &Losses) {
         let Ok(dict) = object.as_dict() else {
             continue;
         };
-        let typed = dict.get(b"Type").and_then(Object::as_name).ok() == Some(b"StructElem");
-        if !typed && !(dict.has(b"S") && (dict.has(b"P") || dict.has(b"K"))) {
+        if !is_element(dict) {
             continue;
         }
         let mut kids = Vec::new();
-        if losses.element(doc, dict, page_of(doc, dict), &mut kids, 0) {
+        if losses.element(doc, dict, page_of(doc, dict), &mut kids) {
             waiting.push(id);
         }
         for kid in kids {
@@ -144,11 +159,50 @@ pub fn strip(doc: &mut Document, losses: &Losses) {
         }
         waiting.extend(above.get(&id).into_iter().flatten());
         let attributes = match doc.get_dictionary(id).map(|d| d.get(b"A")) {
-            Ok(Ok(value)) => Some(without_texts(doc, value, 0)),
+            Ok(Ok(value)) => Some(without_texts(doc, value, 0, &mut { MAX_VALUES })),
             _ => None,
         };
         if let Ok(dict) = doc.get_dictionary_mut(id) {
-            strip_element(dict, attributes, 0);
+            strip_element(dict, attributes);
+        }
+    }
+    if !losses.rewritten.is_empty() {
+        rename_forms(doc, losses);
+    }
+}
+
+/// The marked content of a form that was written again is in the new form.
+fn rename_forms(doc: &mut Document, losses: &Losses) {
+    let mut changes = Vec::new();
+    for (&id, object) in &doc.objects {
+        let Some(dict) = object.as_dict().ok().filter(|d| is_element(d)) else {
+            continue;
+        };
+        let items = content(doc, dict);
+        let named = |item: &Object| {
+            let dict = resolve(doc, item)?.as_dict().ok()?;
+            let form = reference(dict, b"Stm")?;
+            let page = reference(dict, b"Pg").or_else(|| page_of(doc, object.as_dict().ok()?))?;
+            let &new = losses.rewritten.get(&(page, form))?;
+            let mut dict = dict.clone();
+            dict.set("Stm", new);
+            Some(Object::Dictionary(dict))
+        };
+        if items.iter().any(|item| named(item).is_some()) {
+            let items = items.into_iter();
+            let items: Vec<Object> = items
+                .map(|o| named(o).unwrap_or_else(|| o.clone()))
+                .collect();
+            changes.push((id, items));
+        }
+    }
+    for (id, mut items) in changes {
+        if let Ok(dict) = doc.get_dictionary_mut(id) {
+            let content = match items.len() {
+                1 => items.remove(0),
+                _ => items.into(),
+            };
+            dict.set("K", content);
         }
     }
 }
@@ -195,12 +249,14 @@ fn by_parent_tree(doc: &Document, losses: &Losses) -> Vec<ObjectId> {
             let item = list.and_then(|list| list.get(usize::try_from(mcid).ok()?));
             found.extend(item.and_then(|o| o.as_reference().ok()));
         }
-        if lost.all {
-            let list = entry(page, b"StructParents");
-            let list = list.and_then(|o| resolve(doc, o)?.as_array().ok());
-            let items = list.into_iter().flatten();
-            found.extend(items.filter_map(|o| o.as_reference().ok()));
-        }
+    }
+    // Everything in a page that became a picture, or in a form that is gone.
+    let pages = losses.pages.iter().filter(|(_, lost)| lost.all);
+    for &object in pages.map(|(page, _)| page).chain(losses.objects) {
+        let list = entry(object, b"StructParents");
+        let list = list.and_then(|o| resolve(doc, o)?.as_array().ok());
+        let items = list.into_iter().flatten();
+        found.extend(items.filter_map(|o| o.as_reference().ok()));
     }
     for &object in losses.annotations.iter().chain(losses.objects) {
         let element = entry(object, b"StructParent");
@@ -209,51 +265,33 @@ fn by_parent_tree(doc: &Document, losses: &Losses) -> Vec<ObjectId> {
     found
 }
 
-fn strip_element(dict: &mut Dictionary, attributes: Option<Object>, depth: usize) {
+fn strip_element(dict: &mut Dictionary, attributes: Option<Object>) {
     for key in [&b"ActualText"[..], b"Alt", b"E", b"T", b"Phoneme", b"AF"] {
         dict.remove(key);
     }
-    match attributes {
-        Some(attributes) => dict.set("A", attributes),
-        // Those of an inline element are not looked into.
-        None => {
-            dict.remove(b"A");
-        }
-    }
-    if depth >= MAX_INLINE {
-        return;
-    }
-    // Elements written into this one may be what lost something.
-    match dict.get_mut(b"K") {
-        Ok(Object::Array(items)) => {
-            for item in items {
-                if let Object::Dictionary(inner) = item {
-                    strip_element(inner, None, depth + 1);
-                }
-            }
-        }
-        Ok(Object::Dictionary(inner)) => strip_element(inner, None, depth + 1),
-        _ => {}
+    if let Some(attributes) = attributes {
+        dict.set("A", attributes);
     }
 }
 
 /// The attributes of an element (`/A`) without strings: the summary of a table, the description
 /// of a field.
-fn without_texts(doc: &Document, value: &Object, depth: usize) -> Object {
-    if depth > 8 {
+fn without_texts(doc: &Document, value: &Object, depth: usize, left: &mut usize) -> Object {
+    if depth > 8 || *left == 0 {
         return Object::Null;
     }
+    *left -= 1;
     match resolve(doc, value) {
         Some(Object::Array(list)) => Object::Array(
             list.iter()
                 .filter(|o| !matches!(resolve(doc, o), Some(Object::String(..))))
-                .map(|o| without_texts(doc, o, depth + 1))
+                .map(|o| without_texts(doc, o, depth + 1, left))
                 .collect(),
         ),
         Some(Object::Dictionary(dict)) => Object::Dictionary(
             dict.iter()
                 .filter(|(_, o)| !matches!(resolve(doc, o), Some(Object::String(..))))
-                .map(|(key, o)| (key.clone(), without_texts(doc, o, depth + 1)))
+                .map(|(key, o)| (key.clone(), without_texts(doc, o, depth + 1, left)))
                 .collect(),
         ),
         // The stream of an attribute (user properties) stays where it was.

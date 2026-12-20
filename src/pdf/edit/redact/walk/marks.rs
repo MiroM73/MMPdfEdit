@@ -71,7 +71,8 @@ impl Run<'_, '_> {
         Ok(())
     }
 
-    pub(super) fn close(&mut self, mark: Mark) {
+    pub(super) fn close(&mut self, mut mark: Mark) {
+        mark.lost |= self.w.gone;
         if let Some(entry) = &mark.named
             && !(mark.lost && mark.without.is_some())
         {

@@ -760,5 +760,21 @@ mod redact_tests;
 mod redact_more_tests;
 
 #[cfg(test)]
+#[path = "edit_redact_leak_tests.rs"]
+mod redact_leak_tests;
+
+#[cfg(test)]
+#[path = "edit_redact_damage_tests.rs"]
+mod redact_damage_tests;
+
+#[cfg(test)]
+#[path = "edit_redact_limits_tests.rs"]
+mod redact_limits_tests;
+
+#[cfg(test)]
+#[path = "edit_redact_fuzz_tests.rs"]
+mod redact_fuzz_tests;
+
+#[cfg(test)]
 #[path = "edit_redact_pages_tests.rs"]
 mod redact_pages_tests;

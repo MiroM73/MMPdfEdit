@@ -2,13 +2,13 @@
 
 use std::rc::Rc;
 
-use lopdf::{Dictionary, Document, ObjectId, Stream};
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
-use crate::pdf::edit::redact::RasterReason;
 use crate::pdf::edit::redact::geom::{Matrix, Rect, inside_one, meets_any};
+use crate::pdf::edit::redact::{RasterReason, Removed};
 use crate::pdf::edit_parse::{get, numbers};
 
-use super::{MAX_OPEN_FORMS, Run, Walked, merge, written};
+use super::{MAX_OPEN_FORMS, Run, Used, Walked, drawn, merge, written};
 
 impl<'a> Run<'_, 'a> {
     /// A form; `true`: it stays as it is.
@@ -19,6 +19,7 @@ impl<'a> Run<'_, 'a> {
         let quad = bounds.map(|b| ctm.quad(b));
         // Wholly inside: whatever it draws, it draws there.
         if !self.w.verify && quad.is_some_and(|q| inside_one(&q, self.w.areas)) {
+            self.count_in(stream, id, ctm);
             self.w.removed.drawings += 1;
             self.forget(Some(id));
             self.lose();
@@ -32,20 +33,17 @@ impl<'a> Run<'_, 'a> {
                 self.raster(RasterReason::FormLoop);
             }
             self.keep_all |= !stream.dict.has(b"Resources");
+            self.uses_all();
             return Ok(true);
         }
         let own = get(doc, &stream.dict, b"Resources").and_then(|o| o.as_dict().ok());
-        let resources = match own {
-            Some(own) => Rc::new(own.clone()),
-            None => Rc::clone(&self.resources),
-        };
+        let resources = self.resources_of(own, id);
         let mut state = self.state.clone();
         state.ctm = ctm;
         if let Some(bounds) = quad.as_ref().and_then(|q| Rect::of(q)) {
             state.clip = Some(state.clip.map_or(bounds, |clip| clip.cut(bounds)));
         }
-        // A font from outside of the form is not what every reader takes.
-        state.text.font_sure = false;
+        state.text.enter_form();
 
         let content = match self.w.decoded(stream) {
             Ok(content) => content,
@@ -86,16 +84,92 @@ impl<'a> Run<'_, 'a> {
                         dict.set(key, value.clone());
                     }
                 }
-                dict.set("Resources", written(doc, &resources, used, keep));
+                let mut resources = written(doc, &resources, used, keep);
+                // The glyphs of a Type 3 font may draw with the resources of the form.
+                let fonts = get(doc, &resources, b"Font").and_then(|o| o.as_dict().ok());
+                let fonts = fonts.into_iter().flatten();
+                let glyphs: Vec<_> = fonts
+                    .flat_map(|(_, font)| drawn::glyphs(doc, font, id))
+                    .collect();
+                if !glyphs.is_empty() {
+                    let mut used = Used::new();
+                    drawn::borrowed(doc, id, glyphs, &mut used);
+                    for (kind, entries) in used {
+                        let mut all = match resources.get(kind.as_bytes()) {
+                            Ok(Object::Dictionary(dict)) => dict.clone(),
+                            _ => Dictionary::new(),
+                        };
+                        for (name, value) in entries
+                            .iter()
+                            .filter(|(n, _)| !all.has(n))
+                            .collect::<Vec<_>>()
+                        {
+                            all.set(name.clone(), value.clone());
+                        }
+                        resources.set(kind, all);
+                    }
+                }
+                dict.set("Resources", resources);
                 let mut stream = Stream::new(dict, out);
                 let _ = stream.compress();
-                let name = self.add_drawn(stream);
+                let (name, new) = self.add_drawn(stream);
+                if !self.w.gone {
+                    self.w.rewritten.entry(id).or_insert(new);
+                }
                 self.draw(&name);
                 self.w.replaced.insert(id);
                 self.lose();
                 Ok(false)
             }
         }
+    }
+
+    /// The resources of a form: its own, or those of whoever draws it.
+    fn resources_of(&mut self, own: Option<&Dictionary>, id: ObjectId) -> Rc<Dictionary> {
+        let Some(own) = own else {
+            return Rc::clone(&self.resources);
+        };
+        let known = self.w.form_resources.entry(id);
+        Rc::clone(known.or_insert_with(|| Rc::new(own.clone())))
+    }
+
+    /// Reads a form that goes as a whole, for the count of what was in it and for its marked
+    /// content. What cannot be read is gone all the same.
+    fn count_in(&mut self, stream: &'a Stream, id: ObjectId, ctm: Matrix) {
+        if self.w.open_forms.contains(&id) || self.w.open_forms.len() >= MAX_OPEN_FORMS {
+            return;
+        }
+        let Some(left) = self.w.forms_left.checked_sub(1) else {
+            return;
+        };
+        self.w.forms_left = left;
+        let Ok(content) = self.w.decoded(stream) else {
+            return;
+        };
+        let own = get(self.w.doc, &stream.dict, b"Resources").and_then(|o| o.as_dict().ok());
+        let resources = self.resources_of(own, id);
+        let mut state = self.state.clone();
+        state.ctm = ctm;
+        (state.fill_pattern, state.stroke_pattern) = (None, None);
+        state.text.enter_form();
+
+        let gone = std::mem::replace(&mut self.w.gone, true);
+        let reasons = std::mem::take(&mut self.w.reasons);
+        let used = std::mem::take(&mut self.w.page_used);
+        let (objects, drawings) = (self.w.objects.len(), self.w.drawings.len());
+        let before = self.w.removed;
+        self.w.open_forms.push(id);
+        // Whatever comes of it is thrown away.
+        let _ = Run::new(self.w, &content, resources, state, Some(id)).walk();
+        self.w.open_forms.pop();
+        self.w.removed = Removed {
+            characters: self.w.removed.characters,
+            pictures: self.w.removed.pictures,
+            ..before
+        };
+        self.w.objects.truncate(objects);
+        self.w.drawings.truncate(drawings);
+        (self.w.gone, self.w.reasons, self.w.page_used) = (gone, reasons, used);
     }
 
     /// A form that cannot be read: it only matters when it can draw under an area.
@@ -108,6 +182,7 @@ impl<'a> Run<'_, 'a> {
         }
         // Without resources of its own it may use any of those here.
         self.keep_all |= !own;
+        self.uses_all();
         Ok(true)
     }
 }

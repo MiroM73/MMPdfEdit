@@ -19,6 +19,7 @@ impl<'w> Run<'w, '_> {
         let (doc, areas, ctm) = (self.w.doc, self.w.areas, self.state.ctm);
         let quad = ctm.quad(Rect::UNIT);
         if !meets_any(&quad, areas) {
+            self.state.uses_fill();
             return Ok(true);
         }
         let hit: Vec<Rect> = areas
@@ -26,6 +27,10 @@ impl<'w> Run<'w, '_> {
             .filter(|area| meets_any(&quad, &[**area]))
             .copied()
             .collect();
+        if self.w.gone {
+            self.w.removed.pictures += 1;
+            return Ok(false);
+        }
         let pixels = images::size(doc, &stream.dict);
         let budget = self.w.pixels_left.checked_sub(pixels);
         if self.w.verify {
@@ -45,13 +50,14 @@ impl<'w> Run<'w, '_> {
             return Ok(false);
         }
         self.w.pixels_left = budget.ok_or(RasterReason::Limit)?;
+        self.state.uses_fill();
         match images::redact(doc, stream, space, ctm, &hit) {
             Ok(mut new) => {
                 for (key, mask) in new.masks {
                     let mask = self.w.add(mask);
                     new.stream.dict.set(key, Object::Reference(mask));
                 }
-                let name = self.add_drawn(new.stream);
+                let (name, _) = self.add_drawn(new.stream);
                 self.draw(&name);
                 self.w.removed.pictures += 1;
                 self.forget(id);
