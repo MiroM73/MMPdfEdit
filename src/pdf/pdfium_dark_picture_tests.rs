@@ -20,7 +20,7 @@ fn stream(n: u32, dict: &str, data: &str) -> String {
 }
 
 /// An RGB image object; `mask` is the number of its soft mask.
-fn rgb_image(n: u32, w: usize, h: usize, px: &[[u8; 3]], mask: Option<u32>) -> String {
+pub(super) fn rgb_image(n: u32, w: usize, h: usize, px: &[[u8; 3]], mask: Option<u32>) -> String {
     let data = hex(&px.concat()) + ">";
     let mask = mask.map_or(String::new(), |m| format!("/SMask {m} 0 R"));
     stream(
@@ -45,7 +45,7 @@ fn gray_mask(n: u32, w: usize, h: usize, v: &[u8]) -> String {
 
 /// A one page document: catalog, pages, the page (object 3) and its content (object 4); the
 /// other objects are numbered from 5.
-fn pdf(
+pub(super) fn pdf(
     media: &str,
     page_extra: &str,
     resources: &str,
@@ -119,12 +119,12 @@ fn photo() -> String {
     rgb_image(5, 32, 32, &px, None)
 }
 
-struct Rig {
+pub(super) struct Rig {
     backend: PdfiumBackend,
     _file: crate::pdf::pdfium::tests::TempPdf,
 }
 
-fn open_rig(name: &str, text: &str) -> Option<Rig> {
+pub(super) fn open_rig(name: &str, text: &str) -> Option<Rig> {
     let file = write_temp(name, text);
     let Ok(mut backend) = PdfiumBackend::load() else {
         eprintln!("skipped, no PDFium");
@@ -138,7 +138,7 @@ fn open_rig(name: &str, text: &str) -> Option<Rig> {
 }
 
 impl Rig {
-    fn render(
+    pub(super) fn render(
         &mut self,
         page: usize,
         (w, h): (u32, u32),
@@ -160,22 +160,22 @@ impl Rig {
             .unwrap()
     }
 
-    fn whole(&mut self, (w, h): (u32, u32), dark: Dark) -> Bitmap {
+    pub(super) fn whole(&mut self, (w, h): (u32, u32), dark: Dark) -> Bitmap {
         self.render(0, (w, h), Tile { x: 0, y: 0, w, h }, dark, Turn::R0)
     }
 }
 
-fn px(b: &Bitmap, x: usize, y: usize) -> [u8; 3] {
+pub(super) fn px(b: &Bitmap, x: usize, y: usize) -> [u8; 3] {
     let i = (y * b.width as usize + x) * 4;
     [b.rgba[i], b.rgba[i + 1], b.rgba[i + 2]]
 }
 
-fn near(a: [u8; 3], b: [u8; 3], tol: u8) -> bool {
+pub(super) fn near(a: [u8; 3], b: [u8; 3], tol: u8) -> bool {
     (0..3).all(|c| a[c].abs_diff(b[c]) <= tol)
 }
 
 /// How many pixels of the rectangle satisfy `f`.
-fn count(
+pub(super) fn count(
     b: &Bitmap,
     (x0, y0, x1, y1): (usize, usize, usize, usize),
     f: impl Fn([u8; 3]) -> bool,
@@ -189,11 +189,11 @@ fn count(
     n
 }
 
-fn is_dark(c: [u8; 3]) -> bool {
+pub(super) fn is_dark(c: [u8; 3]) -> bool {
     c.iter().all(|&v| v < 50)
 }
 
-fn is_bright(c: [u8; 3]) -> bool {
+pub(super) fn is_bright(c: [u8; 3]) -> bool {
     c.iter().all(|&v| v > 200)
 }
 

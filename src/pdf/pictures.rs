@@ -10,6 +10,7 @@
 //! with a white background of its own, its paper mask is made (#177).
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use pdfium_render::prelude::*;
 
@@ -65,9 +66,12 @@ impl PictureBox {
 /// The white background of a picture and where it is, to find it again from the page.
 #[derive(Clone, Debug)]
 pub(super) struct Paper {
-    pub(super) mask: PaperMask,
+    /// Shared by the pictures of a group (#179): strips of one scan have one mask.
+    pub(super) mask: Arc<PaperMask>,
     /// Page points -> pixels of the mask.
     pub(super) to_mask: Affine,
+    /// Only one picture of a group pays for the mask in `Picture::cost`.
+    pub(super) owner: bool,
 }
 
 /// One picture of a page.
@@ -86,7 +90,11 @@ pub(super) struct Picture {
 
 impl Picture {
     fn cost(&self) -> usize {
-        1 + self.paper.as_ref().map_or(0, |p| p.mask.bytes() / 1024)
+        1 + self
+            .paper
+            .as_ref()
+            .filter(|p| p.owner)
+            .map_or(0, |p| p.mask.bytes() / 1024)
     }
 }
 
@@ -170,33 +178,137 @@ pub(super) fn pictures_of(page: &PdfPage) -> Vec<Picture> {
     let Walk {
         images, strokes, ..
     } = walk;
-    let list: Vec<_> = images.iter().map(|f| (f.path.clone(), f.bounds)).collect();
-    let decided = picture_render::classify_all(page, &list);
-    images
-        .into_iter()
-        .enumerate()
-        .map(|(i, found)| {
-            let mut picture = Picture {
-                bounds: found.bounds,
-                path: found.path,
-                keep: true,
-                exact: false,
-                paper: None,
-            };
-            if let Some(d) = decided.as_ref().and_then(|d| d.get(i)) {
-                picture.exact = true;
-                picture.keep = d.kind == Kind::Keep;
-                // Opaque, and a drawing is made on top of it: a part of an illustration.
-                if picture.keep && d.opaque && drawn_over(&found.bounds, found.seq, &strokes) {
-                    picture.keep = false;
-                }
-                if picture.keep && d.opaque {
-                    picture.paper = d.paper.clone();
+    let boxes: Vec<PictureBox> = images.iter().map(|f| f.bounds).collect();
+    let groups = group_boxes(&boxes);
+    let decided = picture_render::classify_all(page, &images_of(&images), &groups, &boxes);
+    let mut out: Vec<Picture> = images
+        .iter()
+        .map(|found| Picture {
+            bounds: found.bounds,
+            path: found.path.clone(),
+            keep: true,
+            exact: false,
+            paper: None,
+        })
+        .collect();
+    let Some(decided) = decided else { return out };
+    for (members, d) in groups.iter().zip(decided) {
+        // A group is judged as the one picture it is: its box, and "after" means after its last
+        // member.
+        let area = union_box(members.iter().map(|&i| &boxes[i]));
+        let seq = members.iter().map(|&i| images[i].seq).max().unwrap_or(0);
+        let mut keep = d.kind == Kind::Keep;
+        // Opaque, and a drawing is made on top of it: a part of an illustration.
+        if keep && d.opaque && drawn_over(&area, seq, &strokes) {
+            keep = false;
+        }
+        for (n, &i) in members.iter().enumerate() {
+            let picture = &mut out[i];
+            picture.exact = true;
+            picture.keep = keep;
+            if keep && d.opaque {
+                picture.paper = d.paper.clone().map(|mut p| {
+                    p.owner = n == 0;
+                    p
+                });
+            }
+        }
+    }
+    out
+}
+
+fn images_of(images: &[Found]) -> Vec<Vec<u32>> {
+    images.iter().map(|f| f.path.clone()).collect()
+}
+
+/// The smallest box around all of `boxes`.
+pub(super) fn union_box<'a>(boxes: impl Iterator<Item = &'a PictureBox>) -> PictureBox {
+    boxes.fold(
+        PictureBox {
+            left: f32::INFINITY,
+            bottom: f32::INFINITY,
+            right: f32::NEG_INFINITY,
+            top: f32::NEG_INFINITY,
+        },
+        |u, b| PictureBox {
+            left: u.left.min(b.left),
+            bottom: u.bottom.min(b.bottom),
+            right: u.right.max(b.right),
+            top: u.top.max(b.top),
+        },
+    )
+}
+
+/// Slack (points) in which two edges count as the same: a scan stored as strips has rounding
+/// gaps or overlaps of a fraction of a point up to about a pixel of the scan (0.24 pt at 300
+/// dpi, 0.5 pt at 150 dpi). A fixed part covers small strips, a part of the extent along the
+/// edge (0.2 %, 1.2 pt on an A4 width) the rounding of big ones; real neighbours that are
+/// meant to be apart (a gap of a few points) stay apart.
+fn touch_slack(extent: f32) -> f32 {
+    0.25 + 0.002 * extent
+}
+
+/// Whether two boxes touch along a whole edge: the same left and right (or bottom and top) and
+/// the other sides meeting. A duplicate drawn at the same place does not touch itself, and
+/// boxes that are too thin to tell an edge from a size are never joined.
+fn touching(a: &PictureBox, b: &PictureBox) -> bool {
+    let same = |x: f32, y: f32, slack: f32| (x - y).abs() <= slack;
+    let (aw, ah) = (a.right - a.left, a.top - a.bottom);
+    let (bw, bh) = (b.right - b.left, b.top - b.bottom);
+    let wide = same(a.left, b.left, touch_slack(aw.min(bw)))
+        && same(a.right, b.right, touch_slack(aw.min(bw)));
+    let high = same(a.bottom, b.bottom, touch_slack(ah.min(bh)))
+        && same(a.top, b.top, touch_slack(ah.min(bh)));
+    // Stacked: the extents along x are the same; one's bottom meets the other's top.
+    let slack_y = touch_slack(ah.min(bh));
+    let stacked = wide
+        && ah > 2.0 * slack_y
+        && bh > 2.0 * slack_y
+        && (same(a.bottom, b.top, slack_y) || same(a.top, b.bottom, slack_y));
+    let slack_x = touch_slack(aw.min(bw));
+    let side_by_side = high
+        && aw > 2.0 * slack_x
+        && bw > 2.0 * slack_x
+        && (same(a.right, b.left, slack_x) || same(a.left, b.right, slack_x));
+    stacked || side_by_side
+}
+
+/// Joins the pictures that touch along a whole edge (`touching`) into groups, transitively
+/// (strips 1-2-3, a grid of tiles): the indices of every group in ascending order, the groups in
+/// the order of their first member. A picture that touches nothing is a group of its own. The
+/// cost is quadratic, so lists longer than `MAX_CLASSIFIED_PICTURES` (which are not taken apart
+/// anyway) stay single.
+pub(super) fn group_boxes(boxes: &[PictureBox]) -> Vec<Vec<usize>> {
+    let n = boxes.len();
+    let mut root: Vec<usize> = (0..n).collect();
+    fn find(root: &mut [usize], mut i: usize) -> usize {
+        while root[i] != i {
+            root[i] = root[root[i]];
+            i = root[i];
+        }
+        i
+    }
+    if n <= picture_render::MAX_CLASSIFIED_PICTURES {
+        for i in 0..n {
+            for j in i + 1..n {
+                if touching(&boxes[i], &boxes[j]) {
+                    let (ri, rj) = (find(&mut root, i), find(&mut root, j));
+                    root[ri.max(rj)] = ri.min(rj);
                 }
             }
-            picture
-        })
-        .collect()
+        }
+    }
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut of_root: HashMap<usize, usize> = HashMap::new();
+    for i in 0..n {
+        let r = find(&mut root, i);
+        let g = *of_root.entry(r).or_insert_with(|| {
+            groups.push(Vec::new());
+            groups.len() - 1
+        });
+        groups[g].push(i);
+    }
+    groups
 }
 
 /// Whether enough vector paths are drawn over a picture (after it, overlapping it) for it to be a
@@ -431,6 +543,79 @@ mod tests {
             paper: None,
         };
         vec![one; n]
+    }
+
+    fn b(left: f32, bottom: f32, right: f32, top: f32) -> PictureBox {
+        PictureBox {
+            left,
+            bottom,
+            right,
+            top,
+        }
+    }
+
+    #[test]
+    fn strips_stacked_or_in_columns_are_one_group() {
+        // Three strips with rounding gaps and overlaps of a fraction of a point.
+        let strips = [
+            b(10.0, 200.0, 210.0, 300.0),
+            b(10.1, 99.8, 209.9, 200.2),
+            b(10.0, 0.0, 210.0, 100.0),
+        ];
+        assert_eq!(group_boxes(&strips), vec![vec![0, 1, 2]]);
+        // Columns, listed out of order: 0 and 2 join through 1.
+        let columns = [
+            b(0.0, 0.0, 50.0, 80.0),
+            b(100.0, 0.0, 150.0, 80.0),
+            b(50.0, 0.0, 100.0, 80.0),
+        ];
+        assert_eq!(group_boxes(&columns), vec![vec![0, 1, 2]]);
+    }
+
+    #[test]
+    fn a_grid_of_tiles_is_one_group() {
+        let mut tiles = Vec::new();
+        for row in 0..3 {
+            for col in 0..4 {
+                let (x, y) = (col as f32 * 50.0, row as f32 * 40.0);
+                tiles.push(b(x, y, x + 50.0, y + 40.0));
+            }
+        }
+        assert_eq!(group_boxes(&tiles), vec![(0..12).collect::<Vec<_>>()]);
+    }
+
+    #[test]
+    fn pictures_that_do_not_touch_along_a_whole_edge_stay_apart() {
+        let base = b(0.0, 0.0, 100.0, 50.0);
+        // A gap larger than the slack, different widths, a partial edge, a corner, a duplicate,
+        // an overlap by half.
+        for other in [
+            b(0.0, 56.0, 100.0, 106.0),
+            b(0.0, 50.0, 80.0, 100.0),
+            b(0.0, 50.0, 140.0, 100.0),
+            b(50.0, 50.0, 150.0, 100.0),
+            b(100.0, 50.0, 200.0, 100.0),
+            base,
+            b(0.0, 25.0, 100.0, 75.0),
+        ] {
+            assert_eq!(
+                group_boxes(&[base, other]),
+                vec![vec![0], vec![1]],
+                "{other:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_separate_groups_are_listed_in_order() {
+        let boxes = [
+            b(0.0, 0.0, 100.0, 50.0),
+            b(300.0, 300.0, 400.0, 340.0),
+            b(0.0, 50.0, 100.0, 100.0),
+            b(300.0, 340.0, 400.0, 380.0),
+            b(500.0, 0.0, 520.0, 10.0),
+        ];
+        assert_eq!(group_boxes(&boxes), vec![vec![0, 2], vec![1, 3], vec![4]]);
     }
 
     #[test]

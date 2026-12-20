@@ -828,5 +828,9 @@ mod dark_tests;
 mod dark_picture_tests;
 
 #[cfg(test)]
+#[path = "pdfium_dark_strips_tests.rs"]
+mod dark_strips_tests;
+
+#[cfg(test)]
 #[path = "pdfium_links_tests.rs"]
 mod links_tests;

@@ -6,6 +6,7 @@
 //! again when the `Isolation` is dropped, also after an error.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use pdfium_render::prelude::*;
 
@@ -14,7 +15,7 @@ use super::{
     dark::PixelRect,
     pdfium::page_config,
     picture_kind::{self, Kind},
-    pictures::{Paper, Picture, PictureBox},
+    pictures::{self, Paper, Picture, PictureBox},
 };
 
 /// Pages with more objects than this are not taken apart (switching them off and on for every
@@ -23,7 +24,7 @@ const MAX_ISOLATED_OBJECTS: usize = 60_000;
 
 /// Pages with more pictures than this (maps, tables made of small symbols) keep their boxes too: each
 /// picture needs a drawing of its own, which would hold the worker for too long.
-const MAX_CLASSIFIED_PICTURES: usize = 200;
+pub(super) const MAX_CLASSIFIED_PICTURES: usize = 200;
 
 /// The long side (pixels) a picture is drawn at to be classified and to find its paper.
 const PICTURE_SIDE: f32 = 1024.0;
@@ -134,10 +135,10 @@ impl Drop for Isolation<'_> {
 }
 
 impl Isolation<'_> {
-    /// Switches on only the wanted object number `i`.
-    fn show_only(&mut self, i: usize) -> bool {
+    /// Switches on only the wanted objects of `shown` (indices into the wanted ones).
+    fn show_only(&mut self, shown: &[usize]) -> bool {
         for (j, object) in self.kept.iter_mut().enumerate() {
-            let done = if i == j {
+            let done = if shown.contains(&j) {
                 object.set_active()
             } else {
                 object.set_inactive()
@@ -305,11 +306,19 @@ fn draw_picture(page: &PdfPage, b: &PictureBox) -> Option<Drawn> {
     })
 }
 
-/// Draws every picture alone and decides what to do with it. `None` when the page cannot be taken
-/// apart (too many objects, PDFium refuses), then the pictures are kept as boxes.
+/// Draws every group of pictures alone and decides what to do with it. `images` are the paths
+/// of the pictures in drawing order and `boxes` their boxes; `groups` (`pictures::group_boxes`)
+/// are lists of indices into them. A group of strips of one scan is drawn together over its
+/// common box and judged as the one picture it is, so it is kept or inverted as a whole (#179);
+/// a group of one is the picture itself. Groups whose members differ in transparency are joined
+/// as well: the joined drawing then simply is not opaque, which is what one picture with a
+/// soft mask would be. One `Decided` per group; `None` when the page cannot be taken apart (too
+/// many objects, PDFium refuses), then the pictures are kept as boxes.
 pub(super) fn classify_all(
     page: &PdfPage,
-    images: &[(Vec<u32>, PictureBox)],
+    images: &[Vec<u32>],
+    groups: &[Vec<usize>],
+    boxes: &[PictureBox],
 ) -> Option<Vec<Decided>> {
     if images.is_empty() {
         return Some(Vec::new());
@@ -317,14 +326,15 @@ pub(super) fn classify_all(
     if images.len() > MAX_CLASSIFIED_PICTURES {
         return None;
     }
-    let paths: Vec<&[u32]> = images.iter().map(|(p, _)| p.as_slice()).collect();
+    let paths: Vec<&[u32]> = images.iter().map(Vec::as_slice).collect();
     let mut isolation = isolate(page, &paths)?;
-    let mut out = Vec::with_capacity(images.len());
-    for (i, (_, bounds)) in images.iter().enumerate() {
-        if !isolation.show_only(i) {
+    let mut out = Vec::with_capacity(groups.len());
+    for members in groups {
+        if !isolation.show_only(members) {
             return None;
         }
-        let Some(drawn) = draw_picture(page, bounds) else {
+        let bounds = pictures::union_box(members.iter().map(|&i| &boxes[i]));
+        let Some(drawn) = draw_picture(page, &bounds) else {
             // Not drawable (a box without size): nothing to keep.
             out.push(Decided {
                 kind: Kind::Flat,
@@ -337,12 +347,15 @@ pub(super) fn classify_all(
             picture_kind::reduce(&drawn.rgba, drawn.w, drawn.h, picture_kind::SMALL_SIDE);
         let kind = picture_kind::classify(&drawn.rgba, &small);
         let opaque = picture_kind::is_opaque(&drawn.rgba);
+        // The white background connected to the edge of the WHOLE joined picture: the edges
+        // between the strips are inside the bitmap, so they are no edges of the mask.
         let paper = (kind == Kind::Keep && opaque)
             .then(|| picture_kind::paper_mask(&drawn.rgba, drawn.w, drawn.h))
             .flatten()
             .map(|mask| Paper {
-                mask,
+                mask: Arc::new(mask),
                 to_mask: drawn.to_pixels,
+                owner: true,
             });
         out.push(Decided {
             kind,
@@ -397,7 +410,10 @@ pub(super) fn paper_alpha(
                 let i = y * width + x;
                 let px = &image[i * 4..i * 4 + 3];
                 let white = u32::from(picture_kind::whiteness(px[0], px[1], px[2]));
-                alpha[i] = (u32::from(alpha[i]) * (255 - white) / 255) as u8;
+                // From the pixel's own alpha and the smallest wins, so a pixel that the
+                // reach of two pictures of one group (#179) covers is not thinned twice.
+                let own = (u32::from(image[i * 4 + 3]) * (255 - white) / 255) as u8;
+                alpha[i] = alpha[i].min(own);
             }
         }
     }
