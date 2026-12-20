@@ -545,11 +545,11 @@ fn cache() -> &'static Cache {
 /// The picture of `kind` at `scale` (see [`total_scale`]); made once per size, later calls return
 /// clones that share the same pixels.
 pub fn image(kind: CursorKind, scale: f32) -> CustomCursorImage {
-    image_px(kind, pixel_size(kind, scale))
+    image_px(cache(), kind, pixel_size(kind, scale))
 }
 
-fn image_px(kind: CursorKind, size: u16) -> CustomCursorImage {
-    let mut cache = cache().lock().unwrap_or_else(|e| e.into_inner());
+fn image_px(cache: &Cache, kind: CursorKind, size: u16) -> CustomCursorImage {
+    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
     if cache.len() >= CACHE_LIMIT && !cache.contains_key(&(kind, size)) {
         cache.clear();
     }
@@ -650,7 +650,7 @@ fn preview_one(ui: &mut egui::Ui, kind: CursorKind, percent: u32) {
     let tex = match cached {
         Some((s, tex)) if s == size => tex,
         _ => {
-            let img = image_px(kind, size);
+            let img = image_px(cache(), kind, size);
             let color = egui::ColorImage::from_rgba_unmultiplied(
                 [usize::from(size), usize::from(size)],
                 &img.rgba,
@@ -836,19 +836,23 @@ mod tests {
 
     #[test]
     fn a_picture_is_made_once_per_size() {
+        // A cache of its own: the tests run at the same time, and one that makes many sizes empties
+        // the shared one (#183).
+        let cache = Cache::default();
         for kind in CursorKind::ALL {
-            let (a, b) = (image(kind, 1.5), image(kind, 1.5));
+            let (a, b) = (image_px(&cache, kind, 48), image_px(&cache, kind, 48));
             assert!(Arc::ptr_eq(&a.rgba, &b.rgba));
-            assert!(!Arc::ptr_eq(&a.rgba, &image(kind, 2.5).rgba));
+            assert!(!Arc::ptr_eq(&a.rgba, &image_px(&cache, kind, 80).rgba));
         }
     }
 
     #[test]
     fn the_cache_does_not_grow_without_limit() {
-        for i in 0..200 {
-            image(CursorKind::OpenHand, 0.75 + i as f32 * 0.01);
+        let cache = Cache::default();
+        for size in 24..100 {
+            image_px(&cache, CursorKind::OpenHand, size);
+            assert!(cache.lock().unwrap().len() <= CACHE_LIMIT);
         }
-        assert!(cache().lock().unwrap().len() <= CACHE_LIMIT);
     }
 
     #[test]
