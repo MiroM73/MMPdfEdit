@@ -12,7 +12,7 @@ use crate::pdf::edit::{AnnotKey, Stamp};
 use crate::tools::PagePos;
 
 /// The tools that pick comments on the page.
-const COMMENT_TOOLS: [&str; 14] = [
+const COMMENT_TOOLS: [&str; 15] = [
     "attach",
     "highlight",
     "underline",
@@ -25,6 +25,7 @@ const COMMENT_TOOLS: [&str; 14] = [
     "pencil",
     "eraser",
     "stamp",
+    "redact",
     "hand",
     "link",
 ];
@@ -90,6 +91,12 @@ impl App {
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
         {
             doc.edit.cancel_shape();
+            return;
+        }
+        if doc.edit.redacting().is_some()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            doc.edit.cancel_redact();
             return;
         }
         let Some(key) = doc.edit.picked() else {

@@ -22,6 +22,7 @@ mod comments;
 mod fields;
 mod history;
 mod links;
+mod redact;
 mod shapes;
 mod stamps;
 mod textbox;
@@ -92,6 +93,7 @@ impl Cost for Step {
                 };
                 shape.comment.len() + points
             }
+            Some(Annot::Redact(m)) => m.comment.len() + std::mem::size_of_val(&m.quads[..]),
             Some(Annot::Other(other)) => other.comment.len() + other.subtype.len(),
             Some(Annot::Field(field)) => field.value.len() + field.font.len(),
             Some(Annot::Link(link)) => match &link.target {
@@ -227,6 +229,8 @@ pub struct DocEdit {
     moving: Option<Moving>,
     /// A shape being drawn or dragged on the page (#97).
     shaping: Option<shapes::Shaping>,
+    /// A mark for redaction being drawn or dragged on the page (#108).
+    marking: Option<redact::Marking>,
     /// The drawings the eraser has passed over while the button is down (#98).
     erasing: Option<shapes::Erasing>,
     /// The stamp that is being dragged (#99).
@@ -291,6 +295,7 @@ impl Default for DocEdit {
             focus_comment: None,
             moving: None,
             shaping: None,
+            marking: None,
             erasing: None,
             stamping: None,
             pick_next: false,

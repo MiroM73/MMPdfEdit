@@ -52,6 +52,7 @@ mod print;
 mod reading;
 mod recent;
 mod recovery;
+mod redaction;
 mod save;
 mod scan;
 #[cfg(windows)]

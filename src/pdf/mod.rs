@@ -16,6 +16,7 @@ mod edit_parse;
 pub mod fileinfo;
 pub(crate) mod form;
 mod form_ap;
+pub mod inmemory;
 pub mod links;
 pub mod marks;
 pub mod markup;
@@ -24,7 +25,8 @@ pub mod picture;
 mod picture_kind;
 mod picture_render;
 mod pictures;
-mod protocol;
+pub(crate) mod protocol;
+pub mod redactmark;
 pub mod service;
 pub mod shape;
 pub mod shape_ap;
@@ -300,6 +302,16 @@ pub trait PdfBackend {
     /// inside the page (`width` x `height`); the rest of the page is not rendered, so a huge page
     /// costs only the memory of the visible tiles.
     fn render(&mut self, spec: &RenderSpec) -> Result<Bitmap, PdfError>;
+
+    /// Opens a file that is in memory under the given id and answers its number of pages (#108).
+    fn open_memory(
+        &mut self,
+        _doc: DocId,
+        _bytes: &std::sync::Arc<Vec<u8>>,
+        _password: Option<&str>,
+    ) -> Result<usize, PdfError> {
+        Err(PdfError::NoSuchTarget)
+    }
 
     /// The outline (bookmarks) of an open document; empty when it has none. A damaged outline
     /// (cycles, absurd depth) is cut off at [`MAX_OUTLINE_DEPTH`] / [`MAX_OUTLINE_ITEMS`].

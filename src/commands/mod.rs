@@ -217,6 +217,12 @@ pub enum Action {
     /// Protect → Enter Owner Password…: unlocks the restrictions of the open document (#172).
     EnterOwnerPassword,
     Signatures,
+    /// Protect → Redact (#108).
+    RedactArea,
+    RedactText,
+    RedactSearch,
+    RedactApply,
+    RedactRemove,
     ExportImages,
     Ocr,
     Enhance,
@@ -277,6 +283,14 @@ pub struct CommandState {
     pub eraser: bool,
     /// The Stamp tool is active (#99).
     pub stamp: bool,
+    /// The Mark Area tool is active (#108).
+    pub redact_tool: bool,
+    /// The permissions of the document forbid changing what is on its pages (#108).
+    pub redact_denied: bool,
+    /// The document has marks for redaction; `None`: not known yet.
+    pub redactions: Option<bool>,
+    /// Text of the document is selected.
+    pub has_selection: bool,
     /// The Link tool is active (#96).
     pub link_tool: bool,
     /// View → Show Link Borders is on.

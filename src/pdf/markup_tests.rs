@@ -96,6 +96,7 @@ fn what_may_be_changed_depends_on_the_access() {
             Annot::Markup(m) => m.comment = text.into(),
             Annot::Note(n) => n.comment = text.into(),
             Annot::Other(o) => o.comment = text.into(),
+            Annot::Redact(m) => m.comment = text.into(),
             Annot::Shape(s) => s.comment = text.into(),
             Annot::Stamp(s) => s.comment = text.into(),
             Annot::Attachment(a) => a.comment = text.into(),

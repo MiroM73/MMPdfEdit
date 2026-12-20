@@ -220,6 +220,11 @@ impl EditSession {
                     );
                     stamp_dictionary(entry, stamp, page, ap, rect)
                 }
+                Annot::Redact(mark) => {
+                    let rect = markup::markup_rect(page.geometry, &mark.quads);
+                    let ap = redactmark::appearance(&mut update, page.geometry, mark, rect);
+                    redact_dictionary(entry, mark, page, ap, rect)
+                }
                 Annot::Attachment(file) => {
                     attachment_dictionary(&mut update, entry, file, page, &mut files)
                 }

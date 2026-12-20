@@ -113,6 +113,13 @@ impl Tool for SelectTextTool {
         {
             chosen = Some(ToolAction::AddBookmark);
         }
+        let mark = !ctx.locked && ctx.edit.failure.is_none();
+        if ui
+            .add_enabled(mark, egui::Button::new(t!("menu.redact")))
+            .clicked()
+        {
+            chosen = Some(ToolAction::Command(crate::commands::Action::RedactText));
+        }
         if chosen.is_some() {
             ui.close();
         }

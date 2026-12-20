@@ -634,3 +634,36 @@ fn unlocking_replaces_the_password_of_the_document_only_when_it_is_the_owners() 
     };
     assert!(!format!("{job:?}").contains("owner"));
 }
+
+/// A thread asks the engine itself (#108): the answer comes to it and not to the UI, and a job
+/// that is cancelled while the worker is busy ends the waiting.
+#[test]
+fn a_thread_asks_the_engine_and_can_be_cancelled() {
+    let (open_gate, gate) = channel();
+    let (entered_tx, entered) = channel();
+    let backend = MockBackend {
+        gate: Some(Mutex::new(gate)),
+        entered: Some(entered_tx),
+        ..MockBackend::default()
+    };
+    let svc = PdfService::start(move || Ok(backend), || {});
+    let (engine, cancel) = (svc.engine(), CancelToken::default());
+    assert_eq!(
+        engine.text(1, 0, &cancel).unwrap().all_text(),
+        "Hello world"
+    );
+    // The mock has no files in memory.
+    assert!(engine.open(Arc::default(), None, &cancel).is_err());
+
+    svc.render(spec(1, 0, 10, 10), Priority::High);
+    wait_entered(&entered);
+    let (asked, token) = (engine.clone(), cancel.clone());
+    let waiting = thread::spawn(move || asked.text(1, 0, &token));
+    cancel.cancel();
+    open_gate.send(()).unwrap();
+    assert_eq!(waiting.join().unwrap(), Err(PdfError::Cancelled));
+    while let Some(answer) = svc.poll() {
+        let of_the_ui = matches!(answer, Response::Ready { .. } | Response::Rendered { .. });
+        assert!(of_the_ui, "{answer:?}");
+    }
+}

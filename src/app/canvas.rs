@@ -369,6 +369,19 @@ fn comment_overlay(
             painter.rect_stroke(rect, 2.0, stroke, egui::StrokeKind::Outside);
         }
     };
+    // Marks for redaction that the file gives no look: the engine shows nothing of them (#108).
+    let hidden = |annot: &crate::pdf::annot::Annot| {
+        if let crate::pdf::annot::Annot::Redact(mark) = annot
+            && !mark.drawn
+        {
+            tools::redact::paint_mark(painter, to_screen, mark);
+        }
+    };
+    edit.comments().for_each(|c| hidden(c.annot));
+    let list = listed.filter(|_| edit.phase != crate::editing::Phase::Ready);
+    list.into_iter()
+        .flat_map(|l| &l.annots)
+        .for_each(|l| hidden(&l.annot));
     // Without a session the comment picked by the Hand tool comes from the pane's list (#68).
     let bounds = |key| {
         edit.bounds_of(key).or_else(|| {

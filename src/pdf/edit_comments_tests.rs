@@ -179,6 +179,7 @@ fn every_kind_of_comment_is_listed() {
                 Annot::Other(o) => &o.subtype,
                 Annot::Field(_) => "field",
                 Annot::Link(_) => "link",
+                Annot::Redact(_) => "redact",
             };
             (kind, l.access)
         })

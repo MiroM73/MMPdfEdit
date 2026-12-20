@@ -279,7 +279,7 @@ impl App {
         });
     }
 
-    fn is_tab_file(&self, index: usize, path: &Path) -> bool {
+    pub(in crate::app) fn is_tab_file(&self, index: usize, path: &Path) -> bool {
         let Some(tab) = self.tabs.get(index) else {
             return false;
         };
@@ -420,6 +420,12 @@ impl App {
         if let Some(doc) = tab.doc.as_mut() {
             // Read from the other file again when it is needed.
             doc.pane.comments = crate::panes::CommentList::Unknown;
+            // A saved mark looks as if something had been removed (#108).
+            let marks = doc.edit.redactions().count();
+            if marks > 0 {
+                let text = t!("redact.saved", path = job.target.display(), count = marks);
+                self.status_info = Some((text, Instant::now()));
+            }
         }
         self.pdf.moved(job.doc, job.target.clone(), stamp);
         // The file written is the base and the changes: the copy made for a recovered document is

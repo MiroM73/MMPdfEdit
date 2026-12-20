@@ -362,6 +362,15 @@ impl PdfBackend for PdfiumBackend {
         })
     }
 
+    fn open_memory(
+        &mut self,
+        doc: DocId,
+        bytes: &std::sync::Arc<Vec<u8>>,
+        password: Option<&str>,
+    ) -> Result<usize, PdfError> {
+        self.load_memory(doc, bytes, password)
+    }
+
     fn render(&mut self, spec: &RenderSpec) -> Result<Bitmap, PdfError> {
         let t = spec.tile;
         if t.w == 0 || t.h == 0 || t.x + t.w > spec.width || t.y + t.h > spec.height {

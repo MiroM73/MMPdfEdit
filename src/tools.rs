@@ -23,6 +23,7 @@ mod comments;
 pub mod crop;
 mod hand;
 pub mod links;
+pub mod redact;
 mod select_text;
 pub mod shapes;
 pub mod snapshot;
@@ -358,6 +359,7 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(zoom::ZoomTool::default()),
         Box::new(shapes::EraserTool::default()),
         Box::new(stamps::StampTool::default()),
+        Box::new(redact::RedactTool::default()),
     ];
     for kind in ShapeKind::ALL {
         tools.push(Box::new(shapes::ShapeTool::new(kind)));

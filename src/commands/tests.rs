@@ -5,7 +5,7 @@ use std::collections::HashSet;
 /// a collision, the shortcuts window lists in it): the parts joined must keep it.
 #[test]
 fn the_commands_keep_their_order() {
-    const IDS: [&str; 120] = [
+    const IDS: [&str; 125] = [
         "file.open",
         "file.save",
         "file.save_as",
@@ -17,6 +17,11 @@ fn the_commands_keep_their_order() {
         "protect.security",
         "protect.owner_password",
         "protect.signatures",
+        "protect.redact_area",
+        "protect.redact_text",
+        "protect.redact_search",
+        "protect.redact_apply",
+        "protect.redact_remove",
         "convert.create_pdf",
         "convert.images",
         "convert.ocr",
@@ -367,6 +372,29 @@ fn other_reasons_follow_the_state() {
         restricted: true,
         ..CommandState::default()
     }));
+    // Redaction (#108): a document that may be changed, a selection, marks.
+    let text = by_id("protect.redact_text");
+    let apply = by_id("protect.redact_apply");
+    let area = by_id("protect.redact_area");
+    assert!((area.enabled)(&unsigned) && (apply.enabled)(&unsigned));
+    assert_eq!(
+        disabled_reason(text, &unsigned),
+        Some("redact.no_selection")
+    );
+    let selected = state(|s| s.has_selection = true);
+    assert!((text.enabled)(&selected));
+    let unmarked = state(|s| s.redactions = Some(false));
+    assert_eq!(disabled_reason(apply, &unmarked), Some("redact.none"));
+    let denied = state(|s| {
+        s.redact_denied = true;
+        s.has_selection = true;
+        s.redactions = Some(true);
+    });
+    for c in [area, text, apply] {
+        assert_eq!(disabled_reason(c, &denied), Some("redact.err.denied"));
+        let none = CommandState::default();
+        assert_eq!(disabled_reason(c, &none), Some("command.no_document"));
+    }
     // Something that is always there has no reason.
     let exit = by_id("file.exit");
     assert_eq!(disabled_reason(exit, &CommandState::default()), None);

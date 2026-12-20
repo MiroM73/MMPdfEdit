@@ -3,6 +3,7 @@
 
 use super::attach::{self, Attachment, Icon};
 use super::callout::Callout;
+use super::redactmark::RedactMark;
 use super::stamp::{Stamp, StampLook};
 use super::stamp_ap;
 use lopdf::{Dictionary, Document, Object};
@@ -274,14 +275,7 @@ pub struct Parsed {
 }
 
 /// The kinds that are listed but never drawn. Links, form fields and popups are no comments.
-const OTHER_KINDS: [&[u8]; 6] = [
-    b"Polygon",
-    b"PolyLine",
-    b"Squiggly",
-    b"Caret",
-    b"Sound",
-    b"Redact",
-];
+const OTHER_KINDS: [&[u8]; 5] = [b"Polygon", b"PolyLine", b"Squiggly", b"Caret", b"Sound"];
 
 /// How far two coordinates of a quad may differ and still be on one straight line.
 const STRAIGHT: f32 = 0.5;
@@ -525,6 +519,26 @@ pub fn annotation(
                     (Annot::Other(other), Access::Comment)
                 }
             }
+        }
+        b"Redact" => {
+            // The areas, also when NoRotate would draw the mark elsewhere: they are what goes.
+            let view = geometry.rect_to_view(rect);
+            let (quads, upright) = quads(doc, dict, geometry).unwrap_or((vec![view.into()], true));
+            let drawn = get(doc, dict, b"AP")
+                .and_then(|o| o.as_dict().ok())
+                .is_some_and(|ap| get(doc, ap, b"N").is_some());
+            let mark = RedactMark {
+                page,
+                quads,
+                comment: comment(),
+                drawn,
+            };
+            let access = if upright {
+                Access::Full
+            } else {
+                Access::Comment
+            };
+            (Annot::Redact(mark), access)
         }
         kind if OTHER_KINDS.contains(&kind) => {
             let other = Other {

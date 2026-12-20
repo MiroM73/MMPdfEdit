@@ -96,7 +96,7 @@ impl App {
     /// the file instead of putting another one on it (#132): while one of them is the tool, the
     /// session of the active document is prepared at once (#134). A no-op once started or failed.
     pub(in crate::app) fn prepare_for_tool(&mut self) {
-        if !matches!(self.cfg.tool.as_str(), "eraser" | "stamp") {
+        if !matches!(self.cfg.tool.as_str(), "eraser" | "stamp" | "redact") {
             return;
         }
         let Some(doc) = self.doc() else {

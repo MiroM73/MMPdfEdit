@@ -26,6 +26,7 @@ use crate::pdf::edit_parse as parse;
 use crate::pdf::form_ap;
 use crate::pdf::marks::Mark;
 use crate::pdf::markup;
+use crate::pdf::redactmark;
 use crate::pdf::shape_ap;
 use crate::pdf::stamp::StampLook;
 use crate::pdf::stamp_ap;
@@ -48,6 +49,7 @@ mod outline_session;
 mod pages;
 mod pagestate;
 mod redact;
+mod redact_marks;
 mod scan;
 mod scanpage;
 mod security;
@@ -79,9 +81,10 @@ pub use labels::{Range as LabelRange, Style as LabelStyle, format as format_labe
 pub use outline::{OutlineChange, OutlineNode};
 pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};
-#[allow(unused_imports)] // the program uses them from part B of #108 on
-pub use redact::{
-    Areas, Leftover, Raster, RasterReason, Rasters, Redacted, Removed, Survey, apply, check, verify,
+pub use redact::{Areas, Raster, RasterReason, Rasters, Removed, Survey, apply, check, verify};
+pub use redact_marks::{
+    Marks, Place, content_only, force_picture, has_marks, has_properties, marks_of, texts_of,
+    without_properties,
 };
 use scan::{Scanner, scan};
 pub use security::{NewSecurity, Security, SecurityChange};
@@ -90,7 +93,7 @@ pub use types::*;
 pub(crate) use write::utf16 as utf16_string;
 use write::{
     SkipWriter, attachment_dictionary, comment_dictionary, dictionary_of, markup_dictionary,
-    note_dictionary, pdf_date, shape_dictionary, stamp_dictionary,
+    note_dictionary, pdf_date, redact_dictionary, shape_dictionary, stamp_dictionary,
 };
 pub use xfdf_import::{Imported, comments_of};
 
@@ -493,6 +496,8 @@ impl EditSession {
                 {
                     return Err(EditError::NoSuchTarget);
                 }
+                Annot::Redact(mark) if mark.is_empty() => return Err(EditError::NoSuchTarget),
+                Annot::Redact(_) => {}
                 Annot::Note(note) if note.rect.is_empty() => return Err(EditError::NoSuchTarget),
                 Annot::Shape(shape) if shape.is_empty() => return Err(EditError::NoSuchTarget),
                 // A kept appearance is one the file has: a new stamp has to name it.
@@ -778,3 +783,7 @@ mod redact_fuzz_tests;
 #[cfg(test)]
 #[path = "edit_redact_pages_tests.rs"]
 mod redact_pages_tests;
+
+#[cfg(test)]
+#[path = "edit_redact_marks_tests.rs"]
+pub(crate) mod redact_marks_tests;

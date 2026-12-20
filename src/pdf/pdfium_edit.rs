@@ -131,6 +131,27 @@ impl PdfiumBackend {
             .map_err(engine)
     }
 
+    /// Opens a file that is in memory (#108). It has no source: its caches go when it is closed.
+    pub(super) fn load_memory(
+        &mut self,
+        doc: DocId,
+        bytes: &Arc<Vec<u8>>,
+        password: Option<&str>,
+    ) -> Result<usize, PdfError> {
+        let reader = Composite {
+            base: bytes.clone(),
+            tail: Arc::default(),
+            position: 0,
+        };
+        let document = self
+            .pdfium
+            .load_pdf_from_reader(reader, password)
+            .map_err(super::map_open_error)?;
+        let pages = usize::try_from(document.pages().len()).unwrap_or(0);
+        self.docs.insert(doc, document);
+        Ok(pages)
+    }
+
     /// The document as it is shown, opened again for printing the form fields without the
     /// comments (#41). From memory when it has an edit session, else from its file.
     #[cfg(windows)]

@@ -20,6 +20,24 @@ pub(super) fn has_signatures(s: &CommandState) -> bool {
     s.has_document && s.has_signatures
 }
 
+/// Marking for redaction (#108).
+pub(super) fn can_redact(s: &CommandState) -> bool {
+    s.has_document && !s.redact_denied
+}
+
+pub(super) fn can_redact_text(s: &CommandState) -> bool {
+    can_redact(s) && s.has_selection
+}
+
+/// Applying or removing marks: there are some, or it is not known yet.
+pub(super) fn has_redactions(s: &CommandState) -> bool {
+    can_redact(s) && s.redactions != Some(false)
+}
+
+pub(super) fn is_redact_tool(s: &CommandState) -> bool {
+    s.redact_tool
+}
+
 /// The owner password helps a document whose permissions forbid something (#172).
 pub(super) fn can_enter_owner_password(s: &CommandState) -> bool {
     s.has_document && s.restricted
@@ -122,6 +140,19 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
         Action::EnterOwnerPassword if !s.restricted => Some("unlock.none"),
         Action::Signatures if !s.has_document => Some("command.no_document"),
         Action::Signatures => Some("signatures.none"),
+        Action::RedactArea
+        | Action::RedactText
+        | Action::RedactSearch
+        | Action::RedactApply
+        | Action::RedactRemove => Some(if !s.has_document {
+            "command.no_document"
+        } else if s.redact_denied {
+            "redact.err.denied"
+        } else if c.action == Action::RedactText {
+            "redact.no_selection"
+        } else {
+            "redact.none"
+        }),
         _ if !s.has_document => {
             // Only when a document is what the command misses.
             let with_document = CommandState {
@@ -239,6 +270,7 @@ pub(super) fn is_hand(s: &CommandState) -> bool {
         || s.eraser
         || s.snapshot_tool
         || s.zoom_tool
+        || s.redact_tool
         || s.stamp)
 }
 

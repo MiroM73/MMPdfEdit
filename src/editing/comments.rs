@@ -88,6 +88,8 @@ pub(super) enum Queued {
     Field(super::FieldOp, Stamp),
     /// Comments of an XFDF file (#102).
     Import(Vec<crate::pdf::xfdf::Item>),
+    /// Remove All Marks of the redaction (#108).
+    NoRedactions,
 }
 
 /// A click of the Sticky Note tool.
@@ -132,6 +134,7 @@ pub fn hit_in<'a>(
                 Annot::Attachment(a) => ((a.rect.x0..=a.rect.x1).contains(&x)
                     && (a.rect.y0..=a.rect.y1).contains(&y))
                 .then_some(2),
+                Annot::Redact(m) => m.hit(x, y).then_some(1),
                 Annot::Other(o) => inside(o.rect, x, y).then_some(2),
                 Annot::Note(_) | Annot::Text(_) | Annot::Field(_) | Annot::Link(_) => None,
             }?;
@@ -233,6 +236,7 @@ impl DocEdit {
                 Queued::Op(..) => dropped += 1,
                 Queued::Add(annots) => self.add(annots),
                 Queued::Import(items) => self.import(items),
+                Queued::NoRedactions => self.remove_redactions(),
                 Queued::NoteClick(click) => self.note_click(click),
                 Queued::Pick(page, x, y) => self.pick(self.hit_comment(page, x, y)),
                 Queued::Field(op, stamp) if stamp == self.stamp => self.run_field(op),
@@ -346,6 +350,7 @@ impl DocEdit {
             Annot::Shape(s) => s.comment.clone_from(&draft.text),
             Annot::Stamp(s) => s.comment.clone_from(&draft.text),
             Annot::Attachment(a) => a.comment.clone_from(&draft.text),
+            Annot::Redact(m) => m.comment.clone_from(&draft.text),
             Annot::Other(o) => o.comment.clone_from(&draft.text),
             Annot::Text(_) | Annot::Field(_) | Annot::Link(_) => return,
         }
@@ -670,7 +675,11 @@ impl DocEdit {
                 ..
             }) => *now = color,
             Annot::Stamp(_) | Annot::Attachment(_) => return,
-            Annot::Text(_) | Annot::Other(_) | Annot::Field(_) | Annot::Link(_) => return,
+            Annot::Text(_)
+            | Annot::Redact(_)
+            | Annot::Other(_)
+            | Annot::Field(_)
+            | Annot::Link(_) => return,
         }
         if Some(&after) != self.latest(key) {
             self.change(Some(key), Some(after));

@@ -10,6 +10,7 @@ use super::{Entry, PageRef};
 use crate::pdf::annot::{FreeText, Markup, MarkupKind, Rotation, StickyNote, UserRect};
 use crate::pdf::attach::{self, AttachedFile, Attachment};
 use crate::pdf::markup::{NOTE_FLAGS, note_rect, quad_points};
+use crate::pdf::redactmark::{self, RedactMark};
 use crate::pdf::shape::Shape;
 use crate::pdf::shape_ap;
 use crate::pdf::stamp::{Stamp, StampLook};
@@ -110,6 +111,24 @@ pub(super) fn shape_dictionary(
     let flags = dict.get(b"F").and_then(Object::as_i64).unwrap_or(0);
     dict.set("F", flags | 4); // printed
     set_comment(&mut dict, entry, &shape.comment);
+    dict.set("AP", dictionary! { "N" => ap });
+    dict
+}
+
+/// The dictionary of a mark for redaction drawn by `ap`; `rect` is the `markup_rect` of its areas.
+pub(super) fn redact_dictionary(
+    entry: &Entry,
+    mark: &RedactMark,
+    page: &PageRef,
+    ap: ObjectId,
+    rect: UserRect,
+) -> Dictionary {
+    let mut dict = start(entry, page);
+    redactmark::set_entries(&mut dict, page.geometry, mark, rect, entry.slot.is_none());
+    set_subject(&mut dict, entry, "Redaction");
+    let flags = dict.get(b"F").and_then(Object::as_i64).unwrap_or(0);
+    dict.set("F", flags | 4); // printed
+    set_comment(&mut dict, entry, &mark.comment);
     dict.set("AP", dictionary! { "N" => ap });
     dict
 }

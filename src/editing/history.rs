@@ -196,7 +196,7 @@ impl DocEdit {
                     && one.before.is_none()
                     && (std::mem::take(&mut self.pick_next)
                         || matches!(&one.after, Some(Annot::Shape(s)) if s.kind() != ShapeKind::Pencil)
-                        || matches!(one.after, Some(Annot::Stamp(_))))
+                        || matches!(one.after, Some(Annot::Stamp(_) | Annot::Redact(_))))
                     && self.comment.is_none()
                 {
                     self.picked = Some(one.key);

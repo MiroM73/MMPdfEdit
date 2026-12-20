@@ -7,6 +7,7 @@
 //! ([`UserRect`]). [`PageGeometry`] converts between them.
 use super::attach::Attachment;
 use super::callout::Callout;
+use super::redactmark::RedactMark;
 use super::stamp::{Stamp, StampLook};
 use crate::pdf::shape::{Geometry, Shape};
 use crate::pdf::text::{TextLine, TextRect};
@@ -183,6 +184,8 @@ pub enum Annot {
     Stamp(Stamp),
     /// A file attached to a page (#100).
     Attachment(Attachment),
+    /// An area marked for redaction (#108); it removes nothing itself.
+    Redact(RedactMark),
     Other(Other),
     /// A widget of a form field (#15). Not a comment: the Comments pane does not list it.
     Field(Field),
@@ -355,6 +358,7 @@ impl Annot {
             Self::Shape(shape) => shape.page,
             Self::Stamp(stamp) => stamp.page,
             Self::Attachment(file) => file.page,
+            Self::Redact(mark) => mark.page,
             Self::Other(other) => other.page,
             Self::Field(field) => field.page,
             Self::Link(link) => link.page,
@@ -370,6 +374,7 @@ impl Annot {
             Self::Shape(shape) => shape.page = page,
             Self::Stamp(stamp) => stamp.page = page,
             Self::Attachment(file) => file.page = page,
+            Self::Redact(mark) => mark.page = page,
             Self::Other(other) => other.page = page,
             Self::Field(field) => field.page = page,
             Self::Link(link) => link.page = page,
@@ -398,6 +403,7 @@ impl Annot {
                 }
             }
             Self::Attachment(file) => rect(&mut file.rect),
+            Self::Redact(mark) => mark.translate(dx, dy),
             Self::Note(note) => rect(&mut note.rect),
             Self::Markup(markup) => markup.quads.iter_mut().for_each(|q| rect(&mut q.rect)),
             Self::Shape(shape) => match &mut shape.geometry {
@@ -424,6 +430,7 @@ impl Annot {
             Self::Shape(shape) => &shape.comment,
             Self::Stamp(stamp) => &stamp.comment,
             Self::Attachment(file) => &file.comment,
+            Self::Redact(mark) => &mark.comment,
             Self::Other(other) => &other.comment,
             Self::Field(_) | Self::Link(_) => "",
         }
@@ -438,6 +445,7 @@ impl Annot {
             Self::Shape(shape) => shape.comment = comment,
             Self::Stamp(stamp) => stamp.comment = comment,
             Self::Attachment(file) => file.comment = comment,
+            Self::Redact(mark) => mark.comment = comment,
             Self::Other(other) => other.comment = comment,
             Self::Field(_) | Self::Link(_) => {}
         }
@@ -455,6 +463,7 @@ impl Annot {
                 Self::Shape(shape) => shape.comment.clear(),
                 Self::Stamp(stamp) => stamp.comment.clear(),
                 Self::Attachment(file) => file.comment.clear(),
+                Self::Redact(mark) => mark.comment.clear(),
                 Self::Other(other) => other.comment.clear(),
                 Self::Field(_) | Self::Link(_) => {}
             }
@@ -471,6 +480,7 @@ impl Annot {
                 None => text.rect,
             },
             Self::Attachment(file) => file.rect,
+            Self::Redact(mark) => mark.bounds(),
             Self::Note(note) => note.rect,
             Self::Shape(shape) => shape.bounds(),
             Self::Stamp(stamp) => stamp.bounds(),
@@ -503,7 +513,7 @@ impl Annot {
             }) => Some(*color),
             Self::Stamp(_) => None,
             Self::Attachment(file) => Some(file.color),
-            Self::Other(_) | Self::Field(_) | Self::Link(_) => None,
+            Self::Redact(_) | Self::Other(_) | Self::Field(_) | Self::Link(_) => None,
         }
     }
 
@@ -541,6 +551,7 @@ impl Annot {
             | Self::Shape(_)
             | Self::Stamp(_)
             | Self::Attachment(_)
+            | Self::Redact(_)
             | Self::Other(_)
             | Self::Field(_)
             | Self::Link(_) => None,

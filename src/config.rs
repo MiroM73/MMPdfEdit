@@ -280,6 +280,9 @@ pub struct Config {
     /// Header & Footer, Watermark, Bates Numbering (#106): the window, the last settings by
     /// kind and the named presets.
     pub marks_window: ToolWindowState,
+    /// Search and Mark, Apply Redactions (#108).
+    pub redact_search_window: ToolWindowState,
+    pub redact_apply_window: ToolWindowState,
     pub mark_settings: BTreeMap<String, MarkSettings>,
     pub mark_presets: Vec<MarkPreset>,
     /// Replace Pages (#103): the new pages get the comments of the old ones.
@@ -474,6 +477,8 @@ impl Default for Config {
             number_window: ToolWindowState::default(),
             crop_window: ToolWindowState::default(),
             marks_window: ToolWindowState::default(),
+            redact_search_window: ToolWindowState::default(),
+            redact_apply_window: ToolWindowState::default(),
             mark_settings: BTreeMap::new(),
             mark_presets: Vec::new(),
             replace_keep_comments: true,

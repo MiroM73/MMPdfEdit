@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded, Secret, Snapshot, Stamp};
+use super::inmemory::MemoryJob;
 use super::links::{FoundUrl, PageLink};
 use super::styles::PageStyles;
 use super::text::{Copied, Matcher, PageFound, PageText};
@@ -45,6 +46,8 @@ pub enum Priority {
 
 #[derive(Debug)]
 pub enum Request {
+    /// A job of a thread that waits for the engine itself, see `inmemory.rs`.
+    Memory(MemoryJob),
     Open {
         doc: DocId,
         path: PathBuf,
@@ -454,6 +457,10 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
             result: Err(UnlockError::Other(error)),
         }),
         Request::Release { doc } => Some(Response::Released { doc: *doc }),
+        Request::Memory(job) => {
+            let _ = job.answer.send(Err(error));
+            None
+        }
         Request::PrintAbort { .. } | Request::Moved { .. } | Request::Close { .. } => None,
     }
 }

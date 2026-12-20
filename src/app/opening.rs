@@ -211,7 +211,9 @@ impl App {
                     chars,
                     result,
                 } => {
-                    if !self.folder_found(doc, page, search, chars, &result) {
+                    if !self.folder_found(doc, page, search, chars, &result)
+                        && !self.redact_search_found(doc, page, search, &result)
+                    {
                         self.found_received(doc, page, search, result);
                     }
                 }

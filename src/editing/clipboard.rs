@@ -20,7 +20,11 @@ pub const DUPLICATE_SHIFT: f32 = 12.0;
 pub fn copyable(annot: &Annot, access: Access, same_document: bool) -> bool {
     access == Access::Full
         && match annot {
-            Annot::Text(_) | Annot::Markup(_) | Annot::Note(_) | Annot::Shape(_) => true,
+            Annot::Text(_)
+            | Annot::Markup(_)
+            | Annot::Note(_)
+            | Annot::Shape(_)
+            | Annot::Redact(_) => true,
             Annot::Stamp(stamp) => match stamp.look {
                 StampLook::Kept(appearance) => same_document && appearance.is_some(),
                 StampLook::Image(_) | StampLook::Text { .. } => true,
@@ -36,8 +40,11 @@ pub fn copyable(annot: &Annot, access: Access, same_document: bool) -> bool {
 /// Moves a copy; it replies to nothing.
 fn translate(annot: &mut Annot, dx: f32, dy: f32) {
     annot.translate(dx, dy);
-    if let Annot::Note(note) = annot {
-        note.parent = None;
+    match annot {
+        Annot::Note(note) => note.parent = None,
+        // The copy gets an appearance of ours.
+        Annot::Redact(mark) => mark.drawn = true,
+        _ => {}
     }
 }
 

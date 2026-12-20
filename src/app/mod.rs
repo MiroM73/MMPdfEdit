@@ -34,6 +34,7 @@ mod placesync;
 mod printing;
 mod quickaccess;
 mod recover;
+mod redact;
 mod ribbon;
 mod rotateview;
 mod saving;
@@ -242,6 +243,12 @@ pub struct App {
     number_dlg: dialogs::NumberDialog,
     crop_dlg: dialogs::CropDialog,
     marks_dlg: dialogs::MarksDialog,
+    /// Protect → Redact (#108): marks being made, Search and Mark, Apply Redactions.
+    redact: redact::RedactState,
+    redact_search_win: native_window::ToolWindow,
+    redact_search: dialogs::RedactSearch,
+    redact_apply_win: native_window::ToolWindow,
+    redact_apply: dialogs::RedactApply,
     /// Recovery copies of unsaved changes (#62) and the window that offers them at start.
     recovery: recover::RecoverState,
     recovery_win: native_window::ToolWindow,
@@ -319,6 +326,11 @@ impl App {
             number_dlg: dialogs::NumberDialog::default(),
             crop_dlg: dialogs::CropDialog::default(),
             marks_dlg: dialogs::MarksDialog::default(),
+            redact: Default::default(),
+            redact_search_win: native_window::ToolWindow::new("redact_search"),
+            redact_search: Default::default(),
+            redact_apply_win: native_window::ToolWindow::new("redact_apply"),
+            redact_apply: Default::default(),
             security_win: native_window::ToolWindow::new("security"),
             unlock_win: native_window::ToolWindow::new("unlock"),
             export_win: native_window::ToolWindow::new("export"),
@@ -555,6 +567,8 @@ impl App {
             || self.copy_job.is_some()
             || self.mark_job.is_some()
             || self.page_copy.running()
+            || self.redact.running()
+            || self.redact_apply.running()
             || !self.trashing.is_empty()
     }
 
@@ -595,6 +609,7 @@ impl eframe::App for App {
         self.comments_frame(&ctx);
         self.bookmarks_frame();
         self.link_urls_frame();
+        self.redact_frame();
         self.clipboard_frame(&ctx);
         self.open_active_tab();
         self.prepare_for_tool();
@@ -617,6 +632,9 @@ impl eframe::App for App {
             } else if self.cfg.tool == "attach" && self.doc().is_some() {
                 egui::Panel::top("attach_bar")
                     .show(ui, |ui| in_interface(ui, |ui| self.attach_bar(ui)));
+            } else if self.cfg.tool == "redact" && self.doc().is_some() {
+                egui::Panel::top("redact_bar")
+                    .show(ui, |ui| in_interface(ui, |ui| self.redact_bar(ui)));
             } else if let Some(tool) = self.color_tool() {
                 egui::Panel::top("color_bar")
                     .show(ui, |ui| in_interface(ui, |ui| self.color_bar(ui, tool)));
@@ -654,6 +672,8 @@ impl eframe::App for App {
         self.number_window(&ctx);
         self.crop_window(&ctx);
         self.marks_window(&ctx);
+        self.redact_search_window(&ctx);
+        self.redact_apply_window(&ctx);
         self.poll_page_copy(&ctx);
         self.security_window(&ctx);
         self.unlock_window(&ctx);

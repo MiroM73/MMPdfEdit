@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use super::edit::{self, EditError, EditOp, Stamp};
+use super::inmemory::Engine;
 pub use super::protocol::{CancelToken, Priority, Request, Response};
 use super::protocol::{Job, Layouts, failure};
 use super::text::Matcher;
@@ -543,6 +544,11 @@ impl PdfService {
         self.rx.try_recv().ok().map(|r| self.seen(r))
     }
 
+    /// The engine for a thread that works on files in memory and waits for the answers (#108).
+    pub fn engine(&self) -> Engine {
+        Engine::new(self.tx.clone())
+    }
+
     fn send(&self, request: Request, priority: Priority, cancel: CancelToken) {
         // A send fails only when the worker is gone (it panicked or never started).
         let layout = request.page_bound().map_or(0, |doc| self.layouts.of(doc));
@@ -728,6 +734,10 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
                 path: path.clone(),
                 result: Err(PdfError::Unreachable),
             })
+        }
+        Request::Memory(job) => {
+            let _ = job.answer.send(super::inmemory::run(b, &job.op));
+            None
         }
         Request::Render(spec) => Some(Response::Rendered {
             spec: *spec,

@@ -230,7 +230,7 @@ impl App {
 }
 
 /// "p. 3   …text before HIT text after…" with the hit highlighted.
-fn snippet_job(
+pub(in crate::app) fn snippet_job(
     ui: &egui::Ui,
     font: &egui::FontId,
     page: usize,

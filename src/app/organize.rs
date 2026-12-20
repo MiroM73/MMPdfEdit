@@ -186,6 +186,7 @@ impl App {
         self.ocr_pages_answered(id, moved);
         self.enhance_pages_answered(id);
         self.crop_pages_answered(id);
+        self.redact_search_pages_changed(id);
         // A search over all documents must not wait for this one.
         self.find_all_closed(id);
         if active && searching && self.find_open {

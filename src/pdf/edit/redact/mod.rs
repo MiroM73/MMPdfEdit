@@ -23,9 +23,6 @@
 //! | `raster.rs` | a page that becomes a picture |
 //! | `drawn.rs`, `live.rs` | what a page, a form or an annotation draws, and what has to stay |
 
-// The program calls this from part B of #108 (marking and applying) on; until then only tests do.
-#![allow(dead_code)]
-
 mod annots;
 mod decode;
 mod drawn;
