@@ -254,8 +254,9 @@ Done next to the large issues of the phases, where they do not touch the same fi
 
 | Issue | What | Status |
 |-------|------|--------|
-| #179 | Dark pages: a scan stored as strips is decided as one picture | open |
-| #132 | Stamps: rotation | open |
+| #179 | Dark pages: a scan stored as strips is decided as one picture | done (v0.13.7) |
+| #182 | Dark pages: black text of a scan stored as one picture with a photo | open |
+| #132 | Stamps: rotation | done (v0.13.7) |
 | #135 | XFDF: the data of stamps, pictures and attached files | open |
 | #136 | Comments: print the summary | open |
 | #143 | Duplicate Pages shares the page content | open |

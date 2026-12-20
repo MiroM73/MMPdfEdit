@@ -74,6 +74,7 @@ Comment → **Stamp** and **Add Image** (group *Stamps*).
 | put a picture on a page | **Add Image**, pick a PNG or JPEG file, then click the page |
 | paste a picture | **Ctrl+V** with a picture on the clipboard: it goes to the middle of the current page |
 | move or resize | with the Stamp tool drag it, or one of its four corners (the ratio stays) |
+| turn it | set the **Rotation** in the bar (a value, a step from the list, or −15° / +15°) before placing it, or with the stamp picked |
 | make it see-through | choose the opacity in the bar **before** placing it |
 
 The text stamps (Approved, Rejected, Draft …) are in the language of the program; *With date and name*
@@ -85,8 +86,9 @@ A large PNG, JPEG or pasted picture is made smaller before it goes into the docu
 Comments**, 2000 pixels unless changed); a smaller JPEG goes in as it is, a larger one is encoded again
 as a JPEG and keeps its turn from the camera (EXIF orientation). CMYK,
 12-bit, arithmetic and lossless JPEGs cannot be used. A stamp of another program, or one of ours after
-saving and opening the file again, keeps its look: it can be moved and resized, not recoloured or made
-see-through. There are no handles for a stamp with the other tools, and no rotating.
+saving and opening the file again, keeps its look: it can be moved, resized and turned, not recoloured or made
+see-through. The rotation (issue #132) is clockwise in degrees as the page is shown; the value in the bar is also used
+for the next stamps, a pasted picture starts upright. There are no handles for a stamp with the other tools.
 
 ## Callout
 

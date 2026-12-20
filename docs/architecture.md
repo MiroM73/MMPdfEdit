@@ -597,7 +597,13 @@ HDC printing and page handles).
   opaque kept picture with a white edge gets a `PaperMask` (flood fill from the edge) that turns its background dark.
   PDFium draws a picture on whole pixels, so it can reach over its box: `paper_alpha` also covers 2 px around the box
   with the nearest edge of the mask, otherwise a white line stays there.
-  Limits: a grey photo on white counts as line art, a turned picture gets no paper mask, strips of one scan are judged one by one.
+  Limits: a grey photo on white counts as line art, a turned picture gets no paper mask, the black text of a
+  scan that is one picture with a photo stays black on the dark paper (#182).
+- **Strips of one scan** (#179): `pictures::group_boxes` (pure) joins pictures that touch along a whole edge (slack 0.25 pt +
+  0.2 % of the edge), transitively. A group is drawn together and judged once: kind, opacity, `drawn_over` and the paper mask
+  (shared by `Arc`, paid for once in the cache). Kept **without** a mask (grey paper) it stays as a whole. Kept **with** one its
+  paper is dark anyway, so the members that are text only are inverted (`Picture::seam`) to stay readable;
+  `picture_render::cover` lets them win where they overlap a kept strip by a rounding error (else a white line stays).
 - **Fallback:** pages with over 60 000 objects or 200 pictures, or when PDFium refuses, keep the box of every picture as it is:
   the boxes are turned into pixel rectangles of the tile with PDFium's own page -> device conversion and their
   original pixels are put back after the inversion (`invert_lightness` with `keep`).
@@ -1664,7 +1670,7 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   eight handles, the points keep their place in it). A new drawing is not picked, or the next stroke would move it.
 - **Eraser** (`EraserTool`, `DocEdit::erase_*`): the drawings the pointer passes over are collected (the path between
   two positions is walked every 2 pt) and deleted together on release, as one group.
-  The eraser needs the edit session at its first press (#134): while it is the tool, `App::prepare_for_eraser`
+  The eraser needs the edit session at its first press (#134): while it is the tool, `App::prepare_for_tool`
   (frame loop, after `open_active_tab`) starts preparing the session of the active document (no message, no
   repaint; a no-op once started or failed). A drag that still comes before the session is ready keeps its path in
   `Erasing::waiting` (thinned to 2 pt, plus whether the button went up); `DocEdit::ready` replays it through the
@@ -1687,6 +1693,11 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   turned page) a stamp stays comment-only.
 - A new stamp is drawn upright in its box; `/Matrix` turns it with the page. Text stamps use the embedded subset of
   the typewriter's font (`FontUse`, like text boxes), so changes wait for the font like those.
+- **Rotation** (#132): `Stamp::angle` (degrees clockwise as shown); `rect` is the unturned box, `bounds()` the box on the page
+  (`/Rect`). A turned stamp is a wrapper form (`stamp_ap::wrap`: `/BBox [0 0 w h]`, `/Matrix` = the turn) that draws the
+  upright appearance with `Do`; `/MMWrap << /Inner /Angle >>` in it lets a later turn wrap the inner form again instead of nesting.
+  The annotation has `/MMStamp << /Angle /Size >>`, believed only while it agrees with `/Rect` (another program resized it:
+  angle 0). Angle 0 writes none of this. The bar turns the picked stamp as one undo step (`DocEdit::turn_stamp`).
 - UI: `tools/stamps.rs` (`StampTool`), `editing/stamps.rs` (drag and resize), `app/stamps.rs` (the window, the
   `stamps` folder, reading pictures on a thread, `Event::PasteImage`).
 

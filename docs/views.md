@@ -66,7 +66,8 @@ The hand, the cross and the magnifier are as large as the other pointers of Wind
 View → *Dark Pages* (Ctrl+Shift+D) turns the paper black and the text light. Dark colours such as blue are made
 lighter, so they stay readable. With *Keep Pictures* (issue #177) photos and colourful pictures keep their
 own colours and the white paper around them turns dark; line drawings, screenshots of text and pale
-backgrounds are inverted with the page. Pages with several hundred pictures keep each picture with its white box.
+backgrounds are inverted with the page. A scan stored as several strips or tiles is judged as one picture (issue #179).
+Pages with several hundred pictures keep each picture with its white box.
 
 ## Two pages (issue #112)
 
