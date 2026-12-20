@@ -29,8 +29,8 @@
 
 ## Parallel agents
 - Issues are solved by Sonnet workers in git worktrees, coordinated, reviewed, merged, verified and
-  released by the Opus main session; the weekly usage limit (70 %) and the 5-hour window (90 %) are
-  enforced by a hook. The whole procedure, the worker brief and the release rules:
+  released by the Opus main session; the 5-hour window (90 %) is enforced by a hook, the weekly
+  limit (70 %) is switched off since 2026-12-20. The whole procedure, the worker brief and the release rules:
   **`docs/parallel-agents.md`** – read it before starting such a run.
 
 ## Naming

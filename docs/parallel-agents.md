@@ -26,7 +26,7 @@ when a release is made. Agreed with the owner on 2026-12-17 after a pilot (#133 
 The owner says for example: *"Spusti paralelných agentov podľa docs/parallel-agents.md na fázu 9"*
 (or on a list of issues). The coordinator then:
 
-1. Reads `.claude/usage.json` (see *Usage limits*). Weekly ≥ 70 % → does not start.
+1. Reads `.claude/usage.json` (see *Usage limits*). The weekly limit is off at the moment; when it is on and reached → does not start.
 2. Lists the open issues of the phase (`docs/roadmap.md`, `gh issue list`) and the drafts in
    `docs/issues/`.
 3. Puts them into **batches of at most 3** issues that do not touch the same files. Typical
@@ -84,7 +84,8 @@ Every brief is complete on its own (the worker starts cold):
   (`rate_limits.five_hour` / `seven_day`) to `.claude/usage.json` (ignored by git).
 - `scripts/claude/agent-gate.ps1` is a `PreToolUse` hook on `Agent` (`.claude/settings.json`). It
   refuses a new agent when
-  - the **weekly** usage is **≥ 70 %**: the run ends – running workers finish, the batch is merged,
+  - the **weekly** usage is **≥ 70 %** (**off since 2026-12-20**, the owner bought extra usage credit;
+    `$WeeklyStop = 70` switches it on again): the run ends – running workers finish, the batch is merged,
     verified, pushed (and released if a phase is complete), the coordinator reports and stops;
   - the **5-hour window** is **≥ 90 %**: the coordinator waits for the reset (time in the message,
     `ScheduleWakeup` until then) and goes on.

@@ -9,7 +9,7 @@ add "(done)" to the phase heading, and once a release ships it, name that releas
 Every issue follows the procedure of `CLAUDE.md`: take the code from the sibling projects where it
 exists (`docs/reuse.md`), `t!` strings in both languages (en, sk), `Config` defaults, fmt + clippy +
 tests, check in the running program, README / `docs/architecture.md` / `docs/history.md`, detailed
-commit with `Closes #N` (or `Refs #N` for a part of it). Nothing is pushed or released without asking.
+commit with `Closes #N` (or `Refs #N` for a part of it). Pushing and releases: `docs/parallel-agents.md` → Releases.
 
 ## Phase 1 – foundation and reading (viewer + printing) (done, released in v0.1.0 and v0.5.2)
 Released in v0.1.0; the leftovers #40, #51 and #52 were done in v0.5.2.
@@ -204,7 +204,7 @@ Scanning exists; this phase makes the scanned documents easier to produce and sm
 |-------|-------|------|----------|---------|--------|
 | 1 | #119 | Create a PDF from pictures (files, clipboard, scanner) | page size + JPEG pass-through, `--convert images` | no | done |
 | 2 | #120 | Optimise: reduce the file size of scans | presets, downsample / recompress on a thread, cleaned-copy path | yes – codecs, risk to masks | open |
-| 3 | #22 | Optional Tesseract OCR engine (moved here from *Later*) | second `OcrEngine`; matters for Linux and more languages | yes | later → open when wanted |
+| 3 | #22 | Optional Tesseract OCR engine (moved here from *Later*) | second `OcrEngine`; matters for Linux and more languages | yes | postponed by the owner (2026-12-20) |
 | 4 | #82 | Scan: document feeder (ADF) and duplex (moved here from *Later*) | needs a scanner with a feeder to check | no | later → open when a scanner is available |
 | 5 | #121 | Export text as HTML / RTF / Word (.docx) with the text flow | layout analysis on the page text, OCR layer for scans | yes – scope of layout analysis | open |
 
@@ -215,7 +215,7 @@ Scanning exists; this phase makes the scanned documents easier to produce and sm
 | 2 | #122 | Create form fields and edit their properties | new AcroForm structure through the edit layer | yes – field tree, `/DR` fonts | open |
 | 3 | #78 | Common Acrobat formats and calculate scripts without a script engine (moved here from *Later*) | interpreter of the few standard scripts | yes | later → open when wanted |
 | 4 | #124 | Compare Documents | word diff with page alignment; visual mode for scans | yes – alignment, cost | open |
-| 5 | #125 | Measure tools with a calibrated scale | `/Measure` annotations | no | open (needs #97) |
+| 5 | #125 | Measure tools with a calibrated scale | `/Measure` annotations | no | open |
 
 ## Phase 13 – Reliability, distribution, maintenance
 | Order | Issue | What | Approach | Advisor | Status |
@@ -226,7 +226,7 @@ Scanning exists; this phase makes the scanned documents easier to produce and sm
 | 4 | #55 | Find: quadratic regular expressions, long pages searched in part | word-boundary rule inside the matcher (`regex-automata`) | yes | open |
 | 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | open |
 | 6 | #128 | Installer and winget / Scoop manifests | per-user installer that keeps the updater (#42) working | yes – installer technology | open |
-| 7 | #129 | Linux build: release archive with `libpdfium.so` | Linux job in the release workflow; unsupported commands disabled with a hint | yes – is it worth it now | open |
+| 7 | #129 | Linux build: release archive with `libpdfium.so` | Linux job in the release workflow; unsupported commands disabled with a hint | yes – is it worth it now | postponed by the owner (2026-12-20) |
 
 ## Phase 14 – Several windows
 Moved here from phase 10 by the owner (2026-12-17): the program is built for one window, so this is the largest refactoring so far; it gets its own plan with the advisor first.
@@ -235,19 +235,32 @@ Moved here from phase 10 by the owner (2026-12-17): the program is built for one
 |-------|-------|------|----------|---------|--------|
 | 1 | #130 | Move a tab into its own window (detach / attach, Move to New Window) and New Window for the same document (from #114) | one process with several OS windows: per-window state in a `WindowState` (one instance first, no behaviour change), then Move to New Window, then drag out / in; keys per window; session per window | **yes – process model, step 1 estimate** | open |
 
-Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it), #145 (Merge carries links, form fields and page labels), #146 (Insert / Replace Pages ignore the permissions of the source file; done 2026-12-18), #166 (offer the owner password of such a source file).
+Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it), #145 (Merge carries links, form fields and page labels), #146 (Insert / Replace Pages ignore the permissions of the source file; done 2026-12-18), #166 (offer the owner password of such a source file; done).
 
-## Reading comfort (outside the phases)
-Found by the owner while reading (2026-12-19), done before the rest of phase 9. Released as patch versions.
+## Reading comfort (outside the phases) (done, released in v0.13.4 and v0.13.6)
+Found by the owner while reading (2026-12-19), done before the rest of phase 9. #174, #177 and #178 were released in v0.13.4, #180 and #181 (found on the way) in v0.13.5, #172, #175 and #176 in v0.13.6.
 
 | Batch | Issue | What | Approach | Plan first | Status |
 |-------|-------|------|----------|------------|--------|
-| A | #174 | Scroll bar: a click beside the handle moves by one page | own press areas over the track of the `ScrollArea` | no | open |
-| A | #177 | Dark pages: unreadable or unnatural pictures, white boxes | contrast floor of the inversion; pictures rendered alone for their transparency | yes | open |
-| A | #178 | Mouse pointers as large as the system ones, size in Preferences | scale the drawn shapes | no | open |
+| A | #174 | Scroll bar: a click beside the handle moves by one page | own press areas over the track of the `ScrollArea` | no | done |
+| A | #177 | Dark pages: unreadable or unnatural pictures, white boxes | contrast floor of the inversion; pictures rendered alone for their transparency | yes | done |
+| A | #178 | Mouse pointers as large as the system ones, size in Preferences | scale the drawn shapes | no | done |
 | B | #175 | Remember positions and the zoom of every document | `History` limit, a file of its own in the settings folder | no | done |
 | B | #172 | Enter the owner password of an open document | reopen with the password, permissions again | yes | done |
 | C | #176 | Zoom of the interface, the left pane and the windows | text zoom of MM PortLens in `ToolWindow`; after #175 | yes | done |
+
+## Small follow-ups (outside the phases)
+Done next to the large issues of the phases, where they do not touch the same files.
+
+| Issue | What | Status |
+|-------|------|--------|
+| #179 | Dark pages: a scan stored as strips is decided as one picture | open |
+| #132 | Stamps: rotation | open |
+| #135 | XFDF: the data of stamps, pictures and attached files | open |
+| #136 | Comments: print the summary | open |
+| #143 | Duplicate Pages shares the page content | open |
+| #144 | Separately opened tool windows expose no controls to UI Automation | open |
+| #145 | Merge Files carries links, form fields and page labels | open |
 
 ## Later / ideas (no issue yet)
 - Accessibility: document language, tag check, reading order, read aloud (Windows speech); accessibility of the program itself.
