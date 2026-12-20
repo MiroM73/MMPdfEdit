@@ -11,7 +11,7 @@ The window reads the document as it is now (with the changes not saved yet) and 
 |------|-----------|:--:|
 | Metadata | document information (title, author, dates …), the XMP packet, the private data of other programs (`/PieceInfo`) | yes |
 | Attached files | files attached to the document and attachment annotations | yes |
-| Comments and markup | notes, highlights, shapes, stamps, text boxes of comments (links, form fields and redaction marks stay) | yes |
+| Comments and markup | notes, highlights, shapes, stamps, text boxes – **also the text typed with the Typewriter**, which is a comment in the file (links, form fields and redaction marks stay) | yes |
 | JavaScript and actions that run by themselves | JavaScript, the open action, the additional actions of pages, fields and the document | yes |
 | Page thumbnails | the small pictures of the pages | yes |
 | Form fields and their data | the whole interactive form: fields and what was typed into them disappear from the pages | no |
@@ -30,5 +30,7 @@ nothing older is in it. A digital signature does not survive that, and the progr
 - Content in **layers that are switched off** stays, and so does invisible text (the text layer of a recognised scan): see #184.
 - The same text *on a page* stays. To remove a word from a page for good use [redaction](redaction.md).
 - Text in the content of the pages, in fonts or in names of destinations is not looked at.
+- Private data of other programs is removed where it hangs on the standard entry for it (`/PieceInfo`); a search index of another program that is kept elsewhere is not looked for.
+- An open action that is not a plain jump to a place (a web address, a program to launch …) goes with *JavaScript and actions that run by themselves*.
 
 Internals: `docs/architecture.md` → *Sanitize Document*.

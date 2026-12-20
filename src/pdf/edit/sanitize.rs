@@ -407,17 +407,31 @@ fn catalog(
 ) {
     if let Some(names) = entry_mut(doc, b"Names") {
         if items.contains(Item::Attachments) && names.remove(b"EmbeddedFiles").is_some() {
-            found.add(Item::Attachments, files);
+            // A tree that cannot be counted (too deep) is still something that was found.
+            found.add(Item::Attachments, files.max(1));
         }
         if items.contains(Item::Scripts) && names.remove(b"JavaScript").is_some() {
-            found.add(Item::Scripts, javascript);
+            found.add(Item::Scripts, javascript.max(1));
         }
     }
+    // The XML form of an XFA file holds scripts and the data; a file with it and no field at all is
+    // still found.
     if items.contains(Item::Scripts)
-        && !items.contains(Item::Forms)
         && let Some(form) = entry_mut(doc, b"AcroForm")
         && form.remove(b"XFA").is_some()
     {
+        found.add(Item::Scripts, 1);
+    }
+    // What the file does by itself when it is opened: all of it but a jump to a place.
+    if items.contains(Item::Scripts)
+        && doc
+            .catalog()
+            .ok()
+            .and_then(|c| c.get(b"OpenAction").ok())
+            .is_some_and(|action| !is_jump(doc, action))
+        && let Ok(root) = doc.catalog_mut()
+    {
+        root.remove(b"OpenAction");
         found.add(Item::Scripts, 1);
     }
     let fields = match doc.catalog().ok().and_then(|c| get(doc, c, b"AcroForm")) {
@@ -436,16 +450,29 @@ fn catalog(
         && root.remove(b"AcroForm").is_some()
         && found.count(Item::Forms) == 0
     {
-        // A form without a field on any page.
-        found.add(Item::Forms, fields);
+        // A form without a field on any page (an XFA form has none at all).
+        found.add(Item::Forms, fields.max(1));
     }
     if items.contains(Item::Bookmarks) {
         if root.remove(b"Outlines").is_some() {
-            found.add(Item::Bookmarks, bookmarks);
+            found.add(Item::Bookmarks, bookmarks.max(1));
         }
         if root.get(b"PageMode").and_then(Object::as_name).ok() == Some(b"UseOutlines") {
             root.set("PageMode", Object::Name(b"UseNone".to_vec()));
         }
+    }
+}
+
+/// An open action that only shows a place: a destination, or a `GoTo` with nothing after it.
+fn is_jump(doc: &Document, action: &Object) -> bool {
+    match resolve(doc, action) {
+        Some(Object::Array(_)) => true,
+        Some(Object::Dictionary(dict)) => {
+            dict.get(b"S").and_then(Object::as_name).ok() == Some(b"GoTo")
+                && !dict.has(b"Next")
+                && !is_script_dict(dict)
+        }
+        _ => false,
     }
 }
 

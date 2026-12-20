@@ -4,9 +4,10 @@
 
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 
-use super::insert_tests::{holds, text_of};
+use super::insert_tests::holds;
 use super::tests::{modern, saved};
 use super::*;
+use crate::pdf::pdfium::{PdfiumBackend, lock_engine};
 
 fn boxed(a: i64, b: i64, c: i64, d: i64) -> Vec<Object> {
     vec![a.into(), b.into(), c.into(), d.into()]
@@ -377,9 +378,68 @@ fn revisions_of(bytes: &[u8]) -> usize {
 #[test]
 fn the_copy_opens_and_shows_the_page() {
     let cleaned = copy(&modern(full()), Items::all());
-    if let Some(shown) = text_of(&cleaned, None, 0) {
-        assert!(shown.contains("BODY-TEXT"), "{shown:?}");
+    let _engine = lock_engine();
+    // Without the library there is nothing to look with (the other tests of the file do not need it).
+    if PdfiumBackend::load().is_err() {
+        return;
     }
+    let pdfium = crate::pdf::pdfium::shared();
+    let doc = pdfium
+        .load_pdf_from_byte_slice(&cleaned, None)
+        .expect("PDFium opens the copy");
+    assert_eq!(doc.pages().len(), 1);
+    let shown = doc.pages().get(0).unwrap().text().unwrap().all();
+    assert!(shown.contains("BODY-TEXT"), "{shown:?}");
+}
+
+/// What the file does when it is opened goes, whatever it is; a jump to a place stays.
+#[test]
+fn an_open_action_that_is_not_a_jump_goes() {
+    let open = |action: Object| {
+        let mut doc = full();
+        doc.catalog_mut().unwrap().set("OpenAction", action);
+        doc.catalog_mut().unwrap().remove(b"Names");
+        let mut items = Items::default();
+        items.set(Item::Scripts, true);
+        let cleaned = copy(&saved(doc), items);
+        let doc = Document::load_mem(&cleaned).unwrap();
+        doc.catalog().unwrap().get(b"OpenAction").is_ok()
+    };
+    let tracker = dictionary! { "S" => "URI", "URI" => text("http://tracker") };
+    assert!(!open(tracker.into()));
+    let launch = dictionary! { "S" => "Launch", "F" => text("calc.exe") };
+    assert!(!open(launch.into()));
+    // A jump with something after it is not only a jump.
+    let chained =
+        dictionary! { "S" => "GoTo", "D" => vec![Object::Null], "Next" => script("JS-X") };
+    assert!(!open(chained.into()));
+    let place: Vec<Object> = vec![Object::Null, "Fit".into()];
+    assert!(open(Object::Array(place)));
+    let goto = dictionary! { "S" => "GoTo", "D" => vec![Object::Null, "Fit".into()] };
+    assert!(open(goto.into()));
+}
+
+/// An XFA form has no field in `/Fields` and no widget; it still holds a form with its data and
+/// scripts, and the window must not show "none" for it.
+#[test]
+fn an_xfa_only_form_is_found_and_removed() {
+    let mut doc = full();
+    let page = doc.get_pages().into_values().next().unwrap();
+    doc.get_dictionary_mut(page).unwrap().remove(b"Annots");
+    let xfa = doc.add_object(packed("<xdp>XFA-SECRET</xdp>"));
+    let form = doc.add_object(dictionary! { "Fields" => Vec::<Object>::new(), "XFA" => xfa });
+    doc.catalog_mut().unwrap().set("AcroForm", form);
+    let file = saved(doc);
+    let found = survey(&file, None).unwrap();
+    assert!(found.count(Item::Forms) >= 1);
+    assert!(found.count(Item::Scripts) >= 1);
+    assert!(there(&file, "XFA-SECRET"));
+    let mut items = Items::default();
+    items.set(Item::Forms, true);
+    assert!(!there(&copy(&file, items), "XFA-SECRET"));
+    let mut items = Items::default();
+    items.set(Item::Scripts, true);
+    assert!(!there(&copy(&file, items), "XFA-SECRET"));
 }
 
 #[test]
@@ -412,4 +472,69 @@ fn an_encrypted_file_stays_encrypted() {
     );
     let found = survey(&cleaned, Some("open")).unwrap();
     assert_eq!(found.count(Item::Scripts), 0);
+}
+
+/// Real files: `MM_SANITIZE_DIR=<folder with PDFs> cargo test -q real_files -- --ignored --nocapture`.
+/// Every copy has to open in PDFium with the same pages and the same text on the first one.
+#[test]
+#[ignore = "needs a folder of PDFs (MM_SANITIZE_DIR)"]
+fn real_files_keep_their_pages() {
+    let Some(dir) = std::env::var_os("MM_SANITIZE_DIR") else {
+        return;
+    };
+    let _engine = lock_engine();
+    PdfiumBackend::load().expect("PDFium");
+    let pdfium = crate::pdf::pdfium::shared();
+    let mut files: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")))
+        .collect();
+    files.sort();
+    let mut checked = 0;
+    for path in files {
+        let Ok(bytes) = std::fs::read(&path) else {
+            continue;
+        };
+        if bytes.len() > 30_000_000 {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let Ok(before) = pdfium.load_pdf_from_byte_slice(&bytes, None) else {
+            continue;
+        };
+        let Ok(found) = survey(&bytes, None) else {
+            println!("{name}: not read by the survey");
+            continue;
+        };
+        let cleaned = match sanitize(&bytes, None, Items::all(), &Security::Keep) {
+            Ok(done) => done.bytes,
+            Err(e) => {
+                println!("{name}: not sanitized: {e}");
+                continue;
+            }
+        };
+        let after = pdfium
+            .load_pdf_from_byte_slice(&cleaned, None)
+            .unwrap_or_else(|e| panic!("{name}: the copy does not open: {e:?}"));
+        assert_eq!(before.pages().len(), after.pages().len(), "{name}: pages");
+        let first = |doc: &pdfium_render::prelude::PdfDocument| {
+            let page = doc.pages().get(0).ok()?;
+            let text = page.text().ok()?.all();
+            Some(text)
+        };
+        assert_eq!(first(&before), first(&after), "{name}: the text of page 1");
+        let again = survey(&cleaned, None).unwrap();
+        for item in Item::ALL {
+            assert_eq!(again.count(item), 0, "{name}: {item:?} is still there");
+        }
+        println!(
+            "{name}: ok, {} pages, found {:?}",
+            after.pages().len(),
+            Item::ALL.map(|i| found.count(i))
+        );
+        checked += 1;
+    }
+    println!("{checked} files");
 }
