@@ -54,6 +54,7 @@ mod sanitize;
 mod scan;
 mod scanpage;
 mod security;
+pub mod sign;
 mod split;
 mod tail;
 mod types;
@@ -727,6 +728,10 @@ mod clean_tests;
 #[cfg(test)]
 #[path = "edit_sanitize_tests.rs"]
 mod sanitize_tests;
+
+#[cfg(test)]
+#[path = "edit_sign_tests.rs"]
+mod sign_tests;
 
 #[cfg(test)]
 #[path = "edit_security_tests.rs"]

@@ -1920,6 +1920,28 @@ is drawn at a lower resolution (`ocr::dpi_for`).
 - **Samples:** `tests/signatures/`, made by `scripts/make_signature_samples.py` with throw-away keys. Trust is tested with a chain
   engine that has an exclusive root in memory; no certificate is ever installed.
 
+## Signing a document (issue #110)
+
+Design: `docs/issues/109-sign.md` (approved 2026-12-20). Built in steps; so far the core.
+
+- **Core** (`pdf/edit/sign.rs`, pure, no certificate): `prepare(bytes, &SignSpec, reserve)` writes one incremental update
+  (signature dictionary, field + widget, `/AcroForm` `/Fields` `/SigFlags 3`, optional DocMDP) and returns the file with
+  placeholders; `seal(prepared, &dyn Signer)` sets `/ByteRange`, asks the signer for the CMS of the two ranges and puts it
+  in the gap. Refused: encrypted (the writer would encrypt `/Contents`), damaged, certified with `/P 1`, a certification
+  that is not the first signature, a field that has a value, `/SV` or `/Lock`; a CMS larger than the reservation
+  is `TooSmall`, never cut.
+- **Placeholders:** `/ByteRange [0 1000000001 1000000002 1000000003]` and `/Contents` as a hex string of zeros; both are looked
+  for in the appended update only (each exactly once) and overwritten at the same width (`{:<10}`), so nothing moves after
+  the hash. The incremental writer writes plain objects, follows the xref type of the file and prints a hex string as
+  `<UPPER>`, which is what `signature::locate` accepts.
+- **Spike (2026-12-20, not in the repository):** `CryptMsgOpenToEncode` (detached, SHA-256) accepts an ephemeral NCrypt key
+  (`CERT_NCRYPT_KEY_SPEC`), RSA and ECDSA P-256; OpenSSL verifies it and notices a changed byte. crypt32 adds **no**
+  `signing-time`; with our `signing-certificate-v2` attribute the signed attributes are content type, message digest and
+  that one; without any attribute it writes none. For ECDSA it writes `id-ecPublicKey` as the signature algorithm (to be
+  checked in PDF-XChange; `HashEncryptionAlgorithm` of the CMS fields can set it).
+- Tests: `pdf/edit_sign_tests.rs` with a fake signer (a DER sequence holding the SHA-256 of the two ranges), every result
+  read back with `signature::scan`.
+
 ## Redaction (issue #108)
 
 Design, promises and limits: `docs/issues/107-redaction.md`; for the user `docs/redaction.md`.

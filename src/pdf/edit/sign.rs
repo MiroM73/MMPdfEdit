@@ -1,0 +1,521 @@
+//! Signing a document (#110), the pure core: the update that holds the signature, and the sealing
+//! of it. No certificate is seen here; a `Signer` makes the CMS from the two ranges of the file.
+//!
+//! The way: `prepare` writes an incremental update with the signature dictionary, a field with its
+//! widget and the form entries, where `/ByteRange` holds ten-digit sentinels and `/Contents` a gap
+//! of zeros; `seal` sets the real range at the same width (the range is part of the signed bytes),
+//! hashes through the signer and puts the CMS into the gap. The update ends the file: nothing is
+//! written after it, so the second range reaches the last byte.
+//!
+//! Fail closed: an encrypted, damaged or certified file, a field with `/SV` or `/Lock` and a CMS
+//! that does not fit are errors; nothing is cut or guessed.
+#![allow(dead_code)] // until the Windows signer and the window use it (#110, steps 2 and 4)
+
+use std::collections::HashSet;
+use std::ops::Range;
+use std::time::SystemTime;
+
+use lopdf::{Dictionary, IncrementalDocument, Object, ObjectId, Stream, dictionary};
+
+use super::EditError;
+use super::types::read_document;
+use super::write::{pdf_date, utf16};
+use crate::pdf::signature::{Content, scan_document};
+
+/// The sub-filter of what is written: PAdES baseline B-B (`ETSI.CAdES.detached`).
+pub const SUB_FILTER: &str = "ETSI.CAdES.detached";
+
+/// The width of the three numbers of `/ByteRange` once they are set.
+const WIDTH: usize = 10;
+/// What stands in the range until it is known. Ten digits, so the real numbers fit in the same place.
+const SENTINELS: [i64; 3] = [1_000_000_001, 1_000_000_002, 1_000_000_003];
+
+/// Why a document is not signed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SignError {
+    /// The file is encrypted: an update would encrypt the signature itself (not supported yet).
+    Encrypted,
+    /// The file is damaged (its cross-reference table was rebuilt).
+    Damaged,
+    Unreadable(String),
+    /// The document is certified so that nothing may be added (`/P 1`).
+    Certified,
+    /// A certification is only possible as the first signature.
+    CertifyNotFirst,
+    /// The page does not exist.
+    NoSuchPage,
+    /// The object is not a signature field of this document.
+    NoSuchField,
+    /// The field has a value already.
+    FieldSigned,
+    /// The field has seed values (`/SV`) or locks other fields (`/Lock`), which would have to be honoured.
+    FieldConstraints,
+    /// The CMS does not fit the space that was reserved.
+    TooSmall {
+        needed: usize,
+        reserved: usize,
+    },
+    /// The file is too large for the width of the range.
+    TooLarge,
+    /// The update cannot be written or found again.
+    Write(String),
+    /// The signer failed (a cancelled PIN, no key).
+    Signer(String),
+}
+
+impl From<EditError> for SignError {
+    fn from(e: EditError) -> Self {
+        match e {
+            EditError::Encrypted | EditError::WrongPassword => Self::Encrypted,
+            EditError::Damaged => Self::Damaged,
+            e => Self::Unreadable(format!("{e:?}")),
+        }
+    }
+}
+
+/// Makes the CMS of the two ranges that `/ByteRange` names.
+pub trait Signer {
+    /// The most bytes of CMS it will return.
+    fn reserve(&self) -> usize;
+    fn sign(&self, ranges: [&[u8]; 2]) -> Result<Vec<u8>, SignError>;
+}
+
+/// Where the signature goes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    /// A new field on a page (0-based) with the rectangle in unrotated user space; `None` is
+    /// an invisible signature.
+    New { page: usize, rect: Option<[f32; 4]> },
+    /// An empty signature field of the document.
+    Field(ObjectId),
+}
+
+/// The look of a visible signature: a form XObject drawn into the rectangle.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Appearance {
+    pub content: Vec<u8>,
+    pub resources: Dictionary,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SignSpec {
+    pub target: Target,
+    pub name: String,
+    pub reason: String,
+    pub location: String,
+    pub contact: String,
+    /// `/M`; the look of the signature shows the same instant.
+    pub time: SystemTime,
+    /// Certify the document (DocMDP `/P` 1, 2 or 3); only as the first signature.
+    pub certify: Option<u8>,
+    pub appearance: Option<Appearance>,
+}
+
+/// The file with the placeholders, and where they are.
+#[derive(Debug)]
+pub struct Prepared {
+    pub bytes: Vec<u8>,
+    /// The gap of `/Contents` with its `<` and `>`.
+    pub gap: Range<usize>,
+    /// The three numbers of `/ByteRange`.
+    range: [Range<usize>; 3],
+    /// Where the update starts.
+    pub update_at: usize,
+}
+
+fn text(s: &str) -> Object {
+    if s.is_ascii() {
+        Object::string_literal(s)
+    } else {
+        utf16(s)
+    }
+}
+
+fn refuse<T>(e: impl std::fmt::Display) -> Result<T, SignError> {
+    Err(SignError::Unreadable(e.to_string()))
+}
+
+/// The names of all fields, qualified (`parent.child`); bounded, a cycle is cut.
+fn field_names(doc: &lopdf::Document) -> HashSet<String> {
+    fn walk(
+        doc: &lopdf::Document,
+        object: &Object,
+        prefix: &str,
+        seen: &mut HashSet<ObjectId>,
+        out: &mut HashSet<String>,
+        depth: usize,
+    ) {
+        if depth > 32 || out.len() > 100_000 {
+            return;
+        }
+        if let Ok(id) = object.as_reference()
+            && !seen.insert(id)
+        {
+            return;
+        }
+        let Ok((_, Object::Dictionary(d))) = doc.dereference(object) else {
+            return;
+        };
+        let mut name = prefix.to_owned();
+        if let Ok(Object::String(t, _)) = d.get(b"T").and_then(|t| doc.dereference(t).map(|r| r.1))
+        {
+            if !name.is_empty() {
+                name.push('.');
+            }
+            name.push_str(&String::from_utf8_lossy(t));
+            out.insert(name.clone());
+        }
+        if let Ok(Object::Array(kids)) =
+            d.get(b"Kids").and_then(|k| doc.dereference(k).map(|r| r.1))
+        {
+            for kid in kids {
+                walk(doc, kid, &name, seen, out, depth + 1);
+            }
+        }
+    }
+    let mut out = HashSet::new();
+    let fields = catalog(doc)
+        .and_then(|c| c.get(b"AcroForm").ok())
+        .and_then(|a| match doc.dereference(a) {
+            Ok((_, Object::Dictionary(d))) => d.get(b"Fields").ok(),
+            _ => None,
+        })
+        .and_then(|f| doc.dereference(f).ok())
+        .and_then(|(_, f)| f.as_array().ok());
+    let mut seen = HashSet::new();
+    for field in fields.into_iter().flatten() {
+        walk(doc, field, "", &mut seen, &mut out, 0);
+    }
+    out
+}
+
+fn catalog(doc: &lopdf::Document) -> Option<&Dictionary> {
+    let root = doc.trailer.get(b"Root").ok()?.as_reference().ok()?;
+    doc.get_dictionary(root).ok()
+}
+
+/// The array behind a value: its object (when indirect) and its items.
+fn array_of(doc: &lopdf::Document, object: &Object) -> Option<(Option<ObjectId>, Vec<Object>)> {
+    match object {
+        Object::Array(a) => Some((None, a.clone())),
+        Object::Reference(id) => match doc.get_object(*id).ok()? {
+            Object::Array(a) => Some((Some(*id), a.clone())),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A unique `/T` for a new field.
+fn free_name(doc: &lopdf::Document) -> String {
+    let taken = field_names(doc);
+    (1..)
+        .map(|n| format!("Signature{n}"))
+        .find(|n| !taken.contains(n))
+        .unwrap_or_default()
+}
+
+/// Checks that an existing field may be signed: an empty signature field without constraints.
+fn check_field(doc: &lopdf::Document, id: ObjectId) -> Result<Dictionary, SignError> {
+    let dict = doc.get_dictionary(id).map_err(|_| SignError::NoSuchField)?;
+    // `/FT` may be inherited from a parent.
+    let mut kind = None;
+    let mut at = Some(dict);
+    for _ in 0..16 {
+        let Some(d) = at else { break };
+        if let Ok(Object::Name(n)) = d.get(b"FT") {
+            kind = Some(n.clone());
+            break;
+        }
+        at = d
+            .get(b"Parent")
+            .ok()
+            .and_then(|p| p.as_reference().ok())
+            .and_then(|p| doc.get_dictionary(p).ok());
+    }
+    if kind.as_deref() != Some(b"Sig")
+        || dict.get(b"Subtype").ok().and_then(|s| s.as_name().ok()) != Some(b"Widget".as_slice())
+    {
+        return Err(SignError::NoSuchField);
+    }
+    if dict.get(b"V").is_ok_and(|v| !v.is_null()) {
+        return Err(SignError::FieldSigned);
+    }
+    if dict.has(b"SV") || dict.has(b"Lock") {
+        return Err(SignError::FieldConstraints);
+    }
+    Ok(dict.clone())
+}
+
+/// Builds the update that holds the signature; the CMS is not there yet.
+/// `reserve` is the most bytes of CMS that will be put in.
+pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared, SignError> {
+    if !(1..=3).contains(&spec.certify.unwrap_or(1)) || reserve == 0 {
+        return Err(SignError::Write("a bad request".into()));
+    }
+    let (doc, damaged) = read_document(bytes, None)?;
+    if damaged {
+        return Err(SignError::Damaged);
+    }
+    if doc.encryption_state.is_some() || doc.trailer.has(b"Encrypt") {
+        return Err(SignError::Encrypted);
+    }
+    let scan = scan_document(&doc, bytes, false);
+    if scan.doc_mdp == Some(1) {
+        return Err(SignError::Certified);
+    }
+    if spec.certify.is_some()
+        && (scan.doc_mdp.is_some() || scan.entries.iter().any(|e| e.content != Content::Unsigned))
+    {
+        return Err(SignError::CertifyNotFirst);
+    }
+    let root_id = doc
+        .trailer
+        .get(b"Root")
+        .ok()
+        .and_then(|r| r.as_reference().ok())
+        .ok_or_else(|| SignError::Unreadable("no catalog".into()))?;
+    let mut catalog = doc.get_dictionary(root_id).or_else(refuse)?.clone();
+
+    let mut update = lopdf::Document::new_from_prev(&doc);
+    update.trailer.remove(b"XRefStm");
+    let sig_id = update.new_object_id();
+
+    // The signature dictionary.
+    let mut sig = dictionary! {
+        "Type" => "Sig",
+        "Filter" => "Adobe.PPKLite",
+        "SubFilter" => SUB_FILTER,
+        "ByteRange" => vec![
+            Object::Integer(0),
+            Object::Integer(SENTINELS[0]),
+            Object::Integer(SENTINELS[1]),
+            Object::Integer(SENTINELS[2]),
+        ],
+        "Contents" => Object::String(vec![0; reserve], lopdf::StringFormat::Hexadecimal),
+        "M" => Object::string_literal(pdf_date(spec.time)),
+    };
+    for (key, value) in [
+        ("Name", &spec.name),
+        ("Reason", &spec.reason),
+        ("Location", &spec.location),
+        ("ContactInfo", &spec.contact),
+    ] {
+        if !value.is_empty() {
+            sig.set(key, text(value));
+        }
+    }
+    if let Some(p) = spec.certify {
+        let params = dictionary! { "Type" => "TransformParams", "P" => i64::from(p), "V" => "1.2" };
+        sig.set(
+            "Reference",
+            vec![Object::Dictionary(dictionary! {
+                "Type" => "SigRef",
+                "TransformMethod" => "DocMDP",
+                "TransformParams" => params,
+                "DigestMethod" => "SHA256",
+            })],
+        );
+    }
+    update.set_object(sig_id, sig);
+
+    // The appearance, the same for a new widget and an existing one.
+    let ap_of = |update: &mut lopdf::Document, rect: [f32; 4]| {
+        spec.appearance.as_ref().map(|ap| {
+            let (w, h) = ((rect[2] - rect[0]).abs(), (rect[3] - rect[1]).abs());
+            let mut dict = dictionary! {
+                "Type" => "XObject",
+                "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), w.into(), h.into()],
+            };
+            dict.set("Resources", ap.resources.clone());
+            let id = update.add_object(Stream::new(dict, ap.content.clone()));
+            dictionary! { "N" => id }
+        })
+    };
+
+    // The field and where the form lists it.
+    let mut new_field = None;
+    match &spec.target {
+        Target::New { page, rect } => {
+            let page_id = *doc
+                .get_pages()
+                .get(&(*page as u32 + 1))
+                .ok_or(SignError::NoSuchPage)?;
+            let mut page_dict = doc.get_dictionary(page_id).or_else(refuse)?.clone();
+            let visible = rect.is_some();
+            let rect = rect.unwrap_or([0.0; 4]);
+            let rect = [
+                rect[0].min(rect[2]),
+                rect[1].min(rect[3]),
+                rect[0].max(rect[2]),
+                rect[1].max(rect[3]),
+            ];
+            let mut widget = dictionary! {
+                "Type" => "Annot",
+                "Subtype" => "Widget",
+                "FT" => "Sig",
+                "T" => text(&free_name(&doc)),
+                "Rect" => rect.iter().map(|&v| Object::from(v)).collect::<Vec<_>>(),
+                "F" => 132,
+                "P" => page_id,
+                "V" => sig_id,
+            };
+            if visible && let Some(ap) = ap_of(&mut update, rect) {
+                widget.set("AP", ap);
+            }
+            let field_id = update.add_object(widget);
+            new_field = Some(field_id);
+            // The page lists the widget.
+            match page_dict.get(b"Annots").ok() {
+                None => page_dict.set("Annots", vec![Object::Reference(field_id)]),
+                Some(annots) => {
+                    let (id, mut list) = array_of(&doc, annots)
+                        .ok_or_else(|| SignError::Unreadable("/Annots is not an array".into()))?;
+                    list.push(Object::Reference(field_id));
+                    match id {
+                        Some(id) => update.set_object(id, Object::Array(list)),
+                        None => page_dict.set("Annots", list),
+                    }
+                }
+            }
+            update.set_object(page_id, page_dict);
+        }
+        Target::Field(id) => {
+            let mut field = check_field(&doc, *id)?;
+            field.set("V", sig_id);
+            let rect = field
+                .get(b"Rect")
+                .ok()
+                .and_then(|r| crate::pdf::edit_parse::rectangle(&doc, r))
+                .map(|r| [r.x0, r.y0, r.x1, r.y1]);
+            if let Some(rect) = rect
+                && let Some(ap) = ap_of(&mut update, rect)
+            {
+                field.set("AP", ap);
+            }
+            update.set_object(*id, field);
+        }
+    }
+
+    // The form: `/Fields` and `/SigFlags` (signatures exist, only appending is safe).
+    let mut form = match catalog.get(b"AcroForm").ok() {
+        None => (None, dictionary! { "Fields" => Vec::<Object>::new() }),
+        Some(Object::Reference(id)) => {
+            (Some(*id), doc.get_dictionary(*id).or_else(refuse)?.clone())
+        }
+        Some(Object::Dictionary(d)) => (None, d.clone()),
+        Some(_) => return refuse("/AcroForm is not a dictionary"),
+    };
+    let flags = form
+        .1
+        .get(b"SigFlags")
+        .and_then(|f| f.as_i64())
+        .unwrap_or(0);
+    form.1.set("SigFlags", flags | 3);
+    if let Some(field) = new_field {
+        match form.1.get(b"Fields").ok() {
+            None => form.1.set("Fields", vec![Object::Reference(field)]),
+            Some(fields) => {
+                let (id, mut list) = array_of(&doc, fields)
+                    .ok_or_else(|| SignError::Unreadable("/Fields is not an array".into()))?;
+                list.push(Object::Reference(field));
+                match id {
+                    Some(id) => update.set_object(id, Object::Array(list)),
+                    None => form.1.set("Fields", list),
+                }
+            }
+        }
+    }
+    match form.0 {
+        Some(id) => update.set_object(id, form.1),
+        None => catalog.set("AcroForm", form.1),
+    }
+    if spec.certify.is_some() {
+        let mut perms = match catalog.get(b"Perms").ok() {
+            None => Dictionary::new(),
+            Some(Object::Dictionary(d)) => d.clone(),
+            Some(Object::Reference(id)) => doc.get_dictionary(*id).or_else(refuse)?.clone(),
+            Some(_) => return refuse("/Perms is not a dictionary"),
+        };
+        perms.set("DocMDP", sig_id);
+        catalog.set("Perms", perms);
+    }
+    update.set_object(root_id, catalog);
+
+    // Written on the file; the update starts where the file ends.
+    let update_at = bytes.len();
+    let mut inc = IncrementalDocument::create_from(bytes.to_vec(), doc);
+    inc.new_document = update;
+    let mut out = Vec::with_capacity(bytes.len() + reserve * 2 + 4096);
+    inc.save_to(&mut out)
+        .map_err(|e| SignError::Write(e.to_string()))?;
+    if !out.starts_with(bytes) {
+        return Err(SignError::Write("the file was not kept as it was".into()));
+    }
+    locate(out, update_at, reserve)
+}
+
+/// Finds the placeholders in the update (and only there), each exactly once.
+fn locate(bytes: Vec<u8>, update_at: usize, reserve: usize) -> Result<Prepared, SignError> {
+    let tail = &bytes[update_at..];
+    let once = |needle: &[u8]| -> Result<usize, SignError> {
+        let mut found = tail
+            .windows(needle.len())
+            .enumerate()
+            .filter(|(_, w)| *w == needle)
+            .map(|(i, _)| i);
+        match (found.next(), found.next()) {
+            (Some(at), None) => Ok(update_at + at),
+            _ => Err(SignError::Write("a placeholder is not there once".into())),
+        }
+    };
+    let mut gap = Vec::with_capacity(reserve * 2 + 2);
+    gap.push(b'<');
+    gap.resize(reserve * 2 + 1, b'0');
+    gap.push(b'>');
+    let gap_at = once(&gap)?;
+    let mut range = [0..0, 0..0, 0..0];
+    for (slot, n) in range.iter_mut().zip(SENTINELS) {
+        let at = once(n.to_string().as_bytes())?;
+        *slot = at..at + WIDTH;
+    }
+    Ok(Prepared {
+        gap: gap_at..gap_at + gap.len(),
+        range,
+        update_at,
+        bytes,
+    })
+}
+
+/// Sets the range, signs and puts the CMS into the gap.
+pub fn seal(prepared: Prepared, signer: &dyn Signer) -> Result<Vec<u8>, SignError> {
+    let Prepared {
+        mut bytes,
+        gap,
+        range,
+        ..
+    } = prepared;
+    let len = bytes.len();
+    if len >= 10usize.pow(WIDTH as u32) {
+        return Err(SignError::TooLarge);
+    }
+    // The range covers everything but the gap.
+    for (slot, value) in range.iter().zip([gap.start, gap.end, len - gap.end]) {
+        let digits = format!("{value:<WIDTH$}");
+        bytes[slot.clone()].copy_from_slice(digits.as_bytes());
+    }
+    let cms = signer.sign([&bytes[..gap.start], &bytes[gap.end..]])?;
+    let room = (gap.len() - 2) / 2;
+    if cms.is_empty() || cms.len() > room {
+        return Err(SignError::TooSmall {
+            needed: cms.len(),
+            reserved: room,
+        });
+    }
+    for (i, byte) in cms.iter().enumerate() {
+        let at = gap.start + 1 + 2 * i;
+        bytes[at..at + 2].copy_from_slice(format!("{byte:02X}").as_bytes());
+    }
+    Ok(bytes)
+}
