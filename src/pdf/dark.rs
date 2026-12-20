@@ -210,6 +210,16 @@ pub fn invert_lightness(rgba: &mut [u8], width: u32, keep: &[PixelRect]) {
 /// paper" for the pixel to count as bare.
 const BARE_TOLERANCE: u16 = 6;
 
+/// Whether the pixel `page` shows just the picture pixel `image` (RGBA) over white paper.
+#[inline]
+pub fn is_bare(page: &[u8], image: &[u8]) -> bool {
+    let own = u16::from(image[3]);
+    (0..3).all(|c| {
+        let expected = (own * u16::from(image[c]) + (255 - own) * 255 + 127) / 255;
+        u16::from(page[c]).abs_diff(expected) <= BARE_TOLERANCE
+    })
+}
+
 /// Night reading with the pictures kept (issue #177). `rgba` is the page as it looks on paper,
 /// `image` the pictures drawn alone on a transparent background (same size, straight alpha),
 /// `alpha` optionally the alpha of the pictures with the white background taken away (never more
@@ -239,10 +249,7 @@ pub fn compose_kept(rgba: &mut [u8], image: &[u8], alpha: Option<&[u8]>) {
             continue;
         }
         let a = alpha.map_or(own, |al| u16::from(al[i]));
-        let bare = (0..3).all(|c| {
-            let expected = (own * u16::from(im[c]) + (255 - own) * 255 + 127) / 255;
-            u16::from(key[c]).abs_diff(expected) <= BARE_TOLERANCE
-        });
+        let bare = is_bare(&key, im);
         for c in 0..3 {
             px[c] = if bare {
                 ((a * u16::from(im[c]) + 127) / 255) as u8

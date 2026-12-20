@@ -40,6 +40,17 @@ fn photo_strip() -> Vec<[u8; 3]> {
         .collect()
 }
 
+/// A photo with white paper at its left and right.
+fn photo_on_paper() -> Vec<[u8; 3]> {
+    let mut strip = photo_strip();
+    for (i, p) in strip.iter_mut().enumerate() {
+        if !(8..SW - 8).contains(&(i % SW)) {
+            *p = [255; 3];
+        }
+    }
+    strip
+}
+
 /// The page 300 x 400 with strips stacked from y = 340 down (one `Do` per strip, objects 5..).
 /// `gap` is left between them in points.
 fn strips_page(strips: &[Vec<[u8; 3]>], gap: usize) -> String {
@@ -97,31 +108,98 @@ fn same_picture(a: &Bitmap, b: &Bitmap) -> (usize, usize) {
     (differ, (a.width * a.height) as usize)
 }
 
-/// Text, photo, text: the three strips are kept together, and the page looks as the one picture
-/// does, seams included, at several zooms.
+/// Text, photo, text on white paper: the paper is dark over the whole scan, the photo looks as in
+/// the one picture, and the text strips are inverted, so their text can be read (kept, it would
+/// be black on the dark paper).
 #[test]
-fn strips_with_a_photo_are_kept_as_one_picture() {
+fn strips_on_white_paper_have_dark_paper_and_readable_text() {
     let _engine = lock_engine();
     let strips = vec![text_strip(), photo_strip(), text_strip()];
     let Some(mut strip_rig) = open_rig("strips", &strips_page(&strips, 0)) else {
         return;
     };
     let mut one_rig = open_rig("strips_one", &one_picture_page(&strips)).unwrap();
+    for zoom in [1usize, 2] {
+        let size = (300 * zoom as u32, 400 * zoom as u32);
+        let a = strip_rig.whole(size, Dark::KeepImages);
+        let b = one_rig.whole(size, Dark::KeepImages);
+        for k in [0, 2] {
+            let (x, y) = mark_of(k, 0);
+            let c = px(&a, x * zoom, y * zoom);
+            assert!(is_bright(c), "the text of strip {k} is readable: {c:?}");
+            let c = px(&a, (x + SCALE) * zoom, y * zoom);
+            assert!(is_dark(c), "the paper of strip {k} is dark: {c:?}");
+        }
+        // The photo, without the rows at the seams.
+        let top = 400 - 340;
+        for y in (top + 3) * zoom..(top + SH * SCALE - 3) * zoom {
+            for x in 53 * zoom..(47 + SW * SCALE) * zoom {
+                let (p, q) = (px(&a, x, y), px(&b, x, y));
+                assert!(near(p, q, 24), "photo at {x}, {y}: {p:?} {q:?}");
+            }
+        }
+    }
+}
+
+/// Strips that overlap by a fraction of a point: the white paper of the text strip drawn last
+/// leaves no line on the photo above it.
+#[test]
+fn overlapping_strips_leave_no_white_line() {
+    let _engine = lock_engine();
+    let (w, h) = (SW * SCALE, SH * SCALE);
+    let mut white_top = text_strip();
+    white_top[..SW * 4].fill([255; 3]);
+    let objects = vec![
+        rgb_image(5, SW, SH, &photo_on_paper(), None),
+        rgb_image(6, SW, SH, &white_top, None),
+    ];
+    let doc = pdf(
+        "0 0 300 400",
+        "",
+        "/XObject<</Im0 5 0 R/Im1 6 0 R>>",
+        &format!("q {w} 0 0 {h} 50 300 cm /Im0 Do Q q {w} 0 0 {h}.3 50 252 cm /Im1 Do Q"),
+        &objects,
+    );
+    let Some(mut rig) = open_rig("strips_overlap", &doc) else {
+        return;
+    };
+    for zoom in [1usize, 2, 3] {
+        let b = rig.whole((300 * zoom as u32, 400 * zoom as u32), Dark::KeepImages);
+        for y in 97 * zoom..103 * zoom {
+            let c = px(&b, 150 * zoom, y);
+            assert!(
+                c[..3].iter().any(|&v| v < 200),
+                "white at {y} ({zoom}): {c:?}"
+            );
+        }
+    }
+}
+
+/// The same on grey paper, which cannot be told from the picture: the scan is kept as a whole, with
+/// its paper, as the one picture is. Judged one by one the text strips would be dark bands.
+#[test]
+fn strips_on_grey_paper_are_kept_as_one_picture() {
+    let _engine = lock_engine();
+    let grey = |strip: Vec<[u8; 3]>| -> Vec<[u8; 3]> {
+        strip.into_iter().map(|p| p.map(|c| c.min(240))).collect()
+    };
+    let strips = vec![grey(text_strip()), photo_strip(), grey(text_strip())];
+    let Some(mut strip_rig) = open_rig("strips_grey", &strips_page(&strips, 0)) else {
+        return;
+    };
+    let mut one_rig = open_rig("strips_grey_one", &one_picture_page(&strips)).unwrap();
     for (w, h) in [(300, 400), (450, 600), (377, 503)] {
         let a = strip_rig.whole((w, h), Dark::KeepImages);
         let b = one_rig.whole((w, h), Dark::KeepImages);
-        let zoom = w as f32 / 300.0;
-        for k in [0, 2] {
-            let (x, y) = mark_of(k, 0);
-            let c = px(&a, (x as f32 * zoom) as usize, (y as f32 * zoom) as usize);
-            assert!(is_dark(c), "text strip {k} is kept ({w}): {c:?}");
+        if w == 300 {
+            for k in [0, 2] {
+                let (x, y) = mark_of(k, 0);
+                assert!(is_dark(px(&a, x, y)), "text strip {k} is kept");
+                assert!(is_bright(px(&a, x + SCALE, y)), "with its paper {k}");
+            }
         }
         let (differ, total) = same_picture(&a, &b);
-        // Only the resampling of the marks may differ (under 1 %; a wrong strip is 12 %).
-        assert!(
-            differ * 100 < total,
-            "{w}: {differ} of {total} pixels differ from the one picture"
-        );
+        assert!(differ * 100 < total, "{w}: {differ} of {total} differ");
     }
 }
 

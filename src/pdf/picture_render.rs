@@ -12,7 +12,7 @@ use pdfium_render::prelude::*;
 
 use super::{
     RenderSpec,
-    dark::PixelRect,
+    dark::{self, PixelRect},
     pdfium::page_config,
     picture_kind::{self, Kind},
     pictures::{self, Paper, Picture, PictureBox},
@@ -264,6 +264,9 @@ pub(super) struct Decided {
     /// No transparency of its own.
     pub(super) opaque: bool,
     pub(super) paper: Option<Paper>,
+    /// The members of a kept group with dark paper that are text only: they are inverted, which
+    /// gives the same dark paper and text that can be read (#179).
+    pub(super) inverted: Vec<usize>,
 }
 
 /// A picture drawn on its own at a fixed size, whatever the zoom: the bitmap and the conversion
@@ -306,6 +309,12 @@ fn draw_picture(page: &PdfPage, b: &PictureBox) -> Option<Drawn> {
     })
 }
 
+fn kind_of(drawn: &Drawn) -> Kind {
+    let (small, _, _) =
+        picture_kind::reduce(&drawn.rgba, drawn.w, drawn.h, picture_kind::SMALL_SIDE);
+    picture_kind::classify(&drawn.rgba, &small)
+}
+
 /// Draws every group of pictures alone and decides what to do with it. `images` are the paths
 /// of the pictures in drawing order and `boxes` their boxes; `groups` (`pictures::group_boxes`)
 /// are lists of indices into them. A group of strips of one scan is drawn together over its
@@ -340,12 +349,11 @@ pub(super) fn classify_all(
                 kind: Kind::Flat,
                 opaque: false,
                 paper: None,
+                inverted: Vec::new(),
             });
             continue;
         };
-        let (small, _, _) =
-            picture_kind::reduce(&drawn.rgba, drawn.w, drawn.h, picture_kind::SMALL_SIDE);
-        let kind = picture_kind::classify(&drawn.rgba, &small);
+        let kind = kind_of(&drawn);
         let opaque = picture_kind::is_opaque(&drawn.rgba);
         // The white background connected to the edge of the WHOLE joined picture: the edges
         // between the strips are inside the bitmap, so they are no edges of the mask.
@@ -357,10 +365,24 @@ pub(super) fn classify_all(
                 to_mask: drawn.to_pixels,
                 owner: true,
             });
+        // The paper of the whole scan turns dark, and black text kept on it could not be read. A
+        // strip that is only text is inverted then: its paper is dark as well, so no edge shows.
+        let mut inverted = Vec::new();
+        if members.len() > 1 && paper.is_some() {
+            for &i in members {
+                if !isolation.show_only(&[i]) {
+                    return None;
+                }
+                if draw_picture(page, &boxes[i]).is_none_or(|d| kind_of(&d) == Kind::Flat) {
+                    inverted.push(i);
+                }
+            }
+        }
         out.push(Decided {
             kind,
             opaque,
             paper,
+            inverted,
         });
     }
     Some(out)
@@ -418,4 +440,27 @@ pub(super) fn paper_alpha(
         }
     }
     Some(alpha)
+}
+
+/// Takes the kept pictures (`image`, their `alpha`) away where an inverted strip of the same scan
+/// (its box `rect` of a tile of `size`) is drawn over them: strips overlap by a rounding error,
+/// and PDFium draws them on whole pixels. The white paper of the strip would be taken for
+/// something drawn over the picture and stay white. Where the page (`rgba`) still shows the
+/// picture nothing changes.
+pub(super) fn cover(
+    alpha: &mut [u8],
+    rgba: &[u8],
+    image: &[u8],
+    size: (u32, u32),
+    rect: PixelRect,
+) {
+    for y in rect.y0.saturating_sub(EDGE_REACH)..(rect.y1 + EDGE_REACH).min(size.1) {
+        for x in rect.x0.saturating_sub(EDGE_REACH)..(rect.x1 + EDGE_REACH).min(size.0) {
+            let i = (y * size.0 + x) as usize;
+            let (page, own) = (&rgba[i * 4..i * 4 + 3], &image[i * 4..i * 4 + 4]);
+            if own[3] > 0 && !dark::is_bare(page, own) {
+                alpha[i] = 0;
+            }
+        }
+    }
 }

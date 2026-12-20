@@ -86,6 +86,9 @@ pub(super) struct Picture {
     /// otherwise its box is kept as it is (the behaviour before #177).
     pub(super) exact: bool,
     pub(super) paper: Option<Paper>,
+    /// A text strip of a scan whose other strips are kept (#179): inverted, and where it overlaps
+    /// them by a rounding error it wins, or its white paper would stay there as a line.
+    pub(super) seam: bool,
 }
 
 impl Picture {
@@ -189,6 +192,7 @@ pub(super) fn pictures_of(page: &PdfPage) -> Vec<Picture> {
             keep: true,
             exact: false,
             paper: None,
+            seam: false,
         })
         .collect();
     let Some(decided) = decided else { return out };
@@ -202,13 +206,15 @@ pub(super) fn pictures_of(page: &PdfPage) -> Vec<Picture> {
         if keep && d.opaque && drawn_over(&area, seq, &strokes) {
             keep = false;
         }
-        for (n, &i) in members.iter().enumerate() {
+        let mut owner = true;
+        for &i in members {
             let picture = &mut out[i];
             picture.exact = true;
-            picture.keep = keep;
-            if keep && d.opaque {
+            picture.seam = keep && d.inverted.contains(&i);
+            picture.keep = keep && !picture.seam;
+            if picture.keep && d.opaque {
                 picture.paper = d.paper.clone().map(|mut p| {
-                    p.owner = n == 0;
+                    p.owner = std::mem::take(&mut owner);
                     p
                 });
             }
@@ -494,7 +500,13 @@ pub(super) fn dark_tile(
     if here.iter().all(|(p, _)| p.exact) {
         let paths: Vec<&[u32]> = here.iter().map(|(p, _)| p.path.as_slice()).collect();
         if let Some(image) = picture_render::render_kept(page, spec, &paths) {
-            let alpha = picture_render::paper_alpha(page, spec, &image, &here);
+            let mut alpha = picture_render::paper_alpha(page, spec, &image, &here);
+            if let Some(alpha) = &mut alpha {
+                let seams = pictures.iter().filter(|p| p.seam);
+                for r in seams.filter_map(|p| tile_rect(page, spec, &p.bounds)) {
+                    picture_render::cover(alpha, rgba, &image, (t.w, t.h), r);
+                }
+            }
             dark::compose_kept(rgba, &image, alpha.as_deref());
             return;
         }
@@ -541,6 +553,7 @@ mod tests {
             keep: true,
             exact: true,
             paper: None,
+            seam: false,
         };
         vec![one; n]
     }
