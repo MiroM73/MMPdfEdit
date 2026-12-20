@@ -503,12 +503,15 @@ pub fn annotation(
             let unturned = flags & NO_ROTATE == 0 || geometry.rotate == Rotation::default();
             match stamp_ap::read(doc, dict).filter(|_| unturned) {
                 Some((opacity, appearance)) => {
+                    let (angle, rect) =
+                        stamp_ap::read_turn(doc, dict, shown_at(geometry, rect, flags));
                     let stamp = Stamp {
                         page,
-                        rect: shown_at(geometry, rect, flags),
+                        rect,
                         opacity,
                         comment: comment(),
                         look: StampLook::Kept(appearance),
+                        angle,
                     };
                     (Annot::Stamp(stamp), Access::Full)
                 }

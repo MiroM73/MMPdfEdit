@@ -572,3 +572,45 @@ fn looking_into_a_box_changes_nothing() {
 mod comment_tests;
 #[path = "editing_tests_pages.rs"]
 mod page_tests;
+
+/// #132: a stamp is turned by one change that can be undone and redone; the same angle is none.
+#[test]
+fn turning_the_picked_stamp_is_one_undoable_step() {
+    use crate::pdf::picture::EncodedImage;
+    use crate::pdf::stamp::StampLook;
+    use crate::tools::stamps::StampChoice;
+    let (mut edit, mut session) = ready();
+    let pixels = vec![200u8, 0, 0, 255];
+    let image = Arc::new(EncodedImage::from_pixels(1, 1, 4, pixels, 0).unwrap());
+    let choice = StampChoice {
+        look: StampLook::Image(image),
+        natural: (60.0, 30.0),
+        opacity: 1.0,
+        angle: 0.0,
+    };
+    edit.place_stamp(0, (150.0, 100.0), PAGE, choice);
+    run(&mut edit, &mut session);
+    let key = edit.picked_stamp().expect("the new stamp stays picked").0;
+    assert_eq!(edit.picked_stamp().unwrap().1.angle, 0.0);
+
+    edit.turn_stamp(key, 0.0, PAGE);
+    assert!(edit.take_outbox(|_| None).is_empty());
+    edit.turn_stamp(key, 390.0, PAGE);
+    run(&mut edit, &mut session);
+    assert_eq!(edit.picked_stamp().unwrap().1.angle, 30.0);
+    // Turned near the edge it is moved just so far that it stays on the page.
+    edit.turn_stamp(key, 90.0, PAGE);
+    run(&mut edit, &mut session);
+    let b = edit.picked_stamp().unwrap().1.bounds();
+    assert!(b.x0 >= 0.0 && b.y0 >= 0.0 && b.x1 <= PAGE.width && b.y1 <= PAGE.height);
+
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(edit.picked_stamp().unwrap().1.angle, 30.0);
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(edit.picked_stamp().unwrap().1.angle, 0.0);
+    edit.redo();
+    run(&mut edit, &mut session);
+    assert_eq!(edit.picked_stamp().unwrap().1.angle, 30.0);
+}

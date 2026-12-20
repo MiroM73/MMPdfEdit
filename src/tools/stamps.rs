@@ -13,11 +13,14 @@ const HANDLE: f32 = 4.0;
 const REACH: f32 = 6.0;
 
 /// The stamp a click places.
+#[derive(Clone)]
 pub struct StampChoice {
     pub look: StampLook,
     /// The size it has on paper when not resized.
     pub natural: (f32, f32),
     pub opacity: f32,
+    /// Degrees clockwise.
+    pub angle: f32,
 }
 
 #[derive(Default)]
@@ -68,14 +71,8 @@ impl Tool for StampTool {
                 if ctx.edit.hit_comment(p.page, p.x, p.y).is_some() {
                     ctx.edit.pick_at(p.page, p.x, p.y);
                 } else if let (Some(choice), Some(&size)) = (ctx.stamp, ctx.pages.get(p.page)) {
-                    ctx.edit.place_stamp(
-                        p.page,
-                        (p.x, p.y),
-                        size,
-                        choice.natural,
-                        choice.look.clone(),
-                        choice.opacity,
-                    );
+                    ctx.edit
+                        .place_stamp(p.page, (p.x, p.y), size, choice.clone());
                 }
             }
             PointerKind::DoubleClick => {
@@ -111,14 +108,13 @@ impl Tool for StampTool {
         };
         let page = stamp.page;
         let corner = |x, y| to_screen(PagePos { page, x, y });
-        let r = stamp.rect;
-        if let (Some(min), Some(max)) = (corner(r.x0, r.y0), corner(r.x1, r.y1)) {
-            painter.rect_stroke(
-                Rect::from_two_pos(min, max),
-                0.0,
+        // The frame of the turned stamp: its corners in order round it.
+        let [a, b, c, d] = stamp.handles().map(|(_, (x, y))| corner(x, y));
+        if let (Some(a), Some(b), Some(c), Some(d)) = (a, b, c, d) {
+            painter.add(egui::Shape::closed_line(
+                vec![a, b, d, c],
                 Stroke::new(1.0, accent),
-                egui::StrokeKind::Middle,
-            );
+            ));
         }
         for (_, (x, y)) in stamp.handles() {
             if let Some(at) = corner(x, y) {

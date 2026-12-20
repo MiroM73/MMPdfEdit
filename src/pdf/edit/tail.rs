@@ -199,13 +199,25 @@ impl EditSession {
                     shape_dictionary(entry, shape, page, ap, rect)
                 }
                 Annot::Stamp(stamp) => {
-                    let rect = page.geometry.rect_to_user(stamp.rect);
+                    // What is turned fills the box that holds it.
+                    let rect = page.geometry.rect_to_user(stamp.bounds());
                     let font = match &stamp.look {
                         StampLook::Text { font, .. } => Some((&self.fonts[font], &fonts[font])),
                         _ => None,
                     };
-                    let ap =
-                        stamp_ap::appearance(&mut update, stamp, page.geometry, font, &mut images);
+                    let original = match &entry.original {
+                        Some(Annot::Stamp(o)) => Some(o),
+                        _ => None,
+                    };
+                    let ap = stamp_ap::appearance(
+                        &mut update,
+                        self.inc.get_prev_documents(),
+                        stamp,
+                        original,
+                        page.geometry,
+                        font,
+                        &mut images,
+                    );
                     stamp_dictionary(entry, stamp, page, ap, rect)
                 }
                 Annot::Attachment(file) => {

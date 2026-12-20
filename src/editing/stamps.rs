@@ -6,7 +6,8 @@ use crate::pdf::PageSize;
 use crate::pdf::annot::{Access, Annot};
 use crate::pdf::edit::AnnotKey;
 use crate::pdf::shape::{Grab, Point};
-use crate::pdf::stamp::{Stamp, StampLook, placed};
+use crate::pdf::stamp::{Stamp, normalised, placed, same_angle};
+use crate::tools::stamps::StampChoice;
 
 /// A stamp under the pointer while the button is down.
 #[derive(Clone, Debug)]
@@ -103,23 +104,38 @@ impl DocEdit {
         self.stamping.as_ref().map(|s| &s.now)
     }
 
-    /// A new stamp of `natural` size centred at a point of a page of `size`.
-    pub fn place_stamp(
-        &mut self,
-        page: usize,
-        at: Point,
-        size: PageSize,
-        natural: (f32, f32),
-        look: StampLook,
-        opacity: f32,
-    ) {
+    /// The picked stamp turned to `angle` about its middle, on a page of `size`: one change. The
+    /// turned stamp is moved only as far as it takes to keep it on the page.
+    pub fn turn_stamp(&mut self, key: AnnotKey, angle: f32, size: PageSize) {
+        let Some((stamp, true)) = self.stamp(key) else {
+            return;
+        };
+        if !stamp.can_turn() || same_angle(stamp.angle, angle) {
+            return;
+        }
+        let mut after = stamp.clone();
+        after.angle = normalised(angle);
+        let b = after.bounds();
+        let dx = 0.0f32.min(size.width - b.x1).max(-b.x0);
+        let dy = 0.0f32.min(size.height - b.y1).max(-b.y0);
+        after.rect.x0 += dx;
+        after.rect.x1 += dx;
+        after.rect.y0 += dy;
+        after.rect.y1 += dy;
+        self.change(Some(key), Some(Annot::Stamp(after)));
+    }
+
+    /// A new stamp of the chosen kind (of its natural size) centred at a point of a page of `size`.
+    pub fn place_stamp(&mut self, page: usize, at: Point, size: PageSize, choice: StampChoice) {
+        let angle = normalised(choice.angle);
         self.pick(None);
         self.add(vec![Annot::Stamp(Stamp {
             page,
-            rect: placed(natural, at, (size.width, size.height)),
-            opacity,
+            rect: placed(choice.natural, angle, at, (size.width, size.height)),
+            opacity: choice.opacity,
             comment: String::new(),
-            look,
+            look: choice.look,
+            angle,
         })]);
     }
 }

@@ -537,6 +537,8 @@ mod callout_tests;
 mod exchange_tests;
 #[path = "edit_shapes_tests.rs"]
 mod shapes_tests;
+#[path = "stamp_turn_tests.rs"]
+mod stamp_turns;
 #[path = "stamp_tests.rs"]
 mod stamps;
 #[path = "edit_textrect_tests.rs"]

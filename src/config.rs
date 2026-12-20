@@ -263,6 +263,8 @@ pub struct Config {
     pub stamp_dated: bool,
     /// How opaque new stamps are (0 to 1).
     pub stamp_opacity: f32,
+    /// How far new stamps are turned clockwise (degrees, #132).
+    pub stamp_angle: f32,
     /// A PNG or a pasted picture with a longer side (pixels) is made smaller before it is put
     /// into a document; 0 = never. A JPEG goes in as it is.
     pub stamp_max_px: u32,
@@ -461,6 +463,7 @@ impl Default for Config {
             stamp_window: ToolWindowState::default(),
             stamp_dated: true,
             stamp_opacity: 1.0,
+            stamp_angle: 0.0,
             stamp_max_px: 2000,
             print_window: ToolWindowState::default(),
             insert_window: ToolWindowState::default(),
@@ -675,6 +678,13 @@ mod tests {
     #[test]
     fn new_settings_have_defaults_in_an_old_file() {
         let c = Config::parse(r#"{ "theme": "dark" }"#).unwrap();
+        assert_eq!(c.stamp_angle, 0.0);
+        assert_eq!(
+            Config::parse(r#"{ "stamp_angle": 45 }"#)
+                .unwrap()
+                .stamp_angle,
+            45.0
+        );
         assert!(c.restore_session && c.single_instance && c.recent_files.is_empty());
         assert!(c.recovery);
     }

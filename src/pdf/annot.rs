@@ -473,7 +473,7 @@ impl Annot {
             Self::Attachment(file) => file.rect,
             Self::Note(note) => note.rect,
             Self::Shape(shape) => shape.bounds(),
-            Self::Stamp(stamp) => stamp.rect,
+            Self::Stamp(stamp) => stamp.bounds(),
             Self::Other(other) => other.rect,
             Self::Field(field) => field.rect,
             Self::Link(link) => link.rect,

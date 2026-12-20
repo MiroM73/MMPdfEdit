@@ -8,7 +8,7 @@ use std::sync::mpsc::{Receiver, channel};
 use crate::app::*;
 use crate::config::Config;
 use crate::pdf::picture::{EncodedImage, PictureError};
-use crate::pdf::stamp::{StampLook, picture_size, text_layout};
+use crate::pdf::stamp::{StampLook, normalised, picture_size, same_angle, text_layout};
 use crate::tools::stamps::StampChoice;
 
 /// The text stamps: the key of the label and its colour.
@@ -51,6 +51,8 @@ pub(in crate::app) struct StampState {
     reading: Option<Receiver<Read>>,
     /// The pictures of the stamps folder (read when the window opens).
     library: Vec<(String, PathBuf)>,
+    /// The angle being dragged or typed in the bar; it is applied when the edit ends.
+    angle_edit: Option<f32>,
 }
 
 impl Default for StampState {
@@ -60,6 +62,7 @@ impl Default for StampState {
             chosen: None,
             reading: None,
             library: Vec::new(),
+            angle_edit: None,
         }
     }
 }
@@ -159,11 +162,13 @@ impl App {
             return None;
         }
         let opacity = self.cfg.stamp_opacity.clamp(0.05, 1.0);
+        let angle = normalised(self.cfg.stamp_angle);
         match self.stamps.chosen.as_ref()? {
             Chosen::Picture { image, .. } => Some(StampChoice {
                 look: StampLook::Image(image.clone()),
                 natural: picture_size(image.shown_size()),
                 opacity,
+                angle,
             }),
             Chosen::Text(index) => {
                 let (key, color) = *BUILT_IN.get(*index)?;
@@ -187,6 +192,7 @@ impl App {
                     },
                     natural: (layout.width, layout.height),
                     opacity,
+                    angle,
                 })
             }
         }
@@ -261,14 +267,13 @@ impl App {
                         return;
                     };
                     let at = centre.map_or((size.width / 2.0, size.height / 2.0), |c| (c.x, c.y));
-                    doc.edit.place_stamp(
-                        page,
-                        at,
-                        size,
-                        picture_size(image.shown_size()),
-                        StampLook::Image(image),
+                    let choice = StampChoice {
+                        natural: picture_size(image.shown_size()),
+                        look: StampLook::Image(image),
                         opacity,
-                    );
+                        angle: 0.0,
+                    };
+                    doc.edit.place_stamp(page, at, size, choice);
                 }
             }
         }
@@ -293,6 +298,8 @@ impl App {
                     }
                 });
             ui.separator();
+            self.angle_controls(ui);
+            ui.separator();
             ui.checkbox(&mut self.cfg.stamp_dated, t!("stamp.dated"));
             ui.separator();
             let name = match &self.stamps.chosen {
@@ -308,6 +315,73 @@ impl App {
             });
         });
         self.cfg_dirty |= before != (self.cfg.stamp_opacity, self.cfg.stamp_dated);
+    }
+
+    /// The rotation: a value in whole degrees and the steps of 15. It is the angle of the next
+    /// stamp and, while one is picked, turns that one (one undo step per edit).
+    fn angle_controls(&mut self, ui: &mut egui::Ui) {
+        let picked = self
+            .doc()
+            .and_then(|d| d.edit.picked_stamp())
+            .map(|(_, s)| (s.angle, s.can_turn()));
+        let current = picked.map_or(self.cfg.stamp_angle, |(angle, _)| angle);
+        let mut shown = self.stamps.angle_edit.unwrap_or(current);
+        let mut commit = None;
+        ui.add_enabled_ui(picked.is_none_or(|(_, can)| can), |ui| {
+            ui.label(t!("stamp.angle"))
+                .on_hover_text(t!("stamp.angle.tip"));
+            let value = ui.add(
+                egui::DragValue::new(&mut shown)
+                    .speed(1.0)
+                    .fixed_decimals(0)
+                    .suffix("°"),
+            );
+            if value.changed() {
+                self.stamps.angle_edit = Some(shown);
+            }
+            if (value.drag_stopped() || value.lost_focus())
+                && let Some(edited) = self.stamps.angle_edit.take()
+            {
+                commit = Some(edited.round());
+            }
+            let steps = (0..24).map(|i| i as f32 * 15.0);
+            egui::ComboBox::from_id_salt("stamp.angle")
+                .selected_text("")
+                .width(uizoom::px(ui.ctx(), 24.0))
+                .show_ui(ui, |ui| {
+                    for step in steps {
+                        let chosen = same_angle(step, current);
+                        if ui.selectable_label(chosen, format!("{step:.0}°")).clicked() {
+                            commit = Some(step);
+                        }
+                    }
+                });
+            if ui.small_button("-15°").clicked() {
+                commit = Some(current - 15.0);
+            }
+            if ui.small_button("+15°").clicked() {
+                commit = Some(current + 15.0);
+            }
+        });
+        if let Some(angle) = commit {
+            self.turn_stamps(normalised(angle));
+        }
+    }
+
+    /// Sets the angle of the next stamps and turns the picked one.
+    fn turn_stamps(&mut self, angle: f32) {
+        self.stamps.angle_edit = None;
+        if !same_angle(self.cfg.stamp_angle, angle) {
+            self.cfg.stamp_angle = angle;
+            self.cfg_dirty = true;
+        }
+        if !self.printing_active()
+            && let Some(doc) = self.doc_mut()
+            && let Some((key, page)) = doc.edit.picked_stamp().map(|(k, s)| (k, s.page))
+            && let Some(&size) = doc.pages.get(page)
+        {
+            doc.edit.turn_stamp(key, angle, size);
+        }
     }
 
     fn stamps_window(&mut self, ctx: &egui::Context) {

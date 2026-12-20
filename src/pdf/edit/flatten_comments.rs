@@ -9,6 +9,7 @@ use super::EditError;
 use super::pages::inherited_raw;
 use crate::pdf::appearance::number;
 use crate::pdf::edit_parse as parse;
+use crate::pdf::stamp_ap;
 
 const HIDDEN: i64 = 2;
 const NO_ROTATE: i64 = 16;
@@ -51,26 +52,8 @@ fn appearance(doc: &Document, annot: &Dictionary) -> Option<ObjectId> {
 /// The matrix that puts the form `form` into `rect` (PDF 1.7, 12.5.5): its box as its `/Matrix`
 /// shows it is stretched to the rectangle of the annotation.
 fn placement(doc: &Document, form: ObjectId, rect: [f32; 4]) -> Option<[f32; 6]> {
-    let dict = &doc.get_object(form).ok()?.as_stream().ok()?.dict;
-    let [x0, y0, x1, y1]: [f32; 4] = parse::get(doc, dict, b"BBox")
-        .and_then(|o| parse::numbers(doc, o))?
-        .try_into()
-        .ok()?;
-    let [a, b, c, d, e, f]: [f32; 6] = parse::get(doc, dict, b"Matrix")
-        .and_then(|o| parse::numbers(doc, o))
-        .and_then(|m| m.try_into().ok())
-        .unwrap_or([1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
-    let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
-        .map(|(x, y)| (a * x + c * y + e, b * x + d * y + f));
-    let low = |v: fn(&(f32, f32)) -> f32| corners.iter().map(v).fold(f32::MAX, f32::min);
-    let high = |v: fn(&(f32, f32)) -> f32| corners.iter().map(v).fold(f32::MIN, f32::max);
-    let (left, bottom) = (low(|p| p.0), low(|p| p.1));
-    let (width, height) = (high(|p| p.0) - left, high(|p| p.1) - bottom);
-    if width <= 0.0 || height <= 0.0 {
-        return None;
-    }
-    let (sx, sy) = ((rect[2] - rect[0]) / width, (rect[3] - rect[1]) / height);
-    Some([sx, 0.0, 0.0, sy, rect[0] - left * sx, rect[1] - bottom * sy])
+    let (bbox, matrix) = stamp_ap::form_geometry(doc, form)?;
+    stamp_ap::fit_form(bbox, matrix, rect)
 }
 
 /// The turn of an annotation that stays upright on a page turned by `rotate` degrees: around its

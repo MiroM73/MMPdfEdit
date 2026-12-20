@@ -13,6 +13,7 @@ fn stamp(rect: TextRect, look: StampLook) -> Annot {
         opacity: 1.0,
         comment: String::new(),
         look,
+        angle: 0.0,
     })
 }
 
