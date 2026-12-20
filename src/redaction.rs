@@ -293,7 +293,11 @@ fn under(geometry: &PageGeometry, text: &PageText, areas: &[UserRect]) -> Vec<us
 fn covering(geometry: &PageGeometry, text: &PageText, areas: &[UserRect]) -> Vec<UserRect> {
     let mut all = areas.to_vec();
     let met = under(geometry, text, areas);
-    for run in met.chunk_by(|a, b| a + 1 == *b) {
+    // A space has no box of its own. A gap there would show how long the words were.
+    let beside = |a: usize, b: usize| {
+        a + 1 == b || (a + 2 == b && matches!(text.chars[a + 1].ch, ' ' | '\u{a0}'))
+    };
+    for run in met.chunk_by(|&a, &b| beside(a, b)) {
         let (Some(&first), Some(&last)) = (run.first(), run.last()) else {
             continue;
         };
@@ -469,7 +473,9 @@ impl<E: Eyes> Work<'_, E> {
             .iter()
             .map(|page| (*page, self.areas[page].clone()))
             .collect();
-        let done = edit::apply(&self.file, self.password(), &areas, rasters)?;
+        // Every page that was drawn becomes its picture, also one only the engine objects to.
+        let forced = rasters.keys().copied().collect();
+        let done = edit::apply_forced(&self.file, self.password(), &areas, rasters, &forced)?;
         self.removed = sum(self.removed, done.removed);
         self.file = Arc::new(done.bytes);
         Ok(())
@@ -573,8 +579,6 @@ fn perform(
             let list = covering(&plan.pages[page], &text, &work.areas[page]);
             work.areas.insert(*page, list);
         }
-        let forced = edit::force_picture(&work.file, password, &left)?;
-        work.file = Arc::new(forced);
         work.redact(&[], &left)?;
         let left = work.left()?;
         if !left.is_empty() {

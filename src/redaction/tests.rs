@@ -509,3 +509,45 @@ fn the_texts_under_the_marks() {
     // The second one has too few letters to say anything.
     assert_eq!(found.into_iter().collect::<Vec<_>>(), ["jana nová,"]);
 }
+
+#[test]
+fn the_box_over_two_words_has_no_gap() {
+    let c = |ch: char, x: f32| TextChar {
+        ch,
+        rect: if ch == ' ' {
+            TextRect::default()
+        } else {
+            TextRect {
+                x0: x,
+                y0: 100.0,
+                x1: x + 10.0,
+                y1: 112.0,
+            }
+        },
+        dir: TextDir::default(),
+    };
+    let text = PageText {
+        chars: vec![c('a', 0.0), c('b', 10.0), c(' ', 20.0), c('d', 24.0)],
+    };
+    let geometry = PageGeometry {
+        visible: UserRect {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 200.0,
+            y1: 200.0,
+        },
+        rotate: Default::default(),
+    };
+    // A mark lower than the line, over both words.
+    let mark = geometry.rect_to_user(TextRect {
+        x0: 10.0,
+        y0: 104.0,
+        x1: 34.0,
+        y1: 108.0,
+    });
+    let areas = covering(&geometry, &text, &[mark]);
+    assert_eq!(areas.len(), 2, "{areas:?}");
+    let all = areas[1];
+    assert!(all.x0 < 10.2 && all.x1 > 33.8, "{all:?}");
+    assert!(all.y1 > 99.8 && all.y0 < 88.2, "{all:?}");
+}

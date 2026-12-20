@@ -1920,6 +1920,29 @@ is drawn at a lower resolution (`ocr::dpi_for`).
 - **Samples:** `tests/signatures/`, made by `scripts/make_signature_samples.py` with throw-away keys. Trust is tested with a chain
   engine that has an exclusive root in memory; no certificate is ever installed.
 
+## Redaction (issue #108)
+
+Design, promises and limits: `docs/issues/107-redaction.md`; for the user `docs/redaction.md`.
+
+- **Core** (`pdf/edit/redact/`, pure; `mod.rs` has a table of its files): `check` (what would happen, which pages need a
+  picture and why), `apply_forced` (the new file), `verify` (what a written file still has in the areas). *Fail closed*: what
+  is not understood for certain is a `RasterReason`, and a page that needs a picture and has none is an error. Content is
+  read by a strict lexer of its own (lopdf drops an unreadable rest silently); operators that stay keep their bytes.
+  Written with `clean::write_document`, never as an update. Objects that held something removed leave the file unless
+  something still draws them (`live.rs`).
+- **Where readers differ** (text state before a form, odd widths, damaged Flate data, `Do` with two names …) PDFium may show text
+  elsewhere than the specification says: such content near an area asks for a picture. Found by attack tests, now
+  `edit_redact_leak_tests.rs`, `_damage_`, `_limits_` (bombs, cycles) and `_fuzz_`.
+- **Marks** (`pdf/redactmark.rs`, `Annot::Redact`): `/Redact` annotations in the edit session. Marks of text are lower than the line, so
+  the neighbours are not touched; the core removes a glyph whole when its cell meets the area.
+- **The way to the file** (`redaction.rs`): `plan` works on a snapshot (base + tail) on a thread, `perform` draws the pages that need it
+  (`content_only`: no annotations), applies, then asks `verify` **and** PDFium's text (`Eyes`, a trait, so tests can use an engine
+  that lies). Something left → that page becomes a picture → checked again → otherwise no file. The bytes are written last.
+  On pages with pictures `covering` grows the areas to whole characters (and over the space between two of them), or the
+  upper ends of scanned letters would stay above the mark.
+- `pdf/inmemory.rs`: a thread asks the PDFium worker about bytes in memory and waits; the library is never used elsewhere.
+- UI: `tools/redact.rs`, `app/redact.rs`, `dialogs/redact_search.rs`, `dialogs/redact_apply.rs`.
+
 ## Create PDF from pictures (issue #119)
 
 - `imagepdf_read.rs` finds the kind from the first bytes and makes `Picture`s: size, dpi (10–5000, else none), EXIF

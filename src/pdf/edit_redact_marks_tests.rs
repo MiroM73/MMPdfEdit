@@ -289,18 +289,6 @@ fn a_file_for_pictures_and_a_page_that_needs_one() {
         assert!(!doc.get_dictionary(page).unwrap().has(b"Annots"));
     }
 
-    let area = UserRect {
-        x0: 100.0,
-        y0: 697.0,
-        x1: 130.0,
-        y1: 707.0,
-    };
-    let areas = Areas::from([(1, vec![area])]);
-    assert!(check(&file, None, &areas).unwrap().rasters.is_empty());
-    let forced = force_picture(&file, None, &[1]).unwrap();
-    let survey = check(&forced, None, &areas).unwrap();
-    assert_eq!(survey.rasters.keys().collect::<Vec<_>>(), [&1]);
-
     assert!(has_properties(&file, None).unwrap());
     let cleared = without_properties(&file, None).unwrap();
     assert!(!has_properties(&cleared, None).unwrap());

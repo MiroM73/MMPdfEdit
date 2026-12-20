@@ -193,6 +193,7 @@ pub fn check(bytes: &[u8], password: Option<&str>, areas: &Areas) -> Result<Surv
 /// The document without what is in the areas, which are black in it. `rasters` are the pictures of
 /// the pages [`check`] names; one that is missing is [`EditError::NeedsPicture`]. An encrypted file
 /// stays encrypted with the same passwords.
+#[cfg(test)]
 pub fn apply(
     bytes: &[u8],
     password: Option<&str>,

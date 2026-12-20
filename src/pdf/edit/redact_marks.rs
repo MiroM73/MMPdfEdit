@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
+use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::clean::write_document;
 use super::info::decode_text;
@@ -137,37 +137,6 @@ pub fn has_marks(bytes: &[u8], password: Option<&str>) -> Result<bool, EditError
         })
     };
     Ok(object || listed())
-}
-
-/// The file with something at the end of these pages that cannot be read, so that the core
-/// replaces each of them by a picture: what is wrong with them only the engine sees.
-pub fn force_picture(
-    bytes: &[u8],
-    password: Option<&str>,
-    pages: &[usize],
-) -> Result<Vec<u8>, EditError> {
-    let (mut doc, _) = read_document(bytes, password)?;
-    let order: Vec<ObjectId> = doc.get_pages().into_values().collect();
-    for &number in pages {
-        let &id = order.get(number).ok_or(EditError::NoSuchTarget)?;
-        // A string without an end.
-        let unreadable = doc.add_object(Stream::new(Dictionary::new(), b"\n(".to_vec()));
-        let page = doc
-            .get_dictionary(id)
-            .map_err(|_| EditError::NoSuchTarget)?;
-        let mut contents = match page.get(b"Contents") {
-            Ok(entry) => match resolve(&doc, entry) {
-                Some(Object::Array(list)) => list.clone(),
-                _ => vec![entry.clone()],
-            },
-            Err(_) => Vec::new(),
-        };
-        contents.push(Object::Reference(unreadable));
-        let mut page = page.clone();
-        page.set("Contents", contents);
-        doc.objects.insert(id, page.into());
-    }
-    write_document(doc, None, &Security::Keep, false)
 }
 
 /// The file with the content of its pages alone, for the pictures of them: no annotation, no

@@ -81,10 +81,11 @@ pub use labels::{Range as LabelRange, Style as LabelStyle, format as format_labe
 pub use outline::{OutlineChange, OutlineNode};
 pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};
-pub use redact::{Areas, Raster, RasterReason, Rasters, Removed, Survey, apply, check, verify};
+pub use redact::{
+    Areas, Raster, RasterReason, Rasters, Removed, Survey, apply_forced, check, verify,
+};
 pub use redact_marks::{
-    Marks, Place, content_only, force_picture, has_marks, has_properties, marks_of, texts_of,
-    without_properties,
+    Marks, Place, content_only, has_marks, has_properties, marks_of, texts_of, without_properties,
 };
 use scan::{Scanner, scan};
 pub use security::{NewSecurity, Security, SecurityChange};
