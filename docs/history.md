@@ -324,6 +324,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-21: **Optimise** (#120): Convert → Optimise… makes a smaller copy (presets, pictures downsampled and recompressed, CCITT G4, repeated data once, where the space goes). Direct dependency `fax` (was in the build through `tiff`). Measured with E-book: a 6-page scanned article 31.9 → 2.1 MB, a 104 MB document with 3347 pictures → 40 MB (61 s). New issues #191 (export writes no DPI), #192 (PDF/A-1 and object streams).
 - 2026-12-21: **pictures carry their resolution** (#191): Export Images, `--convert png|jpg` and the Snapshot's *Save as PNG…* write the dpi (PNG `pHYs`, JPEG density), so Create PDF with the *own* page size gives pages of the original size (A4 at 300 dpi → 595.2 × 841.92 pt).
 - 2026-12-21: **PDF/A-1 stays without cross-reference streams** (#192): a file that declares PDF/A-1 is rewritten with a plain table and no object streams (rule 6.1.4-3 of veraPDF's PDF/A-1B profile; read, the validator itself has not been run yet, so #192 stays open).
+- 2026-12-21: **release v0.14.1**: #191 (closed), the PDF/A-1 change of #192 (validator run still open).
 
 ## Open ideas
 
