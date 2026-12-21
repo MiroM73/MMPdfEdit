@@ -1,0 +1,332 @@
+//! Signing a document (#110), the flow around the core (`pdf/edit/sign.rs`): what the window asks
+//! for and the thread that does it. The signed file is made in memory, **checked before it is
+//! written** (the verifier of #109 reads it and PDFium opens it with the same pages) and written
+//! atomically into a new file; the open document is never changed.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
+
+use crate::pdf::DocId;
+use crate::pdf::edit::sign::{SignError, SignSpec, Signer, Target, prepare, seal};
+use crate::pdf::edit::sign_look::Look;
+use crate::pdf::inmemory::Engine;
+use crate::pdf::picture::EncodedImage;
+use crate::pdf::protocol::CancelToken;
+use crate::sigverify::{self, State};
+use crate::t;
+
+/// The longest side of a picture in the appearance (pixels).
+const PICTURE_SIDE: u32 = 600;
+
+/// A certificate the user can sign with, as the window shows it.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CertEntry {
+    /// SHA-1 of the certificate: how the choice is remembered.
+    pub thumbprint: Vec<u8>,
+    pub subject: String,
+    pub issuer: String,
+    /// Unix seconds.
+    pub not_before: i64,
+    pub not_after: i64,
+    pub smart_card: bool,
+    /// Windows trusts the chain (as far as it can see without the network).
+    pub trusted: bool,
+    /// Its key usage lets it sign documents.
+    pub fits: bool,
+}
+
+impl CertEntry {
+    /// Whether it may be chosen at `now` (Unix seconds).
+    pub fn usable(&self, now: i64) -> bool {
+        self.fits && self.not_before <= now && now <= self.not_after
+    }
+}
+
+/// The certificates of the current user with a private key. Slow with a smart card: not for the
+/// UI thread.
+pub fn certificates() -> Result<Vec<CertEntry>, SignError> {
+    #[cfg(windows)]
+    {
+        crate::sign_win::certificates()
+    }
+    #[cfg(not(windows))]
+    {
+        Err(SignError::Signer(t!("tabmenu.windows_only")))
+    }
+}
+
+/// The thumbprint as text, the way it is kept in the settings.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+
+/// What to sign and how.
+#[derive(Clone, Debug)]
+pub struct Request {
+    pub doc: DocId,
+    /// The file of the tab.
+    pub source: PathBuf,
+    pub target: PathBuf,
+    /// Pages of the open document, to compare with the signed file.
+    pub pages: usize,
+    /// [`hex`] of the certificate.
+    pub thumbprint: String,
+    /// The window a PIN prompt belongs to.
+    pub window: isize,
+    pub place: Target,
+    pub visible: bool,
+    pub reason: String,
+    pub location: String,
+    pub contact: String,
+    pub picture: Option<PathBuf>,
+    pub certify: Option<u8>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Failure {
+    Sign(SignError),
+    /// The file on disk is not the document that is open.
+    Changed,
+    Picture(String),
+    /// The result did not pass the check; nothing was written.
+    Check(String),
+    Write(String),
+    Read(String),
+}
+
+impl From<SignError> for Failure {
+    fn from(e: SignError) -> Self {
+        Self::Sign(e)
+    }
+}
+
+/// A signed file that was written.
+#[derive(Debug)]
+pub struct Done {
+    pub path: PathBuf,
+    pub state: State,
+}
+
+/// The text of the date of the appearance: the instant of `/M` in the local zone.
+fn shown_time(time: SystemTime) -> String {
+    let local: chrono::DateTime<chrono::Local> = time.into();
+    local.format("%Y-%m-%d %H:%M %:z").to_string()
+}
+
+/// The lines of a visible signature.
+pub fn lines(name: &str, time: SystemTime, reason: &str, location: &str) -> Vec<String> {
+    let mut lines = vec![
+        t!("sign.look.by", name = name),
+        t!("sign.look.date", date = shown_time(time)),
+    ];
+    if !reason.is_empty() {
+        lines.push(t!("sign.look.reason", reason = reason));
+    }
+    if !location.is_empty() {
+        lines.push(t!("sign.look.location", location = location));
+    }
+    lines
+}
+
+/// The font of the appearance: Ubuntu Light, which the program carries (it has the Latin, Greek and
+/// Cyrillic letters and may be embedded).
+fn look_font() -> Result<crate::pdf::appearance::Font, Failure> {
+    let fonts = eframe::egui::FontDefinitions::default();
+    let data = fonts.font_data["Ubuntu-Light"].font.as_ref().as_ref();
+    crate::pdf::appearance::Font::new(Arc::new(data.to_vec()), 0)
+        .map_err(|e| Failure::Sign(SignError::Write(format!("{e:?}"))))
+}
+
+/// The signer of the chosen certificate and the name it signs with.
+fn signer(request: &Request) -> Result<(Box<dyn Signer>, String), Failure> {
+    #[cfg(windows)]
+    {
+        let thumb = request.thumbprint.as_bytes().chunks(2);
+        let thumb: Vec<u8> = thumb
+            .filter_map(|p| u8::from_str_radix(std::str::from_utf8(p).ok()?, 16).ok())
+            .collect();
+        let signer = crate::sign_win::WinSigner::from_store(&thumb, request.window)?;
+        let name = signer.subject();
+        Ok((Box::new(signer), name))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = request;
+        Err(SignError::Signer(t!("tabmenu.windows_only")).into())
+    }
+}
+
+/// Makes and checks the signed bytes of `bytes`.
+fn signed(
+    bytes: &[u8],
+    request: &Request,
+    signer: &dyn Signer,
+    name: String,
+) -> Result<(Vec<u8>, State), Failure> {
+    let time = SystemTime::now();
+    let look = if request.visible {
+        let picture = match &request.picture {
+            Some(path) => {
+                let data = std::fs::read(path).map_err(|e| Failure::Picture(e.to_string()))?;
+                let picture = EncodedImage::from_file(data, PICTURE_SIDE)
+                    .map_err(|e| Failure::Picture(format!("{e:?}")))?;
+                Some(Arc::new(picture))
+            }
+            None => None,
+        };
+        Some(Look {
+            font: look_font()?,
+            lines: lines(&name, time, &request.reason, &request.location),
+            picture,
+        })
+    } else {
+        None
+    };
+    let spec = SignSpec {
+        target: request.place.clone(),
+        name,
+        reason: request.reason.clone(),
+        location: request.location.clone(),
+        contact: request.contact.clone(),
+        time,
+        certify: request.certify,
+        look,
+    };
+    let out = seal(prepare(bytes, &spec, signer.reserve())?, signer)?;
+    let state = check(&out)?;
+    Ok((out, state))
+}
+
+/// The verifier reads the new signature: it must cover the file and not be damaged.
+fn check(out: &[u8]) -> Result<State, Failure> {
+    let report =
+        sigverify::verify_bytes(out, None).map_err(|e| Failure::Check(format!("{e:?}")))?;
+    let new = report
+        .signatures
+        .iter()
+        .find(|s| s.covers_whole_file)
+        .ok_or_else(|| Failure::Check("no signature covers the file".into()))?;
+    match new.state {
+        State::Valid | State::Qualified | State::UnknownSigner => Ok(new.state),
+        other => Err(Failure::Check(format!("{other:?} {:?}", new.notes))),
+    }
+}
+
+/// Signs and writes. Runs on a thread of its own; `cancel` stops it before the file is written.
+pub fn run(engine: &Engine, request: &Request, cancel: &AtomicBool) -> Result<Done, Failure> {
+    let token = CancelToken::default();
+    let snapshot = engine
+        .snapshot(request.doc, &token)
+        .map_err(|e| Failure::Read(e.to_string()))?;
+    let bytes = snapshot.bytes().map_err(|e| Failure::Read(e.to_string()))?;
+    unchanged(&request.source, &bytes)?;
+    let (signer, name) = signer(request)?;
+    let (out, state) = signed(&bytes, request, signer.as_ref(), name)?;
+    let out = Arc::new(out);
+    let opened = engine
+        .open(out.clone(), None, &token)
+        .map_err(|e| Failure::Check(e.to_string()))?;
+    if opened.pages != request.pages {
+        return Err(Failure::Check("the page count differs".into()));
+    }
+    drop(opened);
+    if cancel.load(Ordering::Relaxed) {
+        return Err(SignError::Cancelled.into());
+    }
+    let content = crate::save::Content::Bytes(Arc::unwrap_or_clone(out));
+    crate::save::write(&request.target, &content, None)
+        .map_err(|e| Failure::Write(e.to_string()))?;
+    Ok(Done {
+        path: request.target.clone(),
+        state,
+    })
+}
+
+/// The file on disk is the document of the tab, byte for byte.
+fn unchanged(source: &Path, bytes: &[u8]) -> Result<(), Failure> {
+    let disk = std::fs::read(source).map_err(|e| Failure::Read(e.to_string()))?;
+    if disk == bytes {
+        Ok(())
+    } else {
+        Err(Failure::Changed)
+    }
+}
+
+#[cfg(test)]
+#[cfg(windows)]
+mod tests {
+    use super::*;
+    use crate::pdf::edit::EditSession;
+    use crate::pdf::edit::tests::{document, saved};
+    use crate::sign_win::tests::{Kind, test_signer};
+
+    fn request(visible: bool) -> Request {
+        Request {
+            doc: 1,
+            source: PathBuf::new(),
+            target: PathBuf::new(),
+            pages: 1,
+            thumbprint: String::new(),
+            window: 0,
+            place: Target::New {
+                page: 0,
+                rect: visible.then_some(crate::pdf::text::TextRect {
+                    x0: 20.0,
+                    y0: 20.0,
+                    x1: 200.0,
+                    y1: 90.0,
+                }),
+            },
+            visible,
+            reason: "Súhlasím".into(),
+            location: "Žilina".into(),
+            contact: String::new(),
+            picture: None,
+            certify: None,
+        }
+    }
+
+    #[test]
+    fn a_visible_signature_passes_its_own_check() {
+        let signer = test_signer("Ján Test", Kind::Rsa);
+        let base = saved(document(1, 0));
+        let (out, state) = signed(&base, &request(true), &signer, "Ján Test".into()).unwrap();
+        assert_eq!(state, State::UnknownSigner);
+        assert!(out.starts_with(&base));
+    }
+
+    /// Nothing the program does afterwards writes into a signed file: a session of it has nothing
+    /// to save.
+    #[test]
+    fn a_signed_file_opened_again_has_nothing_to_save() {
+        let signer = test_signer("Ján Test", Kind::Ecdsa);
+        let base = saved(document(1, 0));
+        let (out, _) = signed(&base, &request(false), &signer, "Ján Test".into()).unwrap();
+        let mut session = EditSession::load(out.clone(), None).unwrap();
+        assert!(session.tail().unwrap().bytes.is_empty());
+    }
+
+    #[test]
+    fn a_changed_file_is_not_signed() {
+        let path = std::env::temp_dir().join(format!("mmpdfedit-sign-{}.pdf", std::process::id()));
+        std::fs::write(&path, b"one").unwrap();
+        assert_eq!(unchanged(&path, b"one"), Ok(()));
+        assert_eq!(unchanged(&path, b"two"), Err(Failure::Changed));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn the_lines_name_what_was_filled_in() {
+        let lines = lines("Ján", SystemTime::UNIX_EPOCH, "", "Žilina");
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains("Ján") && lines[2].contains("Žilina"));
+    }
+
+    #[test]
+    fn a_thumbprint_reads_as_hex() {
+        assert_eq!(hex(&[0x0A, 0xFF]), "0AFF");
+    }
+}

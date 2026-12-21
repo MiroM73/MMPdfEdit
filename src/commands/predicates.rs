@@ -20,6 +20,11 @@ pub(super) fn has_signatures(s: &CommandState) -> bool {
     s.has_document && s.has_signatures
 }
 
+/// Signing uses the certificates of Windows (#110).
+pub(super) fn can_sign(s: &CommandState) -> bool {
+    s.has_file && s.has_document && cfg!(windows)
+}
+
 /// Marking for redaction (#108).
 pub(super) fn can_redact(s: &CommandState) -> bool {
     s.has_document && !s.redact_denied
@@ -136,6 +141,7 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
             Some("convert.err.denied")
         }
         Action::Scan if !windows => Some("tabmenu.windows_only"),
+        Action::SignDocument if !windows => Some("tabmenu.windows_only"),
         Action::EnterOwnerPassword if !s.has_document => Some("command.no_document"),
         Action::EnterOwnerPassword if !s.restricted => Some("unlock.none"),
         Action::Signatures if !s.has_document => Some("command.no_document"),

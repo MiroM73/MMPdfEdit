@@ -145,6 +145,11 @@ pub struct App {
     split_win: native_window::ToolWindow,
     signatures_win: native_window::ToolWindow,
     signatures_dlg: dialogs::SignaturesDialog,
+    /// Protect → Sign Document… (#110).
+    sign_win: native_window::ToolWindow,
+    sign_dlg: dialogs::SignDialog,
+    /// The main window, for a PIN prompt (0 = not known).
+    window_handle: isize,
     split_dlg: dialogs::SplitDialog,
     merge_win: native_window::ToolWindow,
     merge_dlg: dialogs::MergeDialog,
@@ -316,6 +321,9 @@ impl App {
             split_win: native_window::ToolWindow::new("split"),
             signatures_win: native_window::ToolWindow::new("signatures"),
             signatures_dlg: dialogs::SignaturesDialog::default(),
+            sign_win: native_window::ToolWindow::new("sign"),
+            sign_dlg: dialogs::SignDialog::default(),
+            window_handle: 0,
             split_dlg: dialogs::SplitDialog::default(),
             merge_win: native_window::ToolWindow::new("merge"),
             merge_dlg: dialogs::MergeDialog::default(),
@@ -420,6 +428,7 @@ impl App {
             if let Ok(handle) = cc.window_handle()
                 && let RawWindowHandle::Win32(h) = handle.as_raw()
             {
+                app.window_handle = h.hwnd.get();
                 crate::endsession::install(
                     h.hwnd.get(),
                     cc.egui_ctx.clone(),
@@ -671,6 +680,7 @@ impl eframe::App for App {
         self.insert_window(&ctx);
         self.split_window(&ctx);
         self.signatures_window(&ctx);
+        self.sign_window(&ctx);
         self.merge_window(&ctx);
         self.replace_window(&ctx);
         self.number_window(&ctx);

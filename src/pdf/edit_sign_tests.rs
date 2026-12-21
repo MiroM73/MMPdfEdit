@@ -210,7 +210,6 @@ fn the_range_covers_everything_but_the_gap() {
     let signer = Fake::new();
     let prepared = prepare(&base, &spec(visible()), signer.reserve()).unwrap();
     let gap = prepared.gap.clone();
-    assert_eq!(prepared.update_at, base.len());
     assert_eq!(gap.len(), 512 * 2 + 2);
     let out = seal(prepared, &signer).unwrap();
     assert_eq!(out[gap.start], b'<');

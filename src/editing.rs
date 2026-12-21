@@ -229,6 +229,8 @@ pub struct DocEdit {
     moving: Option<Moving>,
     /// A shape being drawn or dragged on the page (#97).
     shaping: Option<shapes::Shaping>,
+    /// The rectangle of a visible signature drawn with Place Signature (#110): page, shown points.
+    pub sign_area: Option<(usize, crate::pdf::text::TextRect)>,
     /// A mark for redaction being drawn or dragged on the page (#108).
     marking: Option<redact::Marking>,
     /// The drawings the eraser has passed over while the button is down (#98).
@@ -295,6 +297,7 @@ impl Default for DocEdit {
             focus_comment: None,
             moving: None,
             shaping: None,
+            sign_area: None,
             marking: None,
             erasing: None,
             stamping: None,

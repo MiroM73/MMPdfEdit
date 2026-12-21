@@ -13,6 +13,22 @@ use crate::markset::{MarkPreset, MarkSettings};
 use crate::pdf::shape::{ShapeKind, ShapeStyle};
 
 /// What a tool window remembers: the position and inner size of the last one (logical pixels).
+/// What Sign Document (#110) was last set to. No secret is kept: the certificate is named by its
+/// thumbprint, a PIN is asked by Windows.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SignSettings {
+    pub thumbprint: String,
+    pub visible: bool,
+    pub reason: String,
+    pub location: String,
+    pub contact: String,
+    /// The picture of a visible signature (a PNG or JPEG file).
+    pub picture: String,
+    /// DocMDP level 1 to 3; 0 = an ordinary signature.
+    pub certify: u8,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolWindowState {
@@ -273,6 +289,9 @@ pub struct Config {
     pub split_window: ToolWindowState,
     /// The Signatures window (#109).
     pub signatures_window: ToolWindowState,
+    /// Sign Document (#110): the window and what was chosen last.
+    pub sign_window: ToolWindowState,
+    pub sign: SignSettings,
     pub merge_window: ToolWindowState,
     pub replace_window: ToolWindowState,
     pub number_window: ToolWindowState,
@@ -473,6 +492,8 @@ impl Default for Config {
             insert_window: ToolWindowState::default(),
             split_window: ToolWindowState::default(),
             signatures_window: ToolWindowState::default(),
+            sign_window: ToolWindowState::default(),
+            sign: SignSettings::default(),
             merge_window: ToolWindowState::default(),
             replace_window: ToolWindowState::default(),
             number_window: ToolWindowState::default(),

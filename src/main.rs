@@ -62,6 +62,7 @@ mod shellfile;
 mod shortcuts;
 #[cfg(windows)]
 mod sign_win;
+mod signing;
 mod sigverify;
 #[cfg(windows)]
 mod sigverify_win;

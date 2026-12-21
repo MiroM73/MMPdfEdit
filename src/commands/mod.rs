@@ -219,6 +219,8 @@ pub enum Action {
     /// Protect → Enter Owner Password…: unlocks the restrictions of the open document (#172).
     EnterOwnerPassword,
     Signatures,
+    /// Protect → Sign Document… (#110).
+    SignDocument,
     /// Protect → Redact (#108).
     RedactArea,
     RedactText,

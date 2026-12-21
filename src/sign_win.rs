@@ -6,14 +6,13 @@
 //!
 //! The message carries the signer's certificate and its chain without the root (a self-signed
 //! signer is its own root and is carried). Nothing of the network is used.
-#![allow(dead_code)] // until the sign window uses it (#110, step 4)
-
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
 
 use sha2::{Digest, Sha256};
 
 use crate::pdf::edit::sign::{SignError, Signer};
+use crate::signing::CertEntry;
 use crate::sigverify::{Trust, judge_chain};
 use crate::sigverify_win::{
     AlgId, Attribute, Blob, CMSG_CONTENT_PARAM, CMSG_DETACHED_FLAG, CMSG_SIGNED, Cert, CertContext,
@@ -137,30 +136,6 @@ unsafe extern "system" {
         len: u32,
         flags: u32,
     ) -> i32;
-}
-
-/// A certificate the user can sign with, as the window shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CertEntry {
-    /// SHA-1 of the certificate: how the choice is remembered.
-    pub thumbprint: Vec<u8>,
-    pub subject: String,
-    pub issuer: String,
-    /// Unix seconds.
-    pub not_before: i64,
-    pub not_after: i64,
-    pub smart_card: bool,
-    /// Windows trusts the chain (as far as it can see without the network).
-    pub trusted: bool,
-    /// Its key usage lets it sign documents.
-    pub fits: bool,
-}
-
-impl CertEntry {
-    /// Whether it may be chosen at `now`.
-    pub fn usable(&self, now: i64) -> bool {
-        self.fits && self.not_before <= now && now <= self.not_after
-    }
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -376,6 +351,11 @@ pub struct WinSigner {
 }
 
 impl WinSigner {
+    /// The name the certificate was issued to.
+    pub fn subject(&self) -> String {
+        name_of(&self.cert, 0)
+    }
+
     /// The signer for the certificate of the *Personal* store with this thumbprint. `window` is
     /// the window a PIN prompt belongs to (0: none).
     pub fn from_store(thumb: &[u8], window: isize) -> Result<Self, SignError> {

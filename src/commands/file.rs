@@ -128,6 +128,17 @@ pub(super) const FILE: &[Command] = &[
         Action::EnterOwnerPassword,
     ),
     cmd(
+        "protect.sign",
+        "protect.sign",
+        "signature",
+        Tab::Protect,
+        "group.security",
+        None,
+        can_sign,
+        None,
+        Action::SignDocument,
+    ),
+    cmd(
         "protect.signatures",
         "protect.signatures",
         "signatures",

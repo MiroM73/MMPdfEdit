@@ -9,8 +9,6 @@
 //!
 //! Fail closed: an encrypted, damaged or certified file, a field with `/SV` or `/Lock` and a CMS
 //! that does not fit are errors; nothing is cut or guessed.
-#![allow(dead_code)] // until the Windows signer and the window use it (#110, steps 2 and 4)
-
 use std::collections::HashSet;
 use std::ops::Range;
 use std::time::SystemTime;
@@ -128,8 +126,6 @@ pub struct Prepared {
     pub gap: Range<usize>,
     /// The three numbers of `/ByteRange`.
     range: [Range<usize>; 3],
-    /// Where the update starts.
-    pub update_at: usize,
 }
 
 fn text(s: &str) -> Object {
@@ -510,7 +506,6 @@ fn locate(bytes: Vec<u8>, update_at: usize, reserve: usize) -> Result<Prepared, 
     Ok(Prepared {
         gap: gap_at..gap_at + gap.len(),
         range,
-        update_at,
         bytes,
     })
 }
@@ -521,7 +516,6 @@ pub fn seal(prepared: Prepared, signer: &dyn Signer) -> Result<Vec<u8>, SignErro
         mut bytes,
         gap,
         range,
-        ..
     } = prepared;
     let len = bytes.len();
     if len >= 10usize.pow(WIDTH as u32) {
