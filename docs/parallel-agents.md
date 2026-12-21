@@ -99,7 +99,8 @@ Every brief is complete on its own (the worker starts cold):
 Claude pushes and releases on its own (decided by the owner on 2026-12-17):
 
 - **A phase is finished** (all its issues closed or moved): `0.<minor+1>.0`, e.g. v0.12.1 → v0.13.0.
-  The phase heading in `docs/roadmap.md` gets *(done, released in v0.13.0)*.
+  The phase heading in `docs/roadmap.md` gets *(done, released in v0.13.0)* and its section moves to
+  `docs/roadmap-done.md`.
 - **Issues closed outside a phase** (bugs, follow-ups): `0.<minor>.<patch+1>`, e.g. v0.13.0 → v0.13.1;
   made at the end of a run when such issues were merged and no phase release follows.
 - `scripts\release.ps1 <version> -Publish -Yes`, then the release notes (`## What's new`,
