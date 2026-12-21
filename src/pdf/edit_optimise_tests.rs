@@ -509,3 +509,19 @@ fn probe_optimise() {
         );
     }
 }
+
+/// #192: an optimised PDF/A-1 file gets no object or cross-reference streams and stays compressed.
+#[test]
+fn an_optimised_pdfa1_file_has_no_object_or_xref_streams() {
+    let mut doc = document(grey_photo(1200, 1600));
+    let xmp = b"<rdf:Description pdfaid:part=\"1\"/>".to_vec();
+    let meta = doc.add_object(Stream::new(
+        dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+        xmp,
+    ));
+    doc.catalog_mut().unwrap().set("Metadata", meta);
+    let out = run(&saved(doc), Preset::Ebook.options());
+    let has = |what: &str| out.windows(what.len()).any(|w| w == what.as_bytes());
+    assert!(has("\nxref\n0 ") && !has("/ObjStm") && !has("/XRef"));
+    assert!(has("pdfaid:part") && has("Decode"));
+}

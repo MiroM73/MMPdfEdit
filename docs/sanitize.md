@@ -25,6 +25,8 @@ start. An item that the file has nothing of is greyed out. *Save as…* asks for
 still be in the older part. The copy is written again from what the pages show (the same as *Save a Cleaned Copy*), so
 nothing older is in it. A digital signature does not survive that, and the program asks before it writes.
 
+A copy of a file that declares **PDF/A-1** has a plain cross-reference table and no object streams.
+
 ## What it does not do
 
 - Content in **layers that are switched off** stays, and so does invisible text (the text layer of a recognised scan): see #184.
