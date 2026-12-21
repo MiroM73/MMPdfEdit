@@ -78,7 +78,6 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #184 | Sanitize: hidden layers and hidden text | open |
 | #186 | Sign: encrypted documents | open |
 | #187 | Sign: clear an empty signature field | open |
-| #192 | Rewritten copies: object / xref streams and PDF/A-1 | open |
 | #188 | Sign: proper support of `/Lock` and FieldMDP | open |
 | #189 | Sign: closing the window while signing does not report the written file | open |
 | #190 | Sign: questions left open by the review | open |

@@ -326,6 +326,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-21: **PDF/A-1 stays without cross-reference streams** (#192): a file that declares PDF/A-1 is rewritten with a plain table and no object streams (rule 6.1.4-3 of veraPDF's PDF/A-1B profile; read, the validator itself has not been run yet, so #192 stays open).
 - 2026-12-21: **release v0.14.1**: #191 (closed), the PDF/A-1 change of #192 (validator run still open).
 - 2026-12-21: **#192 checked with veraPDF 1.30.4**: 263 passing PDF/A-1b files of the veraPDF corpus stay conforming after Cleaned Copy, Extract Pages, flattening comments, Sanitize (without *Metadata*), Optimise (E-book) and Split. The validator found one gap the tests had not: an XMP packet in UTF-16 was not recognised (16 of the files), fixed. Text layer (OCR) output was not validated.
+- 2026-12-21: **release v0.14.2**: #192 (closed).
 
 ## Open ideas
 
