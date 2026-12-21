@@ -216,6 +216,8 @@ pub enum Action {
     Security,
     /// Protect → Sanitize Document… (#111).
     Sanitize,
+    /// Convert → Optimise… (#120).
+    Optimise,
     /// Protect → Enter Owner Password…: unlocks the restrictions of the open document (#172).
     EnterOwnerPassword,
     Signatures,

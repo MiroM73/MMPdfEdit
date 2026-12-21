@@ -7,6 +7,7 @@ use super::*;
 /// into `target` (`pdf/edit/clean.rs`), on a thread of its own. The signatures of the file are
 /// invalidated by a rewrite: when there are any, the thread asks (`CopyEvent::Signed`) before it
 /// writes anything.
+#[expect(clippy::too_many_arguments)]
 pub(super) fn start_cleaning(
     ctx: &egui::Context,
     target: PathBuf,
@@ -15,6 +16,7 @@ pub(super) fn start_cleaning(
     security: Security,
     layers: Vec<(usize, OcrPage)>,
     output: CopyOutput,
+    progress: Option<Arc<OptimiseProgress>>,
 ) -> (Receiver<CopyEvent>, Sender<bool>) {
     let (tx, rx) = channel();
     let (answer, asked) = channel();
@@ -46,6 +48,15 @@ pub(super) fn start_cleaning(
                         flatten,
                     ),
                     CopyOutput::Sanitized(items) => sanitize(&bytes, password, items, &security),
+                    CopyOutput::Optimised(options) => {
+                        let progress = progress.clone().unwrap_or_default();
+                        match optimise(&bytes, password, &options, &security, &progress) {
+                            Ok(Some(made)) if made.bytes.len() < bytes.len() => Ok(made),
+                            Ok(Some(_)) => return Err(CopyFailure::NotSmaller),
+                            Ok(None) => return Err(CopyFailure::Cancelled),
+                            Err(e) => Err(e),
+                        }
+                    }
                     CopyOutput::Xfdf | CopyOutput::Summary => {
                         let data = comment_file(&bytes, password, output, &target)
                             .map_err(CopyFailure::Clean)?;
@@ -196,6 +207,7 @@ impl App {
                 .filter(|_| result.is_ok())
                 .map_or(AfterCopy::Nothing, |d| d.after);
             let split = job.derive.as_ref().is_some_and(|d| d.split.is_some());
+            let optimised = job.derive.as_ref().and_then(|d| d.optimise.clone());
             let message = match result {
                 Ok(written) if split => {
                     t!("split.done", count = written, path = job.target.display())
@@ -203,6 +215,20 @@ impl App {
                 Err(CopyFailure::Split(written, error)) => {
                     t!("split.failed", error = error, count = written)
                 }
+                Ok(_) if optimised.is_some() => {
+                    let sizes = optimised.as_ref().map(|p| {
+                        let read = |v: &AtomicU64| v.load(Ordering::Relaxed);
+                        (size_text(read(&p.before)), size_text(read(&p.after)))
+                    });
+                    let (before, after) = sizes.unwrap_or_default();
+                    t!(
+                        "optimise.done",
+                        path = job.target.display(),
+                        before = before,
+                        after = after
+                    )
+                }
+                Err(CopyFailure::NotSmaller) => t!("optimise.not_smaller"),
                 Ok(0) => t!("copy.done", path = job.target.display()),
                 Ok(skipped) => t!(
                     "copy.done_skipped",
@@ -249,6 +275,26 @@ impl App {
                 "dialog.extract_name",
             );
         }
+    }
+
+    /// Convert → Optimise…: a smaller copy of the document (#120). The progress of the run, or
+    /// `None` when it was not started.
+    pub(in crate::app) fn start_optimise(
+        &mut self,
+        options: OptimiseOptions,
+    ) -> Option<Arc<OptimiseProgress>> {
+        let started = self.start_copy_with(
+            None,
+            Security::Keep,
+            Vec::new(),
+            "dialog.optimise",
+            "dialog.optimise_name",
+            CopyOutput::Optimised(options),
+        );
+        let derive = self.saving.jobs.last_mut().filter(|_| started)?;
+        let progress = Arc::new(OptimiseProgress::default());
+        derive.derive.as_mut()?.optimise = Some(progress.clone());
+        Some(progress)
     }
 
     /// Asks where the copy goes and starts it; the document and its tab stay as they are.
@@ -313,7 +359,7 @@ impl App {
         };
         let mut dialog = rfd::FileDialog::new().set_title(t!(title));
         dialog = match output {
-            CopyOutput::Pdf { .. } | CopyOutput::Sanitized(_) => {
+            CopyOutput::Pdf { .. } | CopyOutput::Sanitized(_) | CopyOutput::Optimised(_) => {
                 dialog.add_filter(t!("filter.pdf"), &["pdf"])
             }
             CopyOutput::Xfdf => dialog.add_filter(t!("filter.xfdf"), &["xfdf"]),
@@ -326,7 +372,7 @@ impl App {
         }
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
         let extension = match output {
-            CopyOutput::Pdf { .. } | CopyOutput::Sanitized(_) => "pdf",
+            CopyOutput::Pdf { .. } | CopyOutput::Sanitized(_) | CopyOutput::Optimised(_) => "pdf",
             CopyOutput::Xfdf => "xfdf",
             CopyOutput::Summary => "txt",
         };
@@ -346,6 +392,7 @@ impl App {
             layers,
             after,
             split: None,
+            optimise: None,
         };
         self.queue_copy(id, target, derive);
         true
@@ -393,6 +440,7 @@ impl App {
             layers: Vec::new(),
             after: AfterCopy::Mail,
             split: None,
+            optimise: None,
         };
         self.queue_copy(id, target, derive);
         true
@@ -430,6 +478,7 @@ impl App {
                     spec,
                     progress: progress.clone(),
                 }),
+                optimise: None,
             }),
         });
         Some((id, progress))

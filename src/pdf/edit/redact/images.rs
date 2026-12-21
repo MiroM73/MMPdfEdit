@@ -215,7 +215,12 @@ fn samples(doc: &Document, stream: &Stream, space: &Space) -> Result<Samples> {
 
 /// The grey or RGB samples of a JPEG of the usual kind; its size has to be the one the picture
 /// claims.
-fn jpeg_samples(bytes: &[u8], width: usize, height: usize, components: usize) -> Option<Vec<u8>> {
+pub fn jpeg_samples(
+    bytes: &[u8],
+    width: usize,
+    height: usize,
+    components: usize,
+) -> Option<Vec<u8>> {
     use zune_jpeg::zune_core::{
         bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions,
     };

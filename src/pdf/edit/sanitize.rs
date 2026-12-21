@@ -167,7 +167,7 @@ fn revisions(bytes: &[u8]) -> usize {
 }
 
 /// Removes the `items` from the loaded document and counts what went.
-fn strip(doc: &mut Document, items: Items) -> Found {
+pub(super) fn strip(doc: &mut Document, items: Items) -> Found {
     let mut found = Found::default();
     let scripts = script_objects(doc);
 

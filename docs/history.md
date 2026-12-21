@@ -321,6 +321,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-20: **Sign a document** (#110), design approved (`docs/issues/109-sign.md`): crypt32 CMS, `ETSI.CAdES.detached`, no time stamps, encrypted files refused. Step 0 (spike) and step 1 (the core `pdf/edit/sign.rs`) done.
 - 2026-12-21: **Sign Document** (#110) finished: Protect → Sign Document…, certificates of Windows, invisible or visible signature, certification; a new file, checked before it is written. PDF-XChange Editor shows an RSA and an ECDSA signature as valid. Not tried: a smart card, Acrobat. Differences from the design: the signed file is a new one (never the open file), an empty field is picked in the window, not by a click on the page. An independent review found three ways to sign wrongly (another page, a shared `/Annots`, breaking an earlier signature through an inherited `/V`); fixed with regression tests. The PDF-XChange check was made before those fixes. Follow-ups: #185–#190.
 - 2026-12-21: **release v0.14.0**: #108, #110, #111 (phase 9 done).
+- 2026-12-21: **Optimise** (#120): Convert → Optimise… makes a smaller copy (presets, pictures downsampled and recompressed, CCITT G4, repeated data once, where the space goes). Direct dependency `fax` (was in the build through `tiff`). Measured with E-book: a 6-page scanned article 31.9 → 2.1 MB, a 104 MB document with 3347 pictures → 40 MB (61 s). New issues #191 (export writes no DPI), #192 (PDF/A-1 and object streams).
 
 ## Open ideas
 

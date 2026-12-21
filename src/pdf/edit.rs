@@ -43,6 +43,8 @@ mod links;
 mod marks;
 mod merge;
 mod ocrlayer;
+mod optimise;
+mod optimise_images;
 pub mod outline;
 mod outline_io;
 mod outline_session;
@@ -81,6 +83,9 @@ pub fn label_text_bytes(text: &str) -> Vec<u8> {
 }
 pub use info::{InfoChange, InfoFields};
 pub use labels::{Range as LabelRange, Style as LabelStyle, format as format_label};
+pub use optimise::{
+    Options as OptimiseOptions, Preset, Progress as OptimiseProgress, Space, optimise, space,
+};
 pub use outline::{OutlineChange, OutlineNode};
 pub use pages::{PageId, PageState};
 use pages::{inherited_raw, tree_root};
@@ -725,6 +730,10 @@ mod scanpage_tests;
 #[cfg(test)]
 #[path = "edit_clean_tests.rs"]
 mod clean_tests;
+
+#[cfg(test)]
+#[path = "edit_optimise_tests.rs"]
+mod optimise_tests;
 
 #[cfg(test)]
 #[path = "edit_sanitize_tests.rs"]

@@ -238,6 +238,17 @@ pub(super) const FILE: &[Command] = &[
         Action::Ocr,
     ),
     cmd(
+        "convert.optimise",
+        "convert.optimise",
+        "optimise",
+        Tab::Convert,
+        "group.export",
+        None,
+        has_document,
+        None,
+        Action::Optimise,
+    ),
+    cmd(
         "convert.scan",
         "convert.scan",
         "scan",

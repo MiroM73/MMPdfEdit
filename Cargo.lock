@@ -2218,6 +2218,7 @@ dependencies = [
  "dirs",
  "eframe",
  "egui_extras",
+ "fax",
  "flate2",
  "getrandom 0.4.3",
  "jpeg-encoder",

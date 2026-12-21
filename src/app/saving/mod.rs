@@ -16,9 +16,14 @@ use crate::app::document::{lexical_key, path_key};
 use crate::app::*;
 use crate::editing::{Phase, Saved};
 use crate::ocr::OcrPage;
-use crate::pdf::edit::{EditError, Security, Snapshot, Splitter, Stamp, rewrite, sanitize};
+use crate::pdf::edit::{
+    EditError, OptimiseOptions, OptimiseProgress, Security, Snapshot, Splitter, Stamp, optimise,
+    rewrite, sanitize,
+};
+use crate::pdf::fileinfo::size_text;
 use crate::save::{self, Content, SaveError};
 use crate::splitmerge::{self, Progress, SplitSpec};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// One save on its way.
 struct Job {
@@ -46,6 +51,8 @@ struct Derive {
     after: AfterCopy,
     /// Several files instead of one (Split Document, #105); the job's target is their folder.
     split: Option<SplitRun>,
+    /// The progress and the sizes of Optimise (#120).
+    optimise: Option<Arc<OptimiseProgress>>,
 }
 
 /// What is done with a copy once it is written.
@@ -71,6 +78,8 @@ enum CopyFailure {
     Save(SaveError),
     /// The user did not want the signatures lost, or stopped a split.
     Cancelled,
+    /// Optimise made a file that is not smaller: nothing was written.
+    NotSmaller,
     /// A split that failed, after writing this many files.
     Split(usize, String),
 }
@@ -366,6 +375,7 @@ impl App {
                 derive.security.clone(),
                 derive.layers.clone(),
                 derive.output,
+                derive.optimise.clone(),
             );
             job.stage = Stage::Cleaning(rx, answer);
             return;

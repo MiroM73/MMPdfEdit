@@ -17,6 +17,8 @@ pub(in crate::app) enum CopyOutput {
     Pdf { flatten: bool },
     /// A PDF written again without the chosen items (Sanitize Document, #111).
     Sanitized(crate::pdf::edit::Items),
+    /// A smaller PDF (Optimise, #120).
+    Optimised(crate::pdf::edit::OptimiseOptions),
     /// The comments as an XFDF file.
     Xfdf,
     /// The list of the comments, a `.txt` or `.html` by the name of the file.
@@ -103,6 +105,7 @@ impl App {
         let (title, name) = match output {
             CopyOutput::Pdf { .. } => ("dialog.flatten", "dialog.flatten_name"),
             CopyOutput::Sanitized(_) => ("dialog.sanitize", "dialog.sanitize_name"),
+            CopyOutput::Optimised(_) => ("dialog.optimise", "dialog.optimise_name"),
             CopyOutput::Xfdf => ("dialog.export_xfdf", "dialog.comments_name"),
             CopyOutput::Summary => ("dialog.summary", "dialog.comments_name"),
         };

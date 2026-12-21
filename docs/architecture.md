@@ -2017,6 +2017,29 @@ For the user `docs/sanitize.md`.
   item alone removes its own texts and nothing else, all items leave a plain document, none changes nothing. The check reads the
   copy **object by object** (the bytes of a copy written with object streams do not show a string).
 
+## Optimise (issue #120)
+
+For the user `docs/optimise.md`.
+
+- **Core** (`pdf/edit/optimise.rs` + `optimise_images.rs`, pure): `space()` adds up the stored stream lengths per kind;
+  `optimise()` strips thumbnails / metadata with `sanitize::strip`, recompresses pictures, `compress()`es unfiltered
+  streams, keeps identical streams once (hash of dictionary and data, two passes for masks) and writes with
+  `clean::write_document` (unreachable objects and older revisions go, encryption stays).
+- **Which pictures** (`placed`): only those a page content draws, directly or through forms (CTM and form `/Matrix`,
+  the largest size over all uses, `/UserUnit`). Pictures reachable from `/AP`, patterns, Type 3 fonts, soft-mask groups
+  or from the resources of a page whose content cannot be read are pinned. Soft masks are never drawn by `Do`, so they
+  stay; a base picture may shrink alone unless the mask has `/Matte`.
+- **Decoding** is the strict one of redaction (`redact/decode.rs`, `images::jpeg_samples`): Gray / RGB 8 bit and 1 bit;
+  anything else is left. Box filter for downsampling; a JPEG that keeps its size must shrink by 20 %, everything else by
+  5 %. A lossless source takes JPEG only when it is under two thirds of Flate (drawings stay exact). 1 bit: CCITT G4
+  (`fax` crate, `/BlackIs1` false) when smaller than Flate.
+- **Thread and UI:** `CopyOutput::Optimised(Options)` goes through `saving/copies.rs` `start_cleaning` (file dialog,
+  open-tab check, signature question); `OptimiseProgress` (in the job and in `dialogs/optimise.rs`) carries the count,
+  cancel and the sizes. A result that is not smaller is not written (`CopyFailure::NotSmaller`). Closing the window does
+  not stop a run.
+- Tests (`pdf/edit_optimise_tests.rs`): every skip rule leaves the picture byte for byte, PDFium renders the G4 page
+  identically and the downsampled page nearly so.
+
 ## Create PDF from pictures (issue #119)
 
 - `imagepdf_read.rs` finds the kind from the first bytes and makes `Picture`s: size, dpi (10–5000, else none), EXIF

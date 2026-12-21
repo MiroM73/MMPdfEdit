@@ -31,7 +31,7 @@ Scanning exists; this phase makes the scanned documents easier to produce and sm
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
 | 1 | #119 | Create a PDF from pictures (files, clipboard, scanner) | page size + JPEG pass-through, `--convert images` | no | done |
-| 2 | #120 | Optimise: reduce the file size of scans | presets, downsample / recompress on a thread, cleaned-copy path | yes – codecs, risk to masks | open |
+| 2 | #120 | Optimise: reduce the file size of scans | presets, downsample / recompress on a thread, cleaned-copy path | yes – codecs, risk to masks | done |
 | 3 | #121 | Export text as HTML / RTF / Word (.docx) with the text flow | layout analysis on the page text, OCR layer for scans | yes – scope of layout analysis | open |
 
 ## Phase 12 – Forms and review
@@ -78,6 +78,8 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #184 | Sanitize: hidden layers and hidden text | open |
 | #186 | Sign: encrypted documents | open |
 | #187 | Sign: clear an empty signature field | open |
+| #191 | Export Images: write the resolution (DPI) into the pictures | open |
+| #192 | Rewritten copies: object / xref streams and PDF/A-1 | open |
 | #188 | Sign: proper support of `/Lock` and FieldMDP | open |
 | #189 | Sign: closing the window while signing does not report the written file | open |
 | #190 | Sign: questions left open by the review | open |

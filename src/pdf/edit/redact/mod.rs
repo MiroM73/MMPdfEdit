@@ -24,11 +24,11 @@
 //! | `drawn.rs`, `live.rs` | what a page, a form or an annotation draws, and what has to stay |
 
 mod annots;
-mod decode;
+pub(super) mod decode;
 mod drawn;
 mod fonts;
 mod geom;
-mod images;
+pub(super) mod images;
 mod inline;
 mod lexer;
 mod live;

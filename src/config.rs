@@ -308,6 +308,9 @@ pub struct Config {
     pub replace_keep_comments: bool,
     pub security_window: ToolWindowState,
     pub sanitize_window: ToolWindowState,
+    /// Optimise (#120): its window and the choices last used.
+    pub optimise_window: ToolWindowState,
+    pub optimise_options: crate::pdf::edit::OptimiseOptions,
     pub unlock_window: ToolWindowState,
     pub export_window: ToolWindowState,
     /// Export Images (#21): PNG (else JPEG), the resolution and the JPEG quality.
@@ -506,6 +509,8 @@ impl Default for Config {
             replace_keep_comments: true,
             security_window: ToolWindowState::default(),
             sanitize_window: ToolWindowState::default(),
+            optimise_window: ToolWindowState::default(),
+            optimise_options: Default::default(),
             unlock_window: ToolWindowState::default(),
             export_window: ToolWindowState::default(),
             export_png: true,
