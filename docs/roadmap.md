@@ -170,7 +170,7 @@ The Comment tab gets the annotation kinds the owner knows from PDF-XChange. One 
 | 4 | #105 | Split a document, Merge files | copy machinery of the saving code, list window, `--convert` | no | done |
 | 5 | #106 | Header, footer, page numbers, watermark, Bates | page content marks in an optional content group so they can be removed | yes – removable marks, cost on many pages | done |
 
-## Phase 9 – Protect: redaction and signatures
+## Phase 9 – Protect: redaction and signatures (done, released in v0.14.0)
 Highest risk of the roadmap: a wrong redaction or signature is worse than none.
 
 | Order | Issue | What | Approach | Advisor | Status |
@@ -180,7 +180,7 @@ Highest risk of the roadmap: a wrong redaction or signature is worse than none.
 | 3 | #111 | Sanitize document | checklist over the cleaned-copy path (#60) and #91 | no | done (hidden layers and hidden text: #184) |
 | 4 | #110 | Sign a document | incremental update with reserved `/Contents` and `/ByteRange`, CNG signing | **yes – whole flow** | done |
 
-Follow-up of #109: #173 (open the signed version, better comparison of revisions, time stamps).
+Follow-ups: #173 (open the signed version, better comparison of revisions, time stamps), #184, #185–#190 (signing).
 
 ## Phase 10 – Views and user interface (done, released in v0.13.0; moving a tab into its own window and New Window moved to phase 14, #130)
 | Order | Issue | What | Approach | Advisor | Status |
