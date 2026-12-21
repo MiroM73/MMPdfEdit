@@ -14,7 +14,7 @@ use crate::pdf::edit::sign_look::Look;
 use crate::pdf::inmemory::Engine;
 use crate::pdf::picture::EncodedImage;
 use crate::pdf::protocol::CancelToken;
-use crate::sigverify::{self, State};
+use crate::sigverify::{self, Later, State};
 use crate::t;
 
 /// The longest side of a picture in the appearance (pixels).
@@ -65,6 +65,8 @@ pub fn hex(bytes: &[u8]) -> String {
 
 /// What to sign and how.
 #[derive(Clone, Debug)]
+// Who signs is Windows only.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct Request {
     pub doc: DocId,
     /// The file of the tab.
@@ -196,14 +198,29 @@ fn signed(
         look,
     };
     let out = seal(prepare(bytes, &spec, signer.reserve())?, signer)?;
-    let state = check(&out)?;
+    let state = check(bytes, &out)?;
     Ok((out, state))
 }
 
-/// The verifier reads the new signature: it must cover the file and not be damaged.
-fn check(out: &[u8]) -> Result<State, Failure> {
-    let report =
-        sigverify::verify_bytes(out, None).map_err(|e| Failure::Check(format!("{e:?}")))?;
+/// The verifier reads the result: the new signature covers the file and is not damaged, and no
+/// signature the file had before got worse.
+fn check(before: &[u8], out: &[u8]) -> Result<State, Failure> {
+    let verify = |bytes: &[u8]| {
+        sigverify::verify_bytes(bytes, None).map_err(|e| Failure::Check(format!("{e:?}")))
+    };
+    let report = verify(out)?;
+    let bad = |s: &sigverify::SigReport| {
+        matches!(s.state, State::Modified | State::Invalid) || s.later == Later::NotAllowed
+    };
+    for old in verify(before)?.signatures.iter().filter(|s| !bad(s)) {
+        let now = report.signatures.iter().find(|s| s.field == old.field);
+        if let Some(now) = now.filter(|s| bad(s)) {
+            return Err(Failure::Check(format!(
+                "the signature {} would be broken: {:?}",
+                old.field, now.changes
+            )));
+        }
+    }
     let new = report
         .signatures
         .iter()
@@ -296,6 +313,18 @@ mod tests {
         let (out, state) = signed(&base, &request(true), &signer, "Ján Test".into()).unwrap();
         assert_eq!(state, State::UnknownSigner);
         assert!(out.starts_with(&base));
+    }
+
+    #[test]
+    fn a_second_visible_signature_passes_the_check() {
+        let first = test_signer("First", Kind::Rsa);
+        let second = test_signer("Second", Kind::Ecdsa);
+        let base = saved(document(1, 0));
+        let (once, _) = signed(&base, &request(true), &first, "First".into()).unwrap();
+        signed(&once, &request(true), &second, "Second".into()).unwrap();
+        // And with a trusted first one, which the second makes "extended".
+        let _root = crate::sigverify_win::tests::TrustedRoot::new(&first.certificate());
+        signed(&once, &request(true), &second, "Second".into()).unwrap();
     }
 
     /// Nothing the program does afterwards writes into a signed file: a session of it has nothing

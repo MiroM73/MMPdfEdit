@@ -9,7 +9,7 @@
 //!
 //! Fail closed: an encrypted, damaged or certified file, a field with `/SV` or `/Lock` and a CMS
 //! that does not fit are errors; nothing is cut or guessed.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::time::SystemTime;
 
@@ -52,6 +52,10 @@ pub enum SignError {
     FieldSigned,
     /// The field has seed values (`/SV`) or locks other fields (`/Lock`), which would have to be honoured.
     FieldConstraints,
+    /// An earlier signature locks fields (`/Lock`, FieldMDP): what it forbids is not worked out.
+    Locked,
+    /// Programs disagree on what the pages of the file are, so a signature could land elsewhere.
+    PageTree,
     /// The CMS does not fit the space that was reserved.
     TooSmall {
         needed: usize,
@@ -243,29 +247,108 @@ fn check_field(doc: &lopdf::Document, id: ObjectId) -> Result<Dictionary, SignEr
     {
         return Err(SignError::NoSuchField);
     }
-    if dict.get(b"V").is_ok_and(|v| !v.is_null()) {
-        return Err(SignError::FieldSigned);
+    let mut flags = None;
+    let mut at = Some(dict);
+    for _ in 0..16 {
+        let Some(d) = at else { break };
+        if d.get(b"V").is_ok_and(|v| !v.is_null()) {
+            return Err(SignError::FieldSigned);
+        }
+        if d.has(b"SV") || d.has(b"Lock") {
+            return Err(SignError::FieldConstraints);
+        }
+        flags = flags.or_else(|| d.get(b"Ff").and_then(Object::as_i64).ok());
+        at = d
+            .get(b"Parent")
+            .ok()
+            .and_then(|p| p.as_reference().ok())
+            .and_then(|p| doc.get_dictionary(p).ok());
     }
-    if dict.has(b"SV") || dict.has(b"Lock") {
+    if dict.has(b"Kids") || flags.unwrap_or(0) & 1 != 0 {
         return Err(SignError::FieldConstraints);
     }
     Ok(dict.clone())
 }
 
-/// The page (0-based) whose annotations list the widget.
-fn page_of(doc: &lopdf::Document, widget: ObjectId) -> Option<usize> {
-    doc.get_pages().into_iter().find_map(|(number, page)| {
-        let annots = doc.get_dictionary(page).ok()?.get(b"Annots").ok()?;
-        let (_, list) = array_of(doc, annots)?;
-        list.iter()
-            .any(|a| a.as_reference().ok() == Some(widget))
-            .then_some(number as usize - 1)
+/// The page (0-based) of every annotation: the first page whose `/Annots` lists it. Built once,
+/// an array shared by pages is read once.
+fn annotation_pages(doc: &lopdf::Document) -> HashMap<ObjectId, usize> {
+    let mut map = HashMap::new();
+    let mut read = HashSet::new();
+    for (number, page) in doc.get_pages() {
+        let Ok(annots) = doc.get_dictionary(page).and_then(|p| p.get(b"Annots")) else {
+            continue;
+        };
+        if let Ok(id) = annots.as_reference()
+            && !read.insert(id)
+        {
+            continue;
+        }
+        let Ok((_, Object::Array(list))) = doc.dereference(annots) else {
+            continue;
+        };
+        for id in list.iter().filter_map(|a| a.as_reference().ok()) {
+            map.entry(id).or_insert(number as usize - 1);
+        }
+    }
+    map
+}
+
+/// The pages as PDFium walks the tree: a node with `/Kids` is a branch whatever its `/Type`.
+fn pages_by_kids(doc: &lopdf::Document) -> Option<Vec<ObjectId>> {
+    let root = catalog(doc)?.get(b"Pages").ok()?.as_reference().ok()?;
+    let (mut out, mut seen) = (Vec::new(), HashSet::new());
+    let mut stack = vec![root];
+    while let Some(id) = stack.pop() {
+        if !seen.insert(id) {
+            return None;
+        }
+        let node = doc.get_dictionary(id).ok()?;
+        match node.get(b"Kids") {
+            Ok(kids) => {
+                let (_, Object::Array(kids)) = doc.dereference(kids).ok()? else {
+                    return None;
+                };
+                for kid in kids.iter().rev() {
+                    stack.push(kid.as_reference().ok()?);
+                }
+            }
+            Err(_) => out.push(id),
+        }
+    }
+    Some(out)
+}
+
+/// Whether a signed field locks fields, itself or by a FieldMDP reference of its signature.
+fn locks_fields(doc: &lopdf::Document) -> bool {
+    let is_field_mdp = |reference: &Object| {
+        doc.dereference(reference).is_ok_and(|(_, r)| {
+            r.as_dict()
+                .and_then(|r| r.get(b"TransformMethod"))
+                .and_then(Object::as_name)
+                .is_ok_and(|n| n == b"FieldMDP")
+        })
+    };
+    fields(doc).into_iter().any(|(id, _)| {
+        let Some(field) = id.and_then(|id| doc.get_dictionary(id).ok()) else {
+            return false;
+        };
+        let Ok((_, Object::Dictionary(value))) = field.get(b"V").and_then(|v| doc.dereference(v))
+        else {
+            return false;
+        };
+        field.has(b"Lock")
+            || value
+                .get(b"Reference")
+                .and_then(|r| doc.dereference(r))
+                .is_ok_and(|(_, r)| r.as_array().is_ok_and(|a| a.iter().any(is_field_mdp)))
     })
 }
 
 /// The empty signature fields of a document that may be signed (see [`prepare`]).
 pub fn empty_fields(bytes: &[u8]) -> Result<Vec<EmptyField>, SignError> {
     let (doc, _) = read_document(bytes, None)?;
+    let pages = annotation_pages(&doc);
     Ok(fields(&doc)
         .into_iter()
         .filter_map(|(id, name)| {
@@ -274,7 +357,7 @@ pub fn empty_fields(bytes: &[u8]) -> Result<Vec<EmptyField>, SignError> {
             Some(EmptyField {
                 id,
                 name,
-                page: page_of(&doc, id),
+                page: pages.get(&id).copied(),
             })
         })
         .collect())
@@ -296,6 +379,9 @@ pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared
     let scan = scan_document(&doc, bytes, false);
     if scan.doc_mdp == Some(1) {
         return Err(SignError::Certified);
+    }
+    if locks_fields(&doc) {
+        return Err(SignError::Locked);
     }
     if spec.certify.is_some()
         && (scan.doc_mdp.is_some() || scan.entries.iter().any(|e| e.content != Content::Unsigned))
@@ -356,10 +442,11 @@ pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared
     let mut new_field = None;
     match &spec.target {
         Target::New { page, rect } => {
-            let page_id = *doc
-                .get_pages()
-                .get(&(*page as u32 + 1))
-                .ok_or(SignError::NoSuchPage)?;
+            let listed: Vec<ObjectId> = doc.get_pages().into_values().collect();
+            if pages_by_kids(&doc).as_ref() != Some(&listed) {
+                return Err(SignError::PageTree);
+            }
+            let page_id = *listed.get(*page).ok_or(SignError::NoSuchPage)?;
             let mut page_dict = doc.get_dictionary(page_id).or_else(refuse)?.clone();
             let geometry = page_geometry(&doc, &page_dict);
             let user = rect.map_or([0.0; 4], |r| {
@@ -387,13 +474,10 @@ pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared
             match page_dict.get(b"Annots").ok() {
                 None => page_dict.set("Annots", vec![Object::Reference(field_id)]),
                 Some(annots) => {
-                    let (id, mut list) = array_of(&doc, annots)
+                    let (_, mut list) = array_of(&doc, annots)
                         .ok_or_else(|| SignError::Unreadable("/Annots is not an array".into()))?;
                     list.push(Object::Reference(field_id));
-                    match id {
-                        Some(id) => update.set_object(id, Object::Array(list)),
-                        None => page_dict.set("Annots", list),
-                    }
+                    page_dict.set("Annots", list);
                 }
             }
             update.set_object(page_id, page_dict);
@@ -404,8 +488,9 @@ pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared
             let rect = field.get(b"Rect").ok().and_then(|r| rectangle(&doc, r));
             if let (Some(r), Some(look)) = (rect, &spec.look) {
                 let (mut w, mut h) = ((r.x1 - r.x0).abs(), (r.y1 - r.y0).abs());
-                let rotate = page_of(&doc, *id)
-                    .and_then(|n| doc.get_pages().get(&(n as u32 + 1)).copied())
+                let rotate = annotation_pages(&doc)
+                    .get(id)
+                    .and_then(|&n| doc.get_pages().get(&(n as u32 + 1)).copied())
                     .and_then(|p| doc.get_dictionary(p).ok())
                     .map_or(Rotation::None, |p| page_geometry(&doc, p).rotate);
                 if matches!(rotate, Rotation::Quarter | Rotation::ThreeQuarters) {

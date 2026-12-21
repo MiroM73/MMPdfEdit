@@ -102,6 +102,8 @@ fn failure_text(failure: &Failure) -> String {
             SignError::FieldSigned => t!("sign.err.field_signed"),
             SignError::FieldConstraints => t!("sign.err.field_constraints"),
             SignError::TooSmall { .. } => t!("sign.err.too_small"),
+            SignError::Locked => t!("sign.err.locked"),
+            SignError::PageTree => t!("sign.err.page_tree"),
             SignError::Cancelled => String::new(),
             SignError::TooLarge => t!("sign.err.too_large"),
             SignError::Unreadable(e) | SignError::Write(e) | SignError::Signer(e) => {
@@ -120,6 +122,8 @@ impl App {
     /// Protect → Sign Document…
     pub(in crate::app) fn open_sign_dialog(&mut self) {
         self.finish_typing();
+        // Certifying is asked for each time, never carried over to another document.
+        self.cfg.sign.certify = 0;
         self.sign_dlg = SignDialog {
             doc: self.doc().map(|d| d.id),
             ..SignDialog::default()
@@ -187,7 +191,6 @@ impl App {
                 if let Job::Running(_, cancel) = &self.sign_dlg.job {
                     cancel.store(true, Ordering::Relaxed);
                 }
-                self.sign_dlg.job = Job::Idle;
             }
             Request::Save => {
                 if let Some(id) = self.sign_dlg.doc {

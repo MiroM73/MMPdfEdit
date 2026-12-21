@@ -20,4 +20,27 @@ a signature: nothing is verified when a file is opened.
 - The check reads the file **on disk** (unsaved changes are not part of it) and **never uses the network**. Whether a
   certificate was revoked is known only when Windows has the information already; otherwise the remarks say so.
 - *Copy Report* copies the result as text.
-- Signing a document is planned (#110); open parts of the check are in #173.
+- Open parts of the check are in #173.
+
+## Signing a document
+
+*Protect → Sign Document…* (issue #110, Windows only) signs the file with a certificate of your Windows certificate
+store (*Personal*). A smart card or token works too: Windows asks for its PIN, the program never sees it.
+
+1. **Certificate:** certificates with a private key are listed. One that is expired or not meant for signing is greyed
+   out; one that Windows does not trust can be used, others will then see *Unknown signer*.
+2. **Signature:** invisible, or visible (*Draw rectangle on page*, then drag on the page), or in an empty signature field
+   of the form. A visible signature shows the name, the date, the reason and the location, optionally with a picture
+   (PNG or JPEG).
+3. **Certify** (only for the first signature): no changes afterwards, filling forms and signing, or also comments.
+4. **Sign…** asks where to save. The open file is never overwritten: the signed document is a **new file** (by default
+   *name signed.pdf*), which the window offers to open. Before it is written, the program checks it with its own
+   verifier; if the check fails, nothing is written.
+
+- The signature is PAdES baseline B-B (`ETSI.CAdES.detached`, SHA-256). The signing time is the clock of your computer;
+  trusted time stamps are not added.
+- The document has to be saved first, and the file on disk has to be the one that is open.
+- Encrypted documents, damaged files, documents certified with *no changes allowed* and signature fields that
+  prescribe their own rules (`/SV`, `/Lock`) or are read-only are refused. So are documents where an earlier signature
+  locks fields, files whose pages programs would count differently, and a signature that would break an earlier one.
+- A second signature leaves the first one intact (it is then shown as *extended later*).

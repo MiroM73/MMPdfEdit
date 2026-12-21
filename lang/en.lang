@@ -1573,3 +1573,5 @@ sign.err.picture = The picture cannot be used: {error}
 sign.err.check = The signed file did not pass the check, so nothing was written: {error}
 sign.err.write = The signed file could not be written: {error}
 sign.err.other = Signing failed: {error}
+sign.err.locked = An earlier signature of this document locks fields; signing it again is not supported yet.
+sign.err.page_tree = The page structure of this file is unusual: the signature could end up on another page. Save a repaired copy first.

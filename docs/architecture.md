@@ -1922,7 +1922,7 @@ is drawn at a lower resolution (`ocr::dpi_for`).
 
 ## Signing a document (issue #110)
 
-Design: `docs/issues/109-sign.md` (approved 2026-12-20). Built in steps; so far the core.
+Design: `docs/issues/109-sign.md` (approved 2026-12-20).
 
 - **Core** (`pdf/edit/sign.rs`, pure, no certificate): `prepare(bytes, &SignSpec, reserve)` writes one incremental update
   (signature dictionary, field + widget, `/AcroForm` `/Fields` `/SigFlags 3`, optional DocMDP) and returns the file with
@@ -1947,6 +1947,21 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20). Built in steps; so far 
   3 KB, rounded to 1 KB. Chain building and the usage rule are shared with `sigverify_win`. Tests (`sign_win_tests.rs`)
   use an unnamed CNG key and a self-signed certificate (`CERT_CREATE_SELFSIGN_NO_KEY_INFO`, else crypt32 searches the
   providers and hangs); checked with OpenSSL `cms -verify -cades` as well.
+- **Look** (`pdf/edit/sign_look.rs`): a form XObject with text in the embedded Ubuntu Light (subset, so diacritics
+  work) that shrinks to fit, an optional picture on the left, turned by the page rotation. The rectangle of a new field
+  is given as the page is shown (as for stamps) and converted to user space by the core.
+- **Flow** (`signing.rs`, run on the thread of the window `app/dialogs/sign.rs`): bytes of the open document = bytes on
+  disk, else *changed*; the signer; `prepare` / `seal`; **then** the check (`sigverify::verify_bytes`: the new
+  signature covers the file and is not damaged; PDFium opens it with the same number of pages) and only then an atomic
+  write into a file that is not open in a tab. The open document is never changed, so nothing of it is saved into the
+  signed file later. The drawn rectangle is `DocEdit::sign_area` (tool `tools/sign.rs`).
+- From the independent review (forgeries are tests in `pdf/edit_sign_tests.rs`): the page is found by the lopdf list
+  **and** a walk by `/Kids` as PDFium does it, a difference refuses; the page gets an `/Annots` array of its own (an
+  indirect one may be shared); an empty field has no value of its own **or inherited**, no kids and is not read-only;
+  a signed field with `/Lock` or a FieldMDP reference refuses any further signature; the check also compares with the
+  signatures the file already had, none may become damaged or get changes its rules do not allow.
+- Verified with PDF-XChange Editor (2026-12-21): an RSA and then an ECDSA signature, both *VALID*, visible on a page
+  turned by 90°. Not tried: a real smart card, Adobe Acrobat.
 - Tests: `pdf/edit_sign_tests.rs` with a fake signer (a DER sequence holding the SHA-256 of the two ranges), every result
   read back with `signature::scan`.
 

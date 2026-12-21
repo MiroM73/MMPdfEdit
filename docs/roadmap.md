@@ -178,7 +178,7 @@ Highest risk of the roadmap: a wrong redaction or signature is worse than none.
 | 1 | #109 | Show and verify digital signatures | CMS verification (crate or CryptoAPI), revisions after signing | yes – crate vs Win32, PAdES level | done |
 | 2 | #108 | Redaction | content-stream rewriting, rasterise what cannot be rewritten, **never** an incremental save, verify afterwards | **yes – whole design first** | done |
 | 3 | #111 | Sanitize document | checklist over the cleaned-copy path (#60) and #91 | no | done (hidden layers and hidden text: #184) |
-| 4 | #110 | Sign a document | incremental update with reserved `/Contents` and `/ByteRange`, CNG signing | **yes – whole flow** | open |
+| 4 | #110 | Sign a document | incremental update with reserved `/Contents` and `/ByteRange`, CNG signing | **yes – whole flow** | done |
 
 Follow-up of #109: #173 (open the signed version, better comparison of revisions, time stamps).
 

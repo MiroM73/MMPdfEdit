@@ -47,7 +47,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [sanitize](docs/sanitize.md) (Protect → Sanitize Document…): choose what to remove from a copy before sharing it –
   metadata, attachments, comments, scripts, thumbnails, form fields, links, bookmarks; old revisions never carry over
 - [digital signatures](docs/signatures.md) (Protect → Signatures…): who signed, whether the signature is intact and
-  trusted, what was added after signing
+  trusted, what was added after signing; Protect → Sign Document… signs with a certificate of Windows (smart cards
+  included), invisibly or visibly
 - [create a PDF from pictures](docs/create-pdf.md) (Convert → Create PDF…: JPEG, PNG, BMP, TIFF, clipboard)
 - [log file without document content, Help → Report a Problem…](docs/diagnostics.md)
 - security (Protect → Security Properties…): set, change or remove the password to open and the permissions

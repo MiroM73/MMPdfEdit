@@ -318,7 +318,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   (typed Slovak text, check, radio, combo, list, multi-line, comb, Tab, Esc, undo, save, reopen, a value typed before the session
   existed and saved from the *Save changes?* question) and in PDF-XChange Editor, also with `/NeedAppearances true`.
   Follow-ups: #75, #76, #77.
-- 2026-12-20: **Sign a document** (#110), design approved (`docs/issues/109-sign.md`): crypt32 CMS, `ETSI.CAdES.detached`, no time stamps, encrypted files refused. Step 0 (spike) and step 1 (the core `pdf/edit/sign.rs`) done; the Windows signer, the window and the checks in PDF-XChange are open.
+- 2026-12-20: **Sign a document** (#110), design approved (`docs/issues/109-sign.md`): crypt32 CMS, `ETSI.CAdES.detached`, no time stamps, encrypted files refused. Step 0 (spike) and step 1 (the core `pdf/edit/sign.rs`) done.
+- 2026-12-21: **Sign Document** (#110) finished: Protect → Sign Document…, certificates of Windows, invisible or visible signature, certification; a new file, checked before it is written. PDF-XChange Editor shows an RSA and an ECDSA signature as valid. Not tried: a smart card, Acrobat. Differences from the design: the signed file is a new one (never the open file), an empty field is picked in the window, not by a click on the page. An independent review found three ways to sign wrongly (another page, a shared `/Annots`, breaking an earlier signature through an inherited `/V`); fixed with regression tests. The PDF-XChange check was made before those fixes. Follow-ups: #185–#190.
 
 ## Open ideas
 

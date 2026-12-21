@@ -637,3 +637,130 @@ fn the_time_is_written_as_claimed() {
     // 1_800_000_000 = 2027-01-15 08:00:00 UTC
     assert_eq!(entries(&out)[0].date.as_deref(), Some("D:20270115080000Z"));
 }
+
+// The forgeries of the independent review.
+
+#[test]
+fn a_page_tree_that_programs_read_differently_is_refused() {
+    let base = with(|doc, root, page| {
+        let pages = doc.get_dictionary(root).unwrap().get(b"Pages").unwrap();
+        let pages = pages.as_reference().unwrap();
+        // A branch without /Type: lopdf counts it as a page, PDFium walks into it.
+        let kids: Vec<Object> = vec![page.into()];
+        let branch =
+            doc.add_object(dictionary! { "Kids" => kids, "Parent" => pages, "Count" => 1 });
+        let top: Vec<Object> = vec![branch.into()];
+        doc.get_dictionary_mut(pages).unwrap().set("Kids", top);
+    });
+    assert_eq!(sign(&base, &spec(visible())), Err(SignError::PageTree));
+}
+
+#[test]
+fn an_annots_array_shared_by_pages_stays_as_it_is() {
+    let mut doc = document(2, 0);
+    let shared = doc.add_object(Object::Array(Vec::new()));
+    let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
+    for page in &pages {
+        doc.get_dictionary_mut(*page).unwrap().set("Annots", shared);
+    }
+    let out = sign(&saved(doc), &spec(visible())).unwrap();
+    let doc = Document::load_mem(&out).unwrap();
+    assert!(
+        doc.get_object(shared)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let own = doc
+        .get_dictionary(pages[0])
+        .unwrap()
+        .get(b"Annots")
+        .unwrap();
+    assert_eq!(own.as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_field_that_inherits_a_value_or_is_locked_is_not_signed() {
+    let mut kid = (0, 0);
+    let base = with(|doc, root, page| {
+        let parent = field(doc, "p", "Sig");
+        let child = field(doc, "k", "Sig");
+        doc.get_dictionary_mut(child).unwrap().set("Parent", parent);
+        let kids: Vec<Object> = vec![child.into()];
+        doc.get_dictionary_mut(parent).unwrap().set("Kids", kids);
+        let annots: Vec<Object> = vec![parent.into(), child.into()];
+        doc.get_dictionary_mut(page).unwrap().set("Annots", annots);
+        let fields: Vec<Object> = vec![parent.into()];
+        doc.get_dictionary_mut(root)
+            .unwrap()
+            .set("AcroForm", dictionary! { "Fields" => fields });
+        kid = child;
+    });
+    // The parent has kids: it is not a field to sign; the child is.
+    let found = empty_fields(&base).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].id, kid);
+
+    let locked = with(|doc, root, page| {
+        let signed = field(doc, "first", "Sig");
+        let value = doc.add_object(dictionary! { "Type" => "Sig" });
+        let d = doc.get_dictionary_mut(signed).unwrap();
+        d.set("V", value);
+        d.set("Lock", dictionary! { "Action" => "All" });
+        let annots: Vec<Object> = vec![signed.into()];
+        doc.get_dictionary_mut(page).unwrap().set("Annots", annots);
+        let fields: Vec<Object> = vec![signed.into()];
+        doc.get_dictionary_mut(root)
+            .unwrap()
+            .set("AcroForm", dictionary! { "Fields" => fields });
+    });
+    assert_eq!(sign(&locked, &spec(visible())), Err(SignError::Locked));
+}
+
+/// A form with the field `p` and its kid widget `k`, or a signed field locking by FieldMDP.
+fn signed_parent(kid: &mut ObjectId) -> Vec<u8> {
+    with(|doc, root, page| {
+        let parent = field(doc, "p", "Sig");
+        let child = field(doc, "k", "Sig");
+        let value = doc.add_object(dictionary! { "Type" => "Sig" });
+        doc.get_dictionary_mut(parent).unwrap().set("V", value);
+        doc.get_dictionary_mut(child).unwrap().set("Parent", parent);
+        let kids: Vec<Object> = vec![child.into()];
+        doc.get_dictionary_mut(parent).unwrap().set("Kids", kids);
+        let annots: Vec<Object> = vec![child.into()];
+        doc.get_dictionary_mut(page).unwrap().set("Annots", annots);
+        let fields: Vec<Object> = vec![parent.into()];
+        doc.get_dictionary_mut(root)
+            .unwrap()
+            .set("AcroForm", dictionary! { "Fields" => fields });
+        *kid = child;
+    })
+}
+
+#[test]
+fn a_kid_of_a_signed_field_is_neither_listed_nor_signed() {
+    let mut kid = (0, 0);
+    let base = signed_parent(&mut kid);
+    assert!(empty_fields(&base).unwrap().is_empty());
+    let mut into_kid = spec(visible());
+    into_kid.target = Target::Field(kid);
+    assert_eq!(sign(&base, &into_kid), Err(SignError::FieldSigned));
+}
+
+#[test]
+fn a_field_mdp_of_an_earlier_signature_is_refused() {
+    let base = with(|doc, root, page| {
+        let signed = field(doc, "first", "Sig");
+        let reference: Vec<Object> = vec![dictionary! { "TransformMethod" => "FieldMDP" }.into()];
+        let value = doc.add_object(dictionary! { "Type" => "Sig", "Reference" => reference });
+        doc.get_dictionary_mut(signed).unwrap().set("V", value);
+        let annots: Vec<Object> = vec![signed.into()];
+        doc.get_dictionary_mut(page).unwrap().set("Annots", annots);
+        let fields: Vec<Object> = vec![signed.into()];
+        doc.get_dictionary_mut(root)
+            .unwrap()
+            .set("AcroForm", dictionary! { "Fields" => fields });
+    });
+    assert_eq!(sign(&base, &spec(visible())), Err(SignError::Locked));
+}

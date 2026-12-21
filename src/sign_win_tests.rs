@@ -137,6 +137,13 @@ pub(crate) fn test_signer(name: &str, kind: Kind) -> WinSigner {
     }
 }
 
+impl WinSigner {
+    /// The DER of the certificate.
+    pub(crate) fn certificate(&self) -> Vec<u8> {
+        der_of(self.cert.0)
+    }
+}
+
 fn spec(name: &str) -> SignSpec {
     SignSpec {
         target: Target::New {
