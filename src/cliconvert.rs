@@ -325,7 +325,7 @@ fn write_images(
             image.put(tile, &bitmap);
         }
         let bytes = image
-            .encode(format, export::DEFAULT_QUALITY)
+            .encode(format, export::DEFAULT_QUALITY, Some(job.dpi))
             .map_err(|e| format!("{e:?}"))?;
         let name = export::file_name(stem, page, info.pages.len(), format);
         std::fs::write(folder.join(name), bytes).map_err(|e| e.to_string())?;

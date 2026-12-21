@@ -160,8 +160,15 @@ impl PageImage {
         self.rgb
     }
 
-    /// The picture as a file. `quality` (1-100) is for JPEG only.
-    pub fn encode(&self, format: Format, quality: u8) -> Result<Vec<u8>, ExportError> {
+    /// The picture as a file. `quality` (1-100) is for JPEG only. `dpi` is the resolution written
+    /// into the file (PNG `pHYs`, JFIF density), so that a PDF made of the picture has pages of the
+    /// original size; `None` leaves it out.
+    pub fn encode(
+        &self,
+        format: Format,
+        quality: u8,
+        dpi: Option<u32>,
+    ) -> Result<Vec<u8>, ExportError> {
         let failed = |e: String| ExportError::Encode(e);
         let mut out = Vec::new();
         match format {
@@ -170,6 +177,14 @@ impl PageImage {
                 encoder.set_color(png::ColorType::Rgb);
                 encoder.set_depth(png::BitDepth::Eight);
                 encoder.set_compression(png::Compression::Fast);
+                if let Some(dpi) = dpi {
+                    let per_metre = (f64::from(dpi) / 0.0254).round() as u32;
+                    encoder.set_pixel_dims(Some(png::PixelDimensions {
+                        xppu: per_metre,
+                        yppu: per_metre,
+                        unit: png::Unit::Meter,
+                    }));
+                }
                 let mut writer = encoder.write_header().map_err(|e| failed(e.to_string()))?;
                 writer
                     .write_image_data(&self.rgb)
@@ -181,7 +196,11 @@ impl PageImage {
                     u16::try_from(self.width).map_err(|_| failed("too wide for JPEG".into()))?,
                     u16::try_from(self.height).map_err(|_| failed("too high for JPEG".into()))?,
                 );
-                jpeg_encoder::Encoder::new(&mut out, quality.clamp(1, 100))
+                let mut encoder = jpeg_encoder::Encoder::new(&mut out, quality.clamp(1, 100));
+                if let Some(dpi) = dpi.and_then(|dpi| u16::try_from(dpi).ok()) {
+                    encoder.set_density(jpeg_encoder::PixelDensity::dpi(dpi));
+                }
+                encoder
                     .encode(&self.rgb, w, h, jpeg_encoder::ColorType::Rgb)
                     .map_err(|e| failed(e.to_string()))?;
             }
@@ -271,7 +290,7 @@ mod tests {
     #[test]
     fn png_and_jpeg_hold_the_picture() {
         let image = picture(40, 30);
-        let png_bytes = image.encode(Format::Png, 90).unwrap();
+        let png_bytes = image.encode(Format::Png, 90, None).unwrap();
         let decoder = png::Decoder::new(std::io::Cursor::new(&png_bytes));
         let mut reader = decoder.read_info().unwrap();
         let mut buffer = vec![0; reader.output_buffer_size().unwrap()];
@@ -279,9 +298,29 @@ mod tests {
         assert_eq!((info.width, info.height), (40, 30));
         assert_eq!(&buffer[..3], &[255, 0, 0]);
         assert_eq!(&buffer[buffer.len() - 3..], &[0, 0, 255]);
-        let jpeg = image.encode(Format::Jpeg, 90).unwrap();
+        let jpeg = image.encode(Format::Jpeg, 90, None).unwrap();
         assert_eq!(&jpeg[..2], &[0xFF, 0xD8]);
         assert_eq!(&jpeg[jpeg.len() - 2..], &[0xFF, 0xD9]);
+    }
+
+    /// #191: Create PDF with the *own* page size takes the resolution back from the file.
+    #[test]
+    fn the_resolution_gives_the_page_its_size_back() {
+        let (width, height) = page_pixels(595.276, 841.89, 300).unwrap();
+        let image = PageImage::new(width, height);
+        for format in [Format::Png, Format::Jpeg] {
+            let bytes = image.encode(format, 90, Some(300)).unwrap();
+            let pictures = crate::imagepdf_read::read_pictures(
+                &mut std::io::Cursor::new(bytes),
+                crate::imagepdf_read::ReadOptions::default(),
+            )
+            .unwrap();
+            let (x, y) = pictures[0].shown_dpi();
+            let (w, h) = pictures[0].shown_pixels();
+            let points = (w as f32 * 72.0 / x, h as f32 * 72.0 / y);
+            assert!((points.0 - 595.276).abs() < 0.5, "{format:?} {points:?}");
+            assert!((points.1 - 841.89).abs() < 0.5, "{format:?} {points:?}");
+        }
     }
 
     #[test]

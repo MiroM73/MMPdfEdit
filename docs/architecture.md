@@ -1225,7 +1225,7 @@ for such pages (they are only skipped when writing).
 
 `export.rs` is pure: `page_pixels(points, dpi)` (rounds, refuses more than `MAX_PIXELS` = 150 Mpx), `strips` (full-width
 rows of at most ~6 Mpx, so no request is bigger than a viewer tile of a large page), `PageImage` (RGB, filled with the
-strips, `encode` to PNG with the `png` crate or JPEG with `jpeg-encoder`), `file_name` (the number has as many digits as
+strips, `encode` to PNG with the `png` crate or JPEG with `jpeg-encoder`, the dpi written as `pHYs` / JFIF density, #191), `file_name` (the number has as many digits as
 the document has pages). Both front ends drive the same pieces:
 
 - `cliconvert.rs` (`--convert png|jpg|txt`): the blocking loop of `cliprint.rs` – open, render the strips one by one,

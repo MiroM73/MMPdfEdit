@@ -375,14 +375,14 @@ impl App {
             let image = std::mem::replace(&mut job.image, PageImage::new(1, 1));
             let name = export::file_name(&job.stem, spec.page, job.total, job.format);
             let path = job.folder.join(name);
-            let (format, quality) = (job.format, job.quality);
+            let (format, quality, dpi) = (job.format, job.quality, job.dpi);
             let (tx, rx) = channel();
             let repaint = ctx.clone();
             let spawned = std::thread::Builder::new()
                 .name("pdf-export".into())
                 .spawn(move || {
                     let written = image
-                        .encode(format, quality)
+                        .encode(format, quality, Some(dpi))
                         .map_err(|e| format!("{e:?}"))
                         .and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()));
                     let _ = tx.send(written);

@@ -61,7 +61,7 @@ impl Job {
 pub(in crate::app) struct SnapshotState {
     job: Option<Job>,
     /// The last picture, for *Save as PNG…*.
-    last: Option<Arc<PageImage>>,
+    last: Option<(Arc<PageImage>, u32)>,
     /// A PNG being written: the answer (the path or the error).
     writing: Option<Receiver<Result<PathBuf, String>>>,
 }
@@ -205,7 +205,7 @@ impl App {
         };
         let (width, height) = (job.plan.tile.w, job.plan.tile.h);
         put_on_clipboard(ctx, &job, text.as_deref());
-        self.snapshot.last = Some(Arc::new(job.image));
+        self.snapshot.last = Some((Arc::new(job.image), job.plan.dpi));
         let message = if job.plan.lowered {
             t!(
                 "snapshot.copied_lowered",
@@ -229,7 +229,7 @@ impl App {
 
     /// *Save as PNG…* of the Snapshot tool's menu: asks for the file, a thread writes it.
     pub(in crate::app) fn save_snapshot(&mut self) {
-        let Some(image) = self.snapshot.last.clone() else {
+        let Some((image, dpi)) = self.snapshot.last.clone() else {
             self.info(t!("snapshot.none"));
             return;
         };
@@ -247,7 +247,7 @@ impl App {
         self.snapshot.writing = Some(receive);
         std::thread::spawn(move || {
             let result = image
-                .encode(Format::Png, 90)
+                .encode(Format::Png, 90, Some(dpi))
                 .map_err(|e| format!("{e:?}"))
                 .and_then(|bytes| std::fs::write(&path, bytes).map_err(|e| e.to_string()))
                 .map(|()| path);

@@ -120,7 +120,7 @@ of the numeric keypad for the shortcuts (issue #162).
 
 - **Snapshot** (View → Tools, also in the page menu): drag a rectangle on a page; the area goes to the
   clipboard as a picture at the chosen resolution (right click: 72 / 96 / 150 / 300 / 600 dpi, default
-  150) and a message tells its size. *Save as PNG…* in the same menu saves the last snapshot. A very large
+  150) and a message tells its size. *Save as PNG…* in the same menu saves the last snapshot (the file carries the resolution). A very large
   area is made at a lower resolution (the message says which). The picture shows the real colours of the
   page, also in Dark Pages mode. On Windows the text of the page inside the rectangle goes to the clipboard
   with the picture (issue #161): Ctrl+V gives the text in Notepad or Word and the picture in Paint.

@@ -37,7 +37,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   AcroForms, Tab between fields, *Highlight Fields*; undoable and saved with the document
 - cleaned copy (Home → Cleaned Copy…): the document written again without deleted pages, comments, text and
   old revisions, see [saving](docs/saving.md)
-- export pages as pictures (Convert → Export Images…: PNG / JPEG, any pages and resolution) and
+- export pages as pictures (Convert → Export Images…: PNG / JPEG, any pages and resolution, which the files keep) and
   `--convert png|jpg|txt|ocr` on the command line, see [command line](docs/command-line.md)
 - [scanning](docs/scanning.md) (Convert → Scan…, Windows WIA): scan page after page in colour, grey or black
   and white into a new PDF or into the open document (with a paper size), and Convert → Enhance Scans…:
