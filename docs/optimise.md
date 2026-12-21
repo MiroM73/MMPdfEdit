@@ -21,7 +21,8 @@ counts the pictures and *Cancel* stops the run; at the end the size before and a
 - Text, fonts, annotations and form fields are not changed. An encrypted file stays encrypted.
 - Signatures become invalid (the program asks first). When the result is not smaller, nothing is written.
 - A file that declares **PDF/A-1** is written without object streams, which that standard does not allow, so its
-  copy is a little larger than it would otherwise be.
+  copy is a little larger than it would otherwise be. The **Screen** preset (and *remove metadata* in general)
+  takes the PDF/A declaration away with the metadata: its copy is an ordinary PDF.
 
 ## What stays as it is
 

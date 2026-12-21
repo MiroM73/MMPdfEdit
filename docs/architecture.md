@@ -1187,7 +1187,7 @@ update of a session; lopdf follows `/Prev`) and writes it again.
    writer, so they are not used).
    A file whose XMP says `pdfaid:part` 1 (`declares_pdfa1`) is written as a plain table as well (ISO 19005-1,
    6.1.4; #192): the table type is set on the document and what a cross-reference stream left in the trailer is
-   removed. Parts 2 and 3 allow the streams.
+   removed. Parts 2 and 3 allow the streams. The XMP may be UTF-16 / UTF-32: zero bytes are dropped before the search.
 
 The count of `/ByteRange` dictionaries is returned as `Cleaned::signatures` (the copy cannot keep them valid).
 Issue #60 says "warn first": the thread cleans in memory, and when there are signatures it sends

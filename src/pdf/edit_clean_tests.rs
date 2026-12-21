@@ -426,3 +426,22 @@ fn a_copy_of_a_pdfa1_file_has_a_plain_cross_reference_table() {
         assert!(has(&copy, "/ObjStm") && has(&copy, "/XRef"));
     }
 }
+
+#[test]
+fn a_pdfa1_packet_in_utf16_is_recognised() {
+    for big_endian in [false, true] {
+        let text = "\u{feff}<rdf:Description pdfaid:part='1'/>";
+        let packet: Vec<u8> = text
+            .encode_utf16()
+            .flat_map(|unit| match big_endian {
+                true => unit.to_be_bytes(),
+                false => unit.to_le_bytes(),
+            })
+            .collect();
+        let mut doc = super::tests::document(1, 0);
+        let meta = doc.add_object(Stream::new(dictionary! { "Type" => "Metadata" }, packet));
+        doc.catalog_mut().unwrap().set("Metadata", meta);
+        let copy = clean(&saved(doc), None, None).unwrap().bytes;
+        assert!(!copy.windows(7).any(|w| w == b"/ObjStm"), "{big_endian}");
+    }
+}

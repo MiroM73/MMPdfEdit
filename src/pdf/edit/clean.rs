@@ -191,9 +191,11 @@ fn declares_pdfa1(doc: &Document) -> bool {
     else {
         return false;
     };
-    let bytes = stream
+    let mut bytes = stream
         .decompressed_content()
         .unwrap_or_else(|_| stream.content.clone());
+    // The packet may be UTF-16 or UTF-32: what is looked for is ASCII, so the zero bytes go.
+    bytes.retain(|&b| b != 0);
     let xml = String::from_utf8_lossy(&bytes);
     xml.split("pdfaid:part").skip(1).any(|after| {
         let after = after.trim_start();
