@@ -32,9 +32,7 @@ Scanning exists; this phase makes the scanned documents easier to produce and sm
 |-------|-------|------|----------|---------|--------|
 | 1 | #119 | Create a PDF from pictures (files, clipboard, scanner) | page size + JPEG pass-through, `--convert images` | no | done |
 | 2 | #120 | Optimise: reduce the file size of scans | presets, downsample / recompress on a thread, cleaned-copy path | yes – codecs, risk to masks | open |
-| 3 | #22 | Optional Tesseract OCR engine (moved here from *Later*) | second `OcrEngine`; matters for Linux and more languages | yes | postponed by the owner (2026-12-20) |
-| 4 | #82 | Scan: document feeder (ADF) and duplex (moved here from *Later*) | needs a scanner with a feeder to check | no | later → open when a scanner is available |
-| 5 | #121 | Export text as HTML / RTF / Word (.docx) with the text flow | layout analysis on the page text, OCR layer for scans | yes – scope of layout analysis | open |
+| 3 | #121 | Export text as HTML / RTF / Word (.docx) with the text flow | layout analysis on the page text, OCR layer for scans | yes – scope of layout analysis | open |
 
 ## Phase 12 – Forms and review
 | Order | Issue | What | Approach | Advisor | Status |
@@ -84,7 +82,16 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #189 | Sign: closing the window while signing does not report the written file | open |
 | #190 | Sign: questions left open by the review | open |
 
-## Later / ideas (no issue yet)
+## Later / ideas
+Issues put aside:
+
+| Issue | What | Approach | Advisor | Status |
+|-------|------|----------|---------|--------|
+| #22 | Optional Tesseract OCR engine (from phase 11) | second `OcrEngine`; matters for Linux and more languages | yes | postponed by the owner (2026-12-20) |
+| #82 | Scan: document feeder (ADF) and duplex (from phase 11) | needs a scanner with a feeder to check | no | later → open when a scanner is available |
+
+Ideas without an issue yet:
+
 - Accessibility: document language, tag check, reading order, read aloud (Windows speech); accessibility of the program itself.
 - Word / Excel export of tables beyond #121, PDF/A and PDF/UA conversion and checks, JavaScript in forms (a script engine is not planned, #78 covers the common cases).
 - Mobile / macOS builds, cloud services, collaboration.

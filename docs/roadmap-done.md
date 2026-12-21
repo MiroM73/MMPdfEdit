@@ -92,7 +92,7 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #81 | Honour the print and copy permissions of protected documents | done (v0.7.0) |
 | #83 | Scan: paper size / scan area instead of the whole glass | done (v0.8.1) |
 
-## Phase 4 – OCR and conversion (done, released in v0.7.0; the Tesseract engine #22 moved to phase 11)
+## Phase 4 – OCR and conversion (done, released in v0.7.0; the Tesseract engine #22 is in *Later / ideas* of the roadmap)
 | Issue | What | Status |
 |-------|------|--------|
 | #20 | `OcrEngine` trait + Windows OCR; searchable text layer; extract text to clipboard / `.txt`; `--convert ocr` | done (v0.7.0; OCR also runs for pages that already have text; they are only skipped when writing) |
