@@ -68,6 +68,9 @@ impl PictureBox {
 pub(super) struct Paper {
     /// Shared by the pictures of a group (#179): strips of one scan have one mask.
     pub(super) mask: Arc<PaperMask>,
+    /// The text parts of the picture (#182), inverted like the page; they are not touched by
+    /// the paper mask. Shared like the mask.
+    pub(super) ink: Option<Arc<PaperMask>>,
     /// Page points -> pixels of the mask.
     pub(super) to_mask: Affine,
     /// Only one picture of a group pays for the mask in `Picture::cost`.
@@ -93,11 +96,9 @@ pub(super) struct Picture {
 
 impl Picture {
     fn cost(&self) -> usize {
-        1 + self
-            .paper
-            .as_ref()
-            .filter(|p| p.owner)
-            .map_or(0, |p| p.mask.bytes() / 1024)
+        1 + self.paper.as_ref().filter(|p| p.owner).map_or(0, |p| {
+            (p.mask.bytes() + p.ink.as_ref().map_or(0, |i| i.bytes())) / 1024
+        })
     }
 }
 
@@ -499,8 +500,8 @@ pub(super) fn dark_tile(
     }
     if here.iter().all(|(p, _)| p.exact) {
         let paths: Vec<&[u32]> = here.iter().map(|(p, _)| p.path.as_slice()).collect();
-        if let Some(image) = picture_render::render_kept(page, spec, &paths) {
-            let mut alpha = picture_render::paper_alpha(page, spec, &image, &here);
+        if let Some(mut image) = picture_render::render_kept(page, spec, &paths) {
+            let mut alpha = picture_render::paper_alpha(page, spec, rgba, &mut image, &here);
             if let Some(alpha) = &mut alpha {
                 let seams = pictures.iter().filter(|p| p.seam);
                 for r in seams.filter_map(|p| tile_rect(page, spec, &p.bounds)) {

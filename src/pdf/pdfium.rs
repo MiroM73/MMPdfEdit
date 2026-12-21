@@ -847,5 +847,13 @@ mod dark_picture_tests;
 mod dark_strips_tests;
 
 #[cfg(test)]
+#[path = "pdfium_dark_ink_tests.rs"]
+mod dark_ink_tests;
+
+#[cfg(test)]
+#[path = "pdfium_dark_real_tests.rs"]
+mod dark_real_tests;
+
+#[cfg(test)]
 #[path = "pdfium_links_tests.rs"]
 mod links_tests;

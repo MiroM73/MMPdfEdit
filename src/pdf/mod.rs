@@ -27,6 +27,7 @@ pub mod markup;
 pub mod pdfium;
 pub mod picture;
 mod picture_kind;
+mod picture_parts;
 mod picture_render;
 mod pictures;
 pub(crate) mod protocol;

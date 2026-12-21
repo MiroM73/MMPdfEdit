@@ -15,6 +15,7 @@ use super::{
     dark::{self, PixelRect},
     pdfium::page_config,
     picture_kind::{self, Kind},
+    picture_parts,
     pictures::{self, Paper, Picture, PictureBox},
 };
 
@@ -358,10 +359,12 @@ pub(super) fn classify_all(
         // The white background connected to the edge of the WHOLE joined picture: the edges
         // between the strips are inside the bitmap, so they are no edges of the mask.
         let paper = (kind == Kind::Keep && opaque)
-            .then(|| picture_kind::paper_mask(&drawn.rgba, drawn.w, drawn.h))
+            .then(|| picture_kind::paper_mask_with_core(&drawn.rgba, drawn.w, drawn.h))
             .flatten()
-            .map(|mask| Paper {
+            .map(|(mask, core)| Paper {
                 mask: Arc::new(mask),
+                // Text on the paper of a scan with a photo (#182).
+                ink: picture_parts::ink_mask(&drawn.rgba, drawn.w, drawn.h, &core).map(Arc::new),
                 to_mask: drawn.to_pixels,
                 owner: true,
             });
@@ -395,11 +398,17 @@ const EDGE_REACH: u32 = 2;
 /// that have one taken away: where the mask of a picture says paper and the pixel itself is
 /// white. The pixels just outside the box go by the nearest edge of the mask, otherwise a white
 /// line is left there. `None` when no picture here has a background.
+///
+/// Where the ink mask of a picture (#182) says text and the page shows just the picture there,
+/// the picture is taken away completely (alpha 0 in `image` and in the result), so the inverted
+/// page shows through: the text looks exactly as on an inverted page, rim included. Something
+/// drawn over the picture (`rgba` is not the bare picture) is left as it is.
 #[allow(clippy::chunks_exact_to_as_chunks)]
 pub(super) fn paper_alpha(
     page: &PdfPage,
     spec: &RenderSpec,
-    image: &[u8],
+    rgba: &[u8],
+    image: &mut [u8],
     here: &[(&Picture, PixelRect)],
 ) -> Option<Vec<u8>> {
     if here.iter().all(|(p, _)| p.paper.is_none()) {
@@ -426,10 +435,19 @@ pub(super) fn paper_alpha(
                 let (mx, my) = to_mask.apply(x as f64 + 0.5, y as f64 + 0.5);
                 let mx = (mx.floor() as i64).clamp(0, right);
                 let my = (my.floor() as i64).clamp(0, bottom);
+                let i = y * width + x;
+                if let Some(ink) = &paper.ink
+                    && ink.get(mx, my)
+                    && image[i * 4 + 3] > 0
+                    && dark::is_bare(&rgba[i * 4..i * 4 + 3], &image[i * 4..i * 4 + 4])
+                {
+                    image[i * 4 + 3] = 0;
+                    alpha[i] = 0;
+                    continue;
+                }
                 if !paper.mask.get(mx, my) {
                     continue;
                 }
-                let i = y * width + x;
                 let px = &image[i * 4..i * 4 + 3];
                 let white = u32::from(picture_kind::whiteness(px[0], px[1], px[2]));
                 // From the pixel's own alpha and the smallest wins, so a pixel that the

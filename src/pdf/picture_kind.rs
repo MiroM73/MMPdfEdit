@@ -188,7 +188,7 @@ pub struct PaperMask {
 }
 
 impl PaperMask {
-    fn new(width: usize, height: usize) -> Self {
+    pub(super) fn new(width: usize, height: usize) -> Self {
         Self {
             width: width as u32,
             height: height as u32,
@@ -196,7 +196,7 @@ impl PaperMask {
         }
     }
 
-    fn set(&mut self, x: usize, y: usize) {
+    pub(super) fn set(&mut self, x: usize, y: usize) {
         let i = y * self.width as usize + x;
         self.bits[i / 64] |= 1 << (i % 64);
     }
@@ -220,7 +220,15 @@ impl PaperMask {
 /// when less than `BORDER_MIN_WHITE` of its border is white, i.e. it has no background of its
 /// own (a photo that fills its frame), or nothing is white. White areas inside the object that
 /// do not reach the edge are not part of the mask.
+#[allow(dead_code)] // the pipeline needs the core as well; kept for the tests
 pub fn paper_mask(full: &[u8], w: u32, h: u32) -> Option<PaperMask> {
+    paper_mask_with_core(full, w, h).map(|(mask, _)| mask)
+}
+
+/// `paper_mask` and the white area it was grown from (the flood fill itself): thin letters can be
+/// covered completely by the grown mask, so the parts of a picture (`picture_parts`) are found
+/// from the core.
+pub fn paper_mask_with_core(full: &[u8], w: u32, h: u32) -> Option<(PaperMask, PaperMask)> {
     let (w, h) = (w as usize, h as usize);
     if w < 2 || h < 2 || full.len() < w * h * 4 {
         return None;
@@ -259,6 +267,7 @@ pub fn paper_mask(full: &[u8], w: u32, h: u32) -> Option<PaperMask> {
             }
         }
     }
+    let core = mask.clone();
     // Grow it, so the anti-aliased rim of the object is reached as well.
     for _ in 0..GROW {
         let mut grown = mask.clone();
@@ -279,7 +288,7 @@ pub fn paper_mask(full: &[u8], w: u32, h: u32) -> Option<PaperMask> {
         }
         mask = grown;
     }
-    Some(mask)
+    Some((mask, core))
 }
 
 /// How much of a pixel is paper judging by its own colour (0 = ink, 255 = white): the lightest
