@@ -327,6 +327,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-21: **release v0.14.1**: #191 (closed), the PDF/A-1 change of #192 (validator run still open).
 - 2026-12-21: **#192 checked with veraPDF 1.30.4**: 263 passing PDF/A-1b files of the veraPDF corpus stay conforming after Cleaned Copy, Extract Pages, flattening comments, Sanitize (without *Metadata*), Optimise (E-book) and Split. The validator found one gap the tests had not: an XMP packet in UTF-16 was not recognised (16 of the files), fixed. Text layer (OCR) output was not validated.
 - 2026-12-21: **release v0.14.2**: #192 (closed).
+- 2026-12-21: **Export to Word** (#121): Convert → Export to Word… and `--convert docx|rtf|html` write the text of the pages with its flow – lines → paragraphs (spacing, indent, short last line), headings by letter size, bullet / number items, columns by a vertical gutter (a heading over the columns first), words divided at a line end joined – as Word (hand-written ZIP, Heading 1–3 styles), RTF or HTML; the OCR layer of a scan is read like any text. Layout in `textflow.rs`, writers in `textflow_write.rs`; pictures, tables, bold / italic left for later. Follow-ups #193–#196 (pictures, character formatting, tables, headers / footers). Checked in Word (COM): a two-column article made by Word (two column stretches, headings, a single-column stretch, 2 pages) exports to the same 21 paragraphs in the same order; DOCX, RTF and HTML open.
 
 ## Open ideas
 

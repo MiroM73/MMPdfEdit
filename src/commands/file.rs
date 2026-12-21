@@ -249,6 +249,17 @@ pub(super) const FILE: &[Command] = &[
         Action::Optimise,
     ),
     cmd(
+        "convert.word",
+        "convert.word",
+        "word",
+        Tab::Convert,
+        "group.export",
+        None,
+        can_export,
+        None,
+        Action::ExportWord,
+    ),
+    cmd(
         "convert.scan",
         "convert.scan",
         "scan",

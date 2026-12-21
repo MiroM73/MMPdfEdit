@@ -265,6 +265,7 @@ fn convert_file(pdf: &mut PdfService, file: &Path, job: &Job) -> Result<usize, S
         Target::Image(format) => write_images(pdf, doc, &info, &pages, &stem, file, job, format),
         Target::Text => write_text(pdf, doc, &pages, &stem, file, job),
         Target::Ocr => write_ocr(pdf, doc, &info, &pages, &stem, file, job),
+        Target::Word(format) => write_word(pdf, doc, &pages, &stem, file, job, format),
         Target::Split | Target::Merge | Target::Images => Err("not a page format".to_owned()),
     };
     pdf.close(doc);
@@ -366,6 +367,45 @@ fn write_text(
             .join(format!("{stem}.txt"))
     });
     std::fs::write(&target, text).map_err(|e| e.to_string())?;
+    Ok(1)
+}
+
+/// `--convert docx|rtf|html`: the text flow of the pages (#121).
+fn write_word(
+    pdf: &PdfService,
+    doc: u64,
+    pages: &[usize],
+    stem: &str,
+    file: &Path,
+    job: &Job,
+    format: crate::textflow_write::WordFormat,
+) -> Result<usize, String> {
+    let mut builder = crate::textflow::FlowBuilder::new();
+    for &page in pages {
+        pdf.page_text(doc, page);
+        let page_text = loop {
+            match next(pdf)? {
+                Response::PageText {
+                    doc: d,
+                    page: p,
+                    result,
+                } if d == doc && p == page => break result.map_err(failed)?,
+                _ => {}
+            }
+        };
+        builder.add_page(&page_text);
+    }
+    let flow = builder.finish();
+    if flow.is_empty() {
+        return Err(t!("cli.convert.no_text"));
+    }
+    let target = job.output.clone().unwrap_or_else(|| {
+        file.parent()
+            .unwrap_or_else(|| Path::new(""))
+            .join(format!("{stem}.{}", format.extension()))
+    });
+    let bytes = format.write(&flow, stem)?;
+    std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
     Ok(1)
 }
 

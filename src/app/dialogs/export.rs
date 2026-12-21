@@ -77,7 +77,7 @@ enum Request {
     Close,
 }
 
-fn range_message(e: &RangeError) -> String {
+pub(super) fn range_message(e: &RangeError) -> String {
     match e {
         RangeError::Empty => t!("print.err.empty"),
         RangeError::Syntax(part) => t!("print.err.syntax", part = part),

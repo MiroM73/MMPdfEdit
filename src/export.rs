@@ -4,6 +4,7 @@
 //! line (`cliconvert.rs`) drive the same pieces.
 
 use crate::pdf::{Bitmap, Tile};
+use crate::textflow_write::WordFormat;
 
 /// The most pixels of one exported page. A4 at 600 dpi is 35 megapixels, A0 at 300 dpi 140.
 pub const MAX_PIXELS: u64 = 150_000_000;
@@ -54,10 +55,12 @@ pub enum Target {
     Merge,
     /// One PDF made of pictures (#119).
     Images,
+    /// The text flow of the pages as a Word, RTF or HTML file (#121).
+    Word(crate::textflow_write::WordFormat),
 }
 
 impl Target {
-    /// `png`, `jpg`, `jpeg`, `txt`, `ocr`, `split`, `merge` in any case.
+    /// `png`, `jpg`, `jpeg`, `txt`, `ocr`, `split`, `merge`, `images`, `docx`, `rtf`, `html` in any case.
     pub fn parse(name: &str) -> Option<Target> {
         match name.trim().to_ascii_lowercase().as_str() {
             "txt" | "text" => Some(Target::Text),
@@ -65,6 +68,9 @@ impl Target {
             "split" => Some(Target::Split),
             "merge" => Some(Target::Merge),
             "images" | "pictures" => Some(Target::Images),
+            "docx" | "word" => Some(Target::Word(WordFormat::Docx)),
+            "rtf" => Some(Target::Word(WordFormat::Rtf)),
+            "html" | "htm" => Some(Target::Word(WordFormat::Html)),
             other => Format::parse(other).map(Target::Image),
         }
     }

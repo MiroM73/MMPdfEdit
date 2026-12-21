@@ -207,3 +207,14 @@ Found by the owner while reading (2026-12-19), done before the rest of phase 9. 
 8. **#108 (redaction):** the full design first – rewriting vs. rasterising, proof of removal, why only the cleaned-copy path, what the feature may promise.
 9. **#109 / #110 (signatures):** CMS crate vs. CryptoAPI / CNG, PAdES level, reserved size and `/ByteRange` with the incremental writer, timestamps.
 10. **#112 (two-page view):** a layout abstraction instead of the single-column assumptions of `central_panel`.
+
+## Phase 11 – Create, optimise, export (done, released in v0.15.0)
+Scanning exists; this phase makes the scanned documents easier to produce and smaller.
+
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| 1 | #119 | Create a PDF from pictures (files, clipboard, scanner) | page size + JPEG pass-through, `--convert images` | no | done |
+| 2 | #120 | Optimise: reduce the file size of scans | presets, downsample / recompress on a thread, cleaned-copy path | yes – codecs, risk to masks | done |
+| 3 | #121 | Export text as HTML / RTF / Word (.docx) with the text flow | layout analysis on the page text, OCR layer for scans | yes – scope of layout analysis | done |
+
+Follow-ups: #191 (Export Images DPI, done), #192 (PDF/A-1 and object streams, done), #193–#196 (Export to Word: pictures, character formatting, tables, headers and footers). #22 (Tesseract) and #82 (feeder, duplex) moved to Later.

@@ -33,6 +33,7 @@ mod signatures;
 mod split;
 mod unlock;
 mod unsaved;
+mod word;
 
 pub(in crate::app) use about::build_info;
 pub(in crate::app) use bookmarks_gen::GenDialog;
@@ -62,5 +63,6 @@ pub(in crate::app) use signatures::SignaturesDialog;
 pub(in crate::app) use split::SplitDialog;
 pub(in crate::app) use unlock::UnlockDialog;
 pub(in crate::app) use update::update_when_row;
+pub(in crate::app) use word::WordDialog;
 mod update;
 pub(in crate::app) use update::UpdateState;

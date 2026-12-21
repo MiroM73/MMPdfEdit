@@ -218,6 +218,8 @@ pub enum Action {
     Sanitize,
     /// Convert → Optimise… (#120).
     Optimise,
+    /// Convert → Export to Word… (#121).
+    ExportWord,
     /// Protect → Enter Owner Password…: unlocks the restrictions of the open document (#172).
     EnterOwnerPassword,
     Signatures,

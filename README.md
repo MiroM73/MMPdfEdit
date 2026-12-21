@@ -51,6 +51,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   included), invisibly or visibly
 - [optimise](docs/optimise.md) (Convert → Optimise…): a smaller copy of a scan or another document – presets, pictures
   made smaller and recompressed, a table of where the space goes
+- [export to Word](docs/convert-to-word.md) (Convert → Export to Word…, `--convert docx|rtf|html`): the text with its flow –
+  paragraphs, headings, lists, columns in reading order – as a Word, RTF or HTML file
 - [create a PDF from pictures](docs/create-pdf.md) (Convert → Create PDF…: JPEG, PNG, BMP, TIFF, clipboard)
 - [log file without document content, Help → Report a Problem…](docs/diagnostics.md)
 - security (Protect → Security Properties…): set, change or remove the password to open and the permissions
@@ -82,7 +84,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 
 ## Documentation
 
-- [Redaction](docs/redaction.md), [Digital signatures](docs/signatures.md), [Create a PDF from pictures](docs/create-pdf.md), [Optimise](docs/optimise.md), [Log file and reporting a problem](docs/diagnostics.md)
+- [Redaction](docs/redaction.md), [Digital signatures](docs/signatures.md), [Create a PDF from pictures](docs/create-pdf.md), [Optimise](docs/optimise.md), [Export to Word](docs/convert-to-word.md), [Log file and reporting a problem](docs/diagnostics.md)
 - [Languages and translations](docs/languages.md)
 - [Printing](docs/printing.md)
 - [Typewriter](docs/typewriter.md)

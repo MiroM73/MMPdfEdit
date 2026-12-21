@@ -155,6 +155,8 @@ pub struct App {
     merge_dlg: dialogs::MergeDialog,
     security_win: native_window::ToolWindow,
     optimise_win: native_window::ToolWindow,
+    word_win: native_window::ToolWindow,
+    word_dlg: dialogs::WordDialog,
     optimise_dlg: dialogs::OptimiseDialog,
     sanitize_win: native_window::ToolWindow,
     sanitize_dlg: dialogs::SanitizeDialog,
@@ -345,6 +347,8 @@ impl App {
             redact_apply: Default::default(),
             security_win: native_window::ToolWindow::new("security"),
             optimise_win: native_window::ToolWindow::new("optimise"),
+            word_win: native_window::ToolWindow::new("word"),
+            word_dlg: dialogs::WordDialog::default(),
             optimise_dlg: dialogs::OptimiseDialog::default(),
             sanitize_win: native_window::ToolWindow::new("sanitize"),
             sanitize_dlg: dialogs::SanitizeDialog::default(),
@@ -695,6 +699,7 @@ impl eframe::App for App {
         self.poll_page_copy(&ctx);
         self.security_window(&ctx);
         self.optimise_window(&ctx);
+        self.word_window(&ctx);
         self.sanitize_window(&ctx);
         self.unlock_window(&ctx);
         self.export_window(&ctx);

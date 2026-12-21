@@ -353,7 +353,7 @@ pub fn help_text(languages: &str, tabs: bool) -> String {
         ("--page <N>".into(), t!("cli.opt.page")),
         ("--print".into(), t!("cli.opt.print")),
         (
-            "--convert <png|jpg|txt|ocr|split|merge|images>".into(),
+            "--convert <png|jpg|txt|docx|rtf|html|ocr|split|merge|images>".into(),
             t!("cli.opt.convert"),
         ),
         ("--split-every <N>".into(), t!("cli.opt.split_every")),
@@ -570,6 +570,14 @@ mod tests {
         assert_eq!((o.dpi, o.output), (Some(200), Some(PathBuf::from("pics"))));
         let o = p(&["a.pdf", "--convert=txt", "--page", "2"]).unwrap();
         assert_eq!((o.convert, o.page), (Some(Target::Text), Some(2)));
+        for (name, format) in [
+            ("docx", crate::textflow_write::WordFormat::Docx),
+            ("RTF", crate::textflow_write::WordFormat::Rtf),
+            ("html", crate::textflow_write::WordFormat::Html),
+        ] {
+            let o = p(&["a.pdf", "--convert", name]).unwrap();
+            assert_eq!(o.convert, Some(Target::Word(format)));
+        }
         assert_eq!(
             p(&["a.pdf", "--convert", "gif"]),
             Err(CliError::InvalidFormat("gif".into()))

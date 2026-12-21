@@ -25,15 +25,6 @@ commit with `Closes #N` (or `Refs #N` for a part of it). Pushing and releases: `
   the issue (section *To discuss with the advisor*) and summarised at the end of this file.
 - Every issue also follows the procedure at the top of this file.
 
-## Phase 11 – Create, optimise, export
-Scanning exists; this phase makes the scanned documents easier to produce and smaller.
-
-| Order | Issue | What | Approach | Advisor | Status |
-|-------|-------|------|----------|---------|--------|
-| 1 | #119 | Create a PDF from pictures (files, clipboard, scanner) | page size + JPEG pass-through, `--convert images` | no | done |
-| 2 | #120 | Optimise: reduce the file size of scans | presets, downsample / recompress on a thread, cleaned-copy path | yes – codecs, risk to masks | done |
-| 3 | #121 | Export text as HTML / RTF / Word (.docx) with the text flow | layout analysis on the page text, OCR layer for scans | yes – scope of layout analysis | open |
-
 ## Phase 12 – Forms and review
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
@@ -81,6 +72,10 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #188 | Sign: proper support of `/Lock` and FieldMDP | open |
 | #189 | Sign: closing the window while signing does not report the written file | open |
 | #190 | Sign: questions left open by the review | open |
+| #193 | Export to Word: pictures | open |
+| #194 | Export to Word: bold, italic, fonts, colours, hyperlinks | open |
+| #195 | Export to Word: tables as Word tables | open |
+| #196 | Export to Word: running headers, footers, page numbers, rotated text | open |
 
 ## Later / ideas
 Issues put aside:
@@ -93,12 +88,11 @@ Issues put aside:
 Ideas without an issue yet:
 
 - Accessibility: document language, tag check, reading order, read aloud (Windows speech); accessibility of the program itself.
-- Word / Excel export of tables beyond #121, PDF/A and PDF/UA conversion and checks, JavaScript in forms (a script engine is not planned, #78 covers the common cases).
+- Excel export of tables (with #195), PDF/A and PDF/UA conversion and checks, JavaScript in forms (a script engine is not planned, #78 covers the common cases).
 - Mobile / macOS builds, cloud services, collaboration.
 
 ## To discuss with the advisor (before the first code of each)
 1. **#130 + #114 (tab detach, split view, new window):** one process with several OS windows (`DocView` with several viewports, shared edit session) – the architecture for both at once.
-2. **#120 / #121 (optimise, export to Word):** codecs to take; scope of layout analysis.
-3. **#122 (create fields):** writing a new AcroForm structure.
-4. **#27 (separate PDFium process):** one process or one per document, shared-memory bitmaps, what must become serialisable; whether to do it before the big new write features.
-5. **#128 / #129 (installer, Linux):** technology and whether Linux is worth the upkeep now.
+2. **#122 (create fields):** writing a new AcroForm structure.
+3. **#27 (separate PDFium process):** one process or one per document, shared-memory bitmaps, what must become serialisable; whether to do it before the big new write features.
+4. **#128 / #129 (installer, Linux):** technology and whether Linux is worth the upkeep now.

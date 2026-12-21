@@ -2020,6 +2020,37 @@ For the user `docs/sanitize.md`.
   item alone removes its own texts and nothing else, all items leave a plain document, none changes nothing. The check reads the
   copy **object by object** (the bytes of a copy written with object streams do not show a string).
 
+## Export to Word (issue #121)
+
+For the user `docs/convert-to-word.md`.
+
+- `textflow.rs` (pure): `page_lines` walks the `PageText` characters in PDFium order and cuts a line at a generated line
+  break, where the next letter is on another line (overlap of the boxes under 40 %), jumps back, or is more than 1.2 line
+  heights to the right (the other column of an interleaved stream; not right after a bullet). A character without a box
+  (space, break) only adds text; a gap of 0.3 line heights without a space character gets one. `LINE_HYPHEN` ends a line and
+  sets `Line::hyphen`. Letters that do not run to the right are dropped.
+- `reading_order`: lines sorted by centre y; a line over 70 % of the page width ends a *band*; `split_columns` cuts a band
+  at every x gap of 1.2 × the median size that no line crosses and needs two lines per column (a smaller column joins its
+  neighbour – a page number is not a column). Bands without a gutter and the wide lines stay one region; columns are
+  regions of their own, so a heading is followed by its columns. Pieces of one row are joined again by `join_rows`.
+- `region_blocks`: paragraph breaks from the line pitch (lower quartile of the pitches × 1.35), an indented line after a
+  flush one (not after a list item), a last line shorter than 75 % of the region, a marker (`marker_len`) or a change of
+  heading level; headings from `size / body` (body = median over the characters of **all** pages: `FlowBuilder::finish`).
+  `join_line` does the hyphen rule.
+- `textflow_write.rs`: `WordFormat` (`Docx`, `Rtf`, `Html`, stored in `Config::word_format`). XML text drops characters XML 1.0
+  forbids (a form feed would make Word refuse the file); RTF writes `\uN?` with a signed 16-bit N, a UTF-16 pair above the
+  BMP. DOCX = `[Content_Types].xml`, `_rels/.rels`, `word/document.xml`, `word/styles.xml` (Normal, Heading1–3),
+  `word/_rels/document.xml.rels`, `docProps/core.xml`; `zip()` writes a deflated ZIP by hand (`flate2` + `crc32fast`, local
+  headers, central directory, end record, fixed 1980-01-01 time stamp; no ZIP64).
+- UI (`dialogs/word.rs`): a `ToolWindow` like Export Images. The job asks the worker for one page text at a time; the answer
+  is taken in `opening.rs` by `word_text_received` (only for the page the job asked for) and does **not** enter the viewer's
+  text cache (which keeps only a few pages). Layout of a page runs on the UI thread (milliseconds); `finish()` and the file
+  write run on a thread. The command is `convert.word` (`can_export`: not for documents that forbid copying text).
+- CLI: `Target::Word(WordFormat)`, `cliconvert::write_word`.
+- Tests: synthetic pages (columns row by row, heading over columns, indent, short last line, lists, hyphen, boxes without a
+  space), the writers (the DOCX is read back with `update::unzip`), and `pdf/edit_textflow_tests.rs` – a real two-column
+  PDF whose stream alternates the columns, read by PDFium.
+
 ## Optimise (issue #120)
 
 For the user `docs/optimise.md`.
