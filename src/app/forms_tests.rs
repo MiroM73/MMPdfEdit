@@ -60,6 +60,8 @@ fn text(page: usize, y: f32, x: f32) -> Field {
         selected: Vec::new(),
         checked: false,
         font: String::new(),
+        default: Vec::new(),
+        required: false,
     }
 }
 
@@ -153,6 +155,7 @@ impl Rig {
         };
         let look = FormLook {
             highlight: false,
+            required: false,
             font: String::new(),
             paper: egui::Color32::WHITE,
             enabled: true,
@@ -238,6 +241,7 @@ fn a_field_shown_in_both_halves_reacts_in_each_of_them() {
                 for (slot, page) in pages.iter().enumerate() {
                     let look = FormLook {
                         highlight: false,
+                        required: false,
                         font: String::new(),
                         paper: egui::Color32::WHITE,
                         enabled: true,

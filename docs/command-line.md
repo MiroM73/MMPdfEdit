@@ -12,6 +12,7 @@ mmpdfedit [OPTIONS] [FILE]...
 | `--printer NAME` | with `--print`: print on this printer |
 | `--output FILE` | with `--print` and one FILE: print into this file instead of to a printer (what the tests use; a "print to file" driver then asks nothing). With `--convert`: the **folder** of the pictures (made when missing; default: the folder of the file) or the `.txt` file |
 | `--convert FORMAT` | (cannot be combined with `--print`) write the pages of the FILEs **without a window**: `png` or `jpg` = a picture per page, `txt` = the text of the pages (a form feed between pages), `ocr` = a copy `<name> (searchable).pdf` (or the `--output` file) with the text of the pages recognised by the OCR of Windows as an invisible layer, `docx` / `rtf` / `html` = the text with its flow (paragraphs, headings, lists, columns in reading order, [details](convert-to-word.md)) as `<name>.docx` (or the `--output` file); with `--page N` only that page |
+| `--convert formdata` | (cannot be combined with `--page` or `--dpi`) write the values of the form fields of each FILE next to it as `<name>.xfdf`, or into `--output FILE` (one input) whose extension decides the format: `.xfdf`, `.fdf` or `.csv` ([details](forms.md)). A document without fields, a file whose permissions forbid copying, or an `--output` of another type is an error (exit code 1) |
 | `--convert split` | (cannot be combined with `--page` or `--dpi`) write each FILE as several files; give one of `--split-every N`, `--split-ranges "1-3; 4-"` (groups separated by `;`, one file each), `--split-bookmarks` or `--split-size MB`. `--output` is the folder (default: that of the file). Existing files are replaced without a question, an input file never. Signatures are lost |
 | `--split-name TEMPLATE` | with `--convert split`: the file names, `{name}`, `{n}`, `{title}` (default `{name} - {n}`) |
 | `--convert merge` | write one file of all FILEs, in the order given, into `--output` (default `<first name> (merged).pdf`). `--no-bookmarks` leaves their bookmarks out, `--file-bookmarks` adds one per file |
@@ -44,6 +45,7 @@ mmpdfedit scan.pdf --convert png --dpi 200 --output pictures     # pictures\scan
 mmpdfedit report.pdf --convert txt --page 3 --output page3.txt
 mmpdfedit article.pdf --convert docx --output article.docx
 mmpdfedit page1.jpg page2.png --convert images --page-size a4 --output scan.pdf
+mmpdfedit order.pdf --convert formdata --output order.csv
 mmpdfedit book.pdf --convert split --split-bookmarks --split-name "{n} {title}" --output chapters
 mmpdfedit cover.pdf text.pdf --convert merge --output book.pdf --file-bookmarks
 ```

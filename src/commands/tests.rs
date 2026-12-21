@@ -5,7 +5,7 @@ use std::collections::HashSet;
 /// a collision, the shortcuts window lists in it): the parts joined must keep it.
 #[test]
 fn the_commands_keep_their_order() {
-    const IDS: [&str; 129] = [
+    const IDS: [&str; 134] = [
         "file.open",
         "file.save",
         "file.save_as",
@@ -135,6 +135,11 @@ fn the_commands_keep_their_order() {
         "pages.split",
         "pages.merge",
         "convert.merge",
+        "form.export",
+        "form.import",
+        "form.reset",
+        "form.flatten",
+        "form.highlight_required",
     ];
     let now: Vec<_> = COMMANDS.iter().map(|c| c.id).collect();
     assert_eq!(now, IDS);
@@ -530,4 +535,69 @@ fn the_snapshot_tool_follows_the_copy_permission() {
     assert!(!(snap.enabled)(&denied));
     assert_eq!(disabled_reason(snap, &denied), Some("convert.err.denied"));
     assert!(!(snap.enabled)(&CommandState::default()));
+}
+
+/// The Form tab (#123) works on a document that has fields; exporting follows the permission to
+/// copy, importing and resetting the one to fill in forms.
+#[test]
+fn form_commands_need_fields_and_the_right_permissions() {
+    let of = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap();
+    let doc = CommandState {
+        has_document: true,
+        ..Default::default()
+    };
+    let form = CommandState {
+        has_form: true,
+        ..doc
+    };
+    let ids = [
+        "form.export",
+        "form.import",
+        "form.reset",
+        "form.flatten",
+        "form.highlight_required",
+    ];
+    for id in ids {
+        let c = of(id);
+        assert_eq!(c.tab, Tab::Form);
+        assert!(!(c.enabled)(&CommandState::default()), "{id}: no document");
+        assert!(!(c.enabled)(&doc), "{id}: no fields");
+        assert!((c.enabled)(&form), "{id}: fields");
+    }
+    // Fields without a document are nothing.
+    assert!(!(of("form.export").enabled)(&CommandState {
+        has_form: true,
+        ..Default::default()
+    }));
+    let no_copy = CommandState {
+        copy_denied: true,
+        ..form
+    };
+    assert!(!(of("form.export").enabled)(&no_copy));
+    assert!((of("form.import").enabled)(&no_copy));
+    let no_fill = CommandState {
+        fill_denied: true,
+        ..form
+    };
+    assert!((of("form.export").enabled)(&no_fill));
+    assert!(!(of("form.import").enabled)(&no_fill));
+    assert!(!(of("form.reset").enabled)(&no_fill));
+    assert!((of("form.flatten").enabled)(&no_fill));
+    // The reasons.
+    let why = |id: &str, s: &CommandState| disabled_reason(of(id), s);
+    assert_eq!(
+        why("form.export", &CommandState::default()),
+        Some("command.no_document")
+    );
+    assert_eq!(why("form.reset", &doc), Some("form.none"));
+    assert_eq!(why("form.export", &no_copy), Some("convert.err.denied"));
+    assert_eq!(why("form.import", &no_fill), Some("form.error.fill_denied"));
+    assert_eq!(why("form.flatten", &form), None);
+    // The toggle shows its state.
+    let on = CommandState {
+        highlight_required: true,
+        ..form
+    };
+    let toggle = of("form.highlight_required").checked.unwrap();
+    assert!(toggle(&on) && !toggle(&form));
 }

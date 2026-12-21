@@ -88,6 +88,10 @@ pub(super) enum Queued {
     Field(super::FieldOp, Stamp),
     /// Comments of an XFDF file (#102).
     Import(Vec<crate::pdf::xfdf::Item>),
+    /// The values of a form data file (#123).
+    Fill(super::FormFill),
+    /// Reset Form (#123), with the font the values are drawn with.
+    Reset(String),
     /// Remove All Marks of the redaction (#108).
     NoRedactions,
 }
@@ -236,6 +240,8 @@ impl DocEdit {
                 Queued::Op(..) => dropped += 1,
                 Queued::Add(annots) => self.add(annots),
                 Queued::Import(items) => self.import(items),
+                Queued::Fill(fill) => self.fill_form(fill),
+                Queued::Reset(font) => self.reset_form(&font),
                 Queued::NoRedactions => self.remove_redactions(),
                 Queued::NoteClick(click) => self.note_click(click),
                 Queued::Pick(page, x, y) => self.pick(self.hit_comment(page, x, y)),

@@ -67,7 +67,7 @@ mod xfdf_import;
 pub use clean::clean;
 #[cfg(test)]
 pub use clean::clean_with;
-pub use clean::rewrite;
+pub use clean::{Flatten, rewrite, rewrite_flattened};
 pub use crop::CropRect;
 pub use import::{ImportSet, Source};
 pub use info::decode_text as label_text;
@@ -105,7 +105,7 @@ use write::{
     SkipWriter, attachment_dictionary, comment_dictionary, dictionary_of, markup_dictionary,
     note_dictionary, pdf_date, redact_dictionary, shape_dictionary, stamp_dictionary,
 };
-pub use xfdf_import::{Imported, comments_of};
+pub use xfdf_import::{Imported, comments_of, form_data_for_export, form_data_of};
 
 /// What writing an annotation needs to know of its page.
 #[derive(Clone, Copy)]
@@ -676,7 +676,7 @@ impl EditSession {
 }
 
 /// Whether the value of a field is one the field can hold.
-fn field_value_fits(field: &crate::pdf::annot::Field) -> bool {
+pub(crate) fn field_value_fits(field: &crate::pdf::annot::Field) -> bool {
     use crate::pdf::annot::FieldKind;
     match &field.kind {
         FieldKind::Text { max_len, .. } => {
@@ -754,6 +754,14 @@ mod recovery_tests;
 #[cfg(test)]
 #[path = "edit_form_tests.rs"]
 mod form_tests;
+
+#[cfg(test)]
+#[path = "edit_formdata_tests.rs"]
+mod formdata_tests;
+
+#[cfg(test)]
+#[path = "edit_formflat_tests.rs"]
+mod formflat_tests;
 
 #[cfg(test)]
 #[path = "edit_label_tests.rs"]

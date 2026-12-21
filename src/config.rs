@@ -180,6 +180,8 @@ pub struct Config {
     pub dark_keep_images: bool,
     /// Form fields are drawn on a coloured background (View → Highlight Fields, #15).
     pub highlight_fields: bool,
+    /// Required form fields get a red outline on the page (Form → Highlight Required Fields, #123).
+    pub highlight_required: bool,
     /// Memory of the cache of rendered page tiles (textures), in MB.
     pub tile_cache_mb: u32,
     /// Size of the pointers the program draws itself (hand, cross, magnifier), in percent of the
@@ -436,6 +438,7 @@ impl Default for Config {
             dark_start: false,
             dark_keep_images: false,
             highlight_fields: true,
+            highlight_required: true,
             tile_cache_mb: 128,
             pointer_size_percent: 100,
             thumb_cache_mb: 32,

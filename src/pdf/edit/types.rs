@@ -83,6 +83,9 @@ pub enum EditError {
     /// A print job is using the document.
     #[cfg_attr(not(windows), allow(dead_code))] // printing is Windows only
     Printing,
+    /// A copy with the form drawn into its pages cannot be made: this many fields have a value
+    /// and no appearance to draw it with (#123).
+    NoLook(usize),
     /// The PDF engine failed.
     Engine(String),
 }
@@ -114,6 +117,9 @@ impl fmt::Display for EditError {
                 write!(f, "a redaction mark on page {} has no area", page + 1)
             }
             Self::Printing => f.write_str("the document is being printed"),
+            Self::NoLook(count) => {
+                write!(f, "{count} form fields have a value but no appearance")
+            }
             Self::Engine(e) => f.write_str(e),
         }
     }

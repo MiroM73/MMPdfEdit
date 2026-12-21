@@ -316,6 +316,7 @@ impl App {
         let editor = &mut self.typing.editor;
         let form_look = forms::FormLook {
             highlight: self.cfg.highlight_fields,
+            required: self.cfg.highlight_required,
             font: self.cfg.type_font.clone(),
             paper,
             // The fields work with the Hand tool and with Select Text, like in PDF-XChange (#75).

@@ -1,14 +1,18 @@
-//! *Save a Flattened Copy* (#102): the comments are drawn into the content of their pages and are
-//! no annotations any more. Links and form fields (signatures among them) stay as they are.
+//! *Save a Flattened Copy* (#102, #123): the comments, the form, or both are drawn into the content
+//! of their pages and are no annotations any more. Links stay as they are; form fields (signatures
+//! among them) stay unless the form is flattened. A widget is drawn as its appearance shows it (picked
+//! by `/AS`); the caller removes the `/AcroForm`.
 
 use std::fmt::Write as _;
 
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
 use super::EditError;
+use super::clean::Flatten;
 use super::pages::inherited_raw;
 use crate::pdf::appearance::number;
 use crate::pdf::edit_parse as parse;
+use crate::pdf::form;
 use crate::pdf::stamp_ap;
 
 const HIDDEN: i64 = 2;
@@ -69,10 +73,68 @@ fn upright(rotate: i64, rect: [f32; 4]) -> Option<[f32; 6]> {
     Some([a, b, c, d, x - a * x - c * y, y - b * x - d * y])
 }
 
-/// Draws the comments of every page of `pages` into it; how many there were.
-pub(super) fn flatten(doc: &mut Document, pages: &[ObjectId]) -> Result<usize, EditError> {
+/// How many filled fields of the widgets on `pages` have no appearance to draw: they would lose
+/// their value silently.
+fn without_look(doc: &Document, pages: &[ObjectId]) -> usize {
+    let mut count = 0;
+    for &id in pages {
+        let list = doc
+            .get_dictionary(id)
+            .ok()
+            .and_then(|page| parse::get(doc, page, b"Annots"))
+            .and_then(|o| o.as_array().ok());
+        for item in list.into_iter().flatten() {
+            let Some(annot) = parse::resolve(doc, item).and_then(|o| o.as_dict().ok()) else {
+                continue;
+            };
+            let widget = annot.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Widget");
+            let flags = annot.get(b"F").and_then(Object::as_i64).unwrap_or(0);
+            if !widget || flags & (HIDDEN | NO_VIEW) != 0 || appearance(doc, annot).is_some() {
+                continue;
+            }
+            let chain = form::chain(doc, annot);
+            let has_value = match form::inherited(doc, &chain, b"FT").and_then(|o| o.as_name().ok())
+            {
+                Some(b"Tx" | b"Ch") => match form::inherited(doc, &chain, b"V") {
+                    Some(Object::Array(items)) => !items.is_empty(),
+                    Some(value @ Object::String(..)) => lopdf::decode_text_string(value)
+                        .map(|t| !t.is_empty())
+                        .unwrap_or(true),
+                    _ => false,
+                },
+                // A check box that is on and has no picture of it.
+                Some(b"Btn") => annot
+                    .get(b"AS")
+                    .and_then(Object::as_name)
+                    .is_ok_and(|state| state != form::OFF.as_bytes()),
+                _ => false,
+            };
+            count += usize::from(has_value);
+        }
+    }
+    count
+}
+
+/// Draws the annotations `what` names of every page of `pages` into it; how many there were.
+pub(super) fn flatten(
+    doc: &mut Document,
+    pages: &[ObjectId],
+    what: Flatten,
+) -> Result<usize, EditError> {
     let damaged = || EditError::Unreadable("a page cannot be read".into());
     let mut count = 0;
+    if what.form {
+        let lost = without_look(doc, pages);
+        if lost > 0 {
+            return Err(EditError::NoLook(lost));
+        }
+    }
+    // What a widget's appearance may name without having it: the fonts of the form.
+    let resources = form::acro_form(doc)
+        .and_then(|acro| parse::get(doc, acro, b"DR"))
+        .and_then(|o| o.as_dict().ok())
+        .cloned();
+    let mut needs_resources: Vec<ObjectId> = Vec::new();
     for &id in pages {
         let page = doc.get_dictionary(id).map_err(|_| damaged())?.clone();
         let Some(list) = parse::get(doc, &page, b"Annots").and_then(|o| o.as_array().ok()) else {
@@ -88,7 +150,9 @@ pub(super) fn flatten(doc: &mut Document, pages: &[ObjectId]) -> Result<usize, E
         for item in list.clone() {
             let annot = parse::resolve(doc, &item).and_then(|o| o.as_dict().ok());
             let subtype = annot.and_then(|a| a.get(b"Subtype").and_then(Object::as_name).ok());
-            let Some(annot) = annot.filter(|_| subtype.is_some_and(|s| COMMENTS.contains(&s)))
+            let comment = subtype.is_some_and(|s| COMMENTS.contains(&s));
+            let widget = subtype == Some(b"Widget");
+            let Some(annot) = annot.filter(|_| (what.comments && comment) || (what.form && widget))
             else {
                 kept.push(item);
                 continue;
@@ -111,6 +175,9 @@ pub(super) fn flatten(doc: &mut Document, pages: &[ObjectId]) -> Result<usize, E
             let Some(place) = placement(doc, form, rect) else {
                 continue;
             };
+            if widget {
+                needs_resources.push(form);
+            }
             let opacity = parse::get(doc, annot, b"CA")
                 .and_then(|o| parse::number(doc, o))
                 .map_or(1.0, |a| a.clamp(0.0, 1.0));
@@ -123,6 +190,17 @@ pub(super) fn flatten(doc: &mut Document, pages: &[ObjectId]) -> Result<usize, E
             continue;
         }
 
+        // An appearance without resources of its own takes the ones of the form (`/DR`).
+        if let Some(dr) = &resources {
+            for form in needs_resources.drain(..) {
+                if let Ok(stream) = doc.get_object_mut(form).and_then(Object::as_stream_mut)
+                    && !stream.dict.has(b"Resources")
+                {
+                    stream.dict.set("Resources", dr.clone());
+                }
+            }
+        }
+        needs_resources.clear();
         let mut page = page;
         if !drawn.is_empty() {
             draw(doc, &mut page, &drawn)?;

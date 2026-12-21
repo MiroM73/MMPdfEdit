@@ -295,6 +295,7 @@ fn check_split(o: &Options) -> Result<(), CliError> {
     let split = o.convert == Some(Target::Split);
     let merge = o.convert == Some(Target::Merge);
     let images = o.convert == Some(Target::Images);
+    let formdata = o.convert == Some(Target::FormData);
     if split && o.split.is_none() {
         return Err(CliError::SplitNeedsMode);
     }
@@ -316,7 +317,7 @@ fn check_split(o: &Options) -> Result<(), CliError> {
             return Err(CliError::NeedsMerge(name.into()));
         }
     }
-    if split || merge || images {
+    if split || merge || images || formdata {
         for (set, name) in [(o.page.is_some(), "--page"), (o.dpi.is_some(), "--dpi")] {
             if set {
                 return Err(CliError::NotWithPages(name.into()));
@@ -353,7 +354,7 @@ pub fn help_text(languages: &str, tabs: bool) -> String {
         ("--page <N>".into(), t!("cli.opt.page")),
         ("--print".into(), t!("cli.opt.print")),
         (
-            "--convert <png|jpg|txt|docx|rtf|html|ocr|split|merge|images>".into(),
+            "--convert <png|jpg|txt|docx|rtf|html|ocr|formdata|split|merge|images>".into(),
             t!("cli.opt.convert"),
         ),
         ("--split-every <N>".into(), t!("cli.opt.split_every")),
@@ -551,6 +552,28 @@ mod tests {
         // The help knows both.
         let help = help_text("en, sk", false);
         assert!(help.contains("--page-size <own|a4|letter>") && help.contains("images"));
+    }
+
+    #[test]
+    fn convert_formdata_takes_files_and_an_output_but_no_pages() {
+        use crate::export::Target;
+        let o = p(&["a.pdf", "b.pdf", "--convert", "formdata"]).unwrap();
+        assert_eq!(o.convert, Some(Target::FormData));
+        let o = p(&["a.pdf", "--convert=FormData", "--output", "a.csv"]).unwrap();
+        assert_eq!(o.output, Some(PathBuf::from("a.csv")));
+        assert_eq!(
+            p(&["a.pdf", "--convert=formdata", "--page", "2"]),
+            Err(CliError::NotWithPages("--page".into()))
+        );
+        assert_eq!(
+            p(&["a.pdf", "--convert=formdata", "--dpi", "200"]),
+            Err(CliError::NotWithPages("--dpi".into()))
+        );
+        assert_eq!(
+            p(&["a.pdf", "b.pdf", "--convert=formdata", "--output", "x.xfdf"]),
+            Err(CliError::OutputNeedsOneFile)
+        );
+        assert!(help_text("en, sk", false).contains("formdata"));
     }
 
     #[test]

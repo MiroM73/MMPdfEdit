@@ -57,6 +57,8 @@ pub enum Target {
     Images,
     /// The text flow of the pages as a Word, RTF or HTML file (#121).
     Word(crate::textflow_write::WordFormat),
+    /// The values of the form fields as XFDF, FDF or CSV (#123).
+    FormData,
 }
 
 impl Target {
@@ -71,6 +73,7 @@ impl Target {
             "docx" | "word" => Some(Target::Word(WordFormat::Docx)),
             "rtf" => Some(Target::Word(WordFormat::Rtf)),
             "html" | "htm" => Some(Target::Word(WordFormat::Html)),
+            "formdata" | "form" => Some(Target::FormData),
             other => Format::parse(other).map(Target::Image),
         }
     }

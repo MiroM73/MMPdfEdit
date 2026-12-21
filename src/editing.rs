@@ -20,6 +20,7 @@ use crate::undo::{Cost, UndoStack};
 pub mod clipboard;
 mod comments;
 mod fields;
+mod form_fill;
 mod history;
 mod links;
 mod redact;
@@ -31,6 +32,7 @@ pub use comments::{
 };
 use comments::{Moving, Queued};
 pub use fields::{FieldDraft, FieldOp};
+pub use form_fill::{FormFill, FormReport};
 pub use textbox::{Active, Handle, Restyle, Style};
 
 /// A change to ask of the worker.
@@ -222,6 +224,9 @@ pub struct DocEdit {
     comment: Option<CommentDraft>,
     /// The text being typed into a form field on the page (#15).
     field_draft: Option<FieldDraft>,
+    /// What the last import, reset or clear of a form did (#123): taken by the shell for the info
+    /// line ([`DocEdit::take_form_report`]).
+    form_report: Option<FormReport>,
     /// The comment field of this annotation is to get the focus (a note was placed, or Edit
     /// comment was chosen on the page): the shell shows the Comments pane, the pane takes it.
     pub focus_comment: Option<AnnotKey>,
@@ -294,6 +299,7 @@ impl Default for DocEdit {
             picked: None,
             comment: None,
             field_draft: None,
+            form_report: None,
             focus_comment: None,
             moving: None,
             shaping: None,
@@ -417,7 +423,9 @@ impl DocEdit {
 
     /// A form field was filled before the session was there: its change is not made yet.
     fn field_waits(&self) -> bool {
-        self.queued.iter().any(|q| matches!(q, Queued::Field(..)))
+        self.queued
+            .iter()
+            .any(|q| matches!(q, Queued::Field(..) | Queued::Fill(..) | Queued::Reset(..)))
     }
 
     pub fn note(&self, key: AnnotKey) -> Option<&FreeText> {

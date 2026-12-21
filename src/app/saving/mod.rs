@@ -17,10 +17,11 @@ use crate::app::*;
 use crate::editing::{Phase, Saved};
 use crate::ocr::OcrPage;
 use crate::pdf::edit::{
-    EditError, OptimiseOptions, OptimiseProgress, Security, Snapshot, Splitter, Stamp, optimise,
-    rewrite, sanitize,
+    EditError, Flatten, OptimiseOptions, OptimiseProgress, Security, Snapshot, Splitter, Stamp,
+    optimise, rewrite_flattened, sanitize,
 };
 use crate::pdf::fileinfo::size_text;
+use crate::pdf::formdata::Format;
 use crate::save::{self, Content, SaveError};
 use crate::splitmerge::{self, Progress, SplitSpec};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -82,6 +83,8 @@ enum CopyFailure {
     NotSmaller,
     /// A split that failed, after writing this many files.
     Split(usize, String),
+    /// The form data of a document without form fields (#123).
+    NoFields,
 }
 
 enum Stage {

@@ -39,7 +39,7 @@ pub(super) fn start_cleaning(
                     bytes.extend_from_slice(&snapshot.tail);
                 }
                 let cleaned = match output {
-                    CopyOutput::Pdf { flatten } => rewrite(
+                    CopyOutput::Pdf { flatten } => rewrite_flattened(
                         &bytes,
                         password,
                         keep.as_deref(),
@@ -56,6 +56,19 @@ pub(super) fn start_cleaning(
                             Ok(None) => return Err(CopyFailure::Cancelled),
                             Err(e) => Err(e),
                         }
+                    }
+                    CopyOutput::FormData => {
+                        let data = crate::pdf::edit::form_data_of(&bytes, password)
+                            .map_err(CopyFailure::Clean)?;
+                        if data.entries.is_empty() {
+                            return Err(CopyFailure::NoFields);
+                        }
+                        // The extension of the file picks the format; none: XFDF.
+                        let format = Format::from_path(&target).unwrap_or(Format::Xfdf);
+                        let file = crate::pdf::formdata::write(format, &data);
+                        return save::write(&target, &Content::Bytes(file), None)
+                            .map(|_| 0)
+                            .map_err(CopyFailure::Save);
                     }
                     CopyOutput::Xfdf | CopyOutput::Summary => {
                         let data = comment_file(&bytes, password, output, &target)
@@ -236,6 +249,10 @@ impl App {
                     count = skipped
                 ),
                 Err(CopyFailure::Cancelled) => t!("copy.cancelled"),
+                Err(CopyFailure::NoFields) => t!("form.error.no_fields"),
+                Err(CopyFailure::Clean(EditError::NoLook(count))) => {
+                    t!("flatten.form.no_look", count = count)
+                }
                 Err(CopyFailure::Clean(EditError::Damaged)) => t!("copy.error.damaged"),
                 Err(CopyFailure::Clean(EditError::Changed)) => t!("save.error.changed"),
                 Err(CopyFailure::Clean(error)) => t!("copy.error", error = format!("{error:?}")),
@@ -305,7 +322,9 @@ impl App {
         title: &str,
         name: &str,
     ) -> bool {
-        let pdf = CopyOutput::Pdf { flatten: false };
+        let pdf = CopyOutput::Pdf {
+            flatten: Flatten::NOTHING,
+        };
         self.start_copy_with(keep, security, Vec::new(), title, name, pdf)
     }
 
@@ -339,7 +358,9 @@ impl App {
             "dialog.duplicate",
             "dialog.copy_name",
             AfterCopy::Open,
-            CopyOutput::Pdf { flatten: false },
+            CopyOutput::Pdf {
+                flatten: Flatten::NOTHING,
+            },
         );
     }
 
@@ -363,6 +384,10 @@ impl App {
                 dialog.add_filter(t!("filter.pdf"), &["pdf"])
             }
             CopyOutput::Xfdf => dialog.add_filter(t!("filter.xfdf"), &["xfdf"]),
+            CopyOutput::FormData => dialog
+                .add_filter(t!("filter.formdata_xfdf"), &["xfdf"])
+                .add_filter(t!("filter.fdf"), &["fdf"])
+                .add_filter(t!("filter.csv"), &["csv"]),
             CopyOutput::Summary => dialog
                 .add_filter(t!("filter.text"), &["txt"])
                 .add_filter(t!("filter.html"), &["html"]),
@@ -373,7 +398,7 @@ impl App {
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
         let extension = match output {
             CopyOutput::Pdf { .. } | CopyOutput::Sanitized(_) | CopyOutput::Optimised(_) => "pdf",
-            CopyOutput::Xfdf => "xfdf",
+            CopyOutput::Xfdf | CopyOutput::FormData => "xfdf",
             CopyOutput::Summary => "txt",
         };
         dialog = dialog.set_file_name(format!("{}.{extension}", t!(name, name = stem)));
@@ -434,7 +459,9 @@ impl App {
             return false;
         };
         let derive = Derive {
-            output: CopyOutput::Pdf { flatten: false },
+            output: CopyOutput::Pdf {
+                flatten: Flatten::NOTHING,
+            },
             keep: None,
             security: Security::Keep,
             layers: Vec::new(),
@@ -469,7 +496,9 @@ impl App {
             save_as: false,
             stage: Stage::Ask,
             derive: Some(Derive {
-                output: CopyOutput::Pdf { flatten: false },
+                output: CopyOutput::Pdf {
+                    flatten: Flatten::NOTHING,
+                },
                 keep: None,
                 security: Security::Keep,
                 layers: Vec::new(),

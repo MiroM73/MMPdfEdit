@@ -4,6 +4,7 @@
 use crate::app::comment_files::CopyOutput;
 use crate::app::*;
 use crate::pdf::annot::MarkupKind;
+use crate::pdf::edit::Flatten;
 use crate::pdf::marks::MarkKind;
 use crate::presentation::ViewCommand;
 use crate::view::{ViewMode, ZoomMode};
@@ -64,6 +65,9 @@ impl App {
             can_redo: self.doc().is_some_and(|d| d.edit.can_redo()),
             dark_pages: self.tabs.get(self.active).is_some_and(|t| t.dark.is_on()),
             highlight_fields: self.cfg.highlight_fields,
+            highlight_required: self.cfg.highlight_required,
+            has_form: self.doc().is_some_and(|d| d.has_form),
+            fill_denied: self.doc().is_some_and(|d| !d.rights.may_fill),
             has_signatures: self.doc().is_some_and(|d| d.signatures > 0),
             restricted: self.doc().is_some_and(|d| !d.rights.all()),
             dark_keep_images: self
@@ -100,7 +104,17 @@ impl App {
             Action::ImportComments => self.import_comments(ctx),
             Action::ExportComments => self.comment_copy(CopyOutput::Xfdf),
             Action::SummariseComments => self.comment_copy(CopyOutput::Summary),
-            Action::FlattenComments => self.comment_copy(CopyOutput::Pdf { flatten: true }),
+            Action::FlattenComments => self.comment_copy(CopyOutput::Pdf {
+                flatten: Flatten::COMMENTS,
+            }),
+            Action::ExportFormData => self.export_form_data(),
+            Action::ImportFormData => self.import_form_data(ctx),
+            Action::ResetForm => self.reset_form(),
+            Action::FlattenForm => self.flatten_form(),
+            Action::HighlightRequired => {
+                self.cfg.highlight_required = !self.cfg.highlight_required;
+                self.cfg_dirty = true;
+            }
             Action::ShapeTool(kind) => self.set_tool(kind.id()),
             Action::EraserTool => self.set_tool("eraser"),
             Action::Stamps => self.open_stamps(),

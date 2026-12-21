@@ -20,6 +20,7 @@ mod engine;
 mod findall;
 mod findbar;
 mod folderfind;
+mod form_files;
 mod forms;
 mod fullscreen;
 mod link_urls;
@@ -135,6 +136,8 @@ pub struct App {
     clip: Option<clipboard::Clip>,
     attaching: attach::AttachState,
     importing: Option<comment_files::Importing>,
+    /// The form data file being read for a document (#123).
+    form_importing: Option<form_files::FormImporting>,
     pending_text: Option<clipboard::PendingText>,
     preferences: native_window::ToolWindow,
     pref_category: dialogs::PrefCategory,
@@ -316,6 +319,7 @@ impl App {
             clip: None,
             attaching: Default::default(),
             importing: None,
+            form_importing: None,
             pending_text: None,
             preferences: native_window::ToolWindow::new("preferences"),
             pref_category: dialogs::PrefCategory::General,
@@ -670,6 +674,7 @@ impl eframe::App for App {
         // A click of the Attach File tool is answered in the same frame: none may follow it.
         self.attach_frame(&ctx);
         self.import_frame(&ctx);
+        self.form_frame(&ctx);
         // What the pointer did on the page goes to the worker.
         self.send_edits(&ctx);
         self.advance_closing(&ctx);

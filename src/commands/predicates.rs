@@ -140,6 +140,19 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
         Action::ExportImages | Action::SnapshotTool if s.has_document && s.copy_denied => {
             Some("convert.err.denied")
         }
+        Action::ExportFormData
+        | Action::ImportFormData
+        | Action::ResetForm
+        | Action::FlattenForm
+        | Action::HighlightRequired => Some(if !s.has_document {
+            "command.no_document"
+        } else if !s.has_form {
+            "form.none"
+        } else if c.action == Action::ExportFormData && s.copy_denied {
+            "convert.err.denied"
+        } else {
+            "form.error.fill_denied"
+        }),
         Action::Scan if !windows => Some("tabmenu.windows_only"),
         Action::SignDocument if !windows => Some("tabmenu.windows_only"),
         Action::EnterOwnerPassword if !s.has_document => Some("command.no_document"),
@@ -396,6 +409,25 @@ pub(super) fn is_dark_keep_images(s: &CommandState) -> bool {
 
 pub(super) fn has_dark_pages(s: &CommandState) -> bool {
     s.has_document && s.dark_pages
+}
+
+/// The Form tab needs a document that has form fields (#123).
+pub(super) fn has_form(s: &CommandState) -> bool {
+    s.has_document && s.has_form
+}
+
+/// Exporting the values follows the permission to copy, like the other exports.
+pub(super) fn can_export_form(s: &CommandState) -> bool {
+    has_form(s) && !s.copy_denied
+}
+
+/// Importing and resetting fill in the form.
+pub(super) fn can_fill_form(s: &CommandState) -> bool {
+    has_form(s) && !s.fill_denied
+}
+
+pub(super) fn is_highlight_required(s: &CommandState) -> bool {
+    s.highlight_required
 }
 
 pub(super) fn is_highlight_fields(s: &CommandState) -> bool {

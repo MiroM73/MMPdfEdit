@@ -24,6 +24,8 @@ pub enum FieldOp {
         index: usize,
         font: String,
     },
+    /// Clear Field (#123): the field is empty, off, nothing selected.
+    Clear { key: AnnotKey, font: String },
 }
 
 impl DocEdit {
@@ -73,6 +75,7 @@ impl DocEdit {
             FieldOp::Toggle(key) => self.toggle(*key),
             FieldOp::Set { key, value, font } => self.set_value(*key, value, font),
             FieldOp::Pick { key, index, font } => self.pick_choice(*key, *index, font),
+            FieldOp::Clear { key, font } => self.clear_field(*key, font),
         };
         if !changes.is_empty() {
             self.change_group(changes);
@@ -269,6 +272,8 @@ mod tests {
             selected: Vec::new(),
             checked,
             font: String::new(),
+            default: Vec::new(),
+            required: false,
         })
     }
 

@@ -27,6 +27,34 @@ const MAX_FIELD_DEPTH: usize = 64;
 /// How deep the structure tree of a tagged PDF may be before it counts as a cycle.
 const MAX_STRUCT_DEPTH: usize = 256;
 
+/// What a copy draws into the content of its pages and removes as annotations (#102, #123).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Flatten {
+    /// The comments.
+    pub comments: bool,
+    /// The form: the widgets are drawn as they look, the fields and the `/AcroForm` are gone.
+    pub form: bool,
+}
+
+impl Flatten {
+    pub const NOTHING: Self = Self {
+        comments: false,
+        form: false,
+    };
+    pub const COMMENTS: Self = Self {
+        comments: true,
+        form: false,
+    };
+    pub const FORM: Self = Self {
+        comments: false,
+        form: true,
+    };
+
+    fn any(self) -> bool {
+        self.comments || self.form
+    }
+}
+
 /// A cleaned copy.
 #[derive(Debug, PartialEq)]
 pub struct Cleaned {
@@ -71,6 +99,22 @@ pub fn rewrite(
     layers: &Layers,
     flatten_comments: bool,
 ) -> Result<Cleaned, EditError> {
+    let flatten = Flatten {
+        comments: flatten_comments,
+        form: false,
+    };
+    rewrite_flattened(bytes, password, keep, security, layers, flatten)
+}
+
+/// [`rewrite`] that draws the comments, the form or both into the pages (#102, #123).
+pub fn rewrite_flattened(
+    bytes: &[u8],
+    password: Option<&str>,
+    keep: Option<&[usize]>,
+    security: &Security,
+    layers: &Layers,
+    flatten: Flatten,
+) -> Result<Cleaned, EditError> {
     authorise(bytes, security)?;
     let (mut doc, damaged) = read_document(bytes, password)?;
     if damaged {
@@ -79,7 +123,7 @@ pub fn rewrite(
     }
     let signatures = count_signatures(&doc);
     let ocr_skipped = add_text_layer(&mut doc, layers)?;
-    let bytes = write_document(doc, keep, security, flatten_comments)?;
+    let bytes = write_flattened(doc, keep, security, flatten)?;
     Ok(Cleaned {
         bytes,
         signatures,
@@ -101,10 +145,23 @@ pub(super) fn count_signatures(doc: &Document) -> usize {
 /// Writes a loaded document again with the pages `keep` (all: `None`) and only what they reach.
 /// Split (#105) calls it on a copy of the document for every part.
 pub(super) fn write_document(
-    mut doc: Document,
+    doc: Document,
     keep: Option<&[usize]>,
     security: &Security,
     flatten_comments: bool,
+) -> Result<Vec<u8>, EditError> {
+    let flatten = Flatten {
+        comments: flatten_comments,
+        form: false,
+    };
+    write_flattened(doc, keep, security, flatten)
+}
+
+fn write_flattened(
+    mut doc: Document,
+    keep: Option<&[usize]>,
+    security: &Security,
+    what: Flatten,
 ) -> Result<Vec<u8>, EditError> {
     let shown: Vec<ObjectId> = doc.get_pages().into_values().collect();
     let pages: Vec<ObjectId> = match keep {
@@ -122,8 +179,14 @@ pub(super) fn write_document(
         keep_labels(&mut doc, keep.unwrap_or_default());
     }
 
-    if flatten_comments {
-        super::flatten_comments::flatten(&mut doc, &pages)?;
+    if what.any() {
+        super::flatten_comments::flatten(&mut doc, &pages, what)?;
+    }
+    if what.form {
+        // The fields, their values and the signatures they hold are reachable only from here.
+        if let Ok(catalog) = doc.catalog_mut() {
+            catalog.remove(b"AcroForm");
+        }
     }
 
     let mut dead = dead_objects(&doc, &pages);

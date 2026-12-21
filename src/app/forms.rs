@@ -18,6 +18,9 @@ use crate::pdf::annot::{Access, Annot, Field, FieldKind};
 use crate::pdf::edit::{AnnotKey, Stamp};
 use crate::pdf::text::TextRect;
 
+/// The outline of a required field (#123): thin, red, inside the field, so it is not taken for the
+/// frame of the focus (2 points, outside) and is never printed.
+const REQUIRED: egui::Color32 = egui::Color32::from_rgb(214, 40, 40);
 /// The tint of a field when the fields are highlighted.
 const HIGHLIGHT: egui::Color32 = egui::Color32::from_rgba_premultiplied(18, 28, 46, 46);
 /// The size of the text of a field that says nothing about it, in points of the page.
@@ -82,6 +85,8 @@ fn paint_arrow(painter: &egui::Painter, arrow: egui::Rect, turn: Turn) {
 /// What the layer needs to know besides the document.
 pub(in crate::app) struct FormLook {
     pub highlight: bool,
+    /// Required fields get a red outline (#123).
+    pub required: bool,
     /// The font new values are drawn with (the typewriter's font of Preferences).
     pub font: String,
     /// The colour of the page, to cover what is under the editor.
@@ -299,6 +304,11 @@ fn edit_line(
     }
 }
 
+/// Whether a widget says the field is not empty (a value, a choice, a button that is on).
+fn has_value(field: &Field) -> bool {
+    field.checked || !field.value.is_empty() || !field.selected.is_empty()
+}
+
 /// The choices of a combo box or list box, as a menu under the field.
 fn choices_menu(
     doc: &mut DocView,
@@ -411,6 +421,14 @@ pub(in crate::app) fn layer(
             if look.highlight {
                 ui.painter().rect_filled(screen, 0.0, HIGHLIGHT);
             }
+            if look.required && field.required {
+                ui.painter().rect_stroke(
+                    screen,
+                    0.0,
+                    egui::Stroke::new(1.0, REQUIRED),
+                    egui::StrokeKind::Inside,
+                );
+            }
             if !look.enabled || access != Access::Full {
                 continue;
             }
@@ -509,29 +527,46 @@ pub(in crate::app) fn layer(
                         doc.edit
                             .begin_field(key, field.value.clone(), &look.font, stamp);
                     }
-                    if matches!(field.kind, FieldKind::Combo { .. }) {
-                        // The choices of an editable combo box: right click.
-                        response.context_menu(|ui| {
-                            if let FieldKind::Combo { choices, .. } = &field.kind {
-                                for choice in choices {
-                                    if ui.button(&choice.label).clicked() {
-                                        let op = FieldOp::Set {
-                                            key,
-                                            value: choice.export.clone(),
-                                            font: look.font.clone(),
-                                        };
-                                        doc.edit.request_field(op, stamp);
-                                        ui.close();
-                                    }
-                                }
-                            }
-                        });
-                    }
                 }
                 FieldKind::Combo { .. } | FieldKind::List { .. } => {
                     choices_menu(doc, &response, key, field, stamp, &look.font);
                 }
             }
+            // Right click: the choices of an editable combo box, and Clear Field (#123).
+            let filled = fields
+                .iter()
+                .any(|(_, f, _)| f.group == field.group && has_value(f));
+            // Its own popup id: the choices of a combo or list box are the popup of the click.
+            egui::Popup::context_menu(&response)
+                .id(id.with("menu"))
+                .show(|ui| {
+                    if let FieldKind::Combo {
+                        choices,
+                        editable: true,
+                    } = &field.kind
+                    {
+                        for choice in choices {
+                            if ui.button(&choice.label).clicked() {
+                                let op = FieldOp::Set {
+                                    key,
+                                    value: choice.export.clone(),
+                                    font: look.font.clone(),
+                                };
+                                doc.edit.request_field(op, stamp);
+                                ui.close();
+                            }
+                        }
+                        ui.separator();
+                    }
+                    if ui
+                        .add_enabled(filled, egui::Button::new(t!("form.clear_field")))
+                        .clicked()
+                    {
+                        let font = look.font.clone();
+                        doc.edit.request_field(FieldOp::Clear { key, font }, stamp);
+                        ui.close();
+                    }
+                });
         }
     }
     // Tab goes on to the next field that takes typing.

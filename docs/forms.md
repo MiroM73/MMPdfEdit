@@ -24,6 +24,43 @@ Everything is undoable (Ctrl+Z / Ctrl+Y) until saved, and saved with Ctrl+S like
 document that is not prepared for editing: the first change reads the file (a message in the status bar), the click
 waits for it.
 
+## Form data, Reset, Clear, Flatten, required fields (#123)
+
+The **Form** tab has the commands (enabled when the document has form fields).
+
+- **Export…** writes the values of the fields as a file; the file type of the dialog (the extension) decides the format:
+  **XFDF** (default, XML, the names nested by their dots), **FDF** (Adobe's Forms Data Format) or **CSV** (UTF-8 with a
+  byte order mark, a header row of the field names and one row of values, comma, quoted as RFC 4180 says). A text is
+  the text, a combo box or list box has the export value(s) of its choice(s) (several values of a list box that allows
+  them are separate values in XFDF / FDF and one cell joined by newlines in CSV), a check box or radio group has the
+  name of its on-state or `Off`. One entry per field, not per widget. **Not exported:** push buttons, signature fields
+  and **password fields**. The values are written as they are: nothing is changed to keep a spreadsheet from reading a
+  cell that starts with `=` as a formula, because the data must come back unchanged (watch for it when a CSV comes from
+  an untrusted form). Exporting follows the permission to copy (the command is disabled when it is forbidden); the
+  command line has the same as `--convert formdata` ([command line](command-line.md)).
+- **Import…** reads an XFDF, FDF or CSV file (the type is known by the extension, else by the content) into the fields
+  as **one step** of the history (one Ctrl+Z takes it all back). A CSV file uses the first row of values; with more rows
+  the status bar says that only the first was used (filling many documents from many rows is not done). The status bar
+  tells how many fields were filled and how many skipped. **Skipped** are: names the form does not have, read-only
+  fields, password fields, a text longer than the field's length limit, a value that is not among the choices of a
+  combo or list box (an *editable* combo box takes any text), and a check box / radio button state that does not exist
+  (a check box also takes `Yes` / `No`, `true` / `false`, `1` / `0`). A check box or radio group is **set** to the
+  state of the file (not toggled). A text being typed into a field is accepted first. Import also works on a document that is not
+  prepared for editing yet (the file is read first), and needs the permission to fill in forms. The text is drawn with
+  the font of the Typewriter style, like a typed value. Names with a dot in a partial name (`/T`) are ambiguous in the
+  file formats: `a.b` is read as field `b` of group `a`. Fields with only hidden widgets cannot be filled.
+- **Reset form** sets every field that can be changed to its default value (`/DV` of the field, also inherited), or
+  empty / off / nothing selected when it has none; password fields are cleared; read-only fields stay. One step of the history.
+- **Clear field** is in the **right-click menu** of a field: empties it, turns a check box or radio group off, selects nothing.
+- **Flatten form…** saves a **copy** (like *Flattened copy* of the comments): every field is drawn into the page as it looks
+  (push buttons and signature fields too, a check box or radio button as its state shows), and the fields and the
+  `/AcroForm` (also `/XFA`) are removed. Comments stay comments. Signatures are lost by it: the same question as for
+  every rewritten copy comes up first. A field that has a value but **no appearance** in the file would lose its text:
+  then nothing is written and the message says how many fields it is (open the document, change a value of each, or
+  use the document as it is).
+- **Highlight required fields** (on by default, remembered) draws a thin **red outline** inside every field the form
+  marks as *required*; it is never printed. (**View → Highlight Fields** is the tint of all fields.)
+
 ## Printing
 
 File → Print prints the filled values (the copy is made from the document as shown, with the changes not saved yet). PDFium draws form fields only through

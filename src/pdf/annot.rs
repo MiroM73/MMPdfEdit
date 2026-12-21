@@ -319,6 +319,11 @@ pub struct Field {
     /// PostScript name of the font the value is drawn with when it is written. Not part of
     /// what the file says, so only a new value sets it.
     pub font: String,
+    /// `/DV` (inherited), what Reset Form goes back to: a text, an export value, the name of an
+    /// on-state, or the export values of a list box that allows several; empty without one (#123).
+    pub default: Vec<String>,
+    /// The field is required (`/Ff` bit 2, #123).
+    pub required: bool,
 }
 
 impl Field {
@@ -345,6 +350,8 @@ impl Field {
             && self.name == other.name
             && self.group == other.group
             && self.kind == other.kind
+            && self.default == other.default
+            && self.required == other.required
     }
 }
 

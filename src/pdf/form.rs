@@ -15,16 +15,17 @@ use crate::pdf::edit_parse::{HIDDEN, NO_VIEW, get, number, numbers, rectangle, t
 const MAX_DEPTH: usize = 32;
 
 // Field flags (ISO 32000-1, tables 221, 226, 228, 230).
-const READ_ONLY: i64 = 1;
-const MULTILINE: i64 = 1 << 12;
-const PASSWORD: i64 = 1 << 13;
-const NO_TOGGLE_TO_OFF: i64 = 1 << 14;
-const RADIO: i64 = 1 << 15;
-const PUSH_BUTTON: i64 = 1 << 16;
-const COMBO: i64 = 1 << 17;
-const EDIT: i64 = 1 << 18;
-const MULTI_SELECT: i64 = 1 << 21;
-const COMB: i64 = 1 << 24;
+pub(crate) const READ_ONLY: i64 = 1;
+pub(crate) const REQUIRED: i64 = 1 << 1;
+pub(crate) const MULTILINE: i64 = 1 << 12;
+pub(crate) const PASSWORD: i64 = 1 << 13;
+pub(crate) const NO_TOGGLE_TO_OFF: i64 = 1 << 14;
+pub(crate) const RADIO: i64 = 1 << 15;
+pub(crate) const PUSH_BUTTON: i64 = 1 << 16;
+pub(crate) const COMBO: i64 = 1 << 17;
+pub(crate) const EDIT: i64 = 1 << 18;
+pub(crate) const MULTI_SELECT: i64 = 1 << 21;
+pub(crate) const COMB: i64 = 1 << 24;
 
 /// The name of the state of a check box or radio button that is "off".
 pub const OFF: &str = "Off";
@@ -77,6 +78,22 @@ fn on_state(doc: &Document, widget: &Dictionary) -> Option<String> {
         .iter()
         .map(|(name, _)| String::from_utf8_lossy(name).into_owned())
         .find(|name| name != OFF)
+}
+
+/// `/DV` of a field: a string, a name (a button's state) or an array of strings; empty without one.
+pub fn default_values(doc: &Document, chain: &[&Dictionary]) -> Vec<String> {
+    let one = |o: &Object| -> Option<String> {
+        match crate::pdf::edit_parse::resolve(doc, o)? {
+            Object::Name(name) => Some(String::from_utf8_lossy(name).into_owned()),
+            string @ Object::String(..) => lopdf::decode_text_string(string).ok(),
+            _ => None,
+        }
+    };
+    match inherited(doc, chain, b"DV") {
+        Some(Object::Array(items)) => items.iter().filter_map(one).collect(),
+        Some(other) => one(other).into_iter().collect(),
+        None => Vec::new(),
+    }
 }
 
 /// The selected choices of a list box that allows several, as indexes (sorted). `/V` is a string or
@@ -292,6 +309,8 @@ pub fn widget(
         selected,
         checked,
         font: String::new(),
+        default: default_values(doc, &chain),
+        required: ff & REQUIRED != 0,
     };
     Some((Annot::Field(field), access))
 }

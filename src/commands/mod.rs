@@ -111,6 +111,12 @@ pub enum Action {
     ExportComments,
     SummariseComments,
     FlattenComments,
+    /// The Form tab (#123): the data of the form as a file, Reset, Flatten, required fields.
+    ExportFormData,
+    ImportFormData,
+    ResetForm,
+    FlattenForm,
+    HighlightRequired,
     /// Rectangle, Oval, Line or Arrow (#97).
     ShapeTool(ShapeKind),
     EraserTool,
@@ -333,6 +339,11 @@ pub struct CommandState {
     pub dark_keep_images: bool,
     /// Form fields are shown on a coloured background (#15).
     pub highlight_fields: bool,
+    /// The document has form fields (#123), and its permissions forbid filling them in.
+    pub has_form: bool,
+    pub fill_denied: bool,
+    /// Required fields are outlined (#123).
+    pub highlight_required: bool,
     /// The document has signed signature fields (#109).
     pub has_signatures: bool,
     /// Something is forbidden by the permissions of the active document, and its owner password
@@ -432,6 +443,7 @@ mod bookmarks_help;
 mod comment;
 mod display;
 mod file;
+mod form;
 mod organize_share;
 mod predicates;
 mod select_find;
@@ -484,6 +496,7 @@ const PARTS: &[&[Command]] = &[
     display::DISPLAY,
     bookmarks_help::BOOKMARKS_HELP,
     organize_share::ORGANIZE_SHARE,
+    form::FORM,
 ];
 
 const fn total(parts: &[&[Command]]) -> usize {

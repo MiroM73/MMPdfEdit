@@ -25,6 +25,32 @@ pub fn comments_of(bytes: &[u8], password: Option<&str>) -> Result<Vec<Item>, Ed
     Ok(xfdf::collect(&doc))
 }
 
+/// The values of the form fields of the file `bytes`, for an export (#123).
+pub fn form_data_of(
+    bytes: &[u8],
+    password: Option<&str>,
+) -> Result<crate::pdf::formdata::FormData, EditError> {
+    let (doc, _) = super::read_document(bytes, password)?;
+    Ok(crate::pdf::formdata::collect(&doc))
+}
+
+/// [`form_data_of`] for the command line: a file whose permissions forbid copying is refused
+/// (`Forbidden`), as the Export command of the window is disabled for it.
+pub fn form_data_for_export(
+    bytes: &[u8],
+    password: Option<&str>,
+) -> Result<crate::pdf::formdata::FormData, EditError> {
+    let (doc, _) = super::read_document(bytes, password)?;
+    if doc
+        .encryption_state
+        .as_ref()
+        .is_some_and(|state| !state.permissions().contains(lopdf::Permissions::COPYABLE))
+    {
+        return Err(EditError::Forbidden);
+    }
+    Ok(crate::pdf::formdata::collect(&doc))
+}
+
 impl EditSession {
     /// The names of the comments that are there now.
     fn comment_names(&self) -> HashMap<String, AnnotKey> {

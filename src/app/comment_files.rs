@@ -7,14 +7,14 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use crate::app::*;
-use crate::pdf::edit::{EditError, Security};
+use crate::pdf::edit::{EditError, Flatten, Security};
 use crate::pdf::xfdf::{self, MAX_BYTES, XfdfError};
 
 /// What is written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum CopyOutput {
-    /// A PDF file; `flatten`: with the comments drawn into its pages (#102).
-    Pdf { flatten: bool },
+    /// A PDF file; `flatten`: with the comments or the form drawn into its pages (#102, #123).
+    Pdf { flatten: Flatten },
     /// A PDF written again without the chosen items (Sanitize Document, #111).
     Sanitized(crate::pdf::edit::Items),
     /// A smaller PDF (Optimise, #120).
@@ -23,6 +23,8 @@ pub(in crate::app) enum CopyOutput {
     Xfdf,
     /// The list of the comments, a `.txt` or `.html` by the name of the file.
     Summary,
+    /// The values of the form fields, as XFDF, FDF or CSV by the extension of the file (#123).
+    FormData,
 }
 
 /// The word of the summary for a kind of comment (its XFDF name) or a review state.
@@ -108,6 +110,7 @@ impl App {
             CopyOutput::Optimised(_) => ("dialog.optimise", "dialog.optimise_name"),
             CopyOutput::Xfdf => ("dialog.export_xfdf", "dialog.comments_name"),
             CopyOutput::Summary => ("dialog.summary", "dialog.comments_name"),
+            CopyOutput::FormData => ("dialog.export_form", "dialog.form_name"),
         };
         self.start_copy_with(None, Security::Keep, Vec::new(), title, name, output);
     }

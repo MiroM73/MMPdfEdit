@@ -417,7 +417,9 @@ impl App {
                     self.ocr_dlg.error = Some(t!("ocr.err.tab"));
                     return;
                 }
-                let pdf = crate::app::comment_files::CopyOutput::Pdf { flatten: false };
+                let pdf = crate::app::comment_files::CopyOutput::Pdf {
+                    flatten: crate::pdf::edit::Flatten::NOTHING,
+                };
                 if self.start_copy_with(
                     None,
                     Security::Keep,

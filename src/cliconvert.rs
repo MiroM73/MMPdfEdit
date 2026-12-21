@@ -47,6 +47,7 @@ pub fn run(job: &Job) -> Result<String, String> {
         Target::Split => return split(job),
         Target::Merge => return merge(job),
         Target::Images => return images(job),
+        Target::FormData => return form_data(job),
         _ => {}
     }
     let mut pdf = PdfService::start(PdfiumBackend::load, || {});
@@ -128,6 +129,44 @@ fn split(job: &Job) -> Result<String, String> {
         let written = splitmerge::write_parts(&splitter, &targets, &Progress::default(), &|| {})
             .map_err(|(_, e)| failed(splitmerge::split_message(&e)))?;
         report.push(t!("cli.convert.done", file = name, count = written));
+    }
+    Ok(report.join("\n"))
+}
+
+/// `--convert formdata`: the values of the form fields of each file as an XFDF, FDF or CSV file
+/// next to it (`name.xfdf`), or in `--output FILE` (one input), whose extension decides the format.
+fn form_data(job: &Job) -> Result<String, String> {
+    use crate::pdf::formdata::{self, Format};
+    let mut report = Vec::new();
+    for file in &job.files {
+        let name = name_of(file);
+        let failed = |e: String| t!("cli.convert.failed", file = name, error = e);
+        let bytes = std::fs::read(file).map_err(|e| failed(e.to_string()))?;
+        let data = crate::pdf::edit::form_data_for_export(&bytes, None).map_err(|e| {
+            failed(match e {
+                EditError::Forbidden => t!("cli.convert.denied"),
+                other => pdf_text(&other),
+            })
+        })?;
+        if data.entries.is_empty() {
+            return Err(failed(t!("cli.convert.no_form")));
+        }
+        let target = job
+            .output
+            .clone()
+            .unwrap_or_else(|| file.with_extension(Format::Xfdf.extension()));
+        let format =
+            Format::from_path(&target).ok_or_else(|| failed(t!("cli.convert.form_format")))?;
+        if same_file(&target, file) {
+            return Err(failed(t!("cli.convert.input_file")));
+        }
+        save::write(
+            &target,
+            &Content::Bytes(formdata::write(format, &data)),
+            None,
+        )
+        .map_err(|e| failed(splitmerge::save_message(&e)))?;
+        report.push(t!("cli.convert.done", file = name, count = 1));
     }
     Ok(report.join("\n"))
 }
@@ -266,7 +305,9 @@ fn convert_file(pdf: &mut PdfService, file: &Path, job: &Job) -> Result<usize, S
         Target::Text => write_text(pdf, doc, &pages, &stem, file, job),
         Target::Ocr => write_ocr(pdf, doc, &info, &pages, &stem, file, job),
         Target::Word(format) => write_word(pdf, doc, &pages, &stem, file, job, format),
-        Target::Split | Target::Merge | Target::Images => Err("not a page format".to_owned()),
+        Target::Split | Target::Merge | Target::Images | Target::FormData => {
+            Err("not a page format".to_owned())
+        }
     };
     pdf.close(doc);
     result
