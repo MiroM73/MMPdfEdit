@@ -59,8 +59,10 @@ pub enum SignError {
     TooLarge,
     /// The update cannot be written or found again.
     Write(String),
-    /// The signer failed (a cancelled PIN, no key).
+    /// The signer failed (no key, an error of the system).
     Signer(String),
+    /// The user cancelled the PIN prompt.
+    Cancelled,
 }
 
 impl From<EditError> for SignError {

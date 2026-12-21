@@ -60,6 +60,8 @@ mod scan_wia;
 mod session;
 mod shellfile;
 mod shortcuts;
+#[cfg(windows)]
+mod sign_win;
 mod sigverify;
 #[cfg(windows)]
 mod sigverify_win;

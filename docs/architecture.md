@@ -1939,6 +1939,14 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20). Built in steps; so far 
   `signing-time`; with our `signing-certificate-v2` attribute the signed attributes are content type, message digest and
   that one; without any attribute it writes none. For ECDSA it writes `id-ecPublicKey` as the signature algorithm (to be
   checked in PDF-XChange; `HashEncryptionAlgorithm` of the CMS fields can set it).
+- **Windows signer** (`sign_win.rs`): `certificates()` lists the *Personal* store (entries with a private key);
+  `WinSigner::from_store` takes the key with `CryptAcquireCertificatePrivateKey` (CNG preferred; a smart card asks for its
+  PIN in the system window, owned by the main window; cancelling is `SignError::Cancelled`). The CMS is
+  `CryptMsgOpenToEncode` detached, SHA-256, with the signed attribute `signing-certificate-v2`, for ECDSA
+  `ecdsa-with-SHA256` named explicitly, the certificate and chain without the root. The reservation is the certificates plus
+  3 KB, rounded to 1 KB. Chain building and the usage rule are shared with `sigverify_win`. Tests (`sign_win_tests.rs`)
+  use an unnamed CNG key and a self-signed certificate (`CERT_CREATE_SELFSIGN_NO_KEY_INFO`, else crypt32 searches the
+  providers and hangs); checked with OpenSSL `cms -verify -cades` as well.
 - Tests: `pdf/edit_sign_tests.rs` with a fake signer (a DER sequence holding the SHA-256 of the two ranges), every result
   read back with `signature::scan`.
 

@@ -49,7 +49,7 @@ pub(super) fn text(annot: &Annot) -> &FreeText {
 
 /// `pages` pages of 300 x 200 with a black square. Rotation and crop box sit on the `/Pages` node,
 /// as scanners write them.
-pub(super) fn document(pages: usize, rotate: i64) -> Document {
+pub(crate) fn document(pages: usize, rotate: i64) -> Document {
     let mut doc = Document::with_version("1.7");
     let root = doc.new_object_id();
     let mut kids = Vec::new();
@@ -84,7 +84,7 @@ pub(super) fn document(pages: usize, rotate: i64) -> Document {
     doc
 }
 
-pub(super) fn saved(mut doc: Document) -> Vec<u8> {
+pub(crate) fn saved(mut doc: Document) -> Vec<u8> {
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes).unwrap();
     bytes

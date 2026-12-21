@@ -26,11 +26,11 @@ use crate::sigverify::{
     digest_name, judge_chain, signs_documents,
 };
 
-const ENCODING: u32 = 0x0001_0001; // X509_ASN_ENCODING | PKCS_7_ASN_ENCODING
-const CMSG_DETACHED_FLAG: u32 = 0x4;
-const CMSG_SIGNED: u32 = 2;
+pub(crate) const ENCODING: u32 = 0x0001_0001; // X509_ASN_ENCODING | PKCS_7_ASN_ENCODING
+pub(crate) const CMSG_DETACHED_FLAG: u32 = 0x4;
+pub(crate) const CMSG_SIGNED: u32 = 2;
 const CMSG_TYPE_PARAM: u32 = 1;
-const CMSG_CONTENT_PARAM: u32 = 2;
+pub(crate) const CMSG_CONTENT_PARAM: u32 = 2;
 const CMSG_SIGNER_COUNT_PARAM: u32 = 5;
 const CMSG_SIGNER_INFO_PARAM: u32 = 6;
 const CMSG_SIGNER_CERT_ID_PARAM: u32 = 38;
@@ -50,7 +50,7 @@ const CRYPT_VERIFYCONTEXT: u32 = 0xF000_0000;
 const CALG_SHA1: u32 = 0x8004;
 const HP_HASHVAL: u32 = 2;
 /// Content goes to the message in pieces of this size.
-const PIECE: usize = 16 << 20;
+pub(crate) const PIECE: usize = 16 << 20;
 
 // System error codes that mean something here.
 const CRYPT_E_HASH_VALUE: u32 = 0x8009_1007;
@@ -64,22 +64,22 @@ const CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG: u32 = 0x2;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Blob {
-    cb: u32,
-    pb: *mut u8,
+pub(crate) struct Blob {
+    pub(crate) cb: u32,
+    pub(crate) pb: *mut u8,
 }
 
 #[repr(C)]
-struct AlgId {
-    oid: *mut u8,
-    parameters: Blob,
+pub(crate) struct AlgId {
+    pub(crate) oid: *mut u8,
+    pub(crate) parameters: Blob,
 }
 
 #[repr(C)]
-struct Attribute {
-    oid: *mut u8,
-    count: u32,
-    values: *mut Blob,
+pub(crate) struct Attribute {
+    pub(crate) oid: *mut u8,
+    pub(crate) count: u32,
+    pub(crate) values: *mut Blob,
 }
 
 #[repr(C)]
@@ -103,42 +103,63 @@ struct SignerInfo {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-struct Filetime {
-    low: u32,
-    high: u32,
+pub(crate) struct Filetime {
+    pub(crate) low: u32,
+    pub(crate) high: u32,
 }
 
 /// The start of `CERT_INFO`, as far as it is read.
 #[repr(C)]
-struct CertInfo {
-    version: u32,
-    serial: Blob,
-    signature_algorithm: AlgId,
-    issuer: Blob,
-    not_before: Filetime,
-    not_after: Filetime,
-    subject: Blob,
+pub(crate) struct CertInfo {
+    pub(crate) version: u32,
+    pub(crate) serial: Blob,
+    pub(crate) signature_algorithm: AlgId,
+    pub(crate) issuer: Blob,
+    pub(crate) not_before: Filetime,
+    pub(crate) not_after: Filetime,
+    pub(crate) subject: Blob,
+    pub(crate) public_key_algorithm: AlgId,
 }
 
 #[repr(C)]
-struct CertContext {
-    encoding: u32,
-    encoded: *mut u8,
-    encoded_len: u32,
-    info: *mut CertInfo,
-    store: *mut c_void,
+pub(crate) struct CertContext {
+    pub(crate) encoding: u32,
+    pub(crate) encoded: *mut u8,
+    pub(crate) encoded_len: u32,
+    pub(crate) info: *mut CertInfo,
+    pub(crate) store: *mut c_void,
 }
 
 #[repr(C)]
-struct TrustStatus {
-    error: u32,
-    info: u32,
+pub(crate) struct TrustStatus {
+    pub(crate) error: u32,
+    pub(crate) info: u32,
 }
 
+/// The start of `CERT_CHAIN_CONTEXT`.
 #[repr(C)]
-struct ChainContext {
+pub(crate) struct ChainContext {
     size: u32,
     trust: TrustStatus,
+    pub(crate) count: u32,
+    pub(crate) chains: *const *const SimpleChain,
+}
+
+/// The start of `CERT_SIMPLE_CHAIN`.
+#[repr(C)]
+pub(crate) struct SimpleChain {
+    size: u32,
+    trust: TrustStatus,
+    pub(crate) count: u32,
+    pub(crate) elements: *const *const ChainElement,
+}
+
+/// The start of `CERT_CHAIN_ELEMENT`.
+#[repr(C)]
+pub(crate) struct ChainElement {
+    size: u32,
+    pub(crate) cert: *const CertContext,
+    pub(crate) trust: TrustStatus,
 }
 
 #[repr(C)]
@@ -272,11 +293,11 @@ unsafe extern "system" {
 }
 
 /// The last error of this thread, right after a failed call.
-fn last_error() -> u32 {
+pub(crate) fn last_error() -> u32 {
     std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32
 }
 
-struct Msg(*mut c_void);
+pub(crate) struct Msg(pub(crate) *mut c_void);
 
 impl Drop for Msg {
     fn drop(&mut self) {
@@ -285,7 +306,7 @@ impl Drop for Msg {
     }
 }
 
-struct Store(*mut c_void);
+pub(crate) struct Store(pub(crate) *mut c_void);
 
 impl Drop for Store {
     fn drop(&mut self) {
@@ -294,10 +315,10 @@ impl Drop for Store {
     }
 }
 
-struct Cert(*const CertContext);
+pub(crate) struct Cert(pub(crate) *const CertContext);
 
 impl Cert {
-    fn info(&self) -> &CertInfo {
+    pub(crate) fn info(&self) -> &CertInfo {
         // SAFETY: a certificate context handed out by the system has a CERT_INFO that lives as
         // long as the context, which this guard keeps.
         unsafe { &*(*self.0).info }
@@ -311,7 +332,7 @@ impl Drop for Cert {
     }
 }
 
-struct Chain(*const ChainContext);
+pub(crate) struct Chain(pub(crate) *const ChainContext);
 
 impl Drop for Chain {
     fn drop(&mut self) {
@@ -321,7 +342,7 @@ impl Drop for Chain {
 }
 
 /// A buffer the system filled, aligned for the structures it holds.
-struct Buf {
+pub(crate) struct Buf {
     words: Vec<u64>,
     len: usize,
 }
@@ -331,13 +352,13 @@ impl Buf {
         self.words.as_ptr().cast()
     }
 
-    fn bytes(&self) -> &[u8] {
+    pub(crate) fn bytes(&self) -> &[u8] {
         // SAFETY: `words` holds at least `len` initialised bytes.
         unsafe { std::slice::from_raw_parts(self.words.as_ptr().cast(), self.len) }
     }
 }
 
-fn get_param(msg: &Msg, param: u32, index: u32) -> Result<Buf, u32> {
+pub(crate) fn get_param(msg: &Msg, param: u32, index: u32) -> Result<Buf, u32> {
     let mut len = 0u32;
     // SAFETY: asks for the size only (a null buffer); `len` is a valid out pointer.
     let ok = unsafe { CryptMsgGetParam(msg.0, param, index, null_mut(), &mut len) };
@@ -356,14 +377,14 @@ fn get_param(msg: &Msg, param: u32, index: u32) -> Result<Buf, u32> {
     })
 }
 
-fn update(msg: &Msg, data: &[u8], is_final: bool) -> Result<(), u32> {
+pub(crate) fn update(msg: &Msg, data: &[u8], is_final: bool) -> Result<(), u32> {
     // SAFETY: `data` is valid for `len` bytes (a piece is below 4 GiB).
     let ok = unsafe { CryptMsgUpdate(msg.0, data.as_ptr(), data.len() as u32, is_final as i32) };
     if ok == 0 { Err(last_error()) } else { Ok(()) }
 }
 
 /// The content in pieces; the last piece carries the "final" flag.
-fn pieces<'a>(ranges: &[&'a [u8]]) -> Vec<&'a [u8]> {
+pub(crate) fn pieces<'a>(ranges: &[&'a [u8]]) -> Vec<&'a [u8]> {
     let mut out: Vec<&[u8]> = Vec::new();
     for range in ranges {
         out.extend(range.chunks(PIECE));
@@ -371,7 +392,7 @@ fn pieces<'a>(ranges: &[&'a [u8]]) -> Vec<&'a [u8]> {
     out
 }
 
-fn cstr(ptr: *const u8) -> String {
+pub(crate) fn cstr(ptr: *const u8) -> String {
     if ptr.is_null() {
         return String::new();
     }
@@ -381,7 +402,7 @@ fn cstr(ptr: *const u8) -> String {
         .into_owned()
 }
 
-fn filetime_unix(t: Filetime) -> i64 {
+pub(crate) fn filetime_unix(t: Filetime) -> i64 {
     let ticks = (u64::from(t.high) << 32 | u64::from(t.low)) as i64;
     ticks / 10_000_000 - 11_644_473_600
 }
@@ -395,7 +416,7 @@ fn unix_filetime(unix: i64) -> Option<Filetime> {
     })
 }
 
-fn name_of(cert: &Cert, flags: u32) -> String {
+pub(crate) fn name_of(cert: &Cert, flags: u32) -> String {
     // SAFETY: the first call asks for the length, the second fills a buffer of that size.
     unsafe {
         let n = CertGetNameStringW(
@@ -437,13 +458,14 @@ fn shown(cert: &Cert) -> ShownCert {
     }
 }
 
-/// The status of the chain of `cert`, built at `time` (now when `None`) without the network.
-fn chain_status(
+/// The chain of `cert`, built at `time` (now when `None`) without the network; `store` holds
+/// the certificates that came with it.
+pub(crate) fn build_chain(
     engine: *mut c_void,
     cert: &Cert,
     store: &Store,
     time: Option<Filetime>,
-) -> Result<u32, u32> {
+) -> Result<Chain, u32> {
     let para = ChainPara {
         size: size_of::<ChainPara>() as u32,
         requested: UsageMatch {
@@ -472,14 +494,24 @@ fn chain_status(
     if ok == 0 || chain.is_null() {
         return Err(last_error());
     }
-    let chain = Chain(chain);
+    Ok(Chain(chain))
+}
+
+/// The error status of [`build_chain`].
+pub(crate) fn chain_status(
+    engine: *mut c_void,
+    cert: &Cert,
+    store: &Store,
+    time: Option<Filetime>,
+) -> Result<u32, u32> {
+    let chain = build_chain(engine, cert, store, time)?;
     // SAFETY: a chain context starts with `size` and the trust status.
     Ok(unsafe { (*chain.0).trust.error })
 }
 
 /// The extended key usages of a certificate (its extension only); `None`: not restricted. An
 /// extension that cannot be read is an empty list: fit for nothing.
-fn enhanced_usages(cert: &Cert) -> Option<Vec<String>> {
+pub(crate) fn enhanced_usages(cert: &Cert) -> Option<Vec<String>> {
     let mut len = 0u32;
     // SAFETY: asks for the size only (a null buffer); `len` is a valid out pointer.
     let ok = unsafe {
@@ -518,6 +550,16 @@ fn enhanced_usages(cert: &Cert) -> Option<Vec<String>> {
     // SAFETY: the system gives `count` pointers to NUL-terminated identifiers.
     let oids = unsafe { std::slice::from_raw_parts(usage.oids, usage.count as usize) };
     Some(oids.iter().map(|&oid| cstr(oid)).collect())
+}
+
+/// Whether the certificate may sign documents: its key usage (when it has the extension) allows a
+/// signature, and its extended key usages fit (see [`signs_documents`]).
+pub(crate) fn fit_to_sign(cert: &Cert) -> bool {
+    let mut usage = 0u8;
+    // SAFETY: reads at most one byte of the key usage extension of a certificate we hold.
+    let has_usage = unsafe { CertGetIntendedKeyUsage(ENCODING, cert.info(), &mut usage, 1) } != 0;
+    let unfit = has_usage && usage & (0x80 | 0x40) == 0;
+    !unfit && signs_documents(enhanced_usages(cert).as_deref())
 }
 
 /// The signing time attribute of the signer (a claim of the signer).
@@ -813,11 +855,7 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
         }),
     };
     // The certificate must be one for signing.
-    let mut usage = 0u8;
-    // SAFETY: reads at most one byte of the key usage extension of a certificate we hold.
-    let has_usage = unsafe { CertGetIntendedKeyUsage(ENCODING, cert.info(), &mut usage, 1) } != 0;
-    let unfit = has_usage && usage & (0x80 | 0x40) == 0;
-    if unfit || !signs_documents(enhanced_usages(&cert).as_deref()) {
+    if !fit_to_sign(&cert) {
         if !verdict.notes.contains(&Note::KeyUsage) {
             verdict.notes.push(Note::KeyUsage);
         }
