@@ -414,3 +414,19 @@ fn fdf_with_a_cross_reference_table_and_streams_is_read() {
 fn read_fdf_result(bytes: &[u8]) -> Result<Read, FormDataError> {
     read(Format::Fdf, bytes)
 }
+
+#[test]
+fn many_fields_with_one_large_value_are_refused() {
+    let big = "x".repeat(1_000_000);
+    let fields: String = (0..5_000)
+        .map(|i| format!("<< /T (f{i}) /V 5 0 R >> "))
+        .collect();
+    let file = format!(
+        "%FDF-1.2\n5 0 obj ({big}) endobj\n1 0 obj << /FDF << /Fields [{fields}] >> >> endobj\n\
+         trailer << /Root 1 0 R >>"
+    );
+    assert_eq!(
+        crate::pdf::formdata_fdf::read(file.as_bytes()).unwrap_err(),
+        FormDataError::TooLarge
+    );
+}

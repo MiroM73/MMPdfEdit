@@ -273,7 +273,7 @@ pub fn rtf(flow: &Flow) -> String {
         .fonts
         .iter()
         .enumerate()
-        .map(|(i, f)| format!("{{\\f{i}\\fswiss\\fcharset0 {f};}}"))
+        .map(|(i, f)| format!("{{\\f{i}\\fswiss\\fcharset0 {};}}", rtf_escape(f)))
         .collect();
     let mut out = format!("{{\\rtf1\\ansi\\ansicpg1252\\deff0\\uc1{{\\fonttbl{fonts}}}");
     if !tables.colors.is_empty() {

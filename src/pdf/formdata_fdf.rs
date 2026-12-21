@@ -6,12 +6,15 @@
 //! numbers, arrays, dictionaries, references; no streams. Limits on the size, the nesting, the
 //! number of objects and fields; nothing panics and no recursion is unbounded.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use lopdf::{Object, StringFormat};
 
-use super::formdata::{Entry, FormData, FormDataError, MAX_DEPTH, MAX_FIELDS, Node, Read};
+use super::formdata::{
+    Entry, FormData, FormDataError, MAX_BYTES, MAX_DEPTH, MAX_FIELDS, Node, Read,
+};
 
 /// How deeply arrays and dictionaries may nest in the file.
 const MAX_NESTING: usize = 128;
@@ -414,6 +417,8 @@ fn text_of(bytes: &[u8]) -> String {
 struct File {
     objects: HashMap<u32, Obj>,
     trailer: Option<Obj>,
+    /// How many bytes of values may still be read: many fields may refer to one large value.
+    budget: Cell<u64>,
 }
 
 fn parse(bytes: &[u8]) -> Parsed<File> {
@@ -425,6 +430,7 @@ fn parse(bytes: &[u8]) -> Parsed<File> {
     let mut file = File {
         objects: HashMap::new(),
         trailer: None,
+        budget: Cell::new(4 * MAX_BYTES),
     };
     loop {
         parser.skip();
@@ -556,6 +562,9 @@ impl File {
             format!("{parent}.{part}")
         };
         if let Some((values, button)) = node.get(b"V").and_then(|v| self.values(v)) {
+            let size: usize = values.iter().map(|v| v.len() + 24).sum();
+            let left = self.budget.get().checked_sub(size as u64);
+            self.budget.set(left.ok_or(FormDataError::TooLarge)?);
             out.entries.push(Entry {
                 name: name.clone(),
                 values,
