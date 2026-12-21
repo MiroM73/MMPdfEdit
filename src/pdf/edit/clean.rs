@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use lopdf::xref::XrefType;
 use lopdf::{Dictionary, Document, Object, ObjectId, SaveOptions};
 
 use super::ocrlayer::{Layers, add_text_layer};
@@ -139,6 +140,22 @@ pub(super) fn write_document(
     doc.renumber_objects();
 
     let encrypted = target_state(security, doc.encryption_state.as_ref())?;
+    // PDF/A-1 is PDF 1.4: no cross-reference streams (ISO 19005-1, 6.1.4), so no object streams.
+    let pdfa1 = declares_pdfa1(&doc);
+    if pdfa1 {
+        doc.reference_table.cross_reference_type = XrefType::CrossReferenceTable;
+        // What a file read from a cross-reference stream has left in its trailer.
+        for key in [
+            &b"Type"[..],
+            b"W",
+            b"Index",
+            b"Filter",
+            b"DecodeParms",
+            b"Length",
+        ] {
+            doc.trailer.remove(key);
+        }
+    }
     let mut out = Vec::new();
     let written = match &encrypted {
         Some(state) => {
@@ -148,6 +165,7 @@ pub(super) fn write_document(
             // writer; the plain table keeps every object where its key expects it.
             doc.save_to(&mut out).map_err(|e| e.to_string())
         }
+        None if pdfa1 => doc.save_to(&mut out).map_err(|e| e.to_string()),
         None => {
             let options = SaveOptions::builder()
                 .use_object_streams(true)
@@ -159,6 +177,42 @@ pub(super) fn write_document(
     };
     written.map_err(EditError::Write)?;
     Ok(out)
+}
+
+/// Whether the XMP packet of the catalog says the file is PDF/A part 1 (`pdfaid:part`, written
+/// as an element or as an attribute).
+fn declares_pdfa1(doc: &Document) -> bool {
+    let Some(Object::Stream(stream)) = doc
+        .catalog()
+        .ok()
+        .and_then(|catalog| catalog.get(b"Metadata").ok())
+        .and_then(|meta| doc.dereference(meta).ok())
+        .map(|(_, object)| object)
+    else {
+        return false;
+    };
+    let bytes = stream
+        .decompressed_content()
+        .unwrap_or_else(|_| stream.content.clone());
+    let xml = String::from_utf8_lossy(&bytes);
+    xml.split("pdfaid:part").skip(1).any(|after| {
+        let after = after.trim_start();
+        let value = if let Some(element) = after.strip_prefix('>') {
+            element
+        } else if let Some(attribute) = after.strip_prefix('=') {
+            let attribute = attribute.trim_start();
+            match attribute.strip_prefix(['"', '\'']) {
+                Some(value) => value,
+                None => return false,
+            }
+        } else {
+            return false;
+        };
+        let value = value.trim_start();
+        value
+            .strip_prefix('1')
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
+    })
 }
 
 /// The tree below the root with just `pages` in the order given: each page takes what it inherits

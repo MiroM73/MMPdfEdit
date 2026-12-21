@@ -33,6 +33,11 @@ document is not changed and stays as it was (a document with unsaved changes is 
   bookmark stays; a reply to a deleted comment loses its parent.
 - An **encrypted** file stays encrypted with the same passwords and permissions (written as a plain table:
   no object streams). A file that needs a password is copied while it is open.
+- A file whose metadata declares **PDF/A-1** is written with a plain cross-reference table too, because that
+  standard allows neither cross-reference nor object streams. This holds for every program function that writes
+  the whole file again (Extract Pages, Split, Sanitize, Redaction, Optimise). It does not make the program a
+  PDF/A converter: text added by another function (for example a recognised text layer) is not checked against the
+  standard.
 - **Signatures** cannot survive: the copy is written again, so the signed bytes are gone. The copy is made
   first and, when the file has signatures, the program **asks before it writes anything** (how many would be
   invalid); *No* leaves nothing behind. The original file is not touched either way.

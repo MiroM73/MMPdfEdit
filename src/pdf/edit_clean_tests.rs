@@ -388,3 +388,41 @@ fn an_element_with_content_on_a_kept_page_stays_with_its_text() {
     let out = clean(&saved(doc), None, Some(&[0, 2])).unwrap().bytes;
     assert!(holds(&out, "TAG-SECRET"), "it still describes page 3");
 }
+
+/// A two-page file whose XMP packet says PDF/A `part`, in the element or the attribute form.
+fn pdfa(part: u8, attribute: bool) -> Vec<u8> {
+    let mut doc = super::tests::document(2, 0);
+    doc.version = "1.4".into();
+    let id = if attribute {
+        format!("<rdf:Description pdfaid:part=\"{part}\" pdfaid:conformance=\"B\"/>")
+    } else {
+        format!("<rdf:Description><pdfaid:part>{part}</pdfaid:part></rdf:Description>")
+    };
+    let meta = doc.add_object(Stream::new(
+        dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+        format!("<x:xmpmeta><rdf:RDF>{id}</rdf:RDF></x:xmpmeta>").into_bytes(),
+    ));
+    doc.catalog_mut().unwrap().set("Metadata", meta);
+    saved(doc)
+}
+
+/// #192: PDF/A-1 allows no cross-reference streams (and so no object streams); parts 2 and 3 do.
+#[test]
+fn a_copy_of_a_pdfa1_file_has_a_plain_cross_reference_table() {
+    let has = |bytes: &[u8], what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
+    for attribute in [false, true] {
+        for keep in [None, Some(&[1usize][..])] {
+            let copy = clean(&pdfa(1, attribute), None, keep).unwrap().bytes;
+            assert!(has(&copy, "\nxref\n0 "), "{attribute} {keep:?}");
+            assert!(has(&copy, "\ntrailer\n"));
+            assert!(has(&copy, "/ID"));
+            assert!(!has(&copy, "/ObjStm"));
+            assert!(!has(&copy, "/XRef"));
+            // The binary comment of the header (6.1.2).
+            let second = copy.split(|&b| b == b'\n').nth(1).unwrap();
+            assert!(second[0] == b'%' && second[1..5].iter().all(|&b| b > 127));
+        }
+        let copy = clean(&pdfa(2, attribute), None, None).unwrap().bytes;
+        assert!(has(&copy, "/ObjStm") && has(&copy, "/XRef"));
+    }
+}
