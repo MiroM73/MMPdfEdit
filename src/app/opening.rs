@@ -189,12 +189,15 @@ impl App {
                 Response::Properties { doc, result } => self.properties_received(doc, result),
                 Response::Relocated { doc, to, result } => self.relocated(doc, to, result),
                 Response::Released { doc } => self.released(doc),
-                Response::PageText { doc, page, result } => {
-                    if !self.word_text_received(doc, page, &result) {
-                        self.text_received(doc, page, result);
+                Response::PageText { doc, page, result } => self.text_received(doc, page, result),
+                Response::StyledText { doc, page, result } => {
+                    self.word_text_received(doc, page, result)
+                }
+                Response::PageLinks { doc, page, result } => {
+                    if !self.word_links_received(doc, page, &result) {
+                        self.links_received(doc, page, result);
                     }
                 }
-                Response::PageLinks { doc, page, result } => self.links_received(doc, page, result),
                 Response::PageStyles { doc, page, result } => {
                     self.styles_received(doc, page, result)
                 }

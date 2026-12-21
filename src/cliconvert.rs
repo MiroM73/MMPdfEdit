@@ -382,10 +382,10 @@ fn write_word(
 ) -> Result<usize, String> {
     let mut builder = crate::textflow::FlowBuilder::new();
     for &page in pages {
-        pdf.page_text(doc, page);
+        pdf.page_text_styled(doc, page);
         let page_text = loop {
             match next(pdf)? {
-                Response::PageText {
+                Response::StyledText {
                     doc: d,
                     page: p,
                     result,
@@ -393,7 +393,19 @@ fn write_word(
                 _ => {}
             }
         };
-        builder.add_page(&page_text);
+        // The links make hyperlinks; a page whose links cannot be read keeps its text.
+        pdf.page_links(doc, page);
+        let links = loop {
+            match next(pdf)? {
+                Response::PageLinks {
+                    doc: d,
+                    page: p,
+                    result,
+                } if d == doc && p == page => break result.unwrap_or_default(),
+                _ => {}
+            }
+        };
+        builder.add_page_with_links(&page_text, &links);
     }
     let flow = builder.finish();
     if flow.is_empty() {

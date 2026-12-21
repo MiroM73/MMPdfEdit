@@ -387,7 +387,10 @@ mod tests {
                 }
             }
         }
-        PageText { chars }
+        PageText {
+            chars,
+            ..PageText::default()
+        }
     }
 
     #[test]

@@ -69,6 +69,7 @@ mod sigverify_win;
 mod splitmerge;
 mod splitview;
 mod textflow;
+mod textflow_runs;
 mod textflow_write;
 mod tilecache;
 mod tools;

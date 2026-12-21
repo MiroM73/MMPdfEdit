@@ -4,12 +4,23 @@
 //!
 //! The analysis is deliberately small: it knows lines, columns (a vertical gutter free of text),
 //! paragraph breaks (spacing, indentation, a short last line), headings by the size of the
-//! letters, bullets and numbers, and words divided at the end of a line. Pictures, tables,
-//! bold / italic and running headers are not recognised (`docs/convert-to-word.md`).
+//! letters (or by a line that is bold and nothing else), bullets and numbers, words divided at the
+//! end of a line, and the look of the text as runs (bold, italic, family, colour, web links; #194,
+//! `textflow_runs.rs`). Pictures, tables and running headers are not recognised
+//! (`docs/convert-to-word.md`).
 //!
 //! All coordinates are those of [`PageText`]: points, y down.
 
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use crate::pdf::links::{LinkTarget, PageLink, uri_to_open};
 use crate::pdf::text::{LINE_HYPHEN, PageText, TextDir, TextRect};
+use crate::pdf::textstyle::{CharStyle, StyleCursor, visible_color};
+pub use crate::textflow_runs::{Run, Style};
+use crate::textflow_runs::{
+    collapse_spaces, drop_prefix, normalize, plain_text, push_part, push_run, push_sep,
+};
 
 /// A line on the page: its text without the line break and the box of its letters.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,6 +31,10 @@ pub struct Line {
     pub size: f32,
     /// The line ended with a hyphen PDFium reported ([`LINE_HYPHEN`]): a word is perhaps divided.
     pub hyphen: bool,
+    /// The text as runs; their texts give `text`.
+    pub runs: Vec<Run>,
+    /// Every letter is bold (a candidate for a heading).
+    pub bold: bool,
 }
 
 impl Line {
@@ -46,6 +61,9 @@ pub struct Block {
     pub text: String,
     /// The text ends with a hyphen at the end of a line (a word divided over a column or a page).
     pub hyphen: bool,
+    /// The text as runs with their look and links; their texts give `text`. Empty for a block
+    /// made by hand: the writers then take `text`.
+    pub runs: Vec<Run>,
 }
 
 /// The result: the blocks of all pages in reading order.
@@ -54,6 +72,9 @@ pub struct Flow {
     pub blocks: Vec<Block>,
     /// Pages without any text (a scan that was not recognised): they are not in the flow.
     pub empty_pages: usize,
+    /// The family of the letters of most of the text, the one the document is set in; the runs
+    /// of this family carry none. `None` when the fonts have no names.
+    pub default_family: Option<String>,
 }
 
 impl Flow {
@@ -81,7 +102,12 @@ impl FlowBuilder {
 
     /// Adds the next page.
     pub fn add_page(&mut self, page: &PageText) {
-        let lines = page_lines(page);
+        self.add_page_with_links(page, &[]);
+    }
+
+    /// Adds the next page; the letters inside the area of a web or mail link lead to it.
+    pub fn add_page_with_links(&mut self, page: &PageText, links: &[PageLink]) {
+        let lines = page_lines(page, &web_links(links));
         if lines.is_empty() {
             self.empty_pages += 1;
             return;
@@ -91,10 +117,11 @@ impl FlowBuilder {
 
     pub fn finish(self) -> Flow {
         let body = body_size(&self.regions);
+        let (family, mostly_bold) = look_of_document(&self.regions);
         let mut blocks: Vec<Block> = Vec::new();
         for region in &self.regions {
             let mut found = Vec::new();
-            region_blocks(region, body, &mut found);
+            region_blocks(region, body, !mostly_bold, &mut found);
             let mut found = found.into_iter();
             if let Some(first) = found.next() {
                 match blocks.last_mut() {
@@ -108,11 +135,61 @@ impl FlowBuilder {
             }
             blocks.extend(found);
         }
+        for block in &mut blocks {
+            // A heading is bold by its style already.
+            let heading = matches!(block.kind, Kind::Heading(_));
+            block.runs = normalize(&block.runs, !heading, family.as_deref());
+        }
         Flow {
             blocks,
             empty_pages: self.empty_pages,
+            default_family: family.map(|f| f.to_string()),
         }
     }
+}
+
+/// The areas of the links that may be followed from a document in Word, with their addresses.
+struct WebLink {
+    rect: TextRect,
+    url: Arc<str>,
+}
+
+/// Only web and mail addresses: `http`, `https`, `mailto` (and `www.` ones); never a script, a
+/// file or a link to a page.
+fn web_links(links: &[PageLink]) -> Vec<WebLink> {
+    links
+        .iter()
+        .filter(|l| !l.rect.is_empty())
+        .filter_map(|l| match &l.target {
+            LinkTarget::Uri(uri) => uri_to_open(uri).map(|url| WebLink {
+                rect: l.rect,
+                url: url.into(),
+            }),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The family most of the letters are set in, and whether most of them are bold (then bold
+/// says nothing about a heading).
+fn look_of_document(regions: &[Region]) -> (Option<Arc<str>>, bool) {
+    let mut families: BTreeMap<Arc<str>, usize> = BTreeMap::new();
+    let (mut bold, mut all) = (0usize, 0usize);
+    for run in regions.iter().flatten().flat_map(|l| &l.runs) {
+        let letters = run.text.chars().filter(|c| *c != ' ').count();
+        all += letters;
+        if run.style.bold {
+            bold += letters;
+        }
+        if let Some(f) = &run.style.family {
+            *families.entry(f.clone()).or_default() += letters;
+        }
+    }
+    let usual = families
+        .into_iter()
+        .max_by_key(|(_, n)| *n)
+        .map(|(family, _)| family);
+    (usual, 2 * bold > all)
 }
 
 /// The flow of pages given at once (tests, small jobs).
@@ -137,6 +214,7 @@ fn median(values: &mut [f32]) -> f32 {
 #[derive(Default)]
 struct Pending {
     text: String,
+    runs: Vec<Run>,
     rect: Option<TextRect>,
     heights: Vec<f32>,
     hyphen: bool,
@@ -148,24 +226,65 @@ impl Pending {
         let t = self.text.trim();
         !t.is_empty() && t.chars().count() <= 4 && marker_len(&format!("{t} x")).is_some()
     }
+
+    fn push_space(&mut self) {
+        self.text.push(' ');
+        push_run(&mut self.runs, Run::plain(" "));
+    }
+
+    fn push_like_last(&mut self, ch: char) {
+        let (style, link) = self
+            .runs
+            .last()
+            .map(|r| (r.style.clone(), r.link.clone()))
+            .unwrap_or_default();
+        self.push_char(ch, &style, link.as_ref());
+    }
+
+    fn push_char(&mut self, ch: char, style: &Style, link: Option<&Arc<str>>) {
+        self.text.push(ch);
+        if let Some(last) = self.runs.last_mut()
+            && last.style == *style
+            && last.link.as_ref() == link
+        {
+            last.text.push(ch);
+            return;
+        }
+        self.runs.push(Run {
+            text: ch.to_string(),
+            style: style.clone(),
+            link: link.cloned(),
+        });
+    }
+}
+
+/// The look of a letter for the writers: the colour only when it shows on white.
+fn run_style(style: &CharStyle) -> Style {
+    Style {
+        bold: style.bold,
+        italic: style.italic,
+        family: style.family.clone(),
+        color: visible_color(style.color),
+    }
 }
 
 /// Splits the characters into lines: at a line break PDFium generated, where the next letter is
 /// on another line, jumps back, or is far to the right (the other column of an interleaved
 /// stream). Letters that run another way than to the right are not part of the flow.
-fn page_lines(page: &PageText) -> Vec<Line> {
+fn page_lines(page: &PageText, links: &[WebLink]) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
     let mut cur = Pending::default();
+    let mut cursor = StyleCursor::new(&page.styles);
+    // The style of the last run that was converted (the cursor gives the same one many times).
+    let mut converted: Option<(*const CharStyle, Style)> = None;
     let flush = |cur: &mut Pending, lines: &mut Vec<Line>| {
         let pending = std::mem::take(cur);
-        let text = pending
-            .text
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        let runs = collapse_spaces(pending.runs);
+        let text = plain_text(&runs);
         if text.is_empty() {
             return;
         }
+        let bold = runs.iter().filter(|r| r.text != " ").all(|r| r.style.bold);
         let mut heights = pending.heights;
         let size = median(&mut heights);
         let rect = pending.rect.unwrap_or_else(|| {
@@ -186,9 +305,13 @@ fn page_lines(page: &PageText) -> Vec<Line> {
             rect,
             size,
             hyphen: pending.hyphen,
+            runs,
+            bold,
         });
     };
-    for c in &page.chars {
+    for (index, c) in page.chars.iter().enumerate() {
+        // The cursor walks over every character, also those left out below.
+        let char_style = cursor.at(index);
         if c.dir != TextDir::Right {
             continue;
         }
@@ -207,8 +330,13 @@ fn page_lines(page: &PageText) -> Vec<Line> {
                     ch
                 };
                 // A space (also one with a box) joins the words without moving the box.
-                if ch == ' ' || c.rect.is_empty() {
-                    cur.text.push(ch);
+                if ch == ' ' {
+                    cur.push_space();
+                    continue;
+                }
+                if c.rect.is_empty() {
+                    // Without a box the letter looks like the one before it.
+                    cur.push_like_last(ch);
                     continue;
                 }
                 let r = c.rect;
@@ -224,10 +352,31 @@ fn page_lines(page: &PageText) -> Vec<Line> {
                     if other_line || back || far {
                         flush(&mut cur, &mut lines);
                     } else if gap > 0.3 * big && !cur.text.ends_with(' ') {
-                        cur.text.push(' ');
+                        cur.push_space();
                     }
                 }
-                cur.text.push(ch);
+                let style = match char_style {
+                    Some(cs) => {
+                        let at = std::ptr::from_ref(cs);
+                        match &converted {
+                            Some((p, st)) if *p == at => st.clone(),
+                            _ => {
+                                let st = run_style(cs);
+                                converted = Some((at, st.clone()));
+                                st
+                            }
+                        }
+                    }
+                    None => Style::default(),
+                };
+                let (cx, cy) = ((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0);
+                let link = links
+                    .iter()
+                    .find(|l| {
+                        cx >= l.rect.x0 && cx <= l.rect.x1 && cy >= l.rect.y0 && cy <= l.rect.y1
+                    })
+                    .map(|l| &l.url);
+                cur.push_char(ch, &style, link);
                 cur.heights.push(h);
                 cur.rect = Some(cur.rect.map_or(r, |l| l.union(&r)));
             }
@@ -368,7 +517,9 @@ fn join_rows(lines: Vec<Line>) -> Vec<Line> {
             let small = (prev.rect.y1 - prev.rect.y0).min(line.rect.y1 - line.rect.y0);
             if overlap > 0.6 * small && line.rect.x0 >= prev.rect.x1 {
                 prev.text.push_str("  ");
-                prev.text.push_str(&line.text);
+                push_run(&mut prev.runs, Run::plain("  "));
+                push_part(&mut prev.text, &mut prev.runs, &line.text, &line.runs);
+                prev.bold = prev.bold && line.bold;
                 prev.rect = prev.rect.union(&line.rect);
                 prev.hyphen = line.hyphen;
                 continue;
@@ -408,7 +559,7 @@ fn heading_level(size: f32, body: f32, text: &str) -> Option<u8> {
 }
 
 /// Paragraphs, headings and items of one region.
-fn region_blocks(region: &Region, body: f32, out: &mut Vec<Block>) {
+fn region_blocks(region: &Region, body: f32, bold_headings: bool, out: &mut Vec<Block>) {
     if region.is_empty() {
         return;
     }
@@ -428,9 +579,17 @@ fn region_blocks(region: &Region, body: f32, out: &mut Vec<Block>) {
         pitches[pitches.len() / 4]
     };
 
-    let mut current: Option<(Kind, String, String, &Line)> = None;
-    for line in region {
-        let level = heading_level(line.size, body, &line.text);
+    let mut current: Option<Open> = None;
+    for (at, line) in region.iter().enumerate() {
+        let level = heading_level(line.size, body, &line.text).or_else(|| {
+            let look = BoldHeading {
+                body,
+                left,
+                right,
+                pitch,
+            };
+            (bold_headings && look.is_heading(region, at)).then_some(3)
+        });
         let marker = if level.is_none() {
             marker_len(&line.text)
         } else {
@@ -438,7 +597,9 @@ fn region_blocks(region: &Region, body: f32, out: &mut Vec<Block>) {
         };
         let starts = match &current {
             None => true,
-            Some((kind, _, _, prev)) => {
+            Some(Open {
+                kind, last: prev, ..
+            }) => {
                 let pitch_now = line.centre_y() - prev.centre_y();
                 let same_kind = match (kind, level) {
                     (Kind::Heading(a), Some(b)) => *a == b,
@@ -462,36 +623,102 @@ fn region_blocks(region: &Region, body: f32, out: &mut Vec<Block>) {
             }
         };
         if starts {
-            if let Some((kind, marker, text, last)) = current.take() {
-                out.push(Block {
-                    kind,
-                    marker,
-                    text,
-                    hyphen: last.hyphen,
-                });
+            if let Some(open) = current.take() {
+                out.push(open.into_block());
             }
-            let (kind, marker_text, text) = match (level, marker) {
-                (Some(l), _) => (Kind::Heading(l), String::new(), line.text.clone()),
+            let (kind, marker, text, runs) = match (level, marker) {
+                (Some(l), _) => (
+                    Kind::Heading(l),
+                    String::new(),
+                    line.text.clone(),
+                    line.runs.clone(),
+                ),
                 (None, Some(n)) => (
                     Kind::Item,
                     line.text[..n].to_owned(),
                     line.text[n..].trim_start().to_owned(),
+                    drop_prefix(&line.runs, n),
                 ),
-                (None, None) => (Kind::Paragraph, String::new(), line.text.clone()),
+                (None, None) => (
+                    Kind::Paragraph,
+                    String::new(),
+                    line.text.clone(),
+                    line.runs.clone(),
+                ),
             };
-            current = Some((kind, marker_text, text, line));
-        } else if let Some((_, _, text, prev)) = current.as_mut() {
-            join_line(text, prev, line);
-            *prev = line;
+            current = Some(Open {
+                kind,
+                marker,
+                text,
+                runs,
+                last: line,
+            });
+        } else if let Some(open) = current.as_mut() {
+            join_line(&mut open.text, &mut open.runs, open.last, line);
+            open.last = line;
         }
     }
-    if let Some((kind, marker, text, last)) = current {
-        out.push(Block {
-            kind,
-            marker,
-            text,
-            hyphen: last.hyphen,
-        });
+    if let Some(open) = current {
+        out.push(open.into_block());
+    }
+}
+
+/// The block under construction.
+struct Open<'a> {
+    kind: Kind,
+    marker: String,
+    text: String,
+    runs: Vec<Run>,
+    last: &'a Line,
+}
+
+impl Open<'_> {
+    fn into_block(self) -> Block {
+        Block {
+            kind: self.kind,
+            marker: self.marker,
+            text: self.text,
+            hyphen: self.last.hyphen,
+            runs: self.runs,
+        }
+    }
+}
+
+/// What decides whether a bold line at the size of the body text is a heading (#194).
+struct BoldHeading {
+    body: f32,
+    left: f32,
+    right: f32,
+    /// The distance of the lines of a paragraph.
+    pitch: f32,
+}
+
+impl BoldHeading {
+    /// A line that is bold throughout, about as big as the body text, not a list item, clearly
+    /// shorter than the column, not ending like a sentence, and set off from the bold lines
+    /// around it by a gap (the lines of a bold paragraph are not headings).
+    fn is_heading(&self, region: &Region, at: usize) -> bool {
+        let line = &region[at];
+        let ratio = if self.body > 0.0 {
+            line.size / self.body
+        } else {
+            0.0
+        };
+        let width = self.right - self.left;
+        if !line.bold
+            || !(0.85..1.18).contains(&ratio)
+            || width <= 0.0
+            || line.rect.x1 - line.rect.x0 > 0.75 * width
+            || line.text.chars().count() > 120
+            || line.text.trim_end().ends_with(['.', ',', ';'])
+            || marker_len(&line.text).is_some()
+        {
+            return false;
+        }
+        let apart = |a: &Line, b: &Line| b.centre_y() - a.centre_y() > 1.35 * self.pitch;
+        let before = at == 0 || !region[at - 1].bold || apart(&region[at - 1], line);
+        let after = at + 1 == region.len() || !region[at + 1].bold || apart(line, &region[at + 1]);
+        before && after
     }
 }
 
@@ -514,9 +741,9 @@ fn continue_paragraph(last: &mut Block, next: Block) -> Option<Block> {
     if last.hyphen {
         // Divided word: PDFium's hyphen is dropped before a lower-case letter, which this is.
     } else if !last.text.ends_with('-') {
-        last.text.push(' ');
+        push_sep(&mut last.text, &mut last.runs, " ");
     }
-    last.text.push_str(&next.text);
+    push_part(&mut last.text, &mut last.runs, &next.text, &next.runs);
     last.hyphen = next.hyphen;
     None
 }
@@ -529,12 +756,12 @@ fn w_size(region: &Region) -> f32 {
 
 /// Appends the next line to the text of a paragraph: with a space, or without when a word was
 /// divided at the end of the line (the hyphen goes then).
-fn join_line(text: &mut String, prev: &Line, next: &Line) {
+fn join_line(text: &mut String, runs: &mut Vec<Run>, prev: &Line, next: &Line) {
     let starts_lower = next.text.chars().next().is_some_and(char::is_lowercase);
     if prev.hyphen {
         // PDFium reports the hyphen of a word divided in two as well as a real one.
         if !starts_lower {
-            text.push('-');
+            push_sep(text, runs, "-");
         }
     } else if text.ends_with('-')
         && text.chars().rev().nth(1).is_some_and(char::is_alphabetic)
@@ -542,9 +769,9 @@ fn join_line(text: &mut String, prev: &Line, next: &Line) {
     {
         // A hyphen in the text itself stays (a compound word may be written so).
     } else {
-        text.push(' ');
+        push_sep(text, runs, " ");
     }
-    text.push_str(&next.text);
+    push_part(text, runs, &next.text, &next.runs);
 }
 
 #[cfg(test)]

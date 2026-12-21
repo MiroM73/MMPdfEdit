@@ -342,6 +342,7 @@ impl Eyes for Liar {
         };
         Ok(PageText {
             chars: if shown { vec![seen] } else { Vec::new() },
+            ..PageText::default()
         })
     }
 
@@ -528,6 +529,7 @@ fn the_box_over_two_words_has_no_gap() {
     };
     let text = PageText {
         chars: vec![c('a', 0.0), c('b', 10.0), c(' ', 20.0), c('d', 24.0)],
+        ..PageText::default()
     };
     let geometry = PageGeometry {
         visible: UserRect {

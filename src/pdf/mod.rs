@@ -36,6 +36,7 @@ pub mod stamp;
 pub mod stamp_ap;
 pub mod styles;
 pub mod text;
+pub mod textstyle;
 #[cfg(windows)]
 pub mod winprint;
 pub mod xfdf;
@@ -320,6 +321,12 @@ pub trait PdfBackend {
     /// The characters of a page with their boxes (see [`text::PageText`]); empty for a page
     /// without text (a scan).
     fn page_text(&mut self, doc: DocId, page: usize) -> Result<text::PageText, PdfError>;
+
+    /// The characters of a page with the look of the letters too (`PageText::styles`, #194);
+    /// a backend that does not know it gives the plain text.
+    fn page_text_styled(&mut self, doc: DocId, page: usize) -> Result<text::PageText, PdfError> {
+        self.page_text(doc, page)
+    }
 
     /// The lines of a page with the size and weight of their text, and its links (#85); empty
     /// without text.

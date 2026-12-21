@@ -117,6 +117,9 @@ impl PageText {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PageText {
     pub chars: Vec<TextChar>,
+    /// How the characters look (bold, italic, family, colour; #194) as runs over `chars`; empty
+    /// when it is not known (a page built by a test, or read without styles).
+    pub styles: Vec<super::textstyle::StyleRun>,
 }
 
 /// A page with more characters than this is cut (a damaged file must not eat the memory).
@@ -632,6 +635,7 @@ pub fn sample(text: &str) -> PageText {
                 dir: TextDir::Right,
             })
             .collect(),
+        styles: Vec::new(),
     }
 }
 

@@ -73,6 +73,13 @@ pub enum Request {
         doc: DocId,
         page: usize,
     },
+    /// The characters of a page with their look (bold, italic, family, colour; #194), for the
+    /// export to Word: reading the fonts costs more than the text, so the viewer does not ask
+    /// for it. Answered with [`Response::StyledText`], which only the export takes.
+    StyledText {
+        doc: DocId,
+        page: usize,
+    },
     /// The links of a page and where they lead (#93).
     PageLinks {
         doc: DocId,
@@ -229,6 +236,7 @@ impl Request {
             Self::Render(spec) | Self::Thumbnail(spec) => Some(spec.doc),
             Self::Outline { doc }
             | Self::PageText { doc, .. }
+            | Self::StyledText { doc, .. }
             | Self::PageLinks { doc, .. }
             | Self::PageStyles { doc, .. }
             | Self::PageUrls { doc, .. }
@@ -276,6 +284,12 @@ pub enum Response {
         result: Result<Stamp, PdfError>,
     },
     PageText {
+        doc: DocId,
+        page: usize,
+        result: Result<PageText, PdfError>,
+    },
+    /// The answer to [`Request::StyledText`].
+    StyledText {
         doc: DocId,
         page: usize,
         result: Result<PageText, PdfError>,
@@ -383,6 +397,11 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
             result: Err(error),
         }),
         Request::PageText { doc, page } => Some(Response::PageText {
+            doc: *doc,
+            page: *page,
+            result: Err(error),
+        }),
+        Request::StyledText { doc, page } => Some(Response::StyledText {
             doc: *doc,
             page: *page,
             result: Err(error),

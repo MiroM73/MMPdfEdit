@@ -425,7 +425,13 @@ impl PdfBackend for PdfiumBackend {
     }
 
     fn page_text(&mut self, doc: DocId, page: usize) -> Result<PageText, PdfError> {
-        let text = self.read_page_text(doc, page);
+        let text = self.read_page_text(doc, page, false);
+        self.trim_caches(doc, page);
+        text
+    }
+
+    fn page_text_styled(&mut self, doc: DocId, page: usize) -> Result<PageText, PdfError> {
+        let text = self.read_page_text(doc, page, true);
         self.trim_caches(doc, page);
         text
     }

@@ -216,6 +216,18 @@ impl PdfService {
         cancel
     }
 
+    /// Asks for the text of a page with the look of its letters (#194), for the export to Word;
+    /// answered with `Response::StyledText`, never mixed up with the text of the viewer.
+    pub fn page_text_styled(&self, doc: DocId, page: usize) -> CancelToken {
+        let cancel = CancelToken::default();
+        self.send(
+            Request::StyledText { doc, page },
+            Priority::Normal,
+            cancel.clone(),
+        );
+        cancel
+    }
+
     /// Asks for the links of a page (Normal priority, like its text).
     pub fn page_links(&self, doc: DocId, page: usize) -> CancelToken {
         let cancel = CancelToken::default();
@@ -764,6 +776,11 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             doc: *doc,
             page: *page,
             result: b.page_text(*doc, *page),
+        }),
+        Request::StyledText { doc, page } => Some(Response::StyledText {
+            doc: *doc,
+            page: *page,
+            result: b.page_text_styled(*doc, *page),
         }),
         Request::PageLinks { doc, page } => Some(Response::PageLinks {
             doc: *doc,

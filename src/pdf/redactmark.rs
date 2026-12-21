@@ -303,7 +303,10 @@ mod tests {
                 chars.push(TextChar { ch, rect, dir });
             }
         }
-        PageText { chars }
+        PageText {
+            chars,
+            ..PageText::default()
+        }
     }
 
     /// The characters whose cell meets an area.

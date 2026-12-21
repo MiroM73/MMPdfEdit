@@ -1,6 +1,11 @@
 //! Outline, link and page text reading of the PDFium backend.
 
+use std::sync::Arc;
+
 use super::*;
+use crate::pdf::textstyle::{
+    CharStyle, StyleRun, font_family, name_is_bold, name_is_italic, push_style,
+};
 
 /// The entry of the outline for a bookmark: the page it points to (its own destination, else the
 /// destination of a "go to" action) with the place and zoom of the destination (#94); `None` for
@@ -157,8 +162,57 @@ pub(super) fn read_outline_level(
     items
 }
 
+/// The weight of a font as a number (400 normal, 700 bold).
+fn weight_value(weight: PdfFontWeight) -> u32 {
+    match weight {
+        PdfFontWeight::Weight100 => 100,
+        PdfFontWeight::Weight200 => 200,
+        PdfFontWeight::Weight300 => 300,
+        PdfFontWeight::Weight400Normal => 400,
+        PdfFontWeight::Weight500 => 500,
+        PdfFontWeight::Weight600 => 600,
+        PdfFontWeight::Weight700Bold => 700,
+        PdfFontWeight::Weight800 => 800,
+        PdfFontWeight::Weight900 => 900,
+        PdfFontWeight::Custom(w) => w,
+    }
+}
+
+/// How a character looks (#194): bold by its weight or by the name of the font, italic by the
+/// flag or the name, the family from the name, the fill colour. `last` remembers the family of
+/// the previous font name, so the name is converted once per font and not once per character.
+fn char_style(c: &PdfPageTextChar<'_>, last: &mut Option<(String, Option<Arc<str>>)>) -> CharStyle {
+    let name = c.font_name();
+    let bold = c.font_weight().is_some_and(|w| weight_value(w) >= 600) || name_is_bold(&name);
+    let italic = c.font_is_italic() || name_is_italic(&name);
+    let family = match last {
+        Some((n, family)) if *n == name => family.clone(),
+        _ => {
+            let family = font_family(&name).map(Arc::<str>::from);
+            *last = Some((name, family.clone()));
+            family
+        }
+    };
+    let color = c
+        .fill_color()
+        .map_or([0, 0, 0], |c| [c.red(), c.green(), c.blue()]);
+    CharStyle {
+        bold,
+        italic,
+        family,
+        color,
+    }
+}
+
 impl PdfiumBackend {
-    pub(super) fn read_page_text(&self, doc: DocId, page: usize) -> Result<PageText, PdfError> {
+    /// The characters of a page; with `styles` also the look of the letters (a few more calls to
+    /// PDFium for every letter: the viewer and the search do not need them).
+    pub(super) fn read_page_text(
+        &self,
+        doc: DocId,
+        page: usize,
+        styles: bool,
+    ) -> Result<PageText, PdfError> {
         let document = self.docs.get(&doc).ok_or(PdfError::NoSuchTarget)?;
         let page = document
             .pages()
@@ -184,7 +238,9 @@ impl PdfiumBackend {
             _ => 0,
         };
         let mut chars = Vec::new();
-        for c in text.chars().iter().take(MAX_PAGE_CHARS) {
+        let mut runs: Vec<StyleRun> = Vec::new();
+        let mut family_of: Option<(String, Option<Arc<str>>)> = None;
+        for (i, c) in text.chars().iter().take(MAX_PAGE_CHARS).enumerate() {
             let ch = c.unicode_char().unwrap_or(char::REPLACEMENT_CHARACTER);
             let rect = c
                 .loose_bounds()
@@ -203,9 +259,16 @@ impl PdfiumBackend {
             let dir = c
                 .angle_degrees()
                 .map_or(TextDir::Right, |a| TextDir::from_angle(a, rotate));
+            // A space or a generated break has no look of its own: it goes on with the run before.
+            if styles && !ch.is_whitespace() && !rect.is_empty() {
+                push_style(&mut runs, i, char_style(&c, &mut family_of));
+            }
             chars.push(TextChar { ch, rect, dir });
         }
-        Ok(PageText { chars })
+        Ok(PageText {
+            chars,
+            styles: runs,
+        })
     }
 
     /// The links of a page (#93): their areas through the same page -> device conversion as the

@@ -19,6 +19,16 @@ See [command-line.md](command-line.md).
   so a title above two columns comes first.
 - **Headings:** a line whose letters are at least 1.18 / 1.35 / 1.6 times the body text of the document (the median over all
   pages) is a heading of level 3 / 2 / 1; Word shows them with its *Heading 1–3* styles (and the navigation pane).
+- **Bold headings:** a line that is bold throughout, at about the size of the body text, is a heading of level 3 when it is
+  clearly shorter than the column, does not end with a full stop or comma, is not a list item and stands apart from other
+  bold lines (a bold paragraph is no heading, nor is a bold word at the start of a paragraph). When most of the text of the
+  document is bold, bold says nothing and no such headings are made.
+- **Bold, italic, fonts and colours:** the words keep their bold and italic, a font that differs from the one most of the
+  text is set in is written with its family (`Helvetica` as `Arial`, `Times` as `Times New Roman`, `Courier` as
+  `Courier New`), a colour is written unless it is black or so light that it would vanish on the white page. The most common
+  family of the document becomes the font of the file.
+- **Links:** the text of a link to a web address or a mail address (`http`, `https`, `mailto`, `www.`) becomes a hyperlink
+  (blue, underlined) in Word, RTF and HTML. Links to a page of the document, to files and anything else are not kept.
 - **Lists:** a line that starts with a bullet (`•`, `–`, `-`, `*` …), a number (`1.`, `2)`) or a letter with a bracket
   (`a)`) is an item; the marker is kept and the lines of the item hang under the text.
 - **Paragraphs over a column or a page:** a paragraph that is not finished at the end of a column or page (no full stop,
@@ -30,7 +40,7 @@ See [command-line.md](command-line.md).
 
 ## What is not
 
-Pictures, tables (the cells of a row become one line with a double space), bold and italic, fonts and colours, running
+Pictures, tables (the cells of a row become one line with a double space), underline and strike-through, running
 headers and footers (they are paragraphs like the others), text that is rotated (it is left out). These are the ideas
 for later versions.
 

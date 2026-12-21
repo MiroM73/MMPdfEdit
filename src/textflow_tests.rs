@@ -1,5 +1,7 @@
 use super::*;
+use crate::pdf::links::{LinkTarget, PageLink};
 use crate::pdf::text::TextChar;
+use crate::textflow_runs::plain_text;
 
 const W: f32 = 5.0;
 
@@ -33,6 +35,7 @@ fn line(text: &str, x: f32, y: f32, size: f32) -> Vec<TextChar> {
 fn page(lines: Vec<Vec<TextChar>>) -> PageText {
     PageText {
         chars: lines.into_iter().flatten().collect(),
+        ..PageText::default()
     }
 }
 
@@ -435,4 +438,253 @@ fn a_heading_of_two_lines_is_one_heading() {
     let flow = analyse(&[p]);
     assert_eq!(flow.blocks[0].kind, Kind::Heading(2), "{:?}", texts(&flow));
     assert_eq!(flow.blocks[0].text, "A heading that wraps over two lines");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The look of the text (#194)
+
+fn look(bold: bool, italic: bool, family: &str, color: [u8; 3]) -> CharStyle {
+    CharStyle {
+        bold,
+        italic,
+        family: Some(family.into()),
+        color,
+    }
+}
+
+fn regular() -> CharStyle {
+    look(false, false, "Arial", [0, 0, 0])
+}
+
+fn bold() -> CharStyle {
+    look(true, false, "Arial", [0, 0, 0])
+}
+
+/// A page of rows `(text, y)` with 10 pt letters; `style(row, column)` is the look of a letter.
+fn styled_page(rows: &[(&str, f32)], style: impl Fn(usize, usize) -> CharStyle) -> PageText {
+    let mut chars = Vec::new();
+    let mut styles = Vec::new();
+    for (r, (text, y)) in rows.iter().enumerate() {
+        let n = text.chars().count();
+        for (c, ch) in line(text, 10.0, *y, 10.0).into_iter().enumerate() {
+            if c < n {
+                crate::pdf::textstyle::push_style(&mut styles, chars.len(), style(r, c));
+            }
+            chars.push(ch);
+        }
+    }
+    PageText { chars, styles }
+}
+
+const BODY: [&str; 3] = [
+    "This is the first line of a body text",
+    "that goes on for a while and then",
+    "it ends here with a full stop.",
+];
+
+/// A heading row (`y` 0) over the three body lines.
+fn with_heading(heading: &str) -> Vec<(&str, f32)> {
+    vec![
+        (heading, 0.0),
+        (BODY[0], 28.0),
+        (BODY[1], 40.0),
+        (BODY[2], 52.0),
+    ]
+}
+
+fn kinds(flow: &Flow) -> Vec<(Kind, &str)> {
+    flow.blocks
+        .iter()
+        .map(|b| (b.kind, b.text.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_bold_line_at_body_size_is_a_heading() {
+    let rows = with_heading("Methods");
+    let page = styled_page(&rows, |r, _| if r == 0 { bold() } else { regular() });
+    let flow = analyse(&[page]);
+    let blocks = kinds(&flow);
+    assert_eq!(blocks.len(), 2, "{blocks:?}");
+    assert_eq!(blocks[0], (Kind::Heading(3), "Methods"));
+    assert_eq!(blocks[1].0, Kind::Paragraph);
+    // The heading is bold by its style: its run says nothing.
+    assert_eq!(flow.blocks[0].runs, vec![Run::plain("Methods")]);
+}
+
+#[test]
+fn bold_lines_that_are_no_headings() {
+    let regular_body = |r: usize, _c: usize| if r == 0 { bold() } else { regular() };
+    // Ends like a sentence.
+    let flow = analyse(&[styled_page(&with_heading("Methods."), regular_body)]);
+    assert_eq!(flow.blocks[0].kind, Kind::Paragraph);
+    // A list item.
+    let flow = analyse(&[styled_page(&with_heading("1. Methods"), regular_body)]);
+    assert_eq!(flow.blocks[0].kind, Kind::Item);
+    // As wide as the column.
+    let wide = "Methods that are as wide as the body text";
+    let flow = analyse(&[styled_page(&with_heading(wide), regular_body)]);
+    assert_eq!(flow.blocks[0].kind, Kind::Paragraph);
+    // A bold run-in at the start of a paragraph.
+    let page = styled_page(&with_heading("Note: details"), |r, c| {
+        if r == 0 && c < 5 { bold() } else { regular() }
+    });
+    let flow = analyse(&[page]);
+    assert_eq!(flow.blocks[0].kind, Kind::Paragraph);
+    assert!(flow.blocks[0].runs[0].style.bold);
+    assert_eq!(flow.blocks[0].runs[0].text, "Note:");
+    // A paragraph of bold lines.
+    let rows = [
+        ("Some bold paragraph that is long", 0.0),
+        ("and goes on for two lines", 12.0),
+        (BODY[0], 40.0),
+        (BODY[1], 52.0),
+        (BODY[2], 64.0),
+    ];
+    let page = styled_page(&rows, |r, _| if r < 2 { bold() } else { regular() });
+    let flow = analyse(&[page]);
+    assert!(flow.blocks.iter().all(|b| b.kind == Kind::Paragraph));
+}
+
+#[test]
+fn when_most_of_the_text_is_bold_bold_means_nothing() {
+    let page = styled_page(&with_heading("Methods"), |_, _| bold());
+    let flow = analyse(&[page]);
+    assert!(flow.blocks.iter().all(|b| b.kind == Kind::Paragraph));
+    // The text is bold all the same.
+    assert!(flow.blocks[0].runs.iter().all(|r| r.style.bold));
+}
+
+#[test]
+fn a_paragraph_keeps_its_bold_word_and_italic_phrase() {
+    // `one bold word and an italic phrase`: the letters 4..8 are bold, 18..34 italic.
+    let rows = [("one bold word and an italic phrase here", 0.0)];
+    let italic = look(false, true, "Arial", [0, 0, 0]);
+    let page = styled_page(&rows, |_, c| match c {
+        4..=7 => bold(),
+        18..=33 => italic.clone(),
+        _ => regular(),
+    });
+    let flow = analyse(&[page]);
+    let runs = &flow.blocks[0].runs;
+    let texts: Vec<&str> = runs.iter().map(|r| r.text.as_str()).collect();
+    assert_eq!(
+        texts,
+        ["one ", "bold", " word and ", "an italic phrase", " here"]
+    );
+    assert!(runs[1].style.bold && !runs[1].style.italic);
+    assert!(runs[3].style.italic && !runs[3].style.bold);
+    assert_eq!(plain_text(runs), flow.blocks[0].text);
+    // A space between two bold words is bold.
+    let page = styled_page(&[("two bold words here", 0.0)], |_, c| {
+        if c < 14 { bold() } else { regular() }
+    });
+    let flow = analyse(&[page]);
+    assert_eq!(flow.blocks[0].runs.len(), 2);
+    assert_eq!(flow.blocks[0].runs[0].text, "two bold words");
+    assert!(flow.blocks[0].runs[0].style.bold);
+}
+
+#[test]
+fn the_runs_follow_the_text_over_lines_and_pages() {
+    let rows = [
+        ("the first line of a para-", 0.0),
+        ("graph and the second line", 12.0),
+    ];
+    let page = styled_page(&rows, |r, _| if r == 1 { bold() } else { regular() });
+    let mut first = page.clone();
+    // The hyphen at the end of the first line is a generated one.
+    let at = first.chars.iter().position(|c| c.ch == '-').unwrap();
+    first.chars[at].ch = LINE_HYPHEN;
+    first.chars[at].rect = TextRect::default();
+    let flow = analyse(&[first]);
+    assert_eq!(
+        flow.blocks[0].text,
+        "the first line of a paragraph and the second line"
+    );
+    assert_eq!(plain_text(&flow.blocks[0].runs), flow.blocks[0].text);
+    assert!(!flow.blocks[0].runs[0].style.bold);
+    assert!(flow.blocks[0].runs.last().unwrap().style.bold);
+}
+
+#[test]
+fn family_and_colour_are_kept_only_when_they_differ() {
+    let red = look(false, false, "Arial", [255, 0, 0]);
+    let white = look(false, false, "Arial", [255, 255, 255]);
+    let mono = look(false, false, "Courier New", [10, 10, 10]);
+    let rows = [("normal red white mono and more normal text here", 0.0)];
+    let page = styled_page(&rows, |_, c| match c {
+        7..=9 => red.clone(),
+        11..=15 => white.clone(),
+        17..=20 => mono.clone(),
+        _ => regular(),
+    });
+    let flow = analyse(&[page]);
+    assert_eq!(flow.default_family.as_deref(), Some("Arial"));
+    let runs = &flow.blocks[0].runs;
+    let red_run = runs.iter().find(|r| r.text == "red").unwrap();
+    assert_eq!(red_run.style.color, Some([255, 0, 0]));
+    // White text on a white page is written without a colour, black is the default.
+    assert!(
+        runs.iter()
+            .filter(|r| r.text != "red")
+            .all(|r| r.style.color.is_none())
+    );
+    let mono_run = runs.iter().find(|r| r.text == "mono").unwrap();
+    assert_eq!(mono_run.style.family.as_deref(), Some("Courier New"));
+    assert!(
+        runs.iter()
+            .filter(|r| r.text != "mono")
+            .all(|r| r.style.family.is_none())
+    );
+}
+
+fn link(x0: f32, x1: f32, target: LinkTarget) -> PageLink {
+    PageLink {
+        rect: TextRect {
+            x0,
+            y0: -1.0,
+            x1,
+            y1: 11.0,
+        },
+        target,
+    }
+}
+
+#[test]
+fn only_web_and_mail_links_become_hyperlinks() {
+    // Letters 10 + 5 * column; `see site and mail me or run it`.
+    let page = styled_page(&[("see site and mail me or run it", 0.0)], |_, _| regular());
+    let uri = |s: &str| LinkTarget::Uri(s.into());
+    let links = [
+        link(31.0, 49.0, uri("https://example.com/a?b=1&c=2")),
+        link(76.0, 94.0, uri("mailto:me@example.com")),
+        link(96.0, 120.0, uri("javascript:alert(1)")),
+        link(125.0, 150.0, uri("file:///C:/Windows/system32/cmd.exe")),
+        link(
+            0.0,
+            20.0,
+            LinkTarget::Page {
+                page: 2,
+                at: None,
+                zoom: None,
+            },
+        ),
+    ];
+    let mut builder = FlowBuilder::new();
+    builder.add_page_with_links(&page, &links);
+    let flow = builder.finish();
+    let linked: Vec<(&str, &str)> = flow.blocks[0]
+        .runs
+        .iter()
+        .filter_map(|r| r.link.as_deref().map(|l| (r.text.as_str(), l)))
+        .collect();
+    assert_eq!(
+        linked,
+        [
+            ("site", "https://example.com/a?b=1&c=2"),
+            ("mail", "mailto:me@example.com")
+        ]
+    );
+    assert_eq!(flow.blocks[0].text, "see site and mail me or run it");
 }

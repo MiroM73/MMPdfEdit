@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use super::export::range_message;
 use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::*;
+use crate::pdf::links::PageLink;
 use crate::pdf::text::PageText;
 use crate::print::parse_range;
 use crate::textflow::FlowBuilder;
@@ -32,6 +33,9 @@ struct Job {
     /// Index into `pages` of the page whose text is asked.
     at: usize,
     asked: bool,
+    /// The text of the page `at` has come and its links are asked (#194).
+    text: Option<PageText>,
+    links_asked: bool,
     builder: FlowBuilder,
     format: WordFormat,
     path: PathBuf,
@@ -143,6 +147,8 @@ impl App {
             pages,
             at: 0,
             asked: false,
+            text: None,
+            links_asked: false,
             builder: FlowBuilder::new(),
             format,
             path,
@@ -195,7 +201,7 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(50));
             return;
         }
-        if job.asked {
+        if job.asked || job.links_asked {
             return;
         }
         let Some(pdf) = self
@@ -209,30 +215,64 @@ impl App {
             self.word_dlg.error = Some(t!("export.err.moved"));
             return;
         };
-        pdf.page_text(job.doc, job.pages[job.at]);
-        job.asked = true;
+        if job.text.is_some() {
+            // The links of the page: its text is known, the links make hyperlinks of it.
+            pdf.page_links(job.doc, job.pages[job.at]);
+            job.links_asked = true;
+        } else {
+            pdf.page_text_styled(job.doc, job.pages[job.at]);
+            job.asked = true;
+        }
     }
 
-    /// The answer to a page the job asked for; `false` when it is not the job's (the viewer's).
+    /// The answer to a page the job asked for (`Response::StyledText`, which the viewer never
+    /// asks for); one that is not the job's any more (cancelled) is dropped.
     pub(in crate::app) fn word_text_received(
         &mut self,
         doc: DocId,
         page: usize,
-        result: &Result<PageText, PdfError>,
+        result: Result<PageText, PdfError>,
+    ) {
+        let Some(job) = self.word_dlg.job.as_mut() else {
+            return;
+        };
+        if job.writing.is_some() || !job.asked || job.doc != doc || job.pages[job.at] != page {
+            return;
+        }
+        job.asked = false;
+        match result {
+            // The links are asked next; the page is added when they have come.
+            Ok(text) => job.text = Some(text),
+            // A page without readable text counts as a page without text.
+            Err(_) => {
+                job.builder.add_page(&PageText::default());
+                job.at += 1;
+            }
+        }
+    }
+
+    /// The answer to the links of the page the job asked for; `false` when it is not the job's
+    /// (the viewer's own request for the page, which is answered separately). A page whose links
+    /// cannot be read has no hyperlinks, its text stays.
+    pub(in crate::app) fn word_links_received(
+        &mut self,
+        doc: DocId,
+        page: usize,
+        result: &Result<Vec<PageLink>, PdfError>,
     ) -> bool {
         let Some(job) = self.word_dlg.job.as_mut() else {
             return false;
         };
-        if job.writing.is_some() || !job.asked || job.doc != doc || job.pages[job.at] != page {
+        if job.writing.is_some() || !job.links_asked || job.doc != doc || job.pages[job.at] != page
+        {
             return false;
         }
-        match result {
-            Ok(text) => job.builder.add_page(text),
-            // A page without readable text counts as a page without text.
-            Err(_) => job.builder.add_page(&PageText::default()),
+        if let Some(text) = job.text.take() {
+            let links = result.as_deref().unwrap_or_default();
+            job.builder.add_page_with_links(&text, links);
         }
+        job.links_asked = false;
         job.at += 1;
-        job.asked = false;
         true
     }
 }
