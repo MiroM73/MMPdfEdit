@@ -332,6 +332,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-22: **Export to Word: the look of the text** (#194): bold, italic, font family, colour and web / mail links in DOCX, RTF and HTML; a bold line at the size of the body text is a heading. Checked in Word (COM): styles, colours, fonts and the link of the DOCX and the RTF; the window and `--convert` write the same document.
 - 2026-12-22: **Form data, reset, flatten** (#123): the *Form* tab exports and imports the values of the fields (XFDF, FDF, CSV; import, reset and clear are one Undo step each), *Flatten Form…* saves a copy with the fields drawn into the pages, *Highlight Required Fields* outlines them in red; `--convert formdata`. Follow-ups #197 (many copies from CSV rows) and #198 (`/Opt`, `/NeedAppearances`). Checked in the running program with a form of every field kind.
 - 2026-12-22: **Dark pages: scans in one picture** (#182): the text, rules and page numbers of a scan that is one picture with a photo are inverted like the page, the photo keeps its colours. Checked with a page of 8–12 pt text at 200 dpi, JPEG quality 80.
+- 2026-12-22: **release v0.15.1**: #194, #123, #182.
 
 ## Open ideas
 
