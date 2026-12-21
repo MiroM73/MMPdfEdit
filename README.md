@@ -34,7 +34,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   another PDF, replace pages, duplicate, number pages (page labels), crop (margins,
   drag a rectangle, remove white margins), blank page, extract pages, split a document, merge files; picking several in Thumbnails, undoable until saved
 - [forms](docs/forms.md) (Hand tool): fill text fields, check boxes, radio buttons, combo and list boxes of
-  AcroForms, Tab between fields, *Highlight Fields*; undoable and saved with the document
+  AcroForms, Tab between fields, *Highlight Fields*; undoable and saved with the document; the *Form* tab exports and
+  imports the data (XFDF, FDF, CSV; `--convert formdata`), resets the form and saves a flattened copy
 - cleaned copy (Home → Cleaned Copy…): the document written again without deleted pages, comments, text and
   old revisions, see [saving](docs/saving.md)
 - export pages as pictures (Convert → Export Images…: PNG / JPEG, any pages and resolution, which the files keep) and
@@ -52,7 +53,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [optimise](docs/optimise.md) (Convert → Optimise…): a smaller copy of a scan or another document – presets, pictures
   made smaller and recompressed, a table of where the space goes
 - [export to Word](docs/convert-to-word.md) (Convert → Export to Word…, `--convert docx|rtf|html`): the text with its flow –
-  paragraphs, headings, lists, columns in reading order – as a Word, RTF or HTML file
+  paragraphs, headings, lists, columns in reading order, bold, italic, fonts, colours and web links – as a Word, RTF or HTML file
 - [create a PDF from pictures](docs/create-pdf.md) (Convert → Create PDF…: JPEG, PNG, BMP, TIFF, clipboard)
 - [log file without document content, Help → Report a Problem…](docs/diagnostics.md)
 - security (Protect → Security Properties…): set, change or remove the password to open and the permissions

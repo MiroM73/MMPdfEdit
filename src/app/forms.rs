@@ -18,8 +18,8 @@ use crate::pdf::annot::{Access, Annot, Field, FieldKind};
 use crate::pdf::edit::{AnnotKey, Stamp};
 use crate::pdf::text::TextRect;
 
-/// The outline of a required field (#123): thin, red, inside the field, so it is not taken for the
-/// frame of the focus (2 points, outside) and is never printed.
+/// The outline of a required field (#123): red, inside the field, so it is not taken for the frame of
+/// the focus (outside) and is never printed. 2 points: one point is lost in the border a field has.
 const REQUIRED: egui::Color32 = egui::Color32::from_rgb(214, 40, 40);
 /// The tint of a field when the fields are highlighted.
 const HIGHLIGHT: egui::Color32 = egui::Color32::from_rgba_premultiplied(18, 28, 46, 46);
@@ -425,7 +425,7 @@ pub(in crate::app) fn layer(
                 ui.painter().rect_stroke(
                     screen,
                     0.0,
-                    egui::Stroke::new(1.0, REQUIRED),
+                    egui::Stroke::new(2.0, REQUIRED),
                     egui::StrokeKind::Inside,
                 );
             }

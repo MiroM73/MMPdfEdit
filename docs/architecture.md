@@ -597,13 +597,21 @@ HDC printing and page handles).
   opaque kept picture with a white edge gets a `PaperMask` (flood fill from the edge) that turns its background dark.
   PDFium draws a picture on whole pixels, so it can reach over its box: `paper_alpha` also covers 2 px around the box
   with the nearest edge of the mask, otherwise a white line stays there.
-  Limits: a grey photo on white counts as line art, a turned picture gets no paper mask, the black text of a
-  scan that is one picture with a photo stays black on the dark paper (#182).
+  Limits: a grey photo on white counts as line art, a turned picture gets no paper mask.
 - **Strips of one scan** (#179): `pictures::group_boxes` (pure) joins pictures that touch along a whole edge (slack 0.25 pt +
   0.2 % of the edge), transitively. A group is drawn together and judged once: kind, opacity, `drawn_over` and the paper mask
   (shared by `Arc`, paid for once in the cache). Kept **without** a mask (grey paper) it stays as a whole. Kept **with** one its
   paper is dark anyway, so the members that are text only are inverted (`Picture::seam`) to stay readable;
   `picture_render::cover` lets them win where they overlap a kept strip by a rounding error (else a white line stays).
+- **Text of a scan in one picture** (#182, `pdf/picture_parts.rs`, pure): a kept picture with a paper mask gets a second mask
+  `Paper::ink`, made once with it. The pixels that are not paper (the flood fill before it is grown, extended by near-white
+  pixels, so JPEG smear does not join a caption to the photo) fall into connected pieces. A photo = many colours and a solid
+  core (a coloured heading has as many colours from JPEG noise, but no core). The rest is grouped by distance (the median
+  height of a piece); a group with few colours and thin strokes is ink, darkness is judged by the darkest quarter of its
+  pixels (small text is a grey smear at 1024 px per page). `mark_lone` adds page numbers and thin rules when the picture
+  has text elsewhere. In the tile `paper_alpha` sets the alpha of the picture to 0 there, so the inverted page shows through.
+  Limits: a caption nearer than about 3 px to the photo, a lone piece beside a photo, a lone solid dot and a lone coloured
+  piece keep their colours. About 28 ms per picture once, nothing per tile.
 - **Fallback:** pages with over 60 000 objects or 200 pictures, or when PDFium refuses, keep the box of every picture as it is:
   the boxes are turned into pixel rectangles of the tile with PDFium's own page -> device conversion and their
   original pixels are put back after the inversion (`invert_lightness` with `keep`).
@@ -1386,6 +1394,17 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
   Hand tool or Select Text (`FormLook::enabled`, #75; PDF-XChange fills with both) every editable field is a click area (`ui.interact`), the editor is an egui `TextEdit` over an opaque
   rectangle of the paper colour; Tab order is `tab_order` (page, y, x). Highlight is an egui rectangle, so it is
   never printed and needs no new tiles (`Config::highlight_fields`).
+- **Form data** (#123): `pdf/formdata.rs` = an ordered list of (full name, values) made by `collect` from the document (one
+  entry per field; no push buttons, signatures or passwords); writers and readers for XFDF, FDF and CSV. FDF has its own
+  strict parser (nesting, object, field and value limits, an object is walked once). `editing/form_fill.rs` turns a file,
+  *Reset Form* (`Field::default` = `/DV`) and *Clear Field* into **one** group of changes; every value is checked with
+  `field_value_fits`, the function `apply` uses, so a value that does not fit is skipped and counted instead of failing the
+  group. Buttons are set, never toggled. The export is a copy made on a thread (`CopyOutput::FormData`).
+- **Flatten Form** (#123): `Flatten { comments, form }` of `rewrite_flattened`; `flatten_comments.rs` draws the widgets by
+  the rule of the comments (an appearance without resources gets `/DR`), then `/AcroForm` goes. A filled field without an
+  appearance refuses the copy (`EditError::NoLook`). Open: `/Opt` of buttons, `/NeedAppearances` (#198).
+- **Required fields** (#123): `Field::required` (`/Ff` bit 2), a red egui outline inside the field
+  (`Config::highlight_required`).
 
 ## Scanning (issue #17)
 
@@ -2037,6 +2056,14 @@ For the user `docs/convert-to-word.md`.
   flush one (not after a list item), a last line shorter than 75 % of the region, a marker (`marker_len`) or a change of
   heading level; headings from `size / body` (body = median over the characters of **all** pages: `FlowBuilder::finish`).
   `join_line` does the hyphen rule.
+- **Look of the text** (#194): `Request::StyledText` reads the characters with `PageText::styles`, a side table of runs
+  (`pdf/textstyle.rs`: bold, italic, family, colour); the viewer and the search ask for the plain `PageText`, because the
+  font calls make the read about 50 % slower (3.0 → 4.6 ms for 4400 characters). `textflow_runs.rs` keeps `Run`s beside
+  the plain text of every line and block: the analysis works on the text, each join is mirrored on the runs. The family
+  most letters have is `Flow::default_family` and no run names it; black and near-white are no colours. A line that is bold
+  throughout, shorter than 75 % of the column, not ending like a sentence and apart from other bold lines is a heading of
+  level 3, unless most of the document is bold. Web and mail links only (`links::uri_to_open`); the job asks for the
+  links of a page after its text (`word_links_received` takes only the answer it waits for).
 - `textflow_write.rs`: `WordFormat` (`Docx`, `Rtf`, `Html`, stored in `Config::word_format`). XML text drops characters XML 1.0
   forbids (a form feed would make Word refuse the file); RTF writes `\uN?` with a signed 16-bit N, a UTF-16 pair above the
   BMP. DOCX = `[Content_Types].xml`, `_rels/.rels`, `word/document.xml`, `word/styles.xml` (Normal, Heading1–3),

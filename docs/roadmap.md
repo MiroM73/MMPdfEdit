@@ -28,7 +28,7 @@ commit with `Closes #N` (or `Refs #N` for a part of it). Pushing and releases: `
 ## Phase 12 – Forms and review
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
-| 1 | #123 | Form data: import / export (FDF, XFDF, CSV), reset, flatten | pure parsers / writers | no | open |
+| 1 | #123 | Form data: import / export (FDF, XFDF, CSV), reset, flatten | pure parsers / writers | no | done |
 | 2 | #122 | Create form fields and edit their properties | new AcroForm structure through the edit layer | yes – field tree, `/DR` fonts | open |
 | 3 | #78 | Common Acrobat formats and calculate scripts without a script engine (moved here from *Later*) | interpreter of the few standard scripts | yes | later → open when wanted |
 | 4 | #124 | Compare Documents | word diff with page alignment; visual mode for scans | yes – alignment, cost | open |
@@ -59,7 +59,7 @@ Done next to the large issues of the phases, where they do not touch the same fi
 
 | Issue | What | Status |
 |-------|------|--------|
-| #182 | Dark pages: black text of a scan stored as one picture with a photo | open |
+| #182 | Dark pages: black text of a scan stored as one picture with a photo | done |
 | #135 | XFDF: the data of stamps, pictures and attached files | open |
 | #136 | Comments: print the summary | open |
 | #143 | Duplicate Pages shares the page content | open |
@@ -73,9 +73,11 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #189 | Sign: closing the window while signing does not report the written file | open |
 | #190 | Sign: questions left open by the review | open |
 | #193 | Export to Word: pictures | open |
-| #194 | Export to Word: bold, italic, fonts, colours, hyperlinks | open |
+| #194 | Export to Word: bold, italic, fonts, colours, hyperlinks | done |
 | #195 | Export to Word: tables as Word tables | open |
 | #196 | Export to Word: running headers, footers, page numbers, rotated text | open |
+| #197 | Fill many copies of a form from the rows of a CSV file | open |
+| #198 | Form data: export values in `/Opt` of buttons, `/NeedAppearances` when flattening | open |
 
 ## Later / ideas
 Issues put aside:
