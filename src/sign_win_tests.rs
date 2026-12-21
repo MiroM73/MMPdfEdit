@@ -149,7 +149,7 @@ fn spec(name: &str) -> SignSpec {
         contact: String::new(),
         time: SystemTime::now(),
         certify: None,
-        appearance: None,
+        look: None,
     }
 }
 

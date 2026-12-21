@@ -55,6 +55,7 @@ mod scan;
 mod scanpage;
 mod security;
 pub mod sign;
+pub mod sign_look;
 mod split;
 mod tail;
 mod types;

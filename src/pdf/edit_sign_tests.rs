@@ -5,10 +5,15 @@
 use lopdf::{Object, Permissions, Stream, dictionary};
 use sha2::{Digest, Sha256};
 
+use std::sync::Arc;
+
 use super::sign::*;
+use super::sign_look::Look;
 use super::tests::{document, encrypted, modern, saved};
 use super::*;
+use crate::pdf::picture::EncodedImage;
 use crate::pdf::signature::{self, Content, SigEntry};
+use crate::pdf::text::TextRect;
 
 struct Fake {
     reserve: usize,
@@ -61,14 +66,19 @@ fn spec(target: Target) -> SignSpec {
         contact: String::new(),
         time: SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_800_000_000),
         certify: None,
-        appearance: None,
+        look: None,
     }
 }
 
 fn visible() -> Target {
     Target::New {
         page: 0,
-        rect: Some([20.0, 20.0, 120.0, 60.0]),
+        rect: Some(TextRect {
+            x0: 20.0,
+            y0: 20.0,
+            x1: 120.0,
+            y1: 60.0,
+        }),
     }
 }
 
@@ -528,46 +538,97 @@ fn a_document_certified_without_changes_is_refused() {
     );
 }
 
+/// The form of the appearance of the only widget of page 1.
+fn appearance_of(out: &[u8]) -> (Document, Stream) {
+    let doc = Document::load_mem(out).unwrap();
+    let page = doc.get_dictionary(first_page(&doc)).unwrap();
+    let id = page.get(b"Annots").unwrap().as_array().unwrap()[0]
+        .as_reference()
+        .unwrap();
+    let ap = doc.get_dictionary(id).unwrap().get(b"AP").unwrap();
+    let normal = ap.as_dict().unwrap().get(b"N").unwrap();
+    let Object::Stream(form) = doc.get_object(normal.as_reference().unwrap()).unwrap() else {
+        panic!("no form")
+    };
+    let form = form.clone();
+    (doc, form)
+}
+
+fn numbers_of(object: &Object) -> Vec<f32> {
+    let list = object.as_array().unwrap();
+    list.iter().map(|v| v.as_float().unwrap()).collect()
+}
+
+fn look(picture: bool) -> Look {
+    let picture =
+        picture.then(|| Arc::new(EncodedImage::from_pixels(2, 2, 3, vec![128; 12], 0).unwrap()));
+    Look {
+        font: super::tests::font(),
+        lines: vec!["Ján Čťľňôžšď".into(), "Dôvod: súhlas".into()],
+        picture,
+    }
+}
+
 #[test]
 fn a_visible_signature_gets_its_appearance() {
     let base = saved(document(1, 0));
-    let mut look = spec(visible());
-    look.appearance = Some(Appearance {
-        content: b"0 0 1 rg 0 0 100 40 re f".to_vec(),
-        resources: Dictionary::new(),
-    });
-    let out = sign(&base, &look).unwrap();
-    let doc = Document::load_mem(&out).unwrap();
-    let annots = doc
-        .get_dictionary(first_page(&doc))
-        .unwrap()
-        .get(b"Annots")
-        .unwrap();
-    let id = annots.as_array().unwrap()[0].as_reference().unwrap();
-    let ap = doc
-        .get_dictionary(id)
-        .unwrap()
-        .get(b"AP")
-        .unwrap()
-        .as_dict()
-        .unwrap();
-    let Object::Stream(form) = doc
-        .get_object(ap.get(b"N").unwrap().as_reference().unwrap())
-        .unwrap()
-    else {
-        panic!("no form")
-    };
-    let bbox: Vec<f32> = form
-        .dict
-        .get(b"BBox")
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_float().unwrap())
-        .collect();
+    let mut request = spec(visible());
+    request.look = Some(look(true));
+    let out = sign(&base, &request).unwrap();
+    let (_, form) = appearance_of(&out);
+    let bbox = numbers_of(form.dict.get(b"BBox").unwrap());
     assert_eq!(bbox, [0.0, 0.0, 100.0, 40.0]);
-    assert_eq!(form.content, b"0 0 1 rg 0 0 100 40 re f");
+    let resources = form.dict.get(b"Resources").unwrap().as_dict().unwrap();
+    assert!(resources.has(b"Font") && resources.has(b"XObject"));
+    let content = String::from_utf8(form.decompressed_content().unwrap_or(form.content)).unwrap();
+    assert!(
+        content.contains("/Im Do") && content.matches(" Tj").count() >= 2,
+        "{content}"
+    );
+}
+
+#[test]
+fn a_turned_page_turns_the_appearance_and_keeps_the_shown_box() {
+    let base = saved(document(1, 90));
+    let mut request = spec(visible());
+    request.look = Some(look(false));
+    let out = sign(&base, &request).unwrap();
+    let (doc, form) = appearance_of(&out);
+    // Upright: the box as it is shown, turned by the matrix.
+    let bbox = numbers_of(form.dict.get(b"BBox").unwrap());
+    assert_eq!(bbox, [0.0, 0.0, 100.0, 40.0]);
+    let matrix = numbers_of(form.dict.get(b"Matrix").unwrap());
+    assert_eq!(matrix, [0.0, 1.0, -1.0, 0.0, 0.0, 0.0]);
+    // The widget lies on its side in user space.
+    let page = doc.get_dictionary(first_page(&doc)).unwrap();
+    let id = page.get(b"Annots").unwrap().as_array().unwrap()[0]
+        .as_reference()
+        .unwrap();
+    let rect = numbers_of(doc.get_dictionary(id).unwrap().get(b"Rect").unwrap());
+    assert_eq!((rect[2] - rect[0], rect[3] - rect[1]), (40.0, 100.0));
+}
+
+#[test]
+fn the_empty_fields_are_listed() {
+    let base = with(|doc, root, page| {
+        let empty = field(doc, "Approval", "Sig");
+        let text = field(doc, "Name", "Tx");
+        let annots = vec![empty.into(), text.into()];
+        doc.get_dictionary_mut(page).unwrap().set("Annots", annots);
+        let fields: Vec<Object> = vec![empty.into(), text.into()];
+        let form = dictionary! { "Fields" => fields };
+        doc.get_dictionary_mut(root).unwrap().set("AcroForm", form);
+    });
+    let found = empty_fields(&base).unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].name.as_str(), found[0].page),
+        ("Approval", Some(0))
+    );
+    let mut request = spec(Target::Field(found[0].id));
+    request.look = Some(look(false));
+    let out = sign(&base, &request).unwrap();
+    assert!(empty_fields(&out).unwrap().is_empty());
 }
 
 #[test]

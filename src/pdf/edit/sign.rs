@@ -15,12 +15,16 @@ use std::collections::HashSet;
 use std::ops::Range;
 use std::time::SystemTime;
 
-use lopdf::{Dictionary, IncrementalDocument, Object, ObjectId, Stream, dictionary};
+use lopdf::{Dictionary, IncrementalDocument, Object, ObjectId, dictionary};
 
 use super::EditError;
+use super::sign_look::{self, Look};
 use super::types::read_document;
 use super::write::{pdf_date, utf16};
+use crate::pdf::annot::Rotation;
+use crate::pdf::edit_parse::{page_geometry, rectangle};
 use crate::pdf::signature::{Content, scan_document};
+use crate::pdf::text::TextRect;
 
 /// The sub-filter of what is written: PAdES baseline B-B (`ETSI.CAdES.detached`).
 pub const SUB_FILTER: &str = "ETSI.CAdES.detached";
@@ -85,21 +89,14 @@ pub trait Signer {
 /// Where the signature goes.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Target {
-    /// A new field on a page (0-based) with the rectangle in unrotated user space; `None` is
-    /// an invisible signature.
-    New { page: usize, rect: Option<[f32; 4]> },
+    /// A new field on a page (0-based); the rectangle is as the page is shown (points from the
+    /// top left corner of the visible page, y down). `None` is an invisible signature.
+    New { page: usize, rect: Option<TextRect> },
     /// An empty signature field of the document.
     Field(ObjectId),
 }
 
-/// The look of a visible signature: a form XObject drawn into the rectangle.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Appearance {
-    pub content: Vec<u8>,
-    pub resources: Dictionary,
-}
-
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct SignSpec {
     pub target: Target,
     pub name: String,
@@ -110,7 +107,17 @@ pub struct SignSpec {
     pub time: SystemTime,
     /// Certify the document (DocMDP `/P` 1, 2 or 3); only as the first signature.
     pub certify: Option<u8>,
-    pub appearance: Option<Appearance>,
+    /// The look of a visible signature.
+    pub look: Option<Look>,
+}
+
+/// A signature field of the document that may be signed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EmptyField {
+    pub id: ObjectId,
+    /// Qualified name (`parent.child`).
+    pub name: String,
+    pub page: Option<usize>,
 }
 
 /// The file with the placeholders, and where they are.
@@ -137,14 +144,14 @@ fn refuse<T>(e: impl std::fmt::Display) -> Result<T, SignError> {
     Err(SignError::Unreadable(e.to_string()))
 }
 
-/// The names of all fields, qualified (`parent.child`); bounded, a cycle is cut.
-fn field_names(doc: &lopdf::Document) -> HashSet<String> {
+/// All fields with their qualified names (`parent.child`), bounded, a cycle cut.
+fn fields(doc: &lopdf::Document) -> Vec<(Option<ObjectId>, String)> {
     fn walk(
         doc: &lopdf::Document,
         object: &Object,
         prefix: &str,
         seen: &mut HashSet<ObjectId>,
-        out: &mut HashSet<String>,
+        out: &mut Vec<(Option<ObjectId>, String)>,
         depth: usize,
     ) {
         if depth > 32 || out.len() > 100_000 {
@@ -165,7 +172,7 @@ fn field_names(doc: &lopdf::Document) -> HashSet<String> {
                 name.push('.');
             }
             name.push_str(&String::from_utf8_lossy(t));
-            out.insert(name.clone());
+            out.push((object.as_reference().ok(), name.clone()));
         }
         if let Ok(Object::Array(kids)) =
             d.get(b"Kids").and_then(|k| doc.dereference(k).map(|r| r.1))
@@ -175,8 +182,8 @@ fn field_names(doc: &lopdf::Document) -> HashSet<String> {
             }
         }
     }
-    let mut out = HashSet::new();
-    let fields = catalog(doc)
+    let mut out = Vec::new();
+    let top = catalog(doc)
         .and_then(|c| c.get(b"AcroForm").ok())
         .and_then(|a| match doc.dereference(a) {
             Ok((_, Object::Dictionary(d))) => d.get(b"Fields").ok(),
@@ -185,7 +192,7 @@ fn field_names(doc: &lopdf::Document) -> HashSet<String> {
         .and_then(|f| doc.dereference(f).ok())
         .and_then(|(_, f)| f.as_array().ok());
     let mut seen = HashSet::new();
-    for field in fields.into_iter().flatten() {
+    for field in top.into_iter().flatten() {
         walk(doc, field, "", &mut seen, &mut out, 0);
     }
     out
@@ -210,7 +217,7 @@ fn array_of(doc: &lopdf::Document, object: &Object) -> Option<(Option<ObjectId>,
 
 /// A unique `/T` for a new field.
 fn free_name(doc: &lopdf::Document) -> String {
-    let taken = field_names(doc);
+    let taken: HashSet<String> = fields(doc).into_iter().map(|f| f.1).collect();
     (1..)
         .map(|n| format!("Signature{n}"))
         .find(|n| !taken.contains(n))
@@ -247,6 +254,34 @@ fn check_field(doc: &lopdf::Document, id: ObjectId) -> Result<Dictionary, SignEr
         return Err(SignError::FieldConstraints);
     }
     Ok(dict.clone())
+}
+
+/// The page (0-based) whose annotations list the widget.
+fn page_of(doc: &lopdf::Document, widget: ObjectId) -> Option<usize> {
+    doc.get_pages().into_iter().find_map(|(number, page)| {
+        let annots = doc.get_dictionary(page).ok()?.get(b"Annots").ok()?;
+        let (_, list) = array_of(doc, annots)?;
+        list.iter()
+            .any(|a| a.as_reference().ok() == Some(widget))
+            .then_some(number as usize - 1)
+    })
+}
+
+/// The empty signature fields of a document that may be signed (see [`prepare`]).
+pub fn empty_fields(bytes: &[u8]) -> Result<Vec<EmptyField>, SignError> {
+    let (doc, _) = read_document(bytes, None)?;
+    Ok(fields(&doc)
+        .into_iter()
+        .filter_map(|(id, name)| {
+            let id = id?;
+            check_field(&doc, id).ok()?;
+            Some(EmptyField {
+                id,
+                name,
+                page: page_of(&doc, id),
+            })
+        })
+        .collect())
 }
 
 /// Builds the update that holds the signature; the CMS is not there yet.
@@ -321,21 +356,6 @@ pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared
     }
     update.set_object(sig_id, sig);
 
-    // The appearance, the same for a new widget and an existing one.
-    let ap_of = |update: &mut lopdf::Document, rect: [f32; 4]| {
-        spec.appearance.as_ref().map(|ap| {
-            let (w, h) = ((rect[2] - rect[0]).abs(), (rect[3] - rect[1]).abs());
-            let mut dict = dictionary! {
-                "Type" => "XObject",
-                "Subtype" => "Form",
-                "BBox" => vec![0.into(), 0.into(), w.into(), h.into()],
-            };
-            dict.set("Resources", ap.resources.clone());
-            let id = update.add_object(Stream::new(dict, ap.content.clone()));
-            dictionary! { "N" => id }
-        })
-    };
-
     // The field and where the form lists it.
     let mut new_field = None;
     match &spec.target {
@@ -345,26 +365,25 @@ pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared
                 .get(&(*page as u32 + 1))
                 .ok_or(SignError::NoSuchPage)?;
             let mut page_dict = doc.get_dictionary(page_id).or_else(refuse)?.clone();
-            let visible = rect.is_some();
-            let rect = rect.unwrap_or([0.0; 4]);
-            let rect = [
-                rect[0].min(rect[2]),
-                rect[1].min(rect[3]),
-                rect[0].max(rect[2]),
-                rect[1].max(rect[3]),
-            ];
+            let geometry = page_geometry(&doc, &page_dict);
+            let user = rect.map_or([0.0; 4], |r| {
+                let u = geometry.rect_to_user(r);
+                [u.x0, u.y0, u.x1, u.y1]
+            });
             let mut widget = dictionary! {
                 "Type" => "Annot",
                 "Subtype" => "Widget",
                 "FT" => "Sig",
                 "T" => text(&free_name(&doc)),
-                "Rect" => rect.iter().map(|&v| Object::from(v)).collect::<Vec<_>>(),
+                "Rect" => user.iter().map(|&v| Object::from(v)).collect::<Vec<_>>(),
                 "F" => 132,
                 "P" => page_id,
                 "V" => sig_id,
             };
-            if visible && let Some(ap) = ap_of(&mut update, rect) {
-                widget.set("AP", ap);
+            if let (Some(r), Some(look)) = (rect, &spec.look) {
+                let size = ((r.x1 - r.x0).abs(), (r.y1 - r.y0).abs());
+                let form = sign_look::form(&mut update, look, size, geometry.rotate)?;
+                widget.set("AP", dictionary! { "N" => form });
             }
             let field_id = update.add_object(widget);
             new_field = Some(field_id);
@@ -386,15 +405,21 @@ pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared
         Target::Field(id) => {
             let mut field = check_field(&doc, *id)?;
             field.set("V", sig_id);
-            let rect = field
-                .get(b"Rect")
-                .ok()
-                .and_then(|r| crate::pdf::edit_parse::rectangle(&doc, r))
-                .map(|r| [r.x0, r.y0, r.x1, r.y1]);
-            if let Some(rect) = rect
-                && let Some(ap) = ap_of(&mut update, rect)
-            {
-                field.set("AP", ap);
+            let rect = field.get(b"Rect").ok().and_then(|r| rectangle(&doc, r));
+            if let (Some(r), Some(look)) = (rect, &spec.look) {
+                let (mut w, mut h) = ((r.x1 - r.x0).abs(), (r.y1 - r.y0).abs());
+                let rotate = page_of(&doc, *id)
+                    .and_then(|n| doc.get_pages().get(&(n as u32 + 1)).copied())
+                    .and_then(|p| doc.get_dictionary(p).ok())
+                    .map_or(Rotation::None, |p| page_geometry(&doc, p).rotate);
+                if matches!(rotate, Rotation::Quarter | Rotation::ThreeQuarters) {
+                    std::mem::swap(&mut w, &mut h);
+                }
+                // A field of no size stays invisible.
+                if w > 0.0 && h > 0.0 {
+                    let form = sign_look::form(&mut update, look, (w, h), rotate)?;
+                    field.set("AP", dictionary! { "N" => form });
+                }
             }
             update.set_object(*id, field);
         }
