@@ -554,6 +554,12 @@ impl RawEngine for LocalEngine {
         rules
     }
 
+    fn page_snap_points(&mut self, doc: DocId, page: usize) -> Result<Vec<(f32, f32)>, PdfError> {
+        let points = self.read_page_snap_points(doc, page);
+        self.trim_caches(doc, page);
+        points
+    }
+
     fn page_styles(
         &mut self,
         doc: DocId,

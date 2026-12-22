@@ -681,6 +681,9 @@ impl eframe::App for App {
             } else if let Some(kind) = self.shape_bar_kind() {
                 egui::Panel::top("shape_bar")
                     .show(ui, |ui| in_interface(ui, |ui| self.shape_bar(ui, kind)));
+            } else if self.cfg.tool == "calibrate" && self.doc().is_some() {
+                egui::Panel::top("calibrate_bar")
+                    .show(ui, |ui| in_interface(ui, |ui| self.calibrate_bar(ui)));
             } else if self.cfg.tool == "stamp" && self.doc().is_some() {
                 egui::Panel::top("stamp_bar")
                     .show(ui, |ui| in_interface(ui, |ui| self.stamp_bar(ui)));

@@ -249,3 +249,56 @@ fn the_viewports_of_a_page_come_in_view_coordinates() {
     assert!(viewports(&doc, &odd, geometry).is_empty());
     let _ = &mut doc;
 }
+
+#[test]
+fn large_values_are_grouped_by_thousands() {
+    let mm = Scale::paper(Unit::Mm);
+    // 5 digits from the decimal mark on get groups of a no-break space.
+    assert_eq!(mm.text(12433862.0, "mm²"), "12\u{a0}433\u{a0}862.0 mm²");
+    assert_eq!(mm.text(1234.0, "mm"), "1234.0 mm");
+    assert_eq!(mm.text(99999.0, "mm"), "99\u{a0}999.0 mm");
+    assert_eq!(mm.text(9999.96, "mm"), "10\u{a0}000.0 mm");
+    assert_eq!(
+        Scale::paper(Unit::M).text(123456.789, "m"),
+        "123\u{a0}456.79 m"
+    );
+    assert_eq!(ungrouped("12\u{a0}433.0 mm"), "12433.0 mm");
+}
+
+#[test]
+fn a_ratio_is_typed_as_a_number_or_two() {
+    for (text, want) in [
+        ("100", 100.0),
+        ("1:100", 100.0),
+        ("1 : 2,5", 2.5),
+        (" 1 :  2.5 ", 2.5),
+        ("2:1", 0.5),
+        ("0,5", 0.5),
+    ] {
+        assert_eq!(parse_ratio(text), Some(want), "{text}");
+    }
+    for bad in [
+        "", ":", "1:", ":5", "0", "1:0", "0:5", "-1", "1:-5", "abc", "1:2:3", "inf", "NaN", "1e3",
+        "1.2.3", "1,2,3",
+    ] {
+        assert_eq!(parse_ratio(bad), None, "{bad:?}");
+    }
+    let scale = Scale::from_ratio(100.0, Unit::M).unwrap();
+    assert!((scale.mm_per_point - 100.0 * MM_PER_POINT).abs() < 1e-9);
+    assert_eq!(scale.ratio_text(), "1 mm = 0.1 m");
+    assert!(Scale::from_ratio(1e30, Unit::Mm).is_none());
+    assert!(Scale::from_ratio(0.0, Unit::Mm).is_none());
+    assert_eq!(scale.ratio_field().as_deref(), Some("100"));
+    assert_eq!(
+        Scale::calibrated(100.0, 333.333, Unit::Mm)
+            .unwrap()
+            .ratio_field(),
+        None
+    );
+}
+
+#[test]
+fn the_attribute_of_a_scale_keeps_every_digit() {
+    let scale = Scale::calibrated(77.0, 123.456, Unit::Ft).unwrap();
+    assert_eq!(Scale::from_attr(&scale.to_attr()), Some(scale));
+}

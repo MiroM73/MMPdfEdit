@@ -253,7 +253,7 @@ pub(super) fn scan(
             media: parse::media_box(doc, dict),
             annots,
             array,
-            viewports: crate::pdf::measure::viewports(doc, dict, geometry),
+            viewports: crate::pdf::measure::user_viewports(doc, dict),
         });
     }
     let slot_of: HashMap<ObjectId, usize> = pages
@@ -274,15 +274,24 @@ pub(super) fn ordered_tabs(doc: &Document, page: &lopdf::Dictionary) -> bool {
 }
 
 impl super::EditSession {
-    /// The viewports with a scale the pages of the file have (#125), by page slot.
+    /// The viewports with a scale the pages have (#125), by page slot, in view points of the pages
+    /// as they are shown now (turned and cropped by the session).
     pub fn viewports(
         &self,
     ) -> std::collections::BTreeMap<super::PageId, Vec<crate::pdf::measure::Viewport>> {
-        self.pages
+        self.state
+            .order
             .iter()
-            .enumerate()
-            .filter(|(_, p)| !p.viewports.is_empty())
-            .map(|(slot, p)| (slot, p.viewports.clone()))
+            .filter(|&&slot| !self.pages[slot].viewports.is_empty())
+            .map(|&slot| {
+                let geometry = self.shown_geometry(slot);
+                let shown = self.pages[slot]
+                    .viewports
+                    .iter()
+                    .map(|v| v.in_view(geometry))
+                    .collect();
+                (slot, shown)
+            })
             .collect()
     }
 }

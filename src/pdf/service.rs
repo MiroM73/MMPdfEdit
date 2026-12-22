@@ -355,6 +355,18 @@ impl PdfService {
         cancel
     }
 
+    /// Asks for the points of a page the measuring tools snap to (#200); answered with
+    /// `Response::PageSnapPoints`. The priority of the rules of a page, below the drawing of tiles.
+    pub fn page_snap_points(&self, doc: DocId, page: usize) -> CancelToken {
+        let cancel = CancelToken::default();
+        self.send(
+            Request::PageSnapPoints { doc, page },
+            Priority::Normal,
+            cancel.clone(),
+        );
+        cancel
+    }
+
     /// Asks for the links of a page (Normal priority, like its text).
     pub fn page_links(&self, doc: DocId, page: usize) -> CancelToken {
         let cancel = CancelToken::default();
@@ -924,6 +936,11 @@ fn run<B: PdfBackend>(backend: &mut Result<B, PdfError>, request: Request) -> Op
             doc: *doc,
             page: *page,
             result: b.page_rules(*doc, *page),
+        }),
+        Request::PageSnapPoints { doc, page } => Some(Response::PageSnapPoints {
+            doc: *doc,
+            page: *page,
+            result: b.page_snap_points(*doc, *page),
         }),
         Request::PageLinks { doc, page } => Some(Response::PageLinks {
             doc: *doc,

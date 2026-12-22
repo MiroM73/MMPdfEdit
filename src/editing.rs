@@ -29,6 +29,7 @@ mod measure;
 mod redact;
 mod shapes;
 mod signature;
+pub(crate) mod snap;
 mod stamps;
 mod textbox;
 pub use comments::{
@@ -41,6 +42,7 @@ pub use field_props::{
 pub use fields::{FieldDraft, FieldOp};
 pub use form_design::{Arrange, FieldClip, NewField, handles_of};
 pub use form_fill::{FormFill, FormReport};
+pub use snap::SNAP_REACH;
 pub use textbox::{Active, Handle, Restyle, Style};
 
 /// A change to ask of the worker.

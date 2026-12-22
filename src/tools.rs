@@ -90,6 +90,10 @@ pub struct Hover {
     pub at: PagePos,
     /// Shift is held.
     pub shift: bool,
+    /// Alt is held (the measuring tools do not snap for the moment).
+    pub alt: bool,
+    /// Screen points per page point.
+    pub scale: f32,
 }
 
 /// The index that stands for the last character of a page (the length need not be known).
@@ -297,6 +301,9 @@ pub trait Tool {
     /// The pointer is over the pages, no button is down. Called every frame that is drawn while
     /// it is there, so what depends on it follows a scroll or a zoom too.
     fn hover(&mut self, _hover: &Hover, _ctx: &mut ToolContext) {}
+
+    /// The pointer is not over a page any more (only for a tool that wants hover).
+    fn hover_gone(&mut self, _ctx: &mut ToolContext) {}
 
     /// The cursor over the pages (`None` = leave it as it is).
     fn cursor(&self) -> Option<CursorIcon> {

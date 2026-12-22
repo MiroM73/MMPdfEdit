@@ -51,11 +51,17 @@ pub fn readout(shape: &Shape) -> Option<String> {
     }
 }
 
+/// Whether `comment` is the read-out `value`: a file of an older version wrote it without the
+/// groups of digits, so that form counts as well.
+pub fn is_readout(comment: &str, value: &str) -> bool {
+    comment == value || comment == crate::pdf::measure::ungrouped(value)
+}
+
 /// The width of a character of Helvetica in 1/1000 of the size, for the characters a readout is
 /// made of (the other ones are given the width of a digit).
 fn width_of(byte: u8) -> f32 {
     let width: u16 = match byte {
-        b'.' | b' ' | b'f' | b't' => 278,
+        b'.' | b' ' | 0xA0 | b'f' | b't' => 278,
         b'-' | 0xB2 => 333,
         b'm' => 833,
         b'c' => 500,

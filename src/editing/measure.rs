@@ -53,6 +53,7 @@ pub(super) struct MeasureState {
     line: Option<CalibrationLine>,
     /// A press of a measuring tool was ignored because the document cannot be edited.
     denied: bool,
+    pub(super) snap: super::snap::SnapState,
 }
 
 impl DocEdit {
@@ -158,11 +159,12 @@ impl DocEdit {
     ) {
         let (page, x, y) = at;
         let size = (size.width, size.height);
+        let aimed = self.aimed(page, (x, y));
         if let Some(placing) = &mut self.measure.placing {
             if placing.page != page {
                 return;
             }
-            let p = next_point(&placing.points, (x, y), size, keep);
+            let p = next_point(&placing.points, aimed, size, keep);
             if placing
                 .points
                 .last()
@@ -178,7 +180,7 @@ impl DocEdit {
             return;
         }
         let scale = self.scale_at(page, x, y);
-        let first = (x.clamp(0.0, size.0), y.clamp(0.0, size.1));
+        let first = (aimed.0.clamp(0.0, size.0), aimed.1.clamp(0.0, size.1));
         self.measure.placing = Some(Placing {
             kind,
             page,
@@ -195,10 +197,11 @@ impl DocEdit {
 
     /// The pointer moved (without a button) over `page`.
     pub fn measure_hover(&mut self, page: usize, x: f32, y: f32, keep: bool) {
+        let aimed = self.aimed(page, (x, y));
         if let Some(placing) = &mut self.measure.placing
             && placing.page == page
         {
-            placing.hover = Some(next_point(&placing.points, (x, y), placing.size, keep));
+            placing.hover = Some(next_point(&placing.points, aimed, placing.size, keep));
         }
     }
 
@@ -232,6 +235,7 @@ impl DocEdit {
     /// Escape, another tool, another document, a page operation: what was placed is dropped, and
     /// so is a calibration line that is still drawn.
     pub fn cancel_measure(&mut self) -> bool {
+        self.measure.snap.marker_off();
         self.drop_calibration_drawing();
         self.measure.placing.take().is_some()
     }
@@ -261,11 +265,12 @@ impl DocEdit {
     /// The button went down with the Calibrate tool.
     pub fn calibrate_press(&mut self, page: usize, x: f32, y: f32) {
         self.measure.line = None;
+        let from = self.aimed(page, (x, y));
         if self.measure_ready() {
             self.measure.line = Some(CalibrationLine {
                 page,
-                from: (x, y),
-                to: (x, y),
+                from,
+                to: from,
                 done: false,
             });
         }
@@ -273,11 +278,15 @@ impl DocEdit {
 
     /// The pointer moved with the button down.
     pub fn calibrate_drag(&mut self, page: usize, x: f32, y: f32, size: PageSize, keep: bool) {
+        let aimed = self.aimed(page, (x, y));
         if let Some(line) = &mut self.measure.line
             && line.page == page
             && !line.done
         {
-            let to = (x.clamp(0.0, size.width), y.clamp(0.0, size.height));
+            let to = (
+                aimed.0.clamp(0.0, size.width),
+                aimed.1.clamp(0.0, size.height),
+            );
             line.to = if keep { snap_angle(line.from, to) } else { to };
             line.to = (
                 line.to.0.clamp(0.0, size.width),

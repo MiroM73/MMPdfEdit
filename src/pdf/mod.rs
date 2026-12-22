@@ -123,6 +123,8 @@ pub type PrintId = u64;
 /// How deep and how large an outline may get; a malformed file can contain a cycle.
 pub const MAX_OUTLINE_DEPTH: usize = 64;
 pub const MAX_OUTLINE_ITEMS: usize = 10_000;
+/// How many points of a page the measuring tools may snap to (#200).
+pub const MAX_SNAP_POINTS: usize = 100_000;
 
 /// The size of a page in PDF points (1/72 inch), after the page rotation.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -396,6 +398,12 @@ pub trait PdfBackend {
     /// The straight horizontal and vertical rules of a page in the space of its text (#195), for
     /// the tables of the export to Word; none for a backend that cannot read them.
     fn page_rules(&mut self, _doc: DocId, _page: usize) -> Result<Vec<text::TextRect>, PdfError> {
+        Ok(Vec::new())
+    }
+
+    /// The points of a page the measuring tools snap to (#200), in the space of the page as shown;
+    /// none for a backend that cannot read them. At most [`MAX_SNAP_POINTS`].
+    fn page_snap_points(&mut self, _doc: DocId, _page: usize) -> Result<Vec<(f32, f32)>, PdfError> {
         Ok(Vec::new())
     }
 

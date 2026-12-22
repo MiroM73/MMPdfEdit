@@ -191,7 +191,7 @@ impl EditSession {
                 media,
                 annots,
                 array: None,
-                viewports: Vec::new(),
+                viewports: crate::pdf::measure::user_viewports(&reading, &dict),
             });
             self.inserted.insert(slot, dict);
             slots.push(slot);
@@ -234,6 +234,7 @@ impl EditSession {
             annots: self.annotations(),
             labels: Vec::new(),
             label_ranges: self.label_ranges(),
+            viewports: self.viewports(),
             change,
         }
     }

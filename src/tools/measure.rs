@@ -13,7 +13,7 @@ use super::{
     CursorContext, Hover, PagePos, PageToScreen, PointerEvent, PointerKind, Tool, ToolAction,
     ToolContext, comments,
 };
-use crate::editing::DocEdit;
+use crate::editing::{DocEdit, SNAP_REACH};
 use crate::pdf::edit::AnnotKey;
 use crate::pdf::shape::{Shape, ShapeKind};
 use crate::pdf::shape_measure::caption;
@@ -22,6 +22,38 @@ use crate::pdf::shape_measure::caption;
 const REACH: f32 = 6.0;
 /// A vertex nearer than this (screen points) to the one before is not added.
 const MIN_GAP: f32 = 3.0;
+
+/// Half the side of the marker of the point the pointer snaps to (screen points).
+const MARKER: f32 = 4.5;
+
+/// The marker of the point a click would take (#200): a small square, dark outside and light
+/// inside so that it shows on a white page and on a black one.
+pub(super) fn paint_snap_marker(painter: &Painter, to_screen: PageToScreen<'_>, edit: &DocEdit) {
+    let Some((page, (x, y))) = edit.snap_marker() else {
+        return;
+    };
+    let Some(at) = to_screen(PagePos { page, x, y }) else {
+        return;
+    };
+    let square = Rect::from_center_size(at, egui::Vec2::splat(2.0 * MARKER));
+    painter.rect_stroke(
+        square,
+        0.0,
+        Stroke::new(3.0, Color32::from_rgb(20, 20, 20)),
+        egui::StrokeKind::Middle,
+    );
+    painter.rect_stroke(
+        square,
+        0.0,
+        Stroke::new(1.2, Color32::from_rgb(255, 214, 0)),
+        egui::StrokeKind::Middle,
+    );
+}
+
+/// Snapping is off for the moment (Alt or Shift) and how far a point is taken (page points).
+pub(super) fn aim(edit: &mut DocEdit, off: bool, scale: f32) {
+    edit.set_snap_aim(off, SNAP_REACH / scale.max(f32::MIN_POSITIVE));
+}
 
 /// Draws the caption of a measurement over the page: its box and the value.
 pub(super) fn paint_caption(painter: &Painter, to_screen: PageToScreen<'_>, shape: &Shape) {
@@ -85,7 +117,12 @@ impl Tool for MeasureTool {
 
     fn hover(&mut self, hover: &Hover, ctx: &mut ToolContext) {
         let at = hover.at;
+        aim(ctx.edit, hover.alt || hover.shift, hover.scale);
         ctx.edit.measure_hover(at.page, at.x, at.y, hover.shift);
+    }
+
+    fn hover_gone(&mut self, ctx: &mut ToolContext) {
+        ctx.edit.snap_gone();
     }
 
     fn cursor_at(&self, cx: &CursorContext) -> Option<CursorIcon> {
@@ -101,6 +138,7 @@ impl Tool for MeasureTool {
     }
 
     fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
+        aim(ctx.edit, event.alt || event.shift, event.scale);
         if event.kind == PointerKind::Release {
             ctx.edit.shape_release();
             return;
@@ -180,8 +218,10 @@ impl Tool for MeasureTool {
     fn paint_overlay(&self, painter: &Painter, to_screen: PageToScreen<'_>, edit: &DocEdit) {
         if let Some(shape) = edit.placing_shape() {
             paint_shape(painter, to_screen, &shape);
+            paint_snap_marker(painter, to_screen, edit);
             return;
         }
+        paint_snap_marker(painter, to_screen, edit);
         if let Some(shape) = edit.shaping() {
             paint_shape(painter, to_screen, shape);
         }
@@ -213,7 +253,22 @@ impl Tool for CalibrateTool {
         false
     }
 
+    fn wants_hover(&self) -> bool {
+        true
+    }
+
+    fn hover(&mut self, hover: &Hover, ctx: &mut ToolContext) {
+        let at = hover.at;
+        aim(ctx.edit, hover.alt || hover.shift, hover.scale);
+        ctx.edit.measure_hover(at.page, at.x, at.y, hover.shift);
+    }
+
+    fn hover_gone(&mut self, ctx: &mut ToolContext) {
+        ctx.edit.snap_gone();
+    }
+
     fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
+        aim(ctx.edit, event.alt || event.shift, event.scale);
         if event.kind == PointerKind::Release {
             if ctx.edit.calibrate_release() {
                 ctx.action = Some(ToolAction::Calibrate);
@@ -235,6 +290,7 @@ impl Tool for CalibrateTool {
     }
 
     fn paint_overlay(&self, painter: &Painter, to_screen: PageToScreen<'_>, edit: &DocEdit) {
+        paint_snap_marker(painter, to_screen, edit);
         let Some(line) = edit.calibration_line() else {
             return;
         };

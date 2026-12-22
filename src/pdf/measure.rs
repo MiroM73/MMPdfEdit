@@ -148,7 +148,59 @@ impl Scale {
 
     fn text(self, value: f64, label: &str) -> String {
         let value = if value.is_finite() { value } else { 0.0 };
-        format!("{value:.*} {label}", self.unit.decimals())
+        format!("{} {label}", grouped(value, self.unit.decimals()))
+    }
+
+    /// Real lengths per length of the paper: 100 for `1 : 100`, whatever the unit is.
+    pub fn ratio(self) -> f64 {
+        self.mm_per_point / MM_PER_POINT
+    }
+
+    /// The scale of a drawing made at `real` units of the world for one of the paper (`1 : 100`
+    /// is 100), shown in `unit`. `None` for a ratio that is not positive or makes no sense.
+    pub fn from_ratio(real: f64, unit: Unit) -> Option<Scale> {
+        if !(real.is_finite() && real > 0.0) {
+            return None;
+        }
+        let mm_per_point = real * MM_PER_POINT;
+        SANE.contains(&mm_per_point)
+            .then_some(Scale { mm_per_point, unit })
+    }
+
+    /// The ratio as the text of the field of the Calibrate window when it is a number a person
+    /// would have typed (four significant digits are enough to name it), else `None`.
+    pub fn ratio_field(self) -> Option<String> {
+        let ratio = self.ratio();
+        if !ratio.is_finite() || ratio <= 0.0 {
+            return None;
+        }
+        // Three significant digits name a number somebody typed (100, 2.5, 12.5); a scale made
+        // from a measured line (100.3) is not one, and the field stays empty for it.
+        let decimals = (2 - ratio.log10().floor() as i32).clamp(0, 12) as usize;
+        let text = format!("{ratio:.decimals$}");
+        let text = if text.contains('.') {
+            text.trim_end_matches('0').trim_end_matches('.').to_owned()
+        } else {
+            text
+        };
+        let rounded: f64 = text.parse().ok()?;
+        ((rounded - ratio).abs() <= ratio * 1e-4 && rounded > 0.0).then_some(text)
+    }
+
+    /// The scale for an XFDF attribute: "35.27777777777778 mm" (millimetres per point with all
+    /// digits, then the unit).
+    pub fn to_attr(self) -> String {
+        format!("{} {}", self.mm_per_point, self.unit.label())
+    }
+
+    /// The scale of an attribute written by [`Scale::to_attr`]; anything that is not a finite number
+    /// within the limits and a known unit is `None`.
+    pub fn from_attr(text: &str) -> Option<Scale> {
+        let (number, label) = text.trim().split_once(' ')?;
+        let mm_per_point: f64 = number.parse().ok()?;
+        let unit = Unit::of_label(label)?;
+        (mm_per_point.is_finite() && SANE.contains(&mm_per_point))
+            .then_some(Scale { mm_per_point, unit })
     }
 
     /// The scale after a line of `points` length was said to be `value` long in `unit`. `None`
@@ -179,6 +231,8 @@ impl Scale {
                 "C" => Object::Real(factor),
                 "D" => precision,
                 "F" => "D",
+                // The thousands separator of other programs: our read-out groups with this space.
+                "RT" => crate::pdf::edit::utf16_string("\u{a0}"),
             }
         };
         // Plain letters as they are, the superscript two as a UTF-16 text string.
@@ -198,6 +252,51 @@ impl Scale {
             "A" => vec![Object::Dictionary(format(text(self.unit.area_label()), 1.0))],
         }
     }
+}
+
+/// The ratio typed in the Calibrate window, real units per unit of the paper: `100`, `1:100`,
+/// `1 : 2,5` (a decimal comma or point), `2:1` (the drawing is twice the size of the thing).
+/// `None` for anything else and for zero, a negative or an endless number.
+pub fn parse_ratio(text: &str) -> Option<f64> {
+    let number = |s: &str| -> Option<f64> {
+        let s = s.trim().replace(',', ".");
+        // Only digits and one point: no signs, exponents or names.
+        if s.is_empty() || !s.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            return None;
+        }
+        let v: f64 = s.parse().ok()?;
+        (v.is_finite() && v > 0.0).then_some(v)
+    };
+    let value = match text.split_once(':') {
+        Some((paper, real)) => number(real)? / number(paper)?,
+        None => number(text)?,
+    };
+    (value.is_finite() && value > 0.0).then_some(value)
+}
+
+/// A value with its decimals; from five digits before the decimal mark on, in groups of three
+/// separated by a no-break space (in WinAnsi, so the caption font has it): `12 433 862.0`.
+fn grouped(value: f64, decimals: usize) -> String {
+    let text = format!("{value:.decimals$}");
+    let (whole, rest) = text.split_at(text.find('.').unwrap_or(text.len()));
+    let (sign, digits) = whole.strip_prefix('-').map_or(("", whole), |d| ("-", d));
+    if digits.len() < 5 {
+        return text;
+    }
+    let mut out = String::from(sign);
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push('\u{a0}');
+        }
+        out.push(c);
+    }
+    out + rest
+}
+
+/// The text of a read-out as an older version wrote it: no groups of digits. The comment of a
+/// shape in a file of such a version equals this, so it counts as the read-out too.
+pub fn ungrouped(text: &str) -> String {
+    text.replace('\u{a0}', "")
 }
 
 /// A number with four significant digits, without trailing zeros: 100, 0.3528, 1234.
@@ -283,8 +382,26 @@ pub struct Viewport {
     pub scale: Scale,
 }
 
-/// The viewports of a page that have a readable scale.
-pub fn viewports(doc: &Document, page: &Dictionary, geometry: PageGeometry) -> Vec<Viewport> {
+/// A viewport as the file has it: the area in the user space of the page, so that it can be
+/// shown again when the page is turned or cropped.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserViewport {
+    pub bbox: UserRect,
+    pub scale: Scale,
+}
+
+impl UserViewport {
+    /// The viewport in view points of a page shown with `geometry`.
+    pub fn in_view(&self, geometry: PageGeometry) -> Viewport {
+        Viewport {
+            bbox: geometry.rect_to_view(self.bbox),
+            scale: self.scale,
+        }
+    }
+}
+
+/// The viewports of a page that have a readable scale, in the user space of the page.
+pub fn user_viewports(doc: &Document, page: &Dictionary) -> Vec<UserViewport> {
     let Some(list) = parse::get(doc, page, b"VP").and_then(|o| o.as_array().ok()) else {
         return Vec::new();
     };
@@ -295,9 +412,20 @@ pub fn viewports(doc: &Document, page: &Dictionary, geometry: PageGeometry) -> V
             let b = parse::numbers(doc, parse::get(doc, dict, b"BBox")?)?;
             let [x0, y0, x1, y1] = b.try_into().ok()?;
             let scale = read(doc, dict.get(b"Measure").ok()?)?;
-            let bbox = geometry.rect_to_view(UserRect::new(x0, y0, x1, y1));
-            Some(Viewport { bbox, scale })
+            Some(UserViewport {
+                bbox: UserRect::new(x0, y0, x1, y1),
+                scale,
+            })
         })
+        .collect()
+}
+
+/// The viewports of a page that have a readable scale, in view points of the page as shown.
+#[cfg(test)]
+pub fn viewports(doc: &Document, page: &Dictionary, geometry: PageGeometry) -> Vec<Viewport> {
+    user_viewports(doc, page)
+        .iter()
+        .map(|v| v.in_view(geometry))
         .collect()
 }
 

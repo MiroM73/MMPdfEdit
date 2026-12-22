@@ -227,6 +227,8 @@ impl DocEdit {
     fn reorganised(&mut self, done: &Reorganised) {
         self.pages = done.change.after.clone();
         self.label_ranges.clone_from(&done.label_ranges);
+        self.set_viewports(done.viewports.clone());
+        self.snap_reset();
         self.restricted = restricted_of(&done.annots);
         self.notes = done
             .annots

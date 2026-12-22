@@ -22,6 +22,7 @@ pub use server::serve;
 use client::{Gone, Process};
 use wire::{Call, Reply};
 
+use super::MAX_SNAP_POINTS;
 use super::edit::{Stamp, file_stamp};
 use super::engine::{Facts, Origin, PageFacts, RawEngine, Which};
 use super::links::PageLink;
@@ -128,6 +129,7 @@ enum Work {
     Text,
     Pictures,
     Rules,
+    SnapPoints,
     Styles,
     Links,
     Count,
@@ -441,6 +443,19 @@ impl RawEngine for RemoteEngine {
     fn page_rules(&mut self, doc: DocId, page: usize) -> Result<Vec<TextRect>, PdfError> {
         let call = Call::PageRules(doc, page);
         expect!(self.ask_page(doc, page, Work::Rules, &call), Rules)
+    }
+
+    fn page_snap_points(&mut self, doc: DocId, page: usize) -> Result<Vec<(f32, f32)>, PdfError> {
+        let call = Call::PageSnapPoints(doc, page);
+        let mut points = expect!(
+            self.ask_page(doc, page, Work::SnapPoints, &call),
+            SnapPoints
+        )?;
+        // What comes from the helper is not trusted: a number that is no place goes, and so
+        // does what is beyond the limit.
+        points.truncate(MAX_SNAP_POINTS);
+        points.retain(|p| p.0.is_finite() && p.1.is_finite());
+        Ok(points)
     }
 
     fn page_styles(&mut self, doc: DocId, page: usize) -> Result<PageStyles, PdfError> {

@@ -129,6 +129,10 @@ impl<E: RawEngine> PdfBackend for Backend<E> {
         self.engine.page_rules(doc, page)
     }
 
+    fn page_snap_points(&mut self, doc: DocId, page: usize) -> Result<Vec<(f32, f32)>, PdfError> {
+        self.engine.page_snap_points(doc, page)
+    }
+
     fn page_styles(&mut self, doc: DocId, page: usize) -> Result<PageStyles, PdfError> {
         self.engine.page_styles(doc, page)
     }

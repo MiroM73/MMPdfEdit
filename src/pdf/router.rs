@@ -229,6 +229,7 @@ impl Lanes {
             | Request::StyledText { doc, .. }
             | Request::PagePictures { doc, .. }
             | Request::PageRules { doc, .. }
+            | Request::PageSnapPoints { doc, .. }
             | Request::PageLinks { doc, .. }
             | Request::PageStyles { doc, .. }
             | Request::PageUrls { doc, .. }

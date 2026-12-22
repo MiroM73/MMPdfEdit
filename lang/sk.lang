@@ -1900,3 +1900,13 @@ settings.imported = Nastavenia boli importované: {count} hodnôt.
 settings.imported.skipped = {count} hodnôt malo nesprávny typ a ostalo bez zmeny.
 settings.imported.backup = Predchádzajúce nastavenia boli uložené ako {name} v priečinku nastavení.
 settings.imported.restart = Niektoré nastavenia (napríklad jedno okno a veľkosti vyrovnávacej pamäte) sa prejavia až po ďalšom spustení.
+
+# Measuring: snapping, ratio (#200)
+shapebar.scale_set = Mierka…
+shapebar.scale_set_tip = Zadaj mierku strany alebo dokumentu ako pomer, napr. 1 : 100.
+shapebar.snap = Prichytávať k čiaram
+shapebar.snap_tip = Ukazovateľ preskočí na konce čiar a rohy toho, čo je na strane nakreslené. Podržaním Alt (alebo Shift) to na chvíľu vypneš.
+shapebar.calibrate_hint = Ťahaj čiaru cez niečo so známou dĺžkou, alebo zadaj mierku cez Mierka…
+calibrate.mode_line = Dĺžka nakreslenej čiary
+calibrate.mode_ratio = Mierka výkresu
+calibrate.unit = Jednotka:

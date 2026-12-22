@@ -203,6 +203,7 @@ impl Server {
             Call::PageText { doc, page, styled } => e.page_text(doc, page, styled).map(Reply::Text),
             Call::PagePictures(doc, page) => e.page_pictures(doc, page).map(Reply::Pictures),
             Call::PageRules(doc, page) => e.page_rules(doc, page).map(Reply::Rules),
+            Call::PageSnapPoints(doc, page) => e.page_snap_points(doc, page).map(Reply::SnapPoints),
             Call::PageStyles(doc, page) => e.page_styles(doc, page).map(Reply::Styles),
             Call::PageLinks(doc, page) => e.page_links(doc, page).map(Reply::Links),
             Call::AnnotationCount(doc, page) => e.annotation_count(doc, page).map(Reply::Count),

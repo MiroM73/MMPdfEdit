@@ -5,8 +5,8 @@
 use eframe::egui::{self, Color32, CursorIcon, Painter, Pos2, Rect, Shape as Paint, Stroke};
 
 use super::{
-    CursorContext, PagePos, PageToScreen, PointerEvent, PointerKind, Tool, ToolAction, ToolContext,
-    comments,
+    CursorContext, Hover, PagePos, PageToScreen, PointerEvent, PointerKind, Tool, ToolAction,
+    ToolContext, comments,
 };
 use crate::editing::DocEdit;
 use crate::pdf::edit::AnnotKey;
@@ -65,7 +65,28 @@ impl Tool for ShapeTool {
         }
     }
 
+    /// Only the Distance tool snaps (#200): the marker shows the point before the first click.
+    fn wants_hover(&self) -> bool {
+        self.kind.is_measure()
+    }
+
+    fn hover(&mut self, hover: &Hover, ctx: &mut ToolContext) {
+        let at = hover.at;
+        super::measure::aim(ctx.edit, hover.alt || hover.shift, hover.scale);
+        ctx.edit.measure_hover(at.page, at.x, at.y, hover.shift);
+    }
+
+    fn hover_gone(&mut self, ctx: &mut ToolContext) {
+        ctx.edit.snap_gone();
+    }
+
     fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
+        if self.kind.is_measure() {
+            super::measure::aim(ctx.edit, event.alt || event.shift, event.scale);
+        } else {
+            // The other shape tools never snap, also not when they pick up a measurement.
+            ctx.edit.set_snap_aim(true, 1.0);
+        }
         if event.kind == PointerKind::Release {
             ctx.edit.shape_release();
             return;
@@ -109,6 +130,9 @@ impl Tool for ShapeTool {
     }
 
     fn paint_overlay(&self, painter: &Painter, to_screen: PageToScreen<'_>, edit: &DocEdit) {
+        if self.kind.is_measure() {
+            super::measure::paint_snap_marker(painter, to_screen, edit);
+        }
         if let Some(shape) = edit.shaping() {
             paint_shape(painter, to_screen, shape);
         }

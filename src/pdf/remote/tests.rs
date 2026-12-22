@@ -142,6 +142,28 @@ fn a_document_is_shown_by_another_process() {
 }
 
 #[test]
+fn the_points_to_snap_to_come_through_the_process_boundary() {
+    let Some(mut backend) = start(None, Watch::default()) else {
+        return;
+    };
+    let file = Temp::new("snap");
+    backend.open(1, &file.0, None).unwrap();
+    // Each page is one filled rectangle over all of it: its four corners.
+    let mut points = backend.page_snap_points(1, 1).unwrap();
+    points.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let corners = [(0.0, 0.0), (0.0, 100.0), (200.0, 0.0), (200.0, 100.0)];
+    assert_eq!(points.len(), 4, "{points:?}");
+    for (p, c) in points.iter().zip(corners) {
+        assert!(
+            (p.0 - c.0).abs() < 0.1 && (p.1 - c.1).abs() < 0.1,
+            "{points:?}"
+        );
+    }
+    assert_eq!(backend.page_snap_points(1, 3), Err(PdfError::NoSuchTarget));
+    assert_eq!(backend.page_snap_points(9, 0), Err(PdfError::NoSuchTarget));
+}
+
+#[test]
 fn a_crash_costs_one_job() {
     let Some(mut backend) = start(Some("crash@2"), Watch::default()) else {
         return;

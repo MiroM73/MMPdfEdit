@@ -212,6 +212,9 @@ pub fn collect(doc: &Document) -> Vec<Item> {
             "Q",
             "MMFont",
             "Rotate",
+            // The scale of a measurement (#200); written as attributes of our own.
+            "Measure",
+            "MMMeasure",
         ] {
             if let Some(value) = parse::get(doc, dict, key.as_bytes()) {
                 copy.set(key, direct(doc, value, 0));
@@ -359,6 +362,20 @@ pub fn write(items: &[Item]) -> String {
         }
         if let Some(font) = name(b"MMFont") {
             attributes.push(("mm-font", font));
+        }
+        // The scale of a measurement (#125, #200): ISO 19444-1 has no form of it we could confirm,
+        // so two attributes of our own carry it (millimetres per point with all digits and the
+        // unit, and whether this program made the shape, which decides if it is editable).
+        if matches!(element, "line" | "polyline" | "polygon")
+            && let Some(scale) = dict
+                .get(b"Measure")
+                .ok()
+                .and_then(|m| crate::pdf::measure::read(&doc, m))
+        {
+            attributes.push(("mm-measure", scale.to_attr()));
+            if dict.get(b"MMMeasure").is_ok() {
+                attributes.push(("mm-measure-own", "1".into()));
+            }
         }
         if let Some(turn) = dict
             .get(b"Rotate")
@@ -527,6 +544,21 @@ fn item(node: roxmltree::Node<'_, '_>, subtype: &str) -> Option<Item> {
     for (name, key) in [("icon", "Name"), ("IT", "IT"), ("mm-font", "MMFont")] {
         if let Some(value) = attribute(name) {
             dict.set(key, name_object(value));
+        }
+    }
+    // The scale of a measurement: only on the shapes that have one, validated, and the dictionary
+    // is built as the program builds its own.
+    if matches!(subtype, "Line" | "PolyLine" | "Polygon")
+        && let Some(scale) = attribute("mm-measure").and_then(crate::pdf::measure::Scale::from_attr)
+    {
+        dict.set("Measure", scale.measure_dict());
+        if attribute("mm-measure-own") == Some("1") {
+            dict.set("MMMeasure", 1_i64);
+            if subtype == "Line" {
+                // What this program writes for a distance (`shape_ap.rs`).
+                dict.set("Cap", true);
+                dict.set("CP", name_object("Inline"));
+            }
         }
     }
     if let Some(&[turn]) = attribute("rotation").and_then(list).as_deref() {

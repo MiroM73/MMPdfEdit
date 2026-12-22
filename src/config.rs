@@ -332,6 +332,8 @@ pub struct Config {
     pub calibrate_window: ToolWindowState,
     /// The unit new measurements are shown in (#125).
     pub measure_unit: crate::pdf::measure::Unit,
+    /// The measuring tools snap to the ends of lines and corners of the page content (#200).
+    pub measure_snap: bool,
     pub crop_window: ToolWindowState,
     /// Header & Footer, Watermark, Bates Numbering (#106): the window, the last settings by
     /// kind and the named presets.
@@ -553,6 +555,7 @@ impl Default for Config {
             number_window: ToolWindowState::default(),
             calibrate_window: ToolWindowState::default(),
             measure_unit: crate::pdf::measure::Unit::default(),
+            measure_snap: true,
             crop_window: ToolWindowState::default(),
             marks_window: ToolWindowState::default(),
             redact_search_window: ToolWindowState::default(),

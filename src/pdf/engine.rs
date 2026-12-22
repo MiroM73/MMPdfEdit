@@ -113,6 +113,7 @@ pub trait RawEngine {
     fn page_text(&mut self, doc: DocId, page: usize, styled: bool) -> Result<PageText, PdfError>;
     fn page_pictures(&mut self, doc: DocId, page: usize) -> Result<Vec<PagePicture>, PdfError>;
     fn page_rules(&mut self, doc: DocId, page: usize) -> Result<Vec<TextRect>, PdfError>;
+    fn page_snap_points(&mut self, doc: DocId, page: usize) -> Result<Vec<(f32, f32)>, PdfError>;
     fn page_styles(&mut self, doc: DocId, page: usize) -> Result<PageStyles, PdfError>;
     fn page_links(&mut self, doc: DocId, page: usize) -> Result<Vec<PageLink>, PdfError>;
     fn annotation_count(&mut self, doc: DocId, page: usize) -> Result<usize, PdfError>;

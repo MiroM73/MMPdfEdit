@@ -95,6 +95,7 @@ impl DocView {
     /// A page looks different now: it is rendered again (the old pictures stand in meanwhile).
     pub fn page_changed(&mut self, page: usize) {
         *self.revisions.entry(page).or_insert(0) += 1;
+        self.edit.snap_page_changed(page);
         self.failed_pages.remove(&page);
         self.links.forget(page);
         self.pane.thumb_failed.remove(&page);

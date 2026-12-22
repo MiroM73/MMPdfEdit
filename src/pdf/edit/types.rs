@@ -374,6 +374,8 @@ pub struct Reorganised {
     pub labels: Vec<String>,
     /// The ranges of those labels (#107), for Number Pages.
     pub label_ranges: Vec<LabelRange>,
+    /// The `/VP` scales of the pages as they are shown now (#200), by page slot.
+    pub viewports: BTreeMap<PageId, Vec<crate::pdf::measure::Viewport>>,
 }
 
 /// What is asked of the worker.

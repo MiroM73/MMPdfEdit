@@ -160,3 +160,14 @@ fn the_content_draws_a_box_and_the_text() {
     resources(&mut res);
     assert!(res.get(b"Font").is_ok());
 }
+
+#[test]
+fn the_group_separator_is_a_no_break_space_of_the_width_of_a_space() {
+    let bytes = winansi("12\u{a0}433.0 mm");
+    assert_eq!(bytes[2], 0xA0);
+    assert_eq!(literal(&bytes[2..3]), "(\\240)");
+    assert_eq!(width_of(0xA0), width_of(b' '));
+    assert!(is_readout("12433.0 mm", "12\u{a0}433.0 mm"));
+    assert!(is_readout("12\u{a0}433.0 mm", "12\u{a0}433.0 mm"));
+    assert!(!is_readout("the wall", "12\u{a0}433.0 mm"));
+}

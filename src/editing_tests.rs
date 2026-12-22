@@ -576,6 +576,8 @@ mod form_tests;
 mod measure_tests;
 #[path = "editing_tests_pages.rs"]
 mod page_tests;
+#[path = "editing_tests_snap.rs"]
+mod snap_tests;
 
 /// #132: a stamp is turned by one change that can be undone and redone; the same angle is none.
 #[test]

@@ -199,6 +199,11 @@ impl App {
                 Response::PageRules { doc, page, result } => {
                     self.word_rules_received(ctx, doc, page, result)
                 }
+                Response::PageSnapPoints { doc, page, result } => {
+                    if let Some(doc) = self.doc_by_id(doc) {
+                        doc.edit.snap_received(page, result.ok());
+                    }
+                }
                 Response::PageLinks { doc, page, result } => {
                     if !self.word_links_received(doc, page, &result) {
                         self.links_received(doc, page, result);

@@ -1900,3 +1900,13 @@ settings.imported = Settings imported: {count} values.
 settings.imported.skipped = {count} values had a wrong type and were left as they were.
 settings.imported.backup = The previous settings were saved as {name} in the settings folder.
 settings.imported.restart = Some settings (for example the single window and the cache sizes) take effect after the next start.
+
+# Measuring: snapping, ratio (#200)
+shapebar.scale_set = Scale…
+shapebar.scale_set_tip = Enter the scale of the page or of the document as a ratio, e.g. 1 : 100.
+shapebar.snap = Snap to lines
+shapebar.snap_tip = The pointer jumps to the ends of lines and the corners of what is drawn on the page. Hold Alt (or Shift) to switch it off for the moment.
+shapebar.calibrate_hint = Drag a line over something of known length, or enter the scale with Scale…
+calibrate.mode_line = Length of the drawn line
+calibrate.mode_ratio = Scale of the drawing
+calibrate.unit = Unit:

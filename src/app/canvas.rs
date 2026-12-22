@@ -204,11 +204,12 @@ pub(in crate::app) fn tool_layer(
     };
     // A document being printed must not change.
     let blocked = locked && tool.changes_document();
-    if tool.wants_hover()
-        && !blocked
-        && let Some(hover) = hover_of(ui, response, pages)
-    {
-        tool.hover(&hover, &mut ctx);
+    if tool.wants_hover() && !blocked {
+        match hover_of(ui, response, pages) {
+            Some(hover) => tool.hover(&hover, &mut ctx),
+            None if !ui.input(|i| i.pointer.any_down()) => tool.hover_gone(&mut ctx),
+            None => {}
+        }
     }
     if !tool.drag_scrolls() && !blocked {
         for event in events {
@@ -418,6 +419,8 @@ fn hover_of(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) ->
     Some(Hover {
         at,
         shift: ui.input(|i| i.modifiers.shift),
+        alt: ui.input(|i| i.modifiers.alt),
+        scale: pages.first().map_or(1.0, |p| p.scale),
     })
 }
 

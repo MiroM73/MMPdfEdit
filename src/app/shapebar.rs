@@ -34,6 +34,52 @@ fn swatch(ui: &mut egui::Ui, color: [u8; 3], current: bool) -> bool {
 }
 
 impl App {
+    /// What the style bars of the four measuring tools share (#125, #200): the unit, the scale
+    /// that applies, the button that opens the window for entering it, and the snapping.
+    fn measure_controls(&mut self, ui: &mut egui::Ui, scale_text: &str) {
+        ui.label(t!("shapebar.unit"));
+        let mut unit = self.cfg.measure_unit;
+        egui::ComboBox::from_id_salt("measure_unit")
+            .width(uizoom::px(ui.ctx(), 56.0))
+            .selected_text(unit.label())
+            .show_ui(ui, |ui| {
+                for u in crate::pdf::measure::Unit::ALL {
+                    ui.selectable_value(&mut unit, u, u.label());
+                }
+            });
+        if unit != self.cfg.measure_unit {
+            self.cfg.measure_unit = unit;
+            self.cfg_dirty = true;
+        }
+        ui.weak(t!("shapebar.scale", scale = scale_text));
+        if ui
+            .button(t!("shapebar.scale_set"))
+            .on_hover_text(t!("shapebar.scale_set_tip"))
+            .clicked()
+        {
+            self.open_scale_window();
+        }
+        let snap = ui
+            .checkbox(&mut self.cfg.measure_snap, t!("shapebar.snap"))
+            .on_hover_text(t!("shapebar.snap_tip"));
+        if snap.changed() {
+            self.cfg_dirty = true;
+        }
+    }
+
+    /// The style bar of the Calibrate tool: the same measuring controls and a hint.
+    pub(in crate::app) fn calibrate_bar(&mut self, ui: &mut egui::Ui) {
+        let scale_text = self
+            .doc()
+            .map(|d| d.edit.scale_at(d.view.current, 0.0, 0.0).ratio_text())
+            .unwrap_or_default();
+        ui.horizontal_wrapped(|ui| {
+            self.measure_controls(ui, &scale_text);
+            ui.separator();
+            ui.weak(t!("shapebar.calibrate_hint"));
+        });
+    }
+
     /// The kind the bar is for, when a shape tool is chosen (and a document is open): that of the
     /// picked shape, else that of the tool.
     pub(in crate::app) fn shape_bar_kind(&self) -> Option<ShapeKind> {
@@ -94,21 +140,7 @@ impl App {
                 });
             if kind.is_measure() {
                 ui.separator();
-                ui.label(t!("shapebar.unit"));
-                let mut unit = self.cfg.measure_unit;
-                egui::ComboBox::from_id_salt("measure_unit")
-                    .width(uizoom::px(ui.ctx(), 56.0))
-                    .selected_text(unit.label())
-                    .show_ui(ui, |ui| {
-                        for u in crate::pdf::measure::Unit::ALL {
-                            ui.selectable_value(&mut unit, u, u.label());
-                        }
-                    });
-                if unit != self.cfg.measure_unit {
-                    self.cfg.measure_unit = unit;
-                    self.cfg_dirty = true;
-                }
-                ui.weak(t!("shapebar.scale", scale = scale_text));
+                self.measure_controls(ui, &scale_text);
             }
             if kind != ShapeKind::Pencil {
                 ui.checkbox(&mut style.dashed, t!("shapebar.dashed"));

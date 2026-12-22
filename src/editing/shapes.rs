@@ -7,7 +7,7 @@ use crate::pdf::PageSize;
 use crate::pdf::annot::{Access, Annot};
 use crate::pdf::edit::AnnotKey;
 use crate::pdf::shape::{Grab, Point, Shape, ShapeKind, ShapeStyle, drawn};
-use crate::pdf::shape_measure::readout;
+use crate::pdf::shape_measure::{is_readout, readout};
 
 /// A shape under the pointer while the button is down.
 #[derive(Clone, Debug)]
@@ -117,6 +117,12 @@ impl DocEdit {
         if kind.is_measure() && !self.measure_may_start() {
             return;
         }
+        // A distance starts at a point of the page content when one is near.
+        let (x, y) = if kind.is_measure() {
+            self.aimed(page, (x, y))
+        } else {
+            (x, y)
+        };
         let style = ShapeStyle {
             fill: style.fill.filter(|_| kind.fills()),
             ..style
@@ -163,6 +169,7 @@ impl DocEdit {
     /// page. `keep`: Shift is held.
     pub fn shape_drag(&mut self, page: usize, x: f32, y: f32, size: PageSize, keep: bool) {
         let size = (size.width, size.height);
+        let (x, y) = self.aimed_drag(page, x, y);
         match &mut self.shaping {
             Some(Shaping::Drawing { kind, from, now }) if now.page == page => match kind {
                 ShapeKind::Pencil => now.extend_stroke((x, y), size),
@@ -178,6 +185,37 @@ impl DocEdit {
                 *now = before.dragged(*grab, x - from.0, y - from.1, size, keep);
             }
             _ => {}
+        }
+    }
+
+    /// Where the pointer is for a drag of a measurement: the end of a new distance, or the handle
+    /// of one that is changed, jumps to a point of the page content within reach (#200). Not the
+    /// moving of the whole shape, nor another shape tool.
+    fn aimed_drag(&mut self, page: usize, x: f32, y: f32) -> (f32, f32) {
+        let target = match &self.shaping {
+            Some(Shaping::Drawing { kind, now, .. }) if kind.is_measure() && now.page == page => {
+                Some(((x, y), None))
+            }
+            Some(Shaping::Changing {
+                grab, from, before, ..
+            }) if before.measure.is_some()
+                && before.page == page
+                && matches!(grab, Grab::From | Grab::To | Grab::Vertex(_)) =>
+            {
+                let handle = before.handles().into_iter().find(|(g, _)| g == grab);
+                handle.map(|(_, h)| ((h.0 + x - from.0, h.1 + y - from.1), Some((h, *from))))
+            }
+            _ => None,
+        };
+        let Some((at, changing)) = target else {
+            self.measure.snap.marker_off();
+            return (x, y);
+        };
+        let aimed = self.aimed(page, at);
+        match changing {
+            // The pointer that would put the handle there.
+            Some((handle, from)) => (from.0 + aimed.0 - handle.0, from.1 + aimed.1 - handle.1),
+            None => aimed,
         }
     }
 
@@ -204,7 +242,7 @@ impl DocEdit {
                 // The comment follows the value while it still is the value; one the user wrote
                 // stays.
                 if let (Some(old), Some(new)) = (readout(&before), readout(&now))
-                    && before.comment == old
+                    && is_readout(&before.comment, &old)
                 {
                     now.comment = new;
                 }

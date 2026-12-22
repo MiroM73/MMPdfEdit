@@ -92,6 +92,12 @@ pub enum Request {
         doc: DocId,
         page: usize,
     },
+    /// The points of a page the measuring tools snap to (#200). Answered with
+    /// [`Response::PageSnapPoints`].
+    PageSnapPoints {
+        doc: DocId,
+        page: usize,
+    },
     /// The links of a page and where they lead (#93).
     PageLinks {
         doc: DocId,
@@ -251,6 +257,7 @@ impl Request {
             | Self::StyledText { doc, .. }
             | Self::PagePictures { doc, .. }
             | Self::PageRules { doc, .. }
+            | Self::PageSnapPoints { doc, .. }
             | Self::PageLinks { doc, .. }
             | Self::PageStyles { doc, .. }
             | Self::PageUrls { doc, .. }
@@ -319,6 +326,12 @@ pub enum Response {
         doc: DocId,
         page: usize,
         result: Result<Vec<super::text::TextRect>, PdfError>,
+    },
+    /// The answer to [`Request::PageSnapPoints`]: points in the space of the page as shown.
+    PageSnapPoints {
+        doc: DocId,
+        page: usize,
+        result: Result<Vec<(f32, f32)>, PdfError>,
     },
     PageLinks {
         doc: DocId,
@@ -438,6 +451,11 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
             result: Err(error),
         }),
         Request::PageRules { doc, page } => Some(Response::PageRules {
+            doc: *doc,
+            page: *page,
+            result: Err(error),
+        }),
+        Request::PageSnapPoints { doc, page } => Some(Response::PageSnapPoints {
             doc: *doc,
             page: *page,
             result: Err(error),

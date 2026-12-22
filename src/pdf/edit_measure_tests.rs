@@ -230,3 +230,93 @@ fn an_edited_measurement_keeps_the_text_the_user_wrote() {
     };
     assert_eq!(r.comment, "my note");
 }
+
+#[test]
+fn measurements_keep_their_scale_through_xfdf() {
+    use crate::pdf::edit::comments_of;
+    use crate::pdf::xfdf;
+    for rotate in [0, 90, 270] {
+        for shape in three(rotate) {
+            let kind = shape.kind();
+            let base = saved(document(1, rotate));
+            let mut s = session(&base, None);
+            s.apply(None, Some(Annot::Shape(shape.clone()))).unwrap();
+            let items = comments_of(&whole(&mut s), None).unwrap();
+            assert_eq!(items.len(), 1);
+            let text = xfdf::write(&items);
+            let own = text.contains("mm-measure-own=\"1\"");
+            assert!(own && text.contains("mm-measure=\""), "{kind:?}: {text}");
+            assert!(text.contains(&scale().to_attr()), "{text}");
+            let read = xfdf::read(text.as_bytes()).unwrap();
+            let mut fresh = session(&base, None);
+            let (applied, report) = fresh.import(&read.items, "");
+            assert_eq!((applied.len(), report.unsupported), (1, 0), "{kind:?}");
+            let shown = fresh.annotations();
+            assert_eq!(shown[0].access, Access::Full, "{kind:?}");
+            let Annot::Shape(back) = &shown[0].annot else {
+                panic!("{kind:?}");
+            };
+            assert_eq!(back.kind(), kind);
+            assert_eq!(back.measure, shape.measure, "{kind:?} {rotate}");
+            assert_eq!(back.comment, shape.comment);
+            assert!(caption(back).is_some());
+        }
+    }
+    // A foreign file is not trusted: a scale out of range or with an unknown unit is dropped.
+    for bad in ["0 mm", "1e30 mm", "NaN mm", "35.2 parsec", "35.2", "-4 mm"] {
+        assert!(
+            crate::pdf::measure::Scale::from_attr(bad).is_none(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn the_viewports_follow_the_turn_and_the_crop_of_the_page() {
+    use crate::pdf::edit::PageOp;
+    let measure = Scale::calibrated(10.0, 1.0, Unit::M)
+        .unwrap()
+        .measure_dict();
+    let vp = dictionary! {
+        "Type" => "Viewport",
+        "BBox" => vec![20.into(), 30.into(), 120.into(), 80.into()],
+        "Measure" => Object::Dictionary(measure),
+    };
+    let mut doc = document(1, 0);
+    let page = doc.page_iter().next().unwrap();
+    doc.get_object_mut(page)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("VP", vec![Object::Dictionary(vp)]);
+    let base = saved(doc);
+    let mut s = session(&base, None);
+    // The crop box of the page is 10 10 290 190: the box is at 10, 110 of the view.
+    let at = |s: &crate::pdf::edit::EditSession| s.viewports()[&0][0].bbox;
+    let b = at(&s);
+    assert!(
+        (b.x0 - 10.0).abs() < 1e-3 && (b.y0 - 110.0).abs() < 1e-3,
+        "{b:?}"
+    );
+    // Turned by a quarter: the box is where the page has it now.
+    let change = s
+        .apply_pages(&PageOp::Rotate {
+            pages: vec![0],
+            quarters: 1,
+        })
+        .unwrap();
+    let b = at(&s);
+    assert!(
+        (b.x0 - 20.0).abs() < 1e-3 && (b.y0 - 10.0).abs() < 1e-3,
+        "{b:?}"
+    );
+    assert!(
+        (b.x1 - 70.0).abs() < 1e-3 && (b.y1 - 110.0).abs() < 1e-3,
+        "{b:?}"
+    );
+    // What the UI gets with the operation, and with its undo.
+    let done = s.reorganised(change.clone());
+    assert_eq!(done.viewports[&0][0].bbox, b);
+    s.apply_pages(&PageOp::Set(change.before)).unwrap();
+    assert!((at(&s).x0 - 10.0).abs() < 1e-3);
+}

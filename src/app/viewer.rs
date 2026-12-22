@@ -258,7 +258,14 @@ impl App {
             action,
         } = merge_frames(frames);
         let pdf = &self.pdf;
+        let snap = self.cfg.measure_snap;
         if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
+            // The points the measuring tools snap to: asked once per page (#200).
+            doc.edit.set_measure_snap(snap);
+            if let Some(page) = doc.edit.snap_wanted() {
+                doc.edit.snap_asked(page);
+                pdf.page_snap_points(doc.id, page);
+            }
             // What is no longer in view is not rendered any more.
             doc.pending.retain(|spec, token| {
                 let keep = wanted.contains(spec);

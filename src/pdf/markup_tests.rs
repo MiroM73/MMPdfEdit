@@ -541,6 +541,9 @@ mod exchange_tests;
 mod measure_tests;
 #[path = "edit_shapes_tests.rs"]
 mod shapes_tests;
+#[cfg(test)]
+#[path = "edit_snap_tests.rs"]
+mod snap_tests;
 #[path = "stamp_turn_tests.rs"]
 mod stamp_turns;
 #[path = "stamp_tests.rs"]
