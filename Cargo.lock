@@ -2233,6 +2233,7 @@ dependencies = [
 name = "mmpdfedit"
 version = "0.16.2"
 dependencies = [
+ "accesskit_windows",
  "arboard",
  "chrono",
  "crc32fast",

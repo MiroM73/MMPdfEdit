@@ -59,6 +59,8 @@ mod viewer;
 mod viewmode;
 mod viewport;
 mod viewstate;
+#[cfg(windows)]
+mod window_access;
 mod zoomparts;
 mod zoomtool;
 

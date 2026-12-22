@@ -71,6 +71,8 @@ windows = { version = "0.62", features = [
 ] }
 # The `#[implement]` macro (the WIA transfer callback, #17) names this crate itself.
 windows-core = "0.62"
+# The controls of the tool windows for screen readers (#144): the crate egui uses for the main window.
+accesskit_windows = "0.35"
 
 [profile.release]
 opt-level = 3

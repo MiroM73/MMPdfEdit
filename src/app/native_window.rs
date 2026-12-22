@@ -29,6 +29,9 @@ pub(in crate::app) struct ToolWindow {
     /// Position and size the native window was opened with. Fixed at its first frame: a builder
     /// that changes between frames moves the open window.
     opened_at: Option<(Option<[f32; 2]>, [f32; 2])>,
+    /// Its controls for screen readers (#144).
+    #[cfg(windows)]
+    access: Option<window_access::WindowAccess>,
 }
 
 impl ToolWindow {
@@ -38,6 +41,8 @@ impl ToolWindow {
             open: false,
             focus: false,
             opened_at: None,
+            #[cfg(windows)]
+            access: None,
         }
     }
 
@@ -54,7 +59,16 @@ impl ToolWindow {
     pub(in crate::app) fn close(&mut self) {
         self.open = false;
         self.focus = false;
+        self.forget_window();
+    }
+
+    /// The native window is gone (closed, or drawn inside the main window from now on).
+    fn forget_window(&mut self) {
         self.opened_at = None;
+        #[cfg(windows)]
+        {
+            self.access = None;
+        }
     }
 
     /// Draws the window when it is open. `state` gets the position and size of a native window;
@@ -73,7 +87,7 @@ impl ToolWindow {
         let close = if native {
             self.show_native(ctx, spec, state, content)
         } else {
-            self.opened_at = None;
+            self.forget_window();
             self.show_embedded(ctx, spec, content)
         };
         if close {
@@ -88,6 +102,8 @@ impl ToolWindow {
         state: &mut ToolWindowState,
         content: impl FnOnce(&mut egui::Ui),
     ) -> bool {
+        #[cfg(windows)]
+        let first = self.opened_at.is_none();
         let (pos, size) = *self.opened_at.get_or_insert_with(|| {
             let size = state
                 .size
@@ -115,8 +131,18 @@ impl ToolWindow {
             self.focus = false;
             ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Focus);
         }
+        // The first frame makes the window, hidden: its controls have to be announced to the system
+        // before it is shown (#144).
+        #[cfg(windows)]
+        let before = first.then(window_access::HiddenWindows::list);
+        #[cfg(windows)]
+        if first {
+            builder = builder.with_visible(false);
+        } else if let Some(access) = &self.access {
+            access.before_frame(ctx, viewport);
+        }
         let mut content = Some(content);
-        ctx.show_viewport_immediate(viewport, builder, |ui, _class| {
+        let close = ctx.show_viewport_immediate(viewport, builder, |ui, _class| {
             let ctx = ui.ctx().clone();
             // A window of its own has its own input: the zoom events of the windows (#176).
             uizoom::take_input(&ctx, native_under(&ctx), true, false);
@@ -140,7 +166,16 @@ impl ToolWindow {
                 state.size = Some(size);
             }
             close_requested || esc
-        })
+        });
+        #[cfg(windows)]
+        if let Some(before) = before {
+            self.access = window_access::WindowAccess::attach(ctx, &before, &spec.title);
+            ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Focus);
+        } else if let Some(access) = &mut self.access {
+            access.after_frame(ctx);
+        }
+        close
     }
 
     fn show_embedded(
