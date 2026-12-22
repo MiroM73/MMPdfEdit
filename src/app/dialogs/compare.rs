@@ -612,17 +612,24 @@ fn row_job(
     font: &egui::FontId,
     cmp: &Comparison,
     at: usize,
+    selected: bool,
 ) -> egui::text::LayoutJob {
     let change = &cmp.changes[at];
-    let format = |color: egui::Color32, strike: bool| egui::TextFormat {
-        font_id: font.clone(),
-        color,
-        strikethrough: if strike {
-            egui::Stroke::new(1.0, color)
-        } else {
-            egui::Stroke::NONE
-        },
-        ..Default::default()
+    // Red and green cannot be read on the selection colour: the selected row has one colour, the
+    // sign and the line through the old text still tell the sides apart.
+    let on_selection = selected.then(|| ui.visuals().selection.stroke.color);
+    let format = |color: egui::Color32, strike: bool| {
+        let color = on_selection.unwrap_or(color);
+        egui::TextFormat {
+            font_id: font.clone(),
+            color,
+            strikethrough: if strike {
+                egui::Stroke::new(1.0, color)
+            } else {
+                egui::Stroke::NONE
+            },
+            ..Default::default()
+        }
     };
     let (strong, _) = kind_colors(change.kind);
     let mut job = egui::text::LayoutJob::default();
@@ -671,7 +678,7 @@ fn list(ui: &mut egui::Ui, done: &Done, selected: Option<usize>, request: &mut O
         done.cmp.changes.len(),
         |ui, range| {
             for at in range {
-                let job = row_job(ui, &font, &done.cmp, at);
+                let job = row_job(ui, &font, &done.cmp, at, selected == Some(at));
                 let button = egui::Button::selectable(selected == Some(at), job)
                     .min_size(egui::vec2(width, height));
                 if ui.add(button).clicked() {
