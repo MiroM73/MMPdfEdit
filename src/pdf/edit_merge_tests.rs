@@ -16,15 +16,15 @@ use crate::pdf::form;
 use crate::pdf::links::{LinkTarget, PageLink};
 use crate::pdf::pdfium::{PdfiumBackend, lock_engine};
 
-fn boxed(x: i64) -> Vec<Object> {
+pub(super) fn boxed(x: i64) -> Vec<Object> {
     vec![x.into(), 10.into(), (x + 8).into(), 18.into()]
 }
 
-fn catalog_of(doc: &Document) -> ObjectId {
+pub(super) fn catalog_of(doc: &Document) -> ObjectId {
     doc.trailer.get(b"Root").unwrap().as_reference().unwrap()
 }
 
-fn set_in_catalog(doc: &mut Document, key: &str, value: impl Into<Object>) {
+pub(super) fn set_in_catalog(doc: &mut Document, key: &str, value: impl Into<Object>) {
     let catalog = catalog_of(doc);
     doc.get_object_mut(catalog)
         .unwrap()
@@ -33,7 +33,7 @@ fn set_in_catalog(doc: &mut Document, key: &str, value: impl Into<Object>) {
         .set(key, value);
 }
 
-fn set_in(doc: &mut Document, id: ObjectId, key: &str, value: impl Into<Object>) {
+pub(super) fn set_in(doc: &mut Document, id: ObjectId, key: &str, value: impl Into<Object>) {
     doc.get_object_mut(id)
         .unwrap()
         .as_dict_mut()
@@ -45,7 +45,7 @@ fn set_in(doc: &mut Document, id: ObjectId, key: &str, value: impl Into<Object>)
 /// 10 `/Dest` to page 3, 20 `/A` GoTo page 3 (with a view), 30 destination by page number, 40 a
 /// name of the name tree, 50 a name of the old `/Dests`, 60 a web address, 70 Launch, 80 to page 2,
 /// 90 no target. Bookmarks: "Web" (red, bold) and "Third" to page 3.
-fn linked() -> Vec<u8> {
+pub(super) fn linked() -> Vec<u8> {
     let mut doc = document(3, 0);
     let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
     let to = |page: usize| Object::Array(vec![pages[page].into(), "Fit".into()]);
@@ -195,7 +195,7 @@ fn links_of(bytes: &[u8]) -> Vec<Vec<String>> {
         .collect()
 }
 
-fn merged_of(sources: &[(&[u8], &[usize])]) -> Vec<u8> {
+pub(super) fn merged_of(sources: &[(&[u8], &[usize])]) -> Vec<u8> {
     let mut merger = Merger::new(true, false);
     for (n, (bytes, pages)) in sources.iter().enumerate() {
         let source = Source::open(bytes, None).unwrap();
@@ -204,7 +204,7 @@ fn merged_of(sources: &[(&[u8], &[usize])]) -> Vec<u8> {
     merger.finish().unwrap()
 }
 
-fn merged_all(files: &[&[u8]]) -> Vec<u8> {
+pub(super) fn merged_all(files: &[&[u8]]) -> Vec<u8> {
     let all: Vec<(&[u8], Vec<usize>)> = files
         .iter()
         .map(|b| (*b, (0..Source::open(b, None).unwrap().count()).collect()))
@@ -215,7 +215,7 @@ fn merged_all(files: &[&[u8]]) -> Vec<u8> {
 
 /// No dangling reference, no object nothing leads to, and `pages` pages in the tree and in the
 /// file. (Streams of object streams are read by lopdf as objects of their own.)
-fn assert_closed(bytes: &[u8], pages: usize) {
+pub(super) fn assert_closed(bytes: &[u8], pages: usize) {
     let doc = Document::load_mem(bytes).unwrap();
     assert_eq!(doc.get_pages().len(), pages);
     let mut seen = HashSet::new();
@@ -405,7 +405,7 @@ fn page_labels_travel_with_the_pages() {
 /// Two pages with a form: text "name" (Ann), check box "agree" (on), radio group "shape" (A on page
 /// 1, B on page 2), "address" with the child "street" (Main), a signed signature field "sig" and an
 /// empty one "sig2" on page 2. `base_font` is the font of `/Helv` in the form's resources.
-fn form_source(base_font: &str) -> Vec<u8> {
+pub(super) fn form_source(base_font: &str) -> Vec<u8> {
     let mut doc = document(2, 0);
     let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
     let font = doc.add_object(dictionary! {

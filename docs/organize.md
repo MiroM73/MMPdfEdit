@@ -136,9 +136,22 @@ The merged file has the pages with their text, pictures, fonts and comments, as 
 - **Page labels** (`i, ii, 1, 2 …`) stay with their pages; a file without labels is numbered by the place of its
   pages in the new file. If no file has labels, the new file has none.
 - **Web-address bookmarks**, with their colour and style (not when *Keep bookmarks* is off).
+- **Layers** (optional content, #203): a page with a hidden layer looks the same after the merge, also when a
+  form field, comment, link or form XObject is hidden. The new file has one list of layers; what a source hides
+  stays hidden and does not hide the layers of other sources. Layers of the same name in two sources stay two
+  layers; a page taken twice shares its layers. The layer list (`/Order`, radio groups, locks, automatic states)
+  is carried; with more than one source each lists under the name of its file.
+- **Attached files** of every source that gives a page, in one list. The same file twice is listed once; another
+  file with a name that is taken becomes `name (2).ext` (case does not count, as on Windows). Only the plain
+  file (name, description, data) is carried, not links to files outside.
+- **Tags**: a tagged source stays tagged for the pages taken. With several sources the new tree has one
+  `/Document` and a `/Part` for each source (or each repeated copy of a page); roles, classes and IDs that two
+  sources use differently are renamed in the later one. The new file is marked as having suspects when a source
+  has no tags.
 
-**Not carried:** the structure tree (tags), attached files, the name tree itself (named destinations),
-JavaScript, XFA forms, optional content (layers) and signatures. The new file has **no password**, also when a
+**Not carried:** the name tree itself (named destinations), JavaScript, calculations, XFA forms, signatures,
+the portfolio view and the other configurations of layers. The text of `/Alt`, `/E` and `/ActualText` is dropped
+from tag elements that lost some of their pages. The new file has **no password**, also when a
 source has one. A file whose permissions do not allow changing its pages can be merged only after its **owner
 password** was entered in its row (*Unlock*, #166).
 

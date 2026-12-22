@@ -43,7 +43,11 @@ mod labels;
 mod links;
 mod marks;
 mod merge;
+mod merge_files;
 mod merge_form;
+mod merge_layers;
+mod merge_tags;
+mod merge_tags_join;
 mod ocrlayer;
 mod optimise;
 mod optimise_images;
@@ -957,6 +961,12 @@ mod outline_tests;
 #[cfg(test)]
 #[path = "edit_link_tests.rs"]
 mod link_tests;
+#[cfg(test)]
+#[path = "edit_merge_carry_tests.rs"]
+mod merge_carry_tests;
+#[cfg(test)]
+#[path = "edit_merge_tags_tests.rs"]
+mod merge_tags_tests;
 #[cfg(test)]
 #[path = "edit_merge_tests.rs"]
 mod merge_tests;

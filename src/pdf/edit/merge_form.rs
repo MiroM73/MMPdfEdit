@@ -13,6 +13,8 @@ use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat};
 
 use super::import::{Copy, ImportSet, shifted_dict};
 use super::info::{decode_text, encode_text};
+use super::merge_layers::LayerPart;
+use super::merge_tags::TagPart;
 use super::outline::DestView;
 use super::outline_io::resolve_dest;
 use crate::pdf::edit_parse as parse;
@@ -27,7 +29,7 @@ const COMPARE_DEPTH: usize = 12;
 
 /// What of a link refers to other objects of its file or runs something: the destination is set
 /// again by the merger, only a plain web address stays as an action.
-const LINK_ONLY_HERE: [&[u8]; 10] = [
+const LINK_ONLY_HERE: [&[u8]; 9] = [
     b"P",
     b"PA",
     b"AA",
@@ -37,11 +39,10 @@ const LINK_ONLY_HERE: [&[u8]; 10] = [
     b"Dest",
     b"Parent",
     b"IRT",
-    b"OC",
 ];
 
 /// What of a field node ties it to its file (the tree is written again, `/A` is cleaned).
-const FIELD_ONLY_HERE: [&[u8]; 10] = [
+const FIELD_ONLY_HERE: [&[u8]; 9] = [
     b"P",
     b"AA",
     b"StructParent",
@@ -49,7 +50,6 @@ const FIELD_ONLY_HERE: [&[u8]; 10] = [
     b"A",
     b"Kids",
     b"IRT",
-    b"OC",
     b"StructParents",
     b"Lock",
 ];
@@ -83,6 +83,8 @@ pub(super) struct LinkedSet {
     pub set: ImportSet,
     pub links: Vec<LinkSlot>,
     pub form: FormPart,
+    pub layers: LayerPart,
+    pub tags: Option<TagPart>,
 }
 
 /// A clean action that opens a web address, if `action` is one.

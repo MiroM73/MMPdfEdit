@@ -1,7 +1,7 @@
 //! Merge Files (#105): the pages of several files put into a new one, with their bookmarks. The
 //! pages are taken as Insert Pages takes them (`Source::take_linked`: comments come along, and for
-//! Merge so do links, form fields, page labels and web bookmarks, #145; structure, attachments,
-//! scripts and optional content do not), one source at a time. Pure.
+//! Merge, so do links, form fields, page labels and web bookmarks, #145, and layers, attachments
+//! and the structure tree, #203; scripts, calculations and XFA do not), one source at a time. Pure.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -9,7 +9,10 @@ use lopdf::{Dictionary, Document, Object, ObjectId, SaveOptions};
 
 use super::import::{shifted, shifted_dict};
 use super::labels::{self, Range, Style};
+use super::merge_files::{self, FileMerge};
 use super::merge_form::{FormMerge, uri_action};
+use super::merge_layers::{self, LayerMerge};
+use super::merge_tags_join::TagMerge;
 use super::outline::{DestView, OutlineNode, OutlineTarget};
 use super::outline_io::{self, BaseItem};
 use super::split::prune;
@@ -31,6 +34,10 @@ pub struct Merger {
     /// The outline: a target's slot is the index of the page in the new file.
     outline: Vec<OutlineNode>,
     form: FormMerge,
+    /// Layers, attachments and the structure tree (#203).
+    layers: LayerMerge,
+    files: FileMerge,
+    tags: TagMerge,
     /// The page labels so far, for the pages so far; `labelled`: a source had some.
     labels: Vec<Range>,
     labelled: bool,
@@ -52,6 +59,9 @@ impl Merger {
             taken: CATALOG.0,
             outline: Vec::new(),
             form: FormMerge::default(),
+            layers: LayerMerge::default(),
+            files: FileMerge::default(),
+            tags: TagMerge::default(),
             labels: Vec::new(),
             labelled: false,
             items: Document::new(),
@@ -75,17 +85,24 @@ impl Merger {
         let mut placed: Vec<HashMap<usize, ObjectId>> = Vec::new();
         let mut first_copy: HashMap<usize, ObjectId> = HashMap::new();
         let mut links = Vec::new();
-        for (run, linked) in taken {
+        // The layers of the earlier runs of this source: a page taken twice shares them.
+        let mut seen_layers = HashMap::new();
+        for (n, (run, linked)) in taken.into_iter().enumerate() {
             let offset = self.taken;
             let set = linked.set;
+            let replace = self
+                .layers
+                .add(linked.layers, offset, &mut seen_layers, n == 0, name);
             for (id, object) in set.objects {
-                self.objects
-                    .insert((id.0 + offset, id.1), shifted(object, offset));
+                let mut object = shifted(object, offset);
+                merge_layers::replaced(&mut object, &replace);
+                self.objects.insert((id.0 + offset, id.1), object);
             }
             let mut here = HashMap::new();
             for (page, &from) in set.pages.into_iter().zip(&run) {
                 let id = (page.id.0 + offset, page.id.1);
                 let mut dict = shifted_dict(page.dict, offset);
+                merge_layers::replaced_dict(&mut dict, &replace);
                 dict.set("Parent", ROOT);
                 self.objects.insert(id, Object::Dictionary(dict));
                 self.pages.push(id);
@@ -98,7 +115,11 @@ impl Merger {
                 links.push((annot, link.page, link.view, placed.len()));
             }
             self.form.add(&mut self.objects, linked.form, offset);
+            self.tags.add(linked.tags, offset);
             placed.push(here);
+        }
+        if !pages.is_empty() {
+            self.files.add(merge_files::read(&source.doc));
         }
         for (annot, page, view, run) in links {
             let target = placed[run].get(&page).or_else(|| first_copy.get(&page));
@@ -204,13 +225,13 @@ impl Merger {
     }
 
     /// The bytes of the new file.
-    pub fn finish(self) -> Result<Vec<u8>, EditError> {
+    pub fn finish(mut self) -> Result<Vec<u8>, EditError> {
         if self.pages.is_empty() {
             return Err(EditError::NoSuchTarget);
         }
         let mut doc = Document::with_version("1.7");
-        doc.objects = self.objects;
-        doc.max_id = self.taken;
+        let mut objects = std::mem::take(&mut self.objects);
+        let mut taken = self.taken;
         let mut root = Dictionary::new();
         root.set("Type", Object::Name(b"Pages".to_vec()));
         root.set(
@@ -221,11 +242,14 @@ impl Merger {
                 .collect::<Vec<_>>(),
         );
         root.set("Count", self.pages.len() as i64);
-        doc.objects.insert(ROOT, Object::Dictionary(root));
+        objects.insert(ROOT, Object::Dictionary(root));
         let mut catalog = Dictionary::new();
         catalog.set("Type", Object::Name(b"Catalog".to_vec()));
         catalog.set("Pages", ROOT);
         let pages = &self.pages;
+        // The outline is written into a document of its own, then its objects join the others.
+        doc.objects = objects;
+        doc.max_id = taken;
         outline_io::write(
             &mut doc,
             &self.items,
@@ -247,6 +271,17 @@ impl Merger {
                 catalog.set("PageLabels", labels::write(&ranges));
             }
         }
+        let mut objects = std::mem::take(&mut doc.objects);
+        taken = taken.max(doc.max_id);
+        if let Some(properties) = self.layers.properties() {
+            catalog.set("OCProperties", properties);
+        }
+        if let Some(embedded) = self.files.write(&mut taken, &mut objects) {
+            catalog.set("Names", embedded);
+        }
+        self.tags.finish(&mut objects, &mut taken, &mut catalog);
+        doc.objects = objects;
+        doc.max_id = taken;
         doc.objects.insert(CATALOG, Object::Dictionary(catalog));
         doc.trailer.set("Root", CATALOG);
         // What a resource shared by two sources leaves behind.

@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use lopdf::{Dictionary, Object, ObjectId};
 
 use super::merge_form::{LinkedSet, Linker};
+use super::merge_layers;
+use super::merge_tags;
 use super::pages::inherited_raw;
 use super::{EditError, read_document};
 use crate::pdf::annot::{PageGeometry, Rotation, UserRect};
@@ -187,7 +189,7 @@ impl Source {
 
     /// The pages `pages` (0-based, in this order).
     pub fn take(&self, pages: &[usize]) -> Result<ImportSet, EditError> {
-        self.take_inner(pages, None)
+        Ok(self.take_inner(pages, None)?.0)
     }
 
     /// [`Source::take`] for Merge Files (#145): links to the pages in `all`, web links, form fields
@@ -198,20 +200,27 @@ impl Source {
         all: &HashSet<usize>,
     ) -> Result<LinkedSet, EditError> {
         let mut linker = Linker::new(&self.doc, all);
-        let set = self.take_inner(pages, Some(&mut linker))?;
+        let (set, carried) = self.take_inner(pages, Some(&mut linker))?;
         let (links, form) = linker.into_parts();
-        Ok(LinkedSet { set, links, form })
+        Ok(LinkedSet {
+            set,
+            links,
+            form,
+            layers: carried.layers,
+            tags: carried.tags,
+        })
     }
 
     fn take_inner(
         &self,
         pages: &[usize],
         mut linker: Option<&mut Linker<'_>>,
-    ) -> Result<ImportSet, EditError> {
+    ) -> Result<(ImportSet, Carried), EditError> {
         let doc = &self.doc;
         let ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
         let mut copy = Copy::default();
         let mut out = Vec::new();
+        let mut run_pages: HashMap<ObjectId, ObjectId> = HashMap::new();
         for &page in pages {
             let id = *ids.get(page).ok_or(EditError::NoSuchTarget)?;
             let own = doc
@@ -229,21 +238,52 @@ impl Source {
                 linker.page_done(new);
             }
             let dict = copy.rewrite_dict(doc, dict);
+            run_pages.insert(id, new);
             out.push(ImportedPage {
                 id: new,
                 dict,
                 geometry,
             });
         }
+        let mut carried = Carried::default();
         if let Some(linker) = linker {
             linker.finish(&mut copy);
+            copy.finish(doc);
+            // The tags need to know which objects came along, the layers which layers did.
+            carried.tags = merge_tags::read(doc, &mut copy, &run_pages);
+            copy.finish(doc);
+            carried.layers = merge_layers::read(doc, &copy);
+            strip_structure_keys(&mut copy.objects);
+        } else {
+            copy.finish(doc);
         }
-        copy.finish(doc);
-        Ok(ImportSet {
+        let set = ImportSet {
             size: copy.next - 1,
             objects: copy.objects,
             pages: out,
-        })
+        };
+        Ok((set, carried))
+    }
+}
+
+/// What Merge Files carries besides the pages: layers and tags (`merge_layers.rs`, `merge_tags.rs`).
+#[derive(Default)]
+struct Carried {
+    layers: merge_layers::LayerPart,
+    tags: Option<merge_tags::TagPart>,
+}
+
+/// The numbers into the parent tree of the old file that copied objects (form and image XObjects,
+/// annotations) still have: the merger numbers them anew.
+fn strip_structure_keys(objects: &mut BTreeMap<ObjectId, Object>) {
+    for object in objects.values_mut() {
+        let dict = match object {
+            Object::Dictionary(d) => d,
+            Object::Stream(s) => &mut s.dict,
+            _ => continue,
+        };
+        dict.remove(b"StructParents");
+        dict.remove(b"StructParent");
     }
 }
 
@@ -313,6 +353,13 @@ fn carried_annotations(
                 _ => None,
             };
             if let Some(carried) = carried {
+                // A link is numbered by the linker; the tags want to find it by its old number.
+                if let (b"Link", Some(Object::Reference(named)), Ok(old)) =
+                    (kind, carried.as_ref(), object.as_reference())
+                    && let Some(&new) = copy.map.get(named)
+                {
+                    copy.annots.insert(old, new);
+                }
                 out.extend(carried);
                 continue;
             }
@@ -345,6 +392,10 @@ pub(super) struct Copy {
     pub(super) objects: BTreeMap<ObjectId, Object>,
     /// The annotations that go along as objects of their own.
     carried: HashSet<ObjectId>,
+    /// Links: the number in the source → the number here (the page names them by another one).
+    pub(super) annots: HashMap<ObjectId, ObjectId>,
+    /// Objects of the source that must not be numbered (the old structure tree): null instead.
+    pub(super) blocked: HashSet<ObjectId>,
 }
 
 impl Copy {
@@ -359,6 +410,9 @@ impl Copy {
     fn number(&mut self, doc: &lopdf::Document, old: ObjectId) -> Object {
         if let Some(&new) = self.map.get(&old) {
             return Object::Reference(new);
+        }
+        if self.blocked.contains(&old) {
+            return Object::Null;
         }
         // What leads back into the page tree would carry the whole file along.
         let leads_to_pages = doc
