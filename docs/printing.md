@@ -21,6 +21,11 @@ Home → **Print…** (Ctrl+P) prints the active document. Windows only (the com
   creates will carry it).
 - **Turn pages to the paper orientation** – a landscape page on portrait paper (and the other way) is turned.
 
+**Comment → Print Summary…** (#136) opens this window for the list of the comments of the document (made in
+memory, never written to a file; see [Comments](comments.md#summary-export-import-flatten)). The window says so in
+its title and its first line; the *Current page* choice and *Print annotations* are not offered for it, and the page
+count is that of the summary.
+
 While the job runs the status bar shows *Printing page n of N* with **Cancel printing**; the document stays usable
 and cancelling removes the job from the print queue.
 

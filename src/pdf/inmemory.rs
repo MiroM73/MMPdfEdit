@@ -160,6 +160,11 @@ pub struct InMemory {
 }
 
 impl InMemory {
+    /// The id the engine knows the file by (for a print job, #136).
+    pub fn id(&self) -> DocId {
+        self.doc
+    }
+
     pub fn text(&self, page: usize, cancel: &CancelToken) -> Result<PageText, PdfError> {
         self.engine.text(self.doc, page, cancel)
     }

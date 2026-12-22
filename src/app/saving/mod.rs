@@ -6,9 +6,12 @@
 mod closing;
 mod copies;
 mod marked;
+mod summary;
 use copies::{start_cleaning, start_splitting};
 pub(in crate::app) use marked::MarkedCopy;
 use marked::start_marking;
+pub(in crate::app) use summary::SummaryRun;
+use summary::start_summary;
 
 use crate::app::comment_files::{CopyOutput, comment_file};
 use std::collections::HashSet;
@@ -59,6 +62,8 @@ struct Derive {
     optimise: Option<Arc<OptimiseProgress>>,
     /// The copy is the document with the comments of a comparison (Compare Documents, #202).
     marked: Option<Arc<MarkedCopy>>,
+    /// The copy is the comment summary as a PDF in memory that goes to the Print window (#136).
+    summary: Option<Arc<SummaryRun>>,
 }
 
 /// What is done with a copy once it is written.
@@ -90,6 +95,8 @@ enum CopyFailure {
     Split(usize, String),
     /// The form data of a document without form fields (#123).
     NoFields,
+    /// The summary of a document without comments (#136).
+    NoComments,
 }
 
 enum Stage {
@@ -374,8 +381,20 @@ impl App {
             .as_ref()
             .is_some_and(|d| matches!(d.output, CopyOutput::Pdf { flatten } if flatten.form))
             .then(|| (self.typing.list().to_vec(), self.cfg.type_font.clone()));
+        // What the summary of the comments is set in (#136).
+        let summary_font = self.saving.jobs[at]
+            .derive
+            .as_ref()
+            .is_some_and(|d| d.summary.is_some())
+            .then(|| (self.typing.list().to_vec(), self.cfg.type_font.clone()));
+        let engine = self.pdf.engine();
         let job = &mut self.saving.jobs[at];
         if let Some(derive) = &job.derive {
+            if let (Some(run), Some(font)) = (&derive.summary, summary_font) {
+                let (rx, answer) = start_summary(ctx, snapshot, run.clone(), engine, font);
+                job.stage = Stage::Cleaning(rx, answer);
+                return;
+            }
             if let Some(marked) = &derive.marked {
                 // The comments are positions in the revision that was compared.
                 if marked.revision != revision {

@@ -18,14 +18,26 @@ impl App {
     pub(in crate::app) fn print_window(&mut self, ctx: &egui::Context) {
         let native = self.cfg.separate_windows && !ctx.embed_viewports();
         let spec = ToolSpec {
-            title: t!("print.title"),
+            title: if self.print_summary.is_some() {
+                t!("print.summary.title")
+            } else {
+                t!("print.title")
+            },
             default_size: [520.0, 400.0],
             min_size: [440.0, 340.0],
             on_top: false,
         };
-        let (page_count, current) = self
-            .doc()
-            .map_or((0, 0), |d| (d.pages.len(), d.view.current));
+        // The comment summary is a file of its own (#136): its pages, not those of the tab.
+        let summary = self
+            .print_summary
+            .as_ref()
+            .map(|s| (s.file.pages, s.name.clone()));
+        let (page_count, current) = match &summary {
+            Some((pages, _)) => (*pages, 0),
+            None => self
+                .doc()
+                .map_or((0, 0), |d| (d.pages.len(), d.view.current)),
+        };
         let mut window = std::mem::replace(&mut self.print_win, ToolWindow::new("print"));
         let mut state = std::mem::take(&mut self.cfg.print_window);
         let before = state.clone();
@@ -39,9 +51,14 @@ impl App {
         let mut request = None;
         let cfg = &mut self.cfg;
         window.show(ctx, native, &spec, &mut state, |ui| {
-            request = print_ui(ui, &mut dlg, cfg, page_count, current);
+            request = print_ui(ui, &mut dlg, cfg, page_count, current, summary.as_ref());
         });
         self.print_win = window;
+        // Closed without printing (Cancel, Esc or the cross): the summary is not needed any more.
+        // A running job keeps it until it ends.
+        if !self.print_win.is_open() && self.print_job.is_none() {
+            self.print_summary = None;
+        }
         if state != before {
             self.cfg_dirty = true;
         }
@@ -57,7 +74,9 @@ impl App {
             Some(Request::Print) => {
                 let pages = match dlg.range {
                     RangeKind::All => Ok((0..page_count).collect()),
-                    RangeKind::Current => Ok(vec![current]),
+                    // The summary has no current page: the choice is not offered.
+                    RangeKind::Current if summary.is_none() => Ok(vec![current]),
+                    RangeKind::Current => Ok((0..page_count).collect()),
                     RangeKind::Custom => parse_range(&dlg.range_text, page_count),
                 };
                 match pages {
@@ -70,7 +89,12 @@ impl App {
                     Err(e) => dlg.error = Some(range_error(&e)),
                 }
             }
-            Some(Request::Close) => self.print_win.close(),
+            Some(Request::Close) => {
+                self.print_win.close();
+                if self.print_job.is_none() {
+                    self.print_summary = None;
+                }
+            }
             None => {}
         }
         self.print_dlg = dlg;
@@ -115,8 +139,13 @@ fn print_ui(
     cfg: &mut Config,
     page_count: usize,
     current: usize,
+    summary: Option<&(usize, String)>,
 ) -> Option<Request> {
     let mut request = None;
+    if let Some((_, name)) = summary {
+        ui.label(t!("print.summary.about", name = name));
+        ui.add_space(6.0);
+    }
     egui::Grid::new("print_grid")
         .num_columns(2)
         .spacing([14.0, 10.0])
@@ -174,11 +203,13 @@ fn print_ui(
                     RangeKind::All,
                     t!("print.range.all", count = page_count),
                 );
-                ui.radio_value(
-                    &mut dlg.range,
-                    RangeKind::Current,
-                    t!("print.range.current", page = current + 1),
-                );
+                if summary.is_none() {
+                    ui.radio_value(
+                        &mut dlg.range,
+                        RangeKind::Current,
+                        t!("print.range.current", page = current + 1),
+                    );
+                }
                 ui.horizontal(|ui| {
                     ui.radio_value(&mut dlg.range, RangeKind::Custom, t!("print.range.custom"));
                     let edit = ui.add(
@@ -215,8 +246,10 @@ fn print_ui(
 
             ui.label("");
             ui.vertical(|ui| {
-                ui.checkbox(&mut cfg.print_annotations, t!("print.annotations"))
-                    .on_hover_text(t!("print.annotations.hint"));
+                if summary.is_none() {
+                    ui.checkbox(&mut cfg.print_annotations, t!("print.annotations"))
+                        .on_hover_text(t!("print.annotations.hint"));
+                }
                 ui.checkbox(&mut cfg.print_auto_rotate, t!("print.auto_rotate"));
             });
             ui.end_row();

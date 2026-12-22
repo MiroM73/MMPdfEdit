@@ -110,6 +110,8 @@ pub enum Action {
     ImportComments,
     ExportComments,
     SummariseComments,
+    /// The summary of the comments through the Print window (#136).
+    PrintSummary,
     FlattenComments,
     /// The Form tab (#123): the data of the form as a file, Reset, Flatten, required fields.
     ExportFormData,

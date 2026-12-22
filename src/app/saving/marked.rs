@@ -127,6 +127,7 @@ impl App {
                 split: None,
                 optimise: None,
                 marked: Some(Arc::new(marked)),
+                summary: None,
             }),
         });
         self.info(t!("copy.working"));

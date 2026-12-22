@@ -598,19 +598,21 @@ pub fn read(bytes: &[u8]) -> Result<Read, XfdfError> {
     Ok(out)
 }
 
-/// One comment of a summary.
-struct Entry {
-    page: usize,
-    kind: &'static str,
-    author: String,
-    text: String,
+/// One comment of a summary (the text and HTML files here and the printed PDF of
+/// `summary_pdf.rs` all list the same entries).
+pub struct Entry {
+    /// 0-based.
+    pub page: usize,
+    pub kind: &'static str,
+    pub author: String,
+    pub text: String,
     /// `text` is the review state: a reply that only sets it.
-    state_only: bool,
-    reply: bool,
+    pub state_only: bool,
+    pub reply: bool,
 }
 
 /// The text of an entry as a summary shows it.
-fn shown(e: &Entry, labels: &Labels) -> String {
+pub fn shown(e: &Entry, labels: &Labels) -> String {
     if e.state_only {
         (labels.word)(&e.text)
     } else {
@@ -618,7 +620,7 @@ fn shown(e: &Entry, labels: &Labels) -> String {
     }
 }
 
-fn entries(items: &[Item]) -> Vec<Entry> {
+pub fn entries(items: &[Item]) -> Vec<Entry> {
     let doc = Document::new();
     items
         .iter()

@@ -205,6 +205,8 @@ pub struct App {
     trashing: Vec<(DocId, PathBuf)>,
     print_dlg: printing::PrintDialog,
     print_job: Option<printing::PrintJob>,
+    /// The comment summary the Print window is about, a file in memory (#136).
+    print_summary: Option<printing::SummaryDoc>,
     /// The document whose comments are being read for the Comments pane (one at a time).
     listing: Option<DocId>,
     next_print: crate::pdf::PrintId,
@@ -399,6 +401,7 @@ impl App {
             trashing: Vec::new(),
             print_dlg: printing::PrintDialog::default(),
             print_job: None,
+            print_summary: None,
             listing: None,
             next_print: 1,
             update: dialogs::UpdateState::default(),

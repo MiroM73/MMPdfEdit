@@ -215,3 +215,83 @@ fn prints_with_a_devmode_from_the_driver() {
         "landscape was not applied: {page:?}"
     );
 }
+
+/// A document that is only in memory prints like one from a file (#136: the comment summary is
+/// made in memory and printed from there). Three pages of a summary go through "Microsoft Print
+/// to PDF" into a temp file; closing the document ends what belongs to it. Skipped without the
+/// driver or `pdfium.dll`.
+#[cfg(windows)]
+#[test]
+fn a_document_in_memory_prints_through_the_print_driver() {
+    use crate::pdf::xfdf::{Entry, Labels};
+    use crate::print::{PrintSettings, Scaling};
+    use crate::summary_pdf::{Words, fallback_font, from_entries};
+    const DRIVER: &str = "Microsoft Print to PDF";
+    let _engine = lock_engine();
+    let out = TempPdf::new("print-memory-out");
+    let Ok(mut backend) = PdfiumBackend::load() else {
+        return;
+    };
+    if !crate::pdf::winprint::list_printers()
+        .iter()
+        .any(|p| p == DRIVER)
+    {
+        eprintln!("skipped, no {DRIVER}");
+        return;
+    }
+    let labels = Labels {
+        title: "Comments".into(),
+        page: "Page".into(),
+        word: str::to_owned,
+    };
+    let words = Words {
+        labels: &labels,
+        document: "a.pdf",
+        footer: |page, pages| format!("{page} / {pages}"),
+    };
+    let text = (0..150)
+        .map(|n| format!("line {n}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let entries = [Entry {
+        page: 0,
+        kind: "text",
+        author: "Ján".into(),
+        text,
+        state_only: false,
+        reply: false,
+    }];
+    let made = from_entries(&entries, &words, &fallback_font().unwrap()).unwrap();
+    assert!(made.pages >= 3);
+    let id = 1 << 48;
+    let pages = backend
+        .open_memory(id, &std::sync::Arc::new(made.bytes), None)
+        .unwrap();
+    assert_eq!(pages, made.pages);
+    let settings = PrintSettings {
+        printer: DRIVER.into(),
+        devmode: Vec::new(),
+        scaling: Scaling::Fit,
+        annotations: false,
+        auto_rotate: true,
+        job_name: "MM PdfEdit test".into(),
+        output: Some(out.to_path_buf()),
+    };
+    backend.print_start_threaded(11, id, &settings).unwrap();
+    for page in 0..pages {
+        backend.print_page(11, page).unwrap();
+    }
+    backend.print_end(11).unwrap();
+    assert!(backend.prints.is_empty());
+    let info = backend.open(2, &out, None).unwrap();
+    assert_eq!(info.pages.len(), pages);
+    // A job that is running when the document is closed is dropped with it.
+    let closed = TempPdf::new("print-memory-closed");
+    let settings = PrintSettings {
+        output: Some(closed.to_path_buf()),
+        ..settings
+    };
+    backend.print_start_threaded(12, id, &settings).unwrap();
+    backend.close(id);
+    assert!(backend.prints.is_empty());
+}

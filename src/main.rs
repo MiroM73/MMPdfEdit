@@ -72,6 +72,7 @@ mod sigverify;
 mod sigverify_win;
 mod splitmerge;
 mod splitview;
+mod summary_pdf;
 mod textflow;
 mod textflow_edges;
 mod textflow_order;

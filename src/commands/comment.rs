@@ -268,6 +268,17 @@ pub(super) const COMMENT: &[Command] = &[
         Action::SummariseComments,
     ),
     cmd(
+        "comments.print_summary",
+        "comments.print_summary",
+        "print",
+        Tab::Comment,
+        "group.manage",
+        None,
+        can_print,
+        None,
+        Action::PrintSummary,
+    ),
+    cmd(
         "comments.flatten",
         "comments.flatten",
         "flatten",

@@ -5,6 +5,7 @@
 
 use crate::app::*;
 use crate::pdf::PrintId;
+use crate::pdf::inmemory::InMemory;
 use crate::pdf::winprint;
 use crate::print::{PrintSettings, RangeKind};
 
@@ -23,6 +24,16 @@ pub(in crate::app) struct PrintDialog {
     /// The property box of the driver is open on a thread of its own (it blocks its thread, and
     /// the window must keep painting): the printer it was opened for and the answer to wait for.
     pub properties: Option<(String, std::sync::mpsc::Receiver<Option<Vec<u8>>>)>,
+}
+
+/// The comment summary the Print window is about (#136): a file in memory that the engine has open
+/// under an id of its own. It does not depend on any tab. Dropping it closes the file, which
+/// happens when the job ends, when the window is closed without printing, when the window is
+/// opened for something else, and with the program.
+pub(in crate::app) struct SummaryDoc {
+    pub file: InMemory,
+    /// The name of the document the comments are from.
+    pub name: String,
 }
 
 /// The running print job.
@@ -58,6 +69,23 @@ impl App {
             self.info(t!("print.busy"));
             return;
         }
+        self.show_print_dialog(None);
+    }
+
+    /// The Print window for the comment summary that was made (#136).
+    pub(in crate::app) fn open_summary_print(&mut self, file: InMemory, name: String) {
+        if self.print_job.is_some() {
+            // Dropping `file` closes it.
+            self.info(t!("print.busy"));
+            return;
+        }
+        self.show_print_dialog(Some(SummaryDoc { file, name }));
+    }
+
+    /// Opens the window for the active document, or for `summary`. What an earlier summary held
+    /// is closed.
+    fn show_print_dialog(&mut self, summary: Option<SummaryDoc>) {
+        self.print_summary = summary;
         let printers = winprint::list_printers();
         let wanted = [
             self.cfg.print_printer.clone(),
@@ -79,20 +107,27 @@ impl App {
 
     /// Starts the job for `pages` (0-based, in print order) of the active document.
     pub(in crate::app) fn start_print(&mut self, pages: &[usize]) {
-        let Some(tab) = self.tabs.get(self.active) else {
-            return;
-        };
-        let Some(doc) = tab.doc.as_ref().map(|d| d.id) else {
-            return;
+        // The summary is a file of its own; otherwise the document of the active tab.
+        let (doc, job_name, annotations) = match &self.print_summary {
+            Some(s) => (s.file.id(), t!("print.summary.job", name = s.name), false),
+            None => {
+                let Some(tab) = self.tabs.get(self.active) else {
+                    return;
+                };
+                let Some(doc) = tab.doc.as_ref().map(|d| d.id) else {
+                    return;
+                };
+                (doc, tab.name(), self.cfg.print_annotations)
+            }
         };
         let dlg = &self.print_dlg;
         let settings = PrintSettings {
             printer: dlg.printer.clone(),
             devmode: dlg.devmode.clone(),
             scaling: self.cfg.print_scaling,
-            annotations: self.cfg.print_annotations,
+            annotations,
             auto_rotate: self.cfg.print_auto_rotate,
-            job_name: tab.name(),
+            job_name,
             output: None,
         };
         let sequence = crate::print::print_sequence(pages, dlg.copies, self.cfg.print_collate);
@@ -119,6 +154,7 @@ impl App {
     pub(in crate::app) fn cancel_print(&mut self) {
         if let Some(job) = self.print_job.take() {
             self.pdf.print_abort(job.id);
+            self.print_summary = None;
             self.info(t!("print.cancelled"));
         }
     }
@@ -136,6 +172,7 @@ impl App {
     fn print_failed(&mut self, id: PrintId, error: PdfError) {
         self.pdf.print_abort(id);
         self.print_job = None;
+        self.print_summary = None;
         if error != PdfError::Cancelled {
             crate::diag::warn("print", format!("job failed: {error}"));
         }
@@ -175,6 +212,7 @@ impl App {
         let Some(job) = self.print_job.take_if(|j| j.id == id) else {
             return;
         };
+        self.print_summary = None;
         match result {
             Ok(()) => self.info(t!(
                 "print.done",

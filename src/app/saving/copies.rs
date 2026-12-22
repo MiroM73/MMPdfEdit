@@ -216,6 +216,11 @@ impl App {
             }
         }
         for (job, result) in done {
+            // The summary of the comments goes to the Print window, not to a file (#136).
+            if let Some(run) = job.derive.as_ref().and_then(|d| d.summary.clone()) {
+                self.summary_made(&run, result);
+                continue;
+            }
             // The password of the owner was wrong: the window of #19 asks again.
             if let Err(CopyFailure::Clean(
                 error @ (EditError::OwnerPassword | EditError::OwnerRequired),
@@ -260,6 +265,7 @@ impl App {
                 ),
                 Err(CopyFailure::Cancelled) => t!("copy.cancelled"),
                 Err(CopyFailure::NoFields) => t!("form.error.no_fields"),
+                Err(CopyFailure::NoComments) => t!("comments.none"),
                 Err(CopyFailure::Clean(EditError::NoLook(count))) => {
                     t!("flatten.form.no_look", count = count)
                 }
@@ -432,6 +438,7 @@ impl App {
             split: None,
             optimise: None,
             marked: None,
+            summary: None,
         };
         self.queue_copy(id, target, derive);
         true
@@ -439,7 +446,7 @@ impl App {
 
     /// The active document and its file, when a copy can be started now (told in the status bar
     /// otherwise).
-    fn copy_source(&mut self) -> Option<(DocId, PathBuf)> {
+    pub(super) fn copy_source(&mut self) -> Option<(DocId, PathBuf)> {
         self.finish_typing();
         let tab = self.tabs.get(self.active)?;
         let doc = tab.doc.as_ref()?;
@@ -483,6 +490,7 @@ impl App {
             split: None,
             optimise: None,
             marked: None,
+            summary: None,
         };
         self.queue_copy(id, target, derive);
         true
@@ -524,6 +532,7 @@ impl App {
                 }),
                 optimise: None,
                 marked: None,
+                summary: None,
             }),
         });
         Some((id, progress))

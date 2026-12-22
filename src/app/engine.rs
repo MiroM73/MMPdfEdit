@@ -105,6 +105,7 @@ impl App {
             Action::ImportComments => self.import_comments(ctx),
             Action::ExportComments => self.comment_copy(CopyOutput::Xfdf),
             Action::SummariseComments => self.comment_copy(CopyOutput::Summary),
+            Action::PrintSummary => self.print_comment_summary(),
             Action::FlattenComments => self.comment_copy(CopyOutput::Pdf {
                 flatten: Flatten::COMMENTS,
             }),

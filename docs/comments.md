@@ -159,7 +159,17 @@ the filter.
 Comment → **Manage**:
 
 - **Summary…** saves the list of the comments (page, kind, author, text) as a `.txt` or, chosen by the file
-  name, an `.html` page. Printing it from the program is not there yet (#136).
+  name, an `.html` page.
+- **Print Summary…** prints the same list from the program (#136), in the same Print window as a document
+  (Windows only, and only when the document may be printed). The list is made from the document with its changes
+  that are not saved yet, as an A4 document of its own: the title and the name of the document, a *Page N*
+  heading for every page that has comments, per comment its kind, author and text (replies set in, review
+  states as words), and *page / pages* at the foot. A heading never stays alone at the end of a page, a comment's
+  first line of text stays with its header, and a long comment goes on over the pages. The text is set in the
+  font of *Typewriter* (else a font that comes with the program), so letters like `ť ľ č` print; a character the
+  font lacks prints as `?`. The window shows that it is the summary: *Current page* and *Print annotations* are
+  not offered. A document without comments says so and opens no window. The summary is independent of the
+  tab: it can be closed or changed while the window is open.
 - **Export…** saves the comments as **XFDF**, the exchange format of other PDF programs, with the changes not
   saved yet.
 - **Import…** adds the comments of an XFDF file to the document as **one Undo step**. A comment with a name

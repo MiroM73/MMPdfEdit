@@ -140,8 +140,10 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
                 None
             }
         }
-        Action::Print if !windows => Some("tabmenu.windows_only"),
-        Action::Print if s.has_document && s.print_denied => Some("print.err.denied"),
+        Action::Print | Action::PrintSummary if !windows => Some("tabmenu.windows_only"),
+        Action::Print | Action::PrintSummary if s.has_document && s.print_denied => {
+            Some("print.err.denied")
+        }
         Action::ExportImages | Action::SnapshotTool if s.has_document && s.copy_denied => {
             Some("convert.err.denied")
         }

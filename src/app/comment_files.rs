@@ -52,6 +52,15 @@ fn word(name: &str) -> String {
     crate::i18n::tr(key)
 }
 
+/// The words of the summary in the language of the program.
+pub(in crate::app) fn summary_labels() -> xfdf::Labels {
+    xfdf::Labels {
+        title: t!("summary.title"),
+        page: t!("summary.page"),
+        word,
+    }
+}
+
 /// The comments of the document as the file of `output` (not a PDF).
 pub(in crate::app) fn comment_file(
     bytes: &[u8],
@@ -63,11 +72,7 @@ pub(in crate::app) fn comment_file(
     if output == CopyOutput::Xfdf {
         return Ok(xfdf::write(&items).into_bytes());
     }
-    let labels = xfdf::Labels {
-        title: t!("summary.title"),
-        page: t!("summary.page"),
-        word,
-    };
+    let labels = summary_labels();
     let html = target
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
