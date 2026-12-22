@@ -1,4 +1,4 @@
-# Command line and file associationXX
+# Command line and file association
 ```
 mmpdfedit [OPTIONS] [FILE]...
 ```
