@@ -1896,8 +1896,8 @@ settings.backup_failed = The present settings could not be saved first ({error})
 settings.err.too_large = The file is larger than 1 MB, so it is not a settings file. Nothing was changed.
 settings.err.not_json = The file is not a valid settings file. Nothing was changed.
 settings.err.foreign = The file is not a settings file of MM PdfEdit. Nothing was changed.
-settings.imported = Settings imported: {count} values.
-settings.imported.skipped = {count} values had a wrong type and were left as they were.
+settings.imported = Settings imported (values: {count}).
+settings.imported.skipped = Values of a wrong type, left as they were: {count}.
 settings.imported.backup = The previous settings were saved as {name} in the settings folder.
 settings.imported.restart = Some settings (for example the single window and the cache sizes) take effect after the next start.
 
