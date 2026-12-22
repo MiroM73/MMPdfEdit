@@ -42,6 +42,55 @@ enum Job {
     Done(Done),
 }
 
+/// Signing jobs whose window is gone (closed, another tab, the command chosen again). Each has its
+/// cancel flag set; the thread may still be past its last check, and then the signed file is
+/// written: the user is told about it instead of finding a file nobody mentioned (#189).
+#[derive(Default)]
+pub(in crate::app) struct Leftovers(Vec<Receiver<Result<Done, Failure>>>);
+
+impl Leftovers {
+    /// Takes over the running job of a dialog that goes away.
+    fn adopt(&mut self, job: Job) {
+        if let Job::Running(rx, cancel) = job {
+            cancel.store(true, Ordering::Relaxed);
+            self.0.push(rx);
+        }
+    }
+
+    pub(in crate::app) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// What the finished jobs have to say; they are forgotten. A cancelled job and the other
+    /// failures are silent: the user gave up and nothing was written. The exception is a failure
+    /// of the writer: it can leave the signed bytes in a temporary file next to the target (the
+    /// old target is gone then, `save::Stranded`), so the user is told.
+    fn poll(&mut self) -> Vec<Outcome> {
+        let mut said = Vec::new();
+        self.0.retain(|rx| match rx.try_recv() {
+            Ok(Ok(done)) => {
+                said.push(Outcome::Written(done.path));
+                false
+            }
+            Ok(Err(Failure::Write(e))) => {
+                said.push(Outcome::WriteFailed(e));
+                false
+            }
+            Ok(Err(_)) | Err(TryRecvError::Disconnected) => false,
+            Err(TryRecvError::Empty) => true,
+        });
+        said
+    }
+}
+
+/// What a job without a window reports.
+#[derive(Debug, PartialEq)]
+enum Outcome {
+    /// The signed file was written before the cancel was seen.
+    Written(std::path::PathBuf),
+    WriteFailed(String),
+}
+
 #[derive(Default)]
 pub(in crate::app) struct SignDialog {
     doc: Option<DocId>,
@@ -122,16 +171,40 @@ impl App {
     /// Protect → Sign Document…
     pub(in crate::app) fn open_sign_dialog(&mut self) {
         self.finish_typing();
+        // The window is open for this document with a job running: nothing to start over.
+        if self.sign_win.is_open()
+            && self.sign_dlg.doc.is_some()
+            && self.sign_dlg.doc == self.doc().map(|d| d.id)
+            && matches!(self.sign_dlg.job, Job::Running(..))
+        {
+            self.sign_win.open();
+            return;
+        }
         // Certifying is asked for each time, never carried over to another document.
         self.cfg.sign.certify = 0;
-        self.sign_dlg = SignDialog {
-            doc: self.doc().map(|d| d.id),
-            ..SignDialog::default()
-        };
+        let doc = self.doc().map(|d| d.id);
+        let old = std::mem::replace(
+            &mut self.sign_dlg,
+            SignDialog {
+                doc,
+                ..SignDialog::default()
+            },
+        );
+        self.sign_left.adopt(old.job);
         self.sign_win.open();
     }
 
     pub(in crate::app) fn sign_window(&mut self, ctx: &egui::Context) {
+        for outcome in self.sign_left.poll() {
+            let text = match outcome {
+                Outcome::Written(path) => t!("sign.left_over", path = path.display()),
+                Outcome::WriteFailed(e) => failure_text(&Failure::Write(e)),
+            };
+            self.info(text);
+        }
+        if !self.sign_left.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         if !self.sign_win.is_open() {
             if self.sign_dlg.doc.is_some() {
                 self.end_sign();
@@ -217,10 +290,8 @@ impl App {
 
     /// Forgets the window: the tool goes back to the hand and the rectangle goes.
     fn end_sign(&mut self) {
-        if let Job::Running(_, cancel) = &self.sign_dlg.job {
-            cancel.store(true, Ordering::Relaxed);
-        }
-        self.sign_dlg = SignDialog::default();
+        let old = std::mem::take(&mut self.sign_dlg);
+        self.sign_left.adopt(old.job);
         if self.cfg.tool == "sign" {
             self.set_tool("hand");
         }
@@ -666,3 +737,7 @@ fn preview(ui: &mut egui::Ui, certs: &[CertEntry], settings: &SignSettings) {
         }
     });
 }
+
+#[cfg(test)]
+#[path = "sign_tests.rs"]
+mod tests;

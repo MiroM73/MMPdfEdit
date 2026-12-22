@@ -1589,6 +1589,7 @@ sign.cancel = Zrušiť
 sign.save_title = Uložiť podpísaný dokument
 sign.file_name = {name} podpísaný
 sign.done = Podpísaný súbor je uložený: {path}
+sign.left_over = Podpisovanie sa už nedalo zrušiť: podpísaný súbor bol napriek tomu uložený: {path}
 sign.done.valid = Podpis je platný.
 sign.done.qualified = Podpis je neporušený, s výhradami (pozri Podpisy).
 sign.done.unknown = Podpis je neporušený, ale Windows certifikátu nedôveruje, preto ukazuje „Neznámy podpisovateľ“.

@@ -151,6 +151,8 @@ pub struct App {
     /// Protect → Sign Document… (#110).
     sign_win: native_window::ToolWindow,
     sign_dlg: dialogs::SignDialog,
+    /// Signing jobs whose window is gone (#189).
+    sign_left: dialogs::SignLeftovers,
     /// The main window, for a PIN prompt (0 = not known).
     window_handle: isize,
     split_dlg: dialogs::SplitDialog,
@@ -331,6 +333,7 @@ impl App {
             signatures_dlg: dialogs::SignaturesDialog::default(),
             sign_win: native_window::ToolWindow::new("sign"),
             sign_dlg: dialogs::SignDialog::default(),
+            sign_left: dialogs::SignLeftovers::default(),
             window_handle: 0,
             split_dlg: dialogs::SplitDialog::default(),
             merge_win: native_window::ToolWindow::new("merge"),

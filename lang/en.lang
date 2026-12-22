@@ -1589,6 +1589,7 @@ sign.cancel = Cancel
 sign.save_title = Save the signed document
 sign.file_name = {name} signed
 sign.done = Signed file written: {path}
+sign.left_over = The signing could not be cancelled in time: the signed file was written after all: {path}
 sign.done.valid = The signature is valid.
 sign.done.qualified = The signature is intact, with reservations (see Signatures).
 sign.done.unknown = The signature is intact, but Windows does not trust the certificate, so it shows "Unknown signer".

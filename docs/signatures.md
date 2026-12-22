@@ -44,3 +44,6 @@ store (*Personal*). A smart card or token works too: Windows asks for its PIN, t
   prescribe their own rules (`/SV`, `/Lock`) or are read-only are refused. So are documents where an earlier signature
   locks fields, files whose pages programs would count differently, and a signature that would break an earlier one.
 - A second signature leaves the first one intact (it is then shown as *extended later*).
+- *Cancel* (or closing the window, switching to another tab, choosing the command again) asks the signing to stop. A
+  signing that is past its last check finishes anyway; the program then says in the status line that the signed file was
+  written after all, with its path (issue #189). A cancelled or failed signing writes nothing and says nothing.

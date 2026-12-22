@@ -58,6 +58,7 @@ pub(in crate::app) use sanitize::SanitizeDialog;
 pub(in crate::app) use scan::ScanDialog;
 pub(in crate::app) use security::SecurityDialog;
 pub(in crate::app) use shortcuts::ShortcutsDialog;
+pub(in crate::app) use sign::Leftovers as SignLeftovers;
 pub(in crate::app) use sign::SignDialog;
 pub(in crate::app) use signatures::SignaturesDialog;
 pub(in crate::app) use split::SplitDialog;
