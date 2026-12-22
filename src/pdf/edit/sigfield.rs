@@ -276,7 +276,7 @@ impl Work<'_> {
 
     /// The object a reference leads to at the end of a chain of objects that are only references
     /// (as the readers follow it); `None` for a cycle or a chain that is too long.
-    fn target(&self, id: ObjectId) -> Option<ObjectId> {
+    pub(super) fn target(&self, id: ObjectId) -> Option<ObjectId> {
         let mut at = id;
         for _ in 0..16 {
             match self.peek(at)? {

@@ -23,6 +23,7 @@ impl EditSession {
         for (at, &slot) in state.order.iter().enumerate() {
             self.view[slot] = Some(at);
         }
+        self.turned |= !state.turn.is_empty();
         self.state = state;
     }
 

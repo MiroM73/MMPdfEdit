@@ -418,7 +418,7 @@ pub(in crate::app) fn layer(
             if screen.width() < 1.0 || !screen.intersects(ui.clip_rect()) {
                 continue;
             }
-            if look.highlight {
+            if look.highlight && !matches!(field.kind, FieldKind::Button) {
                 ui.painter().rect_filled(screen, 0.0, HIGHLIGHT);
             }
             if look.required && field.required {

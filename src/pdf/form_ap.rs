@@ -143,6 +143,8 @@ pub fn appearance(
         },
     ) = (look.border, bw > 0.0, &field.kind)
         && *cells > 1
+        // Cells nobody can see: a file may ask for millions of them.
+        && width / *cells as f32 >= 1.0
     {
         let _ = write!(content, "{} RG {} w ", colour(border), number(bw));
         for i in 1..*cells {

@@ -359,13 +359,15 @@ fn flags_of(field: &Field) -> i64 {
 }
 
 /// Writes the keys of the field node whose property differs from `was` (`None`: a new field).
-/// `node` is the widget itself when both are one dictionary. `/V` is written by who fills.
+/// `node` is the widget itself when both are one dictionary. `/V` is written by who fills. Gives the
+/// keys that were written: one of the same name in a widget below the node would hide it.
 pub(crate) fn write_node(
     doc: &Document,
     node: &mut Dictionary,
     field: &Field,
     was: Option<&Field>,
-) {
+) -> Vec<&'static str> {
+    let mut written = Vec::new();
     let text = crate::pdf::edit::utf16_string;
     if was.is_none() {
         let kind: &str = match field.kind {
@@ -377,10 +379,12 @@ pub(crate) fn write_node(
     }
     if was.is_none_or(|w| w.name != field.name) {
         // Only the last part is this node's.
-        let part = field.name.rsplit('.').next().unwrap_or_default();
+        let above = form::name_above(doc, node);
+        let part = field.name.strip_prefix(&above).unwrap_or(&field.name);
         node.set("T", text(part));
     }
     if was.is_none_or(|w| w.design.tooltip != field.design.tooltip) {
+        written.push("TU");
         if field.design.tooltip.is_empty() {
             node.remove(b"TU");
         } else {
@@ -389,6 +393,7 @@ pub(crate) fn write_node(
     }
     let flags = flags_of(field);
     if was.is_none_or(|w| flags_of(w) != flags) {
+        written.push("Ff");
         let old = {
             let chain = form::chain(doc, node);
             form::inherited(doc, &chain, b"Ff")
@@ -403,6 +408,7 @@ pub(crate) fn write_node(
             _ => None,
         });
         if old != *max_len {
+            written.push("MaxLen");
             // 0 is no limit for the reader and hides an inherited one.
             node.set("MaxLen", max_len.map_or(0, |n| n as i64));
         }
@@ -414,6 +420,7 @@ pub(crate) fn write_node(
     if let Some(now) = choices(field)
         && was.and_then(choices).as_ref() != Some(&now)
     {
+        written.push("Opt");
         let options: Vec<Object> = now
             .iter()
             .map(|c| {
@@ -429,6 +436,7 @@ pub(crate) fn write_node(
         node.remove(b"TI");
     }
     if was.map_or(!field.default.is_empty(), |w| w.default != field.default) {
+        written.push("DV");
         let is_mark = matches!(
             field.kind,
             FieldKind::Check { .. } | FieldKind::Radio { .. }
@@ -442,6 +450,7 @@ pub(crate) fn write_node(
             many => node.set("DV", many.iter().map(|v| text(v)).collect::<Vec<_>>()),
         }
     }
+    written
 }
 
 /// Whether a push button shows a picture, which a new appearance would lose.

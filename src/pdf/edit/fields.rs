@@ -20,6 +20,8 @@ impl EditSession {
         let on = self
             .entries
             .values()
+            // (A new button on a page that is deleted now is not in the file.)
+            .filter(|e| e.slot.is_some() || self.view_of(e.page).is_some())
             .filter_map(|e| match e.current.as_ref()? {
                 Annot::Field(f) if f.group == group && f.checked => match &f.kind {
                     FieldKind::Check { on } | FieldKind::Radio { on, .. } => Some(on.clone()),
@@ -96,6 +98,34 @@ impl EditSession {
             rect_size
         };
         let redrawn = was.is_none_or(|w| !field.same_picture(w));
+        let on_name = |f: &Field| match &f.kind {
+            FieldKind::Check { on } | FieldKind::Radio { on, .. } => Some(on.clone()),
+            _ => None,
+        };
+        let new_state = was.is_some_and(|w| on_name(w) != on_name(field));
+        // The value is written only when it is another one: what the file has may be more than the
+        // program shows (a stream, rich text, a hidden button that is on).
+        let valued = match was {
+            None => {
+                !matches!(field.kind, FieldKind::Radio { .. })
+                    || field.checked
+                    || super::design::is_new_group(field.group)
+            }
+            Some(w) => {
+                w.value != field.value
+                    || w.selected != field.selected
+                    || w.checked != field.checked
+                    || (field.checked && new_state)
+                    || (matches!(field.kind, FieldKind::List { multi: true, .. })
+                        && w.kind != field.kind)
+            }
+        };
+        if let Some(on) = on_name(field)
+            && (valued || redrawn)
+        {
+            let state = if field.checked { on.as_str() } else { OFF };
+            dict.set("AS", Object::Name(state.as_bytes().to_vec()));
+        }
         if redrawn {
             match &field.kind {
                 FieldKind::Check { on } | FieldKind::Radio { on, .. } => {
@@ -126,7 +156,9 @@ impl EditSession {
                     form_ap::turn_appearance(update, ap, turn, rect_size);
                     dict.set("AP", dictionary! { "N" => ap });
                     // Rich text of another program would be shown instead of the value.
-                    dict.remove(b"RV");
+                    if valued {
+                        dict.remove(b"RV");
+                    }
                 }
             }
         }
@@ -134,9 +166,8 @@ impl EditSession {
         let mut indexes: Option<Object> = None;
         let value = match &field.kind {
             FieldKind::Button => None,
+            _ if !valued => None,
             FieldKind::Check { on } | FieldKind::Radio { on, .. } => {
-                let state = if field.checked { on.as_str() } else { OFF };
-                dict.set("AS", Object::Name(state.as_bytes().to_vec()));
                 // A file may name an on-state without drawing it.
                 let drawn = redrawn
                     || dict
@@ -197,7 +228,8 @@ impl EditSession {
             }
             _ => Some(utf16(&field.value)),
         };
-        let node = match form::parent_node(&dict) {
+        let parent = form::parent_node(&dict);
+        let node = match parent {
             Some(parent) => match nodes.entry(parent) {
                 std::collections::btree_map::Entry::Occupied(found) => found.into_mut(),
                 std::collections::btree_map::Entry::Vacant(empty) => {
@@ -219,23 +251,48 @@ impl EditSession {
             },
             None => &mut dict,
         };
-        if designed && (was.is_some() || place.group.is_none()) {
-            field_design::write_node(prev, node, field, was);
+        // A new button in a group of the file: what changed for the group since then (its other
+        // buttons may all be deleted, so nobody else writes it).
+        let of_group = self.entries.values().find_map(|e| match &e.original {
+            Some(Annot::Field(f)) if f.group == field.group => Some(f),
+            _ => None,
+        });
+        let base = was.or(of_group.filter(|_| place.group.is_some()));
+        let mut hidden = Vec::new();
+        if designed && (base.is_some() || place.group.is_none()) {
+            hidden = field_design::write_node(prev, node, field, base);
         }
+        let list = |node: &Dictionary, key: &[u8]| -> Option<Vec<Object>> {
+            let list = parse::resolve(prev, node.get(key).ok()?)?;
+            list.as_array().ok().cloned()
+        };
+        // The export values go by the place of a button in `/Kids`.
         if place.group.is_some() {
             // The new button goes to the end of its group, its export value too.
-            for (key, item) in [
-                (&b"Kids"[..], Object::Reference(place.id)),
-                (b"Opt", field_on(field)),
-            ] {
-                let list = node.get(key).ok().and_then(|o| parse::resolve(prev, o));
-                let mut list = match list {
-                    Some(Object::Array(list)) => list.clone(),
-                    _ if key == b"Opt" => continue,
-                    _ => Vec::new(),
-                };
-                list.push(item);
-                node.set(key.to_vec(), list);
+            let mut kids = list(node, b"Kids").unwrap_or_default();
+            if let Some(mut options) = list(node, b"Opt") {
+                for kid in kids.iter().skip(options.len()) {
+                    let state = parse::resolve(prev, kid)
+                        .and_then(|k| k.as_dict().ok())
+                        .and_then(|k| form::on_state(prev, k));
+                    options.push(utf16(&state.unwrap_or_default()));
+                }
+                options.truncate(kids.len());
+                options.push(field_on(field));
+                node.set("Opt", options);
+            }
+            kids.push(Object::Reference(place.id));
+            node.set("Kids", kids);
+        } else if new_state && let Some(mut options) = list(node, b"Opt") {
+            let at = match list(node, b"Kids") {
+                Some(kids) => kids
+                    .iter()
+                    .position(|k| k.as_reference().ok() == Some(place.id)),
+                None => Some(0),
+            };
+            if let Some(option) = at.and_then(|at| options.get_mut(at)) {
+                *option = field_on(field);
+                node.set("Opt", options);
             }
         }
         if let Some(value) = value {
@@ -245,6 +302,11 @@ impl EditSession {
             node.remove(b"I");
             if let Some(indexes) = indexes {
                 node.set("I", indexes);
+            }
+        }
+        if parent.is_some() {
+            for key in hidden {
+                dict.remove(key.as_bytes());
             }
         }
         Ok(dict)

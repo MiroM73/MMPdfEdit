@@ -271,6 +271,10 @@ pub struct EditSession {
     base_items: HashMap<ObjectId, outline_io::BaseItem>,
     /// What the form of the file allows (#122), read when the first field is designed.
     form_index: std::cell::OnceCell<Result<design::FormIndex, FormLock>>,
+    /// A page was turned in this session (it may be back by now).
+    turned: bool,
+    /// What the annotations of the last group of changes were before it, for [`Self::revert`].
+    undone: Vec<(AnnotKey, Option<Annot>, String)>,
 }
 
 impl fmt::Debug for EditSession {
@@ -332,6 +336,8 @@ impl EditSession {
             base_outline,
             base_items,
             form_index: std::cell::OnceCell::new(),
+            turned: false,
+            undone: Vec::new(),
         })
     }
 
@@ -608,7 +614,13 @@ impl EditSession {
                 Annot::Attachment(_) => {}
                 Annot::Markup(_) | Annot::Note(_) | Annot::Shape(_) => {}
                 Annot::Field(field) => {
-                    if !field_value_fits(field) {
+                    // (A value of the file that does not fit may stay.)
+                    let held = entry.and_then(|e| e.current.as_ref()).or(original.as_ref());
+                    let same_value = matches!(held, Some(Annot::Field(have))
+                        if have.kind == field.kind
+                            && have.value == field.value
+                            && have.selected == field.selected);
+                    if !same_value && !field_value_fits(field) {
                         return Err(EditError::NotEditable);
                     }
                     let was = match &original {
@@ -738,6 +750,13 @@ impl EditSession {
         let designs = changes
             .iter()
             .any(|c| self.designs(c.key, c.after.as_ref()));
+        self.undone.clear();
+        for key in changes.iter().filter_map(|c| c.key) {
+            if let Some(e) = self.entries.get(&key) {
+                self.undone
+                    .push((key, e.current.clone(), e.modified.clone()));
+            }
+        }
         let mut applied: Vec<Applied> = Vec::with_capacity(changes.len());
         for change in changes {
             match self.apply(change.key, change.after.clone()) {
@@ -749,12 +768,9 @@ impl EditSession {
             }
         }
         // One change after the other may break the rules about several fields, all together not.
-        if designs {
-            let keys: Vec<AnnotKey> = applied.iter().map(|a| a.key).collect();
-            if let Err(error) = self.check_groups(&keys) {
-                self.revert(&applied);
-                return Err(error);
-            }
+        if designs && let Err(error) = self.check_groups(&applied) {
+            self.revert(&applied);
+            return Err(error);
         }
         Ok(applied)
     }
@@ -762,7 +778,16 @@ impl EditSession {
     /// Takes changes back, the last one first.
     pub fn revert(&mut self, applied: &[Applied]) {
         for done in applied.iter().rev() {
-            // Going back to a value the session had cannot fail.
+            // The very value the session had: `apply` could refuse what a file has.
+            if let Some(at) = self.undone.iter().position(|(key, ..)| *key == done.key) {
+                let (key, before, modified) = self.undone.swap_remove(at);
+                if let Some(entry) = self.entries.get_mut(&key) {
+                    entry.current = before;
+                    entry.modified = modified;
+                }
+                continue;
+            }
+            // Made by the change: it goes.
             let _ = self.apply(Some(done.key), done.before.clone());
         }
     }
@@ -855,6 +880,10 @@ mod form_tests;
 #[cfg(test)]
 #[path = "edit_design_tests.rs"]
 mod design_tests;
+
+#[cfg(test)]
+#[path = "edit_design_review_tests.rs"]
+mod design_review_tests;
 
 #[cfg(test)]
 #[path = "edit_formdata_tests.rs"]

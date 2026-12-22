@@ -11,7 +11,7 @@ use crate::pdf::annot::{Choice, Field, FieldKind};
 use crate::pdf::field_design::{ButtonAction, FieldDesign, FormFont};
 use crate::pdf::form;
 
-fn text() -> FieldKind {
+pub(super) fn text() -> FieldKind {
     FieldKind::Text {
         multiline: false,
         password: false,
@@ -29,7 +29,7 @@ fn choices() -> Vec<Choice> {
         .to_vec()
 }
 
-fn field(name: &str, kind: FieldKind, at: TextRect) -> Field {
+pub(super) fn field(name: &str, kind: FieldKind, at: TextRect) -> Field {
     Field {
         page: 0,
         rect: at,
@@ -50,7 +50,7 @@ fn field(name: &str, kind: FieldKind, at: TextRect) -> Field {
     }
 }
 
-fn radio(name: &str, on: &str, x: f32) -> Field {
+pub(super) fn radio(name: &str, on: &str, x: f32) -> Field {
     let kind = FieldKind::Radio {
         on: on.into(),
         clear: false,
@@ -58,7 +58,7 @@ fn radio(name: &str, on: &str, x: f32) -> Field {
     field(name, kind, rect(x, 100.0, x + 16.0, 116.0))
 }
 
-fn add(s: &mut EditSession, fields: Vec<Field>) -> Result<Vec<Applied>, EditError> {
+pub(super) fn add(s: &mut EditSession, fields: Vec<Field>) -> Result<Vec<Applied>, EditError> {
     let changes: Vec<Change> = fields
         .into_iter()
         .map(|f| Change {
@@ -69,7 +69,11 @@ fn add(s: &mut EditSession, fields: Vec<Field>) -> Result<Vec<Applied>, EditErro
     s.apply_group(&changes)
 }
 
-fn set(s: &mut EditSession, key: AnnotKey, after: Option<Field>) -> Result<Applied, EditError> {
+pub(super) fn set(
+    s: &mut EditSession,
+    key: AnnotKey,
+    after: Option<Field>,
+) -> Result<Applied, EditError> {
     let change = Change {
         key: Some(key),
         after: after.map(Annot::Field),
@@ -78,7 +82,7 @@ fn set(s: &mut EditSession, key: AnnotKey, after: Option<Field>) -> Result<Appli
 }
 
 /// Each field with its key and access, by name.
-fn named(s: &EditSession, name: &str) -> Vec<(AnnotKey, Field, Access)> {
+pub(super) fn named(s: &EditSession, name: &str) -> Vec<(AnnotKey, Field, Access)> {
     s.annotations()
         .into_iter()
         .filter_map(|l| match l.annot {
@@ -92,13 +96,13 @@ fn acro(doc: &Document) -> &Dictionary {
     form::acro_form(doc).expect("a form")
 }
 
-fn list<'a>(doc: &'a Document, dict: &'a Dictionary, key: &[u8]) -> &'a [Object] {
+pub(super) fn list<'a>(doc: &'a Document, dict: &'a Dictionary, key: &[u8]) -> &'a [Object] {
     parse::get(doc, dict, key)
         .and_then(|o| o.as_array().ok())
         .map_or(&[], |a| &a[..])
 }
 
-fn node(doc: &Document, name: &str) -> Option<Dictionary> {
+pub(super) fn node(doc: &Document, name: &str) -> Option<Dictionary> {
     // Only what the tree reaches: a field that was deleted is still an object of the file.
     let mut stack: Vec<Object> = list(doc, acro(doc), b"Fields").to_vec();
     while let Some(o) = stack.pop() {
@@ -297,7 +301,7 @@ fn names_are_unique_and_a_radio_button_joins_its_group() {
 
 /// A file of another program: a group `person` with the text field `name` (a dashed border, a font
 /// of the file, a key of its own) and radio buttons with export values in `/Opt`.
-fn foreign() -> Vec<u8> {
+pub(super) fn foreign() -> Vec<u8> {
     let mut doc = document(1, 0);
     let picture = |doc: &mut Document| {
         doc.add_object(Stream::new(

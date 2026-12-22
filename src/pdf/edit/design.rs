@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use lopdf::{Dictionary, Document, Object, ObjectId, dictionary};
 
 use super::sigfield::{self, Holder, Owner, Work, failed};
-use super::{AnnotKey, EditError, EditSession, Entry, FormLock};
+use super::{AnnotKey, Applied, EditError, EditSession, Entry, FormLock};
 use crate::pdf::annot::{Annot, Field, FieldKind};
 use crate::pdf::edit_parse as parse;
 use crate::pdf::field_design::{self, FormFont};
@@ -24,6 +24,11 @@ const NEW_GROUP: u64 = 1 << 52;
 /// The smallest side of a field, in points.
 pub const MIN_FIELD: f32 = 4.0;
 const MAX_NAME: usize = 200;
+
+/// Whether the group of a field was made in this session.
+pub(super) fn is_new_group(group: u64) -> bool {
+    group & NEW_GROUP != 0
+}
 
 /// What the form of the file allows; read once, when the first field is designed.
 pub(super) struct FormIndex {
@@ -79,27 +84,39 @@ impl EditSession {
             && self.state.crop.get(&entry.page).copied() == entry.crop
     }
 
-    /// The place of a field an answer or a change of the UI names, as the entry keeps it: on a page
-    /// turned or cropped since then the place of a field is not changed. A value from a time when the
-    /// page was turned otherwise (an undo) names the same place in other numbers: no move either.
+    /// The place of a field that a change of the UI names, as the entry keeps it (in the page as it
+    /// was when the entry was made). On a page turned or cropped since then the place of a field is
+    /// not changed. A value from a time when the page was turned otherwise (an undo) names the same
+    /// place in other numbers: no move either.
     pub(super) fn settle_field(&self, entry: Option<&Entry>, now: &mut Field) {
         let Some(entry) = entry else {
             return;
         };
-        let Some(have) = field_now(entry).or_else(|| field_before(entry)) else {
-            return;
-        };
         let page = &self.pages[entry.page];
         let made = page.framed(entry.turn, entry.crop).geometry;
-        let user = made.rect_to_user(have.rect);
         let near = |a: TextRect, b: TextRect| {
             let pairs = [(a.x0, b.x0), (a.y0, b.y0), (a.x1, b.x1), (a.y1, b.y1)];
             pairs.iter().all(|(a, b)| (a - b).abs() < 0.01)
         };
-        let known = [0, 90, 180, 270].iter().any(|&turn| {
-            let geometry = page.framed(turn, entry.crop).geometry;
-            near(geometry.rect_to_view(user), now.rect)
-        });
+        let Some(have) = field_now(entry) else {
+            // A deleted field comes back (undo): it was seen on the page as it is shown.
+            if !self.same_frame(entry) {
+                let shown = self.shown_geometry(entry.page);
+                now.rect = made.rect_to_view(shown.rect_to_user(now.rect));
+            }
+            if let Some(was) = field_before(entry).filter(|was| near(was.rect, now.rect)) {
+                now.rect = was.rect;
+            }
+            return;
+        };
+        let user = made.rect_to_user(have.rect);
+        // (Only where a page was turned at all: a move may end in just such a place.)
+        let known = near(have.rect, now.rect)
+            || (self.turned
+                && [0, 90, 180, 270].iter().any(|&turn| {
+                    let geometry = page.framed(turn, entry.crop).geometry;
+                    near(geometry.rect_to_view(user), now.rect)
+                }));
         if known || !self.same_frame(entry) {
             now.rect = have.rect;
         }
@@ -136,6 +153,17 @@ impl EditSession {
         }
         if form::acro_form(doc).is_some_and(|a| a.has(b"XFA")) {
             return Err(FormLock::Xfa);
+        }
+        // A form or a list of fields that is something else than it should be.
+        let form = doc
+            .catalog()
+            .ok()
+            .and_then(|c| parse::get(doc, c, b"AcroForm"));
+        let fields = form::acro_form(doc).and_then(|a| parse::get(doc, a, b"Fields"));
+        if form.is_some_and(|f| !f.is_null() && f.as_dict().is_err())
+            || fields.is_some_and(|f| !f.is_null() && f.as_array().is_err())
+        {
+            return Err(FormLock::Damaged);
         }
         let held = sigfield::holders(doc).ok_or(FormLock::Damaged)?;
         let mut listed: HashMap<ObjectId, usize> = HashMap::new();
@@ -193,16 +221,14 @@ impl EditSession {
         let Some(after) = after else {
             return Ok(());
         };
-        let before = entry.and_then(|e| field_now(e).or_else(|| field_before(e)));
-        if entry.is_some_and(|e| !self.same_frame(e)) {
-            return Err(EditError::NotEditable);
+        let was = entry.and_then(field_before);
+        // Back to what the file has, whatever that is (undo).
+        if was == Some(&*after) {
+            return Ok(());
         }
-        let (w, h) = (after.rect.x1 - after.rect.x0, after.rect.y1 - after.rect.y0);
-        // (Not `<`: a NaN is refused too.)
-        if !(w >= MIN_FIELD.min(w.max(0.1)) && h >= 0.1) || !w.is_finite() || !h.is_finite() {
-            return Err(EditError::NotEditable);
-        }
-        if before.is_none() && (w < MIN_FIELD || h < MIN_FIELD) {
+        let before = entry.and_then(field_now).or(was);
+        // (A deleted field comes back also to a page that was turned since it was made.)
+        if entry.is_some_and(|e| e.current.is_some() && !self.same_frame(e)) {
             return Err(EditError::NotEditable);
         }
         if before
@@ -210,12 +236,27 @@ impl EditSession {
         {
             return Err(EditError::NotEditable);
         }
+        // Only what changes has to be right: a file may have what a new field cannot.
+        let (w, h) = (after.rect.x1 - after.rect.x0, after.rect.y1 - after.rect.y0);
+        let size_ok = w.is_finite() && h.is_finite() && w >= MIN_FIELD && h >= MIN_FIELD;
+        let same_size = before.is_some_and(|b| {
+            (b.rect.x1 - b.rect.x0 - w).abs() < 0.01 && (b.rect.y1 - b.rect.y0 - h).abs() < 0.01
+        });
+        if !size_ok && !same_size {
+            return Err(EditError::NotEditable);
+        }
         if before.is_none_or(|b| b.name != after.name) {
             // The parts above the last one belong to other nodes.
             let above = entry
-                .and_then(field_before)
-                .map_or("", |f| f.name.rfind('.').map_or("", |dot| &f.name[..=dot]));
-            let part = after.name.strip_prefix(above).unwrap_or_default();
+                .and_then(|e| e.slot.as_ref())
+                .map_or(String::new(), |slot| {
+                    let chain = form::chain(doc, &slot.dict);
+                    let node = usize::from(form::parent_node(&slot.dict).is_some());
+                    chain
+                        .get(node)
+                        .map_or(String::new(), |n| form::name_above(doc, n))
+                });
+            let part = after.name.strip_prefix(&above).unwrap_or_default();
             if part.trim().is_empty()
                 || part.contains('.')
                 || part.chars().any(char::is_control)
@@ -224,20 +265,44 @@ impl EditSession {
                 return Err(EditError::FieldName(after.name.clone()));
             }
         }
-        let design = &after.design;
-        let sound = match &after.kind {
-            FieldKind::Check { on } | FieldKind::Radio { on, .. } => {
-                !on.is_empty() && on != OFF && !on.chars().any(char::is_control)
+        if before.is_none_or(|b| b.kind != after.kind) {
+            let sound = match &after.kind {
+                FieldKind::Check { on } | FieldKind::Radio { on, .. } => {
+                    !on.is_empty() && on != OFF && !on.chars().any(char::is_control)
+                }
+                FieldKind::Text { comb, max_len, .. } => !comb || max_len.is_some_and(|n| n > 0),
+                _ => true,
+            };
+            if !sound {
+                return Err(EditError::NotEditable);
             }
-            FieldKind::Text { comb, max_len, .. } => !comb || max_len.is_some_and(|n| n > 0),
-            _ => true,
-        };
-        let numbers = [design.size, design.border_width];
+            // The export value goes with the name of the state.
+            if let (
+                Some(FieldKind::Check { on: old } | FieldKind::Radio { on: old, .. }),
+                FieldKind::Check { on } | FieldKind::Radio { on, .. },
+                Some(export),
+            ) = (before.map(|b| &b.kind), &after.kind, &mut after.export)
+                && old != on
+            {
+                export.clone_from(on);
+            }
+        }
+        let design = &after.design;
+        let old = before.map(|b| &b.design);
+        let in_range = |n: f32| (0.0..=1000.0).contains(&n);
         let uri = match &design.action {
             field_design::ButtonAction::Uri(uri) => uri.is_ascii() && !uri.is_empty(),
             _ => true,
         };
-        if !sound || !uri || numbers.iter().any(|n| !(0.0..=1000.0).contains(n)) {
+        if (!in_range(design.size) && old.is_none_or(|o| o.size != design.size))
+            || (!in_range(design.border_width)
+                && old.is_none_or(|o| o.border_width != design.border_width))
+            || (!uri && old.is_none_or(|o| o.action != design.action))
+        {
+            return Err(EditError::NotEditable);
+        }
+        // A value we cannot show would be gone from the page.
+        if was.is_some_and(|w| w.design.foreign_value && !after.same_picture(w)) {
             return Err(EditError::NotEditable);
         }
         // The picture on a button would be lost.
@@ -278,11 +343,20 @@ impl EditSession {
 
     /// The rules about several fields, checked when all changes of one step are made: the names
     /// are unique and the widgets of one field agree.
-    pub(super) fn check_groups(&self, keys: &[AnnotKey]) -> Result<(), EditError> {
+    pub(super) fn check_groups(&self, applied: &[Applied]) -> Result<(), EditError> {
         let index = self.form_index()?;
-        let touched: BTreeSet<u64> = keys
+        let touched: BTreeSet<u64> = applied
             .iter()
-            .filter_map(|k| Some(field_now(self.entries.get(k)?)?.group))
+            .filter_map(|a| Some(field_now(self.entries.get(&a.key)?)?.group))
+            .collect();
+        // The fields that have another name than before this step.
+        let renamed: HashSet<u64> = applied
+            .iter()
+            .filter_map(|a| {
+                let now = field_now(self.entries.get(&a.key)?)?;
+                let same = matches!(&a.before, Some(Annot::Field(was)) if was.name == now.name);
+                (!same).then_some(now.group)
+            })
             .collect();
         // The nodes that entries stand for: their names are those of the entries.
         let ours: HashSet<u64> = self
@@ -308,24 +382,35 @@ impl EditSession {
             if repeated && members.iter().any(|(e, _)| e.original.is_none()) {
                 return Err(EditError::NotEditable);
             }
-            let renamed = members
-                .iter()
-                .any(|(e, f)| field_before(e).is_none_or(|b| b.name != f.name));
-            if !renamed {
+            // Only one new button of a group can be on.
+            let on = members.iter().filter(|(_, f)| f.checked).count();
+            if matches!(first.kind, FieldKind::Radio { .. })
+                && on > 1
+                && members
+                    .iter()
+                    .any(|(e, f)| e.original.is_none() && f.checked)
+            {
+                return Err(EditError::NotEditable);
+            }
+            if !renamed.contains(&group) {
                 continue;
             }
             let name = &first.name;
             let inside = format!("{name}.");
             let taken = |other: &str| other == name || other.starts_with(&inside);
-            let by_field = self
-                .entries
-                .values()
-                .filter_map(field_now)
-                .any(|f| f.group != group && taken(&f.name));
-            let by_node = index
-                .names
-                .iter()
-                .any(|(other, id)| !ours.contains(id) && taken(other));
+            // Fields that have the same name in the file may have it again (undo).
+            let of_file = |e: &Entry, f: &Field| field_before(e).is_some_and(|b| b.name == f.name);
+            let ours_of_file = members.iter().all(|(e, f)| of_file(e, f));
+            let by_field = self.entries.values().any(|e| {
+                field_now(e).is_some_and(|f| {
+                    f.group != group && taken(&f.name) && !(ours_of_file && of_file(e, f))
+                })
+            });
+            let by_node = !ours_of_file
+                && index
+                    .names
+                    .iter()
+                    .any(|(other, id)| !ours.contains(id) && taken(other));
             if by_field || by_node {
                 return Err(EditError::FieldName(name.clone()));
             }
@@ -393,7 +478,7 @@ impl EditSession {
             if entry.slot.is_none() {
                 let root = groups.get(&field.group).copied().unwrap_or(ids[key]);
                 // A group of the file is in the tree already.
-                if field.group & NEW_GROUP != 0 && !roots.contains(&root) {
+                if is_new_group(field.group) && !roots.contains(&root) {
                     roots.push(root);
                 }
             }
@@ -410,6 +495,19 @@ impl EditSession {
             .and_then(|r| r.as_reference().ok())
             .ok_or_else(|| failed("no catalog"))?;
         let mut work = Work { prev, update };
+        let nothing = |work: &Work<'_>, value: Option<Object>| match value {
+            // A reference to nothing is no value.
+            Some(Object::Reference(id))
+                if work
+                    .target(id)
+                    .and_then(|id| work.peek(id))
+                    .is_none_or(Object::is_null) =>
+            {
+                None
+            }
+            Some(Object::Null) => None,
+            value => value,
+        };
         let place = work
             .peek(root)
             .and_then(|c| c.as_dict().ok())
@@ -417,12 +515,13 @@ impl EditSession {
             .get(b"AcroForm")
             .ok()
             .cloned();
+        let place = nothing(&work, place);
         let owner = match place {
             Some(Object::Reference(id)) if work.dict(Owner::Object(id)).is_some() => {
                 Owner::Object(id)
             }
             Some(Object::Dictionary(_)) => Owner::InCatalog(root),
-            None | Some(Object::Null) => {
+            None => {
                 let id = work.update.add_object(dictionary! {
                     "Fields" => Vec::<Object>::new(),
                 });
@@ -441,6 +540,7 @@ impl EditSession {
             .get(b"Fields")
             .ok()
             .cloned();
+        let list = nothing(&work, list);
         let added = roots.iter().map(|&id| Object::Reference(id));
         match list {
             Some(Object::Reference(id)) => work
@@ -500,7 +600,8 @@ impl EditSession {
     pub(super) fn drop_button_values(&self, update: &mut Document) -> Result<(), EditError> {
         let prev = self.inc.get_prev_documents();
         let mut work = Work { prev, update };
-        let mut by_node: BTreeMap<ObjectId, (u64, Vec<ObjectId>)> = BTreeMap::new();
+        type Gone = (u64, Vec<ObjectId>, Vec<Vec<u8>>);
+        let mut by_node: BTreeMap<ObjectId, Gone> = BTreeMap::new();
         for entry in self.entries.values().filter(|e| e.current.is_none()) {
             let (Some(field), Some(slot)) = (field_before(entry), &entry.slot) else {
                 continue;
@@ -508,11 +609,16 @@ impl EditSession {
             if let (FieldKind::Check { .. } | FieldKind::Radio { .. }, Some(node), Some(id)) =
                 (&field.kind, form::parent_node(&slot.dict), slot.id)
             {
-                let gone = by_node.entry(node).or_insert((field.group, Vec::new()));
+                let gone = by_node
+                    .entry(node)
+                    .or_insert((field.group, Vec::new(), Vec::new()));
                 gone.1.push(id);
+                if let FieldKind::Check { on } | FieldKind::Radio { on, .. } = &field.kind {
+                    gone.2.push(on.clone().into_bytes());
+                }
             }
         }
-        for (id, (group, gone)) in by_node {
+        for (id, (group, gone, states)) in by_node {
             let follow = |object: Option<&Object>| -> Vec<Object> {
                 let object = match object {
                     Some(Object::Reference(id)) => work.peek(*id),
@@ -546,7 +652,11 @@ impl EditSession {
             if !options.is_empty() {
                 node.set("Opt", left);
             }
-            node.set("V", state);
+            // (Another button may be on that the program does not list: a hidden one.)
+            let named = node.get(b"V").and_then(Object::as_name).ok();
+            if named.is_some_and(|v| states.iter().any(|s| s == v)) {
+                node.set("V", state);
+            }
         }
         Ok(())
     }

@@ -47,6 +47,18 @@ pub fn chain<'a>(doc: &'a Document, dict: &'a Dictionary) -> Vec<&'a Dictionary>
     nodes
 }
 
+/// The names of the nodes above a field node, each with its dot: what comes before its own `/T` in
+/// the full name (empty at the top).
+pub fn name_above(doc: &Document, node: &Dictionary) -> String {
+    chain(doc, node)[1..]
+        .iter()
+        .rev()
+        .filter_map(|n| text(doc, n, b"T"))
+        .filter(|part| !part.is_empty())
+        .map(|part| part + ".")
+        .collect()
+}
+
 /// The value of `key` at the nearest node that has it.
 pub fn inherited<'a>(
     doc: &'a Document,
@@ -232,11 +244,8 @@ pub fn widget(
     let chain = chain(doc, dict);
     let ff = flags(doc, &chain);
     let field_type = inherited(doc, &chain, b"FT")?.as_name().ok()?;
-    let mut access = if ff & READ_ONLY != 0 {
-        Access::View
-    } else {
-        Access::Full
-    };
+    // The value is of a kind the program cannot show; it is not filled then.
+    let mut foreign = false;
     let value = inherited(doc, &chain, b"V");
     let mut value_text = String::new();
     let mut checked = false;
@@ -249,9 +258,7 @@ pub fn widget(
                     value_text = lopdf::decode_text_string(value?).unwrap_or_default();
                 }
                 // A value that is a stream, and anything else we cannot show.
-                Some(Object::Name(_) | Object::Stream(_) | Object::Array(_)) => {
-                    access = Access::View;
-                }
+                Some(Object::Name(_) | Object::Stream(_) | Object::Array(_)) => foreign = true,
                 _ => {}
             }
             let max_len = inherited(doc, &chain, b"MaxLen")
@@ -297,7 +304,7 @@ pub fn widget(
                 Some(Object::String(..)) => {
                     value_text = lopdf::decode_text_string(value?).unwrap_or_default();
                 }
-                Some(Object::Array(_) | Object::Stream(_)) => access = Access::View,
+                Some(Object::Array(_) | Object::Stream(_)) => foreign = true,
                 _ => {}
             }
             let choices = choices(doc, &chain);
@@ -309,15 +316,13 @@ pub fn widget(
             } else {
                 let multi = ff & MULTI_SELECT != 0;
                 if multi {
-                    // The array was set to `View` above; a multi-select list reads it.
+                    // An array is foreign above; a multi-select list reads it.
                     match selection(doc, &chain, &choices, value) {
                         Some(found) => {
                             selected = found;
-                            if ff & READ_ONLY == 0 {
-                                access = Access::Full;
-                            }
+                            foreign = false;
                         }
-                        None => access = Access::View,
+                        None => foreign = true,
                     }
                 }
                 FieldKind::List { choices, multi }
@@ -337,7 +342,7 @@ pub fn widget(
         None => id.map_or(fallback_group, |id| u64::from(id.0)),
     };
     let mut design = field_design::read(doc, dict, &chain, ff);
-    design.foreign_value = access == Access::View && !design.read_only;
+    design.foreign_value = foreign;
     let field = Field {
         page,
         rect: geometry.rect_to_view(rect),
