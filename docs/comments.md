@@ -50,6 +50,8 @@ With nothing picked the bar sets the look of the next shape; each of the four to
 A shape of another program that has something this program cannot draw (a cloudy border, leader lines,
 another line ending ...) keeps its look: only its comment can be changed and it can be deleted.
 
+Distance, Perimeter and Area (group *Measure*) are shapes that show their value: see [measuring](measure.md).
+
 ## Free-hand drawing
 
 Comment → **Pencil** and **Eraser** (group *Draw*).

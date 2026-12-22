@@ -1682,6 +1682,27 @@ is drawn at a lower resolution (`ocr::dpi_for`).
   lets the pick go, so the bar is for what is drawn next. The picked shape is the same `picked` as in the Comments
   pane, so Delete, Escape, the outline and the pane work as for other comments.
 
+## Measuring (issue #125)
+
+For the user, with the entries of the file: `docs/measure.md`.
+
+- **Data:** a measurement is a `Shape` with `measure: Option<Scale>` (`Geometry::Line`, `PolyLine`, `Polygon` → kinds Distance,
+  Perimeter, Area), so picking, handles (`Grab::Vertex`), the style bar, the Comments pane and undo are those of the shapes.
+  `pdf/measure.rs` is the scale (`mm_per_point`, unit), its maths, `/Measure` and `/VP`; `pdf/shape_measure.rs::caption` gives
+  text, box and size once for the bounds, the appearance and the overlay. The caption is always computed; the comment
+  follows it only while it still equals the old value.
+- **Which scale** (`DocEdit::scale_at`, `editing/measure.rs`): page calibrated → document calibrated → `/VP` (from the page walk of the
+  session, `EditInfo::viewports`) → newest measurement → 1:1. The fourth brings a calibration back after reopening; `/VP` is never
+  written. Because the scale comes from the session, the tools start preparing it (`prepare_for_tool`) and ignore presses before.
+- **Access:** only a dictionary with the private `/MMMeasure` and nothing we cannot draw is `Full`; those of other programs are
+  `Comment`. Without a readable `/Measure` polylines and polygons stay `Other`.
+- **Placing** a perimeter or area lives in `MeasureState::placing`, not in `shaping`, since it goes on between clicks. The hover comes
+  through `Tool::wants_hover` / `hover` (`canvas.rs`); Enter, Backspace and Escape are taken in `app/markup.rs`. Another tool, another
+  document or a page operation drops it.
+- **Calibrate** keeps its line in `MeasureState::line`; `ToolAction::Calibrate` opens `dialogs/calibrate.rs`.
+- Verified in the running program and in PDF-XChange Editor (2026-12-22): it lists Distance / Area / Perimeter with the values and
+  shows our appearance.
+
 ## Pencil and Eraser (issue #98)
 
 - A free-hand drawing is `Geometry::Ink(strokes)` of the shapes above, so picking, the style bar, the Comments pane
@@ -1975,7 +1996,8 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
 - **Flow** (`signing.rs`, run on the thread of the window `app/dialogs/sign.rs`): bytes of the open document = bytes on
   disk, else *changed*; the signer; `prepare` / `seal`; **then** the check (`sigverify::verify_bytes`: the new
   signature covers the file and is not damaged; PDFium opens it with the same number of pages) and only then an atomic
-  write into a file that is not open in a tab. The open document is never changed, so nothing of it is saved into the
+  write into a file that is not open in a tab. A job whose window goes away moves to `App::sign_left` (`Leftovers`) with its
+  cancel flag set; when the file was written after all the user is told (#189). The open document is never changed, so nothing of it is saved into the
   signed file later. The drawn rectangle is `DocEdit::sign_area` (tool `tools/sign.rs`).
 - From the independent review (forgeries are tests in `pdf/edit_sign_tests.rs`): the page is found by the lopdf list
   **and** a walk by `/Kids` as PDFium does it, a difference refuses; the page gets an `/Annots` array of its own (an
@@ -1986,6 +2008,20 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
   turned by 90°. Not tried: a real smart card, Adobe Acrobat.
 - Tests: `pdf/edit_sign_tests.rs` with a fake signer (a DER sequence holding the SHA-256 of the two ranges), every result
   read back with `signature::scan`.
+
+### Removing an empty signature field (issue #187)
+
+- `pdf/edit/sigfield.rs`. The session gives every removable field an entry `Annot::EmptySignature` (`Access::Delete`, numbered after the
+  links, so no other key moves); deleting it is an ordinary change with undo. `tail()` calls `cut_signature_fields` **last**: it takes
+  the reference out of `/Fields` or the parent's `/Kids` (empty containers too), `/CO`, and sets `/SigFlags` 0 when no signature field
+  is left, reading each object from the update first, so what filling, the outline or labels wrote is merged. A field that could not
+  be cut fails the edit.
+- **Nothing is offered** in a document with any signature, time stamp or certification: `signed()` searches all objects with their
+  nested values **and** asks `signature::scan_document`. Also not: XFA forms, field trees that are too deep, too large or have direct
+  nodes, a widget listed twice, constraints (`/Lock`, `/SV`). When in doubt it says no.
+- From the independent review (each a test in `pdf/edit_sigfield_tests.rs`): inline signature dictionaries with an indirect `/FT` or an
+  inherited one were not seen as signatures; references to references left the field in the form; orphans of an earlier
+  removal kept `/SigFlags`.
 
 ## Redaction (issue #108)
 
@@ -2047,7 +2083,7 @@ For the user `docs/convert-to-word.md`.
   break, where the next letter is on another line (overlap of the boxes under 40 %), jumps back, or is more than 1.2 line
   heights to the right (the other column of an interleaved stream; not right after a bullet). A character without a box
   (space, break) only adds text; a gap of 0.3 line heights without a space character gets one. `LINE_HYPHEN` ends a line and
-  sets `Line::hyphen`. Letters that do not run to the right are dropped.
+  sets `Line::hyphen`.
 - `reading_order`: lines sorted by centre y; a line over 70 % of the page width ends a *band*; `split_columns` cuts a band
   at every x gap of 1.2 × the median size that no line crosses and needs two lines per column (a smaller column joins its
   neighbour – a page number is not a column). Bands without a gutter and the wide lines stay one region; columns are
@@ -2064,6 +2100,13 @@ For the user `docs/convert-to-word.md`.
   throughout, shorter than 75 % of the column, not ending like a sentence and apart from other bold lines is a heading of
   level 3, unless most of the document is bold. Web and mail links only (`links::uri_to_open`); the job asks for the
   links of a page after its text (`word_links_received` takes only the answer it waits for).
+- **Running lines, rotated text** (#196, `textflow_edges.rs`): the builder keeps the lines of all pages until `finish()`. A line in the
+  outer 12 % of the height, outermost after peeling from the edge, not as big as a heading, goes when the same text is at the same
+  distance from the edge on three pages, or when it is a page number that follows the pages (`number - position` constant). A
+  word with a number (*Question 5*) is never one, and nothing is removed when nothing would be left. `Config::word_leave_out_edges`,
+  `--keep-headers`. Letters that run down, up or upside down are cut into lines in a frame turned to them (`to_frame`) and become
+  paragraphs of their own after the regions that start above them. Diagonal watermarks (five letters or more along a slanted
+  line; PDFium calls them `Right`) are always dropped. `reading_order` and the gutters are in `textflow_order.rs`.
 - `textflow_write.rs`: `WordFormat` (`Docx`, `Rtf`, `Html`, stored in `Config::word_format`). XML text drops characters XML 1.0
   forbids (a form feed would make Word refuse the file); RTF writes `\uN?` with a signed 16-bit N, a UTF-16 pair above the
   BMP. DOCX = `[Content_Types].xml`, `_rels/.rels`, `word/document.xml`, `word/styles.xml` (Normal, Heading1–3),

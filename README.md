@@ -30,6 +30,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   Rectangle, Oval, Line, Arrow, free-hand Pencil and Eraser, stamps and pictures (also pasted ones); cut, copy, paste and duplicate of comments; callouts and files attached to a page; filter and sort of the list, a summary as text or web page, XFDF export and import, a flattened copy;
   the Comments pane lists every comment by page with its replies – jump to it, write its comment, change its
   colour, delete it; an optional author name (Preferences)
+- [measuring](docs/measure.md) (Comment → Measure): distance, perimeter and area with a calibrated scale (mm, cm, m, in, ft),
+  saved as annotations other programs show
 - [organize](docs/organize.md) (Organize tab, Thumbnails pane): header & footer, watermark, Bates numbering, rotate, delete, move (drag), insert pages of
   another PDF, replace pages, duplicate, number pages (page labels), crop (margins,
   drag a rectangle, remove white margins), blank page, extract pages, split a document, merge files; picking several in Thumbnails, undoable until saved
@@ -49,11 +51,11 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   metadata, attachments, comments, scripts, thumbnails, form fields, links, bookmarks; old revisions never carry over
 - [digital signatures](docs/signatures.md) (Protect → Signatures…): who signed, whether the signature is intact and
   trusted, what was added after signing; Protect → Sign Document… signs with a certificate of Windows (smart cards
-  included), invisibly or visibly
+  included), invisibly or visibly; an empty signature field can be removed
 - [optimise](docs/optimise.md) (Convert → Optimise…): a smaller copy of a scan or another document – presets, pictures
   made smaller and recompressed, a table of where the space goes
 - [export to Word](docs/convert-to-word.md) (Convert → Export to Word…, `--convert docx|rtf|html`): the text with its flow –
-  paragraphs, headings, lists, columns in reading order, bold, italic, fonts, colours and web links – as a Word, RTF or HTML file
+  paragraphs, headings, lists, columns in reading order, bold, italic, fonts, colours and web links – as a Word, RTF or HTML file; running headers, footers and page numbers are left out
 - [create a PDF from pictures](docs/create-pdf.md) (Convert → Create PDF…: JPEG, PNG, BMP, TIFF, clipboard)
 - [log file without document content, Help → Report a Problem…](docs/diagnostics.md)
 - security (Protect → Security Properties…): set, change or remove the password to open and the permissions
@@ -89,7 +91,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [Languages and translations](docs/languages.md)
 - [Printing](docs/printing.md)
 - [Typewriter](docs/typewriter.md)
-- [Comments](docs/comments.md)
+- [Comments](docs/comments.md), [Measuring](docs/measure.md)
 - [Organizing pages](docs/organize.md)
 - [Filling forms](docs/forms.md)
 - [Links and bookmarks](docs/links-and-bookmarks.md)

@@ -333,6 +333,11 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-22: **Form data, reset, flatten** (#123): the *Form* tab exports and imports the values of the fields (XFDF, FDF, CSV; import, reset and clear are one Undo step each), *Flatten Form…* saves a copy with the fields drawn into the pages, *Highlight Required Fields* outlines them in red; `--convert formdata`. Follow-ups #197 (many copies from CSV rows) and #198 (`/Opt`, `/NeedAppearances`). Checked in the running program with a form of every field kind.
 - 2026-12-22: **Dark pages: scans in one picture** (#182): the text, rules and page numbers of a scan that is one picture with a photo are inverted like the page, the photo keeps its colours. Checked with a page of 8–12 pt text at 200 dpi, JPEG quality 80.
 - 2026-12-22: **release v0.15.1**: #194, #123, #182.
+- 2026-12-22: **Mixed batch** (#125, #187, #189, #196; three Sonnet workers, #187 also reviewed by a separate Opus agent with a clean context): one UI check of the batch in the running program. New issues #199 (*Signed* for empty fields), #200 (follow-ups of measuring).
+- 2026-12-22: **Measuring** (#125): Comment → Measure: Distance, Perimeter, Area with a live read-out and Calibrate; saved as `/Line`, `/PolyLine`, `/Polygon` with `/Measure`. Checked in PDF-XChange Editor: the kinds and values are listed, the look is ours.
+- 2026-12-22: **Remove an empty signature field** (#187): Protect → Sign Document… → *Remove Field*, undoable; nothing is offered in a document with a signature or certification. The review found signed files with unusual structures that were not recognised as signed (fixed, tests). Checked in the running program (remove, undo, redo, save) and in PDF-XChange Editor.
+- 2026-12-22: **Signing after the window was closed** (#189): the program says when the signed file was written after all. Tested with unit tests only (signing needs a certificate of the owner).
+- 2026-12-22: **Export to Word: headers, footers, page numbers, rotated text** (#196): running lines and page numbers are left out (option, `--keep-headers`), rotated text is a paragraph of its own, diagonal watermarks go.
 
 ## Open ideas
 

@@ -32,7 +32,7 @@ commit with `Closes #N` (or `Refs #N` for a part of it). Pushing and releases: `
 | 2 | #122 | Create form fields and edit their properties | new AcroForm structure through the edit layer | yes – field tree, `/DR` fonts | open |
 | 3 | #78 | Common Acrobat formats and calculate scripts without a script engine (moved here from *Later*) | interpreter of the few standard scripts | yes | later → open when wanted |
 | 4 | #124 | Compare Documents | word diff with page alignment; visual mode for scans | yes – alignment, cost | open |
-| 5 | #125 | Measure tools with a calibrated scale | `/Measure` annotations | no | open |
+| 5 | #125 | Measure tools with a calibrated scale | `/Measure` annotations | no | done |
 
 ## Phase 13 – Reliability, distribution, maintenance
 | Order | Issue | What | Approach | Advisor | Status |
@@ -68,16 +68,18 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #173 | Signatures: open the signed version, better comparison of revisions, time stamps (checking and adding) | open |
 | #184 | Sanitize: hidden layers and hidden text | open |
 | #186 | Sign: encrypted documents | open |
-| #187 | Sign: clear an empty signature field | open |
+| #187 | Sign: clear an empty signature field | done |
 | #188 | Sign: proper support of `/Lock` and FieldMDP | open |
-| #189 | Sign: closing the window while signing does not report the written file | open |
+| #189 | Sign: closing the window while signing does not report the written file | done |
 | #190 | Sign: questions left open by the review | open |
 | #193 | Export to Word: pictures | open |
 | #194 | Export to Word: bold, italic, fonts, colours, hyperlinks | done |
 | #195 | Export to Word: tables as Word tables | open |
-| #196 | Export to Word: running headers, footers, page numbers, rotated text | open |
+| #196 | Export to Word: running headers, footers, page numbers, rotated text | done |
 | #197 | Fill many copies of a form from the rows of a CSV file | open |
 | #198 | Form data: export values in `/Opt` of buttons, `/NeedAppearances` when flattening | open |
+| #199 | Status bar says *Signed* for empty signature fields | open |
+| #200 | Measuring: snapping, ratio, XFDF, digit groups | open |
 
 ## Later / ideas
 Issues put aside:
