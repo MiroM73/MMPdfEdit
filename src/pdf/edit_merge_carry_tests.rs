@@ -598,3 +598,95 @@ fn an_encrypted_source_brings_its_attachments_and_the_merged_file_can_be_merged_
     let twice = load(&merged_all(&[&both, &both]));
     assert_eq!(ids(&twice, &config(&twice), b"OFF").len(), 4);
 }
+
+/// Two pages with a layer each, "One" above "Two" in the list; "Two" is locked, hidden by an
+/// automatic state and in a radio group with "One".
+fn two_pages_two_layers() -> Vec<u8> {
+    let mut doc = document(2, 0);
+    let pages = pages_of(&doc);
+    let layers: Vec<ObjectId> = ["One", "Two"]
+        .into_iter()
+        .map(|n| {
+            doc.add_object(dictionary! { "Type" => "OCG", "Name" => Object::string_literal(n) })
+        })
+        .collect();
+    for (&page, &layer) in pages.iter().zip(&layers) {
+        paint(
+            &mut doc,
+            page,
+            "/OC /L1 BDC 0 0 50 50 re f EMC",
+            dictionary! { "Properties" => dictionary! { "L1" => layer } },
+        );
+    }
+    let all: Vec<Object> = layers.iter().map(|&l| l.into()).collect();
+    let config = dictionary! {
+        "Order" => vec![all[0].clone(), Object::Array(vec![all[1].clone()])],
+        "Locked" => vec![all[1].clone()],
+        "RBGroups" => vec![Object::Array(all.clone())],
+        "AS" => vec![dictionary! {
+            "Event" => "View", "Category" => vec!["View".into()], "OCGs" => vec![all[1].clone()],
+        }.into()],
+    };
+    set_in_catalog(
+        &mut doc,
+        "OCProperties",
+        dictionary! { "OCGs" => all, "D" => config },
+    );
+    saved(doc)
+}
+
+/// Pages 1, 1, 2 are taken in two runs: the second one brings a layer the first did not have.
+#[test]
+fn a_layer_of_a_later_run_keeps_its_place_and_state() {
+    let source = two_pages_two_layers();
+    let doc = load(&merged_of(&[(&source, &[0, 0, 1])]));
+    let layers = ids(&doc, &properties(&doc).unwrap(), b"OCGs");
+    assert_eq!(layers.len(), 2);
+    let config = config(&doc);
+    assert_eq!(ids(&doc, &config, b"Order"), layers);
+    assert_eq!(ids(&doc, &config, b"Locked"), layers[1..]);
+    let states = config.get(b"AS").unwrap().as_array().unwrap();
+    assert_eq!(states.len(), 1);
+    assert_eq!(
+        ids(&doc, states[0].as_dict().unwrap(), b"OCGs"),
+        layers[1..]
+    );
+}
+
+/// The layers below one that did not come along do not go below another one.
+#[test]
+fn the_branch_of_a_layer_that_is_left_out_stands_on_its_own() {
+    let source = two_pages_two_layers();
+    let doc = load(&merged_of(&[(&source, &[1])]));
+    let layers = ids(&doc, &properties(&doc).unwrap(), b"OCGs");
+    assert_eq!(layers.len(), 1);
+    assert_eq!(ids(&doc, &config(&doc), b"Order"), layers);
+}
+
+/// Keys that say nothing: the names of the files stay, and only equal file names are changed.
+#[test]
+fn an_attachment_is_named_by_its_file_and_not_by_the_key_of_the_tree() {
+    let source = |name: &str, data: &[u8]| {
+        let mut doc = document(1, 0);
+        attach(&mut doc, &[(name, data)], false);
+        let catalog = catalog_of(&doc);
+        let names = doc.get_dictionary(catalog).unwrap().get(b"Names").unwrap();
+        let mut names = doc.dereference(names).unwrap().1.as_dict().unwrap().clone();
+        let tree = names.get(b"EmbeddedFiles").unwrap();
+        let mut tree = doc.dereference(tree).unwrap().1.as_dict().unwrap().clone();
+        let mut pairs = tree.get(b"Names").unwrap().as_array().unwrap().clone();
+        pairs[0] = Object::string_literal("Untitled Object");
+        tree.set("Names", pairs);
+        names.set("EmbeddedFiles", tree);
+        set_in_catalog(&mut doc, "Names", names);
+        saved(doc)
+    };
+    let out = merged_all(&[
+        &source("a.txt", b"1"),
+        &source("b.txt", b"2"),
+        &source("a.txt", b"3"),
+    ]);
+    let mut names: Vec<String> = attachments_of(&out).into_iter().map(|f| f.2).collect();
+    names.sort();
+    assert_eq!(names, ["a (2).txt", "a.txt", "b.txt"]);
+}

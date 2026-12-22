@@ -55,6 +55,18 @@ const STANDARD: &[&str] = &[
     "Reference",
     "Link",
     "Figure",
+    "Formula",
+    "Form",
+    "Annot",
+    "BibEntry",
+    "Code",
+    "Ruby",
+    "RB",
+    "RT",
+    "RP",
+    "Warichu",
+    "WT",
+    "WP",
 ];
 
 /// The tags of all runs so far.

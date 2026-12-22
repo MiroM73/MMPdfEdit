@@ -86,13 +86,13 @@ impl Merger {
         let mut first_copy: HashMap<usize, ObjectId> = HashMap::new();
         let mut links = Vec::new();
         // The layers of the earlier runs of this source: a page taken twice shares them.
-        let mut seen_layers = HashMap::new();
-        for (n, (run, linked)) in taken.into_iter().enumerate() {
+        let (mut seen_layers, mut listed) = (HashMap::new(), false);
+        for (run, linked) in taken {
             let offset = self.taken;
             let set = linked.set;
-            let replace = self
-                .layers
-                .add(linked.layers, offset, &mut seen_layers, n == 0, name);
+            let replace =
+                self.layers
+                    .add(linked.layers, offset, &mut seen_layers, &mut listed, name);
             for (id, object) in set.objects {
                 let mut object = shifted(object, offset);
                 merge_layers::replaced(&mut object, &replace);

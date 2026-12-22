@@ -17,7 +17,7 @@ const MAX_DEPTH: usize = 32;
 const MAX_NODES: usize = 100_000;
 const MAX_FILES: usize = 10_000;
 
-/// One attachment: its name, a clean file specification (without `/EF`) and the data.
+/// One attachment: its name (as viewers list it), a clean file specification (without `/EF`) and the data.
 pub(super) struct Attachment {
     name: String,
     spec: Dictionary,
@@ -163,8 +163,15 @@ fn attachment(doc: &Document, key: &[u8], value: &Object) -> Option<Attachment> 
     if let Some(rel @ Object::Name(_)) = parse::get(doc, spec, b"AFRelationship") {
         clean.set("AFRelationship", rel.clone());
     }
+    // Many programs give keys that say nothing ("Untitled Object"): the name is that of the file.
+    let name = ["UF", "F"]
+        .iter()
+        .filter_map(|k| clean.get(k.as_bytes()).ok()?.as_str().ok())
+        .map(decode_text)
+        .find(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| decode_text(key));
     Some(Attachment {
-        name: decode_text(key),
+        name,
         spec: clean,
         stream,
     })

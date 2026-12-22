@@ -179,6 +179,9 @@ fn order_items(
     if depth > MAX_DEPTH {
         return out;
     }
+    // The array after a layer holds the layers below it. When that layer did not come along, they
+    // must not end up below the one before it.
+    let mut headless = false;
     for (i, item) in items.iter().enumerate() {
         if *budget == 0 {
             break;
@@ -188,11 +191,15 @@ fn order_items(
             Object::Reference(old) => {
                 if let Some(&new) = copy.map.get(old).filter(|n| layers.contains(n)) {
                     out.push(Object::Reference(new));
+                    headless = false;
                     continue;
                 }
                 match doc.get_object(*old) {
                     Ok(Object::Array(branch)) => Some(branch),
-                    _ => None,
+                    _ => {
+                        headless = true;
+                        continue;
+                    }
                 }
             }
             Object::Array(branch) => Some(branch),
@@ -204,12 +211,27 @@ fn order_items(
         };
         if let Some(branch) = branch {
             let sub = order_items(doc, branch, copy, layers, depth + 1, budget);
-            if sub.iter().any(|o| !matches!(o, Object::String(..))) {
+            let labelled = matches!(sub.first(), Some(Object::String(..)));
+            if headless && !labelled {
+                out.extend(sub);
+            } else if sub.iter().any(|o| !matches!(o, Object::String(..))) {
                 out.push(Object::Array(sub));
             }
         }
+        headless = false;
     }
     out
+}
+
+/// Every layer named in (a part of) an `/Order`.
+fn layers_in(items: &[Object], out: &mut Vec<ObjectId>) {
+    for item in items {
+        match item {
+            Object::Reference(id) => out.push(*id),
+            Object::Array(items) => layers_in(items, out),
+            _ => {}
+        }
+    }
 }
 
 /// What one source gave to `/Order`.
@@ -236,17 +258,20 @@ impl LayerMerge {
     /// holds the layers of the earlier runs of the same source (number in the source → number in
     /// the file): a page taken twice must not double its layers. Gives the layers of this run
     /// that are the same as an earlier one (new number → the earlier number); the caller
-    /// replaces them in the objects of the run.
+    /// replaces them in the objects of the run. `listed`: an earlier run of the source has its
+    /// place in the list already (starts `false`).
     pub(super) fn add(
         &mut self,
         part: LayerPart,
         offset: u32,
         seen: &mut HashMap<ObjectId, ObjectId>,
-        first: bool,
+        listed: &mut bool,
         name: &str,
     ) -> HashMap<ObjectId, ObjectId> {
         let mut replace = HashMap::new();
         let mut flat = Vec::new();
+        // The layers an earlier run of the source did not have.
+        let mut fresh = HashSet::new();
         for &(old, new) in &part.layers {
             let moved = (new.0 + offset, new.1);
             if let Some(&earlier) = seen.get(&old) {
@@ -254,29 +279,64 @@ impl LayerMerge {
                 continue;
             }
             seen.insert(old, moved);
+            fresh.insert(moved);
             self.layers.push(moved);
             flat.push(Object::Reference(moved));
             if part.hidden.contains(&new) {
                 self.off.push(moved);
             }
         }
-        if !first || part.layers.is_empty() {
+        if fresh.is_empty() {
             return replace;
         }
-        let moved_ref = |id: &ObjectId| Object::Reference((id.0 + offset, id.1));
-        self.listings.push(Listing {
-            name: name.to_string(),
-            order: part
-                .order
-                .map(|o| o.into_iter().map(|o| shifted(o, offset)).collect()),
-            flat,
-        });
-        for group in &part.groups {
-            self.groups.push(group.iter().map(moved_ref).collect());
+        let order: Option<Vec<Object>> = part
+            .order
+            .map(|o| o.into_iter().map(|o| shifted(o, offset)).collect());
+        match self.listings.last_mut().filter(|_| *listed) {
+            None => self.listings.push(Listing {
+                name: name.to_string(),
+                order,
+                flat,
+            }),
+            // A later run of the same source: only what is new, after what is there.
+            Some(listing) => {
+                if let Some(order) = order {
+                    let mut named = Vec::new();
+                    layers_in(&order, &mut named);
+                    named.retain(|id| fresh.contains(id));
+                    let named = named.into_iter().map(Object::Reference);
+                    listing.order.get_or_insert_default().extend(named);
+                }
+                listing.flat.extend(flat);
+            }
         }
-        self.locked.extend(part.locked.iter().map(moved_ref));
-        self.auto
-            .extend(part.auto.into_iter().map(|d| shifted_dict(d, offset)));
+        *listed = true;
+        let here = |id: &ObjectId| {
+            let moved = (id.0 + offset, id.1);
+            replace.get(&moved).copied().unwrap_or(moved)
+        };
+        for group in &part.groups {
+            let group: Vec<ObjectId> = group.iter().map(here).collect();
+            if group.iter().any(|id| fresh.contains(id)) {
+                self.groups
+                    .push(group.into_iter().map(Object::Reference).collect());
+            }
+        }
+        let locked = part.locked.iter().map(here);
+        self.locked.extend(
+            locked
+                .filter(|id| fresh.contains(id))
+                .map(Object::Reference),
+        );
+        for state in part.auto {
+            let mut state = shifted_dict(state, offset);
+            if let Ok(Object::Array(layers)) = state.get_mut(b"OCGs") {
+                layers.retain(|o| o.as_reference().is_ok_and(|id| fresh.contains(&id)));
+                if !layers.is_empty() {
+                    self.auto.push(state);
+                }
+            }
+        }
         replace
     }
 
