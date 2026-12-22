@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use crate::textflow::{Block, Flow, Kind, Run};
 use crate::textflow_write_pictures as pictures;
+use crate::textflow_write_tables as table_out;
 
 /// What the text flow is written as.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -139,6 +140,13 @@ pub fn html(flow: &Flow, title: &str) -> String {
             Kind::Picture(i) => {
                 if let Some(p) = flow.pictures.get(i) {
                     out.push_str(&pictures::html(p));
+                }
+            }
+            Kind::Table(i) => {
+                if let Some(t) = flow.tables.get(i) {
+                    out.push_str(&table_out::html(t, &mut |b| {
+                        runs_of(b).iter().map(html_run).collect()
+                    }));
                 }
             }
         }
@@ -276,6 +284,13 @@ pub fn rtf(flow: &Flow) -> String {
             Kind::Picture(i) => {
                 if let Some(p) = flow.pictures.get(i) {
                     body.push_str(&pictures::rtf(p));
+                }
+            }
+            Kind::Table(i) => {
+                if let Some(t) = flow.tables.get(i) {
+                    body.push_str(&table_out::rtf(t, &mut |b| {
+                        runs_of(b).iter().map(|r| rtf_run(r, &mut tables)).collect()
+                    }));
                 }
             }
         }
@@ -442,6 +457,9 @@ fn paragraph_xml(
             .pictures
             .get(i)
             .map_or_else(String::new, |p| media.paragraph(p)),
+        Kind::Table(i) => flow.tables.get(i).map_or_else(String::new, |t| {
+            table_out::docx(t, &mut |b| paragraph_xml(b, flow, links, media))
+        }),
     }
 }
 
@@ -454,8 +472,17 @@ fn document_xml(flow: &Flow) -> (String, Links, pictures::Media) {
          <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
          xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><w:body>",
     );
-    for block in &flow.blocks {
+    for (at, block) in flow.blocks.iter().enumerate() {
         out.push_str(&paragraph_xml(block, flow, &mut links, &mut media));
+        // Word wants a paragraph after a table: between two tables, and at the end of the body.
+        if matches!(block.kind, Kind::Table(_))
+            && flow
+                .blocks
+                .get(at + 1)
+                .is_none_or(|b| matches!(b.kind, Kind::Table(_)))
+        {
+            out.push_str("<w:p/>");
+        }
     }
     // A4 with margins of 2.5 cm; a document must end with its section properties.
     out.push_str(

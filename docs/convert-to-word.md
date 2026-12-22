@@ -69,12 +69,21 @@ See [command-line.md](command-line.md).
   one column cuts that column; a picture beside the text follows the text that starts above it. At most 64 pictures a page,
   the largest first, and 50 MB for the whole file: what does not fit is left out and the program says how many. The window
   has the option **Keep pictures** (on by default); `--no-pictures` turns it off on the command line.
+- **Tables** (#195): a grid of thin rules (lines or thin filled rectangles, also inside forms) with at least two columns
+  and two rows and text in at least two cells becomes a real table (Word `w:tbl`, RTF `\trowd`, HTML `<table>`): same
+  rows and cells, merged cells where inner rules are missing (`gridSpan` / `vMerge`, `colspan` / `rowspan`), borders as
+  drawn, a header row (repeated on every page in Word) when the first row is bold throughout and the others are not,
+  widths fitted to the text width. A single box around text is no table. Tables **without rules** are recognised only
+  when it is safe: at least three rows of two or more short cells (one line each) whose columns line up at the left,
+  the right or the centre. Body text in columns, lists with bullets, and contents pages (dot leaders, or titles with
+  ascending page numbers) stay as they were. Multi-line cells are joined like paragraphs. There is no option: tables are
+  always looked for.
 - **Scans:** the text layer made by **Convert → OCR…** is read like any other text. Pages without any text are left out and
   the program says how many; a scan that was not recognised gives the message to run OCR first.
 
 ## What is not
 
-Tables (the cells of a row become one line with a double space), text wrapped around a picture, underline and strike-through; headers
+Text wrapped around a picture, underline and strike-through; tables on a page that is rotated (its text is read turned), tables that go on over a page break (they stay two tables), cells with several columns of text inside, and tables without rules whose rows have several lines; headers
 and footers are left out, not written into the header and footer parts of Word. These are the ideas for later
 versions. Pages are told by their text only: a header that differs on every page (a changing chapter title next to a
 fixed text on the same row) stays.

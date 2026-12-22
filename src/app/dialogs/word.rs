@@ -11,7 +11,7 @@ use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::*;
 use crate::pdf::PagePicture;
 use crate::pdf::links::PageLink;
-use crate::pdf::text::PageText;
+use crate::pdf::text::{PageText, TextRect};
 use crate::print::parse_range;
 use crate::textflow::{EncodedPicture, FlowBuilder};
 use crate::textflow_pictures::{MAX_TOTAL_BYTES, encode_page};
@@ -43,6 +43,9 @@ struct Job {
     /// The text and the links of the page `at`, while its pictures are drawn and encoded.
     held: Option<(PageText, Vec<PageLink>)>,
     pictures_asked: bool,
+    /// The rules of the page `at` (#195), asked after its links: the tables of the page.
+    rules: Option<Vec<TextRect>>,
+    rules_asked: bool,
     /// The encoding of the pictures of the page `at` (a thread: the pixels stay off the UI thread).
     encoding: Option<Receiver<(Vec<EncodedPicture>, usize)>>,
     /// The bytes of the pictures taken so far, and the pictures that did not fit into the limit.
@@ -188,6 +191,8 @@ impl App {
             pictures: self.cfg.word_pictures,
             held: None,
             pictures_asked: false,
+            rules: None,
+            rules_asked: false,
             encoding: None,
             used: 0,
             left_out: 0,
@@ -269,7 +274,7 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(50));
             return;
         }
-        if job.asked || job.links_asked || job.pictures_asked {
+        if job.asked || job.links_asked || job.pictures_asked || job.rules_asked {
             return;
         }
         let Some(pdf) = self
@@ -283,8 +288,12 @@ impl App {
             self.word_dlg.error = Some(t!("export.err.moved"));
             return;
         };
-        if job.held.is_some() {
-            // The text and the links are known: the pictures of the page are drawn.
+        if job.held.is_some() && job.rules.is_none() {
+            // The text and the links are known: the rules of the page tell its tables (#195).
+            pdf.page_rules(job.doc, job.pages[job.at]);
+            job.rules_asked = true;
+        } else if job.held.is_some() {
+            // The rules are known too: the pictures of the page are drawn.
             pdf.page_pictures(job.doc, job.pages[job.at]);
             job.pictures_asked = true;
         } else if job.text.is_some() {
@@ -343,14 +352,36 @@ impl App {
         job.links_asked = false;
         if let Some(text) = job.text.take() {
             let links = result.as_deref().unwrap_or_default().to_vec();
+            // The page is added when its rules (and pictures) have come.
             job.held = Some((text, links));
-            if job.pictures {
-                // The page is added when its pictures have come.
-                return true;
-            }
+            return true;
         }
         finish_page(job, Vec::new());
         true
+    }
+
+    /// The answer to the rules of the page the job asked for (`Response::PageRules`, which only
+    /// the export asks for). A page whose rules cannot be read has no ruled tables.
+    pub(in crate::app) fn word_rules_received(
+        &mut self,
+        ctx: &egui::Context,
+        doc: DocId,
+        page: usize,
+        result: Result<Vec<TextRect>, PdfError>,
+    ) {
+        let Some(job) = self.word_dlg.job.as_mut() else {
+            return;
+        };
+        if job.writing.is_some() || !job.rules_asked || job.doc != doc || job.pages[job.at] != page
+        {
+            return;
+        }
+        job.rules_asked = false;
+        job.rules = Some(result.unwrap_or_default());
+        if !job.pictures {
+            finish_page(job, Vec::new());
+        }
+        ctx.request_repaint();
     }
 
     /// The answer to the pictures of the page the job asked for (`Response::PagePictures`, which
@@ -396,7 +427,8 @@ impl App {
 fn finish_page(job: &mut Job, pictures: Vec<EncodedPicture>) {
     if let Some((text, links)) = job.held.take() {
         let size = job.sizes.get(job.at).copied().flatten();
-        job.builder.add_page_sized(&text, &links, size);
+        let rules = job.rules.take().unwrap_or_default();
+        job.builder.add_page_ruled(&text, &links, size, &rules);
         job.builder.add_pictures(pictures);
     }
     job.at += 1;

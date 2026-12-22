@@ -454,8 +454,20 @@ fn write_word(
                 _ => {}
             }
         };
+        // The rules tell the ruled tables of the page; without them the text stays text.
+        pdf.page_rules(doc, page);
+        let rules = loop {
+            match next(pdf)? {
+                Response::PageRules {
+                    doc: d,
+                    page: p,
+                    result,
+                } if d == doc && p == page => break result.unwrap_or_default(),
+                _ => {}
+            }
+        };
         let size = info.pages.get(page).map(|s| (s.width, s.height));
-        builder.add_page_sized(&page_text, &links, size);
+        builder.add_page_ruled(&page_text, &links, size, &rules);
         if !job.no_pictures {
             pdf.page_pictures(doc, page);
             let found = loop {

@@ -360,6 +360,12 @@ pub trait PdfBackend {
         Ok(Vec::new())
     }
 
+    /// The straight horizontal and vertical rules of a page in the space of its text (#195), for
+    /// the tables of the export to Word; none for a backend that cannot read them.
+    fn page_rules(&mut self, _doc: DocId, _page: usize) -> Result<Vec<text::TextRect>, PdfError> {
+        Ok(Vec::new())
+    }
+
     /// The lines of a page with the size and weight of their text, and its links (#85); empty
     /// without text.
     fn page_styles(&mut self, _doc: DocId, _page: usize) -> Result<styles::PageStyles, PdfError> {

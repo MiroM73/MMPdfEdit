@@ -29,6 +29,7 @@ fn flow() -> Flow {
         empty_pages: 0,
         default_family: None,
         pictures: Vec::new(),
+        tables: Vec::new(),
     }
 }
 
@@ -187,6 +188,7 @@ fn styled_flow() -> Flow {
         empty_pages: 0,
         default_family: Some("Arial".into()),
         pictures: Vec::new(),
+        tables: Vec::new(),
     }
 }
 

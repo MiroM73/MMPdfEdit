@@ -49,6 +49,7 @@ fn flow() -> Flow {
             },
             picture(4, PictureFormat::Jpeg, 80, 40),
         ],
+        tables: Vec::new(),
     }
 }
 

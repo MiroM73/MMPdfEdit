@@ -8,7 +8,7 @@ use crate::textflow::FlowPicture;
 use crate::textflow_pictures::{EMU_PER_POINT, PictureFormat};
 
 /// The text area of the page the files are set to (A4 with margins of 2.5 cm), in points.
-const AREA_WIDTH: f32 = 451.0;
+pub(crate) const AREA_WIDTH: f32 = 451.0;
 const AREA_HEIGHT: f32 = 680.0;
 const EMU_PER_PIXEL: i64 = 9525;
 const EMU_PER_TWIP: i64 = 635;

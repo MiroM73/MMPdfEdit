@@ -35,6 +35,8 @@ mod page_styles;
 mod reading;
 #[path = "pdfium_pictures.rs"]
 mod word_pictures;
+#[path = "pdfium_rules.rs"]
+mod word_rules;
 use reading::read_outline_level;
 
 /// Page points are converted to device units of 1/64 point to keep the precision of PDFium's
@@ -446,6 +448,12 @@ impl PdfBackend for PdfiumBackend {
         let pictures = self.read_page_pictures(doc, page);
         self.trim_caches(doc, page);
         pictures
+    }
+
+    fn page_rules(&mut self, doc: DocId, page: usize) -> Result<Vec<TextRect>, PdfError> {
+        let rules = self.read_page_rules(doc, page);
+        self.trim_caches(doc, page);
+        rules
     }
 
     fn page_styles(

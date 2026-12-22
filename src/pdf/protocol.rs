@@ -86,6 +86,12 @@ pub enum Request {
         doc: DocId,
         page: usize,
     },
+    /// The straight rules of a page (#195), for the tables of the export to Word. Answered with
+    /// [`Response::PageRules`].
+    PageRules {
+        doc: DocId,
+        page: usize,
+    },
     /// The links of a page and where they lead (#93).
     PageLinks {
         doc: DocId,
@@ -244,6 +250,7 @@ impl Request {
             | Self::PageText { doc, .. }
             | Self::StyledText { doc, .. }
             | Self::PagePictures { doc, .. }
+            | Self::PageRules { doc, .. }
             | Self::PageLinks { doc, .. }
             | Self::PageStyles { doc, .. }
             | Self::PageUrls { doc, .. }
@@ -306,6 +313,12 @@ pub enum Response {
         doc: DocId,
         page: usize,
         result: Result<Vec<super::PagePicture>, PdfError>,
+    },
+    /// The answer to [`Request::PageRules`]: thin rectangles in the space of the page text.
+    PageRules {
+        doc: DocId,
+        page: usize,
+        result: Result<Vec<super::text::TextRect>, PdfError>,
     },
     PageLinks {
         doc: DocId,
@@ -420,6 +433,11 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
             result: Err(error),
         }),
         Request::PagePictures { doc, page } => Some(Response::PagePictures {
+            doc: *doc,
+            page: *page,
+            result: Err(error),
+        }),
+        Request::PageRules { doc, page } => Some(Response::PageRules {
             doc: *doc,
             page: *page,
             result: Err(error),

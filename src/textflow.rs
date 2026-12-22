@@ -8,8 +8,10 @@
 //! end of a line, and the look of the text as runs (bold, italic, family, colour, web links; #194,
 //! `textflow_runs.rs`). Running headers, footers and page numbers, text that runs another way and
 //! diagonal watermarks are handled by `textflow_edges.rs` (#196). Pictures are put between the
-//! paragraphs where they are on the page (#193, `textflow_pictures.rs`); tables are not
-//! recognised (`docs/convert-to-word.md`).
+//! paragraphs where they are on the page (#193, `textflow_pictures.rs`). Tables are taken out of
+//! the lines of a page before the reading order is made (#195): a grid of rules
+//! (`textflow_tables.rs`) or rows whose columns line up (`textflow_tables_aligned.rs`), each
+//! becomes a [`Table`] of the flow that stands between the paragraphs where it is on the page.
 //!
 //! All coordinates are those of [`PageText`]: points, y down.
 
@@ -27,6 +29,9 @@ pub use crate::textflow_runs::{Run, Style};
 use crate::textflow_runs::{
     collapse_spaces, drop_prefix, normalize, plain_text, push_part, push_run, push_sep,
 };
+pub use crate::textflow_tables::Table;
+use crate::textflow_tables::{Barrier, RawTable, barriers, ruled_grids, ruled_tables};
+use crate::textflow_tables_aligned::aligned_tables;
 
 /// A line on the page: its text without the line break and the box of its letters.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +64,8 @@ pub enum Kind {
     Item,
     /// A picture of the page (#193), an index into [`Flow::pictures`]; the block has no text.
     Picture(usize),
+    /// A table (#195), an index into [`Flow::tables`]; the block has no text of its own.
+    Table(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,7 +82,7 @@ pub struct Block {
 }
 
 /// The result: the blocks of all pages in reading order.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Flow {
     pub blocks: Vec<Block>,
     /// Pages without any text (a scan that was not recognised): they are not in the flow.
@@ -85,6 +92,8 @@ pub struct Flow {
     pub default_family: Option<String>,
     /// The pictures that [`Kind::Picture`] blocks point to (#193); each distinct byte string once.
     pub pictures: Vec<FlowPicture>,
+    /// The tables that [`Kind::Table`] blocks point to (#195).
+    pub tables: Vec<Table>,
 }
 
 impl Flow {
@@ -104,6 +113,8 @@ enum Item {
     Turned(Group),
     /// A picture (an index into the pictures of the flow) and the top of its box.
     Picture(usize, f32),
+    /// A table (an index into the tables of the flow) and the top of its box.
+    Table(usize, f32),
 }
 
 /// Collects the pages one after the other (the size of the body text is the one of the whole
@@ -116,6 +127,8 @@ pub struct FlowBuilder {
     leave_out_edges: bool,
     /// The pictures of the pages (#193).
     pictures: Store,
+    /// The tables of each page, in step with `pages` (#195).
+    tables: Vec<Vec<RawTable>>,
 }
 
 impl Default for FlowBuilder {
@@ -125,6 +138,7 @@ impl Default for FlowBuilder {
             empty_pages: 0,
             leave_out_edges: true,
             pictures: Store::default(),
+            tables: Vec::new(),
         }
     }
 }
@@ -160,13 +174,30 @@ impl FlowBuilder {
         links: &[PageLink],
         size: Option<(f32, f32)>,
     ) {
+        self.add_page_ruled(page, links, size, &[]);
+    }
+
+    /// Adds the next page with the thin rules drawn on it (`PdfBackend::page_rules`): a grid of
+    /// rules makes a table of the text inside it (#195). Tables without rules are found anyway.
+    pub fn add_page_ruled(
+        &mut self,
+        page: &PageText,
+        links: &[PageLink],
+        size: Option<(f32, f32)>,
+        rules: &[TextRect],
+    ) {
         let links = web_links(links);
-        let lines = lines_of_dir(page, &links, TextDir::Right);
+        let grids = ruled_grids(rules);
+        let lines = lines_of_dir(page, &links, TextDir::Right, &barriers(&grids));
+        let (lines, mut tables) = ruled_tables(&grids, lines);
+        let (lines, aligned) = aligned_tables(lines);
+        tables.extend(aligned);
+        self.tables.push(tables);
         let mut turned = Vec::new();
         for dir in [TextDir::Down, TextDir::Up, TextDir::Left] {
             if page.chars.iter().any(|c| c.dir == dir) {
                 turned.extend(
-                    lines_of_dir(page, &links, dir)
+                    lines_of_dir(page, &links, dir, &[])
                         .into_iter()
                         .map(|l| (dir, l)),
                 );
@@ -204,7 +235,12 @@ impl FlowBuilder {
                 .map(|(p, m)| total(p) - m.iter().filter(|x| **x).count())
                 .sum::<usize>()
         };
-        if left(&marks.lines, &|p| p.lines.len()) + left(&marks.turned, &|p| p.turned.len()) == 0 {
+        // The text of a table is not among the lines, but it is what is left on its page.
+        let tabled = self.tables.iter().any(|t| !t.is_empty());
+        if !tabled
+            && left(&marks.lines, &|p| p.lines.len()) + left(&marks.turned, &|p| p.turned.len())
+                == 0
+        {
             return;
         }
         for ((page, lines), turned) in self.pages.iter_mut().zip(marks.lines).zip(marks.turned) {
@@ -224,25 +260,55 @@ impl FlowBuilder {
         let mut pages: Vec<Vec<Item>> = Vec::with_capacity(self.pages.len());
         let (media, placed) = std::mem::take(&mut self.pictures).into_parts();
         let mut pictures: Vec<FlowPicture> = Vec::new();
+        let mut tables: Vec<Table> = Vec::new();
+        // The text of the tables counts for the family and the weight of the document, but not
+        // for the size of the body text (small print in a table is no body).
+        let mut table_text: Vec<Region> = Vec::new();
         for (n, page) in self.pages.iter_mut().enumerate() {
             let lines = std::mem::take(&mut page.lines);
             let here = placed.get(n).map_or(&[][..], Vec::as_slice);
-            let mut items: Vec<Item> = if here.is_empty() {
+            let mut raw: Vec<Option<RawTable>> = self
+                .tables
+                .get_mut(n)
+                .map(std::mem::take)
+                .unwrap_or_default()
+                .into_iter()
+                .map(Some)
+                .collect();
+            let mut items: Vec<Item> = if here.is_empty() && raw.is_empty() {
                 if lines.is_empty() {
                     Vec::new()
                 } else {
                     reading_order(lines).into_iter().map(Item::Region).collect()
                 }
             } else {
-                let boxes: Vec<TextRect> = here.iter().map(|p| p.rect).collect();
+                // The pictures first, then the tables: both are boxes between the paragraphs.
+                let boxes: Vec<TextRect> = here
+                    .iter()
+                    .map(|p| p.rect)
+                    .chain(raw.iter().flatten().map(|t| t.rect))
+                    .collect();
                 arrange(lines, &boxes)
                     .into_iter()
-                    .map(|piece| match piece {
-                        Piece::Region(r) => Item::Region(r),
-                        Piece::Picture(i) => Item::Picture(
+                    .filter_map(|piece| match piece {
+                        Piece::Region(r) => Some(Item::Region(r)),
+                        Piece::Picture(i) if i < here.len() => Some(Item::Picture(
                             flow_picture(&media, &here[i], &mut pictures),
                             here[i].rect.y0,
-                        ),
+                        )),
+                        Piece::Picture(i) => {
+                            let t = raw.get_mut(i - here.len())?.take()?;
+                            let top = t.rect.y0;
+                            table_text.push(
+                                t.rows
+                                    .iter()
+                                    .flatten()
+                                    .flat_map(|c| c.lines.iter().cloned())
+                                    .collect(),
+                            );
+                            tables.push(t.into_table());
+                            Some(Item::Table(tables.len() - 1, top))
+                        }
                     })
                     .collect()
             };
@@ -253,7 +319,7 @@ impl FlowBuilder {
                     .rposition(|it| match it {
                         Item::Region(r) => r[0].rect.y0 <= group.top,
                         Item::Turned(g) => g.top <= group.top,
-                        Item::Picture(_, top) => *top <= group.top,
+                        Item::Picture(_, top) | Item::Table(_, top) => *top <= group.top,
                     })
                     .map_or(0, |i| i + 1);
                 items.insert(at, Item::Turned(group));
@@ -265,11 +331,12 @@ impl FlowBuilder {
             .flatten()
             .filter_map(|it| match it {
                 Item::Region(r) => Some(r),
-                Item::Turned(_) | Item::Picture(..) => None,
+                Item::Turned(_) | Item::Picture(..) | Item::Table(..) => None,
             })
             .collect();
         let body = body_size(regions.iter().copied().flatten());
-        let (family, mostly_bold) = look_of_document(&regions);
+        let looks: Vec<&Region> = regions.iter().copied().chain(&table_text).collect();
+        let (family, mostly_bold) = look_of_document(&looks);
         let mut blocks: Vec<Block> = Vec::new();
         // The last block that is text of the article: a paragraph goes on after a turned one.
         let mut last_flow: Option<usize> = None;
@@ -306,10 +373,26 @@ impl FlowBuilder {
                     hyphen: false,
                     runs: Vec::new(),
                 }),
+                Item::Table(at, _) => {
+                    blocks.push(Block {
+                        kind: Kind::Table(*at),
+                        marker: String::new(),
+                        text: String::new(),
+                        hyphen: false,
+                        runs: Vec::new(),
+                    });
+                    // A table ends the paragraph before it: what follows does not go on it.
+                    last_flow = None;
+                }
+            }
+        }
+        for table in &mut tables {
+            for block in table.rows.iter_mut().flatten().flat_map(|c| &mut c.blocks) {
+                block.runs = normalize(&block.runs, true, family.as_deref());
             }
         }
         for block in &mut blocks {
-            if matches!(block.kind, Kind::Picture(_)) {
+            if matches!(block.kind, Kind::Picture(_) | Kind::Table(_)) {
                 continue;
             }
             // A heading is bold by its style already.
@@ -321,6 +404,7 @@ impl FlowBuilder {
             empty_pages: self.empty_pages,
             default_family: family.map(|f| f.to_string()),
             pictures,
+            tables,
         }
     }
 }
@@ -390,7 +474,7 @@ pub(crate) fn median(values: &mut [f32]) -> f32 {
 /// The lines of a page that run to the right, without links (the page data Compare Documents
 /// looks for running headers in, #124).
 pub(crate) fn plain_lines(page: &PageText) -> Vec<Line> {
-    lines_of_dir(page, &[], TextDir::Right)
+    lines_of_dir(page, &[], TextDir::Right, &[])
 }
 
 /// The line under construction.
@@ -457,7 +541,7 @@ fn run_style(style: &CharStyle) -> Style {
 /// direction. The boxes of a turned line are in the frame of its direction (`to_frame`: the text
 /// looks horizontal), so the same rules cut it. Diagonal watermarks are dropped from the lines
 /// to the right.
-fn lines_of_dir(page: &PageText, links: &[WebLink], dir: TextDir) -> Vec<Line> {
+fn lines_of_dir(page: &PageText, links: &[WebLink], dir: TextDir, walls: &[Barrier]) -> Vec<Line> {
     let drop = if dir == TextDir::Right {
         diagonal_marks(page)
     } else {
@@ -540,7 +624,12 @@ fn lines_of_dir(page: &PageText, links: &[WebLink], dir: TextDir) -> Vec<Line> {
                     let other_line = overlap < 0.4 * line_h.min(h);
                     let back = gap < -0.5 * big;
                     let far = gap > 1.2 * big && !cur.is_marker_only();
-                    if other_line || back || far {
+                    // A vertical rule of a table between the letters ends the cell.
+                    let (cy, left) = ((r.y0 + r.y1) / 2.0, line.x1);
+                    let walled = walls.iter().any(|w| {
+                        w.x >= left - 1.0 && w.x <= r.x0 + 1.0 && cy >= w.y0 && cy <= w.y1
+                    });
+                    if other_line || back || far || walled {
                         flush(&mut cur, &mut lines);
                     } else if gap > 0.3 * big && !cur.text.ends_with(' ') {
                         cur.push_space();
@@ -827,7 +916,7 @@ fn w_size(region: &Region) -> f32 {
 
 /// Appends the next line to the text of a paragraph: with a space, or without when a word was
 /// divided at the end of the line (the hyphen goes then).
-fn join_line(text: &mut String, runs: &mut Vec<Run>, prev: &Line, next: &Line) {
+pub(crate) fn join_line(text: &mut String, runs: &mut Vec<Run>, prev: &Line, next: &Line) {
     let starts_lower = next.text.chars().next().is_some_and(char::is_lowercase);
     if prev.hyphen {
         // PDFium reports the hyphen of a word divided in two as well as a real one.

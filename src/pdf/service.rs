@@ -240,6 +240,18 @@ impl PdfService {
         cancel
     }
 
+    /// Asks for the straight rules of a page (#195), for the tables of the export to Word;
+    /// answered with `Response::PageRules`.
+    pub fn page_rules(&self, doc: DocId, page: usize) -> CancelToken {
+        let cancel = CancelToken::default();
+        self.send(
+            Request::PageRules { doc, page },
+            Priority::Normal,
+            cancel.clone(),
+        );
+        cancel
+    }
+
     /// Asks for the links of a page (Normal priority, like its text).
     pub fn page_links(&self, doc: DocId, page: usize) -> CancelToken {
         let cancel = CancelToken::default();
@@ -798,6 +810,11 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             doc: *doc,
             page: *page,
             result: b.page_pictures(*doc, *page),
+        }),
+        Request::PageRules { doc, page } => Some(Response::PageRules {
+            doc: *doc,
+            page: *page,
+            result: b.page_rules(*doc, *page),
         }),
         Request::PageLinks { doc, page } => Some(Response::PageLinks {
             doc: *doc,

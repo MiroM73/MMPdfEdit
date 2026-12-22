@@ -549,6 +549,9 @@ mod stamps;
 #[path = "edit_textflow_pictures_tests.rs"]
 mod textflow_pictures_tests;
 #[cfg(test)]
+#[path = "edit_textflow_tables_tests.rs"]
+mod textflow_tables_tests;
+#[cfg(test)]
 #[path = "edit_textflow_tests.rs"]
 mod textflow_tests;
 #[path = "edit_textrect_tests.rs"]

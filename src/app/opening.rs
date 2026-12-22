@@ -196,6 +196,9 @@ impl App {
                 Response::PagePictures { doc, page, result } => {
                     self.word_pictures_received(ctx, doc, page, result)
                 }
+                Response::PageRules { doc, page, result } => {
+                    self.word_rules_received(ctx, doc, page, result)
+                }
                 Response::PageLinks { doc, page, result } => {
                     if !self.word_links_received(doc, page, &result) {
                         self.links_received(doc, page, result);
