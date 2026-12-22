@@ -256,7 +256,7 @@ pub struct App {
     saving: saving::SaveState,
     /// The Share tab: what its threads report (#118).
     share: share::ShareState,
-    /// Duplicate Pages and Replace Pages on their way (#103).
+    /// Replace Pages on its way (#103); Duplicate Pages is a page operation of its own (#143).
     page_copy: page_copy::PageCopyState,
     replace_win: native_window::ToolWindow,
     replace_dlg: dialogs::ReplaceDialog,

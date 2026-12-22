@@ -1,8 +1,13 @@
-//! Duplicate Pages, and the comments Replace Pages keeps (#103). Both need pages of the document
-//! **as it is shown now** (comments of this session, turns, inserted pages), so its bytes are asked
-//! of the worker like a save asks them; a thread of its own reads the pages out of them
-//! (`Source`, as Insert Pages does with another file) and they go back as an ordinary page
-//! operation, one undo step.
+//! Duplicate Pages, and the comments Replace Pages keeps (#103).
+//!
+//! Duplicate Pages is one page operation, `PageOp::Duplicate` (#143): the session makes the copies
+//! itself, sharing the content of the pages (`pdf/edit/duplicate.rs`), so nothing is read twice.
+//!
+//! Replace Pages needs the pages of the document **as it is shown now** (comments of this
+//! session, turns, inserted pages) to take their comments over, so its bytes are asked of the
+//! worker like a save asks them; a thread of its own reads the pages out of them (`Source`, as
+//! Insert Pages does with another file) and they go back as an ordinary page operation, one undo
+//! step.
 
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,8 +18,6 @@ use crate::pdf::edit::{EditError, ImportSet, PageId, PageOp, Snapshot, Source};
 /// What the pages of the snapshot are wanted for. Pages are named by slot: the user may reorder
 /// while the pages are read.
 pub(in crate::app) enum CopyJob {
-    /// The pages again, as a block behind the last of them.
-    Duplicate { slots: Vec<PageId> },
     /// Replace the pages `slots` with those of `set` (page `k` for `slots[k]`), which get the
     /// comments of the old ones.
     Replace { slots: Vec<PageId>, set: ImportSet },
@@ -28,7 +31,6 @@ enum Stage {
 
 /// What the thread made.
 enum Ready {
-    Duplicate { after: PageId, set: ImportSet },
     Replace { slots: Vec<PageId>, set: ImportSet },
 }
 
@@ -36,10 +38,6 @@ impl Ready {
     /// The operation on the document as it is now; `None` when its pages are gone.
     fn op(self, view_of: impl Fn(PageId) -> Option<usize>) -> Option<PageOp> {
         match self {
-            Ready::Duplicate { after, set } => Some(PageOp::Insert {
-                at: view_of(after)? + 1,
-                set: Arc::new(set),
-            }),
             Ready::Replace { slots, set } => slots
                 .iter()
                 .any(|&slot| view_of(slot).is_some())
@@ -57,21 +55,6 @@ fn read(snapshot: &Snapshot, job: CopyJob, pages: &[Option<usize>]) -> Result<Re
     let password = snapshot.password.as_ref().map(|s| s.0.as_str());
     let source = Source::open(&bytes, password)?;
     match job {
-        CopyJob::Duplicate { slots } => {
-            // In the order they are shown, whatever order they were picked in.
-            let mut found: Vec<(usize, PageId)> = pages
-                .iter()
-                .zip(slots)
-                .filter_map(|(page, slot)| Some(((*page)?, slot)))
-                .collect();
-            found.sort_unstable();
-            let after = found.last().ok_or(EditError::NoSuchTarget)?.1;
-            let pages: Vec<usize> = found.into_iter().map(|(page, _)| page).collect();
-            let mut set = source.take(&pages)?;
-            let now = SystemTime::now().duration_since(UNIX_EPOCH);
-            set.rename_annotations(&format!("mm-{:x}", now.map_or(0, |d| d.as_nanos())));
-            Ok(Ready::Duplicate { after, set })
-        }
         CopyJob::Replace { slots, mut set } => {
             set.adopt_annotations(&source, pages);
             Ok(Ready::Replace { slots, set })
@@ -125,7 +108,9 @@ impl App {
         }
     }
 
-    /// Organize → Duplicate Pages: the picked pages (else the page in view) once more.
+    /// Organize → Duplicate Pages: the picked pages (else the page in view) once more, as a block
+    /// behind the last of them. One page operation (#143): text being typed is sent before it
+    /// (`DocEdit::request_pages`), and the session makes the copies sharing the content.
     pub(in crate::app) fn duplicate_pages(&mut self) {
         let targets = self.page_targets();
         if !self.pages_may_change() {
@@ -134,8 +119,14 @@ impl App {
         let Some(doc) = self.doc() else {
             return;
         };
-        let slots = targets.iter().map(|&p| doc.edit.slot_of(p)).collect();
-        self.start_page_copy(CopyJob::Duplicate { slots });
+        let pages: Vec<PageId> = targets.iter().map(|&p| doc.edit.slot_of(p)).collect();
+        let at = targets.iter().max().map_or(0, |last| last + 1);
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let prefix = format!("mm-{:x}", now.map_or(0, |d| d.as_nanos()));
+        let count = targets.len();
+        if self.request_pages(PageOp::Duplicate { pages, at, prefix }) {
+            self.info(t!("organize.duplicated", count = count));
+        }
     }
 
     /// Asks for the bytes of the active document; `job` runs on them.
@@ -194,11 +185,8 @@ impl App {
             return true;
         };
         // The worker answers in order: the pages the UI knows now are those of the bytes.
-        let pages: Vec<Option<usize>> = match &job {
-            CopyJob::Duplicate { slots } | CopyJob::Replace { slots, .. } => {
-                slots.iter().map(|&s| doc.edit.view_of_slot(s)).collect()
-            }
-        };
+        let CopyJob::Replace { slots, .. } = &job;
+        let pages: Vec<Option<usize>> = slots.iter().map(|&s| doc.edit.view_of_slot(s)).collect();
         let (tx, rx) = channel();
         let (repaint, snapshot) = (ctx.clone(), snapshot.clone());
         let spawned = std::thread::Builder::new()
@@ -250,18 +238,12 @@ impl App {
             self.info(t!("organize.error.moved"));
             return;
         };
-        let (count, replaced) = match &ready {
-            Ready::Duplicate { set, .. } => (set.len(), false),
-            Ready::Replace { set, .. } => (set.len(), true),
-        };
+        let Ready::Replace { set, .. } = &ready;
+        let count = set.len();
         match ready.op(|slot| doc.edit.view_of_slot(slot)) {
             Some(op) => {
                 if self.request_pages(op) {
-                    self.info(if replaced {
-                        t!("replace.done", count = count)
-                    } else {
-                        t!("organize.duplicated", count = count)
-                    });
+                    self.info(t!("replace.done", count = count));
                 }
             }
             None => self.info(t!("organize.error.gone")),

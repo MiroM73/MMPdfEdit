@@ -151,8 +151,11 @@ password** was entered in its row (*Unlock*, #166).
   elsewhere (a text box or stamp made on a page turned here keeps its direction); links and form fields of
   the old page go away with it.
 - **Duplicate** carries the comments (with their replies), not the links and form fields of the page. A copy
-  holds its own text and pictures, so duplicating a large scanned page makes the file that much larger. In a
-  document with page labels a copy is labelled like an inserted page: it continues the label before it.
+  **shares the content and the resources** (text, fonts, pictures) of its page, so duplicating a large scanned
+  page adds only a few kilobytes to the saved file (#143); its comments are its own, and so are its turn, crop
+  box and marks as they are now. A page turned here shows its comments, it does not change them, and so
+  does its copy. In a document with page labels a copy is labelled like an inserted page: it continues the
+  label before it.
 - Nothing is written before Save: the changes are appended to the file like annotations (see
   [saving](saving.md)). Deleted pages are not shown any more, but **the file still holds them** until a
   [cleaned copy](saving.md#cleaned-copy) is made.

@@ -1,5 +1,6 @@
-//! Duplicate Pages and Replace Pages keeping the comments (#103): pages are taken from the
-//! document as the session has it (`Source` on base + tail) and go back as page operations.
+//! Duplicate Pages (#103, #143: the session copies the pages itself) and Replace Pages keeping
+//! the comments (#103: pages are taken from the document as the session has it, `Source` on base +
+//! tail, and go back as page operations).
 
 use lopdf::{Document, Object, Permissions};
 
@@ -27,17 +28,13 @@ fn texts(bytes: &[u8], pages: usize) -> Vec<String> {
         .collect()
 }
 
-fn duplicate(
-    s: &mut EditSession,
-    password: Option<&str>,
-    pages: &[usize],
-    at: usize,
-) -> PageChange {
-    let bytes = whole(s);
-    let set = Source::open(&bytes, password).unwrap().take(pages).unwrap();
-    s.apply_pages(&PageOp::Insert {
-        set: Arc::new(set),
+/// Duplicates the pages (view indexes) as a block before page `at`.
+fn duplicate(s: &mut EditSession, pages: &[usize], at: usize) -> PageChange {
+    let pages = pages.iter().map(|&p| s.slot_at(p).unwrap()).collect();
+    s.apply_pages(&PageOp::Duplicate {
+        pages,
         at,
+        prefix: "copy".into(),
     })
     .unwrap()
 }
@@ -54,7 +51,7 @@ fn a_duplicate_is_the_page_as_it_is_now_with_its_comments() {
     })
     .unwrap();
     let size = s.view_size(1).unwrap();
-    let change = duplicate(&mut s, None, &[1], 2);
+    let change = duplicate(&mut s, &[1], 2);
     assert_eq!(s.page_count(), 4);
     assert_eq!(s.view_size(2), Some(size), "the copy is turned like it");
     let bytes = whole(&mut s);
@@ -68,16 +65,15 @@ fn a_duplicate_is_the_page_as_it_is_now_with_its_comments() {
         assert!(comments[page].contains(&"a comment".to_owned()), "{page}");
         assert!(comments[page].contains(&"typed here".to_owned()), "{page}");
     }
-    // The comment of the copy is one of its own: changing it leaves the original.
-    let copy = s
-        .annotations()
-        .into_iter()
-        .find(|l| l.annot.page() == 2 && l.annot.comment() == "a comment")
-        .unwrap();
-    s.apply(Some(copy.key), None).unwrap();
-    let comments = comments_by_page(&whole(&mut s), None);
-    assert!(comments[1].contains(&"a comment".to_owned()));
-    assert!(!comments[2].contains(&"a comment".to_owned()));
+    // A turned page shows its comments, it does not change them; so does its copy.
+    let access = |page: usize| {
+        let all = s.annotations();
+        all.iter()
+            .find(|l| l.annot.page() == page && l.annot.comment() == "a comment")
+            .map(|l| l.access)
+    };
+    assert_eq!(access(2), access(1));
+    assert_eq!(access(2), Some(Access::View));
     // One step takes the pages back.
     s.apply_pages(&PageOp::Set(change.before)).unwrap();
     assert_eq!(s.page_count(), 3);
@@ -90,14 +86,7 @@ fn the_comments_of_a_copy_have_names_of_their_own() {
     let mut s = session(&base, None);
     let first = s.apply(None, Some(note(0, "first"))).unwrap();
     assert!(first.after.is_some());
-    let bytes = whole(&mut s);
-    let mut set = Source::open(&bytes, None).unwrap().take(&[0]).unwrap();
-    set.rename_annotations("copy");
-    s.apply_pages(&PageOp::Insert {
-        set: Arc::new(set),
-        at: 1,
-    })
-    .unwrap();
+    duplicate(&mut s, &[0], 1);
     let doc = Document::load_mem(&whole(&mut s)).unwrap();
     let names: Vec<String> = crate::pdf::xfdf::collect(&doc)
         .into_iter()
@@ -113,7 +102,7 @@ fn the_comments_of_a_copy_have_names_of_their_own() {
 fn several_pages_are_duplicated_as_one_block() {
     let base = saved(source(false));
     let mut s = session(&base, None);
-    duplicate(&mut s, None, &[0, 2], 3);
+    duplicate(&mut s, &[0, 2], 3);
     let bytes = whole(&mut s);
     let found = texts(&bytes, 5);
     assert!(
@@ -128,7 +117,7 @@ fn a_page_of_an_encrypted_file_is_duplicated() {
     let base = encrypted(true, "", Permissions::all());
     let mut s = session(&base, None);
     let pages = s.page_count();
-    duplicate(&mut s, None, &[0], 1);
+    duplicate(&mut s, &[0], 1);
     let bytes = whole(&mut s);
     assert_eq!(session(&bytes, None).page_count(), pages + 1);
 }

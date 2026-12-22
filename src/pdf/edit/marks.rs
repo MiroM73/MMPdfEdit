@@ -26,17 +26,17 @@ const WRAP: &[u8] = b"Wrap";
 /// The most a page's content is decoded to look for marks in joined streams.
 const MAX_CONTENT: usize = 64 << 20;
 
-/// The objects of the file as it will be: the newer ones (of the update, or of the set an
-/// inserted page came with), else those of the file.
+/// The objects of the file as it will be: the newer ones (of the update, or of the sets an
+/// inserted page came with: a copy of a page has more than one), else those of the file.
 #[derive(Clone, Copy)]
 struct Objects<'a> {
-    newer: &'a BTreeMap<ObjectId, Object>,
+    newer: &'a [&'a BTreeMap<ObjectId, Object>],
     prev: &'a Document,
 }
 
 impl<'a> Objects<'a> {
     fn get(self, id: ObjectId) -> Option<&'a Object> {
-        let new = self.newer.get(&id);
+        let new = self.newer.iter().find_map(|objects| objects.get(&id));
         new.or_else(|| self.prev.get_object(id).ok())
     }
 
@@ -244,17 +244,23 @@ impl EditSession {
         let prev = &self.doc;
         // An inserted page has its objects in the set it came with (not copied: a set of scans
         // is large).
-        let none = BTreeMap::new();
         let (page, newer) = if slot >= self.base_pages {
-            let pool = self.pools.iter().find(|p| p.slots.contains(&slot));
-            (self.inserted.get(&slot), pool.map_or(&none, |p| &p.objects))
+            // Every set of the page: a copy of a page lives on the objects of its original too.
+            let pools = self.pools.iter().filter(|p| p.slots.contains(&slot));
+            (
+                self.inserted.get(&slot),
+                pools.map(|p| &p.objects).collect::<Vec<_>>(),
+            )
         } else {
-            (prev.get_dictionary(self.pages[slot].id).ok(), &none)
+            (prev.get_dictionary(self.pages[slot].id).ok(), Vec::new())
         };
         let Some(page) = page else {
             return 0;
         };
-        let objects = Objects { newer, prev };
+        let objects = Objects {
+            newer: &newer,
+            prev,
+        };
         let parts = objects.contents(page);
         let mut found = parts
             .iter()
@@ -406,8 +412,11 @@ impl EditSession {
             // Content with a mark cut out of it: new objects, the old ones may serve other pages.
             let mut cuts: Vec<(usize, Vec<u8>)> = Vec::new();
             let mut resources = {
-                let newer = &update.objects;
-                let objects = Objects { newer, prev };
+                let newer = [&update.objects];
+                let objects = Objects {
+                    newer: &newer,
+                    prev,
+                };
                 let resources = own_resources(objects, &page);
                 let gone: Vec<Vec<u8>> = layers_of(objects, &resources)
                     .into_iter()

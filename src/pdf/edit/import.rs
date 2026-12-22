@@ -17,7 +17,7 @@ use crate::pdf::annot::{PageGeometry, Rotation, UserRect};
 use crate::pdf::edit_parse as parse;
 
 /// What of a page's own dictionary ties it to the file it is in.
-const PAGE_ONLY_HERE: [&[u8]; 6] = [
+pub(super) const PAGE_ONLY_HERE: [&[u8]; 6] = [
     b"Parent",
     b"StructParents",
     b"B",
@@ -28,11 +28,12 @@ const PAGE_ONLY_HERE: [&[u8]; 6] = [
 
 /// What of an annotation refers to other objects of its file. (`/IRT` stays when the annotation it
 /// replies to goes along too.)
-const ANNOTATION_ONLY_HERE: [&[u8]; 5] = [b"P", b"Popup", b"Parent", b"StructParent", b"AA"];
+pub(super) const ANNOTATION_ONLY_HERE: [&[u8]; 5] =
+    [b"P", b"Popup", b"Parent", b"StructParent", b"AA"];
 
 /// Annotations that are not carried over: they need what the other file has (a link's target, a
 /// field of its form, a popup of a comment that is not carried).
-const NOT_CARRIED: [&[u8]; 3] = [b"Link", b"Widget", b"Popup"];
+pub(super) const NOT_CARRIED: [&[u8]; 3] = [b"Link", b"Widget", b"Popup"];
 
 /// Pages with the objects they need, numbered `1..=size` (a page is an object of its own).
 #[derive(Clone, Debug, PartialEq)]
@@ -138,35 +139,6 @@ impl ImportSet {
         self.objects.append(&mut copy.objects);
     }
 
-    /// Gives the comments that have a name (`/NM`) a new one made of `prefix`: a copy made inside
-    /// the document (Duplicate Pages, #103) must not share it with its original, XFDF tells comments
-    /// and their replies apart by it. Replies name their comment by object, so they stay with it.
-    pub fn rename_annotations(&mut self, prefix: &str) {
-        let mut next = 0;
-        let mut rename = |dict: &mut Dictionary| {
-            if dict.has(b"NM") {
-                next += 1;
-                dict.set("NM", Object::string_literal(format!("{prefix}-{next}")));
-            }
-        };
-        for page in &mut self.pages {
-            let Ok(annots) = page.dict.get_mut(b"Annots").and_then(Object::as_array_mut) else {
-                continue;
-            };
-            for annot in annots {
-                match annot {
-                    Object::Reference(id) => {
-                        if let Some(Object::Dictionary(dict)) = self.objects.get_mut(id) {
-                            rename(dict);
-                        }
-                    }
-                    Object::Dictionary(dict) => rename(dict),
-                    _ => {}
-                }
-            }
-        }
-    }
-
     /// How many pages the set has.
     pub fn len(&self) -> usize {
         self.pages.len()
@@ -242,37 +214,11 @@ impl Source {
         let mut out = Vec::new();
         for &page in pages {
             let id = *ids.get(page).ok_or(EditError::NoSuchTarget)?;
-            let mut dict = doc
+            let own = doc
                 .get_dictionary(id)
                 .map_err(|e| EditError::Unreadable(e.to_string()))?
                 .clone();
-            // The page tree gives these; the page takes them along.
-            for key in [&b"Resources"[..], b"MediaBox", b"CropBox", b"Rotate"] {
-                if !dict.has(key)
-                    && let Some(value) = inherited_raw(doc, &dict, key)
-                {
-                    dict.set(key, value);
-                }
-            }
-            let geometry = parse::page_geometry(doc, &dict);
-            // Every key a page can inherit is its own: the root it goes below may hold others.
-            if !dict.has(b"MediaBox") {
-                let media = [0, 0, 612, 792].map(Object::from).to_vec();
-                dict.set("MediaBox", media);
-            }
-            if !dict.has(b"CropBox") {
-                let media = dict.get(b"MediaBox").cloned().unwrap_or(Object::Null);
-                dict.set("CropBox", media);
-            }
-            if !dict.has(b"Rotate") {
-                dict.set("Rotate", 0);
-            }
-            if !dict.has(b"Resources") {
-                dict.set("Resources", Dictionary::new());
-            }
-            for key in PAGE_ONLY_HERE {
-                dict.remove(key);
-            }
+            let (mut dict, geometry) = own_page(doc, own);
             let annots = carried_annotations(doc, &dict, &mut copy, linker.as_deref_mut());
             dict.remove(b"Annots");
             if !annots.is_empty() {
@@ -299,6 +245,41 @@ impl Source {
             pages: out,
         })
     }
+}
+
+/// A page dictionary of `doc` that stands on its own: the keys the page tree gives (`/Resources`,
+/// `/MediaBox`, `/CropBox`, `/Rotate`) written onto it, those every page needs filled in, and what
+/// ties it to its file taken off. Also the geometry the page has. Shared by Insert Pages and
+/// Duplicate Pages (#143).
+pub(super) fn own_page(doc: &lopdf::Document, mut dict: Dictionary) -> (Dictionary, PageGeometry) {
+    // The page tree gives these; the page takes them along.
+    for key in [&b"Resources"[..], b"MediaBox", b"CropBox", b"Rotate"] {
+        if !dict.has(key)
+            && let Some(value) = inherited_raw(doc, &dict, key)
+        {
+            dict.set(key, value);
+        }
+    }
+    let geometry = parse::page_geometry(doc, &dict);
+    // Every key a page can inherit is its own: the root it goes below may hold others.
+    if !dict.has(b"MediaBox") {
+        let media = [0, 0, 612, 792].map(Object::from).to_vec();
+        dict.set("MediaBox", media);
+    }
+    if !dict.has(b"CropBox") {
+        let media = dict.get(b"MediaBox").cloned().unwrap_or(Object::Null);
+        dict.set("CropBox", media);
+    }
+    if !dict.has(b"Rotate") {
+        dict.set("Rotate", 0);
+    }
+    if !dict.has(b"Resources") {
+        dict.set("Resources", Dictionary::new());
+    }
+    for key in PAGE_ONLY_HERE {
+        dict.remove(key);
+    }
+    (dict, geometry)
 }
 
 /// The annotations of a page that go along (not yet numbered). One that is an object of its own

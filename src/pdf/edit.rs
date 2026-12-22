@@ -34,6 +34,7 @@ mod base;
 mod clean;
 mod crop;
 mod design;
+mod duplicate;
 mod fields;
 mod flatten_comments;
 mod import;
@@ -868,6 +869,14 @@ mod insert_tests;
 #[cfg(test)]
 #[path = "edit_copy_tests.rs"]
 mod copy_tests;
+
+#[cfg(test)]
+#[path = "edit_duplicate_tests.rs"]
+mod duplicate_tests;
+
+#[cfg(test)]
+#[path = "edit_duplicate_saved_tests.rs"]
+mod duplicate_saved_tests;
 
 #[cfg(test)]
 #[path = "edit_scanpage_tests.rs"]

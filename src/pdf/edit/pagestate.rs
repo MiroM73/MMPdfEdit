@@ -81,6 +81,7 @@ impl EditSession {
             PageOp::Move { pages, to } => self.state.moved(pages, *to),
             PageOp::Insert { set, at } => self.inserted_state(set, *at),
             PageOp::Replace { targets, set } => self.replaced_state(targets, set),
+            PageOp::Duplicate { pages, at, prefix } => self.duplicated_state(pages, *at, prefix),
             PageOp::Blank { at } => {
                 let from = self.state.order.get(at.saturating_sub(1)).copied();
                 let (width, height) = from

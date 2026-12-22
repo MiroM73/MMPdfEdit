@@ -340,6 +340,17 @@ pub enum PageOp {
         set: Arc<ImportSet>,
         at: usize,
     },
+    /// Makes a copy of each of the pages `pages` (slots; those that are gone are skipped, at least
+    /// one has to be there) and puts the copies, in the order the pages are shown, as one block
+    /// before page `at` (#143). A copy shares the content and the resources of its page (no byte
+    /// of them is written again) and has the turn, the crop box and the marks the page has now
+    /// and the comments it shows now; the comments are its own. `prefix` starts the `/NM` of the
+    /// copied comments (made by the caller from the time, so the operation is deterministic).
+    Duplicate {
+        pages: Vec<PageId>,
+        at: usize,
+        prefix: String,
+    },
     /// Puts a page with nothing on it before page `at`, as large as the page it follows as it is
     /// shown (the first page for `at` = 0).
     Blank {
