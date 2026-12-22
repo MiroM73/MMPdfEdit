@@ -361,6 +361,10 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-22: **Measuring: snapping, `1 : 100`, scale in XFDF, digit groups** (#200): checked with a drawing (300 pt between two corners = 105.8 mm by dragging near them, `37 987 183.9 mm²`).
 - 2026-12-22: **Duplicate Pages shares the content** (#143): a copy of a scanned page of 910 KB with a comment and a reply added 785 bytes. Known: the comments of a page turned in the session are view-only on its copy too, as on the page itself.
 - 2026-12-22: **release v0.16.1**: #64, #27, #200, #127, #143.
+- 2026-12-22: **Batch D: #135, #203, #201** (three Sonnet workers after plans in `docs/issues/`): reviewed by the coordinator, checked in the running program (a portable copy) and in PDF-XChange Editor. New issue #207 (Insert / Replace Pages show the content of hidden layers).
+- 2026-12-22: **XFDF with the data of stamps, pictures and attached files** (#135): a picture with transparency, a turned stamp and an attached file went to PDF-XChange Editor and back without a difference. The review found that fonts and glyphs named `A` or `F` were dropped from an appearance.
+- 2026-12-22: **Merge Files carries layers, attachments and tags** (#203): checked with two tagged files in PDF-XChange Editor (the hidden layer stays off, both `note.txt` are listed, its accessibility check calls the file tagged; the two rules that failed are the missing title and untagged text of the test files). The review found names of attachments taken from meaningless keys and layers of repeated pages that lost their state.
+- 2026-12-22: **Compare Documents: visual mode** (#201): for scans and pictures. The check with scans of real letters found what the synthetic tests had not: a paragraph with other words was seen as three specks, and the same page turned by a few degrees could count as another page; both fixed with tests of real letters. Two scans of four pages: no differences; one changed paragraph and one inserted page: exactly these two. Not tried with paper from a real scanner yet.
 
 ## Open ideas
 

@@ -1238,6 +1238,15 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   fields (`name_2`), joins `/DR` (equal resources shared, others renamed and `/DA` with them) and writes `/DA` / `/Q` of a
   source onto its root fields. Labels: `labels::relabel` per run, a source without labels counts by position. Web
   bookmarks keep title bytes, colour and style through a small `Document` given to `outline_io::write` as `prev`.
+- **Layers, attachments, tags** (#203): `take_linked` runs pages → `Linker::finish` → `Copy::finish` → `merge_tags::read` →
+  `Copy::finish` → `merge_layers::read`, because the tags have to know which forms and annotations came along (`Copy::map`, `Copy::annots`
+  for links) and the layers which `/OCG`s did. `Copy::blocked` holds the elements of the old tree, so no attribute pulls them in.
+  - `merge_layers.rs`: one `/D` with `BaseState ON` and one `/OFF` list of all sources; `/Order`, `/RBGroups`, `/Locked`, `/AS` reduced to what
+    came along. Later runs of the same source use the layers of the first one and only add what is new. `/OC` of links and fields stays.
+  - `merge_files.rs`: clean file specifications, named by `/UF` / `/F` and not by the key of the tree (some programs write
+    `Untitled Object` there); equal names with other data become `name (2).ext`.
+  - `merge_tags.rs` (reads, never the old `/ParentTree`) and `merge_tags_join.rs` (`/Document` → `/Part` per run, new parent tree, roles, classes and IDs
+    renamed on a clash). An element that lost pages loses `/Alt`, `/E`, `/ActualText`. Past the limits a source comes along without tags.
 - **Owner password of a source** (#166): lopdf tries the empty password first and then ignores the one given, and
   `permissions()` is the raw `/P`, so `Source::open` checks the password itself when the file forbids assembling:
   `security::password_guard` is a small document with only `/ID` and the re-encoded `/Encrypt`. The owner's password
@@ -1893,9 +1902,18 @@ For the user, with the entries of the file: `docs/measure.md`.
   makes items from a file, `write` / `read` turn them into XFDF and back (`roxmltree`, which refuses a DTD;
   size and count limits, finite numbers, unknown elements counted). The summary is made from the same items.
   Identity is `/NM` (else `pdf-<object>-<generation>`), never an `AnnotKey`. Our font goes as `mm-font`.
+- **Data of stamps and files** (#135, `pdf/xfdf_data.rs`): `Item::data` is filled only by `comments_with_data` (the export); summaries
+  stay without. `<data>` is hex of the stored (deflated) bytes, `<appearance>` base64 of the XML form of `/AP` (`DICT`, `STREAM`, …;
+  `MODE="RAW"` = as stored, with its `/Filter`), as Acrobat and PDF-XChange write it (checked with PDF-XChange in both directions);
+  `<imagedata>` is only read. Budgets: 256 MB a file read, 512 MB decoded, about 240 MB written; what does not fit is
+  written without data and counted in the message (`CopyEvent::DataLeftOut`).
+- `pdf/stamp_form.rs`: `StampForm` is an appearance outside of a document (a tree, streams in place). `take` applies **one allow
+  list** and the limits on both ways in; the XML is built into a small document first and goes through the same `take`. The refused
+  keys do not apply to dictionaries of chosen names (`/Font`, `/CharProcs` …), where `/A` and `/F` are names of fonts and glyphs.
+  `StampLook::Form` writes it once per `Arc` as the `/AP /N` itself. A turned stamp of ours carries `mm-angle` / `mm-size` and gets its inner form back.
 - `pdf/edit/xfdf_import.rs`: `EditSession::import` reads each dictionary with the same reader as a file
   (`parse::annotation`) and adds it with `apply`; only what is understood fully; parents before replies;
-  names already there skipped. `EditOp::Import` is one history step. A box whose font is missing gets the
+  names already there skipped; items with data go to `data_annot` instead. `EditOp::Import` is one history step. A box whose font is missing gets the
   style font of the typewriter.
 - Export, summary and flattened copy are **copies** (`app/saving/copies.rs`, `app/comment_files.rs::CopyOutput`):
   made on a thread from the snapshot with the changes not saved, so the open document is untouched.
@@ -2268,6 +2286,17 @@ For the user `docs/compare.md`.
   update, so signatures and encryption stay. `saving/marked.rs` runs it as a copy job (`Derive::marked`) for the `DocId` of the
   newer document, whichever tab is active, and checks the compared `edit.revision` again when the snapshot arrives.
   `EditSession::set_subject` sets `/Subj` of what is added.
+- **Visual mode** (#201): the result is the same `Comparison` with `visual: Some(Visual { boxes, sizes, unrendered })`
+  (`compare_visual_model.rs`): no words, word ranges `0..0`, places from `place_at(n, side)`. `compare_visual.rs` is pure, pictures come
+  from a function; the window gives `Engine::render` (whole page, background priority, the existing `MemoryOp::Render`).
+  Steps: `compare_visual_pages.rs` = fingerprints of levelled thumbnails (64 × 64, high-pass, common structure out) and
+  Needleman-Wunsch over them (a band above 120 × 120 pages); `compare_visual_align.rs` = registration (levels by percentiles, turn from
+  `enhance::skew_angle`, shift on a pyramid, affine fit on ink blocks without outliers, identity when not plausible);
+  `compare_visual_diff.rs` = masks, specks, boxes; `compare_visual_tiles.rs` = other letters in the same place.
+- **Test the visual mode with real letters** (`compare_visual_pdf_tests.rs::letter`), not only with the drawn blocks of
+  `compare_visual_synth.rs`: strokes of other words lie within half a millimetre of each other nearly everywhere, so "ink without ink
+  nearby" saw a replaced paragraph as three specks. The tiles compare shapes: two scans of the same text correlate at 0.9 and more in
+  every tile, other words mostly below 0.8.
 
 ## Optimise (issue #120)
 

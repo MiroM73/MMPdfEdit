@@ -33,8 +33,8 @@ at a time; collisions in the code are checked before each batch.
 2. Batch B: #122 (in steps, after a plan), #195, #136 – finishes phase 12 (done)
 3. One at a time: #64, #27 (done)
 4. Batch C: #200, #127, #143 (done)
-5. Batch D: #135 (after #200, both change XFDF), #203, #201
-6. Batch E: #184, #197, #144
+5. Batch D: #135 (after #200, both change XFDF), #203, #201 (done)
+6. Batch E: #184, #197, #144, #207
 7. One at a time: signatures #190 → #188 → #186 → #173, then #55, #128, #130
 
 ## Phase 13 – Reliability, distribution, maintenance
@@ -63,7 +63,7 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | Issue | What | Status |
 |-------|------|--------|
 | #182 | Dark pages: black text of a scan stored as one picture with a photo | done |
-| #135 | XFDF: the data of stamps, pictures and attached files | open |
+| #135 | XFDF: the data of stamps, pictures and attached files | done |
 | #136 | Comments: print the summary | done |
 | #143 | Duplicate Pages shares the page content | done |
 | #144 | Separately opened tool windows expose no controls to UI Automation | open |
@@ -83,9 +83,10 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #198 | Form data: export values in `/Opt` of buttons, `/NeedAppearances` when flattening | done |
 | #199 | Status bar says *Signed* for empty signature fields | done |
 | #200 | Measuring: snapping, ratio, XFDF, digit groups | done |
-| #201 | Compare Documents: visual mode for scans | open |
+| #201 | Compare Documents: visual mode for scans | done |
 | #202 | Compare Documents: a copy with the differences as comments | done |
-| #203 | Merge Files: layers, attachments, structure tree | open |
+| #203 | Merge Files: layers, attachments, structure tree | done |
+| #207 | Insert / Replace Pages: the content of a hidden layer becomes visible | open |
 | #204 | Export to Word: tables not recognised yet, tables over a page break | open |
 | #205 | Edit Form: small follow-ups | open |
 | #206 | Find in a folder: skip a file the PDF engine hangs on | open |

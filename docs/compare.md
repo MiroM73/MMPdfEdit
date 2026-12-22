@@ -78,7 +78,7 @@ a changed paragraph and an inserted page reports exactly those two places. Every
 the Text mode: *Previous* / *Next*, the overlay on both documents, *Save report…*, *Save marked copy…*. *Ignore
 headers, footers…* does not apply and is switched off.
 
-1. **Which page is which.** Every page gets a fingerprint (a 64 x 64 map of its darkness with the large structure of the
+1. **Which page is which.** The lines of text of every page are made level, then it gets a fingerprint (a 64 x 64 map of its darkness with the large structure of the
    page, the structure all pages of the documents share, and the brightness taken out) and the two documents are aligned
    page by page (dynamic programming, not a search for equal pages: nothing is exactly equal in two scans). A page that
    matches no page of the other document is *Pages added* / *Pages removed*; a blank page matches a blank page.
@@ -87,8 +87,10 @@ headers, footers…* does not apply and is switched off.
    the ink, and a refinement fits an affine map (shift, turn, scale) to the shifts of about a hundred blocks of ink;
    blocks over a changed place are left out as outliers. A map that is not plausible (more than 5° or 3 %; the tests use up to 2° and 1 %) or that does
    not improve the match is not used. Pages of different size are laid over each other by this map, not by the paper.
-3. **The differences.** Ink that only one page has (nothing of the other within 0.5 mm), blocks of 2 mm whose mean
-   darkness differs much (a photo that changed without edges), without specks smaller than 1 mm². Differences closer
+3. **The differences.** Ink that only one page has (nothing of the other within 0.5 mm); **other letters in the same place**
+   (a tile about two letters wide has no similar shape within 3 pixels of its place on the other page: that is how a line
+   with other words is seen); blocks of 2 mm whose mean darkness differs much (a photo that changed without edges).
+   Specks smaller than 1 mm² do not count. Differences closer
    than 6 mm across the lines of text (40 mm along them, about two equal words) are one box, so a changed paragraph is
    one entry and two changed paragraphs with unchanged lines between them are two. Boxes that overlap are one box; many
    boxes, or most of the ink of both pages differing, is one box over the whole page. A dark border of a scan (the lid
@@ -117,8 +119,8 @@ time of reading the pages from the engine) and the work can be cancelled at any 
 - In the Text mode changes of formatting, pictures and the lines of tables are not seen; scans need OCR first or the
   Visual mode.
 - The Visual mode sees ink, not colour: a change of colour of the same darkness is not a difference. It works at 100 dpi:
-  a comma, a changed accent or one letter in a dense word can be missed (a word replaced by another of a similar shape
-  is only partly seen), and nothing smaller than 1 mm² is reported. A moved block is a removal and an addition. A page
+  a comma, a changed accent or a letter replaced by a similar one can be missed, and nothing smaller than 1 mm² is
+  reported. A moved block is a removal and an addition. A page
   bent at the spine or distorted by the scanner more than a pixel or two after the best fit may show false areas. A
   page of nothing but a number or a stamp matches any other such page. Pages that look alike (a form with other
   entries) are matched to each other, so a replaced page of such a document is a changed page.
