@@ -134,9 +134,9 @@ pub fn lang_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// Per-user language folder (`%APPDATA%\MMPdfEdit\lang` on Windows).
+/// Per-user language folder (`lang` in the settings folder, #127).
 pub fn user_lang_dir() -> Option<PathBuf> {
-    dirs::config_dir().map(|d| d.join("MMPdfEdit").join("lang"))
+    crate::config::Config::dir().map(|d| d.join("lang"))
 }
 
 fn external_files(code: &str) -> Vec<PathBuf> {

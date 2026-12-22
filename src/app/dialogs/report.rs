@@ -126,6 +126,7 @@ impl App {
             pdfium: facts.pdfium,
             language: self.lang_code.clone(),
             scale: uizoom::zoom(ctx, uizoom::Part::Interface),
+            portable: crate::portable::is_on(),
             open_documents: self.tabs.iter().filter(|t| t.doc.is_some()).count(),
             document,
             log_lines: dialog.log_lines.clone().unwrap_or_default(),

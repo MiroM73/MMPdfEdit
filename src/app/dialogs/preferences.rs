@@ -38,6 +38,9 @@ impl PrefCategory {
                 "lang.reload",
                 "update.when",
                 "prefs.log_file_names",
+                "prefs.sec.settings_file",
+                "prefs.settings.export",
+                "prefs.settings.import",
             ],
             Self::Documents => &[
                 "prefs.restore_session",
@@ -163,6 +166,8 @@ impl App {
             PrefEvent::ViewHistoryMax => self.apply_history_limit(),
             PrefEvent::ClearPlaces => self.clear_places(),
             PrefEvent::Zoom(part) => self.apply_zoom_setting(ctx, part),
+            PrefEvent::ExportSettings(recent) => self.export_settings(recent),
+            PrefEvent::ImportSettings => self.import_settings(ctx),
         }
     }
 }
@@ -183,6 +188,9 @@ enum PrefEvent {
     ClearPlaces,
     /// A start zoom of the interface, the left pane or the windows changed (#176).
     Zoom(uizoom::Part),
+    /// Export the settings to a file (with the recent files, #127) / import them from a file.
+    ExportSettings(bool),
+    ImportSettings,
 }
 
 /// The result of drawing a category: settings changed and the effects to apply.
@@ -291,6 +299,19 @@ fn prefs_general(ui: &mut egui::Ui, cfg: &mut Config, out: &mut PrefOut) {
         }
         ui.weak(t!("prefs.log_file_names.hint"));
     });
+    section(
+        ui,
+        "prefs.sec.settings_file",
+        |ui| match super::settings_io::settings_file_ui(ui) {
+            Some(super::settings_io::SettingsAction::Export(recent)) => {
+                out.events.push(PrefEvent::ExportSettings(recent));
+            }
+            Some(super::settings_io::SettingsAction::Import) => {
+                out.events.push(PrefEvent::ImportSettings);
+            }
+            None => {}
+        },
+    );
 }
 
 fn prefs_documents(ui: &mut egui::Ui, cfg: &mut Config, out: &mut PrefOut) {

@@ -503,6 +503,14 @@ impl App {
         if app.owns_session && restore && app.restore_session(&cc.egui_ctx) {
             app.info(t!("status.restored_after_crash"));
         }
+        // A portable copy on a read-only place keeps no settings: say so once, no fallback to
+        // `%APPDATA%` (it would break the promise that nothing is written there, #127).
+        if let Some(dir) = crate::portable::dir()
+            && let Err(e) = crate::portable::check_writable(dir)
+        {
+            crate::diag::warn("start", format!("portable data folder not writable: {e}"));
+            app.info(t!("status.portable_unwritable", path = dir.display()));
+        }
         // `mmpdfedit a.pdf b.pdf --page 3`: the files (`--page` counts from 1, for the first file).
         app.open_files_at(startup.files, startup.page.map(|p| p.saturating_sub(1)));
         app.recovery_start(&cc.egui_ctx);

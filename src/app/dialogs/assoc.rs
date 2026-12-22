@@ -73,6 +73,13 @@ impl App {
                 ui.add_space(4.0);
                 ui.colored_label(ORANGE, t!("assoc.other_copy", command = cmd));
             }
+            if crate::portable::is_on() {
+                ui.add_space(4.0);
+                let exe = std::env::current_exe()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default();
+                ui.add(egui::Label::new(t!("assoc.portable", path = exe)).wrap());
+            }
             if elevated {
                 ui.add_space(4.0);
                 ui.add(

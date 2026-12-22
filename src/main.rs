@@ -49,6 +49,7 @@ mod pageview;
 mod panes;
 mod pdf;
 mod places;
+mod portable;
 mod power;
 mod presentation;
 mod previews;
@@ -62,6 +63,7 @@ mod scan;
 #[cfg(windows)]
 mod scan_wia;
 mod session;
+mod settings_file;
 mod shellfile;
 mod shortcuts;
 #[cfg(windows)]

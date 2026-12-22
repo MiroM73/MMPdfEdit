@@ -81,6 +81,11 @@ impl App {
                         ui.label(t!("about.settings"));
                         ui.add(egui::Label::new(p.display().to_string()).wrap());
                         ui.end_row();
+                        if crate::portable::is_on() {
+                            ui.label("");
+                            ui.add(egui::Label::new(t!("about.portable")).wrap());
+                            ui.end_row();
+                        }
                     }
                 });
             ui.add_space(8.0);

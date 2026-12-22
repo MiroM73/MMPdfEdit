@@ -624,8 +624,12 @@ impl Default for Config {
 }
 
 impl Config {
-    /// The folder of the settings and the other state files (`%APPDATA%\MMPdfEdit`).
+    /// The folder of the settings and the other state files: `data` next to the exe in portable
+    /// mode (#127), else `%APPDATA%\MMPdfEdit`.
     pub fn dir() -> Option<PathBuf> {
+        if let Some(d) = crate::portable::dir() {
+            return Some(d.to_owned());
+        }
         dirs::config_dir().map(|d| d.join("MMPdfEdit"))
     }
 

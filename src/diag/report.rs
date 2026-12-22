@@ -33,6 +33,8 @@ pub struct ReportInput {
     pub pdfium: String,
     pub language: String,
     pub scale: f32,
+    /// A portable copy (settings next to the exe, #127).
+    pub portable: bool,
     pub open_documents: usize,
     pub document: Option<DocFacts>,
     pub log_lines: Vec<String>,
@@ -64,6 +66,10 @@ pub fn report_text(input: &ReportInput) -> String {
     t.push_str(&format!("- Renderer: {}\n", or_unknown(&input.renderer)));
     t.push_str(&format!("- PDFium: {}\n", or_unknown(&input.pdfium)));
     t.push_str(&format!("- Language: {}\n", clean(&input.language, 20)));
+    t.push_str(&format!(
+        "- Portable: {}\n",
+        if input.portable { "yes" } else { "no" }
+    ));
     t.push_str(&format!("- UI scale: {:.0} %\n", input.scale * 100.0));
     t.push_str(&format!("- Open documents: {}\n", input.open_documents));
     match &input.document {

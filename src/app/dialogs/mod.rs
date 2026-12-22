@@ -30,6 +30,7 @@ mod report;
 mod sanitize;
 mod scan;
 mod security;
+mod settings_io;
 mod shortcuts;
 mod sign;
 mod signatures;

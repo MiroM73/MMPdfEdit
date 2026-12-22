@@ -383,6 +383,7 @@ fn sample_input() -> ReportInput {
         pdfium: "144.0.7520.0".into(),
         language: "sk".into(),
         scale: 1.25,
+        portable: false,
         open_documents: 3,
         document: Some(DocFacts {
             pdf_version: "1.7".into(),
@@ -408,6 +409,7 @@ fn the_report_has_the_facts_and_no_path_title_or_name() {
         "Renderer: OpenGL (glow)",
         "PDFium: 144.0.7520.0",
         "Language: sk",
+        "Portable: no",
         "UI scale: 125 %",
         "Open documents: 3",
         "PDF version: 1.7",
