@@ -60,8 +60,38 @@ fn xfa_form_is_recognised() {
     assert!(!backend.open(2, &plain, None).unwrap().xfa);
 }
 
-/// Needs `pdfium.dll` (skipped without it): the hint of a signed document (#109) counts signed
-/// signature fields of a form only; a plain file and a file with an empty field have none.
+/// A one-page file with a form of the signature fields `fields` (the widgets are objects 5, 6,
+/// ...); `signed` fields get a signature value, the others stay empty.
+fn signature_form(fields: usize, signed: usize) -> String {
+    let refs: Vec<String> = (0..fields).map(|i| format!("{} 0 R", 5 + i)).collect();
+    let refs = refs.join(" ");
+    let mut text = format!(
+        "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[{refs}]/SigFlags 3>>>>endobj\n\
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n\
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Annots[{refs}]>>endobj\n"
+    );
+    for i in 0..fields {
+        let value = if i < signed {
+            "/V<</Type/Sig/Filter/Adobe.PPKLite/SubFilter/adbe.pkcs7.detached\
+/ByteRange[0 10 20 10]/Contents<0102030405060708>>>"
+        } else {
+            ""
+        };
+        text.push_str(&format!(
+            "{} 0 obj<</Type/Annot/Subtype/Widget/FT/Sig/T(S{i})/Rect[10 10 90 40]/F 4{value}>>endobj\n",
+            5 + i
+        ));
+    }
+    text.push_str(&format!(
+        "trailer<</Root 1 0 R/Size {}>>\n%%EOF\n",
+        5 + fields
+    ));
+    text
+}
+
+/// Needs `pdfium.dll` (skipped without it): the hint of a signed document (#109, #199) counts the
+/// signature fields that hold a signature; empty fields are counted apart (`signature_fields`),
+/// and a plain file has neither.
 #[test]
 fn signed_documents_are_counted() {
     let _engine = lock_engine();
@@ -79,6 +109,19 @@ fn signed_documents_are_counted() {
     assert_eq!(backend.open(2, &one, None).unwrap().signatures, 1);
     let plain = write_temp("plain-signatures", MINIMAL_PDF);
     assert_eq!(backend.open(3, &plain, None).unwrap().signatures, 0);
+    let fixture = backend.open(4, &signed, None).unwrap();
+    assert_eq!((fixture.signature_fields, fixture.signatures), (2, 2));
+    let info = backend.open(5, &plain, None).unwrap();
+    assert_eq!((info.signature_fields, info.signatures), (0, 0));
+
+    // Only empty fields: listed as fields, but the document is not signed (#199).
+    let empty = write_temp("sigform-empty", &signature_form(2, 0));
+    let info = backend.open(6, &empty, None).unwrap();
+    assert_eq!((info.signature_fields, info.signatures), (2, 0));
+    // One signed, one empty.
+    let mixed = write_temp("sigform-mixed", &signature_form(2, 1));
+    let info = backend.open(7, &mixed, None).unwrap();
+    assert_eq!((info.signature_fields, info.signatures), (2, 1));
 }
 
 /// Needs `pdfium.dll` (skipped without it): PDFium reads what #19 writes - the passwords of an

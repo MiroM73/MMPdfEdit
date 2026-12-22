@@ -42,7 +42,8 @@ struct Subject {
     path: PathBuf,
     password: Option<String>,
     name: String,
-    signatures: usize,
+    /// Signature fields, signed or empty: the window checks and lists them all.
+    fields: usize,
     unsaved: bool,
     /// The file the open document was read from (or last saved to), when known.
     stamp: Stamp,
@@ -72,7 +73,7 @@ impl App {
             dlg.doc = Some(subject.id);
             dlg.job = None;
             dlg.outcome = None;
-            dlg.start = subject.signatures > 0;
+            dlg.start = subject.fields > 0;
         }
         if self.signatures_dlg.start {
             self.signatures_dlg.start = false;
@@ -117,7 +118,7 @@ impl App {
             name: crate::app::document::file_name(&path),
             path,
             password,
-            signatures: doc.signatures,
+            fields: doc.signature_fields,
             unsaved: doc.edit.unsaved(),
             stamp: doc.edit.stamp,
         })
@@ -223,7 +224,7 @@ fn signatures_ui(
         .auto_shrink([false, false])
         .show(ui, |ui| match outcome {
             _ if running => {}
-            None if subject.signatures == 0 => {
+            None if subject.fields == 0 => {
                 ui.label(t!("signatures.none"));
             }
             None => {}

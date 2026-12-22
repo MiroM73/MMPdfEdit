@@ -122,8 +122,12 @@ pub struct DocInfo {
     pub has_form: bool,
     /// The form is an XFA form (Adobe LiveCycle), which this program cannot show (#79).
     pub xfa: bool,
-    /// The number of signed signature fields of a document with a form (PDFium's count, #109); 0
-    /// for a document without a form. Only a hint: nothing is verified when a file is opened.
+    /// The number of signature fields of a document with a form, signed or empty (PDFium's count,
+    /// #109, #199); 0 for a document without a form. The Signatures window and its command are
+    /// offered for them, as the window also lists the empty ones.
+    pub signature_fields: usize,
+    /// How many of those fields hold a signature (a non-empty `/Contents`, #199); the "Signed"
+    /// hint of the status bar. Only a hint: nothing is verified when a file is opened.
     pub signatures: usize,
     /// The permissions of the file allow printing and copying text and pictures (#81); the owner
     /// password allows everything.

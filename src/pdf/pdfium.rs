@@ -320,10 +320,13 @@ impl PdfBackend for PdfiumBackend {
         });
         // PDFium visits every object to count, so a document without a form is not asked (a
         // signature field belongs to the form).
-        let signatures = if document.form().is_some() {
-            usize::from(document.signatures().len())
+        let (signature_fields, signatures) = if document.form().is_some() {
+            let all = document.signatures();
+            // An empty field has no /Contents; a damaged one that PDFium cannot read counts as empty.
+            let signed = all.iter().filter(|s| !s.bytes().is_empty()).count();
+            (usize::from(all.len()), signed)
         } else {
-            0
+            (0, 0)
         };
         let labels = page_labels(&document);
         let (may_print, may_copy) = (
@@ -354,6 +357,7 @@ impl PdfBackend for PdfiumBackend {
             pages,
             has_form,
             xfa,
+            signature_fields,
             signatures,
             may_print,
             may_copy,

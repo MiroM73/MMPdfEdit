@@ -77,6 +77,7 @@ impl PdfBackend for MockBackend {
             ],
             has_form: false,
             xfa: false,
+            signature_fields: 0,
             signatures: 0,
             may_print: true,
             may_copy: true,

@@ -278,6 +278,7 @@ impl App {
                 tab.doc_right_to_left = info.right_to_left;
                 let xfa = info.xfa;
                 doc.xfa = xfa;
+                doc.signature_fields = info.signature_fields;
                 doc.signatures = info.signatures;
                 doc.print_denied = !info.may_print;
                 doc.copy_denied = !info.may_copy;

@@ -3,7 +3,8 @@
 [← Back to README](../README.md)
 
 *Protect → Signatures…* lists the digital signatures of the active document and checks them (issue #109). A document
-with signatures shows *Signed* in the status bar; a click opens the same window. *Signed* only says that there is
+with at least one signature that holds a value shows *Signed* in the status bar (empty signature fields do not count); a
+click opens the same window, which also lists empty fields as *Not signed*. *Signed* only says that there is
 a signature: nothing is verified when a file is opened.
 
 | Result | Meaning |

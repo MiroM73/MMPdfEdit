@@ -61,7 +61,9 @@ pub(in crate::app) struct DocView {
     pub scripts: bool,
     /// The form is an XFA form the program does not show (#79); the status bar marks it.
     pub xfa: bool,
-    /// The number of signed signature fields PDFium counted when the file was opened (#109).
+    /// The number of signature fields (signed or empty) PDFium counted when the file was opened.
+    pub signature_fields: usize,
+    /// How many of them hold a signature (#109, #199): the status bar says "Signed" for these.
     pub signatures: usize,
     /// The permissions of the file forbid printing / copying (#81).
     pub print_denied: bool,
@@ -347,6 +349,7 @@ impl DocView {
             title: String::new(),
             scripts: false,
             xfa: false,
+            signature_fields: 0,
             signatures: 0,
             print_denied: false,
             copy_denied: false,
