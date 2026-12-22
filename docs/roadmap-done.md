@@ -218,3 +218,11 @@ Scanning exists; this phase makes the scanned documents easier to produce and sm
 | 3 | #121 | Export text as HTML / RTF / Word (.docx) with the text flow | layout analysis on the page text, OCR layer for scans | yes – scope of layout analysis | done |
 
 Follow-ups: #191 (Export Images DPI, done), #192 (PDF/A-1 and object streams, done), #193–#196 (Export to Word: pictures, character formatting, tables, headers and footers). #22 (Tesseract) and #82 (feeder, duplex) moved to Later.
+
+## Phase 12 – Forms and review (done, released in v0.16.0)
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| 1 | #123 | Form data: import / export (FDF, XFDF, CSV), reset, flatten | pure parsers / writers | no | done |
+| 2 | #122 | Create form fields and edit their properties | new AcroForm structure through the edit layer | yes – field tree, `/DR` fonts | done |
+| 3 | #124 | Compare Documents | diff of the whole text as one word sequence; visual mode → #201, comments in a copy → #202 | yes – alignment, cost | done |
+| 4 | #125 | Measure tools with a calibrated scale | `/Measure` annotations | no | done |

@@ -27,7 +27,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [typewriter](docs/typewriter.md) (Comment → Typewriter): text boxes anywhere on a page with an
   installed font, size and colour; move, resize, undo
 - [comments](docs/comments.md) (Comment tab): Highlight, Underline, Strikeout on selected text, Sticky Notes,
-  Rectangle, Oval, Line, Arrow, free-hand Pencil and Eraser, stamps and pictures (also pasted ones); cut, copy, paste and duplicate of comments; callouts and files attached to a page; filter and sort of the list, a summary as text or web page, XFDF export and import, a flattened copy;
+  Rectangle, Oval, Line, Arrow, free-hand Pencil and Eraser, stamps and pictures (also pasted ones); cut, copy, paste and duplicate of comments; callouts and files attached to a page; filter and sort of the list, a summary as text or web page or printed, XFDF export and import, a flattened copy;
   the Comments pane lists every comment by page with its replies – jump to it, write its comment, change its
   colour, delete it; an optional author name (Preferences)
 - [measuring](docs/measure.md) (Comment → Measure): distance, perimeter and area with a calibrated scale (mm, cm, m, in, ft),
@@ -38,6 +38,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [forms](docs/forms.md) (Hand tool): fill text fields, check boxes, radio buttons, combo and list boxes of
   AcroForms, Tab between fields, *Highlight Fields*; undoable and saved with the document; the *Form* tab exports and
   imports the data (XFDF, FDF, CSV; `--convert formdata`), resets the form and saves a flattened copy
+- [creating forms](docs/forms.md) (Form → Edit Form): draw text fields, check boxes, radio buttons, combo and list boxes and buttons,
+  change their properties, move, resize, copy and align them, set the tab order
 - cleaned copy (Home → Cleaned Copy…): the document written again without deleted pages, comments, text and
   old revisions, see [saving](docs/saving.md)
 - export pages as pictures (Convert → Export Images…: PNG / JPEG, any pages and resolution, which the files keep) and
@@ -55,7 +57,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [optimise](docs/optimise.md) (Convert → Optimise…): a smaller copy of a scan or another document – presets, pictures
   made smaller and recompressed, a table of where the space goes
 - [export to Word](docs/convert-to-word.md) (Convert → Export to Word…, `--convert docx|rtf|html`): the text with its flow –
-  paragraphs, headings, lists, columns in reading order, bold, italic, fonts, colours, web links and pictures – as a Word, RTF or HTML file; running headers, footers and page numbers are left out
+  paragraphs, headings, lists, columns in reading order, bold, italic, fonts, colours, web links, pictures and tables – as a Word, RTF or HTML file; running headers, footers and page numbers are left out
 - [compare documents](docs/compare.md) (Review → Compare Documents…): what changed in the text between two versions, as a list,
   in colour on the pages of both, as an HTML or text report and as a copy with a comment for every difference
 - [create a PDF from pictures](docs/create-pdf.md) (Convert → Create PDF…: JPEG, PNG, BMP, TIFF, clipboard)

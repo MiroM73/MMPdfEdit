@@ -30,20 +30,12 @@ Agreed with the owner on 2026-12-22. Batches run with parallel workers (`docs/pa
 at a time; collisions in the code are checked before each batch.
 
 1. Batch A: #199, #198, #202 (done)
-2. Batch B: #122 (in steps, after a plan), #195, #136 – finishes phase 12
+2. Batch B: #122 (in steps, after a plan), #195, #136 – finishes phase 12 (done)
 3. One at a time: #64, then #27
 4. Batch C: #200, #127, #143
 5. Batch D: #135 (after #200, both change XFDF), #203, #201
 6. Batch E: #184, #197, #144
 7. One at a time: signatures #190 → #188 → #186 → #173, then #55, #128, #130
-
-## Phase 12 – Forms and review
-| Order | Issue | What | Approach | Advisor | Status |
-|-------|-------|------|----------|---------|--------|
-| 1 | #123 | Form data: import / export (FDF, XFDF, CSV), reset, flatten | pure parsers / writers | no | done |
-| 2 | #122 | Create form fields and edit their properties | new AcroForm structure through the edit layer | yes – field tree, `/DR` fonts | open |
-| 3 | #124 | Compare Documents | diff of the whole text as one word sequence; visual mode → #201, comments in a copy → #202 | yes – alignment, cost | done |
-| 4 | #125 | Measure tools with a calibrated scale | `/Measure` annotations | no | done |
 
 ## Phase 13 – Reliability, distribution, maintenance
 | Order | Issue | What | Approach | Advisor | Status |
@@ -72,7 +64,7 @@ Done next to the large issues of the phases, where they do not touch the same fi
 |-------|------|--------|
 | #182 | Dark pages: black text of a scan stored as one picture with a photo | done |
 | #135 | XFDF: the data of stamps, pictures and attached files | open |
-| #136 | Comments: print the summary | open |
+| #136 | Comments: print the summary | done |
 | #143 | Duplicate Pages shares the page content | open |
 | #144 | Separately opened tool windows expose no controls to UI Automation | open |
 | #145 | Merge Files carries links, form fields and page labels | done |
@@ -85,7 +77,7 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #190 | Sign: questions left open by the review | open |
 | #193 | Export to Word: pictures | done |
 | #194 | Export to Word: bold, italic, fonts, colours, hyperlinks | done |
-| #195 | Export to Word: tables as Word tables | open |
+| #195 | Export to Word: tables as Word tables | done |
 | #196 | Export to Word: running headers, footers, page numbers, rotated text | done |
 | #197 | Fill many copies of a form from the rows of a CSV file | open |
 | #198 | Form data: export values in `/Opt` of buttons, `/NeedAppearances` when flattening | done |
@@ -94,6 +86,8 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #201 | Compare Documents: visual mode for scans | open |
 | #202 | Compare Documents: a copy with the differences as comments | done |
 | #203 | Merge Files: layers, attachments, structure tree | open |
+| #204 | Export to Word: tables not recognised yet, tables over a page break | open |
+| #205 | Edit Form: small follow-ups | open |
 
 ## Later / ideas
 Issues put aside:
@@ -112,6 +106,5 @@ Ideas without an issue yet:
 
 ## To discuss with the advisor (before the first code of each)
 1. **#130 + #114 (tab detach, split view, new window):** one process with several OS windows (`DocView` with several viewports, shared edit session) – the architecture for both at once.
-2. **#122 (create fields):** writing a new AcroForm structure.
-3. **#27 (separate PDFium process):** one process or one per document, shared-memory bitmaps, what must become serialisable; whether to do it before the big new write features.
-4. **#128 / #129 (installer, Linux):** technology and whether Linux is worth the upkeep now.
+2. **#27 (separate PDFium process):** one process or one per document, shared-memory bitmaps, what must become serialisable; whether to do it before the big new write features.
+3. **#128 / #129 (installer, Linux):** technology and whether Linux is worth the upkeep now.

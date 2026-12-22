@@ -671,6 +671,9 @@ HDC printing and page handles).
   dropped when it arrives (`AbortDoc`) and the job is answered `Cancelled`. **Properties…** runs
   `printer_properties_for` on a short-lived thread over the window that had the focus (taken on the UI thread); Properties
   and Print are disabled while it is open and the thread repaints the UI when it ends.
+- **Comment summary** (#136): `saving/summary.rs` takes the snapshot like the Summary copy, `summary_pdf.rs` (pure) lays the entries of
+  `xfdf::entries` out on A4 pages, the in-memory engine opens the file and `App::print_summary` owns it; dropping it closes it. Its
+  id is no tab's, so the ordinary checks of `PrintJob::doc()` leave the tabs alone.
 - **Not done / not verified:** `EndDocW` is still called on the worker (no driver was seen to show a box there); `--print` without a dialog is #11 (it reuses
   `PrintSettings`).
 
@@ -1419,6 +1422,25 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
   missing glyph refuses the copy (`EditError::NoRefresh`).
 - **Required fields** (#123): `Field::required` (`/Ff` bit 2), a red egui outline inside the field
   (`Config::highlight_required`).
+- **Creating and changing fields** (#122, plan in `docs/issues/121-create-form-fields.md`). `Field::design` (`pdf/field_design.rs`,
+  an `Arc`) holds what the properties window shows. The session tells *filling* (`Field::same_widget`) from *designing*
+  (`EditSession::designs`), which needs the permission to modify the form and is refused by `form_index` (read once, on the first
+  such change) for signed documents, XFA and trees that are not understood. `check_design` judges **only what changes**: a file
+  may have what a new field cannot, and undo must always bring it back. Rules about several fields (unique names, equal
+  properties in a group) are checked at the end of `apply_group` (`check_groups`); `revert` puts the very old values back.
+  - **Writing** (`edit/fields.rs`, `edit/design.rs`): only the keys whose property changed; `/V` only when the value changed (a
+    stream, rich text or a hidden button that is on would be lost otherwise); the picture stays when size, look and value do.
+    A radio group is always a node with `/Kids`; `/Opt` is kept in step with them. A property written to the node is taken out of
+    the widget below it, where it would hide the new one. `write_form` makes `/AcroForm`, `/DR` and `/DA` where they are missing;
+    `cut_fields` (`sigfield.rs`) takes deleted fields out of the tree.
+  - **Places:** an entry keeps the place in the frame (turn, crop) it was made in; `settle_field` brings back what the UI sends. In
+    another frame a field is filled but not moved.
+  - **Tab order** (`edit/taborder.rs`, `pdf/field_order.rs`): `Field::tab` is the place among the widgets of `/Annots`, read only
+    where the page says `/Tabs /W` or `/A`. Writing changes the places of the listed widgets among themselves and sets `/Tabs /W`.
+  - **UI:** `editing/form_design.rs` (selection, gestures, new fields; `arrange.rs`, `copies.rs`, `tab_order.rs`),
+    `editing/field_props.rs` (properties → one group of changes, pure), `tools/form_design.rs`, `app/form_design.rs`,
+    `app/dialogs/field_props.rs`. A change without a font name waits until the installed fonts are listed (`outbox_fonts`).
+    `DocView::is_form` counts fields made here.
 
 ## Scanning (issue #17)
 
@@ -2138,6 +2160,12 @@ For the user `docs/convert-to-word.md`.
   all). `arrange` cuts the region the picture overlaps at its centre, or the whole page when it lies across columns;
   without pictures `reading_order` runs as before. A paragraph that goes on below a picture stays one paragraph. Repeated logos
   in the margins go with the running lines. Writers in `textflow_write_pictures.rs`. `Config::word_pictures`, `--no-pictures`.
+- **Tables** (#195): `Request::PageRules` → `pdf/pdfium_rules.rs` gives the straight rules of a page (also in form XObjects; none for
+  a drawing of more than 20 000). `textflow_tables.rs` joins them, makes a grid of every connected set (missing inner rules =
+  merged cells, a cell that is no rectangle = no table); lines are cut at the vertical rules while they are read.
+  `textflow_tables_aligned.rs` finds tables without rules and is conservative: three rows of short one-line cells in line, no
+  sentences, lists or contents. The lines of a table leave the page before `reading_order`; the table is placed like a
+  picture (`Kind::Table(i)` into `Flow::tables`). Writers in `textflow_write_tables.rs`.
 - CLI: `Target::Word(WordFormat)`, `cliconvert::write_word`.
 - Tests: synthetic pages (columns row by row, heading over columns, indent, short last line, lists, hyphen, boxes without a
   space), the writers (the DOCX is read back with `update::unzip`), and `pdf/edit_textflow_tests.rs` – a real two-column
