@@ -39,7 +39,7 @@ updated. Another kind of modal loop started inside a frame needs the same wrappe
 ## Localization and settings
 
 `i18n.rs`: language files `key = value`, built-in (embedded) + external (`lang\` next to the exe,
-`%APPDATA%\MMPdfEdit\lang`) overriding key by key; fallback to English, then to the key.
+`lang` in the settings folder, `%APPDATA%\MMPdfEdit\lang` or that of a portable copy) overriding key by key; fallback to English, then to the key.
 `config.rs`: `Config` with `#[serde(default)]`, written through a temporary file (atomic rename).
 The app marks `cfg_dirty` and `save_config` writes at most every 2 s and on exit.
 
@@ -288,7 +288,13 @@ HDC printing and page handles).
   an unreachable server or a missing drive as "not found", so the drive / share itself is asked first
   (`find_gone`): when it does not answer, its entries stay. Only a definite `try_exists() == Ok(false)` hides
   an entry, until then it is shown, and nothing is removed from `Config::recent_files`.
-- **Session** (`src/session.rs`): `%APPDATA%\MMPdfEdit\session.json` = tabs (path, page, zoom), the active
+- **Settings folder** (#127): `Config::dir()` is the only place that decides it – `data` next to the exe for a portable copy
+  (`src/portable.rs`: `portable.txt`, or `data\config.json`, decided once per process), else `%APPDATA%\MMPdfEdit`; a test forbids
+  `config_dir` anywhere else. There is no fallback when the folder cannot be written, only a message. **Export / import** of the
+  settings (`src/settings_file.rs`, `app/dialogs/settings_io.rs`): a new `Config` field travels by itself unless it is a window
+  (`*_window`, a test checks the name), is listed in `NEVER` (this machine) or in `PATHS` (only with the recent files) – **put a new
+  path or device setting into these lists**, and a number used without a check into `sanitize`. The import merges field by field.
+- **Session** (`src/session.rs`): `session.json` in the settings folder = tabs (path, page, zoom), the active
   tab and `running`. Written at once when tabs are opened / closed / moved and at most every 2 s for page
   and zoom changes (`App::sync_session`), so a crash loses nothing. Not part of `config.json` (changes with
   every page turn; only the owning instance writes it). `restore_session` does not check the files (#57):
@@ -1136,19 +1142,23 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   page, clears selection and Find (the Find is started again), asks for the outline again.
 - **Thumbnails pane** (`panes/thumbnails.rs`): `PaneState::selected` / `anchor`; Ctrl / Shift click, a right click
   menu, the Delete key while the pointer is over the pane; the operation goes into `DocEdit::request_pages`.
-- **Replace Pages and Duplicate Pages** (#103, `app/dialogs/replace.rs`, `app/page_copy.rs`): no new page operation.
+- **Replace Pages** (#103, `app/dialogs/replace.rs`, `app/page_copy.rs`): no new page operation.
   Replace reads the other file like Insert Pages and sends `PageOp::Replace` (#90), the pages to replace named by slot
-  from the click on, so a reorder while the file is read does no harm. Duplicate is a `PageOp::Insert` of an
-  `ImportSet` taken from **the document itself**: the copy must be the page as shown (comments of the session,
-  turns, inserted pages), so `page_copy` asks the worker for a `Snapshot` as a save does (after the outbox; a save
-  asks after it, and both are refused while the other is on its way) and a `pdf-pages` thread runs
-  `Source::open(base + tail).take(pages)`. The worker answers in order, so when the bytes arrive `view_of_slot`
+  from the click on, so a reorder while the file is read does no harm. For *Keep the
+  comments* the old pages must be as shown (comments of the session, turns, inserted pages), so `page_copy` asks the
+  worker for a `Snapshot` as a save does (after the outbox; a save asks after it, and both are refused while the other is on
+  its way) and a `pdf-pages` thread opens it. The worker answers in order, so when the bytes arrive `view_of_slot`
   gives their page numbers. *Keep the comments* is `ImportSet::adopt_annotations`: the annotations of the old
   pages (same walk as `take`, links and widgets left out) are appended to the new pages of the set before the
   replacement, so they are ordinary imported comments and `Set(before)` still undoes everything; moving the
-  session's entries to the new slot would not be undone by a `PageState`. A copy is a deep copy (contents,
-  fonts and pictures of the page are written again, #143) and its comments get new `/NM` names
-  (`rename_annotations`): XFDF tells comments apart by them.
+  session's entries to the new slot would not be undone by a `PageState`.
+- **Duplicate Pages** (`PageOp::Duplicate`, `pdf/edit/duplicate.rs`, #143) happens in the session, without a snapshot: a copy is a new slot
+  whose dictionary refers to the **same** `/Contents` and `/Resources`, with the turn, crop box and marks of the original copied in the
+  `PageState`. Its comments are its own: dictionaries under new numbers in a pool of the copy (appearances stay shared), entries with the
+  same `original` / `current`, new `/NM`, replies pointed at the copied parent; links, fields and popups are not carried. The new slot
+  joins the pools of its original, so they are written while either page is shown: look an object of a page up in **all** pools that
+  have the slot. Whatever rewrites a page of a saved file must give the page objects of its own, not change the shared ones
+  (tests: `edit_duplicate_saved_tests.rs`).
 - **Inserted and blank pages** (`pdf/edit/import.rs`, #16 step 3): `Source::open` / `take` run on a thread of their
   own (`app/dialogs/insert.rs`; a file with a user password is refused with `EditError::Encrypted`, the window then shows a
   Password field and passes it only to that thread – a wrong one is `EditError::WrongPassword`, #73) and produce an `ImportSet`: the chosen pages with the inheritable keys written onto
@@ -1793,6 +1803,15 @@ For the user, with the entries of the file: `docs/measure.md`.
 - **Calibrate** keeps its line in `MeasureState::line`; `ToolAction::Calibrate` opens `dialogs/calibrate.rs`.
 - Verified in the running program and in PDF-XChange Editor (2026-12-22): it lists Distance / Area / Perimeter with the values and
   shows our appearance.
+- **Snapping** (#200): `RawEngine::page_snap_points` walks the page objects with the code of `page_rules` (`pdf/pdfium_rules.rs`) and
+  gives vertices, corners and rule ends in the space of the page as shown (at most 100 000, through the helper process like the
+  rules). `editing/snap.rs` keeps them per page: asked once when a measuring tool is over the page (`viewer.rs`), thrown away when a
+  page changes, an answer asked before the change is dropped (`stale`), a failed page is not asked again. `DocEdit::aimed` turns
+  the pointer into the point and sets the marker; only the measuring tools call it, Shift and Alt switch it off.
+- **`/VP` boxes** are kept in user space (`UserViewport`) and converted for the page as shown; `Reorganised::viewports` refreshes them
+  after every page operation, undo and redo.
+- **XFDF** carries the scale in attributes of our own (`mm-measure`, `mm-measure-own`), checked on import; the content of the `<measure>`
+  element of ISO 19444-1 could not be confirmed, so it is neither written nor read.
 
 ## Pencil and Eraser (issue #98)
 

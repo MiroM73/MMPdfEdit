@@ -19,7 +19,7 @@ Downloads). The decision is made once per process (`src/portable.rs`).
 - Nothing is written under `%APPDATA%`; there is no fallback when `data\` cannot be written. The
   program starts and says in the status line that the settings will not be kept.
 - Temporary files (`%TEMP%`: mail attachments, print jobs, ...) stay in the Windows temp folder.
-- The default-app registration (Home -> Default PDF app) is stored in the registry for the Windows
+- The default-app registration (Help -> Default app for PDF files) is stored in the registry for the Windows
   user and starts the exe at its present place. In portable mode its window says so; when the drive
   letter or folder changes, register again.
 - The single-instance lock is per settings folder: a portable copy and an installed one do not

@@ -30,7 +30,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   Rectangle, Oval, Line, Arrow, free-hand Pencil and Eraser, stamps and pictures (also pasted ones); cut, copy, paste and duplicate of comments; callouts and files attached to a page; filter and sort of the list, a summary as text or web page or printed, XFDF export and import, a flattened copy;
   the Comments pane lists every comment by page with its replies – jump to it, write its comment, change its
   colour, delete it; an optional author name (Preferences)
-- [measuring](docs/measure.md) (Comment → Measure): distance, perimeter and area with a calibrated scale (mm, cm, m, in, ft),
+- [measuring](docs/measure.md) (Comment → Measure): distance, perimeter and area with a calibrated scale or `1 : 100` (mm, cm, m, in, ft), snapping to the lines of the drawing,
   saved as annotations other programs show
 - [organize](docs/organize.md) (Organize tab, Thumbnails pane): header & footer, watermark, Bates numbering, rotate, delete, move (drag), insert pages of
   another PDF, replace pages, duplicate, number pages (page labels), crop (margins,
@@ -90,7 +90,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [zoom of the document, the interface, the left pane or the windows](docs/views.md#zoom-of-the-interface-the-left-pane-and-the-windows-issue-176):
   Ctrl + wheel over the part; every document keeps its zoom and its [last positions](docs/links-and-bookmarks.md#back-and-forward)
 - [translatable user interface](docs/languages.md) (English, Slovenčina) – no recompiling
-- settings in `%APPDATA%\MMPdfEdit\config.json`
+- settings in `%APPDATA%\MMPdfEdit\config.json`, or next to the program ([portable copy](docs/settings.md): put a file `portable.txt` beside the exe); export and import of the settings
 
 ## Documentation
 
@@ -104,6 +104,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [Links and bookmarks](docs/links-and-bookmarks.md)
 - [Views and user interface](docs/views.md)
 - [Command line and file association](docs/command-line.md)
+- [Settings: portable copy, export and import](docs/settings.md)
 - [Development: tests, checks, CI](docs/development.md)
 - [Making a release](docs/releasing.md)
 - [Parallel agents](docs/parallel-agents.md) – how several Claude agents work on issues at once

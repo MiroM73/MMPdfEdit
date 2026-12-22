@@ -62,6 +62,9 @@ The files of `src/` and the conventions of the code.
 | `src/pdf/styles.rs`, `src/pdf/pdfium_styles.rs`, `src/outline_gen.rs`, `src/app/dialogs/bookmarks_gen.rs` | generating bookmarks (#85): the styled lines of a page (pure grouping, PDFium reading), the pure heading / contents / page generator, the review window |
 | `src/pdf/edit/links.rs`, `src/editing/links.rs`, `src/tools/links.rs`, `src/app/dialogs/link_props.rs`, `src/app/link_urls.rs` | making and changing links (#96): reading / writing them in the session, the editing side, the Link tool, the target window, linking the web addresses of the text |
 | `src/app/dialogs/replace.rs`, `src/app/page_copy.rs` | Replace Pages and Duplicate Pages (#103): the window; taking pages out of the document as shown on a thread |
+| `src/pdf/edit/duplicate.rs` (tests: `edit_duplicate_tests.rs`, `edit_duplicate_saved_tests.rs`) | Duplicate Pages inside the session, sharing the content (#143) |
+| `src/portable.rs`, `src/settings_file.rs`, `src/app/dialogs/settings_io.rs` | the portable copy; export and import of the settings (#127) |
+| `src/editing/snap.rs` | the points the measuring tools snap to (#200) |
 | `src/app/dialogs/number_pages.rs`, `src/pdf/edit/labels.rs` | Number Pages (#107): the window of the label ranges; the ranges, their relabelling for a new page order and the preview text |
 | `src/pdf/edit/split.rs`, `merge.rs`, `merge_form.rs` (tests: `edit_split_tests.rs`, `edit_merge_tests.rs`), `src/splitmerge.rs`, `src/app/dialogs/split.rs`, `merge.rs` | Split Document and Merge Files (#105): the plan and the parts, the new file (pure); the files, progress and messages; the two windows |
 | `src/app/selection.rs` | Select All / Select Page, copying and marking the selection (page by page when its text is not cached) |

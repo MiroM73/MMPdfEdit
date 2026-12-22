@@ -32,7 +32,7 @@ at a time; collisions in the code are checked before each batch.
 1. Batch A: #199, #198, #202 (done)
 2. Batch B: #122 (in steps, after a plan), #195, #136 – finishes phase 12 (done)
 3. One at a time: #64, #27 (done)
-4. Batch C: #200, #127, #143
+4. Batch C: #200, #127, #143 (done)
 5. Batch D: #135 (after #200, both change XFDF), #203, #201
 6. Batch E: #184, #197, #144
 7. One at a time: signatures #190 → #188 → #186 → #173, then #55, #128, #130
@@ -44,7 +44,7 @@ at a time; collisions in the code are checked before each batch.
 | 2 | #27 | PDFium in a separate process (crash / hang affects one document) | one process per document, edit sessions stay in the program, messages over pipes | **yes – process model** | done (2026-12-22) |
 | 3 | #64 | Reduce the memory an edited document takes | read the base from the file (`FILE_SHARE_DELETE`), no second copy in `IncrementalDocument` | yes | done (2026-12-22) |
 | 4 | #55 | Find: quadratic regular expressions, long pages searched in part | word-boundary rule inside the matcher (`regex-automata`) | yes | open |
-| 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | open |
+| 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | done (2026-12-22) |
 | 6 | #128 | Installer and winget / Scoop manifests | per-user installer that keeps the updater (#42) working | yes – installer technology | open |
 | 7 | #129 | Linux build: release archive with `libpdfium.so` | Linux job in the release workflow; unsupported commands disabled with a hint | yes – is it worth it now | postponed by the owner (2026-12-20) |
 
@@ -55,7 +55,7 @@ Moved here from phase 10 by the owner (2026-12-17): the program is built for one
 |-------|-------|------|----------|---------|--------|
 | 1 | #130 | Move a tab into its own window (detach / attach, Move to New Window) and New Window for the same document (from #114) | one process with several OS windows: per-window state in a `WindowState` (one instance first, no behaviour change), then Move to New Window, then drag out / in; keys per window; session per window | **yes – process model, step 1 estimate** | open |
 
-Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it), #145 (Merge carries links, form fields and page labels; done), #146 (Insert / Replace Pages ignore the permissions of the source file; done 2026-12-18), #166 (offer the owner password of such a source file; done).
+Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it; done), #145 (Merge carries links, form fields and page labels; done), #146 (Insert / Replace Pages ignore the permissions of the source file; done 2026-12-18), #166 (offer the owner password of such a source file; done).
 
 ## Small follow-ups (outside the phases)
 Done next to the large issues of the phases, where they do not touch the same files.
@@ -65,7 +65,7 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #182 | Dark pages: black text of a scan stored as one picture with a photo | done |
 | #135 | XFDF: the data of stamps, pictures and attached files | open |
 | #136 | Comments: print the summary | done |
-| #143 | Duplicate Pages shares the page content | open |
+| #143 | Duplicate Pages shares the page content | done |
 | #144 | Separately opened tool windows expose no controls to UI Automation | open |
 | #145 | Merge Files carries links, form fields and page labels | done |
 | #173 | Signatures: open the signed version, better comparison of revisions, time stamps (checking and adding) | open |
@@ -82,7 +82,7 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #197 | Fill many copies of a form from the rows of a CSV file | open |
 | #198 | Form data: export values in `/Opt` of buttons, `/NeedAppearances` when flattening | done |
 | #199 | Status bar says *Signed* for empty signature fields | done |
-| #200 | Measuring: snapping, ratio, XFDF, digit groups | open |
+| #200 | Measuring: snapping, ratio, XFDF, digit groups | done |
 | #201 | Compare Documents: visual mode for scans | open |
 | #202 | Compare Documents: a copy with the differences as comments | done |
 | #203 | Merge Files: layers, attachments, structure tree | open |
