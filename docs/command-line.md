@@ -1,5 +1,4 @@
-# Command line and file association
-
+# Command line and file associationXX
 ```
 mmpdfedit [OPTIONS] [FILE]...
 ```
@@ -18,6 +17,7 @@ mmpdfedit [OPTIONS] [FILE]...
 | `--convert merge` | write one file of all FILEs, in the order given, into `--output` (default `<first name> (merged).pdf`). `--no-bookmarks` leaves their bookmarks out, `--file-bookmarks` adds one per file |
 | `--convert images` | make one PDF of pictures (the FILEs: JPEG, PNG, BMP, TIFF), in the order given, into `--output` (default `<first name>.pdf`); a picture that cannot be read ends the run and nothing is written |
 | `--keep-headers` | with `--convert docx|rtf|html`: keep running headers, footers and page numbers in the text; by default they are left out ([details](convert-to-word.md)) |
+| `--no-pictures` | with `--convert docx|rtf|html`: leave out the pictures of the pages; by default they are written between the paragraphs ([details](convert-to-word.md)) |
 | `--page-size SIZE` | with `--convert images`: `own` (the size of each picture, default), `a4` or `letter` |
 | `--ocr-lang TAG` | with `--convert ocr`: the language (tag of an installed OCR language, e.g. `sk`, `en-US`; default: the language of the system, else the first installed) |
 | `--dpi N` | with `--convert png|jpg`: the resolution, 36–1200 (default 150); a page that would have more than 150 megapixels is refused. The resolution is written into the files (PNG `pHYs`, JPEG density), so `--convert images` with the `own` page size gives pages of the original size |

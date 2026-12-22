@@ -9,10 +9,12 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use super::export::range_message;
 use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::*;
+use crate::pdf::PagePicture;
 use crate::pdf::links::PageLink;
 use crate::pdf::text::PageText;
 use crate::print::parse_range;
-use crate::textflow::FlowBuilder;
+use crate::textflow::{EncodedPicture, FlowBuilder};
+use crate::textflow_pictures::{MAX_TOTAL_BYTES, encode_page};
 use crate::textflow_write::WordFormat;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,6 +38,16 @@ struct Job {
     /// The text of the page `at` has come and its links are asked (#194).
     text: Option<PageText>,
     links_asked: bool,
+    /// Keep the pictures of the pages (#193).
+    pictures: bool,
+    /// The text and the links of the page `at`, while its pictures are drawn and encoded.
+    held: Option<(PageText, Vec<PageLink>)>,
+    pictures_asked: bool,
+    /// The encoding of the pictures of the page `at` (a thread: the pixels stay off the UI thread).
+    encoding: Option<Receiver<(Vec<EncodedPicture>, usize)>>,
+    /// The bytes of the pictures taken so far, and the pictures that did not fit into the limit.
+    used: usize,
+    left_out: usize,
     builder: FlowBuilder,
     /// The size of each page of `pages` (width, height), for the headers and footers.
     sizes: Vec<Option<(f32, f32)>>,
@@ -71,8 +83,8 @@ impl App {
         let native = self.cfg.separate_windows && !ctx.embed_viewports();
         let spec = ToolSpec {
             title: t!("word.title"),
-            default_size: [460.0, 360.0],
-            min_size: [400.0, 310.0],
+            default_size: [460.0, 390.0],
+            min_size: [400.0, 340.0],
             on_top: false,
         };
         let (pages, current) = self
@@ -84,21 +96,31 @@ impl App {
             state.clone(),
             self.cfg.word_format,
             self.cfg.word_leave_out_edges,
+            self.cfg.word_pictures,
         );
         let mut dlg = std::mem::take(&mut self.word_dlg);
         let mut format = self.cfg.word_format;
         let mut leave_out = self.cfg.word_leave_out_edges;
+        let mut pictures = self.cfg.word_pictures;
         let mut request = None;
         window.show(ctx, native, &spec, &mut state, |ui| {
-            request = word_ui(ui, &mut dlg, &mut format, &mut leave_out, pages, current);
+            request = word_ui(
+                ui,
+                &mut dlg,
+                &mut format,
+                (&mut leave_out, &mut pictures),
+                pages,
+                current,
+            );
         });
         self.word_win = window;
-        if before != (state.clone(), format, leave_out) {
+        if before != (state.clone(), format, leave_out, pictures) {
             self.cfg_dirty = true;
         }
         self.cfg.word_window = state;
         self.cfg.word_format = format;
         self.cfg.word_leave_out_edges = leave_out;
+        self.cfg.word_pictures = pictures;
         self.word_dlg = dlg;
         match request {
             Some(Request::Start) => self.word_start(ctx),
@@ -163,6 +185,12 @@ impl App {
             asked: false,
             text: None,
             links_asked: false,
+            pictures: self.cfg.word_pictures,
+            held: None,
+            pictures_asked: false,
+            encoding: None,
+            used: 0,
+            left_out: 0,
             builder,
             sizes,
             format,
@@ -182,10 +210,15 @@ impl App {
             match rx.try_recv() {
                 Ok(result) => {
                     let path = job.path.clone();
+                    let left_out = job.left_out;
                     self.word_dlg.job = None;
                     match result {
                         Ok(empty) => {
                             let mut message = t!("word.done", path = path.display());
+                            if left_out > 0 {
+                                message.push(' ');
+                                message.push_str(&t!("word.pictures_left_out", count = left_out));
+                            }
                             if empty > 0 {
                                 message.push(' ');
                                 message.push_str(&t!("word.empty_pages", count = empty));
@@ -204,6 +237,26 @@ impl App {
             }
             return;
         }
+        if let Some(rx) = &job.encoding {
+            match rx.try_recv() {
+                Ok((pictures, left_out)) => {
+                    job.used += pictures.iter().map(|p| p.data.len()).sum::<usize>();
+                    job.left_out += left_out;
+                    job.encoding = None;
+                    finish_page(job, pictures);
+                    ctx.request_repaint();
+                }
+                Err(TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(50));
+                }
+                Err(TryRecvError::Disconnected) => {
+                    job.encoding = None;
+                    finish_page(job, Vec::new());
+                    ctx.request_repaint();
+                }
+            }
+            return;
+        }
         if job.at >= job.pages.len() {
             // All pages read: lay out and write on a thread.
             let builder = std::mem::take(&mut job.builder);
@@ -216,7 +269,7 @@ impl App {
             ctx.request_repaint_after(Duration::from_millis(50));
             return;
         }
-        if job.asked || job.links_asked {
+        if job.asked || job.links_asked || job.pictures_asked {
             return;
         }
         let Some(pdf) = self
@@ -230,7 +283,11 @@ impl App {
             self.word_dlg.error = Some(t!("export.err.moved"));
             return;
         };
-        if job.text.is_some() {
+        if job.held.is_some() {
+            // The text and the links are known: the pictures of the page are drawn.
+            pdf.page_pictures(job.doc, job.pages[job.at]);
+            job.pictures_asked = true;
+        } else if job.text.is_some() {
             // The links of the page: its text is known, the links make hyperlinks of it.
             pdf.page_links(job.doc, job.pages[job.at]);
             job.links_asked = true;
@@ -283,15 +340,66 @@ impl App {
         {
             return false;
         }
-        if let Some(text) = job.text.take() {
-            let links = result.as_deref().unwrap_or_default();
-            let size = job.sizes.get(job.at).copied().flatten();
-            job.builder.add_page_sized(&text, links, size);
-        }
         job.links_asked = false;
-        job.at += 1;
+        if let Some(text) = job.text.take() {
+            let links = result.as_deref().unwrap_or_default().to_vec();
+            job.held = Some((text, links));
+            if job.pictures {
+                // The page is added when its pictures have come.
+                return true;
+            }
+        }
+        finish_page(job, Vec::new());
         true
     }
+
+    /// The answer to the pictures of the page the job asked for (`Response::PagePictures`, which
+    /// only the export asks for). The pixels go to a thread that encodes them; a page whose
+    /// pictures cannot be drawn is written without them.
+    pub(in crate::app) fn word_pictures_received(
+        &mut self,
+        ctx: &egui::Context,
+        doc: DocId,
+        page: usize,
+        result: Result<Vec<PagePicture>, PdfError>,
+    ) {
+        let Some(job) = self.word_dlg.job.as_mut() else {
+            return;
+        };
+        if job.writing.is_some()
+            || !job.pictures_asked
+            || job.doc != doc
+            || job.pages[job.at] != page
+        {
+            return;
+        }
+        job.pictures_asked = false;
+        match result {
+            Ok(found) if !found.is_empty() => {
+                let room = MAX_TOTAL_BYTES.saturating_sub(job.used);
+                let (tx, rx) = channel();
+                job.encoding = Some(rx);
+                std::thread::spawn(move || {
+                    let _ = tx.send(encode_page(&found, room));
+                });
+                ctx.request_repaint_after(Duration::from_millis(50));
+            }
+            _ => {
+                finish_page(job, Vec::new());
+                ctx.request_repaint();
+            }
+        }
+    }
+}
+
+/// Adds the page `at` of the job to the layout with its pictures and goes on to the next one.
+fn finish_page(job: &mut Job, pictures: Vec<EncodedPicture>) {
+    if let Some((text, links)) = job.held.take() {
+        let size = job.sizes.get(job.at).copied().flatten();
+        job.builder.add_page_sized(&text, &links, size);
+        job.builder.add_pictures(pictures);
+    }
+    job.at += 1;
 }
 
 fn word_filter_key(format: WordFormat) -> &'static str {
@@ -317,7 +425,7 @@ fn word_ui(
     ui: &mut egui::Ui,
     dlg: &mut WordDialog,
     format: &mut WordFormat,
-    leave_out: &mut bool,
+    (leave_out, pictures): (&mut bool, &mut bool),
     pages: usize,
     current: usize,
 ) -> Option<Request> {
@@ -364,11 +472,15 @@ fn word_ui(
             ui.end_row();
 
             ui.label(t!("word.layout"));
-            ui.add_enabled(
-                !busy,
-                egui::Checkbox::new(leave_out, t!("word.leave_out_edges")),
-            )
-            .on_hover_text(t!("word.leave_out_edges.hint"));
+            ui.vertical(|ui| {
+                ui.add_enabled(
+                    !busy,
+                    egui::Checkbox::new(leave_out, t!("word.leave_out_edges")),
+                )
+                .on_hover_text(t!("word.leave_out_edges.hint"));
+                ui.add_enabled(!busy, egui::Checkbox::new(pictures, t!("word.pictures")))
+                    .on_hover_text(t!("word.pictures.hint"));
+            });
             ui.end_row();
         });
     ui.add_space(4.0);

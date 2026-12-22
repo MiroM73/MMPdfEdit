@@ -228,6 +228,18 @@ impl PdfService {
         cancel
     }
 
+    /// Asks for the pictures of a page, each drawn alone (#193), for the export to Word;
+    /// answered with `Response::PagePictures`.
+    pub fn page_pictures(&self, doc: DocId, page: usize) -> CancelToken {
+        let cancel = CancelToken::default();
+        self.send(
+            Request::PagePictures { doc, page },
+            Priority::Normal,
+            cancel.clone(),
+        );
+        cancel
+    }
+
     /// Asks for the links of a page (Normal priority, like its text).
     pub fn page_links(&self, doc: DocId, page: usize) -> CancelToken {
         let cancel = CancelToken::default();
@@ -781,6 +793,11 @@ fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Respo
             doc: *doc,
             page: *page,
             result: b.page_text_styled(*doc, *page),
+        }),
+        Request::PagePictures { doc, page } => Some(Response::PagePictures {
+            doc: *doc,
+            page: *page,
+            result: b.page_pictures(*doc, *page),
         }),
         Request::PageLinks { doc, page } => Some(Response::PageLinks {
             doc: *doc,

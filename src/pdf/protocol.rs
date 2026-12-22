@@ -80,6 +80,12 @@ pub enum Request {
         doc: DocId,
         page: usize,
     },
+    /// The pictures of a page worth exporting to Word, each drawn alone (#193). Answered with
+    /// [`Response::PagePictures`].
+    PagePictures {
+        doc: DocId,
+        page: usize,
+    },
     /// The links of a page and where they lead (#93).
     PageLinks {
         doc: DocId,
@@ -237,6 +243,7 @@ impl Request {
             Self::Outline { doc }
             | Self::PageText { doc, .. }
             | Self::StyledText { doc, .. }
+            | Self::PagePictures { doc, .. }
             | Self::PageLinks { doc, .. }
             | Self::PageStyles { doc, .. }
             | Self::PageUrls { doc, .. }
@@ -293,6 +300,12 @@ pub enum Response {
         doc: DocId,
         page: usize,
         result: Result<PageText, PdfError>,
+    },
+    /// The answer to [`Request::PagePictures`].
+    PagePictures {
+        doc: DocId,
+        page: usize,
+        result: Result<Vec<super::PagePicture>, PdfError>,
     },
     PageLinks {
         doc: DocId,
@@ -402,6 +415,11 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
             result: Err(error),
         }),
         Request::StyledText { doc, page } => Some(Response::StyledText {
+            doc: *doc,
+            page: *page,
+            result: Err(error),
+        }),
+        Request::PagePictures { doc, page } => Some(Response::PagePictures {
             doc: *doc,
             page: *page,
             result: Err(error),

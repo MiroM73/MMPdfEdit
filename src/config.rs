@@ -358,6 +358,8 @@ pub struct Config {
     pub word_format: crate::textflow_write::WordFormat,
     /// Export to Word: leave out running headers, footers and page numbers (#196).
     pub word_leave_out_edges: bool,
+    /// Export to Word: keep the pictures of the pages (#193).
+    pub word_pictures: bool,
     pub export_window: ToolWindowState,
     /// Export Images (#21): PNG (else JPEG), the resolution and the JPEG quality.
     pub export_png: bool,
@@ -566,6 +568,7 @@ impl Default for Config {
             word_window: ToolWindowState::default(),
             word_format: Default::default(),
             word_leave_out_edges: true,
+            word_pictures: true,
             export_window: ToolWindowState::default(),
             export_png: true,
             export_dpi: 150,

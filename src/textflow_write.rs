@@ -6,6 +6,7 @@ use std::io::Write;
 use std::sync::Arc;
 
 use crate::textflow::{Block, Flow, Kind, Run};
+use crate::textflow_write_pictures as pictures;
 
 /// What the text flow is written as.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -135,6 +136,11 @@ pub fn html(flow: &Flow, title: &str) -> String {
                 "<p class=\"item\">{} {text}</p>\n",
                 xml_escape(&block.marker)
             )),
+            Kind::Picture(i) => {
+                if let Some(p) = flow.pictures.get(i) {
+                    out.push_str(&pictures::html(p));
+                }
+            }
         }
     }
     out.push_str("</body>\n</html>\n");
@@ -267,6 +273,11 @@ pub fn rtf(flow: &Flow) -> String {
                 "\\pard\\li360\\fi-360\\sa60\\f0\\fs22 {}\\tab {text}\\par\n",
                 rtf_escape(&block.marker)
             )),
+            Kind::Picture(i) => {
+                if let Some(p) = flow.pictures.get(i) {
+                    body.push_str(&pictures::rtf(p));
+                }
+            }
         }
     }
     let fonts: String = tables
@@ -312,7 +323,7 @@ const DOCUMENT_RELS_START: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\" stan
 <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>";
 
 /// The relationships of the document: the styles, then an external one for every link.
-fn document_rels(links: &[Arc<str>]) -> String {
+fn document_rels(links: &[Arc<str>], media: &pictures::Media) -> String {
     let mut out = String::from(DOCUMENT_RELS_START);
     for (i, url) in links.iter().enumerate() {
         out.push_str(&format!(
@@ -322,6 +333,7 @@ fn document_rels(links: &[Arc<str>]) -> String {
             xml_escape(url)
         ));
     }
+    out.push_str(&media.relationships());
     out.push_str("</Relationships>");
     out
 }
@@ -407,7 +419,12 @@ fn runs_xml(block: &Block, links: &mut Links) -> String {
     runs_of(block).iter().map(|r| run(r, links)).collect()
 }
 
-fn paragraph_xml(block: &Block, links: &mut Links) -> String {
+fn paragraph_xml(
+    block: &Block,
+    flow: &Flow,
+    links: &mut Links,
+    media: &mut pictures::Media,
+) -> String {
     match block.kind {
         Kind::Paragraph => format!("<w:p>{}</w:p>", runs_xml(block, links)),
         Kind::Heading(n) => format!(
@@ -421,19 +438,24 @@ fn paragraph_xml(block: &Block, links: &mut Links) -> String {
             run(&Run::plain(&block.marker), links),
             runs_xml(block, links)
         ),
+        Kind::Picture(i) => flow
+            .pictures
+            .get(i)
+            .map_or_else(String::new, |p| media.paragraph(p)),
     }
 }
 
 /// The document and the addresses of its links.
-fn document_xml(flow: &Flow) -> (String, Links) {
+fn document_xml(flow: &Flow) -> (String, Links, pictures::Media) {
     let mut links = Links::default();
+    let mut media = pictures::Media::default();
     let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n\
          <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" \
          xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\"><w:body>",
     );
     for block in &flow.blocks {
-        out.push_str(&paragraph_xml(block, &mut links));
+        out.push_str(&paragraph_xml(block, flow, &mut links, &mut media));
     }
     // A4 with margins of 2.5 cm; a document must end with its section properties.
     out.push_str(
@@ -441,7 +463,7 @@ fn document_xml(flow: &Flow) -> (String, Links) {
          <w:pgMar w:top=\"1417\" w:right=\"1417\" w:bottom=\"1417\" w:left=\"1417\" \
          w:header=\"708\" w:footer=\"708\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>",
     );
-    (out, links)
+    (out, links, media)
 }
 
 /// The styles; the font of the document is the one of most of its text.
@@ -465,22 +487,26 @@ fn core_xml(title: &str) -> String {
 }
 
 pub fn docx(flow: &Flow, title: &str) -> Result<Vec<u8>, String> {
-    let (document, links) = document_xml(flow);
-    zip(&[
-        ("[Content_Types].xml", CONTENT_TYPES.as_bytes().to_vec()),
-        ("_rels/.rels", ROOT_RELS.as_bytes().to_vec()),
-        ("word/document.xml", document.into_bytes()),
+    let (document, links, media) = document_xml(flow);
+    let content_types =
+        CONTENT_TYPES.replace("</Types>", &format!("{}</Types>", media.content_types()));
+    let mut files: Vec<(String, Vec<u8>)> = vec![
+        ("[Content_Types].xml".into(), content_types.into_bytes()),
+        ("_rels/.rels".into(), ROOT_RELS.as_bytes().to_vec()),
+        ("word/document.xml".into(), document.into_bytes()),
         (
-            "word/_rels/document.xml.rels",
-            document_rels(&links.0).into_bytes(),
+            "word/_rels/document.xml.rels".into(),
+            document_rels(&links.0, &media).into_bytes(),
         ),
-        ("word/styles.xml", styles_xml(flow).into_bytes()),
-        ("docProps/core.xml", core_xml(title).into_bytes()),
-    ])
+        ("word/styles.xml".into(), styles_xml(flow).into_bytes()),
+        ("docProps/core.xml".into(), core_xml(title).into_bytes()),
+    ];
+    files.extend(media.files());
+    zip(&files)
 }
 
 /// A ZIP archive of the files, each deflated; the time stamp is the fixed 1980-01-01.
-pub fn zip(files: &[(&str, Vec<u8>)]) -> Result<Vec<u8>, String> {
+pub fn zip<N: AsRef<str>, D: AsRef<[u8]>>(files: &[(N, D)]) -> Result<Vec<u8>, String> {
     const TOO_BIG: &str = "the document is too large for a ZIP file";
     struct Entry {
         name: Vec<u8>,
@@ -492,6 +518,7 @@ pub fn zip(files: &[(&str, Vec<u8>)]) -> Result<Vec<u8>, String> {
     let mut out: Vec<u8> = Vec::new();
     let mut entries: Vec<Entry> = Vec::new();
     for (name, data) in files {
+        let (name, data) = (name.as_ref(), data.as_ref());
         let mut encoder =
             flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
         encoder.write_all(data).map_err(|e| e.to_string())?;

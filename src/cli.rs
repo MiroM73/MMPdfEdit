@@ -39,6 +39,8 @@ pub struct Options {
     pub file_bookmarks: bool,
     /// `--keep-headers`: `--convert docx|rtf|html` keeps running headers, footers and page numbers.
     pub keep_headers: bool,
+    /// `--no-pictures`: `--convert docx|rtf|html` leaves out the pictures of the pages (#193).
+    pub no_pictures: bool,
     /// `--dpi N`: the resolution of the pictures of `--convert`.
     pub dpi: Option<u32>,
     /// `--ocr-lang TAG`: the language of `--convert ocr` (default: the first installed).
@@ -237,6 +239,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
             "--split-bookmarks" => o.split = Some(SplitBy::Bookmarks),
             "--split-name" => o.split_name = Some(value),
             "--keep-headers" => o.keep_headers = true,
+            "--no-pictures" => o.no_pictures = true,
             "--no-bookmarks" => o.no_bookmarks = true,
             "--file-bookmarks" => o.file_bookmarks = true,
             "--printer" => o.printer = Some(value),
@@ -272,6 +275,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
     }
     if o.keep_headers && !matches!(o.convert, Some(crate::export::Target::Word(_))) {
         return Err(CliError::NeedsWord("--keep-headers".into()));
+    }
+    if o.no_pictures && !matches!(o.convert, Some(crate::export::Target::Word(_))) {
+        return Err(CliError::NeedsWord("--no-pictures".into()));
     }
     check_split(&o)?;
     if o.files.is_empty() && !o.help && !o.version {
@@ -359,7 +365,7 @@ pub fn check_lang(value: &str, available: &[String]) -> Result<String, CliError>
 /// its description are separated by a tab (message box) instead of padding (console).
 pub fn help_text(languages: &str, tabs: bool) -> String {
     let meta = |key: &str| format!("<{}>", t!(key));
-    let opts: [(String, String); 20] = [
+    let opts: [(String, String); 21] = [
         ("--page <N>".into(), t!("cli.opt.page")),
         ("--print".into(), t!("cli.opt.print")),
         (
@@ -383,6 +389,7 @@ pub fn help_text(languages: &str, tabs: bool) -> String {
         ("--file-bookmarks".into(), t!("cli.opt.file_bookmarks")),
         ("--dpi <N>".into(), t!("cli.opt.dpi")),
         ("--keep-headers".into(), t!("cli.opt.keep_headers")),
+        ("--no-pictures".into(), t!("cli.opt.no_pictures")),
         (
             "--page-size <own|a4|letter>".into(),
             t!("cli.opt.page_size"),
@@ -580,6 +587,22 @@ mod tests {
         }
         assert!(p(&["a.pdf", "--convert=docx", "--keep-headers=1"]).is_err());
         assert!(help_text("en, sk", false).contains("--keep-headers"));
+    }
+
+    #[test]
+    fn no_pictures_belongs_to_the_word_formats() {
+        for name in ["docx", "rtf", "html"] {
+            let o = p(&["a.pdf", "--convert", name, "--no-pictures"]).unwrap();
+            assert!(o.no_pictures);
+            assert!(!p(&["a.pdf", "--convert", name]).unwrap().no_pictures);
+        }
+        for args in [
+            &["a.pdf", "--convert", "png", "--no-pictures"][..],
+            &["a.pdf", "--no-pictures"][..],
+        ] {
+            assert_eq!(p(args), Err(CliError::NeedsWord("--no-pictures".into())));
+        }
+        assert!(help_text("en, sk", false).contains("--no-pictures"));
     }
 
     #[test]

@@ -16,7 +16,7 @@ use super::PrintId;
 
 use super::{
     Bitmap, DocId, DocInfo, DocProperties, MAX_OUTLINE_DEPTH, MAX_OUTLINE_ITEMS, OutlineItem,
-    PageSize, PdfBackend, PdfError, RenderSpec,
+    PagePicture, PageSize, PdfBackend, PdfError, RenderSpec,
     edit::{self, EditError, EditInfo, EditOp, Edited, Snapshot, Stamp, file_stamp},
     fileinfo,
     links::{LinkTarget, MAX_PAGE_LINKS, PageLink},
@@ -33,6 +33,8 @@ mod editing;
 mod page_styles;
 #[path = "pdfium_read.rs"]
 mod reading;
+#[path = "pdfium_pictures.rs"]
+mod word_pictures;
 use reading::read_outline_level;
 
 /// Page points are converted to device units of 1/64 point to keep the precision of PDFium's
@@ -434,6 +436,12 @@ impl PdfBackend for PdfiumBackend {
         let text = self.read_page_text(doc, page, true);
         self.trim_caches(doc, page);
         text
+    }
+
+    fn page_pictures(&mut self, doc: DocId, page: usize) -> Result<Vec<PagePicture>, PdfError> {
+        let pictures = self.read_page_pictures(doc, page);
+        self.trim_caches(doc, page);
+        pictures
     }
 
     fn page_styles(

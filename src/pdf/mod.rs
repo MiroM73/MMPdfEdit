@@ -251,6 +251,20 @@ pub struct Bitmap {
     pub rgba: Vec<u8>,
 }
 
+/// A picture of a page for the export to Word (#193): drawn alone, as it is seen on the page.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PagePicture {
+    /// Where it is on the page: the space of [`text::PageText`] (points, top left, after the
+    /// rotation of the page).
+    pub rect: text::TextRect,
+    pub width: u32,
+    pub height: u32,
+    /// Tightly packed RGBA, row after row, straight alpha.
+    pub rgba: Vec<u8>,
+    /// Every pixel is opaque (the picture may be stored as a JPEG).
+    pub opaque: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum PdfError {
     /// The document is encrypted and no password (or a wrong one) was given.
@@ -333,6 +347,12 @@ pub trait PdfBackend {
     /// a backend that does not know it gives the plain text.
     fn page_text_styled(&mut self, doc: DocId, page: usize) -> Result<text::PageText, PdfError> {
         self.page_text(doc, page)
+    }
+
+    /// The pictures of a page worth exporting, each drawn alone (#193); none for a backend that
+    /// cannot draw them.
+    fn page_pictures(&mut self, _doc: DocId, _page: usize) -> Result<Vec<PagePicture>, PdfError> {
+        Ok(Vec::new())
     }
 
     /// The lines of a page with the size and weight of their text, and its links (#85); empty

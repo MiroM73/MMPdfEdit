@@ -54,12 +54,27 @@ See [command-line.md](command-line.md).
   line, like a header.
 - **Diagonal watermarks** (a long slanted run of single letters such as `CONFIDENTIAL` across the page) are always left
   out, whatever the option says.
+- **Pictures** (#193): the pictures of a page are written between the paragraphs where they are on the page, as inline
+  pictures in Word, `\pict` pictures in RTF and `data:` images in HTML, at the size they have on the page (made smaller
+  in proportion when wider than the text area, 451 x 680 pt). Each picture is drawn on its own, so a soft mask, a clip, a
+  rotated page and a picture made of strips come out right, and nothing of the text or the drawings around it is in it;
+  the resolution is that of the picture, at most 220 dpi and never enlarged. Opaque pictures are stored as JPEG
+  (quality 85) when that is clearly smaller than PNG, the others as PNG with their transparency; the same picture
+  is stored once in the Word file. Left out: **rules and bullets** (a side under 4 pt, or both under 14 pt), a picture that
+  fills **80 % of the page or more** (a scan, a background) and a picture with **text over it** (letters over a tenth
+  of its area, or 40 letters or more in it: a scan in parts, a coloured box behind text; the words are exported as text), so
+  a scan with an OCR layer gives the text only. A **logo in the header or footer** that is the same on three pages or more
+  goes with the running lines (with *Leave out headers, footers and page numbers* on). A picture between two columns
+  that run on both sides of it divides the page there (the columns above, the picture, the columns below); a picture in
+  one column cuts that column; a picture beside the text follows the text that starts above it. At most 64 pictures a page,
+  the largest first, and 50 MB for the whole file: what does not fit is left out and the program says how many. The window
+  has the option **Keep pictures** (on by default); `--no-pictures` turns it off on the command line.
 - **Scans:** the text layer made by **Convert → OCR…** is read like any other text. Pages without any text are left out and
   the program says how many; a scan that was not recognised gives the message to run OCR first.
 
 ## What is not
 
-Pictures, tables (the cells of a row become one line with a double space), underline and strike-through; headers
+Tables (the cells of a row become one line with a double space), text wrapped around a picture, underline and strike-through; headers
 and footers are left out, not written into the header and footer parts of Word. These are the ideas for later
 versions. Pages are told by their text only: a header that differs on every page (a changing chapter title next to a
 fixed text on the same row) stays.

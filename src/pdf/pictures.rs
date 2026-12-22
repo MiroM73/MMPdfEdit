@@ -162,10 +162,13 @@ struct Found {
     path: Vec<u32>,
     seq: u32,
     bounds: PictureBox,
+    /// The pixels of the image per point of its (unclipped) box; 0 when it was not asked for
+    /// (`Walk::pixels`) or is not known.
+    density: f32,
 }
 
-/// The pictures of a page, each decided: kept or inverted, with its paper.
-pub(super) fn pictures_of(page: &PdfPage) -> Vec<Picture> {
+/// Walks the objects of a page; with `pixels` the pixel density of every image is read too.
+fn walk_page(page: &PdfPage, pixels: bool) -> Walk {
     let mut walk = Walk {
         forms: Vec::new(),
         path: Vec::new(),
@@ -173,15 +176,48 @@ pub(super) fn pictures_of(page: &PdfPage) -> Vec<Picture> {
         seq: 0,
         images: Vec::new(),
         strokes: Vec::new(),
+        pixels,
     };
     for (index, object) in page.objects().iter().enumerate() {
         walk.path.push(index as u32);
         walk.visit(&object);
         walk.path.pop();
     }
+    walk
+}
+
+/// A picture of a page for the export to Word (#193): the image objects of one group of strips.
+pub(super) struct Exportable {
+    pub(super) bounds: PictureBox,
+    /// The paths of the image objects (see [`Picture::path`]).
+    pub(super) paths: Vec<Vec<u32>>,
+    /// The most pixels per point any of the images has (0 when not known).
+    pub(super) density: f32,
+}
+
+/// The pictures of a page as the export sees them: the strips of one picture are joined
+/// (`group_boxes`); nothing is drawn or classified here.
+pub(super) fn exportable_pictures(page: &PdfPage) -> Vec<Exportable> {
+    let Walk { images, .. } = walk_page(page, true);
+    let boxes: Vec<PictureBox> = images.iter().map(|f| f.bounds).collect();
+    group_boxes(&boxes)
+        .into_iter()
+        .map(|members| Exportable {
+            bounds: union_box(members.iter().map(|&i| &boxes[i])),
+            paths: members.iter().map(|&i| images[i].path.clone()).collect(),
+            density: members
+                .iter()
+                .map(|&i| images[i].density)
+                .fold(0.0, f32::max),
+        })
+        .collect()
+}
+
+/// The pictures of a page, each decided: kept or inverted, with its paper.
+pub(super) fn pictures_of(page: &PdfPage) -> Vec<Picture> {
     let Walk {
         images, strokes, ..
-    } = walk;
+    } = walk_page(page, false);
     let boxes: Vec<PictureBox> = images.iter().map(|f| f.bounds).collect();
     let groups = group_boxes(&boxes);
     let decided = picture_render::classify_all(page, &images_of(&images), &groups, &boxes);
@@ -343,6 +379,8 @@ struct Walk {
     images: Vec<Found>,
     /// The vector paths drawn after the first picture (the only ones that can lie over one).
     strokes: Vec<(u32, PictureBox)>,
+    /// Read the pixel size of the images (the export to Word needs it, the dark pages do not).
+    pixels: bool,
 }
 
 impl Walk {
@@ -350,10 +388,16 @@ impl Walk {
         self.seq += 1;
         if object.as_image_object().is_some() {
             if let Some(bounds) = self.page_box(object, true) {
+                let density = if self.pixels {
+                    self.density(object)
+                } else {
+                    0.0
+                };
                 self.images.push(Found {
                     path: self.path.clone(),
                     seq: self.seq,
                     bounds,
+                    density,
                 });
             }
         } else if object.as_path_object().is_some() {
@@ -380,6 +424,21 @@ impl Walk {
                 }
             }
             self.forms.pop();
+        }
+    }
+
+    /// The pixels of an image per point of its whole (unclipped) box.
+    fn density(&self, object: &PdfPageObject) -> f32 {
+        let (Some(image), Some(whole)) = (object.as_image_object(), self.page_box(object, false))
+        else {
+            return 0.0;
+        };
+        let pixels = image.width().unwrap_or(0);
+        let width = whole.right - whole.left;
+        if width > 0.0 {
+            pixels as f32 / width
+        } else {
+            0.0
         }
     }
 

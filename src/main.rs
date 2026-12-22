@@ -74,8 +74,10 @@ mod splitview;
 mod textflow;
 mod textflow_edges;
 mod textflow_order;
+mod textflow_pictures;
 mod textflow_runs;
 mod textflow_write;
+mod textflow_write_pictures;
 mod tilecache;
 mod tools;
 mod undo;
@@ -243,6 +245,7 @@ fn command_line(cfg: &config::Config) -> Startup {
             split_name: opts.split_name,
             page_size: opts.page_size,
             keep_headers: opts.keep_headers,
+            no_pictures: opts.no_pictures,
             merge: splitmerge::MergeOptions {
                 keep_bookmarks: !opts.no_bookmarks,
                 file_bookmarks: opts.file_bookmarks,

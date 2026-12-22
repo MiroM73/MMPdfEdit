@@ -39,6 +39,8 @@ pub struct Job {
     pub page_size: Option<crate::imagepdf::PageSize>,
     /// `--convert docx|rtf|html`: keep running headers, footers and page numbers (#196).
     pub keep_headers: bool,
+    /// `--convert docx|rtf|html`: leave out the pictures of the pages (#193).
+    pub no_pictures: bool,
 }
 
 /// Converts the files one after another. `Ok` = the report, `Err` = the message for the first
@@ -427,6 +429,7 @@ fn write_word(
 ) -> Result<usize, String> {
     let mut builder = crate::textflow::FlowBuilder::new();
     builder.set_leave_out_edges(!job.keep_headers);
+    let (mut used, mut left_out) = (0usize, 0usize);
     for &page in pages {
         pdf.page_text_styled(doc, page);
         let page_text = loop {
@@ -453,10 +456,35 @@ fn write_word(
         };
         let size = info.pages.get(page).map(|s| (s.width, s.height));
         builder.add_page_sized(&page_text, &links, size);
+        if !job.no_pictures {
+            pdf.page_pictures(doc, page);
+            let found = loop {
+                match next(pdf)? {
+                    Response::PagePictures {
+                        doc: d,
+                        page: p,
+                        result,
+                    } if d == doc && p == page => break result.unwrap_or_default(),
+                    _ => {}
+                }
+            };
+            // The encoding runs here, in place; the pixels of the page are dropped right after.
+            let (encoded, left) = crate::textflow_pictures::encode_page(
+                &found,
+                crate::textflow_pictures::MAX_TOTAL_BYTES.saturating_sub(used),
+            );
+            drop(found);
+            used += encoded.iter().map(|p| p.data.len()).sum::<usize>();
+            left_out += left;
+            builder.add_pictures(encoded);
+        }
     }
     let flow = builder.finish();
     if flow.is_empty() {
         return Err(t!("cli.convert.no_text"));
+    }
+    if left_out > 0 {
+        eprintln!("{}", t!("word.pictures_left_out", count = left_out));
     }
     let target = job.output.clone().unwrap_or_else(|| {
         file.parent()

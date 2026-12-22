@@ -7,7 +7,8 @@
 //! letters (or by a line that is bold and nothing else), bullets and numbers, words divided at the
 //! end of a line, and the look of the text as runs (bold, italic, family, colour, web links; #194,
 //! `textflow_runs.rs`). Running headers, footers and page numbers, text that runs another way and
-//! diagonal watermarks are handled by `textflow_edges.rs` (#196). Pictures and tables are not
+//! diagonal watermarks are handled by `textflow_edges.rs` (#196). Pictures are put between the
+//! paragraphs where they are on the page (#193, `textflow_pictures.rs`); tables are not
 //! recognised (`docs/convert-to-word.md`).
 //!
 //! All coordinates are those of [`PageText`]: points, y down.
@@ -20,6 +21,8 @@ use crate::pdf::text::{LINE_HYPHEN, PageText, TextDir, TextRect};
 use crate::pdf::textstyle::{CharStyle, StyleCursor, visible_color};
 use crate::textflow_edges::{Group, PageData, diagonal_marks, find_edges, to_frame, turned_groups};
 use crate::textflow_order::reading_order;
+pub use crate::textflow_pictures::{EncodedPicture, FlowPicture};
+use crate::textflow_pictures::{Piece, Store, arrange, flow_picture};
 pub use crate::textflow_runs::{Run, Style};
 use crate::textflow_runs::{
     collapse_spaces, drop_prefix, normalize, plain_text, push_part, push_run, push_sep,
@@ -54,6 +57,8 @@ pub enum Kind {
     Heading(u8),
     /// An item of a list; the bullet or the number is in [`Block::marker`].
     Item,
+    /// A picture of the page (#193), an index into [`Flow::pictures`]; the block has no text.
+    Picture(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +83,8 @@ pub struct Flow {
     /// The family of the letters of most of the text, the one the document is set in; the runs
     /// of this family carry none. `None` when the fonts have no names.
     pub default_family: Option<String>,
+    /// The pictures that [`Kind::Picture`] blocks point to (#193); each distinct byte string once.
+    pub pictures: Vec<FlowPicture>,
 }
 
 impl Flow {
@@ -95,6 +102,8 @@ pub(crate) type Region = Vec<Line>;
 enum Item {
     Region(Region),
     Turned(Group),
+    /// A picture (an index into the pictures of the flow) and the top of its box.
+    Picture(usize, f32),
 }
 
 /// Collects the pages one after the other (the size of the body text is the one of the whole
@@ -105,6 +114,8 @@ pub struct FlowBuilder {
     pages: Vec<PageData>,
     empty_pages: usize,
     leave_out_edges: bool,
+    /// The pictures of the pages (#193).
+    pictures: Store,
 }
 
 impl Default for FlowBuilder {
@@ -113,6 +124,7 @@ impl Default for FlowBuilder {
             pages: Vec::new(),
             empty_pages: 0,
             leave_out_edges: true,
+            pictures: Store::default(),
         }
     }
 }
@@ -169,6 +181,15 @@ impl FlowBuilder {
             turned,
             size,
         });
+        self.pictures.start_page();
+    }
+
+    /// Adds the pictures of the page added last (#193); they are put between the paragraphs
+    /// where they are on the page.
+    pub fn add_pictures(&mut self, pictures: Vec<EncodedPicture>) {
+        for picture in pictures {
+            self.pictures.add(picture);
+        }
     }
 
     /// Takes the running lines out of the pages (unless that would leave nothing).
@@ -197,14 +218,33 @@ impl FlowBuilder {
     pub fn finish(mut self) -> Flow {
         if self.leave_out_edges {
             self.strip_edges();
+            let sizes: Vec<_> = self.pages.iter().map(|p| p.size).collect();
+            self.pictures.drop_running(&sizes);
         }
         let mut pages: Vec<Vec<Item>> = Vec::with_capacity(self.pages.len());
-        for page in &mut self.pages {
+        let (media, placed) = std::mem::take(&mut self.pictures).into_parts();
+        let mut pictures: Vec<FlowPicture> = Vec::new();
+        for (n, page) in self.pages.iter_mut().enumerate() {
             let lines = std::mem::take(&mut page.lines);
-            let mut items: Vec<Item> = if lines.is_empty() {
-                Vec::new()
+            let here = placed.get(n).map_or(&[][..], Vec::as_slice);
+            let mut items: Vec<Item> = if here.is_empty() {
+                if lines.is_empty() {
+                    Vec::new()
+                } else {
+                    reading_order(lines).into_iter().map(Item::Region).collect()
+                }
             } else {
-                reading_order(lines).into_iter().map(Item::Region).collect()
+                let boxes: Vec<TextRect> = here.iter().map(|p| p.rect).collect();
+                arrange(lines, &boxes)
+                    .into_iter()
+                    .map(|piece| match piece {
+                        Piece::Region(r) => Item::Region(r),
+                        Piece::Picture(i) => Item::Picture(
+                            flow_picture(&media, &here[i], &mut pictures),
+                            here[i].rect.y0,
+                        ),
+                    })
+                    .collect()
             };
             // A turned group goes after the regions that start above it.
             for group in turned_groups(page) {
@@ -213,6 +253,7 @@ impl FlowBuilder {
                     .rposition(|it| match it {
                         Item::Region(r) => r[0].rect.y0 <= group.top,
                         Item::Turned(g) => g.top <= group.top,
+                        Item::Picture(_, top) => *top <= group.top,
                     })
                     .map_or(0, |i| i + 1);
                 items.insert(at, Item::Turned(group));
@@ -224,7 +265,7 @@ impl FlowBuilder {
             .flatten()
             .filter_map(|it| match it {
                 Item::Region(r) => Some(r),
-                Item::Turned(_) => None,
+                Item::Turned(_) | Item::Picture(..) => None,
             })
             .collect();
         let body = body_size(regions.iter().copied().flatten());
@@ -258,9 +299,19 @@ impl FlowBuilder {
                 Item::Turned(group) => {
                     region_blocks(&group.lines, body, !mostly_bold, &mut blocks);
                 }
+                Item::Picture(at, _) => blocks.push(Block {
+                    kind: Kind::Picture(*at),
+                    marker: String::new(),
+                    text: String::new(),
+                    hyphen: false,
+                    runs: Vec::new(),
+                }),
             }
         }
         for block in &mut blocks {
+            if matches!(block.kind, Kind::Picture(_)) {
+                continue;
+            }
             // A heading is bold by its style already.
             let heading = matches!(block.kind, Kind::Heading(_));
             block.runs = normalize(&block.runs, !heading, family.as_deref());
@@ -269,6 +320,7 @@ impl FlowBuilder {
             blocks,
             empty_pages: self.empty_pages,
             default_family: family.map(|f| f.to_string()),
+            pictures,
         }
     }
 }

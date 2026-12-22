@@ -193,6 +193,9 @@ impl App {
                 Response::StyledText { doc, page, result } => {
                     self.word_text_received(doc, page, result)
                 }
+                Response::PagePictures { doc, page, result } => {
+                    self.word_pictures_received(ctx, doc, page, result)
+                }
                 Response::PageLinks { doc, page, result } => {
                     if !self.word_links_received(doc, page, &result) {
                         self.links_received(doc, page, result);

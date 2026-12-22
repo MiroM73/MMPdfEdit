@@ -217,6 +217,7 @@ fn job(
         merge: crate::splitmerge::MergeOptions::default(),
         page_size: None,
         keep_headers: false,
+        no_pictures: false,
     }
 }
 

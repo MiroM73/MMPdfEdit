@@ -1204,6 +1204,7 @@ fn the_command_line_makes_a_pdf_of_pictures() {
         merge: crate::splitmerge::MergeOptions::default(),
         page_size: size,
         keep_headers: false,
+        no_pictures: false,
     };
     let out = dir.join("out.pdf");
     let report = run(&job(
