@@ -12,6 +12,8 @@ pub struct Meta {
     pub modified: String,
     /// The annotation this one replies to.
     pub parent: Option<AnnotKey>,
+    /// `/Subj` set for the annotations made in the session (empty: the name of their kind).
+    pub subject: String,
 }
 
 /// An annotation of the document, as the UI needs it.

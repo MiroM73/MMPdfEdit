@@ -240,6 +240,8 @@ pub struct EditSession {
     certified: bool,
     /// `/T` of the annotations made from now on.
     author: String,
+    /// `/Subj` of the annotations made from now on (empty: the name of their kind).
+    subject: String,
     /// The document information as the file has it, and as it is now (#91).
     base_info: InfoFields,
     info: InfoFields,
@@ -305,6 +307,7 @@ impl EditSession {
             next_key,
             certified,
             author: String::new(),
+            subject: String::new(),
             info: base_info.clone(),
             base_info,
             replaced: BTreeMap::new(),
@@ -382,6 +385,12 @@ impl EditSession {
     /// file and those made before keep their author.
     pub fn set_author(&mut self, author: &str) {
         author.clone_into(&mut self.author);
+    }
+
+    /// The `/Subj` of the annotations added from now on, instead of the name of their kind (empty:
+    /// the name of the kind). Annotations made before keep theirs.
+    pub fn set_subject(&mut self, subject: &str) {
+        subject.clone_into(&mut self.subject);
     }
 
     /// Makes a font available to the annotations that name it.
@@ -616,6 +625,7 @@ impl EditSession {
                         access: Access::Full,
                         meta: Meta {
                             author: self.author.clone(),
+                            subject: self.subject.clone(),
                             parent: match after.as_ref() {
                                 Some(Annot::Note(note)) => {
                                     note.parent.filter(|p| self.entries.contains_key(p))

@@ -46,7 +46,8 @@ fn set_comment(dict: &mut Dictionary, entry: &Entry, comment: &str) {
 /// "Untitled" without it). One of the file keeps its own.
 fn set_subject(dict: &mut Dictionary, entry: &Entry, subject: &str) {
     if entry.slot.is_none() {
-        dict.set("Subj", utf16(subject));
+        let own = &entry.meta.subject;
+        dict.set("Subj", utf16(if own.is_empty() { subject } else { own }));
     }
 }
 

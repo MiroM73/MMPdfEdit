@@ -10,6 +10,7 @@ mod cliconvert;
 mod cliprint;
 mod commands;
 mod compare;
+mod compare_comments;
 mod compare_diff;
 mod compare_report;
 mod config;

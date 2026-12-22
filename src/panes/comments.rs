@@ -595,6 +595,7 @@ mod tests {
             author: String::new(),
             modified: modified.into(),
             parent,
+            subject: String::new(),
         }
     }
 

@@ -5,7 +5,10 @@
 
 mod closing;
 mod copies;
+mod marked;
 use copies::{start_cleaning, start_splitting};
+pub(in crate::app) use marked::MarkedCopy;
+use marked::start_marking;
 
 use crate::app::comment_files::{CopyOutput, comment_file};
 use std::collections::HashSet;
@@ -54,6 +57,8 @@ struct Derive {
     split: Option<SplitRun>,
     /// The progress and the sizes of Optimise (#120).
     optimise: Option<Arc<OptimiseProgress>>,
+    /// The copy is the document with the comments of a comparison (Compare Documents, #202).
+    marked: Option<Arc<MarkedCopy>>,
 }
 
 /// What is done with a copy once it is written.
@@ -362,8 +367,20 @@ impl App {
         // The worker answers in order, so these are the boxes in the bytes.
         let boxes = doc.edit.current();
         let stamp = doc.edit.stamp;
+        let revision = doc.edit.revision;
         let job = &mut self.saving.jobs[at];
         if let Some(derive) = &job.derive {
+            if let Some(marked) = &derive.marked {
+                // The comments are positions in the revision that was compared.
+                if marked.revision != revision {
+                    self.saving.jobs.remove(at);
+                    self.info(t!("compare.marked_stale"));
+                    return;
+                }
+                let (rx, answer) = start_marking(ctx, job.target.clone(), snapshot, marked.clone());
+                job.stage = Stage::Cleaning(rx, answer);
+                return;
+            }
             if let Some(run) = &derive.split {
                 let open = self.tabs.iter().map(|t| t.lexical.clone()).collect();
                 let (rx, answer) = start_splitting(ctx, snapshot, run.clone(), open);

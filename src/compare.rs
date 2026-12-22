@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use crate::compare_diff::{Edit, diff};
-use crate::pdf::text::{LINE_HYPHEN, PageText, TextRect};
+use crate::pdf::text::{LINE_HYPHEN, PageText, TextDir, TextRect};
 use crate::textflow_edges::{PageData, page_data, running_rects};
 
 /// Two equal words or fewer between two changes join them into one entry.
@@ -26,6 +26,8 @@ pub struct Word {
     pub page: usize,
     /// The boxes of its lines (two for a word divided over a line).
     pub rects: Vec<TextRect>,
+    /// The way the text runs in each of the boxes (parallel to `rects`).
+    pub dirs: Vec<TextDir>,
     /// The word is the first on its line.
     pub line_start: bool,
 }
@@ -97,12 +99,14 @@ fn make_word(
     if key.is_empty() {
         return None;
     }
+    let lines = page.lines(from, to);
     Some(Word {
         text,
         key,
         dashed: divided.then_some(dashed),
         page: index,
-        rects: page.line_rects(from, to),
+        rects: lines.iter().map(|l| l.rect).collect(),
+        dirs: lines.iter().map(|l| l.dir).collect(),
         line_start,
     })
 }

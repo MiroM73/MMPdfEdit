@@ -17,6 +17,8 @@ use crate::pdf::protocol::CancelToken;
 use crate::pdf::text::PageText;
 use crate::save::{self, Content};
 
+mod writing;
+
 type Marks = Arc<BTreeMap<usize, Vec<Mark>>>;
 
 /// A document to read: its id, the revision it was settled at and the sizes of its pages.
@@ -108,6 +110,7 @@ enum Request {
     Step(isize),
     Show(Side),
     SaveReport,
+    SaveMarked,
     Close,
 }
 
@@ -118,6 +121,8 @@ struct View {
     stale: bool,
     /// One of the documents forbids copying text: the report would hold it.
     copy_denied: bool,
+    /// The newer document does not allow adding comments.
+    comment_denied: bool,
 }
 
 fn index(side: Side) -> usize {
@@ -277,19 +282,22 @@ impl App {
             .iter()
             .filter_map(|t| t.doc.as_ref().map(|d| (d.id, self.compare_name(d.id))))
             .collect();
-        let (stale, copy_denied) = match &self.compare_dlg.phase {
+        let (stale, copy_denied, comment_denied) = match &self.compare_dlg.phase {
             Phase::Done(done) => (
                 self.compare_stale(done),
                 done.ids
                     .iter()
                     .any(|(id, _)| self.compare_doc(*id).is_some_and(|d| d.copy_denied)),
+                self.compare_doc(done.ids[index(Side::Newer)].0)
+                    .is_none_or(|d| !d.rights.may_annotate),
             ),
-            _ => (false, false),
+            _ => (false, false, false),
         };
         let view = View {
             docs,
             stale,
             copy_denied,
+            comment_denied,
         };
         let native = self.cfg.separate_windows && !ctx.embed_viewports();
         let spec = ToolSpec {
@@ -358,6 +366,7 @@ impl App {
                 }
             }
             Some(Request::SaveReport) => self.save_compare_report(),
+            Some(Request::SaveMarked) => self.save_marked_copy(),
             Some(Request::Close) => self.compare_win.close(),
             None => {}
         }
@@ -540,34 +549,6 @@ impl App {
             self.activate_tab(tab);
         }
     }
-
-    /// *Save report…*: HTML or text, as the name of the file says.
-    fn save_compare_report(&mut self) {
-        let Phase::Done(done) = &self.compare_dlg.phase else {
-            return;
-        };
-        let dialog = rfd::FileDialog::new()
-            .set_title(t!("compare.save_report"))
-            .set_file_name("comparison.html")
-            .add_filter(t!("compare.filter.html"), &["html"])
-            .add_filter(t!("compare.filter.text"), &["txt"]);
-        let Some(path) = crate::modal::save_file(dialog) else {
-            return;
-        };
-        let text = path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
-        let [older, newer] = &done.names;
-        let content = if text {
-            report::text_report(&done.cmp, older, newer)
-        } else {
-            report::html_report(&done.cmp, older, newer)
-        };
-        match save::write(&path, &Content::Bytes(content.into_bytes()), None) {
-            Ok(_) => self.info(t!("compare.report_saved", path = path.display())),
-            Err(e) => self.info(t!("compare.report_failed", error = e)),
-        }
-    }
 }
 
 /// The two combo boxes and what goes with them.
@@ -742,17 +723,7 @@ fn compare_ui(
             if ui.button(t!("compare.close")).clicked() {
                 request = Some(Request::Close);
             }
-            let done = matches!(dlg.phase, Phase::Done(_));
-            let button = ui.add_enabled(
-                done && !view.copy_denied && !view.stale,
-                egui::Button::new(t!("compare.save_report")),
-            );
-            if button.clicked() {
-                request = Some(Request::SaveReport);
-            }
-            if view.copy_denied {
-                button.on_disabled_hover_text(t!("compare.report_denied"));
-            }
+            writing::save_buttons(ui, dlg, view, &mut request);
         });
         ui.separator();
         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {

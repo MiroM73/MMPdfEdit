@@ -418,6 +418,7 @@ impl App {
             after,
             split: None,
             optimise: None,
+            marked: None,
         };
         self.queue_copy(id, target, derive);
         true
@@ -468,6 +469,7 @@ impl App {
             after: AfterCopy::Mail,
             split: None,
             optimise: None,
+            marked: None,
         };
         self.queue_copy(id, target, derive);
         true
@@ -508,6 +510,7 @@ impl App {
                     progress: progress.clone(),
                 }),
                 optimise: None,
+                marked: None,
             }),
         });
         Some((id, progress))

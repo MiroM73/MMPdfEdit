@@ -108,6 +108,7 @@ impl Scanner {
                         author,
                         modified,
                         parent: None,
+                        subject: String::new(),
                     },
                     name: String::new(),
                     modified: String::new(),

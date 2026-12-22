@@ -26,6 +26,25 @@ worksheet), lists the differences and shows them in colour on the pages of both.
    as a **text** file (by the extension of the name). The report has the names of both files, the summary, the notes,
    the options, and for every difference its pages, kind, older and newer text with a few equal words around.
    It is switched off (with a hint) when one of the documents does not allow copying its text.
+7. *Save marked copy…* writes a **copy of the newer document** (with its unsaved changes) in which every entry of the
+   list is a comment, so the differences can be handed to somebody who has only a PDF viewer. The number of comments
+   equals the number of entries, in the order of the list:
+   - *Added* and *Changed* text: a **highlight** (green for added, amber for changed text) over the new words (one box per line of text, also
+     for turned and sideways text); the note of a change holds the older text.
+   - *Removed* text: a red **sticky note** at the place where the text was, with the removed text.
+   - *Pages added*: one note in the top left corner of the first new page ("Pages added: 4–6").
+   - *Pages removed*: one note at the place of the pages (at the end of the previous text) with the page numbers and the
+     beginning of the removed text.
+   A comment is on one page: a change that runs over several pages is highlighted on its first page and its note says
+   where it ends. Quoted text is cut after 2000 letters (`…`). Notes at the same place are moved a little so none hides
+   another, and every icon stays inside its page.
+   The author of all these comments is *Compare Documents* and their subject *Document comparison*, so they can be
+   filtered in the Comments pane and deleted together. The copy is the file of the newer document followed by one
+   incremental update: nothing else is rewritten, signatures are kept and an encrypted document stays encrypted with
+   the same passwords; comments the document already has stay. The open documents are not changed, the copy is
+   not written over an open file. The button is switched off (with a hint) while the result is out of date, when there
+   are no differences, when the newer document does not allow commenting, and when one of the documents does not allow
+   copying its text (the notes contain the older text).
 
 ## What counts as a difference
 
@@ -60,4 +79,6 @@ time of reading the pages from the engine) and the work can be cancelled at any 
 - Changes of formatting, pictures and the lines of tables are not seen; scans need OCR first.
 - A change that replaces words *and* adds whole pages is one *Changed* entry, not split into pages.
 - Running headers inside text that runs sideways or diagonally (watermarks) are not recognised.
-- The visual mode (an overlay of the rendered pages, for scans) and comments added to a copy are separate issues (#201, #202).
+- The visual mode (an overlay of the rendered pages, for scans) is a separate issue (#201).
+- A certified document (that allows no new annotations) is copied like an ordinary one: the program only warns about it when it
+  is opened.
