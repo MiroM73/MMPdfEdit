@@ -165,6 +165,8 @@ impl Page {
 struct Pool {
     slots: Vec<PageId>,
     objects: BTreeMap<ObjectId, Object>,
+    /// The layers among the objects (#207), listed in the catalog while a page of the pool is shown.
+    layers: merge_layers::LayerPart,
 }
 
 /// Where an annotation of the base is.
@@ -884,6 +886,10 @@ mod page_tests;
 #[cfg(test)]
 #[path = "edit_insert_tests.rs"]
 mod insert_tests;
+
+#[cfg(test)]
+#[path = "edit_insert_layers_tests.rs"]
+mod insert_layers_tests;
 
 #[cfg(test)]
 #[path = "edit_copy_tests.rs"]

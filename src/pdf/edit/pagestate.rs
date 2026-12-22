@@ -202,7 +202,11 @@ impl EditSession {
         self.entries.extend(scanner.finish());
         let mut next = self.state.clone();
         next.order.splice(at..at, slots.iter().copied());
-        self.pools.push(Pool { slots, objects });
+        self.pools.push(Pool {
+            slots,
+            objects,
+            layers: set.layers.shifted(offset),
+        });
         Some(next)
     }
 

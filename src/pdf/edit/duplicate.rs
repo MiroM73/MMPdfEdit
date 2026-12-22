@@ -121,6 +121,7 @@ impl EditSession {
                 self.pools.push(Pool {
                     slots: vec![slot],
                     objects: copy.objects,
+                    layers: Default::default(),
                 });
             }
         }

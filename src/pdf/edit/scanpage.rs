@@ -74,6 +74,7 @@ impl ImportSet {
             objects,
             size: 3 * count,
             pages,
+            layers: Default::default(),
         }
     }
 

@@ -20,7 +20,7 @@ const MAX_DEPTH: usize = 32;
 const MAX_ENTRIES: usize = 100_000;
 
 /// The layers of a source that came along, numbered as the set.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct LayerPart {
     /// `(number in the source, number in the set)` of every layer.
     pub layers: Vec<(ObjectId, ObjectId)>,
@@ -32,6 +32,56 @@ pub(super) struct LayerPart {
     pub locked: Vec<ObjectId>,
     /// Entries of `/AS` (automatic states).
     pub auto: Vec<Dictionary>,
+}
+
+impl LayerPart {
+    /// Whether no layer came along.
+    pub fn is_empty(&self) -> bool {
+        self.layers.is_empty()
+    }
+
+    /// The same layers numbered `offset` higher (the set is taken into a session, #207).
+    pub fn shifted(&self, offset: u32) -> LayerPart {
+        let moved = |id: &ObjectId| (id.0 + offset, id.1);
+        LayerPart {
+            layers: self
+                .layers
+                .iter()
+                .map(|&(old, new)| (old, moved(&new)))
+                .collect(),
+            hidden: self.hidden.iter().map(moved).collect(),
+            order: self
+                .order
+                .as_ref()
+                .map(|o| o.iter().cloned().map(|o| shifted(o, offset)).collect()),
+            groups: self
+                .groups
+                .iter()
+                .map(|g| g.iter().map(moved).collect())
+                .collect(),
+            locked: self.locked.iter().map(moved).collect(),
+            auto: self
+                .auto
+                .iter()
+                .cloned()
+                .map(|d| shifted_dict(d, offset))
+                .collect(),
+        }
+    }
+
+    /// Adds what `other` has (its layers are other ones: they are numbered after this one's).
+    pub fn append(&mut self, other: LayerPart) {
+        self.layers.extend(other.layers);
+        self.hidden.extend(other.hidden);
+        match (&mut self.order, other.order) {
+            (Some(order), Some(more)) => order.extend(more),
+            (none @ None, more) => *none = more,
+            _ => {}
+        }
+        self.groups.extend(other.groups);
+        self.locked.extend(other.locked);
+        self.auto.extend(other.auto);
+    }
 }
 
 fn is_layer(copy: &Copy, new: ObjectId) -> bool {
@@ -415,5 +465,105 @@ pub(super) fn replaced(object: &mut Object, replace: &HashMap<ObjectId, ObjectId
 pub(super) fn replaced_dict(dict: &mut Dictionary, replace: &HashMap<ObjectId, ObjectId>) {
     for (_, value) in dict.iter_mut() {
         replaced(value, replace);
+    }
+}
+
+/// Lists the layers that came with inserted pages in the `/OCProperties` of the catalog (#207);
+/// what the document has stays as it is. Every layer is named in `/D /ON` or `/D /OFF`, so the
+/// base state of the document does not decide. `/OCProperties`, `/D` and their lists may be
+/// indirect or missing; they are written as direct ones.
+pub(super) fn add_to_catalog(prev: &Document, catalog: &mut Dictionary, parts: &[&LayerPart]) {
+    let parts: Vec<&LayerPart> = parts.iter().copied().filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() {
+        return;
+    }
+    let dict_of = |value: Option<&Object>| -> Dictionary {
+        value
+            .and_then(|v| prev.dereference(v).ok())
+            .and_then(|(_, v)| v.as_dict().ok())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let list_of = |value: Option<&Object>| -> Option<Vec<Object>> {
+        value
+            .and_then(|v| prev.dereference(v).ok())
+            .and_then(|(_, v)| v.as_array().ok())
+            .cloned()
+    };
+    let mut properties = dict_of(catalog.get(b"OCProperties").ok());
+    let mut config = dict_of(properties.get(b"D").ok());
+    let mut layers = list_of(properties.get(b"OCGs").ok()).unwrap_or_default();
+    let had_layers = !layers.is_empty();
+    let reference = |id: &ObjectId| Object::Reference(*id);
+    let mut on = list_of(config.get(b"ON").ok()).unwrap_or_default();
+    let mut off = list_of(config.get(b"OFF").ok()).unwrap_or_default();
+    // A document that lists its layers keeps them listed: it gets an order only when it has one
+    // (the ones it has would be left out of it). A document without layers gets one when a part
+    // brings one.
+    let existing = list_of(config.get(b"Order").ok());
+    let create = existing.is_some() || (!had_layers && parts.iter().any(|p| p.order.is_some()));
+    let mut order = existing.unwrap_or_default();
+    let mut groups = list_of(config.get(b"RBGroups").ok()).unwrap_or_default();
+    let mut locked = list_of(config.get(b"Locked").ok()).unwrap_or_default();
+    let mut auto = list_of(config.get(b"AS").ok()).unwrap_or_default();
+    for part in parts {
+        for &(_, id) in &part.layers {
+            layers.push(Object::Reference(id));
+            if part.hidden.contains(&id) {
+                off.push(Object::Reference(id));
+            } else {
+                on.push(Object::Reference(id));
+            }
+        }
+        match &part.order {
+            Some(items) => order.extend(items.iter().cloned()),
+            None => order.extend(part.layers.iter().map(|(_, id)| reference(id))),
+        }
+        for group in &part.groups {
+            groups.push(Object::Array(group.iter().map(reference).collect()));
+        }
+        locked.extend(part.locked.iter().map(reference));
+        auto.extend(part.auto.iter().cloned().map(Object::Dictionary));
+    }
+    properties.set("OCGs", layers);
+    config.set("ON", on);
+    config.set("OFF", off);
+    if create {
+        config.set("Order", order);
+    }
+    for (key, list) in [("RBGroups", groups), ("Locked", locked), ("AS", auto)] {
+        if !list.is_empty() {
+            config.set(key, list);
+        }
+    }
+    properties.set("D", config);
+    catalog.set("OCProperties", properties);
+}
+
+/// The layers `doc` hides by default (its `/D`: `/OFF`, or everything not in `/ON` when the base
+/// state is `/OFF`).
+pub(super) fn hidden_in(doc: &Document) -> HashSet<ObjectId> {
+    let Some(config) = doc
+        .catalog()
+        .ok()
+        .and_then(|c| parse::get(doc, c, b"OCProperties")?.as_dict().ok())
+        .and_then(|p| parse::get(doc, p, b"D")?.as_dict().ok())
+    else {
+        return HashSet::new();
+    };
+    let off_by_default = parse::get(doc, config, b"BaseState")
+        .and_then(|b| b.as_name().ok())
+        .is_some_and(|b| b == b"OFF");
+    if off_by_default {
+        let on: HashSet<ObjectId> = refs_of(doc, config.get(b"ON").ok()).into_iter().collect();
+        let all = doc
+            .catalog()
+            .ok()
+            .and_then(|c| parse::get(doc, c, b"OCProperties")?.as_dict().ok())
+            .map(|p| refs_of(doc, p.get(b"OCGs").ok()))
+            .unwrap_or_default();
+        all.into_iter().filter(|id| !on.contains(id)).collect()
+    } else {
+        refs_of(doc, config.get(b"OFF").ok()).into_iter().collect()
     }
 }

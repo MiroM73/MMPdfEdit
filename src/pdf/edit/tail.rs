@@ -288,8 +288,22 @@ impl EditSession {
         }
         let layers = self.write_marks(&mut update, &mut dicts)?;
         let relabelled = rebuilt_tree || self.state.labels.is_some();
-        if relabelled || outline_changed || !layers.is_empty() {
-            self.write_catalog(&mut update, relabelled, outline_changed, &layers);
+        // The layers of the inserted pages that are shown (#207).
+        let inserted_layers: Vec<&merge_layers::LayerPart> = self
+            .pools
+            .iter()
+            .filter(|p| p.slots.iter().any(|&slot| self.view_of(slot).is_some()))
+            .map(|p| &p.layers)
+            .filter(|l| !l.is_empty())
+            .collect();
+        if relabelled || outline_changed || !layers.is_empty() || !inserted_layers.is_empty() {
+            self.write_catalog(
+                &mut update,
+                relabelled,
+                outline_changed,
+                &layers,
+                &inserted_layers,
+            );
         }
         // After everything that writes the catalog, the field nodes and the arrays: it merges.
         self.write_form(&mut update, &written, &ids, &groups)?;
@@ -390,6 +404,7 @@ impl EditSession {
         labels: bool,
         outline: bool,
         layers: &[ObjectId],
+        inserted_layers: &[&merge_layers::LayerPart],
     ) {
         let prev = &self.doc;
         let Some(root) = prev
@@ -406,6 +421,7 @@ impl EditSession {
         if labels {
             self.write_labels(&mut catalog);
         }
+        merge_layers::add_to_catalog(prev, &mut catalog, inserted_layers);
         marks::add_layers(prev, &mut catalog, layers);
         if outline {
             let page_ref = |slot: PageId| self.slot_shown(slot).map(|s| self.pages[s].id);

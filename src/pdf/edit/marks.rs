@@ -184,11 +184,16 @@ fn layers(prev: &Document) -> HashMap<MarkKind, ObjectId> {
     let groups = properties
         .and_then(|p| prev.dereference(p.get(b"OCGs").ok()?).ok())
         .and_then(|(_, a)| a.as_array().ok());
+    // One that the file hides would hide the marks too (#207: an inserted page can bring one).
+    let hidden = super::merge_layers::hidden_in(prev);
     groups
         .into_iter()
         .flatten()
         .filter_map(|group| {
             let id = group.as_reference().ok()?;
+            if hidden.contains(&id) {
+                return None;
+            }
             let tag = prev.get_dictionary(id).ok()?.get(TAG).ok()?;
             Some((MarkKind::from_tag(tag.as_name().ok()?)?, id))
         })

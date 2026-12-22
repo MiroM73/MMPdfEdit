@@ -46,6 +46,9 @@ pub struct ImportSet {
     pub(super) pages: Vec<ImportedPage>,
     /// The highest number used: the ids this set takes from the document.
     pub(super) size: u32,
+    /// The layers its pages use and which of them the source hides (#207): the session lists them
+    /// in the `/OCProperties` of the document that gets the pages.
+    pub(super) layers: merge_layers::LayerPart,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +87,7 @@ impl ImportSet {
                 geometry: PageGeometry::new(rect, None, Rotation::None),
             }],
             size: 1,
+            layers: merge_layers::LayerPart::default(),
         }
     }
 
@@ -137,6 +141,10 @@ impl ImportSet {
             page.dict.set("Annots", annots);
         }
         copy.finish(doc);
+        // A comment of the old page can sit in a layer of the old document (#207).
+        let part = merge_layers::read(doc, &copy);
+        self.layers.append(part);
+        strip_structure_keys(&mut copy.objects);
         self.size = copy.next.max(self.size + 1) - 1;
         self.objects.append(&mut copy.objects);
     }
@@ -246,6 +254,7 @@ impl Source {
             });
         }
         let mut carried = Carried::default();
+        let mut layers = merge_layers::LayerPart::default();
         if let Some(linker) = linker {
             linker.finish(&mut copy);
             copy.finish(doc);
@@ -253,14 +262,17 @@ impl Source {
             carried.tags = merge_tags::read(doc, &mut copy, &run_pages);
             copy.finish(doc);
             carried.layers = merge_layers::read(doc, &copy);
-            strip_structure_keys(&mut copy.objects);
         } else {
             copy.finish(doc);
+            // Insert and Replace: the layers go into the set, the session lists them (#207).
+            layers = merge_layers::read(doc, &copy);
         }
+        strip_structure_keys(&mut copy.objects);
         let set = ImportSet {
             size: copy.next - 1,
             objects: copy.objects,
             pages: out,
+            layers,
         };
         Ok((set, carried))
     }
