@@ -282,6 +282,7 @@ mod tests {
             required: false,
             export: None,
             design: Default::default(),
+            tab: None,
         })
     }
 

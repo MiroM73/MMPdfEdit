@@ -57,8 +57,9 @@ on its own (`Refs #122`, the last one `Closes #122`).
 2. **Edit Form mode** (done: src/editing/form_design.rs, field_props.rs, src/tools/form_design.rs, dialogs/field_props.rs) – commands in the Form tab, a tool per field type (drag a rectangle, a click gives the usual size),
    select / move / resize / delete, the properties window (`ToolWindow`), Undo as one step per change, automatic names
    (*Text1*, *Text2* …), while the mode is on the fields are not filled. `docs/forms.md`.
-3. **Arrangement** – several selected fields, copy / paste / duplicate, align / distribute / same size, tab order
-   (`/Annots` order with `/Tabs /W`, used by Tab when filling), actions of push buttons (web page, Reset Form).
+3. **Arrangement** (done: `editing/form_design/{arrange,copies,tab_order}.rs`, `pdf/field_order.rs`, `pdf/edit/taborder.rs`, `tools/form_design.rs`) – several selected fields with a primary one, copy / cut / paste / duplicate (also into another document),
+   align / distribute / same size, tab order (`Field::tab`, `/Annots` order with `/Tabs /W`, used by Tab when filling and by the
+   Tab Order tool). The actions of push buttons (web page, Reset Form) were done in step 2.
 
 Calculated fields and formats stay with #78. JavaScript is never written.
 

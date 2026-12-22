@@ -160,13 +160,27 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
         } else {
             "form.error.fill_denied"
         }),
-        Action::EditForm | Action::FormTool(_) | Action::FieldProperties if !s.has_document => {
+        Action::EditForm
+        | Action::FormTool(_)
+        | Action::FormOrderTool
+        | Action::FieldProperties
+        | Action::FormArrange(_)
+            if !s.has_document =>
+        {
             Some("command.no_document")
         }
-        Action::EditForm | Action::FormTool(_) | Action::FieldProperties if s.design_denied => {
+        Action::EditForm
+        | Action::FormTool(_)
+        | Action::FormOrderTool
+        | Action::FieldProperties
+        | Action::FormArrange(_)
+            if s.design_denied =>
+        {
             Some("field.err.denied")
         }
         Action::FieldProperties => Some("field.none_selected"),
+        Action::FormArrange(op) if op.needs() > 2 => Some("field.arrange_need3"),
+        Action::FormArrange(_) => Some("field.arrange_need2"),
         Action::Scan if !windows => Some("tabmenu.windows_only"),
         Action::SignDocument if !windows => Some("tabmenu.windows_only"),
         Action::EnterOwnerPassword if !s.has_document => Some("command.no_document"),
@@ -341,6 +355,20 @@ pub(super) fn is_form_button(s: &CommandState) -> bool {
 /// Field Properties needs a field to be selected.
 pub(super) fn has_form_selection(s: &CommandState) -> bool {
     can_design_form(s) && s.form_selected
+}
+
+/// Align and size: two or more selected fields on one page.
+pub(super) fn can_arrange(s: &CommandState) -> bool {
+    can_design_form(s) && s.form_arrangeable >= 2
+}
+
+/// Distribute: three or more.
+pub(super) fn can_distribute(s: &CommandState) -> bool {
+    can_design_form(s) && s.form_arrangeable >= 3
+}
+
+pub(super) fn is_form_order(s: &CommandState) -> bool {
+    s.form_tool == Some("form_order")
 }
 
 pub(super) fn is_rectangle(s: &CommandState) -> bool {

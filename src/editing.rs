@@ -39,7 +39,7 @@ pub use field_props::{
     ActionProps, ChoiceRow, KindProps, MarkStyle, Props, PropsError, form_font_name, props_changes,
 };
 pub use fields::{FieldDraft, FieldOp};
-pub use form_design::{NewField, handles_of};
+pub use form_design::{Arrange, FieldClip, NewField, handles_of};
 pub use form_fill::{FormFill, FormReport};
 pub use textbox::{Active, Handle, Restyle, Style};
 

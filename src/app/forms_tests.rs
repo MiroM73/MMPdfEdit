@@ -64,6 +64,7 @@ fn text(page: usize, y: f32, x: f32) -> Field {
         required: false,
         export: None,
         design: Default::default(),
+        tab: None,
     }
 }
 
@@ -88,6 +89,27 @@ fn tab_goes_by_page_then_top_to_bottom_then_left_to_right() {
     assert_eq!(neighbour(&order, 4, -1), Some(1));
     assert_eq!(neighbour(&order, 3, 1), Some(2));
     assert_eq!(neighbour(&order, 9, 1), None);
+}
+
+#[test]
+fn tab_follows_the_numbers_of_a_page_that_has_them() {
+    let mut first = text(0, 10.0, 10.0);
+    first.tab = Some(2);
+    let mut second = text(0, 50.0, 10.0);
+    second.tab = Some(0);
+    // No number: after the numbered ones. A read-only field is no stop but its number counts.
+    let unnumbered = text(0, 90.0, 10.0);
+    let mut looked_at = text(0, 130.0, 10.0);
+    looked_at.tab = Some(1);
+    let other_page = text(1, 10.0, 10.0);
+    let fields = vec![
+        (1, first, Access::Full),
+        (2, second, Access::Full),
+        (3, unnumbered, Access::Full),
+        (4, looked_at, Access::View),
+        (5, other_page, Access::Full),
+    ];
+    assert_eq!(tab_order(&fields), vec![2, 1, 3, 5]);
 }
 
 /// Headless frames of the layer over one page of 200 x 200 points at scale 1: a text field at

@@ -125,30 +125,30 @@ fn known(doc: &DocView) -> (Fields, Option<Stamp>) {
     }
 }
 
-/// The editable fields Tab goes through, in the order: by page, then from top to bottom and left to
+/// The editable fields Tab goes through, in the order: by page, then the numbers of the page where
+/// the file gives them (`/Tabs /W`, set with Edit Form, #122), else from top to bottom and left to
 /// right. Fields that take typing and buttons (check boxes, radio buttons; Space toggles the one that
 /// has the focus, #75).
 fn tab_order(fields: &Fields) -> Vec<AnnotKey> {
-    let mut typed: Vec<_> = fields
+    // The numbers of a page count all its fields, also those that are only looked at.
+    let editable = |access: Access, f: &Field| {
+        access == Access::Full
+            && matches!(
+                f.kind,
+                FieldKind::Text { .. }
+                    | FieldKind::Combo { editable: true, .. }
+                    | FieldKind::Check { .. }
+                    | FieldKind::Radio { .. }
+            )
+    };
+    let by_key: std::collections::HashMap<AnnotKey, bool> = fields
         .iter()
-        .filter(|(_, f, access)| {
-            *access == Access::Full
-                && matches!(
-                    f.kind,
-                    FieldKind::Text { .. }
-                        | FieldKind::Combo { editable: true, .. }
-                        | FieldKind::Check { .. }
-                        | FieldKind::Radio { .. }
-                )
-        })
+        .map(|(key, f, access)| (*key, editable(*access, f)))
         .collect();
-    typed.sort_by(|a, b| {
-        let key = |(_, f, _): &&(AnnotKey, Field, Access)| (f.page, f.rect.y0, f.rect.x0);
-        key(a)
-            .partial_cmp(&key(b))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    typed.into_iter().map(|(key, ..)| *key).collect()
+    crate::pdf::field_order::tab_order(fields.iter().map(|(key, f, _)| (*key, f)))
+        .into_iter()
+        .filter(|key| by_key.get(key).copied().unwrap_or(false))
+        .collect()
 }
 
 /// The key after (`step` 1) or before (-1) `from` in the Tab order; wraps around.

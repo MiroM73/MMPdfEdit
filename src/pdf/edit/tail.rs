@@ -14,6 +14,8 @@ impl EditSession {
         let mut removed = HashSet::new();
         let mut popups = HashSet::new();
         let mut replaced = BTreeMap::new();
+        // The fields of the file by their place in the array (for the tab order, #122).
+        let mut owners: BTreeMap<usize, AnnotKey> = BTreeMap::new();
         let mut promoted = false;
         for (&key, entry) in here() {
             let Some(slot) = &entry.slot else {
@@ -22,34 +24,47 @@ impl EditSession {
             if entry.shown(self.hidden == Some(key)).is_none() {
                 removed.insert(slot.index);
                 popups.extend(entry.popup());
-            } else if slot.id.is_none() && entry.current != entry.original {
+            } else if slot.id.is_none() && entry.rewritten() {
                 // A changed dictionary inside the array becomes an object of its own.
                 promoted = true;
                 if let Some(&id) = ids.get(&key) {
                     replaced.insert(slot.index, id);
                 }
             }
+            if matches!(entry.current, Some(Annot::Field(_))) {
+                owners.insert(slot.index, key);
+            }
         }
         let mut changed = !removed.is_empty() || promoted;
-        let mut list: Vec<Object> = base
+        let mut list: Vec<(Object, Option<AnnotKey>)> = base
             .iter()
             .enumerate()
             .filter(|(index, object)| {
                 !removed.contains(index)
                     && !object.as_reference().is_ok_and(|id| popups.contains(&id))
             })
-            .map(|(index, object)| match replaced.get(&index) {
-                Some(&id) => Object::Reference(id),
-                None => object.clone(),
+            .map(|(index, object)| {
+                let object = match replaced.get(&index) {
+                    Some(&id) => Object::Reference(id),
+                    None => object.clone(),
+                };
+                (object, owners.get(&index).copied())
             })
             .collect();
         for (&key, entry) in here() {
             if entry.slot.is_none() && entry.shown(self.hidden == Some(key)).is_some() {
                 changed = true;
                 let id = ids.get(&key).copied().unwrap_or_default();
-                list.push(Object::Reference(id));
+                let owner = matches!(entry.current, Some(Annot::Field(_))).then_some(key);
+                list.push((Object::Reference(id), owner));
             }
         }
+        // Another order of the widgets (#122).
+        if self.tabs_changed(page) {
+            changed = true;
+            self.sort_widgets(&mut list);
+        }
+        let list = list.into_iter().map(|(object, _)| object).collect();
         Some((list, changed))
     }
 
@@ -85,7 +100,7 @@ impl EditSession {
             .iter()
             .filter(|&(&key, e)| {
                 let shown = e.shown(self.hidden == Some(key));
-                shown.is_some() && e.current != e.original && self.view_of(e.page).is_some()
+                shown.is_some() && e.rewritten() && self.view_of(e.page).is_some()
             })
             .map(|(&key, _)| key)
             .collect();
@@ -255,6 +270,15 @@ impl EditSession {
                 Some(array) => update.set_object(array, Object::Array(list)),
                 None => {
                     self.page_dict(&mut dicts, slot)?.set("Annots", list);
+                }
+            }
+            // The page tabs through its widgets in that order (a page that says `/A` keeps it:
+            // the widgets are in their places among the annotations).
+            if self.tabs_changed(slot) {
+                let page = self.page_dict(&mut dicts, slot)?;
+                let named = page.get(b"Tabs").and_then(Object::as_name).ok();
+                if !matches!(named, Some(b"W" | b"A")) {
+                    page.set("Tabs", Object::Name(b"W".to_vec()));
                 }
             }
         }

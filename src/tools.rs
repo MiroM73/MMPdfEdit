@@ -393,6 +393,7 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(redact::RedactTool::default()),
         Box::new(sign::SignTool::default()),
         Box::new(form_design::FormEditTool::default()),
+        Box::new(form_design::FormOrderTool::default()),
     ];
     for kind in crate::editing::NewField::ALL {
         tools.push(Box::new(form_design::FormCreateTool::new(kind)));

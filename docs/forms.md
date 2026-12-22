@@ -122,8 +122,48 @@ group **Edit Form** with a tool for each kind: **Text Field, Check Box, Radio Bu
   permissions forbid changing it (annotations and modifying the contents; the owner password allows it). A field of
   another program is changed only where it is simple (one page, one place in the field tree); the status bar says when a
   field cannot be.
-- Not done here: copy, paste and duplicate of fields, align and distribute, the tab order, calculated fields and
-  scripts (JavaScript is never written).
+- **Several fields at once (step 3).** The field clicked **last** among the selected ones is the **primary** one: it is
+  drawn with a thicker, darker outline, and the commands below take it as the reference. They work on the selected
+  fields **on the page of the primary one**, keep the results on the page and are **one step** of Undo.
+  - **Form → Arrange** (small buttons; also *Arrange* in the right-click menu of a field when two or more are
+    selected): *Align Left / Right / Top / Bottom* (the edge of the primary field), *Centre Horizontally* (the centres
+    of the fields get the x of the centre of the primary one, so they form a column) and *Centre Vertically* (the y,
+    a row), *Same Width / Height / Size* (the size of the primary field, the top left corner stays), and **Distribute
+    Horizontally / Vertically** (three or more fields: equal gaps between them, the outer two stay where they are;
+    fields that overlap are spread by equal distances of their centres instead).
+  - **Copy, Cut, Paste, Duplicate.** Ctrl+C / Ctrl+X / Ctrl+V (also the Home tab and the menu) work on the selected
+    fields while a form tool is on; **Duplicate** is in the right-click menu of a field and **Ctrl+D**. The copied fields
+    are kept by the program, not on the system clipboard, so they can be pasted into **another open document** and
+    page; the comment clipboard and the field clipboard never mix (what was copied last is pasted). **Paste** goes to the
+    page in view at the place the fields were copied from, 10 points further (down and right, or up and left at the
+    edge) while an equal field (same place, same kind) is there; **Duplicate** puts the copy 10 points away. The new
+    fields are selected; one Undo step.
+    Copy, Cut and Duplicate take the selected fields **on the page of the primary one** (a selected field of another
+    page is neither kept nor deleted by Cut). Ctrl+V needs something on the system clipboard (the program does not put
+    the fields there): with it empty the key does nothing, the Paste button of the ribbon works either way.
+  - **Names of copies:** the last part of the name with its number raised – `Text1` gives `Text2`, `Name` gives `Name2` –
+    to the first one that is free (the part above a dot is dropped). **Radio buttons:** duplicating **one** radio button
+    adds the copy to its own group with the next free export value; otherwise the copies of the buttons of one group
+    form a **new group** with a new name (their export values stay).
+  - **Copies are empty:** the value goes back to the default value, a check box or radio button is not checked, and
+    what cannot be copied is left out (the action of a script on a button, a font that only the source file has – it
+    becomes Helvetica –, a picture on a button, a value the program cannot show). If the engine refuses a copy, its
+    message is shown.
+- **Tab order.** Tab goes through the fields of a page in the order the file gives them: the order of the widgets in the
+  page's `/Annots`, when the page says `/Tabs /W` (or `/A`); a page without that, or with `/Tabs /S`, goes from top to
+  bottom and left to right, and a field without a number comes last. **Form → Tab Order** shows the number of every
+  field (in the order Tab would take); clicking the fields one after the other gives them 1, 2, 3 …: the first click
+  starts with 1 and the field is moved to that place, the others keep their order (numbers in blue have their place in
+  this round). Every click is one Undo step. **Escape** or choosing the tool again starts from 1; **Shift+click**
+  continues after the clicked field without moving it. Right-click: *Order by rows*, *Order by columns* (numbers the
+  page; fields that overlap by half in height / width are one row / column), *Start again*. Saved, the widgets are
+  written in that order **among the places the widgets have in `/Annots`** (other annotations, popups and widgets the
+  program does not list – hidden ones, signatures – stay where they are), the widgets themselves are not rewritten, and
+  the page gets `/Tabs /W` (a page that says `/A` keeps it). A new field on a page with an order gets the next number.
+  Changing the order is changing the form: the permission and the lock of a signed document apply, but a page turned in
+  the program can be numbered.
+- Not done here: calculated fields and scripts (JavaScript is never written), the actions of push buttons beyond a web
+  page and Reset Form (#78).
 
 ## Printing
 
@@ -146,7 +186,7 @@ printed. Measured with "Microsoft Print to PDF" (test `form_fields_print_without
 ## What is not done
 
 - Read-only fields, signature fields and push buttons are shown, not filled (a push button can be clicked).
-- Creating fields (#122) works in documents that are not signed; copy, paste, align and the tab order of fields are not done yet (step 3 of #122).
+- Creating, copying, aligning and numbering fields (#122) works in documents that are not signed; the tab order of fields on a page with `/Tabs /S` (structure order) is not read: such a page is numbered by the program from top to bottom until the user numbers it, which writes `/Tabs /W`.
 - JavaScript of a form (format, keystroke, validate and calculate scripts) is not run: a calculated field keeps what
   the file says. A form that has such scripts (document-level JavaScript, a widget's `/AA`, a JavaScript action, a
   calculation order `/AcroForm /CO`) is marked: the status bar shows **⚠ Scripts are not run** as long as the

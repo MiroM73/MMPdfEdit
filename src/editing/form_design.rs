@@ -131,7 +131,12 @@ pub struct FormGesture {
 #[derive(Debug, Default)]
 pub(super) struct FormDesign {
     selection: BTreeSet<AnnotKey>,
+    /// The field clicked last among the selected ones: Arrange lines the others up with it.
+    primary: Option<AnnotKey>,
     gesture: Option<Gesture>,
+    /// Tab Order tool: the page being numbered and how many fields of it have their place.
+    order_page: usize,
+    order_next: usize,
     /// The names given to fields that are not answered yet: two quick creations differ.
     handed: BTreeSet<String>,
     /// The next field the worker answers as created is selected.
@@ -143,7 +148,9 @@ pub(super) struct FormDesign {
 impl FormDesign {
     pub(super) fn reset(&mut self) {
         self.selection.clear();
+        self.primary = None;
         self.gesture = None;
+        self.order_next = 0;
         self.handed.clear();
         self.select_new = false;
     }
@@ -175,6 +182,7 @@ impl FormDesign {
         if self.select_new && !new.is_empty() {
             self.select_new = false;
             self.selection = new.iter().map(|(key, _)| *key).collect();
+            self.primary = new.last().map(|(key, _)| *key);
         }
     }
 }
@@ -299,11 +307,12 @@ impl DocEdit {
 
     pub fn form_select(&mut self, keys: impl IntoIterator<Item = AnnotKey>) {
         self.form.selection = keys.into_iter().collect();
+        self.form.primary = None;
     }
 
     /// Whether there is anything the Escape key would let go of.
     pub fn form_busy(&self) -> bool {
-        self.form.gesture.is_some() || !self.form.selection.is_empty()
+        self.form.gesture.is_some() || !self.form.selection.is_empty() || self.form.order_next > 0
     }
 
     /// The smallest field at a point (a thin one can still be hit).
@@ -405,14 +414,18 @@ impl DocEdit {
             return;
         };
         if ctrl {
-            if !self.form.selection.remove(&hit) {
+            if self.form.selection.remove(&hit) {
+                self.form.primary = self.form.primary.filter(|&k| k != hit);
+            } else {
                 self.form.selection.insert(hit);
+                self.form.primary = Some(hit);
             }
             return;
         }
         if !self.form.selection.contains(&hit) {
             self.form.selection = BTreeSet::from([hit]);
         }
+        self.form.primary = Some(hit);
         let start: Vec<(AnnotKey, Field)> = self
             .selected_fields()
             .into_iter()
@@ -584,6 +597,7 @@ impl DocEdit {
                     .collect();
                 if !add {
                     self.form.selection.clear();
+                    self.form.primary = None;
                 }
                 self.form.selection.extend(inside);
                 false
@@ -658,13 +672,16 @@ impl DocEdit {
         if !self.form.selection.contains(&hit) {
             self.form.selection = BTreeSet::from([hit]);
         }
+        self.form.primary = Some(hit);
         true
     }
 
     /// Lets the selection go.
     pub fn form_clear(&mut self) {
         self.form.selection.clear();
+        self.form.primary = None;
         self.form.gesture = None;
+        self.form.order_next = 0;
     }
 
     /// A change of a field's place or size: it names a font when the field draws text, so that
@@ -709,7 +726,12 @@ impl DocEdit {
     }
 }
 
+mod arrange;
+mod copies;
 mod new_field;
+mod tab_order;
+pub use arrange::Arrange;
+pub use copies::FieldClip;
 #[cfg(test)]
 #[path = "form_design_tests.rs"]
 mod tests;

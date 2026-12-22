@@ -21,6 +21,32 @@ pub(in crate::app) struct Clip {
     from: DocId,
 }
 
+/// What the program keeps for Paste: one comment, or the form fields that were copied (#122) –
+/// never both, so what was copied last is what is pasted.
+#[derive(Default)]
+pub(in crate::app) enum Kept {
+    #[default]
+    Nothing,
+    Comment(Box<Clip>),
+    Fields(crate::editing::FieldClip),
+}
+
+impl Kept {
+    pub(in crate::app) fn comment(&self) -> Option<&Clip> {
+        match self {
+            Self::Comment(clip) => Some(&**clip),
+            _ => None,
+        }
+    }
+
+    pub(in crate::app) fn fields(&self) -> Option<&crate::editing::FieldClip> {
+        match self {
+            Self::Fields(clip) => Some(clip),
+            _ => None,
+        }
+    }
+}
+
 /// Text from the system clipboard that waits for the font of the typewriter.
 pub(in crate::app) struct PendingText {
     doc: DocId,
@@ -63,12 +89,27 @@ impl App {
             match event {
                 egui::Event::Copy => self.clip_copy(ctx),
                 egui::Event::Cut => self.clip_cut(ctx),
+                // Fields are kept by the program, not as text: a form tool pastes them whatever
+                // the system clipboard has.
+                egui::Event::Paste(_)
+                    if crate::tools::form_design::is_form_tool(&self.cfg.tool)
+                        && self.clip.fields().is_some() =>
+                {
+                    self.form_paste();
+                }
                 egui::Event::Paste(text) => {
-                    if self.clip.as_ref().is_some_and(|c| c.text == text) {
+                    if self.clip.comment().is_some_and(|c| c.text == text) {
                         self.paste_clip(None);
                     } else {
                         self.paste_text(text, None);
                     }
+                }
+                // A picture on the system clipboard does not hide the fields that were copied.
+                egui::Event::PasteImage(_)
+                    if crate::tools::form_design::is_form_tool(&self.cfg.tool)
+                        && self.clip.fields().is_some() =>
+                {
+                    self.form_paste();
                 }
                 // Inside the main window the Create PDF window gets a pasted picture.
                 egui::Event::PasteImage(image)
@@ -118,10 +159,21 @@ impl App {
             delete
         };
         let has_selection = doc.selection.is_some() && !doc.copy_denied;
+        // A form tool cuts, copies and pastes fields (#122).
+        if crate::tools::form_design::is_form_tool(&self.cfg.tool) {
+            let some = !doc.edit.form_selection().is_empty();
+            let may = free && !self.redact_denied();
+            return [
+                may && some,
+                some,
+                may && self.clip.fields().is_some(),
+                free && some,
+            ];
+        }
         let paste = free
             && self
                 .clip
-                .as_ref()
+                .comment()
                 .is_some_and(|c| copyable(&c.annot, Access::Full, c.from == doc.id));
         [
             free && copy_comment && delete && !selection,
@@ -132,6 +184,10 @@ impl App {
     }
 
     pub(in crate::app) fn clip_copy(&mut self, ctx: &egui::Context) {
+        if crate::tools::form_design::is_form_tool(&self.cfg.tool) {
+            self.form_copy();
+            return;
+        }
         if !self.selection_wins()
             && let Some((_, annot, _, from)) = self.copyable_target()
         {
@@ -152,11 +208,18 @@ impl App {
             text
         };
         ctx.copy_text(text.clone());
-        self.clip = Some(Clip { annot, text, from });
+        self.clip = Kept::Comment(Box::new(Clip { annot, text, from }));
     }
 
     pub(in crate::app) fn clip_cut(&mut self, ctx: &egui::Context) {
-        if self.printing_active() || self.selection_wins() {
+        if self.printing_active() {
+            return;
+        }
+        if crate::tools::form_design::is_form_tool(&self.cfg.tool) {
+            self.form_cut();
+            return;
+        }
+        if self.selection_wins() {
             return;
         }
         if let Some((key, annot, _, from)) = self.copyable_target() {
@@ -194,10 +257,13 @@ impl App {
         if self.printing_active() {
             return;
         }
+        if crate::tools::form_design::is_form_tool(&self.cfg.tool) && self.form_paste() {
+            return;
+        }
         let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
             return;
         };
-        let Some(clip) = &self.clip else {
+        let Some(clip) = self.clip.comment() else {
             return;
         };
         if !copyable(&clip.annot, Access::Full, clip.from == doc.id) {
@@ -333,5 +399,30 @@ impl App {
         }
         self.cfg_dirty = true;
         self.info(t!("clipboard.default_set"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fields_and_a_comment_are_never_kept_together() {
+        let fields = Kept::Fields(crate::editing::FieldClip::default());
+        assert!(fields.fields().is_some() && fields.comment().is_none());
+        let comment = Kept::Comment(Box::new(Clip {
+            annot: Annot::Note(crate::pdf::annot::StickyNote {
+                page: 0,
+                rect: TextRect::default(),
+                color: [0; 3],
+                comment: String::new(),
+                parent: None,
+                state: String::new(),
+            }),
+            text: String::new(),
+            from: 1,
+        }));
+        assert!(comment.fields().is_none() && comment.comment().is_some());
+        assert!(Kept::default().fields().is_none() && Kept::default().comment().is_none());
     }
 }

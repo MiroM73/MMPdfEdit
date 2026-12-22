@@ -47,6 +47,7 @@ pub(super) fn field(name: &str, kind: FieldKind, at: TextRect) -> Field {
             border: Some([0, 0, 0]),
             ..FieldDesign::default()
         }),
+        tab: None,
     }
 }
 

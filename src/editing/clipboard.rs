@@ -49,7 +49,7 @@ fn translate(annot: &mut Annot, dx: f32, dy: f32) {
 }
 
 /// The shift that brings `bounds` as near to being moved by `wanted` as the page allows.
-fn kept_on_page(bounds: TextRect, wanted: (f32, f32), size: PageSize) -> (f32, f32) {
+pub(super) fn kept_on_page(bounds: TextRect, wanted: (f32, f32), size: PageSize) -> (f32, f32) {
     let clamp = |d: f32, low: f32, high: f32| d.min(high).max(low);
     (
         clamp(wanted.0, -bounds.x0, size.width - bounds.x1),

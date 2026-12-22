@@ -250,6 +250,51 @@ const ICONS: &[(&str, &str)] = &[
         include_str!("../assets/icons/form-button.svg"),
     ),
     ("form_props", include_str!("../assets/icons/form-props.svg")),
+    (
+        "form_align_left",
+        include_str!("../assets/icons/form-align-left.svg"),
+    ),
+    (
+        "form_align_right",
+        include_str!("../assets/icons/form-align-right.svg"),
+    ),
+    (
+        "form_align_top",
+        include_str!("../assets/icons/form-align-top.svg"),
+    ),
+    (
+        "form_align_bottom",
+        include_str!("../assets/icons/form-align-bottom.svg"),
+    ),
+    (
+        "form_centre_h",
+        include_str!("../assets/icons/form-centre-h.svg"),
+    ),
+    (
+        "form_centre_v",
+        include_str!("../assets/icons/form-centre-v.svg"),
+    ),
+    (
+        "form_distribute_h",
+        include_str!("../assets/icons/form-distribute-h.svg"),
+    ),
+    (
+        "form_distribute_v",
+        include_str!("../assets/icons/form-distribute-v.svg"),
+    ),
+    (
+        "form_same_width",
+        include_str!("../assets/icons/form-same-width.svg"),
+    ),
+    (
+        "form_same_height",
+        include_str!("../assets/icons/form-same-height.svg"),
+    ),
+    (
+        "form_same_size",
+        include_str!("../assets/icons/form-same-size.svg"),
+    ),
+    ("form_order", include_str!("../assets/icons/form-order.svg")),
 ];
 
 fn table() -> &'static HashMap<&'static str, Arc<[u8]>> {

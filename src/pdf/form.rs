@@ -357,6 +357,8 @@ pub fn widget(
         required: ff & REQUIRED != 0,
         export,
         design: design.into(),
+        // The scan knows the order of the page.
+        tab: None,
     };
     let access = field.access();
     Some((Annot::Field(field), access))

@@ -206,6 +206,14 @@ impl EditSession {
     ) -> Result<(), EditError> {
         let index = self.form_index()?;
         let doc = self.inc.get_prev_documents();
+        // Only another place in the tab order of the page (#122): it is the order of `/Annots`,
+        // so it does not depend on the tree of the fields or on the page being turned. The
+        // form must not be signed (checked by `form_index`).
+        if let (Some(have), Some(after)) = (entry.and_then(field_now), after.as_deref())
+            && have.same_but_tab(after)
+        {
+            return Ok(());
+        }
         if let Some(slot) = entry.and_then(|e| e.slot.as_ref()) {
             let known = slot.id.is_some_and(|id| index.widgets.contains(&id));
             // Export values that a node above gives to several fields cannot be kept in step.

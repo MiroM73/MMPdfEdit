@@ -63,6 +63,7 @@ mod sigfield;
 pub mod sign;
 pub mod sign_look;
 mod split;
+mod taborder;
 mod tail;
 mod types;
 mod write;
@@ -188,6 +189,20 @@ struct Entry {
 }
 
 impl Entry {
+    /// Whether the entry differs from the base in what its own dictionary says. Another place in
+    /// the tab order of the page is no such change (#122): the widget stays as it is and only
+    /// `/Annots` is written in another order.
+    fn rewritten(&self) -> bool {
+        match (&self.current, &self.original) {
+            (Some(Annot::Field(now)), Some(Annot::Field(was))) => {
+                let mut like = now.clone();
+                like.tab = was.tab;
+                like != *was
+            }
+            (now, was) => now != was,
+        }
+    }
+
     /// What the update has to show: `None` = the annotation is not there.
     fn shown(&self, hidden: bool) -> Option<&Annot> {
         self.current.as_ref().filter(|_| !hidden)
@@ -880,6 +895,10 @@ mod form_tests;
 #[cfg(test)]
 #[path = "edit_design_tests.rs"]
 mod design_tests;
+
+#[cfg(test)]
+#[path = "edit_taborder_tests.rs"]
+mod taborder_tests;
 
 #[cfg(test)]
 #[path = "edit_design_review_tests.rs"]

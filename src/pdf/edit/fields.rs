@@ -72,7 +72,8 @@ impl EditSession {
             }
         };
         // Only filled: nothing but the value and the picture is written.
-        let designed = was.is_none_or(|w| !field.same_widget(w));
+        // (Another place in the tab order is written in `/Annots`, not in the widget.)
+        let designed = was.is_none_or(|w| !field.same_but_tab(w));
         if designed {
             field_design::write_widget(prev, &mut dict, field, was);
         }

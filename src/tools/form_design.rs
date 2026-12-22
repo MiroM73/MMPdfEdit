@@ -9,13 +9,18 @@ use super::shapes::cursor_of;
 use super::{
     CursorContext, PagePos, PageToScreen, PointerEvent, PointerKind, Tool, ToolAction, ToolContext,
 };
-use crate::editing::{DocEdit, NewField};
+use crate::commands::Action;
+use crate::editing::{Arrange, DocEdit, NewField};
 use crate::pdf::edit::AnnotKey;
+use crate::pdf::field_order::Sweep;
 use crate::pdf::text::TextRect;
 use crate::t;
 
 /// The id of the tool that selects, moves and resizes fields.
 pub const EDIT_TOOL: &str = "form_edit";
+
+/// The id of the tool that numbers the fields by clicking them (the tab order).
+pub const ORDER_TOOL: &str = "form_order";
 
 /// Half the size of a handle on the screen (points).
 const HANDLE: f32 = 4.0;
@@ -23,11 +28,16 @@ const HANDLE: f32 = 4.0;
 const REACH: f32 = 6.0;
 const ACCENT: Color32 = Color32::from_rgb(0, 120, 215);
 const OUTLINE: Color32 = Color32::from_rgb(120, 120, 120);
+/// The field the others are lined up with: a stronger outline than the rest of the selection.
+const PRIMARY: Color32 = Color32::from_rgb(0, 60, 140);
 
 /// The id of a form tool as a static string, None for any other tool.
 pub fn form_tool_id(id: &str) -> Option<&'static str> {
     if id == EDIT_TOOL {
         return Some(EDIT_TOOL);
+    }
+    if id == ORDER_TOOL {
+        return Some(ORDER_TOOL);
     }
     NewField::of_tool(id).map(NewField::tool_id)
 }
@@ -56,12 +66,17 @@ fn on_screen(to_screen: PageToScreen<'_>, page: usize, r: &TextRect) -> Option<R
 fn paint(painter: &Painter, to_screen: PageToScreen<'_>, edit: &DocEdit) {
     let selected = edit.form_selection();
     let one = selected.len() == 1;
+    let primary = edit.form_primary().filter(|_| !one);
     for (key, field) in edit.form_fields() {
         let Some(rect) = on_screen(to_screen, field.page, &field.rect) else {
             continue;
         };
         let on = selected.contains(&key);
-        let (color, width) = if on { (ACCENT, 2.0) } else { (OUTLINE, 1.0) };
+        let (color, width) = match (on, primary == Some(key)) {
+            (true, true) => (PRIMARY, 3.0),
+            (true, false) => (ACCENT, 2.0),
+            _ => (OUTLINE, 1.0),
+        };
         if on {
             painter.rect_filled(rect, 0.0, ACCENT.gamma_multiply(0.12));
         }
@@ -249,14 +264,140 @@ impl Tool for FormEditTool {
             chosen = Some(ToolAction::FieldWindow);
             ui.close();
         }
-        if ui.button(t!("menu.delete")).clicked() {
-            chosen = Some(ToolAction::Command(crate::commands::Action::Delete));
-            ui.close();
+        ui.separator();
+        let mut entry = |ui: &mut egui::Ui, label: String, action: Action| {
+            if ui.button(label).clicked() {
+                chosen = Some(ToolAction::Command(action));
+                ui.close();
+            }
+        };
+        entry(ui, t!("menu.cut"), Action::Cut);
+        entry(ui, t!("menu.copy"), Action::Copy);
+        entry(ui, t!("menu.duplicate"), Action::FormDuplicate);
+        entry(ui, t!("menu.delete"), Action::Delete);
+        // Several fields on a page can be lined up.
+        let count = ctx.edit.arrangeable();
+        if count >= 2 {
+            ui.separator();
+            ui.menu_button(t!("field.arrange_menu"), |ui| {
+                for op in Arrange::ALL {
+                    let enabled = count >= op.needs();
+                    if ui
+                        .add_enabled(enabled, egui::Button::new(t!(op.label_key())))
+                        .clicked()
+                    {
+                        chosen = Some(ToolAction::Command(Action::FormArrange(op)));
+                        ui.close();
+                    }
+                }
+            });
         }
         chosen
     }
 
     fn paint_overlay(&self, painter: &Painter, to_screen: PageToScreen<'_>, edit: &DocEdit) {
         paint(painter, to_screen, edit);
+    }
+}
+
+/// Tab Order: every field shows its number in the order Tab goes through them now; a click gives
+/// the next number (1, 2, 3 … of its page), Shift+click goes on after the field, the right-click
+/// menu numbers a page by rows or columns or starts again.
+#[derive(Default)]
+pub struct FormOrderTool {
+    /// The page the menu was opened on.
+    menu_page: Option<usize>,
+}
+
+impl Tool for FormOrderTool {
+    fn id(&self) -> &'static str {
+        ORDER_TOOL
+    }
+
+    fn changes_document(&self) -> bool {
+        true
+    }
+
+    fn cursor_at(&self, cx: &CursorContext) -> Option<CursorIcon> {
+        let p = cx.at?;
+        Some(match cx.edit.form_hit(p.page, p.x, p.y) {
+            Some(_) => CursorIcon::PointingHand,
+            None => CursorIcon::Default,
+        })
+    }
+
+    fn pointer(&mut self, event: &PointerEvent, ctx: &mut ToolContext) {
+        let Some(p) = event.at else {
+            return;
+        };
+        // (A second quick click is a double click for the pointer, a number as well.)
+        if matches!(event.kind, PointerKind::Click | PointerKind::DoubleClick) {
+            ctx.edit.form_order_click(p.page, p.x, p.y, event.shift);
+        }
+    }
+
+    fn has_menu(&self, _ctx: &ToolContext) -> bool {
+        self.menu_page.is_some()
+    }
+
+    fn menu_at(&mut self, at: PagePos, _ctx: &ToolContext) -> bool {
+        self.menu_page = Some(at.page);
+        true
+    }
+
+    fn menu(&mut self, ui: &mut egui::Ui, ctx: &mut ToolContext) -> Option<ToolAction> {
+        let page = self.menu_page?;
+        if ui.button(t!("field.order_rows")).clicked() {
+            ctx.edit.form_order_by(page, Sweep::Rows);
+            ui.close();
+        }
+        if ui.button(t!("field.order_cols")).clicked() {
+            ctx.edit.form_order_by(page, Sweep::Columns);
+            ui.close();
+        }
+        ui.separator();
+        if ui.button(t!("field.order_start")).clicked() {
+            ctx.edit.form_order_restart();
+            ui.close();
+        }
+        None
+    }
+
+    fn paint_overlay(&self, painter: &Painter, to_screen: PageToScreen<'_>, edit: &DocEdit) {
+        let mut pages: Vec<usize> = edit.form_fields().iter().map(|(_, f)| f.page).collect();
+        pages.dedup();
+        pages.sort_unstable();
+        pages.dedup();
+        for page in pages {
+            let numbers = edit.form_tab_numbers(page);
+            let placed = edit.form_order_placed_on(page);
+            for (key, field) in edit
+                .form_fields()
+                .into_iter()
+                .filter(|(_, f)| f.page == page)
+            {
+                let Some(rect) = on_screen(to_screen, page, &field.rect) else {
+                    continue;
+                };
+                painter.rect_stroke(rect, 0.0, Stroke::new(1.0, OUTLINE), StrokeKind::Outside);
+                let Some(&number) = numbers.get(&key) else {
+                    continue;
+                };
+                // The ones that have their place in this round are blue, the rest grey.
+                let (fill, text) = if number <= placed {
+                    (ACCENT, Color32::WHITE)
+                } else {
+                    (Color32::from_gray(235), Color32::BLACK)
+                };
+                let galley =
+                    painter.layout_no_wrap(number.to_string(), FontId::proportional(11.0), text);
+                let size = galley.size() + Vec2::new(6.0, 2.0);
+                let corner = rect.left_top() - Vec2::new(0.0, size.y * 0.6);
+                let badge = Rect::from_min_size(corner, size);
+                painter.rect_filled(badge, 3.0, fill);
+                painter.rect_stroke(badge, 3.0, Stroke::new(1.0, ACCENT), StrokeKind::Inside);
+                painter.galley(badge.min + Vec2::new(3.0, 1.0), galley, text);
+            }
+        }
     }
 }

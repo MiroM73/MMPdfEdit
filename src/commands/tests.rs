@@ -5,7 +5,7 @@ use std::collections::HashSet;
 /// a collision, the shortcuts window lists in it): the parts joined must keep it.
 #[test]
 fn the_commands_keep_their_order() {
-    const IDS: [&str; 148] = [
+    const IDS: [&str; 160] = [
         "file.open",
         "file.save",
         "file.save_as",
@@ -148,6 +148,18 @@ fn the_commands_keep_their_order() {
         "form.list",
         "form.button",
         "form.props",
+        "form.order",
+        "form.align_left",
+        "form.align_right",
+        "form.align_top",
+        "form.align_bottom",
+        "form.centre_h",
+        "form.centre_v",
+        "form.distribute_h",
+        "form.distribute_v",
+        "form.same_width",
+        "form.same_height",
+        "form.same_size",
         "form.export",
         "form.import",
         "form.reset",

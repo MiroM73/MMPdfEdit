@@ -36,7 +36,7 @@ impl DocEdit {
             .find(|f| matches!(f.kind, FieldKind::Radio { .. }))
     }
 
-    fn selected_fields_ref(&self) -> Vec<&Field> {
+    pub(super) fn selected_fields_ref(&self) -> Vec<&Field> {
         self.form
             .selection
             .iter()
@@ -112,6 +112,7 @@ impl DocEdit {
             required,
             export: None,
             design: Arc::new(design),
+            tab: self.next_tab(page),
         };
         if field.draws_text() {
             field.font = self.form_font(&field.design.font);

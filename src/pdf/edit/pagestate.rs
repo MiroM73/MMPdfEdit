@@ -182,7 +182,8 @@ impl EditSession {
                 .and_then(|o| o.as_array().ok())
                 .cloned()
                 .unwrap_or_default();
-            scanner.page(&reading, slot, page.geometry, &annots);
+            let ordered = super::scan::ordered_tabs(&reading, &dict);
+            scanner.page(&reading, slot, page.geometry, &annots, ordered);
             let media = parse::media_box(&reading, &dict);
             self.pages.push(Page {
                 id: (page.id.0 + offset, page.id.1),

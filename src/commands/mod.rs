@@ -124,6 +124,12 @@ pub enum Action {
     EditForm,
     FormTool(crate::editing::NewField),
     FieldProperties,
+    /// Align, distribute or size the selected fields (#122).
+    FormArrange(crate::editing::Arrange),
+    /// The Tab Order tool of Edit Form (#122).
+    FormOrderTool,
+    /// Duplicate the selected fields (the menu of a field, Ctrl+D, #122).
+    FormDuplicate,
     /// Rectangle, Oval, Line or Arrow (#97).
     ShapeTool(ShapeKind),
     EraserTool,
@@ -323,6 +329,8 @@ pub struct CommandState {
     pub redactions: Option<bool>,
     /// Form fields are selected in Edit Form mode (#122).
     pub form_selected: bool,
+    /// How many of the selected fields Arrange works on: those on the page of the primary one.
+    pub form_arrangeable: usize,
     /// Text of the document is selected.
     pub has_selection: bool,
     /// The Link tool is active (#96).
@@ -452,6 +460,7 @@ pub const SMALL_GROUPS: &[(Tab, &str)] = &[
     (Tab::View, "group.navigate"),
     (Tab::Comment, "group.markup"),
     (Tab::Comment, "group.shapes"),
+    (Tab::Form, "group.form_arrange"),
 ];
 
 /// Whether the group `group` of `tab` shows small icon buttons.

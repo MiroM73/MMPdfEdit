@@ -25,6 +25,7 @@ fn field(name: &str, kind: FieldKind) -> Field {
         required: false,
         export: None,
         design: Arc::new(FieldDesign::default()),
+        tab: None,
     }
 }
 

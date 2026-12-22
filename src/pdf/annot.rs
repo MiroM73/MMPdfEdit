@@ -346,6 +346,11 @@ pub struct Field {
     /// Tooltip, font, colours, border … (#122). Shared: the page overlay copies the fields of the
     /// document in every frame.
     pub design: std::sync::Arc<crate::pdf::field_design::FieldDesign>,
+    /// The place of the widget in the tab order of its page (#122): the position among the widgets
+    /// of `/Annots`, read only for a page whose `/Tabs` is `/W` or `/A`; `None` for any other page
+    /// and for a field that has no number yet. Only the order of the numbers counts, they may have
+    /// gaps. Part of [`Field::same_widget`] (changing it is designing), not of the picture.
+    pub tab: Option<u32>,
 }
 
 impl Field {
@@ -375,6 +380,14 @@ impl Field {
             && self.default == other.default
             && self.required == other.required
             && self.design == other.design
+            && self.tab == other.tab
+    }
+
+    /// Whether `other` is the same widget except for its place in the tab order.
+    pub fn same_but_tab(&self, other: &Field) -> bool {
+        let mut like = self.clone();
+        like.tab = other.tab;
+        like.same_widget(other)
     }
 }
 

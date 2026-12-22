@@ -46,14 +46,19 @@ impl Scanner {
         }
     }
 
-    /// Numbers the annotations in `annots` (the `/Annots` of the page `slot`).
+    /// Numbers the annotations in `annots` (the `/Annots` of the page `slot`). `ordered`: the page
+    /// says its widgets are tabbed in the order of the array (`/Tabs /W` or `/A`), so a field
+    /// gets its place in it (#122).
     pub(super) fn page(
         &mut self,
         doc: &Document,
         slot: usize,
         geometry: PageGeometry,
         annots: &[Object],
+        ordered: bool,
     ) {
+        // Widgets seen so far, also those that are not listed (hidden, signatures).
+        let mut widgets = 0u32;
         for (at, object) in annots.iter().enumerate() {
             let Some(dict) = parse::resolve(doc, object).and_then(|o| o.as_dict().ok()) else {
                 continue;
@@ -76,8 +81,16 @@ impl Scanner {
             let parsed = if is_widget {
                 // A widget written directly into `/Annots` has no object to name its field by.
                 let fallback = (1 << 40) | ((slot as u64) << 20) | at as u64;
-                form::widget(doc, dict, object_id, fallback, slot, geometry)
-                    .map(|(annot, access)| parse::Parsed { annot, access })
+                let tab = ordered.then_some(widgets);
+                widgets += 1;
+                form::widget(doc, dict, object_id, fallback, slot, geometry).map(
+                    |(mut annot, access)| {
+                        if let Annot::Field(field) = &mut annot {
+                            field.tab = tab;
+                        }
+                        parse::Parsed { annot, access }
+                    },
+                )
             } else {
                 parse::annotation(doc, dict, slot, geometry)
             };
@@ -233,7 +246,7 @@ pub(super) fn scan(
             .and_then(|o| o.as_array().ok())
             .cloned()
             .unwrap_or_default();
-        scanner.page(doc, index, geometry, &annots);
+        scanner.page(doc, index, geometry, &annots, ordered_tabs(doc, dict));
         pages.push(Page {
             id,
             geometry,
@@ -251,6 +264,13 @@ pub(super) fn scan(
     scanner.number_links(doc, &slot_of, pages.len());
     scanner.number_signatures(super::sigfield::find(doc, &pages, bytes));
     Ok((pages, scanner.finish()))
+}
+
+/// Whether the page tabs through its widgets in the order of `/Annots` (`/Tabs /W` or `/A`, #122).
+pub(super) fn ordered_tabs(doc: &Document, page: &lopdf::Dictionary) -> bool {
+    parse::get(doc, page, b"Tabs")
+        .and_then(|o| o.as_name().ok())
+        .is_some_and(|name| matches!(name, b"W" | b"A"))
 }
 
 impl super::EditSession {

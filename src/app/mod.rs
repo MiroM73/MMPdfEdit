@@ -133,8 +133,8 @@ pub struct App {
     /// A minimised ribbon shows the content of this tab over the document until a command runs (#117).
     ribbon_popup: Option<commands::Tab>,
     stamps: stamps::StampState,
-    /// The comment that was cut or copied (#101).
-    clip: Option<clipboard::Clip>,
+    /// The comment that was cut or copied (#101), or the form fields that were copied (#122).
+    clip: clipboard::Kept,
     attaching: attach::AttachState,
     importing: Option<comment_files::Importing>,
     /// The form data file being read for a document (#123).
@@ -330,7 +330,7 @@ impl App {
             full_screen: None,
             ribbon_popup: None,
             stamps: Default::default(),
-            clip: None,
+            clip: clipboard::Kept::Nothing,
             attaching: Default::default(),
             importing: None,
             form_importing: None,

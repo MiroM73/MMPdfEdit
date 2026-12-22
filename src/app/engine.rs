@@ -45,6 +45,7 @@ impl App {
             form_selected: self
                 .doc()
                 .is_some_and(|d| !d.edit.form_selection().is_empty()),
+            form_arrangeable: self.doc().map_or(0, |d| d.edit.arrangeable()),
             redact_tool: self.cfg.tool == "redact",
             redact_denied: self.redact_denied(),
             redactions: self.has_redactions(),
@@ -125,6 +126,9 @@ impl App {
             Action::EditForm => self.edit_form_mode(),
             Action::FormTool(kind) => self.form_tool(kind),
             Action::FieldProperties => self.open_field_window(),
+            Action::FormArrange(op) => self.form_arrange(op),
+            Action::FormOrderTool => self.form_order_tool(),
+            Action::FormDuplicate => self.form_duplicate(),
             Action::ShapeTool(kind) => self.set_tool(kind.id()),
             Action::EraserTool => self.set_tool("eraser"),
             Action::CalibrateTool => self.set_tool("calibrate"),
