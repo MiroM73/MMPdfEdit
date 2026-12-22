@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lopdf::{Dictionary, Object, ObjectId};
 
+use super::merge_form::{LinkedSet, Linker};
 use super::pages::inherited_raw;
 use super::{EditError, read_document};
 use crate::pdf::annot::{PageGeometry, Rotation, UserRect};
@@ -113,7 +114,7 @@ impl ImportSet {
             else {
                 continue;
             };
-            let carried = carried_annotations(doc, dict, &mut copy);
+            let carried = carried_annotations(doc, dict, &mut copy, None);
             if carried.is_empty() {
                 continue;
             }
@@ -214,6 +215,27 @@ impl Source {
 
     /// The pages `pages` (0-based, in this order).
     pub fn take(&self, pages: &[usize]) -> Result<ImportSet, EditError> {
+        self.take_inner(pages, None)
+    }
+
+    /// [`Source::take`] for Merge Files (#145): links to the pages in `all`, web links, form fields
+    /// and what they need come along too (see `merge_form.rs`).
+    pub(super) fn take_linked(
+        &self,
+        pages: &[usize],
+        all: &HashSet<usize>,
+    ) -> Result<LinkedSet, EditError> {
+        let mut linker = Linker::new(&self.doc, all);
+        let set = self.take_inner(pages, Some(&mut linker))?;
+        let (links, form) = linker.into_parts();
+        Ok(LinkedSet { set, links, form })
+    }
+
+    fn take_inner(
+        &self,
+        pages: &[usize],
+        mut linker: Option<&mut Linker<'_>>,
+    ) -> Result<ImportSet, EditError> {
         let doc = &self.doc;
         let ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
         let mut copy = Copy::default();
@@ -251,18 +273,24 @@ impl Source {
             for key in PAGE_ONLY_HERE {
                 dict.remove(key);
             }
-            let annots = carried_annotations(doc, &dict, &mut copy);
+            let annots = carried_annotations(doc, &dict, &mut copy, linker.as_deref_mut());
             dict.remove(b"Annots");
             if !annots.is_empty() {
                 dict.set("Annots", annots);
             }
             let new = copy.fresh();
+            if let Some(linker) = linker.as_deref_mut() {
+                linker.page_done(new);
+            }
             let dict = copy.rewrite_dict(doc, dict);
             out.push(ImportedPage {
                 id: new,
                 dict,
                 geometry,
             });
+        }
+        if let Some(linker) = linker {
+            linker.finish(&mut copy);
         }
         copy.finish(doc);
         Ok(ImportSet {
@@ -276,7 +304,12 @@ impl Source {
 /// The annotations of a page that go along (not yet numbered). One that is an object of its own
 /// stays one, so a reply can name it (`/IRT`, #72) and the session can write it again; one written
 /// directly into `/Annots` is cut off from its file here.
-fn carried_annotations(doc: &lopdf::Document, page: &Dictionary, copy: &mut Copy) -> Vec<Object> {
+fn carried_annotations(
+    doc: &lopdf::Document,
+    page: &Dictionary,
+    copy: &mut Copy,
+    mut linker: Option<&mut Linker<'_>>,
+) -> Vec<Object> {
     let list = page
         .get(b"Annots")
         .ok()
@@ -284,41 +317,57 @@ fn carried_annotations(doc: &lopdf::Document, page: &Dictionary, copy: &mut Copy
         .and_then(|o| o.as_array().ok())
         .cloned()
         .unwrap_or_default();
-    list.iter()
-        .filter_map(|object| {
-            let dict = parse::resolve(doc, object)?.as_dict().ok()?;
-            let kind = dict.get(b"Subtype").ok()?.as_name().ok()?;
-            if NOT_CARRIED.contains(&kind) {
-                return None;
+    let mut out = Vec::new();
+    for object in &list {
+        let Some(dict) = parse::resolve(doc, object).and_then(|o| o.as_dict().ok()) else {
+            continue;
+        };
+        let Some(kind) = dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok()) else {
+            continue;
+        };
+        if let Some(linker) = linker.as_deref_mut() {
+            let carried = match kind {
+                b"Link" => Some(linker.link(copy, dict)),
+                b"Widget" => Some(linker.widget(copy, object, dict)),
+                _ => None,
+            };
+            if let Some(carried) = carried {
+                out.extend(carried);
+                continue;
             }
-            if let Ok(id) = object.as_reference() {
-                copy.carried.insert(id);
-                return Some(Object::Reference(id));
-            }
-            let mut dict = dict.clone();
-            for key in ANNOTATION_ONLY_HERE.into_iter().chain([&b"IRT"[..]]) {
-                dict.remove(key);
-            }
-            Some(Object::Dictionary(dict))
-        })
-        .collect()
+        }
+        if NOT_CARRIED.contains(&kind) {
+            continue;
+        }
+        if let Ok(id) = object.as_reference() {
+            copy.carried.insert(id);
+            out.push(Object::Reference(id));
+            continue;
+        }
+        let mut dict = dict.clone();
+        for key in ANNOTATION_ONLY_HERE.into_iter().chain([&b"IRT"[..]]) {
+            dict.remove(key);
+        }
+        out.push(Object::Dictionary(dict));
+    }
+    out
 }
 
 /// Copies objects of the other file under new numbers, as many as the pages need.
 #[derive(Default)]
-struct Copy {
+pub(super) struct Copy {
     /// The next number to give (starts at 1).
     next: u32,
-    map: HashMap<ObjectId, ObjectId>,
+    pub(super) map: HashMap<ObjectId, ObjectId>,
     /// Objects of the other file that are numbered but not copied yet.
     queue: Vec<ObjectId>,
-    objects: BTreeMap<ObjectId, Object>,
+    pub(super) objects: BTreeMap<ObjectId, Object>,
     /// The annotations that go along as objects of their own.
     carried: HashSet<ObjectId>,
 }
 
 impl Copy {
-    fn fresh(&mut self) -> ObjectId {
+    pub(super) fn fresh(&mut self) -> ObjectId {
         self.next = self.next.max(1);
         let id = (self.next, 0);
         self.next += 1;
@@ -345,7 +394,7 @@ impl Copy {
         Object::Reference(new)
     }
 
-    fn rewrite(&mut self, doc: &lopdf::Document, object: Object) -> Object {
+    pub(super) fn rewrite(&mut self, doc: &lopdf::Document, object: Object) -> Object {
         match object {
             Object::Reference(old) => self.number(doc, old),
             Object::Array(items) => {
@@ -360,7 +409,7 @@ impl Copy {
         }
     }
 
-    fn rewrite_dict(&mut self, doc: &lopdf::Document, dict: Dictionary) -> Dictionary {
+    pub(super) fn rewrite_dict(&mut self, doc: &lopdf::Document, dict: Dictionary) -> Dictionary {
         let mut out = Dictionary::new();
         for (key, value) in dict {
             out.set(key, self.rewrite(doc, value));

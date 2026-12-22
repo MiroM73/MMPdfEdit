@@ -42,6 +42,7 @@ mod labels;
 mod links;
 mod marks;
 mod merge;
+mod merge_form;
 mod ocrlayer;
 mod optimise;
 mod optimise_images;
@@ -809,6 +810,9 @@ mod outline_tests;
 #[cfg(test)]
 #[path = "edit_link_tests.rs"]
 mod link_tests;
+#[cfg(test)]
+#[path = "edit_merge_tests.rs"]
+mod merge_tests;
 #[cfg(test)]
 #[path = "edit_split_tests.rs"]
 mod split_tests;

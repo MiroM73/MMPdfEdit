@@ -242,10 +242,19 @@ fn splitting_then_merging_gives_the_pages_again() {
     if let (Some(before), Some(after)) = (texts(&base, None), texts(&out, None)) {
         assert_eq!(before, after);
     }
-    // Web links are not carried by Merge; "Start" is in two parts (its child is in the second).
+    // Web bookmarks are carried by Merge (#145), one from every part; "Start" is in two parts (its
+    // child is in the second).
     assert_eq!(
         bookmarks(&out),
-        ["Start 2", "Start -", " Inside 3", "Last: <end> 4"]
+        [
+            "Start 2",
+            "Web kept",
+            "Start -",
+            " Inside 3",
+            "Web kept",
+            "Last: <end> 4",
+            "Web kept"
+        ]
     );
 }
 
@@ -258,9 +267,11 @@ fn merge_keeps_bookmarks_and_comments_and_can_add_one_per_file() {
         [
             "Start 2",
             " Inside 3",
+            "Web kept",
             "Last: <end> 4",
             "Start 7",
             " Inside 8",
+            "Web kept",
             "Last: <end> 9"
         ]
     );
@@ -270,7 +281,13 @@ fn merge_keeps_bookmarks_and_comments_and_can_add_one_per_file() {
     );
     assert_eq!(
         bookmarks(&merged(&two[..1], true, true)),
-        ["file 1 1", " Start 2", "  Inside 3", " Last: <end> 4"]
+        [
+            "file 1 1",
+            " Start 2",
+            "  Inside 3",
+            " Web kept",
+            " Last: <end> 4"
+        ]
     );
     assert!(bookmarks(&merged(&two, false, false)).is_empty());
     let out = merged(&two, false, false);
@@ -286,7 +303,7 @@ fn merge_keeps_bookmarks_and_comments_and_can_add_one_per_file() {
     let mut merger = Merger::new(true, false);
     merger.add(&source, &[3, 1], "a").unwrap();
     let out = merger.finish().unwrap();
-    assert_eq!(bookmarks(&out), ["Start 2", "Last: <end> 1"]);
+    assert_eq!(bookmarks(&out), ["Start 2", "Web kept", "Last: <end> 1"]);
     assert_eq!(
         Merger::new(true, true).finish(),
         Err(EditError::NoSuchTarget)

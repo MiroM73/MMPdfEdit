@@ -119,11 +119,28 @@ the program go into the list.
 file's under a bookmark with its name. *Merge…* asks where the new file goes and opens it. The files are read
 from the disk, so changes of an open document that are not saved are not included (the row says so).
 
-The merged file has the pages with their text, pictures, fonts and comments, as *Insert Pages* brings them.
-**Links, form fields, page labels and web-address bookmarks are not carried** (#145), signatures do
-not come along, and the new file has **no password**, also when a source has one. A file
-whose permissions do not allow changing its pages can be merged only after its **owner password** was entered in its
-row (*Unlock*, #166).
+The merged file has the pages with their text, pictures, fonts and comments, as *Insert Pages* brings them, and
+(#145) also:
+
+- **Links.** A link to a page that is taken still leads to that page (in the merged file, whatever way the source
+  gave it: a page, a page number, a name), a link to a page that is not taken is left out, a web link stays. A page
+  taken twice (`1, 1`) has links of its own in each copy; one that leads to a page taken twice goes to the copy in
+  the same run of pages, else to the first. Links that open a file, run a script or do anything else are left out.
+- **Form fields** of the pages taken, with their values, and a field that was spread over several pages is
+  whole again (only the widgets of the pages taken come along). Fields of different files are independent:
+  when a file has a field whose name an earlier file already has, its field is renamed `name_2`, `name_3` …
+  (only the top name; `address.street` becomes `address_2.street`), so two copies of one filled-in form can be
+  filled in on their own. The default resources and default text style of the forms are put together
+  (a font with the same name but another font gets a new name). A **signed** signature field is not carried (the
+  signature could not be valid in the new file); an empty signature field is. No scripts, calculation order or XFA.
+- **Page labels** (`i, ii, 1, 2 …`) stay with their pages; a file without labels is numbered by the place of its
+  pages in the new file. If no file has labels, the new file has none.
+- **Web-address bookmarks**, with their colour and style (not when *Keep bookmarks* is off).
+
+**Not carried:** the structure tree (tags), attached files, the name tree itself (named destinations),
+JavaScript, XFA forms, optional content (layers) and signatures. The new file has **no password**, also when a
+source has one. A file whose permissions do not allow changing its pages can be merged only after its **owner
+password** was entered in its row (*Unlock*, #166).
 
 ## What is good to know
 
