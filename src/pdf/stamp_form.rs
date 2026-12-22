@@ -94,6 +94,10 @@ const REFUSED_KEYS: [&[u8]; 17] = [
     b"AF",
 ];
 
+/// The entries below a form that are dictionaries from chosen names to objects: the glyphs of a
+/// Type 3 font and the colours of a DeviceN space. (The categories of `/Resources` are too.)
+const NAME_KEYS: [&[u8]; 2] = [b"CharProcs", b"Colorants"];
+
 /// The appearance of a stamp: a form XObject.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StampForm {
@@ -110,6 +114,8 @@ enum Ctx {
     Image,
     /// Anything: the kind of a stream is told by its `/Subtype`.
     Any,
+    /// A dictionary from names to anything.
+    Names,
 }
 
 /// What a dictionary is checked against.
@@ -118,6 +124,8 @@ enum Kind {
     Form,
     Image,
     Other,
+    /// The keys are names somebody chose (fonts, glyphs, colours), not entries with a meaning.
+    Names,
 }
 
 /// Too large, too deep, or too many objects.
@@ -221,7 +229,11 @@ impl<'a> Take<'a> {
                 {
                     return Ok(null());
                 }
-                Node::Dict(self.dict(dict, Kind::Other, false, depth)?)
+                let kind = match ctx {
+                    Ctx::Names => Kind::Names,
+                    _ => Kind::Other,
+                };
+                Node::Dict(self.dict(dict, kind, false, depth)?)
             }
             Object::Stream(stream) => self.stream(stream, id, ctx, depth)?,
         })
@@ -239,7 +251,7 @@ impl<'a> Take<'a> {
             Ctx::Image => Kind::Image,
             Ctx::Any if name_is(&stream.dict, b"Subtype", b"Form") => Kind::Form,
             Ctx::Any if name_is(&stream.dict, b"Subtype", b"Image") => Kind::Image,
-            Ctx::Any => Kind::Other,
+            Ctx::Any | Ctx::Names => Kind::Other,
         };
         let dict = self.dict(&stream.dict, kind, true, depth)?;
         self.spend(stream.content.len())?;
@@ -270,12 +282,16 @@ impl<'a> Take<'a> {
             let allowed = match kind {
                 Kind::Form => FORM_KEYS.contains(&key),
                 Kind::Image => IMAGE_KEYS.contains(&key),
-                Kind::Other => true,
+                Kind::Other | Kind::Names => true,
             };
-            if !allowed || REFUSED_KEYS.contains(&key) {
+            if !allowed || (kind != Kind::Names && REFUSED_KEYS.contains(&key)) {
                 continue;
             }
-            let node = if key == b"Resources" {
+            let node = if kind == Kind::Names {
+                self.node(value, Ctx::Any, depth + 1)?
+            } else if NAME_KEYS.contains(&key) {
+                self.node(value, Ctx::Names, depth + 1)?
+            } else if key == b"Resources" {
                 self.resources(value, depth + 1)?
             } else if kind == Kind::Image && (key == b"SMask" || key == b"Mask") {
                 self.node(value, Ctx::Image, depth + 1)?
@@ -310,7 +326,7 @@ impl<'a> Take<'a> {
             let node = if key == b"XObject" {
                 self.xobjects(value, depth + 1)
             } else {
-                self.node(value, Ctx::Any, depth + 1)
+                self.node(value, Ctx::Names, depth + 1)
             };
             match node {
                 Ok(node) if !is_null(&node) => {

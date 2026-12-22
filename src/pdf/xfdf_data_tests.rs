@@ -565,3 +565,44 @@ fn noise(len: usize) -> Vec<u8> {
         })
         .collect()
 }
+
+/// `/A` and `/F` are refused as entries, but they are also good names of fonts and glyphs.
+#[test]
+fn names_of_fonts_and_glyphs_are_not_taken_for_refused_entries() {
+    let mut doc = Document::new();
+    let glyph = |doc: &mut Document| {
+        doc.add_object(Stream::new(
+            Dictionary::new(),
+            b"0 0 0 0 9 9 d1 0 0 9 9 re f".to_vec(),
+        ))
+    };
+    let (a, f) = (glyph(&mut doc), glyph(&mut doc));
+    let font = doc.add_object(lopdf::dictionary! {
+        "Type" => "Font", "Subtype" => "Type3", "A" => "dropped",
+        "CharProcs" => lopdf::dictionary! { "A" => a, "F" => f },
+    });
+    let form = doc.add_object(Stream::new(
+        lopdf::dictionary! {
+            "Subtype" => "Form",
+            "BBox" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+            "Resources" => lopdf::dictionary! {
+                "Font" => lopdf::dictionary! { "F" => font },
+                "ExtGState" => lopdf::dictionary! { "A" => lopdf::dictionary! { "ca" => 1 } },
+            },
+        },
+        b"BT /F 9 Tf (AF) Tj ET".to_vec(),
+    ));
+    let taken = StampForm::take(&doc, form).unwrap();
+    // The same through XML.
+    for form in [read_form(form_xml(&taken).as_bytes()).unwrap(), taken] {
+        let dict = |node: &Node| match node {
+            Node::Dict(dict) => dict.clone(),
+            other => panic!("{other:?}"),
+        };
+        let resources = dict(&form.parts().0[&b"Resources"[..]]);
+        assert!(dict(&resources[&b"ExtGState"[..]]).contains_key(&b"A"[..]));
+        let font = dict(&dict(&resources[&b"Font"[..]])[&b"F"[..]]);
+        assert!(!font.contains_key(&b"A"[..]));
+        assert_eq!(dict(&font[&b"CharProcs"[..]]).len(), 2);
+    }
+}
