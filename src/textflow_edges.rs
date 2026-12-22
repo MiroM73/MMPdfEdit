@@ -667,6 +667,44 @@ pub fn turned_groups(page: &PageData) -> Vec<Group> {
     out
 }
 
+/// The lines of a page that run to the right, kept small (no runs, no styles), for the search
+/// of running lines over a whole document that is read page by page (Compare Documents, #124).
+pub fn page_data(page: &PageText, size: Option<(f32, f32)>) -> PageData {
+    let mut lines = crate::textflow::plain_lines(page);
+    for line in &mut lines {
+        line.runs = Vec::new();
+    }
+    PageData {
+        lines,
+        turned: Vec::new(),
+        size,
+    }
+}
+
+/// The rectangles of the running headers, footers and page numbers of every page (the lines
+/// [`find_edges`] marks; only text that runs to the right).
+pub fn running_rects(pages: &[PageData]) -> Vec<Vec<TextRect>> {
+    let mut sizes: Vec<f32> = Vec::new();
+    for line in pages.iter().flat_map(|p| &p.lines) {
+        // The weight of `textflow::body_size`: a line counts as often as it has letters / 8.
+        let n = line.text.chars().count().div_ceil(8).max(1);
+        sizes.extend(std::iter::repeat_n(line.size, n));
+    }
+    let marks = find_edges(pages, crate::textflow::median(&mut sizes));
+    pages
+        .iter()
+        .zip(&marks.lines)
+        .map(|(page, marked)| {
+            page.lines
+                .iter()
+                .zip(marked)
+                .filter(|(_, m)| **m)
+                .map(|(l, _)| l.rect)
+                .collect()
+        })
+        .collect()
+}
+
 #[cfg(test)]
 #[path = "textflow_edges_tests.rs"]
 mod tests;

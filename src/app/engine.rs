@@ -229,6 +229,7 @@ impl App {
             Action::Security => self.open_security_dialog(),
             Action::Sanitize => self.open_sanitize_dialog(),
             Action::Optimise => self.open_optimise_dialog(),
+            Action::CompareDocuments => self.open_compare_dialog(),
             Action::ExportWord => self.open_word_dialog(),
             Action::EnterOwnerPassword => self.open_unlock_dialog(),
             Action::Signatures => self.open_signatures_dialog(),

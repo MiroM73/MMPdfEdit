@@ -15,6 +15,11 @@ pub(super) fn has_document(s: &CommandState) -> bool {
     s.has_document
 }
 
+/// Compare Documents needs two documents to compare (#124).
+pub(super) fn two_tabs(s: &CommandState) -> bool {
+    s.has_document && s.tab_count >= 2
+}
+
 /// The Signatures window lists the signatures of a signed document (#109).
 pub(super) fn has_signatures(s: &CommandState) -> bool {
     s.has_document && s.has_signatures

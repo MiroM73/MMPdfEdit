@@ -5,7 +5,7 @@ use std::collections::HashSet;
 /// a collision, the shortcuts window lists in it): the parts joined must keep it.
 #[test]
 fn the_commands_keep_their_order() {
-    const IDS: [&str; 138] = [
+    const IDS: [&str; 139] = [
         "file.open",
         "file.save",
         "file.save_as",
@@ -144,6 +144,7 @@ fn the_commands_keep_their_order() {
         "form.reset",
         "form.flatten",
         "form.highlight_required",
+        "review.compare",
     ];
     let now: Vec<_> = COMMANDS.iter().map(|c| c.id).collect();
     assert_eq!(now, IDS);

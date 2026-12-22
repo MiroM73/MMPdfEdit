@@ -226,6 +226,8 @@ pub enum Action {
     Sanitize,
     /// Convert → Optimise… (#120).
     Optimise,
+    /// Review → Compare Documents… (#124).
+    CompareDocuments,
     /// Convert → Export to Word… (#121).
     ExportWord,
     /// Protect → Enter Owner Password…: unlocks the restrictions of the open document (#172).
@@ -450,6 +452,7 @@ mod file;
 mod form;
 mod organize_share;
 mod predicates;
+mod review;
 mod select_find;
 
 use predicates::*;
@@ -501,6 +504,7 @@ const PARTS: &[&[Command]] = &[
     bookmarks_help::BOOKMARKS_HELP,
     organize_share::ORGANIZE_SHARE,
     form::FORM,
+    review::REVIEW,
 ];
 
 const fn total(parts: &[&[Command]]) -> usize {

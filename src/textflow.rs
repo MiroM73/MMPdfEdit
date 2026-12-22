@@ -335,6 +335,12 @@ pub(crate) fn median(values: &mut [f32]) -> f32 {
     values[values.len() / 2]
 }
 
+/// The lines of a page that run to the right, without links (the page data Compare Documents
+/// looks for running headers in, #124).
+pub(crate) fn plain_lines(page: &PageText) -> Vec<Line> {
+    lines_of_dir(page, &[], TextDir::Right)
+}
+
 /// The line under construction.
 #[derive(Default)]
 struct Pending {

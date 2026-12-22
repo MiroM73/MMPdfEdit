@@ -348,6 +348,10 @@ pub struct Config {
     /// Optimise (#120): its window and the choices last used.
     pub optimise_window: ToolWindowState,
     pub optimise_options: crate::pdf::edit::OptimiseOptions,
+    /// Compare Documents (#124): its window and whether running headers, footers and page numbers
+    /// are left out.
+    pub compare_window: ToolWindowState,
+    pub compare_leave_out_edges: bool,
     pub unlock_window: ToolWindowState,
     /// Export to Word (#121): its window and the format last used.
     pub word_window: ToolWindowState,
@@ -556,6 +560,8 @@ impl Default for Config {
             sanitize_window: ToolWindowState::default(),
             optimise_window: ToolWindowState::default(),
             optimise_options: Default::default(),
+            compare_window: ToolWindowState::default(),
+            compare_leave_out_edges: true,
             unlock_window: ToolWindowState::default(),
             word_window: ToolWindowState::default(),
             word_format: Default::default(),

@@ -103,6 +103,12 @@ impl App {
         let rtl = self.right_to_left();
         let two_pages = view_mode.two_pages();
         let turn = self.view_turn();
+        // Not in a presentation.
+        let compare_overlay = if presenting {
+            None
+        } else {
+            self.doc().and_then(|d| self.compare_overlay(d.id))
+        };
         let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
             return frame;
         };
@@ -472,6 +478,10 @@ impl App {
                 );
             }
             search::text_layer(doc, ui, &on_screen_pages, tool.uses_text(), pdf);
+            // Review → Compare Documents (#124): the differences, in the views of both documents.
+            if let Some(overlay) = &compare_overlay {
+                overlay.paint(ui, &on_screen_pages);
+            }
             if tool.follows_links() || link_borders {
                 for p in &on_screen_pages {
                     links::want_links(doc, pdf, p.page);

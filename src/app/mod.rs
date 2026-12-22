@@ -160,6 +160,9 @@ pub struct App {
     merge_dlg: dialogs::MergeDialog,
     security_win: native_window::ToolWindow,
     optimise_win: native_window::ToolWindow,
+    /// Review → Compare Documents… (#124).
+    compare_win: native_window::ToolWindow,
+    compare_dlg: dialogs::CompareDialog,
     word_win: native_window::ToolWindow,
     word_dlg: dialogs::WordDialog,
     optimise_dlg: dialogs::OptimiseDialog,
@@ -359,6 +362,8 @@ impl App {
             redact_apply: Default::default(),
             security_win: native_window::ToolWindow::new("security"),
             optimise_win: native_window::ToolWindow::new("optimise"),
+            compare_win: native_window::ToolWindow::new("compare"),
+            compare_dlg: dialogs::CompareDialog::default(),
             word_win: native_window::ToolWindow::new("word"),
             word_dlg: dialogs::WordDialog::default(),
             optimise_dlg: dialogs::OptimiseDialog::default(),
@@ -713,6 +718,7 @@ impl eframe::App for App {
         self.poll_page_copy(&ctx);
         self.security_window(&ctx);
         self.optimise_window(&ctx);
+        self.compare_window(&ctx);
         self.word_window(&ctx);
         self.sanitize_window(&ctx);
         self.unlock_window(&ctx);
