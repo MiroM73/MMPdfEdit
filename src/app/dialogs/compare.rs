@@ -214,11 +214,26 @@ impl App {
             .position(|t| t.doc.as_ref().is_some_and(|d| d.id == id))
     }
 
+    /// The name of the file; with its folder when another open document has the same name (two
+    /// versions of a file often do).
     fn compare_name(&self, id: DocId) -> String {
-        self.tab_of_doc(id)
-            .and_then(|i| self.tabs[i].path.file_name())
+        let Some(path) = self.tab_of_doc(id).map(|i| &self.tabs[i].path) else {
+            return String::new();
+        };
+        let name = path
+            .file_name()
             .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let shared = self
+            .tabs
+            .iter()
+            .filter(|t| t.path.file_name() == path.file_name())
+            .count()
+            > 1;
+        match path.parent() {
+            Some(folder) if shared => format!("{name} ({})", folder.display()),
+            _ => name,
+        }
     }
 
     /// A document was edited or closed since the result was made.
@@ -632,12 +647,12 @@ fn row_job(
         job.append(&format!("{label} ({words}) "), 0.0, format(strong, false));
     }
     let (red, green) = (kind_colors(Kind::Removed).0, kind_colors(Kind::Added).0);
-    let old = report::shorten(&cmp.text_of(change, Side::Older), 70);
+    let old = cmp.text_of(change, Side::Older, 70);
     if !old.is_empty() {
         job.append(&old, 0.0, format(red, true));
         job.append(" ", 0.0, format(red, false));
     }
-    let new = report::shorten(&cmp.text_of(change, Side::Newer), 70);
+    let new = cmp.text_of(change, Side::Newer, 70);
     job.append(&new, 0.0, format(green, false));
     job
 }

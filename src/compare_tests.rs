@@ -71,7 +71,7 @@ fn text_that_reflows_over_a_page_break_is_equal() {
         &["one two NEW three four five", "six seven eight nine ten"],
     );
     assert_eq!(kinds(&c), [Kind::Added]);
-    assert_eq!(c.text_of(&c.changes[0], Side::Newer), "NEW");
+    assert_eq!(c.text_of(&c.changes[0], Side::Newer, 600), "NEW");
     // Equal documents with other page breaks: nothing at all.
     let c = run(&["a b c d e f", "g h i j"], &["a b c", "d e f g h i j"]);
     assert!(c.changes.is_empty());
@@ -123,8 +123,14 @@ fn near_changes_are_one_entry_far_ones_are_two() {
     let old = ["a b c d e f g h i j k l m n o p"];
     let near = run(&old, &["a b X d e Y g h i j k l m n o p"]);
     assert_eq!(kinds(&near), [Kind::Changed]);
-    assert_eq!(near.text_of(&near.changes[0], Side::Older), "c d e f");
-    assert_eq!(near.text_of(&near.changes[0], Side::Newer), "X d e Y");
+    assert_eq!(near.text_of(&near.changes[0], Side::Older, 600), "c d e f");
+    assert_eq!(near.text_of(&near.changes[0], Side::Newer, 600), "X d e Y");
+    // Cut after so many letters, never by a byte; exactly as long as allowed is not cut.
+    assert_eq!(near.text_of(&near.changes[0], Side::Newer, 7), "X d e Y");
+    assert_eq!(
+        near.text_of(&near.changes[0], Side::Newer, 3),
+        "X d\u{2026}"
+    );
     let far = run(&old, &["a b X d e f Y h i j k l m n o p"]);
     assert_eq!(kinds(&far), [Kind::Changed, Kind::Changed]);
 }
@@ -284,8 +290,8 @@ fn a_contract_and_its_copy_with_three_edits_and_a_new_page() {
             .iter()
             .map(|ch| (
                 ch.kind,
-                c.text_of(ch, Side::Older),
-                c.text_of(ch, Side::Newer)
+                c.text_of(ch, Side::Older, 600),
+                c.text_of(ch, Side::Newer, 600)
             ))
             .collect::<Vec<_>>()
     );

@@ -1,5 +1,5 @@
 //! The report of Compare Documents (#124) as plain text or as one HTML file, and the short texts
-//! the window shares with it (summary, pages of an entry, shortened words). Pure.
+//! the window shares with it (summary, pages of an entry). Pure.
 
 use crate::compare::{Change, Comparison, Kind, Side};
 use crate::t;
@@ -75,16 +75,6 @@ pub fn pages_text(change: &Change) -> String {
     }
 }
 
-/// The text cut to `max` characters with an ellipsis.
-pub fn shorten(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_owned();
-    }
-    let mut out: String = text.chars().take(max).collect();
-    out.push('…');
-    out
-}
-
 /// A few equal words before and after an entry (taken from the document the entry is mostly about).
 fn context(c: &Comparison, change: &Change) -> (String, String) {
     if matches!(change.kind, Kind::PagesAdded | Kind::PagesRemoved) {
@@ -145,8 +135,8 @@ pub fn text_report(c: &Comparison, older: &str, newer: &str) -> String {
         if !before.is_empty() || !after.is_empty() {
             out.push_str(&format!("   … {before} | {after} …\n"));
         }
-        let old = shorten(&c.text_of(change, Side::Older), MAX_CHARS);
-        let new = shorten(&c.text_of(change, Side::Newer), MAX_CHARS);
+        let old = c.text_of(change, Side::Older, MAX_CHARS);
+        let new = c.text_of(change, Side::Newer, MAX_CHARS);
         if !old.is_empty() {
             out.push_str(&format!("   - {old}\n"));
         }
@@ -196,7 +186,7 @@ pub fn html_report(c: &Comparison, older: &str, newer: &str) -> String {
     for (n, change) in c.changes.iter().enumerate() {
         let (before, after) = context(c, change);
         let side = |side: Side, tag: &str| {
-            let text = shorten(&c.text_of(change, side), MAX_CHARS);
+            let text = c.text_of(change, side, MAX_CHARS);
             let body = if text.is_empty() {
                 String::new()
             } else {

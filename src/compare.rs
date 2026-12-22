@@ -564,14 +564,24 @@ impl Comparison {
         }
     }
 
-    /// The words of one side of a change as text (empty for an empty side).
-    pub fn text_of(&self, change: &Change, side: Side) -> String {
-        let words: Vec<&str> = self
-            .words_of(change, side)
-            .iter()
-            .map(|w| w.text.as_str())
-            .collect();
-        words.join(" ")
+    /// The words of one side of a change as text (empty for an empty side), cut to `max` letters
+    /// with an ellipsis. Only the words needed are looked at: a change can be a whole document and
+    /// the list asks in every frame.
+    pub fn text_of(&self, change: &Change, side: Side, max: usize) -> String {
+        let mut out = String::new();
+        let mut letters = 0;
+        for word in self.words_of(change, side) {
+            let space = (letters > 0).then_some(' ');
+            for ch in space.into_iter().chain(word.text.chars()) {
+                if letters == max {
+                    out.push('…');
+                    return out;
+                }
+                out.push(ch);
+                letters += 1;
+            }
+        }
+        out
     }
 
     pub fn counts(&self) -> Counts {
