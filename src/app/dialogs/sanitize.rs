@@ -9,7 +9,7 @@ use crate::app::comment_files::CopyOutput;
 use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::*;
 use crate::editing::Phase as Session;
-use crate::pdf::edit::{self, Found, Item, Items, Security};
+use crate::pdf::edit::{self, Blocked, Found, HiddenReason, Item, Items, Security};
 use crate::pdf::protocol::CancelToken;
 
 /// The thread that reads the document; dropping it stops the wait for the worker.
@@ -61,6 +61,36 @@ fn names(item: Item) -> (&'static str, &'static str) {
         Item::Links => ("sanitize.item.links", "sanitize.hint.links"),
         Item::Thumbnails => ("sanitize.item.thumbnails", "sanitize.hint.thumbnails"),
         Item::Bookmarks => ("sanitize.item.bookmarks", "sanitize.hint.bookmarks"),
+        Item::HiddenLayers => ("sanitize.item.layers", "sanitize.hint.layers"),
+        Item::HiddenText => ("sanitize.item.text", "sanitize.hint.text"),
+    }
+}
+
+/// Why something hidden cannot be removed, and where.
+pub(in crate::app) fn blocked_text(blocked: &Blocked) -> String {
+    let reasons: Vec<String> = blocked
+        .reasons
+        .iter()
+        .map(|reason| match reason {
+            HiddenReason::Unreadable => t!("sanitize.blocked.unreadable"),
+            HiddenReason::Unusual => t!("sanitize.blocked.unusual"),
+            HiddenReason::Layer => t!("sanitize.blocked.layer"),
+            HiddenReason::Position => t!("sanitize.blocked.position"),
+            HiddenReason::ClipText => t!("sanitize.blocked.clip"),
+            HiddenReason::Differs => t!("sanitize.blocked.differs"),
+            HiddenReason::Limit => t!("sanitize.blocked.limit"),
+            HiddenReason::Left => t!("sanitize.blocked.left"),
+        })
+        .collect();
+    let reasons = reasons.join("; ");
+    if blocked.pages.is_empty() {
+        t!("sanitize.blocked", reason = reasons)
+    } else {
+        t!(
+            "sanitize.blocked.pages",
+            pages = blocked.page_list(),
+            reason = reasons
+        )
     }
 }
 
@@ -93,8 +123,8 @@ impl App {
         let native = self.cfg.separate_windows && !ctx.embed_viewports();
         let spec = ToolSpec {
             title: t!("sanitize.title"),
-            default_size: [560.0, 560.0],
-            min_size: [420.0, 380.0],
+            default_size: [600.0, 660.0],
+            min_size: [440.0, 460.0],
             on_top: false,
         };
         let mut window = std::mem::replace(&mut self.sanitize_win, ToolWindow::new("sanitize"));
@@ -162,6 +192,12 @@ impl App {
                         dlg.items = found.suggested();
                         dlg.chosen = true;
                     }
+                    // What was checked before may not be possible any more.
+                    for item in Item::ALL {
+                        if found.blocked(item).is_some() {
+                            dlg.items.set(item, false);
+                        }
+                    }
                     dlg.phase = Phase::Ready(found);
                 }
                 Ok(Err(e)) => dlg.phase = Phase::Failed(t!("sanitize.err", error = e)),
@@ -213,29 +249,16 @@ fn sanitize_ui(ui: &mut egui::Ui, dlg: &mut SanitizeDialog) -> Option<Request> {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
         Phase::Ready(found) => {
-            egui::Grid::new("sanitize_grid")
-                .num_columns(2)
-                .spacing([14.0, 8.0])
-                .show(ui, |ui| {
-                    for item in Item::ALL {
-                        let (label, hint) = names(item);
-                        let count = found.count(item);
-                        let mut on = dlg.items.contains(item);
-                        let changed = ui
-                            .add_enabled(count > 0, egui::Checkbox::new(&mut on, t!(label)))
-                            .on_hover_text(t!(hint))
-                            .changed();
-                        if changed {
-                            dlg.items.set(item, on);
-                        }
-                        ui.label(if count > 0 {
-                            t!("sanitize.found", count = count)
-                        } else {
-                            t!("sanitize.none")
-                        });
-                        ui.end_row();
-                    }
-                });
+            // The reason why something cannot be removed may be long; the buttons stay in sight.
+            let height = (ui.available_height() - 150.0).max(120.0);
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                .auto_shrink([false, true])
+                .show(ui, |ui| items_grid(ui, found, &mut dlg.items));
+            if found.count(Item::HiddenText) > 0 {
+                ui.add_space(4.0);
+                ui.label(egui::RichText::new(t!("sanitize.text_note")).weak());
+            }
             ui.add_space(8.0);
             ui.label(if found.previous_revisions > 0 {
                 t!("sanitize.revisions", count = found.previous_revisions)
@@ -262,4 +285,40 @@ fn sanitize_ui(ui: &mut egui::Ui, dlg: &mut SanitizeDialog) -> Option<Request> {
         });
     });
     request
+}
+
+/// A row for every item: what the file has of it, or why it cannot be removed.
+fn items_grid(ui: &mut egui::Ui, found: &Found, items: &mut Items) {
+    egui::Grid::new("sanitize_grid")
+        .num_columns(2)
+        .spacing([14.0, 8.0])
+        .show(ui, |ui| {
+            for item in Item::ALL {
+                let (label, hint) = names(item);
+                let count = found.count(item);
+                let blocked = found.blocked(item);
+                let mut on = items.contains(item);
+                let changed = ui
+                    .add_enabled(
+                        count > 0 && blocked.is_none(),
+                        egui::Checkbox::new(&mut on, t!(label)),
+                    )
+                    .on_hover_text(t!(hint))
+                    .on_disabled_hover_text(t!(hint))
+                    .changed();
+                if changed {
+                    items.set(item, on);
+                }
+                if let Some(blocked) = blocked {
+                    let text = egui::RichText::new(blocked_text(blocked));
+                    let text = text.color(ui.visuals().warn_fg_color);
+                    ui.add(egui::Label::new(text).wrap());
+                } else if count > 0 {
+                    ui.label(t!("sanitize.found", count = count));
+                } else {
+                    ui.label(t!("sanitize.none"));
+                }
+                ui.end_row();
+            }
+        });
 }

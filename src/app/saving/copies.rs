@@ -285,6 +285,12 @@ impl App {
                     t!("flatten.form.no_refresh", count = count)
                 }
                 Err(CopyFailure::Clean(EditError::Damaged)) => t!("copy.error.damaged"),
+                Err(CopyFailure::Clean(EditError::Hidden(blocked))) => {
+                    t!(
+                        "sanitize.err.hidden",
+                        reason = dialogs::blocked_text(&blocked)
+                    )
+                }
                 Err(CopyFailure::Clean(EditError::Changed)) => t!("save.error.changed"),
                 Err(CopyFailure::Clean(error)) => t!("copy.error", error = format!("{error:?}")),
                 Err(CopyFailure::Save(error)) => failure(&error),

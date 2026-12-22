@@ -96,13 +96,13 @@ fn is_hit(doc: &Document, dict: &Dictionary, rotate: i64, areas: &[Rect]) -> boo
 }
 
 /// The form fields of a document.
-struct Fields {
+pub struct Fields {
     /// What lists something in its `/Kids`: a widget need not say itself where it belongs.
     above: HashMap<ObjectId, ObjectId>,
 }
 
 impl Fields {
-    fn read(doc: &Document) -> Self {
+    pub fn read(doc: &Document) -> Self {
         let mut above = HashMap::new();
         for (&id, object) in &doc.objects {
             // The page tree has a `/Count`.
@@ -302,7 +302,7 @@ pub fn find(doc: &Document, pages: &[ObjectId], areas: &HashMap<ObjectId, Vec<Re
 }
 
 /// The groups of fields that have nothing left below them.
-fn empty_parents(
+pub fn empty_parents(
     doc: &Document,
     tree: &Fields,
     fields: &HashSet<ObjectId>,

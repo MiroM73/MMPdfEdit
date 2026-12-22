@@ -61,7 +61,7 @@ pub(in crate::app) use redact_apply::RedactApply;
 pub(in crate::app) use redact_search::RedactSearch;
 pub(in crate::app) use replace::ReplaceDialog;
 pub(in crate::app) use report::ReportDialog;
-pub(in crate::app) use sanitize::SanitizeDialog;
+pub(in crate::app) use sanitize::{SanitizeDialog, blocked_text};
 pub(in crate::app) use scan::ScanDialog;
 pub(in crate::app) use security::SecurityDialog;
 pub(in crate::app) use shortcuts::ShortcutsDialog;

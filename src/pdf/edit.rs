@@ -37,6 +37,7 @@ mod design;
 mod duplicate;
 mod fields;
 mod flatten_comments;
+mod hidden;
 mod import;
 mod info;
 mod labels;
@@ -84,6 +85,7 @@ pub use clean::{Flatten, rewrite, rewrite_flattened_with};
 pub use crop::CropRect;
 #[allow(unused_imports)] // the tools of step 2 of #122
 pub use design::MIN_FIELD;
+pub use hidden::{Blocked, Reason as HiddenReason};
 pub use import::{ImportSet, Source};
 pub use info::decode_text as label_text;
 use labels::LabelSet;
@@ -918,6 +920,22 @@ mod optimise_tests;
 #[cfg(test)]
 #[path = "edit_sanitize_tests.rs"]
 mod sanitize_tests;
+
+#[cfg(test)]
+#[path = "edit_hidden_tests.rs"]
+mod hidden_tests;
+
+#[cfg(test)]
+#[path = "edit_hidden_more_tests.rs"]
+mod hidden_more_tests;
+
+#[cfg(test)]
+#[path = "edit_hidden_around_tests.rs"]
+mod hidden_around_tests;
+
+#[cfg(test)]
+#[path = "edit_hidden_fuzz_tests.rs"]
+mod hidden_fuzz_tests;
 
 #[cfg(test)]
 #[path = "edit_sign_tests.rs"]

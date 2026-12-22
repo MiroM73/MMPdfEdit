@@ -6,15 +6,17 @@
 //! the survey strips a copy of everything and counts what it removed, so the number shown next to an
 //! item is what the item removes.
 //!
-//! What this does **not** do (told in the documentation): content hidden in an optional content
-//! group that is switched off stays (removing it needs content-stream work like redaction), and
-//! invisible text (a recognised scan) is not touched.
+//! Hidden layers and hidden text (#184) are in the content of the pages: `hidden/` removes them, from the
+//! whole document at once and before the other items. They may be *blocked*: what cannot be taken out
+//! for certain is an error with the pages, not a file. [`sanitize`] reads what it wrote again and looks
+//! for both once more. [`strip`] is about the other items only.
 
 use std::collections::HashSet;
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::clean::{Cleaned, count_signatures, write_document};
+use super::hidden::{self, Blocked, Reason};
 use super::security::{Security, authorise};
 use super::{EditError, read_document};
 use crate::pdf::edit_parse::{get, resolve};
@@ -44,10 +46,14 @@ pub enum Item {
     Thumbnails,
     /// The bookmarks.
     Bookmarks,
+    /// The content of layers that are switched off, and their names.
+    HiddenLayers,
+    /// Text that is neither filled nor stroked, as the search layer of a scan.
+    HiddenText,
 }
 
 impl Item {
-    pub const ALL: [Item; 8] = [
+    pub const ALL: [Item; 10] = [
         Item::Metadata,
         Item::Attachments,
         Item::Comments,
@@ -56,6 +62,8 @@ impl Item {
         Item::Links,
         Item::Thumbnails,
         Item::Bookmarks,
+        Item::HiddenLayers,
+        Item::HiddenText,
     ];
 
     const fn bit(self) -> u16 {
@@ -63,9 +71,13 @@ impl Item {
     }
 
     /// Whether the window has it checked when something of it was found: what only makes the
-    /// document less interactive (links, form fields, bookmarks) is the owner's own choice.
+    /// document less interactive (links, form fields, bookmarks) is the owner's own choice, and so
+    /// is the text that makes a scan searchable.
     pub fn default_on(self) -> bool {
-        !matches!(self, Item::Forms | Item::Links | Item::Bookmarks)
+        !matches!(
+            self,
+            Item::Forms | Item::Links | Item::Bookmarks | Item::HiddenText
+        )
     }
 }
 
@@ -99,6 +111,9 @@ impl Items {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Found {
     counts: [usize; Item::ALL.len()],
+    /// Hidden layers and hidden text that cannot be removed.
+    blocked_layers: Option<Blocked>,
+    blocked_text: Option<Blocked>,
     /// Older revisions that are in the bytes (a normal Save of a changed file appends one).
     pub previous_revisions: usize,
 }
@@ -106,6 +121,15 @@ pub struct Found {
 impl Found {
     pub fn count(&self, item: Item) -> usize {
         self.counts[item as usize]
+    }
+
+    /// Why an item cannot be removed from this file, although it may have something of it.
+    pub fn blocked(&self, item: Item) -> Option<&Blocked> {
+        match item {
+            Item::HiddenLayers => self.blocked_layers.as_ref(),
+            Item::HiddenText => self.blocked_text.as_ref(),
+            _ => None,
+        }
     }
 
     fn add(&mut self, item: Item, count: usize) {
@@ -128,7 +152,17 @@ pub fn survey(bytes: &[u8], password: Option<&str>) -> Result<Found, EditError> 
     if damaged {
         return Err(EditError::Damaged);
     }
+    let layers = hidden::strip(&doc, true, false).map(|done| done.layers);
+    let text = hidden::strip(&doc, false, true).map(|done| done.runs);
     let mut found = strip(&mut doc, Items::all());
+    match layers {
+        Ok(count) => found.add(Item::HiddenLayers, count),
+        Err(blocked) => found.blocked_layers = Some(blocked),
+    }
+    match text {
+        Ok(count) => found.add(Item::HiddenText, count),
+        Err(blocked) => found.blocked_text = Some(blocked),
+    }
     found.previous_revisions = revisions(bytes);
     Ok(found)
 }
@@ -147,13 +181,38 @@ pub fn sanitize(
         return Err(EditError::Damaged);
     }
     let signatures = count_signatures(&doc);
+    let (layers, text) = (
+        items.contains(Item::HiddenLayers),
+        items.contains(Item::HiddenText),
+    );
+    let without = hidden::strip(&doc, layers, text).map_err(EditError::Hidden)?;
+    if let Some(new) = without.doc {
+        doc = new;
+    }
     strip(&mut doc, items);
     let bytes = write_document(doc, None, security, false)?;
+    if layers || text {
+        let password = match security {
+            Security::Keep => password,
+            Security::Change(change) => change.new.as_ref().map(|new| new.open.as_str()),
+        };
+        check(&bytes, password, layers, text)?;
+    }
     Ok(Cleaned {
         bytes,
         signatures,
         ocr_skipped: 0,
     })
+}
+
+/// Reads a written file again: something hidden that is still in it makes it no result.
+fn check(bytes: &[u8], password: Option<&str>, layers: bool, text: bool) -> Result<(), EditError> {
+    let (doc, _) = read_document(bytes, password)?;
+    let left = hidden::strip(&doc, layers, text).map_err(EditError::Hidden)?;
+    if left.layers > 0 || left.runs > 0 {
+        return Err(EditError::Hidden(Blocked::because(Reason::Left)));
+    }
+    Ok(())
 }
 
 /// How many revisions came before the last one: the sections that end with `startxref`. A
@@ -166,7 +225,8 @@ fn revisions(bytes: &[u8]) -> usize {
     sections.saturating_sub(1 + usize::from(linearized))
 }
 
-/// Removes the `items` from the loaded document and counts what went.
+/// Removes the `items` from the loaded document and counts what went. Not what is hidden in the
+/// content of the pages (`hidden/`).
 pub(super) fn strip(doc: &mut Document, items: Items) -> Found {
     let mut found = Found::default();
     let scripts = script_objects(doc);

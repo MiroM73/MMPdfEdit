@@ -40,7 +40,12 @@ pub fn resources_of(doc: &Document, holder: ObjectId) -> Option<&Dictionary> {
     None
 }
 
-fn look_up<'a>(doc: &'a Document, holder: ObjectId, kind: &str, name: &[u8]) -> Option<&'a Object> {
+pub fn look_up<'a>(
+    doc: &'a Document,
+    holder: ObjectId,
+    kind: &str,
+    name: &[u8],
+) -> Option<&'a Object> {
     let entries = get(doc, resources_of(doc, holder)?, kind.as_bytes())?;
     entries.as_dict().ok()?.get(name).ok()
 }

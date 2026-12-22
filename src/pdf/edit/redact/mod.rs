@@ -23,20 +23,20 @@
 //! | `raster.rs` | a page that becomes a picture |
 //! | `drawn.rs`, `live.rs` | what a page, a form or an annotation draws, and what has to stay |
 
-mod annots;
+pub(super) mod annots;
 pub(super) mod decode;
-mod drawn;
-mod fonts;
+pub(super) mod drawn;
+pub(super) mod fonts;
 mod geom;
 pub(super) mod images;
-mod inline;
-mod lexer;
+pub(super) mod inline;
+pub(super) mod lexer;
 mod live;
 mod paths;
-mod prepare;
+pub(super) mod prepare;
 mod raster;
 mod strokes;
-mod structure;
+pub(super) mod structure;
 mod text;
 mod walk;
 
@@ -535,7 +535,7 @@ fn with_areas(content: &[u8], areas: &[Rect]) -> Vec<u8> {
 }
 
 /// The content streams of a page.
-fn contents(doc: &Document, page: &Dictionary) -> Vec<ObjectId> {
+pub(super) fn contents(doc: &Document, page: &Dictionary) -> Vec<ObjectId> {
     let Ok(entry) = page.get(b"Contents") else {
         return Vec::new();
     };

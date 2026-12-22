@@ -80,6 +80,8 @@ pub enum EditError {
     Unchanged,
     /// These pages (0-based) cannot be redacted as they are: a picture of each is needed (#108).
     NeedsPicture(Vec<usize>),
+    /// What is hidden in the file cannot be taken out of it for certain (#184).
+    Hidden(super::hidden::Blocked),
     /// A mark for redaction on this page (0-based) has no area (#108).
     EmptyMark(usize),
     /// A print job is using the document.
@@ -132,6 +134,13 @@ impl fmt::Display for EditError {
             Self::NeedsPicture(pages) => {
                 let pages: Vec<String> = pages.iter().map(|p| (p + 1).to_string()).collect();
                 write!(f, "a picture is needed of page {}", pages.join(", "))
+            }
+            Self::Hidden(blocked) => {
+                f.write_str("the hidden content cannot be removed for certain")?;
+                if !blocked.pages.is_empty() {
+                    write!(f, " (page {})", blocked.page_list())?;
+                }
+                write!(f, ": {:?}", blocked.reasons)
             }
             Self::EmptyMark(page) => {
                 write!(f, "a redaction mark on page {} has no area", page + 1)

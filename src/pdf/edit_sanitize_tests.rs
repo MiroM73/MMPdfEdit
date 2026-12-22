@@ -71,13 +71,20 @@ fn full() -> Document {
         "BitsPerComponent" => 8 },
         b"THUMB-DATA".to_vec(),
     ));
-    let content = doc.add_object(packed("BT /F1 24 Tf 20 100 Td (BODY-TEXT) Tj ET"));
+    let layer = doc.add_object(dictionary! { "Type" => "OCG", "Name" => text("LAYER-NAME") });
+    let content = doc.add_object(packed(
+        "BT /F1 24 Tf 20 100 Td (BODY-TEXT) Tj ET /OC /L1 BDC BT /F1 9 Tf (LAYER-TEXT) Tj ET EMC \
+         BT 3 Tr /F1 9 Tf (INVISIBLE-TEXT) Tj ET",
+    ));
     doc.objects.insert(
         page,
         dictionary! {
             "Type" => "Page", "Parent" => root, "Contents" => content,
             "MediaBox" => boxed(0, 0, 300, 200),
-            "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+            "Resources" => dictionary! {
+                "Font" => dictionary! { "F1" => font },
+                "Properties" => dictionary! { "L1" => layer },
+            },
             "Annots" => vec![comment.into(), popup.into(), link.into(), widget.into(),
                 attachment.into()],
             "Thumb" => thumb,
@@ -107,6 +114,10 @@ fn full() -> Document {
     };
     let catalog = doc.add_object(dictionary! {
         "Type" => "Catalog", "Pages" => root, "Outlines" => outlines, "AcroForm" => form,
+        "OCProperties" => dictionary! {
+            "OCGs" => vec![Object::Reference(layer)],
+            "D" => dictionary! { "OFF" => vec![Object::Reference(layer)] },
+        },
         "PageMode" => "UseOutlines", "Metadata" => xmp, "OpenAction" => script("JS-OPEN"),
         "Names" => dictionary! {
             "EmbeddedFiles" => dictionary! { "Names" => vec![text("one"), attached.into()] },
@@ -135,6 +146,8 @@ fn secrets(item: Item) -> &'static [&'static str] {
         Item::Links => &["LINK-URL"],
         Item::Thumbnails => &["THUMB-DATA"],
         Item::Bookmarks => &["BOOKMARK-TITLE"],
+        Item::HiddenLayers => &["LAYER-NAME", "LAYER-TEXT"],
+        Item::HiddenText => &["INVISIBLE-TEXT"],
     }
 }
 
@@ -205,11 +218,14 @@ fn the_fixture_has_every_secret_and_every_item_is_found() {
         assert_eq!(found.count(Item::Links), 1, "{kind}");
         assert_eq!(found.count(Item::Thumbnails), 1, "{kind}");
         assert_eq!(found.count(Item::Bookmarks), 1, "{kind}");
+        assert_eq!(found.count(Item::HiddenLayers), 1, "{kind}");
+        assert_eq!(found.count(Item::HiddenText), 1, "{kind}");
         // Links, fields and bookmarks change how the document works: not checked by themselves.
         let suggested = found.suggested();
         assert!(suggested.contains(Item::Metadata) && suggested.contains(Item::Scripts));
         assert!(!suggested.contains(Item::Links) && !suggested.contains(Item::Forms));
         assert!(!suggested.contains(Item::Bookmarks));
+        assert!(suggested.contains(Item::HiddenLayers) && !suggested.contains(Item::HiddenText));
     }
 }
 
@@ -508,7 +524,14 @@ fn real_files_keep_their_pages() {
             println!("{name}: not read by the survey");
             continue;
         };
-        let cleaned = match sanitize(&bytes, None, Items::all(), &Security::Keep) {
+        let mut items = Items::all();
+        for item in Item::ALL {
+            if let Some(blocked) = found.blocked(item) {
+                println!("{name}: {item:?} cannot be removed: {blocked:?}");
+                items.set(item, false);
+            }
+        }
+        let cleaned = match sanitize(&bytes, None, items, &Security::Keep) {
             Ok(done) => done.bytes,
             Err(e) => {
                 println!("{name}: not sanitized: {e}");
@@ -524,7 +547,10 @@ fn real_files_keep_their_pages() {
             let text = page.text().ok()?.all();
             Some(text)
         };
-        assert_eq!(first(&before), first(&after), "{name}: the text of page 1");
+        // Hidden text is a part of what PDFium reads.
+        if found.count(Item::HiddenLayers) + found.count(Item::HiddenText) == 0 {
+            assert_eq!(first(&before), first(&after), "{name}: the text of page 1");
+        }
         let again = survey(&cleaned, None).unwrap();
         for item in Item::ALL {
             assert_eq!(again.count(item), 0, "{name}: {item:?} is still there");

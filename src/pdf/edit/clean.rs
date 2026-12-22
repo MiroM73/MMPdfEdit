@@ -359,7 +359,7 @@ fn keep_labels(doc: &mut Document, keep: &[usize]) {
 
 /// The pages that are not among `pages` and the annotations that no page of `pages` shows: nothing
 /// may keep pointing at them, or what they hold would stay in the file.
-fn dead_objects(doc: &Document, pages: &[ObjectId]) -> HashSet<ObjectId> {
+pub(super) fn dead_objects(doc: &Document, pages: &[ObjectId]) -> HashSet<ObjectId> {
     let mut shown = HashSet::new();
     for &page in pages {
         let Ok(dict) = doc.get_dictionary(page) else {
