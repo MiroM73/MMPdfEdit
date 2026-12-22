@@ -13,6 +13,13 @@ mod compare;
 mod compare_comments;
 mod compare_diff;
 mod compare_report;
+mod compare_visual;
+mod compare_visual_align;
+mod compare_visual_diff;
+mod compare_visual_model;
+mod compare_visual_pages;
+#[cfg(test)]
+mod compare_visual_synth;
 mod config;
 mod console;
 mod cropbox;

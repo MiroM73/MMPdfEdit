@@ -17,7 +17,10 @@ use crate::pdf::protocol::CancelToken;
 use crate::pdf::text::PageText;
 use crate::save::{self, Content};
 
+mod running;
 mod writing;
+
+use running::{Finished, Running};
 
 type Marks = Arc<BTreeMap<usize, Vec<Mark>>>;
 
@@ -29,33 +32,6 @@ type Source = (DocId, u64, Vec<Option<(f32, f32)>>);
 pub(in crate::app) struct Overlay {
     marks: Marks,
     selected: Option<usize>,
-}
-
-/// How far the reading is (pages of both documents).
-#[derive(Default)]
-struct Progress {
-    done: AtomicUsize,
-    total: AtomicUsize,
-}
-
-/// What the thread hands back.
-struct Finished {
-    cmp: Comparison,
-    marks: [BTreeMap<usize, Vec<Mark>>; 2],
-}
-
-/// The thread that reads and compares; dropping it cancels it.
-struct Running {
-    result: Receiver<Result<Finished, CompareError>>,
-    cancel: CancelToken,
-    progress: Arc<Progress>,
-    ids: [(DocId, u64); 2],
-}
-
-impl Drop for Running {
-    fn drop(&mut self) {
-        self.cancel.cancel();
-    }
 }
 
 /// A result, and the documents (with their `DocEdit::revision`) it is about.
@@ -285,9 +261,12 @@ impl App {
         let (stale, copy_denied, comment_denied) = match &self.compare_dlg.phase {
             Phase::Done(done) => (
                 self.compare_stale(done),
-                done.ids
-                    .iter()
-                    .any(|(id, _)| self.compare_doc(*id).is_some_and(|d| d.copy_denied)),
+                // The look of the pages is no text of the documents: nothing is copied out.
+                done.cmp.visual.is_none()
+                    && done
+                        .ids
+                        .iter()
+                        .any(|(id, _)| self.compare_doc(*id).is_some_and(|d| d.copy_denied)),
                 self.compare_doc(done.ids[index(Side::Newer)].0)
                     .is_none_or(|d| !d.rights.may_annotate),
             ),
@@ -311,17 +290,22 @@ impl App {
         let before = state.clone();
         let mut dlg = std::mem::take(&mut self.compare_dlg);
         let mut leave_out = self.cfg.compare_leave_out_edges;
+        let mut visual = self.cfg.compare_visual;
         let mut request = None;
         window.show(ctx, native, &spec, &mut state, |ui| {
-            request = compare_ui(ui, &mut dlg, &view, &mut leave_out);
+            request = compare_ui(ui, &mut dlg, &view, &mut leave_out, &mut visual);
         });
         self.compare_win = window;
         self.compare_dlg = dlg;
-        if state != before || leave_out != self.cfg.compare_leave_out_edges {
+        if state != before
+            || leave_out != self.cfg.compare_leave_out_edges
+            || visual != self.cfg.compare_visual
+        {
             self.cfg_dirty = true;
         }
         self.cfg.compare_window = state;
         self.cfg.compare_leave_out_edges = leave_out;
+        self.cfg.compare_visual = visual;
         match request {
             Some(Request::Compare) => self.compare_dlg.phase = Phase::Waiting,
             Some(Request::Cancel) => {
@@ -391,10 +375,11 @@ impl App {
                 Err(error) => self.compare_dlg.phase = Phase::Failed(error),
                 Ok(None) => ctx.request_repaint_after(Duration::from_millis(100)),
                 Ok(Some(inputs)) => {
-                    self.compare_dlg.phase = match self.start_compare(ctx, inputs) {
-                        Ok(running) => Phase::Running(running),
-                        Err(e) => Phase::Failed(t!("compare.err", error = e)),
-                    };
+                    self.compare_dlg.phase =
+                        match self.start_compare(ctx, inputs, self.cfg.compare_visual) {
+                            Ok(running) => Phase::Running(running),
+                            Err(e) => Phase::Failed(t!("compare.err", error = e)),
+                        };
                 }
             },
             Phase::Running(running) => match running.result.try_recv() {
@@ -444,55 +429,6 @@ impl App {
         Ok(Some([of(a), of(b)]))
     }
 
-    fn start_compare(&self, ctx: &egui::Context, inputs: [Source; 2]) -> std::io::Result<Running> {
-        let engine = self.pdf.engine();
-        let leave_out = self.cfg.compare_leave_out_edges;
-        let cancel = CancelToken::default();
-        let progress = Arc::new(Progress::default());
-        let total: usize = inputs.iter().map(|i| i.2.len()).sum();
-        progress.total.store(total, Ordering::Relaxed);
-        let ids = [(inputs[0].0, inputs[0].1), (inputs[1].0, inputs[1].1)];
-        let (token, repaint, shown) = (cancel.clone(), ctx.clone(), progress.clone());
-        let (tx, result) = channel();
-        std::thread::Builder::new()
-            .name("compare".into())
-            .spawn(move || {
-                let read = |(id, _, sizes): &Source| {
-                    compare::read_words(
-                        sizes.len(),
-                        |p| sizes[p],
-                        |p| match engine.text(*id, p, &token) {
-                            Ok(text) => Ok(text),
-                            Err(PdfError::Cancelled) => Err(CompareError::Cancelled),
-                            Err(_) if token.is_cancelled() => Err(CompareError::Cancelled),
-                            // A page that cannot be read counts as a page without text.
-                            Err(_) => Ok(PageText::default()),
-                        },
-                        leave_out,
-                        |_| {
-                            shown.done.fetch_add(1, Ordering::Relaxed);
-                            repaint.request_repaint_after(Duration::from_millis(100));
-                        },
-                    )
-                };
-                let made = || -> Result<Finished, CompareError> {
-                    let older = read(&inputs[0])?;
-                    let newer = read(&inputs[1])?;
-                    let cmp = compare::compare(older, newer, leave_out, &|| token.is_cancelled())?;
-                    let marks = [cmp.marks(Side::Older), cmp.marks(Side::Newer)];
-                    Ok(Finished { cmp, marks })
-                };
-                let _ = tx.send(made());
-                repaint.request_repaint();
-            })?;
-        Ok(Running {
-            result,
-            cancel,
-            progress,
-            ids,
-        })
-    }
-
     fn finish_compare(&self, finished: Finished, ids: [(DocId, u64); 2]) -> Phase {
         let [older, newer] = finished.marks;
         Phase::Done(Box::new(Done {
@@ -516,7 +452,7 @@ impl App {
         let places: Vec<(DocId, GotoPlace)> = [Side::Older, Side::Newer]
             .into_iter()
             .map(|side| {
-                let (page, x, y) = match done.cmp.place(change, side) {
+                let (page, x, y) = match done.cmp.place_at(at, side) {
                     Some((page, r)) => (page, Some(r.x0), Some(r.y0)),
                     None => (done.cmp.pages_of(change, side).start, None, None),
                 };
@@ -629,10 +565,22 @@ fn row_job(
     };
     job.append(sign, 0.0, format(strong, false));
     job.append(" ", 0.0, format(strong, false));
+    let visual = cmp.visual.is_some();
     if matches!(change.kind, Kind::PagesAdded | Kind::PagesRemoved) {
-        let words = change.a.len() + change.b.len();
+        // Words of the pages in the text mode, the number of pages in the visual one.
+        let count = if !visual {
+            change.a.len() + change.b.len()
+        } else if change.kind == Kind::PagesAdded {
+            change.b_pages.len()
+        } else {
+            change.a_pages.len()
+        };
         let label = t!(report::kind_label(change.kind));
-        job.append(&format!("{label} ({words}) "), 0.0, format(strong, false));
+        job.append(&format!("{label} ({count}) "), 0.0, format(strong, false));
+    } else if visual {
+        let label = t!(report::change_label(cmp, change.kind));
+        job.append(&label, 0.0, format(strong, false));
+        return job;
     }
     let (red, green) = (kind_colors(Kind::Removed).0, kind_colors(Kind::Added).0);
     let old = cmp.text_of(change, Side::Older, 70);
@@ -675,12 +623,24 @@ fn compare_ui(
     dlg: &mut CompareDialog,
     view: &View,
     leave_out: &mut bool,
+    visual: &mut bool,
 ) -> Option<Request> {
     let mut request = None;
     let busy = matches!(dlg.phase, Phase::Waiting | Phase::Running(_));
     ui.add_enabled_ui(!busy, |ui| {
         pickers(ui, dlg, view, &mut request);
-        ui.checkbox(leave_out, t!("compare.leave_out_edges"));
+        ui.horizontal(|ui| {
+            ui.label(t!("compare.mode"));
+            ui.radio_value(visual, false, t!("compare.mode.text"));
+            ui.radio_value(visual, true, t!("compare.mode.visual"));
+        });
+        let edges = ui.add_enabled(
+            !*visual,
+            egui::Checkbox::new(leave_out, t!("compare.leave_out_edges")),
+        );
+        if *visual {
+            edges.on_disabled_hover_text(t!("compare.leave_out_edges.visual"));
+        }
     });
     ui.horizontal(|ui| {
         if busy {
@@ -696,11 +656,15 @@ fn compare_ui(
                     } else {
                         done as f32 / total as f32
                     };
-                    ui.add(egui::ProgressBar::new(part).text(t!(
-                        "compare.progress",
-                        done = done,
-                        total = total
-                    )));
+                    let text = if running.progress.visual {
+                        t!(
+                            "compare.progress_visual",
+                            percent = (part * 100.0).round() as u32
+                        )
+                    } else {
+                        t!("compare.progress", done = done, total = total)
+                    };
+                    ui.add(egui::ProgressBar::new(part).text(text));
                 }
                 _ => {
                     ui.spinner();

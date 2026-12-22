@@ -21,6 +21,16 @@ pub fn kind_label(kind: Kind) -> &'static str {
     }
 }
 
+/// The translation key of a kind in this comparison: what the pages look like has no words that
+/// changed, only an area (#201).
+pub fn change_label(c: &Comparison, kind: Kind) -> &'static str {
+    if c.visual.is_some() && kind == Kind::Changed {
+        "compare.kind.changed_area"
+    } else {
+        kind_label(kind)
+    }
+}
+
 /// `Changed: 3 · Pages added: 1`; "no differences" when there are none.
 pub fn summary(c: &Comparison) -> String {
     let n = c.counts();
@@ -33,22 +43,34 @@ pub fn summary(c: &Comparison) -> String {
     ]
     .into_iter()
     .filter(|(count, _)| *count > 0)
-    .map(|(count, kind)| format!("{}: {count}", t!(kind_label(kind))))
+    .map(|(count, kind)| format!("{}: {count}", t!(change_label(c, kind))))
     .collect();
     if parts.is_empty() {
-        t!("compare.same")
+        t!(if c.visual.is_some() {
+            "compare.same_visual"
+        } else {
+            "compare.same"
+        })
     } else {
         parts.join(" · ")
     }
 }
 
-/// The notes under the summary: pages that were not compared because they have no text.
+/// The notes under the summary: pages that were not compared because they have no text (or, in
+/// the visual mode, could not be drawn).
 pub fn notes(c: &Comparison) -> Vec<String> {
     let mut out = Vec::new();
     for (side, name) in [
         (Side::Older, "compare.older"),
         (Side::Newer, "compare.newer"),
     ] {
+        if let Some(visual) = &c.visual {
+            let pages = visual.unrendered[usize::from(side == Side::Newer)];
+            if pages > 0 {
+                out.push(t!("compare.unrendered", which = t!(name), count = pages));
+            }
+            continue;
+        }
         let pages = c.doc(side).empty_pages;
         if pages > 0 {
             out.push(t!("compare.empty_pages", which = t!(name), count = pages));
@@ -107,6 +129,13 @@ fn head(c: &Comparison, older: &str, newer: &str) -> Vec<(String, String)> {
     for note in notes(c) {
         lines.push((t!("compare.report.note"), note));
     }
+    if c.visual.is_some() {
+        lines.push((
+            t!("compare.report.options"),
+            t!("compare.report.options_visual"),
+        ));
+        return lines;
+    }
     let edges = if c.left_out_edges {
         t!("compare.report.edges_left_out")
     } else {
@@ -114,6 +143,31 @@ fn head(c: &Comparison, older: &str, newer: &str) -> Vec<(String, String)> {
     };
     lines.push((t!("compare.report.options"), edges));
     lines
+}
+
+/// Where an entry of a visual comparison is on each side: `x, y, width, height` in millimetres
+/// from the top left corner of the page, or "whole pages", or nothing for the side without it.
+pub fn places(c: &Comparison, n: usize) -> [String; 2] {
+    let mm = |points: f32| points * 25.4 / 72.0;
+    [Side::Older, Side::Newer].map(|side| {
+        let kind = c.changes[n].kind;
+        if matches!(
+            (kind, side),
+            (Kind::PagesAdded, Side::Newer) | (Kind::PagesRemoved, Side::Older)
+        ) {
+            return t!("compare.report.whole_pages");
+        }
+        match c.place_at(n, side) {
+            Some((_, r)) if !matches!(kind, Kind::PagesAdded | Kind::PagesRemoved) => t!(
+                "compare.report.place",
+                x = format!("{:.1}", mm(r.x0)),
+                y = format!("{:.1}", mm(r.y0)),
+                w = format!("{:.1}", mm(r.x1 - r.x0)),
+                h = format!("{:.1}", mm(r.y1 - r.y0))
+            ),
+            _ => String::new(),
+        }
+    })
 }
 
 /// The report as plain text (UTF-8, `\n` line ends).
@@ -127,10 +181,22 @@ pub fn text_report(c: &Comparison, older: &str, newer: &str) -> String {
         out.push_str(&format!(
             "{}. {} ({} {})\n",
             n + 1,
-            t!(kind_label(change.kind)),
+            t!(change_label(c, change.kind)),
             t!("compare.report.pages"),
             pages_text(change)
         ));
+        if c.visual.is_some() {
+            for (name, place) in [t!("compare.older"), t!("compare.newer")]
+                .iter()
+                .zip(places(c, n))
+            {
+                if !place.is_empty() {
+                    out.push_str(&format!("   {name}: {place}\n"));
+                }
+            }
+            out.push('\n');
+            continue;
+        }
         let (before, after) = context(c, change);
         if !before.is_empty() || !after.is_empty() {
             out.push_str(&format!("   … {before} | {after} …\n"));
@@ -184,6 +250,16 @@ pub fn html_report(c: &Comparison, older: &str, newer: &str) -> String {
     }
     out.push_str("</tr>\n");
     for (n, change) in c.changes.iter().enumerate() {
+        if c.visual.is_some() {
+            let [old, new] = places(c, n).map(|p| e(&p));
+            out.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{old}</td><td>{new}</td></tr>\n",
+                n + 1,
+                e(&pages_text(change)),
+                e(&t!(change_label(c, change.kind))),
+            ));
+            continue;
+        }
         let (before, after) = context(c, change);
         let side = |side: Side, tag: &str| {
             let text = c.text_of(change, side, MAX_CHARS);
@@ -207,7 +283,7 @@ pub fn html_report(c: &Comparison, older: &str, newer: &str) -> String {
             "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
             n + 1,
             e(&pages_text(change)),
-            e(&t!(kind_label(change.kind))),
+            e(&t!(change_label(c, change.kind))),
             side(Side::Older, "del"),
             side(Side::Newer, "ins"),
         ));

@@ -2,12 +2,14 @@
 //! page that was inserted is one run of added words and text that moved over a page break stays
 //! equal. This module holds the words of a page, the model of the result and what happens to the
 //! raw difference of `compare_diff.rs` (hyphens, the best place of an edit, whole pages, joining).
-//! Pure: the window and the thread that reads the pages are in `app/dialogs/compare.rs`.
+//! Pure: the window and the thread that reads the pages are in `app/dialogs/compare.rs`. The visual
+//! mode for scans (#201) gives the same result type, see `compare_visual.rs`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 
 use crate::compare_diff::{Edit, diff};
+pub use crate::compare_visual_model::Visual;
 use crate::pdf::text::{LINE_HYPHEN, PageText, TextDir, TextRect};
 use crate::textflow_edges::{PageData, page_data, running_rects};
 
@@ -271,6 +273,8 @@ pub struct Comparison {
     pub changes: Vec<Change>,
     /// Headers, footers and page numbers were left out.
     pub left_out_edges: bool,
+    /// Set when the pages were compared by their looks (#201); the words are then empty.
+    pub visual: Option<Visual>,
 }
 
 /// How many entries of each kind.
@@ -317,6 +321,7 @@ pub fn compare(
         newer,
         changes,
         left_out_edges,
+        visual: None,
     })
 }
 
@@ -644,6 +649,9 @@ impl Comparison {
 
     /// The marks of one side by page, the rectangles of neighbouring words on a line joined.
     pub fn marks(&self, side: Side) -> BTreeMap<usize, Vec<Mark>> {
+        if let Some(visual) = &self.visual {
+            return self.visual_marks(visual, side);
+        }
         let mut out: BTreeMap<usize, Vec<Mark>> = BTreeMap::new();
         for (n, change) in self.changes.iter().enumerate() {
             let words = self.words_of(change, side);

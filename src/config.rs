@@ -354,6 +354,8 @@ pub struct Config {
     /// are left out.
     pub compare_window: ToolWindowState,
     pub compare_leave_out_edges: bool,
+    /// Compare Documents compares the look of the pages (scans, #201), not the text.
+    pub compare_visual: bool,
     pub unlock_window: ToolWindowState,
     /// Export to Word (#121): its window and the format last used.
     pub word_window: ToolWindowState,
@@ -569,6 +571,7 @@ impl Default for Config {
             optimise_options: Default::default(),
             compare_window: ToolWindowState::default(),
             compare_leave_out_edges: true,
+            compare_visual: false,
             unlock_window: ToolWindowState::default(),
             word_window: ToolWindowState::default(),
             word_format: Default::default(),

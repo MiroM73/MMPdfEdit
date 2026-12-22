@@ -150,6 +150,49 @@ impl Engine {
         }
     }
 
+    /// A picture of the whole page of a document of the UI as it is shown now (all its changes),
+    /// `width` x `height` pixels, upright, no dark mode (#201: the visual comparison).
+    pub fn render(
+        &self,
+        doc: DocId,
+        page: usize,
+        size: (u32, u32),
+        cancel: &CancelToken,
+    ) -> Result<Bitmap, PdfError> {
+        let tile = super::Tile {
+            x: 0,
+            y: 0,
+            w: size.0,
+            h: size.1,
+        };
+        self.render_tile(doc, page, size, tile, Priority::Background, cancel)
+    }
+
+    fn render_tile(
+        &self,
+        doc: DocId,
+        page: usize,
+        (width, height): (u32, u32),
+        tile: super::Tile,
+        priority: Priority,
+        cancel: &CancelToken,
+    ) -> Result<Bitmap, PdfError> {
+        let spec = RenderSpec {
+            doc,
+            page,
+            width,
+            height,
+            tile,
+            dark: super::dark::Dark::Off,
+            revision: 0,
+            turn: crate::pageview::Turn::R0,
+        };
+        match self.ask(MemoryOp::Render(spec), priority, cancel)? {
+            MemoryAnswer::Picture(bitmap) => Ok(bitmap),
+            _ => Err(PdfError::NoSuchTarget),
+        }
+    }
+
     /// The bytes of a document of the UI, with every change that was sent before.
     pub fn snapshot(&self, doc: DocId, cancel: &CancelToken) -> Result<Snapshot, PdfError> {
         match self.ask(MemoryOp::Snapshot { doc }, Priority::High, cancel)? {
@@ -180,27 +223,12 @@ impl InMemory {
     pub fn render(
         &self,
         page: usize,
-        (width, height): (u32, u32),
+        size: (u32, u32),
         tile: super::Tile,
         cancel: &CancelToken,
     ) -> Result<Bitmap, PdfError> {
-        let spec = RenderSpec {
-            doc: self.doc,
-            page,
-            width,
-            height,
-            tile,
-            dark: super::dark::Dark::Off,
-            revision: 0,
-            turn: crate::pageview::Turn::R0,
-        };
-        match self
-            .engine
-            .ask(MemoryOp::Render(spec), Priority::Low, cancel)?
-        {
-            MemoryAnswer::Picture(bitmap) => Ok(bitmap),
-            _ => Err(PdfError::NoSuchTarget),
-        }
+        self.engine
+            .render_tile(self.doc, page, size, tile, Priority::Low, cancel)
     }
 }
 
