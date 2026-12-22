@@ -275,6 +275,7 @@ mod tests {
             default: Vec::new(),
             required: false,
             export: None,
+            design: Default::default(),
         })
     }
 

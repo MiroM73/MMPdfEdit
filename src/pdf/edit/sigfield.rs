@@ -130,7 +130,7 @@ fn has_value(doc: &Document, dict: &Dictionary) -> bool {
 
 /// What holds a field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Holder {
+pub(super) enum Holder {
     /// `/AcroForm /Fields`.
     Form,
     /// `/Kids` of this field node.
@@ -146,7 +146,7 @@ fn items(doc: &Document, value: Option<&Object>) -> Vec<Object> {
 }
 
 /// The dictionary of `/AcroForm`.
-fn acro_form(doc: &Document) -> Option<&Dictionary> {
+pub(super) fn acro_form(doc: &Document) -> Option<&Dictionary> {
     let value = catalog(doc)?.get(b"AcroForm").ok()?;
     match doc.dereference(value).ok()? {
         (_, Object::Dictionary(d)) => Some(d),
@@ -157,7 +157,7 @@ fn acro_form(doc: &Document) -> Option<&Dictionary> {
 /// For every object that the field tree lists: how many times and by whom. A node that two parents
 /// list is counted twice. `None` when the tree is not understood: too deep or large, or a node
 /// that is no reference.
-fn holders(doc: &Document) -> Option<HashMap<ObjectId, (usize, Holder)>> {
+pub(super) fn holders(doc: &Document) -> Option<HashMap<ObjectId, (usize, Holder)>> {
     let mut found: HashMap<ObjectId, (usize, Holder)> = HashMap::new();
     let mut seen = HashSet::new();
     let mut stack: Vec<(Object, Holder, usize)> = acro_form(doc)
@@ -248,26 +248,26 @@ pub(super) fn find(doc: &Document, pages: &[Page], bytes: &[u8]) -> Vec<Found> {
 
 /// Where the objects of the update are read from while it is built: what is written already (so
 /// that what others wrote is merged, never overwritten), else the base.
-struct Work<'a> {
-    prev: &'a Document,
-    update: &'a mut Document,
+pub(super) struct Work<'a> {
+    pub prev: &'a Document,
+    pub update: &'a mut Document,
 }
 
 /// A dictionary that holds an array.
 #[derive(Clone, Copy)]
-enum Owner {
+pub(super) enum Owner {
     /// An object.
     Object(ObjectId),
     /// The `/AcroForm` written directly into the catalog.
     InCatalog(ObjectId),
 }
 
-fn failed(what: &str) -> EditError {
+pub(super) fn failed(what: &str) -> EditError {
     EditError::Write(format!("the form cannot be changed: {what}"))
 }
 
 impl Work<'_> {
-    fn peek(&self, id: ObjectId) -> Option<&Object> {
+    pub(super) fn peek(&self, id: ObjectId) -> Option<&Object> {
         self.update
             .objects
             .get(&id)
@@ -288,7 +288,7 @@ impl Work<'_> {
     }
 
     /// The object to be changed: it is part of the update from now on.
-    fn load(&mut self, id: ObjectId) -> Option<&mut Object> {
+    pub(super) fn load(&mut self, id: ObjectId) -> Option<&mut Object> {
         let id = self.target(id)?;
         if !self.update.objects.contains_key(&id) {
             let object = self.prev.objects.get(&id)?.clone();
@@ -297,7 +297,7 @@ impl Work<'_> {
         self.update.objects.get_mut(&id)
     }
 
-    fn dict(&self, owner: Owner) -> Option<&Dictionary> {
+    pub(super) fn dict(&self, owner: Owner) -> Option<&Dictionary> {
         match owner {
             Owner::Object(id) => self.peek(self.target(id)?)?.as_dict().ok(),
             Owner::InCatalog(root) => self
@@ -311,7 +311,7 @@ impl Work<'_> {
         }
     }
 
-    fn dict_mut(&mut self, owner: Owner) -> Option<&mut Dictionary> {
+    pub(super) fn dict_mut(&mut self, owner: Owner) -> Option<&mut Dictionary> {
         match owner {
             Owner::Object(id) => self.load(id)?.as_dict_mut().ok(),
             Owner::InCatalog(root) => self
@@ -392,13 +392,15 @@ fn is_signature_node(doc: &Document, id: ObjectId) -> bool {
 }
 
 impl EditSession {
-    /// The widgets of the empty signature fields that were taken out (the entry is deleted).
-    pub(super) fn removed_signatures(&self) -> Vec<ObjectId> {
+    /// The widgets of the empty signature fields (#187) and of the form fields (#122) that were
+    /// taken out (the entry is deleted).
+    pub(super) fn removed_fields(&self) -> Vec<ObjectId> {
         self.entries
             .values()
             .filter(|e| e.current.is_none())
             .filter_map(|e| match e.original {
                 Some(Annot::EmptySignature(ref field)) => Some(field.id),
+                Some(Annot::Field(_)) => e.slot.as_ref()?.id,
                 _ => None,
             })
             .collect()
@@ -412,7 +414,7 @@ impl EditSession {
     /// wrote stay as they are. The field object itself is not written: it stays unreferenced.
     ///
     /// A field that cannot be taken out of the form is an error: the edit is not done half.
-    pub(super) fn cut_signature_fields(
+    pub(super) fn cut_fields(
         &self,
         update: &mut Document,
         removed: &[ObjectId],

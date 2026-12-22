@@ -10,6 +10,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use crate::pdf::annot::{Access, Annot, Choice, Field, FieldKind, PageGeometry};
 use crate::pdf::edit_parse::{HIDDEN, NO_VIEW, get, number, numbers, rectangle, text};
+use crate::pdf::field_design;
 
 /// How far the `/Parent` chain of a field is followed; a damaged file may contain a cycle.
 const MAX_DEPTH: usize = 32;
@@ -210,7 +211,7 @@ fn choices(doc: &Document, chain: &[&Dictionary]) -> Vec<Choice> {
 }
 
 /// Reads a widget annotation: its field and what may be done with it. `None` for what the program
-/// does not fill: push buttons, signatures, hidden widgets. `id` is the object of `dict`;
+/// does not know: signatures, hidden widgets. A push button is only looked at (and designed, #122). `id` is the object of `dict`;
 /// `fallback_group` names a field whose node has no object (a widget written directly into
 /// `/Annots`).
 pub fn widget(
@@ -266,28 +267,29 @@ pub fn widget(
         }
         b"Btn" => {
             if ff & PUSH_BUTTON != 0 {
-                return None;
-            }
-            let on = on_state(doc, dict).unwrap_or_else(|| "Yes".into());
-            let node = match parent_node(dict) {
-                Some(_) => chain.get(1).copied().unwrap_or(dict),
-                None => dict,
-            };
-            export = export_value(doc, node, &chain, id);
-            let state = get(doc, dict, b"AS").and_then(|o| o.as_name().ok());
-            checked = match state {
-                Some(name) => name != OFF.as_bytes(),
-                None => value
-                    .and_then(|o| o.as_name().ok())
-                    .is_some_and(|name| name == on.as_bytes()),
-            };
-            if ff & RADIO != 0 {
-                FieldKind::Radio {
-                    on,
-                    clear: ff & NO_TOGGLE_TO_OFF == 0,
-                }
+                FieldKind::Button
             } else {
-                FieldKind::Check { on }
+                let on = on_state(doc, dict).unwrap_or_else(|| "Yes".into());
+                let node = match parent_node(dict) {
+                    Some(_) => chain.get(1).copied().unwrap_or(dict),
+                    None => dict,
+                };
+                export = export_value(doc, node, &chain, id);
+                let state = get(doc, dict, b"AS").and_then(|o| o.as_name().ok());
+                checked = match state {
+                    Some(name) => name != OFF.as_bytes(),
+                    None => value
+                        .and_then(|o| o.as_name().ok())
+                        .is_some_and(|name| name == on.as_bytes()),
+                };
+                if ff & RADIO != 0 {
+                    FieldKind::Radio {
+                        on,
+                        clear: ff & NO_TOGGLE_TO_OFF == 0,
+                    }
+                } else {
+                    FieldKind::Check { on }
+                }
             }
         }
         b"Ch" => {
@@ -334,6 +336,8 @@ pub fn widget(
         Some(parent) => u64::from(parent.0),
         None => id.map_or(fallback_group, |id| u64::from(id.0)),
     };
+    let mut design = field_design::read(doc, dict, &chain, ff);
+    design.foreign_value = access == Access::View && !design.read_only;
     let field = Field {
         page,
         rect: geometry.rect_to_view(rect),
@@ -347,7 +351,9 @@ pub fn widget(
         default: default_values(doc, &chain),
         required: ff & REQUIRED != 0,
         export,
+        design: design.into(),
     };
+    let access = field.access();
     Some((Annot::Field(field), access))
 }
 

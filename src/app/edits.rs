@@ -7,7 +7,7 @@ use crate::editing::{Out, Phase, Style};
 use crate::fonts::{self, FontEntry, Loaded};
 use crate::panes::CommentList;
 use crate::pdf::appearance::Font;
-use crate::pdf::edit::{EditError, EditInfo, EditOp, Edited, Listing};
+use crate::pdf::edit::{EditError, EditInfo, EditOp, Edited, FormLock, Listing};
 
 /// What the status bar says about an edit that was refused.
 pub(in crate::app) fn message(error: &EditError) -> String {
@@ -20,6 +20,10 @@ pub(in crate::app) fn message(error: &EditError) -> String {
         EditError::Printing => t!("edit.error.printing"),
         EditError::PagesForbidden => t!("edit.error.pages_forbidden"),
         EditError::Unchanged => t!("edit.error.unchanged"),
+        EditError::FormLocked(FormLock::Signed) => t!("edit.error.form_signed"),
+        EditError::FormLocked(FormLock::Xfa) => t!("edit.error.form_xfa"),
+        EditError::FormLocked(FormLock::Damaged) => t!("edit.error.form_damaged"),
+        EditError::FieldName(name) => t!("edit.error.field_name", name = name),
         other => t!("edit.error.other", error = other),
     }
 }

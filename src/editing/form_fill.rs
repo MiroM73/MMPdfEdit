@@ -138,6 +138,7 @@ fn wanted_from(group: &Group, values: &[String]) -> Option<Wanted> {
             let text = values.first().map_or("", String::as_str);
             state_named(group, text, true).map(Wanted::State)
         }
+        FieldKind::Button => None,
     }
 }
 
@@ -205,6 +206,7 @@ fn reset_wanted(group: &Group) -> Option<Wanted> {
                 .unwrap_or_else(|| OFF.to_owned());
             Some(Wanted::State(state))
         }
+        FieldKind::Button => None,
     }
 }
 

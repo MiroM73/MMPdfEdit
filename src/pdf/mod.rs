@@ -13,6 +13,7 @@ pub mod callout;
 pub mod dark;
 pub mod edit;
 mod edit_parse;
+pub(crate) mod field_design;
 pub mod fileinfo;
 pub(crate) mod form;
 mod form_ap;

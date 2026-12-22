@@ -28,6 +28,7 @@ pub fn drawn_text(field: &Field) -> String {
         FieldKind::Text { .. } => field.value.clone(),
         FieldKind::Combo { .. } => field.shown_text().to_owned(),
         FieldKind::List { choices, .. } => choices.iter().map(|c| c.label.as_str()).collect(),
+        FieldKind::Button => field.design.caption.clone(),
         FieldKind::Check { .. } | FieldKind::Radio { .. } => String::new(),
     }
 }
@@ -169,6 +170,7 @@ pub fn appearance(
     let shown = match &field.kind {
         FieldKind::Text { password: true, .. } => "*".repeat(field.value.chars().count()),
         FieldKind::Text { .. } | FieldKind::Combo { .. } => field.shown_text().to_owned(),
+        FieldKind::Button => field.design.caption.clone(),
         _ => String::new(),
     };
     let one_line = single_line(&shown);
@@ -181,7 +183,13 @@ pub fn appearance(
         number(size),
         colour(look.color)
     );
-    let place = (width, edge, look.align);
+    // The caption of a button is in its middle.
+    let align = if matches!(field.kind, FieldKind::Button) {
+        1
+    } else {
+        look.align
+    };
+    let place = (width, edge, align);
     match &field.kind {
         FieldKind::Text {
             comb: true,
@@ -302,6 +310,106 @@ pub fn check_mark(doc: &mut Document, (width, height): (f32, f32)) -> ObjectId {
         },
         content.into_bytes(),
     ))
+}
+
+/// The picture of a check box or radio button of `width` x `height` in one of its states (#122):
+/// background, border (a circle for a radio button) and, when it is on, the mark that `sign` (the
+/// `/MK /CA` of the widget, a letter of ZapfDingbats) names.
+pub fn button_state(
+    doc: &mut Document,
+    look: &Look,
+    (width, height): (f32, f32),
+    round: bool,
+    sign: &str,
+    on: bool,
+) -> ObjectId {
+    let mut content = String::from("q\n");
+    let bw = look.border_width;
+    let (cx, cy) = (width / 2.0, height / 2.0);
+    let radius = (cx.min(cy) - bw / 2.0).max(0.5);
+    let frame = |out: &mut String| {
+        if round {
+            circle(out, (cx, cy), radius);
+        } else {
+            let _ = write!(
+                out,
+                "{} {} {} {} re ",
+                number(bw / 2.0),
+                number(bw / 2.0),
+                number((width - bw).max(0.5)),
+                number((height - bw).max(0.5)),
+            );
+        }
+    };
+    if let Some(fill) = look.background {
+        let _ = write!(content, "{} rg ", colour(fill));
+        frame(&mut content);
+        content.push_str("f\n");
+    }
+    if let (Some(border), true) = (look.border, bw > 0.0) {
+        let _ = write!(content, "{} RG {} w ", colour(border), number(bw));
+        frame(&mut content);
+        content.push_str("S\n");
+    }
+    if on {
+        let ink = colour(look.color);
+        // Half the side of the mark.
+        let r = (cx.min(cy) - bw) * 0.6;
+        let line = number((r / 4.0).max(0.8));
+        let mut path = |points: &[(f32, f32)], paint: &str| {
+            let _ = write!(content, "{ink} rg {ink} RG {line} w 1 J 1 j ");
+            for (i, (x, y)) in points.iter().enumerate() {
+                let step = if i == 0 { "m" } else { "l" };
+                let _ = write!(
+                    content,
+                    "{} {} {step} ",
+                    number(cx + x * r),
+                    number(cy + y * r)
+                );
+            }
+            let _ = writeln!(content, "{paint}");
+        };
+        match sign {
+            "l" => {
+                let _ = write!(content, "{ink} rg ");
+                circle(&mut content, (cx, cy), r * 0.85);
+                content.push_str("f\n");
+            }
+            "8" => {
+                path(&[(-0.8, -0.8), (0.8, 0.8)], "S");
+                path(&[(-0.8, 0.8), (0.8, -0.8)], "S");
+            }
+            "n" => path(&[(-0.8, -0.8), (0.8, -0.8), (0.8, 0.8), (-0.8, 0.8)], "f"),
+            "u" => path(&[(0.0, -1.0), (0.8, 0.0), (0.0, 1.0), (-0.8, 0.0)], "f"),
+            _ => path(&[(-0.9, 0.0), (-0.25, -0.75), (0.95, 0.8)], "S"),
+        }
+    }
+    content.push_str("Q\n");
+    doc.add_object(compressed(
+        dictionary! {
+            "Type" => "XObject",
+            "Subtype" => "Form",
+            "BBox" => vec![0.into(), 0.into(), Object::from(width), Object::from(height)],
+        },
+        content.into_bytes(),
+    ))
+}
+
+/// A circle as a path of four curves.
+fn circle(out: &mut String, (cx, cy): (f32, f32), r: f32) {
+    let k = r * 0.5523;
+    let mut put = |points: &[(f32, f32)], operator: &str| {
+        for (x, y) in points {
+            let _ = write!(out, "{} {} ", number(cx + x), number(cy + y));
+        }
+        let _ = write!(out, "{operator} ");
+    };
+    put(&[(r, 0.0)], "m");
+    put(&[(r, k), (k, r), (0.0, r)], "c");
+    put(&[(-k, r), (-r, k), (-r, 0.0)], "c");
+    put(&[(-r, -k), (-k, -r), (0.0, -r)], "c");
+    put(&[(k, -r), (r, -k), (r, 0.0)], "c");
+    out.push_str("h ");
 }
 
 /// Turns the appearance stream `id` of a widget by its `/MK /R` (`turn`, counterclockwise): the

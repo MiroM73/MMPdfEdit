@@ -488,6 +488,8 @@ pub(in crate::app) fn layer(
                 ui.ctx().set_cursor_icon(field_cursor(&field.kind));
             }
             match &field.kind {
+                // Never `Full`: nothing to fill.
+                FieldKind::Button => {}
                 FieldKind::Check { .. } | FieldKind::Radio { .. } => {
                     if response.clicked() {
                         doc.edit.request_field(FieldOp::Toggle(key), stamp);

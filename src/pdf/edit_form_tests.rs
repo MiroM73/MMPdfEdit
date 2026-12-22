@@ -195,17 +195,13 @@ fn a_read_only_field_is_only_shown() {
 }
 
 #[test]
-fn a_field_cannot_be_deleted_changed_in_kind_or_overfilled() {
+fn a_field_cannot_be_changed_in_kind_or_overfilled() {
     let mut s = session(&form(false), None);
     let (key, field) = named(&s, "name").remove(0);
+    let mut other = field.clone();
+    other.kind = FieldKind::Check { on: "Yes".into() };
     assert_eq!(
-        s.apply(Some(key), None).unwrap_err(),
-        EditError::NotEditable
-    );
-    let mut moved = field.clone();
-    moved.name = "other".into();
-    assert_eq!(
-        s.apply(Some(key), Some(Annot::Field(moved))).unwrap_err(),
+        s.apply(Some(key), Some(Annot::Field(other))).unwrap_err(),
         EditError::NotEditable
     );
     assert_eq!(

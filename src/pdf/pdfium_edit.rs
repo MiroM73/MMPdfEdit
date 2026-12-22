@@ -320,9 +320,11 @@ impl PdfiumBackend {
             // Taking out an empty signature field changes the form itself: the permission that
             // creates and modifies form fields (annotations, bit 6, together with modifying the
             // contents, bit 4) is needed, filling in forms is not enough (#187).
-            let fields = changes
-                .iter()
-                .any(|c| c.key.is_some_and(|k| editing.session.is_signature_field(k)));
+            // So does creating, changing and deleting a form field (#122).
+            let fields = changes.iter().any(|c| {
+                c.key.is_some_and(|k| editing.session.is_signature_field(k))
+                    || editing.session.designs(c.key, c.after.as_ref())
+            });
             if !allowed || (fields && !(editing.may_annotate && editing.may_modify)) {
                 return Err(EditError::Forbidden);
             }

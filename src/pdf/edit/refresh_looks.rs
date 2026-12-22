@@ -7,7 +7,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, dictionary};
 
 use super::EditError;
 use super::flatten_comments::appearance;
-use crate::pdf::annot::{Access, Annot, Field, PageGeometry, Rotation, UserRect};
+use crate::pdf::annot::{Access, Annot, Field, FieldKind, PageGeometry, Rotation, UserRect};
 use crate::pdf::appearance::{Font, FontUse};
 use crate::pdf::edit_parse as parse;
 use crate::pdf::form::{self, Look};
@@ -65,7 +65,7 @@ fn jobs(doc: &Document, pages: &[ObjectId]) -> Vec<Job> {
                 continue;
             }
             let id = item.as_reference().ok();
-            // Hidden widgets, push buttons and signatures give `None`.
+            // Hidden widgets and signatures give `None`.
             let Some((Annot::Field(field), access)) = form::widget(doc, dict, id, 0, 0, geometry)
             else {
                 continue;
@@ -75,7 +75,11 @@ fn jobs(doc: &Document, pages: &[ObjectId]) -> Vec<Job> {
                 .and_then(|o| parse::number(doc, o))
                 .is_some_and(|ff| ff as i64 & form::READ_ONLY != 0);
             // A value that cannot be read (a stream, an array in a text field) keeps the old look.
-            if !field.draws_text() || (access == Access::View && !read_only) {
+            // A push button may show a picture of its own.
+            if !field.draws_text()
+                || matches!(field.kind, FieldKind::Button)
+                || (access == Access::View && !read_only)
+            {
                 continue;
             }
             let Some(rect) = dict

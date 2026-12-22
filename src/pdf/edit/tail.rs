@@ -103,8 +103,8 @@ impl EditSession {
         // page.
         let rebuilt_tree = !self.state.order.iter().copied().eq(0..self.base_pages);
         let info_changed = self.info != self.base_info;
-        // Empty signature fields taken out (#187): the form changes even when no page does.
-        let removed_signatures = self.removed_signatures();
+        // Fields taken out (#187, #122): the form changes even when no page does.
+        let removed_fields = self.removed_fields();
         // A bookmark of a page that was deleted or replaced needs the outline written again.
         let outline_changed = self.outline != self.base_outline || {
             let mut slots = Vec::new();
@@ -123,7 +123,7 @@ impl EditSession {
             && self.state.labels.is_none()
             && self.state.marks.is_empty()
             && self.state.stripped.is_empty()
-            && removed_signatures.is_empty()
+            && removed_fields.is_empty()
         {
             return Ok(Tail::default());
         }
@@ -156,6 +156,7 @@ impl EditSession {
             };
             ids.insert(key, id);
         }
+        let groups = self.group_nodes(&mut update, &written);
         for &key in &written {
             let entry = &self.entries[&key];
             let annot = entry.current.as_ref().ok_or(EditError::NoSuchTarget)?;
@@ -164,7 +165,12 @@ impl EditSession {
             let redraw = entry.original.as_ref().is_none_or(|o| !o.same_look(annot));
             let dict = match annot {
                 Annot::Field(field) => {
-                    self.field_dictionary(&mut update, entry, field, &fonts, &mut nodes)?
+                    let group = groups.get(&field.group).copied();
+                    let place = super::fields::Place {
+                        id: ids[&key],
+                        group: group.filter(|_| entry.slot.is_none()),
+                    };
+                    self.field_dictionary(&mut update, entry, field, &fonts, &mut nodes, place)?
                 }
                 Annot::Text(note) => {
                     let font = &self.fonts[&note.font];
@@ -261,8 +267,10 @@ impl EditSession {
             self.write_catalog(&mut update, relabelled, outline_changed, &layers);
         }
         // After everything that writes the catalog, the field nodes and the arrays: it merges.
-        if !removed_signatures.is_empty() {
-            self.cut_signature_fields(&mut update, &removed_signatures)?;
+        self.write_form(&mut update, &written, &ids, &groups)?;
+        if !removed_fields.is_empty() {
+            self.drop_button_values(&mut update)?;
+            self.cut_fields(&mut update, &removed_fields)?;
         }
         for (&slot, &turn) in &self.state.turn {
             let degrees = self.pages[slot].geometry.rotate.plus(turn).degrees();
@@ -440,9 +448,10 @@ impl EditSession {
     ) -> Result<HashMap<String, EmbeddedFont>, EditError> {
         let mut uses: BTreeMap<&str, FontUse> = BTreeMap::new();
         for key in written {
-            if let Some(Annot::Field(field)) = &self.entries[key].current
-                && form_ap::is_drawn(field)
-            {
+            if let Some(Annot::Field(field)) = &self.entries[key].current {
+                if !super::fields::is_redrawn(&self.entries[key], field) {
+                    continue;
+                }
                 let font = self
                     .fonts
                     .get(&field.font)

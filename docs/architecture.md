@@ -2027,7 +2027,7 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
 ### Removing an empty signature field (issue #187)
 
 - `pdf/edit/sigfield.rs`. The session gives every removable field an entry `Annot::EmptySignature` (`Access::Delete`, numbered after the
-  links, so no other key moves); deleting it is an ordinary change with undo. `tail()` calls `cut_signature_fields` **last**: it takes
+  links, so no other key moves); deleting it is an ordinary change with undo. `tail()` calls `cut_fields` **last**: it takes
   the reference out of `/Fields` or the parent's `/Kids` (empty containers too), `/CO`, and sets `/SigFlags` 0 when no signature field
   is left, reading each object from the update first, so what filling, the outline or labels wrote is merged. A field that could not
   be cut fails the edit.

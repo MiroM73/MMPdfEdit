@@ -309,6 +309,8 @@ pub enum FieldKind {
     },
     /// `multi`: several choices can be selected (`Field::selected`).
     List { choices: Vec<Choice>, multi: bool },
+    /// A push button (#122): it has no value; its caption and action are in the design.
+    Button,
 }
 
 /// A widget of a form field. Widgets of one field share `name`, `group` and their value.
@@ -341,6 +343,9 @@ pub struct Field {
     /// Check box and radio button: the export value of this widget from `/Opt` (#198), what form
     /// data files of other programs name the on-state by; `None` without a usable `/Opt` entry.
     pub export: Option<String>,
+    /// Tooltip, font, colours, border … (#122). Shared: the page overlay copies the fields of the
+    /// document in every frame.
+    pub design: std::sync::Arc<crate::pdf::field_design::FieldDesign>,
 }
 
 impl Field {
@@ -369,6 +374,7 @@ impl Field {
             && self.kind == other.kind
             && self.default == other.default
             && self.required == other.required
+            && self.design == other.design
     }
 }
 

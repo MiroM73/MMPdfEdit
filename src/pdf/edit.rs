@@ -34,6 +34,7 @@ use crate::pdf::text::TextRect;
 
 mod clean;
 mod crop;
+mod design;
 mod fields;
 mod flatten_comments;
 mod import;
@@ -74,6 +75,8 @@ pub use clean::clean_with;
 pub use clean::rewrite_flattened;
 pub use clean::{Flatten, rewrite, rewrite_flattened_with};
 pub use crop::CropRect;
+#[allow(unused_imports)] // the tools of step 2 of #122
+pub use design::MIN_FIELD;
 pub use import::{ImportSet, Source};
 pub use info::decode_text as label_text;
 use labels::LabelSet;
@@ -204,7 +207,13 @@ impl Entry {
         Some(Listed {
             key,
             annot: self.current.clone()?,
-            access: self.access,
+            // A field that was designed here may be read-only now, or no more.
+            access: match (&self.current, &self.original) {
+                (Some(Annot::Field(now)), before) if before.as_ref() != self.current.as_ref() => {
+                    now.access()
+                }
+                _ => self.access,
+            },
             meta: self.meta(),
         })
     }
@@ -212,7 +221,10 @@ impl Entry {
     /// The popup window of an annotation goes where the annotation goes.
     fn popup(&self) -> Option<ObjectId> {
         // A widget has no popup: what the entry says is not another field's widget to remove.
-        if matches!(self.original, Some(Annot::EmptySignature(_))) {
+        if matches!(
+            self.original,
+            Some(Annot::EmptySignature(_) | Annot::Field(_))
+        ) {
             return None;
         }
         let dict = &self.slot.as_ref()?.dict;
@@ -257,6 +269,8 @@ pub struct EditSession {
     /// What the file has for each outline item by object: an item whose target did not change
     /// keeps its own `/Dest` / `/A`, an unchanged title its own bytes.
     base_items: HashMap<ObjectId, outline_io::BaseItem>,
+    /// What the form of the file allows (#122), read when the first field is designed.
+    form_index: std::cell::OnceCell<Result<design::FormIndex, FormLock>>,
 }
 
 impl fmt::Debug for EditSession {
@@ -317,6 +331,7 @@ impl EditSession {
             outline: base_outline.clone(),
             base_outline,
             base_items,
+            form_index: std::cell::OnceCell::new(),
         })
     }
 
@@ -345,13 +360,14 @@ impl EditSession {
                 let page = self.view_of(e.page)?;
                 let mut listed = e.listed(key)?;
                 listed.annot.set_page(page);
+                if matches!(listed.annot, Annot::Field(_)) {
+                    // A field is shown where the turned page has it (#77).
+                    listed.annot = self.field_shown(e, listed.annot);
+                    return Some(listed);
+                }
                 let (dx, dy) = self.crop_shift(e);
                 listed.annot.translate(dx, dy);
-                if matches!(listed.annot, Annot::Field(_)) {
-                    // A field is only filled, its place is never written: it is shown where the
-                    // turned page has it (#77).
-                    listed.annot = self.field_shown(e, listed.annot);
-                } else if self.state.turn_of(e.page) != e.turn
+                if self.state.turn_of(e.page) != e.turn
                     && !matches!(listed.annot, Annot::EmptySignature(_))
                 {
                     // (An empty signature field is only taken out, its place is never written.)
@@ -368,13 +384,25 @@ impl EditSession {
         let Annot::Field(mut field) = annot else {
             return annot;
         };
-        let rect = entry
-            .slot
-            .as_ref()
-            .and_then(|s| s.dict.get(b"Rect").ok())
-            .and_then(|o| parse::rectangle(self.inc.get_prev_documents(), o));
-        if let Some(rect) = rect {
-            field.rect = self.shown_geometry(entry.page).rect_to_view(rect);
+        // The place in the file, unless the field was made or moved here (#122).
+        let moved = !matches!(&entry.original, Some(Annot::Field(was)) if was.rect == field.rect);
+        let rect = if moved {
+            let page = &self.pages[entry.page].framed(entry.turn, entry.crop);
+            Some(page.geometry.rect_to_user(field.rect))
+        } else {
+            entry
+                .slot
+                .as_ref()
+                .and_then(|s| s.dict.get(b"Rect").ok())
+                .and_then(|o| parse::rectangle(self.inc.get_prev_documents(), o))
+        };
+        let shown = self.shown_geometry(entry.page);
+        let made = self.pages[entry.page].framed(entry.turn, entry.crop);
+        // (In the frame it was made in its place needs no way there and back.)
+        if let Some(rect) = rect
+            && (!moved || shown != made.geometry)
+        {
+            field.rect = shown.rect_to_view(rect);
         }
         Annot::Field(field)
     }
@@ -466,15 +494,25 @@ impl EditSession {
         }
         // The values of the entry count from the corner of the box it was made in (#104).
         let shift = entry.map_or((0.0, 0.0), |e| self.crop_shift(e));
-        if let (Some(annot), Some(entry)) = (after.as_mut(), entry) {
+        if let (Some(annot), Some(entry)) = (after.as_mut(), entry)
+            && !matches!(annot, Annot::Field(_))
+        {
             crop::unshift(annot, shift, [entry.current.as_ref(), original.as_ref()]);
         }
         // The UI knows a field where the shown page has it (#77, also an undo from before a turn);
         // the entry keeps the place of the file.
-        if let (Some(Annot::Field(now)), Some(Annot::Field(have))) =
-            (after.as_mut(), entry.and_then(|e| e.current.as_ref()))
-        {
-            now.rect = have.rect;
+        if let Some(Annot::Field(now)) = after.as_mut() {
+            self.settle_field(entry, now);
+        }
+        // Creating, changing or deleting a field (#122) has rules of its own.
+        let designs = self.designs(entry.map(|_| key), after.as_ref());
+        if designs {
+            let field = match after.as_mut() {
+                Some(Annot::Field(field)) => Some(field),
+                Some(_) => return Err(EditError::NotEditable),
+                None => None,
+            };
+            self.check_design(entry, key, field)?;
         }
         // An undo comes back with the place of a shown page; the field is the one of the file.
         if let (Some(Annot::EmptySignature(now)), Some(Annot::EmptySignature(was))) =
@@ -489,17 +527,19 @@ impl EditSession {
         // (A field is no such annotation: its place is never written, nor is that of an empty
         // signature field, which is only taken out.)
         if entry.is_some_and(|e| self.state.turn_of(slot) != e.turn)
-            && !matches!(original, Some(Annot::Field(_) | Annot::EmptySignature(_)))
+            && !matches!(original, Some(Annot::EmptySignature(_)))
+            && !matches!(after, Some(Annot::Field(_)))
+            && !designs
             && entry.is_none_or(|e| e.current.as_ref() != after.as_ref())
         {
             return Err(EditError::NotEditable);
         }
         // Not even deleted. (Asking for what it is already changes nothing.)
-        if entry.is_some_and(|e| e.access == Access::View) && after != original {
-            return Err(EditError::NotEditable);
-        }
-        // A form field is filled, never deleted.
-        if after.is_none() && matches!(original, Some(Annot::Field(_))) {
+        let access = entry.map(|e| match &e.current {
+            Some(Annot::Field(field)) => field.access(),
+            _ => e.access,
+        });
+        if access == Some(Access::View) && !designs && after != original {
             return Err(EditError::NotEditable);
         }
         // Going back to the base needs no font and changes nothing.
@@ -510,22 +550,17 @@ impl EditSession {
             }
             // Only the comment changes: the look of the file stays as it is.
             let comment_only = original.as_ref().is_some_and(|o| o.same_look(annot));
-            let allowed = match entry.map(|e| e.access) {
-                None | Some(Access::Full) => true,
-                Some(Access::Comment) => comment_only,
-                Some(Access::Delete | Access::View) => false,
-            };
+            let allowed = designs
+                || match access {
+                    None | Some(Access::Full) => true,
+                    Some(Access::Comment) => comment_only,
+                    Some(Access::Delete | Access::View) => false,
+                };
             // One kind does not become another one.
             let same_kind = original
                 .as_ref()
                 .is_none_or(|o| std::mem::discriminant(o) == std::mem::discriminant(&*annot));
-            // A field keeps its place and kind: only its value changes.
-            let field_ok = match (&*annot, original.as_ref()) {
-                (Annot::Field(now), Some(Annot::Field(was))) => now.same_widget(was),
-                (Annot::Field(_), _) => false,
-                _ => true,
-            };
-            if !allowed || !same_kind || !field_ok {
+            if !allowed || !same_kind {
                 return Err(EditError::NotEditable);
             }
             match annot {
@@ -576,8 +611,13 @@ impl EditSession {
                     if !field_value_fits(field) {
                         return Err(EditError::NotEditable);
                     }
-                    let needs_font =
-                        form_ap::is_drawn(field) && !form_ap::drawn_text(field).is_empty();
+                    let was = match &original {
+                        Some(Annot::Field(was)) => Some(was),
+                        _ => None,
+                    };
+                    let needs_font = form_ap::is_drawn(field)
+                        && was.is_none_or(|w| !field.same_picture(w))
+                        && (designs || !form_ap::drawn_text(field).is_empty());
                     if needs_font && !self.fonts.contains_key(&field.font) {
                         return Err(EditError::UnknownFont(field.font.clone()));
                     }
@@ -652,14 +692,15 @@ impl EditSession {
         let shown = |annot: Option<Annot>| {
             annot.map(|mut a| {
                 a.set_page(page);
-                if let Some(e) = self.entries.get(&key) {
-                    let (dx, dy) = self.crop_shift(e);
-                    a.translate(dx, dy);
+                let Some(e) = self.entries.get(&key) else {
+                    return a;
+                };
+                if matches!(a, Annot::Field(_)) {
+                    return self.field_shown(e, a);
                 }
-                match self.entries.get(&key) {
-                    Some(e) => self.field_shown(e, a),
-                    None => a,
-                }
+                let (dx, dy) = self.crop_shift(e);
+                a.translate(dx, dy);
+                a
             })
         };
         Ok(Applied {
@@ -694,7 +735,10 @@ impl EditSession {
         {
             return Err(EditError::NoSuchTarget);
         }
-        let mut applied = Vec::with_capacity(changes.len());
+        let designs = changes
+            .iter()
+            .any(|c| self.designs(c.key, c.after.as_ref()));
+        let mut applied: Vec<Applied> = Vec::with_capacity(changes.len());
         for change in changes {
             match self.apply(change.key, change.after.clone()) {
                 Ok(done) => applied.push(done),
@@ -702,6 +746,14 @@ impl EditSession {
                     self.revert(&applied);
                     return Err(error);
                 }
+            }
+        }
+        // One change after the other may break the rules about several fields, all together not.
+        if designs {
+            let keys: Vec<AnnotKey> = applied.iter().map(|a| a.key).collect();
+            if let Err(error) = self.check_groups(&keys) {
+                self.revert(&applied);
+                return Err(error);
             }
         }
         Ok(applied)
@@ -737,7 +789,7 @@ pub(crate) fn field_value_fits(field: &crate::pdf::annot::Field) -> bool {
             field.selected.is_empty()
                 && (field.value.is_empty() || choices.iter().any(|c| c.export == field.value))
         }
-        FieldKind::Check { .. } | FieldKind::Radio { .. } => true,
+        FieldKind::Check { .. } | FieldKind::Radio { .. } | FieldKind::Button => true,
     }
 }
 
@@ -799,6 +851,10 @@ mod recovery_tests;
 #[cfg(test)]
 #[path = "edit_form_tests.rs"]
 mod form_tests;
+
+#[cfg(test)]
+#[path = "edit_design_tests.rs"]
+mod design_tests;
 
 #[cfg(test)]
 #[path = "edit_formdata_tests.rs"]

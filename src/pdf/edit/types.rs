@@ -93,6 +93,21 @@ pub enum EditError {
     NoRefresh(usize),
     /// The PDF engine failed.
     Engine(String),
+    /// The form cannot be changed, only filled (#122).
+    FormLocked(FormLock),
+    /// The name of a field is taken, empty or not allowed (#122).
+    FieldName(String),
+}
+
+/// Why the fields of a document cannot be created, changed or deleted (#122).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FormLock {
+    /// A signature or a certification, which such a change would break.
+    Signed,
+    /// An XFA form: the program that made it would ignore the change.
+    Xfa,
+    /// The tree of the fields is not understood.
+    Damaged,
 }
 
 impl fmt::Display for EditError {
@@ -132,6 +147,10 @@ impl fmt::Display for EditError {
                 )
             }
             Self::Engine(e) => f.write_str(e),
+            Self::FormLocked(FormLock::Signed) => f.write_str("the document is signed"),
+            Self::FormLocked(FormLock::Xfa) => f.write_str("the document has an XFA form"),
+            Self::FormLocked(FormLock::Damaged) => f.write_str("the form is damaged"),
+            Self::FieldName(name) => write!(f, "the field name \"{name}\" cannot be used"),
         }
     }
 }
