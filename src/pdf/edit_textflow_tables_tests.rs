@@ -22,7 +22,10 @@ fn ruled(rotate: i64) -> Vec<u8> {
     );
     let xs = [40, 120, 190, 260];
     let ys = [150, 130, 110, 90];
-    let mut rules = String::new();
+    // A path of two parts: the first one ends in a curve, so its straight piece (through the middle
+    // of a column) is no rule, also not as a part of the second one.
+    let mut rules =
+        String::from("0.5 w 155 88 m 155 152 l 160 155 165 160 170 170 c 280 10 m 280 20 l S\n");
     for y in ys {
         rules.push_str(&format!("{} {} {} 0.6 re f\n", xs[0], y, xs[3] - xs[0]));
     }
@@ -177,7 +180,8 @@ fn a_ruled_table_of_a_real_page_is_a_word_table() {
         let Some((flow, rules)) = flow_of(&ruled(rotate)) else {
             return;
         };
-        assert_eq!(rules, 8, "rotate {rotate}");
+        // Four and four of the table, and the straight part of the path beside it.
+        assert_eq!(rules, 9, "rotate {rotate}");
         assert_eq!(flow.blocks.len(), 1, "rotate {rotate}: {:?}", flow.blocks);
         let Kind::Table(at) = flow.blocks[0].kind else {
             panic!("{:?}", flow.blocks);

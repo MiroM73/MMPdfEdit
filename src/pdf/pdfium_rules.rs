@@ -93,6 +93,8 @@ impl Walk {
             if !now.is_empty() && !*curved {
                 subpaths.push((std::mem::take(now), *closed));
             }
+            // The points of a subpath with a curve must not run into the next one.
+            now.clear();
             *curved = false;
             *closed = false;
         };
