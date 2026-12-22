@@ -57,7 +57,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [export to Word](docs/convert-to-word.md) (Convert → Export to Word…, `--convert docx|rtf|html`): the text with its flow –
   paragraphs, headings, lists, columns in reading order, bold, italic, fonts, colours, web links and pictures – as a Word, RTF or HTML file; running headers, footers and page numbers are left out
 - [compare documents](docs/compare.md) (Review → Compare Documents…): what changed in the text between two versions, as a list,
-  in colour on the pages of both and as an HTML or text report
+  in colour on the pages of both, as an HTML or text report and as a copy with a comment for every difference
 - [create a PDF from pictures](docs/create-pdf.md) (Convert → Create PDF…: JPEG, PNG, BMP, TIFF, clipboard)
 - [log file without document content, Help → Report a Problem…](docs/diagnostics.md)
 - security (Protect → Security Properties…): set, change or remove the password to open and the permissions

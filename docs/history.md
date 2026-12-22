@@ -344,6 +344,10 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-22: **Merge Files carries links, form fields, page labels and web bookmarks** (#145): fields of the same name in several files become `name_2`. Checked with two filled-in copies of a form (labels i, ii, 1, i, ii, 1, both values kept).
 - 2026-12-22: **Export to Word keeps the pictures** (#193): between the paragraphs where they are on the page, in DOCX, RTF and HTML; scans, backgrounds and repeated logos are left out, `--no-pictures`. Checked in Word (COM): DOCX and RTF open, the figure is between the same paragraphs.
 - 2026-12-22: **release v0.15.3**: #124, #145, #193.
+- 2026-12-22: **Batch A: #199, #198, #202** (three Sonnet workers): one UI check of the batch in the running program.
+- 2026-12-22: **"Signed" only with a signature** (#199): empty signature fields do not count any more; the Signatures window still lists them. Checked with a form of two empty fields.
+- 2026-12-22: **Form data and flattening** (#198): check boxes and radio buttons are imported and exported by their export value (`/Opt`); *Flatten Form* draws the current values when the form says that its appearances may be old. Checked with a hand-made form (XFDF with `Yes`, a stale appearance).
+- 2026-12-22: **Compare Documents: marked copy** (#202): *Save marked copy…* writes the newer document with one comment per difference. Checked with two versions of a contract (four differences, four comments) and in PDF-XChange Editor (page 1: highlight and note at their places).
 
 ## Open ideas
 

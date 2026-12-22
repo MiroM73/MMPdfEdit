@@ -29,7 +29,7 @@ commit with `Closes #N` (or `Refs #N` for a part of it). Pushing and releases: `
 Agreed with the owner on 2026-12-22. Batches run with parallel workers (`docs/parallel-agents.md`), the rest one issue
 at a time; collisions in the code are checked before each batch.
 
-1. Batch A: #199, #198, #202
+1. Batch A: #199, #198, #202 (done)
 2. Batch B: #122 (in steps, after a plan), #195, #136 – finishes phase 12
 3. One at a time: #64, then #27
 4. Batch C: #200, #127, #143
@@ -88,11 +88,11 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #195 | Export to Word: tables as Word tables | open |
 | #196 | Export to Word: running headers, footers, page numbers, rotated text | done |
 | #197 | Fill many copies of a form from the rows of a CSV file | open |
-| #198 | Form data: export values in `/Opt` of buttons, `/NeedAppearances` when flattening | open |
-| #199 | Status bar says *Signed* for empty signature fields | open |
+| #198 | Form data: export values in `/Opt` of buttons, `/NeedAppearances` when flattening | done |
+| #199 | Status bar says *Signed* for empty signature fields | done |
 | #200 | Measuring: snapping, ratio, XFDF, digit groups | open |
 | #201 | Compare Documents: visual mode for scans | open |
-| #202 | Compare Documents: a copy with the differences as comments | open |
+| #202 | Compare Documents: a copy with the differences as comments | done |
 | #203 | Merge Files: layers, attachments, structure tree | open |
 
 ## Later / ideas

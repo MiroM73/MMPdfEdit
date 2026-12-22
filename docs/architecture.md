@@ -1408,9 +1408,15 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
   *Reset Form* (`Field::default` = `/DV`) and *Clear Field* into **one** group of changes; every value is checked with
   `field_value_fits`, the function `apply` uses, so a value that does not fit is skipped and counted instead of failing the
   group. Buttons are set, never toggled. The export is a copy made on a thread (`CopyOutput::FormData`).
+- **Export values of buttons** (#198): `form::export_value` reads `/Opt` at the position of the widget in the `/Kids` of its field
+  (not the number in the on-state name) into `Field::export`. Files carry the export value; `state_named` takes the export value
+  first on import and the on-state first for `/DV`. The document itself (`/V`, `/AS`) always has on-state names.
 - **Flatten Form** (#123): `Flatten { comments, form }` of `rewrite_flattened`; `flatten_comments.rs` draws the widgets by
   the rule of the comments (an appearance without resources gets `/DR`), then `/AcroForm` goes. A filled field without an
-  appearance refuses the copy (`EditError::NoLook`). Open: `/Opt` of buttons, `/NeedAppearances` (#198).
+  appearance refuses the copy (`EditError::NoLook`). With `/NeedAppearances true` (#198) `refresh_looks.rs` first makes the
+  appearances of the visible text and choice widgets new from their values; `rewrite_flattened_with` asks its `font` closure
+  only then, on the copy thread (`fonts::load_wanted`, which lists the installed fonts when nobody did yet). No font or a
+  missing glyph refuses the copy (`EditError::NoRefresh`).
 - **Required fields** (#123): `Field::required` (`/Ff` bit 2), a red egui outline inside the field
   (`Config::highlight_required`).
 
@@ -1944,8 +1950,9 @@ For the user, with the entries of the file: `docs/measure.md`.
 
 ## Digital signatures (issue #109)
 
-- **Opening** only counts them: `DocInfo::signatures` (PDFium, asked only for documents with a form because it visits
-  every object). The status bar shows *Signed*, without a tick: nothing is verified yet.
+- **Opening** only counts them (PDFium, asked only for documents with a form because it visits every object):
+  `DocInfo::signature_fields` are all signature fields (the command and the window), `DocInfo::signatures` those with a
+  `/Contents` (#199). For the latter the status bar shows *Signed*, without a tick: nothing is verified yet.
 - **The check** (`dialogs/signatures.rs` → `sigverify::verify_file`) runs on a thread of its own on the file on disk, with the
   password from `PdfService::source_of`; not a job of the PDF worker.
 - **Parsing** (`pdf/signature.rs`, pure): signature fields (inherited `/FT`, depth and cycle bounds) and `/Perms`. `/ByteRange`
@@ -2154,6 +2161,11 @@ For the user `docs/compare.md`.
   belongs to two (`DocId`, `edit.revision`) pairs: after an edit or a close the overlay goes and the list is greyed. The overlay
   is painted in `viewport.rs` after `search::text_layer`, from marks indexed by page.
 - `compare_report.rs` (pure): HTML (escaped, no script) or text; off when a document forbids copying text.
+- **Marked copy** (#202): `compare_comments.rs` makes exactly one annotation per change (highlight, or a note where the newer side
+  has no words); `write_copy` puts them with an `EditSession` of its own behind the bytes of the snapshot as one incremental
+  update, so signatures and encryption stay. `saving/marked.rs` runs it as a copy job (`Derive::marked`) for the `DocId` of the
+  newer document, whichever tab is active, and checks the compared `edit.revision` again when the snapshot arrives.
+  `EditSession::set_subject` sets `/Subj` of what is added.
 
 ## Optimise (issue #120)
 
