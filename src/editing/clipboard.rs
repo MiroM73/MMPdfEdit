@@ -178,6 +178,7 @@ mod tests {
             geometry: Geometry::Ink(vec![vec![(50.0, 50.0), (60.0, 60.0)]]),
             style: ShapeStyle::default(),
             comment: String::new(),
+            measure: None,
         });
         let (a, b) = (line.bounds(), duplicate(&line, PAGE).bounds());
         assert_eq!((b.x0 - a.x0, b.y0 - a.y0), (12.0, 12.0));

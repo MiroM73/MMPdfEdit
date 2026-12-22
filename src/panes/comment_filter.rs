@@ -63,6 +63,9 @@ pub fn kind_key(annot: &Annot) -> &'static str {
             ShapeKind::Line => "comments.kind.line",
             ShapeKind::Arrow => "comments.kind.arrow",
             ShapeKind::Pencil => "comments.kind.pencil",
+            ShapeKind::Distance => "comments.kind.distance",
+            ShapeKind::Perimeter => "comments.kind.perimeter",
+            ShapeKind::Area => "comments.kind.area",
         },
         Annot::Other(_) | Annot::Field(_) | Annot::Link(_) | Annot::EmptySignature(_) => {
             "comments.kind.other"

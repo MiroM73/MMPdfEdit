@@ -124,6 +124,8 @@ struct Page {
     annots: Vec<Object>,
     /// The array is an object of its own.
     array: Option<ObjectId>,
+    /// The viewports of `/VP` that have a scale (#125), in view points of the page as the file shows it.
+    viewports: Vec<crate::pdf::measure::Viewport>,
 }
 
 impl Page {

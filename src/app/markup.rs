@@ -12,7 +12,7 @@ use crate::pdf::edit::{AnnotKey, Stamp};
 use crate::tools::PagePos;
 
 /// The tools that pick comments on the page.
-const COMMENT_TOOLS: [&str; 15] = [
+const COMMENT_TOOLS: [&str; 19] = [
     "attach",
     "highlight",
     "underline",
@@ -22,6 +22,10 @@ const COMMENT_TOOLS: [&str; 15] = [
     "oval",
     "line",
     "arrow",
+    "distance",
+    "perimeter",
+    "area",
+    "calibrate",
     "pencil",
     "eraser",
     "stamp",
@@ -85,6 +89,28 @@ impl App {
         // Keys of the comment picked on the page (a text field keeps its own).
         if !tool_picks || ctx.text_edit_focused() {
             return;
+        }
+        // A perimeter or an area being placed (#125): Enter finishes, Backspace takes the last
+        // vertex back, Escape drops it.
+        if doc.edit.measuring() {
+            let (enter, back, escape) = ctx.input_mut(|i| {
+                let none = egui::Modifiers::NONE;
+                (
+                    i.consume_key(none, egui::Key::Enter),
+                    i.consume_key(none, egui::Key::Backspace),
+                    i.consume_key(none, egui::Key::Escape),
+                )
+            });
+            if enter {
+                doc.edit.measure_finish();
+            } else if back {
+                doc.edit.measure_back();
+            } else if escape {
+                doc.edit.cancel_measure();
+            }
+            if enter || back || escape {
+                return;
+            }
         }
         // Escape while a shape is drawn or dragged drops it, before it lets the pick go.
         if doc.edit.shaping().is_some()

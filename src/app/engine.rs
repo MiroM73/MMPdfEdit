@@ -38,6 +38,7 @@ impl App {
             attach: self.cfg.tool == "attach",
             shape: ShapeKind::from_id(&self.cfg.tool),
             eraser: self.cfg.tool == "eraser",
+            calibrate: self.cfg.tool == "calibrate",
             stamp: self.cfg.tool == "stamp",
             redact_tool: self.cfg.tool == "redact",
             redact_denied: self.redact_denied(),
@@ -117,6 +118,7 @@ impl App {
             }
             Action::ShapeTool(kind) => self.set_tool(kind.id()),
             Action::EraserTool => self.set_tool("eraser"),
+            Action::CalibrateTool => self.set_tool("calibrate"),
             Action::Stamps => self.open_stamps(),
             Action::AddImage => self.add_image(ctx),
             Action::Cut => self.clip_cut(ctx),

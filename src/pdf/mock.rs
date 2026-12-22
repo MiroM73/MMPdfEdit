@@ -201,6 +201,7 @@ impl PdfBackend for MockBackend {
             stamp: loaded.stamp,
             outline: loaded.session.outline().to_vec(),
             label_ranges: loaded.session.label_ranges(),
+            viewports: loaded.session.viewports(),
         })
     }
 

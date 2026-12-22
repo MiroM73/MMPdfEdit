@@ -23,6 +23,7 @@ mod comments;
 pub mod crop;
 mod hand;
 pub mod links;
+pub mod measure;
 pub mod redact;
 mod select_text;
 pub mod shapes;
@@ -77,6 +78,15 @@ pub struct PointerEvent {
     pub alt: bool,
     /// Screen points per page point, for things of a fixed size on the screen (handles).
     pub scale: f32,
+}
+
+/// The pointer over the pages with no button down (only for a tool that [wants
+/// it](Tool::wants_hover)).
+#[derive(Clone, Copy, Debug)]
+pub struct Hover {
+    pub at: PagePos,
+    /// Shift is held.
+    pub shift: bool,
 }
 
 /// The index that stands for the last character of a page (the length need not be known).
@@ -233,6 +243,8 @@ pub enum ToolAction {
         page: usize,
         rect: TextRect,
     },
+    /// A line was drawn with the Calibrate tool (#125): its window asks for the real length.
+    Calibrate,
     /// A click of the Zoom tool: the next zoom step, in or out, at this point.
     ZoomStep {
         at: PagePos,
@@ -267,6 +279,16 @@ pub trait Tool {
     fn drag_scrolls(&self) -> bool {
         false
     }
+
+    /// Whether the tool wants to know where the pointer is while no button is down (a shape
+    /// that is placed point by point shows its next segment).
+    fn wants_hover(&self) -> bool {
+        false
+    }
+
+    /// The pointer is over the pages, no button is down. Called every frame that is drawn while
+    /// it is there, so what depends on it follows a scroll or a zoom too.
+    fn hover(&mut self, _hover: &Hover, _ctx: &mut ToolContext) {}
 
     /// The cursor over the pages (`None` = leave it as it is).
     fn cursor(&self) -> Option<CursorIcon> {
@@ -364,8 +386,14 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(sign::SignTool::default()),
     ];
     for kind in ShapeKind::ALL {
-        tools.push(Box::new(shapes::ShapeTool::new(kind)));
+        if kind.is_placed() {
+            // A perimeter or an area is placed point by point (#125).
+            tools.push(Box::new(measure::MeasureTool::new(kind)));
+        } else {
+            tools.push(Box::new(shapes::ShapeTool::new(kind)));
+        }
     }
+    tools.push(Box::new(measure::CalibrateTool));
     tools
 }
 

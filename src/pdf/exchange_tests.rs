@@ -38,6 +38,7 @@ fn comments() -> Vec<Annot> {
                 opacity: 0.5,
             },
             comment: "shape".into(),
+            measure: None,
         })
     };
     vec![

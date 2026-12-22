@@ -23,6 +23,7 @@ mod fields;
 mod form_fill;
 mod history;
 mod links;
+mod measure;
 mod redact;
 mod shapes;
 mod signature;
@@ -89,6 +90,10 @@ impl Cost for Step {
             }
             Some(Annot::Shape(shape)) => {
                 let points = match &shape.geometry {
+                    crate::pdf::shape::Geometry::PolyLine(points)
+                    | crate::pdf::shape::Geometry::Polygon(points) => {
+                        std::mem::size_of_val(&points[..])
+                    }
                     crate::pdf::shape::Geometry::Ink(strokes) => {
                         strokes.iter().map(|s| std::mem::size_of_val(&s[..])).sum()
                     }
@@ -247,6 +252,8 @@ pub struct DocEdit {
     marking: Option<redact::Marking>,
     /// The drawings the eraser has passed over while the button is down (#98).
     erasing: Option<shapes::Erasing>,
+    /// The scales, the measurement being placed and the calibration line (#125).
+    measure: measure::MeasureState,
     /// The stamp that is being dragged (#99).
     stamping: Option<stamps::Stamping>,
     /// The annotation added next is picked, whatever it is (a pasted one).
@@ -316,6 +323,7 @@ impl Default for DocEdit {
             sign_area: None,
             marking: None,
             erasing: None,
+            measure: measure::MeasureState::default(),
             stamping: None,
             pick_next: false,
             swallow_note: false,
@@ -457,6 +465,7 @@ impl DocEdit {
         self.label_ranges = info.label_ranges;
         self.pages_allowed = info.pages_allowed;
         self.outline = info.outline;
+        self.set_viewports(info.viewports);
         self.outline_answered = true;
         self.restricted = info
             .annots

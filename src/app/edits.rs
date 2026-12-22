@@ -95,8 +95,36 @@ impl App {
     /// The Eraser needs the edit session at its first press, and the Stamp tool to pick a stamp of
     /// the file instead of putting another one on it (#132): while one of them is the tool, the
     /// session of the active document is prepared at once (#134). A no-op once started or failed.
+    /// The measuring tools need it for their scale (#125); they also learn the unit here, and a
+    /// perimeter or area being placed is dropped when the tool or the document is another.
     pub(in crate::app) fn prepare_for_tool(&mut self) {
-        if !matches!(self.cfg.tool.as_str(), "eraser" | "stamp" | "redact") {
+        let unit = self.cfg.measure_unit;
+        let active = self.active;
+        let tool = self.cfg.tool.clone();
+        for (at, tab) in self.tabs.iter_mut().enumerate() {
+            if let Some(doc) = tab.doc.as_mut() {
+                doc.edit.set_measure_unit(unit);
+                let here = at == active;
+                let wanted = doc.edit.placing_kind().is_some_and(|k| k.id() == tool);
+                if !here || !wanted {
+                    doc.edit.cancel_placing();
+                }
+                if !here || tool != "calibrate" {
+                    doc.edit.drop_calibration_drawing();
+                }
+            }
+        }
+        if let Some(doc) = self.doc_mut()
+            && doc.edit.take_measure_denied()
+            && let Some(error) = doc.edit.failure.clone()
+        {
+            let text = message(&error);
+            self.info(text);
+        }
+        if !matches!(
+            tool.as_str(),
+            "eraser" | "stamp" | "redact" | "distance" | "perimeter" | "area" | "calibrate"
+        ) {
             return;
         }
         let Some(doc) = self.doc() else {

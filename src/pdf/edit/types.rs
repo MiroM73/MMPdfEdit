@@ -242,6 +242,8 @@ pub struct EditInfo {
     pub outline: Vec<OutlineNode>,
     /// The ranges of the page labels (#107); empty: the document has none.
     pub label_ranges: Vec<LabelRange>,
+    /// The viewports of the pages that have a scale (#125), by page slot.
+    pub viewports: BTreeMap<PageId, Vec<crate::pdf::measure::Viewport>>,
 }
 
 /// One annotation gets a new value, see [`EditSession::apply`].

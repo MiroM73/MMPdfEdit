@@ -6,7 +6,9 @@ use crate::app::document::DocView;
 use crate::app::search::PageOnScreen;
 use crate::app::*;
 use crate::editing::{DocEdit, Style};
-use crate::tools::{self, PagePos, PointerEvent, PointerKind, Tool, ToolAction, ToolContext};
+use crate::tools::{
+    self, Hover, PagePos, PointerEvent, PointerKind, Tool, ToolAction, ToolContext,
+};
 
 /// A drag this close (points) to an edge of the view, or beyond it, scrolls the pages.
 const EDGE: f32 = 24.0;
@@ -202,6 +204,12 @@ pub(in crate::app) fn tool_layer(
     };
     // A document being printed must not change.
     let blocked = locked && tool.changes_document();
+    if tool.wants_hover()
+        && !blocked
+        && let Some(hover) = hover_of(ui, response, pages)
+    {
+        tool.hover(&hover, &mut ctx);
+    }
     if !tool.drag_scrolls() && !blocked {
         for event in events {
             tool.pointer(&event, &mut ctx);
@@ -399,6 +407,18 @@ fn comment_overlay(
     {
         outline(page, now, true);
     }
+}
+
+/// The pointer over the pages with no button down, for a tool that [wants it](Tool::wants_hover).
+fn hover_of(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> Option<Hover> {
+    if ui.input(|i| i.pointer.any_down()) || !response.hovered() {
+        return None;
+    }
+    let at = under(pages, response.hover_pos()?)?;
+    Some(Hover {
+        at,
+        shift: ui.input(|i| i.modifiers.shift),
+    })
 }
 
 /// The pointer events of this frame, in the order of [`PointerKind`].

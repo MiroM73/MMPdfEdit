@@ -120,6 +120,8 @@ pub enum Action {
     /// Rectangle, Oval, Line or Arrow (#97).
     ShapeTool(ShapeKind),
     EraserTool,
+    /// The Calibrate tool (#125); Distance, Perimeter and Area are `ShapeTool`s.
+    CalibrateTool,
     Stamps,
     AddImage,
     Cut,
@@ -295,6 +297,8 @@ pub struct CommandState {
     pub shape: Option<ShapeKind>,
     /// The Eraser is active (#98).
     pub eraser: bool,
+    /// The Calibrate tool is active (#125).
+    pub calibrate: bool,
     /// The Stamp tool is active (#99).
     pub stamp: bool,
     /// The Mark Area tool is active (#108).

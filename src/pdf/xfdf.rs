@@ -405,6 +405,15 @@ pub fn write(items: &[Item]) -> String {
             }
             out.push_str("</inklist>");
         }
+        if let Some(vertices) = numbers(b"Vertices") {
+            let points: Vec<String> = vertices
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| joined(p))
+                .collect();
+            let _ = write!(out, "<vertices>{}</vertices>", points.join(";"));
+        }
         let _ = writeln!(out, "</{element}>");
     }
     out.push_str("</annots>\n</xfdf>\n");
@@ -541,6 +550,13 @@ fn item(node: roxmltree::Node<'_, '_>, subtype: &str) -> Option<Item> {
             .map(|g| g.text().and_then(list).map(|points| array(&points)))
             .collect();
         dict.set("InkList", strokes?);
+    }
+    if let Some(vertices) = child("vertices")
+        .and_then(|v| v.text())
+        .and_then(list)
+        .filter(|v| v.len() >= 4 && v.len() % 2 == 0)
+    {
+        dict.set("Vertices", array(&vertices));
     }
     Some(Item {
         page,
@@ -715,6 +731,28 @@ mod tests {
         let html = summary_html(&read.items, &labels);
         assert!(html.contains("M &amp; M") && html.contains("&lt;b&gt; one"));
         assert!(!html.contains("<b> one"));
+    }
+
+    #[test]
+    fn the_vertices_of_a_polygon_are_written_and_read_in_the_standard_form() {
+        let file = r#"<xfdf xmlns="http://ns.adobe.com/xfdf/"><annots>
+<polygon page="0" rect="0,0,50,50" name="p"><vertices>0,0;50,0;25,50</vertices></polygon>
+<polyline page="0" rect="0,0,50,50" name="q"><vertices>0,0;50</vertices></polyline>
+</annots></xfdf>"#;
+        let read = read(file.as_bytes()).unwrap();
+        // The second one has an odd list: it comes without vertices.
+        assert_eq!(read.items.len(), 2);
+        let first = read.items[0]
+            .dict
+            .get(b"Vertices")
+            .unwrap()
+            .as_array()
+            .unwrap();
+        assert_eq!(first.len(), 6);
+        assert!(read.items[1].dict.get(b"Vertices").is_err());
+        let out = write(&read.items);
+        assert!(out.contains("<vertices>0,0;50,0;25,50</vertices>"), "{out}");
+        assert_eq!(super::read(out.as_bytes()).unwrap().items, read.items);
     }
 
     #[test]

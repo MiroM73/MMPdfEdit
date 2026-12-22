@@ -287,6 +287,7 @@ pub(super) fn is_hand(s: &CommandState) -> bool {
         || s.shape.is_some()
         || s.link_tool
         || s.eraser
+        || s.calibrate
         || s.snapshot_tool
         || s.zoom_tool
         || s.redact_tool
@@ -448,4 +449,20 @@ pub(super) fn is_full_screen(s: &CommandState) -> bool {
 
 pub(super) fn is_presenting(s: &CommandState) -> bool {
     s.presenting
+}
+
+pub(super) fn is_distance(s: &CommandState) -> bool {
+    s.shape == Some(ShapeKind::Distance)
+}
+
+pub(super) fn is_perimeter(s: &CommandState) -> bool {
+    s.shape == Some(ShapeKind::Perimeter)
+}
+
+pub(super) fn is_area(s: &CommandState) -> bool {
+    s.shape == Some(ShapeKind::Area)
+}
+
+pub(super) fn is_calibrate(s: &CommandState) -> bool {
+    s.calibrate
 }

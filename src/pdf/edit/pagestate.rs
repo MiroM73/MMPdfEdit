@@ -189,6 +189,7 @@ impl EditSession {
                 media,
                 annots,
                 array: None,
+                viewports: Vec::new(),
             });
             self.inserted.insert(slot, dict);
             slots.push(slot);

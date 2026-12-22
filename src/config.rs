@@ -108,7 +108,7 @@ pub const MAX_RECENT_FILES_LIMIT: usize = 100;
 pub const VIEW_HISTORY_RANGE: std::ops::RangeInclusive<usize> = 1..=100;
 
 /// The style of each shape tool.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShapeStyles {
     pub rectangle: ShapeStyle,
@@ -116,6 +116,31 @@ pub struct ShapeStyles {
     pub line: ShapeStyle,
     pub arrow: ShapeStyle,
     pub pencil: ShapeStyle,
+    /// The measuring tools (#125): thin lines.
+    pub distance: ShapeStyle,
+    pub perimeter: ShapeStyle,
+    pub area: ShapeStyle,
+}
+
+impl Default for ShapeStyles {
+    fn default() -> Self {
+        // A measurement is a thin blue line, so the caption stays readable.
+        let measure = ShapeStyle {
+            color: [40, 90, 230],
+            width: 1.0,
+            ..ShapeStyle::default()
+        };
+        Self {
+            rectangle: ShapeStyle::default(),
+            oval: ShapeStyle::default(),
+            line: ShapeStyle::default(),
+            arrow: ShapeStyle::default(),
+            pencil: ShapeStyle::default(),
+            distance: measure,
+            perimeter: measure,
+            area: measure,
+        }
+    }
 }
 
 impl ShapeStyles {
@@ -126,6 +151,9 @@ impl ShapeStyles {
             ShapeKind::Line => self.line,
             ShapeKind::Arrow => self.arrow,
             ShapeKind::Pencil => self.pencil,
+            ShapeKind::Distance => self.distance,
+            ShapeKind::Perimeter => self.perimeter,
+            ShapeKind::Area => self.area,
         }
     }
 
@@ -136,6 +164,9 @@ impl ShapeStyles {
             ShapeKind::Line => &mut self.line,
             ShapeKind::Arrow => &mut self.arrow,
             ShapeKind::Pencil => &mut self.pencil,
+            ShapeKind::Distance => &mut self.distance,
+            ShapeKind::Perimeter => &mut self.perimeter,
+            ShapeKind::Area => &mut self.area,
         }
     }
 }
@@ -297,6 +328,10 @@ pub struct Config {
     pub merge_window: ToolWindowState,
     pub replace_window: ToolWindowState,
     pub number_window: ToolWindowState,
+    /// The Calibrate window (#125).
+    pub calibrate_window: ToolWindowState,
+    /// The unit new measurements are shown in (#125).
+    pub measure_unit: crate::pdf::measure::Unit,
     pub crop_window: ToolWindowState,
     /// Header & Footer, Watermark, Bates Numbering (#106): the window, the last settings by
     /// kind and the named presets.
@@ -508,6 +543,8 @@ impl Default for Config {
             merge_window: ToolWindowState::default(),
             replace_window: ToolWindowState::default(),
             number_window: ToolWindowState::default(),
+            calibrate_window: ToolWindowState::default(),
+            measure_unit: crate::pdf::measure::Unit::default(),
             crop_window: ToolWindowState::default(),
             marks_window: ToolWindowState::default(),
             redact_search_window: ToolWindowState::default(),

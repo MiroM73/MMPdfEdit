@@ -7,6 +7,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::pdf::measure::Scale;
+use crate::pdf::shape_measure;
 use crate::pdf::text::TextRect;
 
 /// A point in view coordinates.
@@ -30,15 +32,23 @@ pub enum ShapeKind {
     Arrow,
     /// Free-hand drawing (#98).
     Pencil,
+    /// The measuring tools (#125): the distance of two points, the length of a polyline and the
+    /// area of a polygon, with the value written beside them.
+    Distance,
+    Perimeter,
+    Area,
 }
 
 impl ShapeKind {
-    pub const ALL: [ShapeKind; 5] = [
+    pub const ALL: [ShapeKind; 8] = [
         Self::Rectangle,
         Self::Oval,
         Self::Line,
         Self::Arrow,
         Self::Pencil,
+        Self::Distance,
+        Self::Perimeter,
+        Self::Area,
     ];
 
     /// The id of its tool (`tools::Tool::id`, kept in `Config::tool`).
@@ -49,6 +59,9 @@ impl ShapeKind {
             Self::Line => "line",
             Self::Arrow => "arrow",
             Self::Pencil => "pencil",
+            Self::Distance => "distance",
+            Self::Perimeter => "perimeter",
+            Self::Area => "area",
         }
     }
 
@@ -59,6 +72,21 @@ impl ShapeKind {
     /// A rectangle or an oval: it has an area that can be filled.
     pub fn is_closed(self) -> bool {
         matches!(self, Self::Rectangle | Self::Oval)
+    }
+
+    /// The shape may be filled (`/IC`): a rectangle, an oval or an area.
+    pub fn fills(self) -> bool {
+        self.is_closed() || self == Self::Area
+    }
+
+    /// A measuring tool (#125).
+    pub fn is_measure(self) -> bool {
+        matches!(self, Self::Distance | Self::Perimeter | Self::Area)
+    }
+
+    /// A measure that is drawn point by point: its tool is not the drag of a line.
+    pub fn is_placed(self) -> bool {
+        matches!(self, Self::Perimeter | Self::Area)
     }
 }
 
@@ -103,6 +131,10 @@ pub enum Geometry {
     },
     /// The strokes of a free-hand drawing.
     Ink(Vec<Vec<Point>>),
+    /// The vertices of a measured polyline (#125).
+    PolyLine(Vec<Point>),
+    /// The vertices of a measured area (#125).
+    Polygon(Vec<Point>),
 }
 
 /// The smallest box that holds all points.
@@ -166,16 +198,20 @@ pub struct Shape {
     pub geometry: Geometry,
     pub style: ShapeStyle,
     pub comment: String,
+    /// The scale a measurement was made with (#125): a line, polyline or polygon that has one
+    /// is a measurement; its read-out is computed from it.
+    pub measure: Option<Scale>,
 }
 
 /// What of a shape is dragged: all of it, an edge or corner of its box (-1 = left / top, 1 =
-/// right / bottom), or an end of its line.
+/// right / bottom), an end of its line, or a vertex of a polyline or polygon.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grab {
     Move,
     Side { x: i8, y: i8 },
     From,
     To,
+    Vertex(usize),
 }
 
 /// The smallest a box is resized to (points).
@@ -186,17 +222,21 @@ impl Shape {
         match self.geometry {
             Geometry::Rectangle(_) => ShapeKind::Rectangle,
             Geometry::Oval(_) => ShapeKind::Oval,
+            Geometry::Line { .. } if self.measure.is_some() => ShapeKind::Distance,
             Geometry::Line { arrow: false, .. } => ShapeKind::Line,
             Geometry::Line { arrow: true, .. } => ShapeKind::Arrow,
             Geometry::Ink(_) => ShapeKind::Pencil,
+            Geometry::PolyLine(_) => ShapeKind::Perimeter,
+            Geometry::Polygon(_) => ShapeKind::Area,
         }
     }
 
     /// Everything it paints (the `/Rect` of its annotation). Never empty for a shape that
-    /// [`is_empty`](Self::is_empty) does not refuse, also for a level line.
+    /// [`is_empty`](Self::is_empty) does not refuse, also for a level line. The caption of a
+    /// measurement is part of it.
     pub fn bounds(&self) -> TextRect {
-        match self.geometry {
-            Geometry::Rectangle(r) | Geometry::Oval(r) => r,
+        let line = match self.geometry {
+            Geometry::Rectangle(r) | Geometry::Oval(r) => return r,
             Geometry::Ink(ref strokes) => {
                 let r = tight(strokes);
                 let pad = self.ink_pad();
@@ -208,7 +248,7 @@ impl Shape {
                 }
             }
             Geometry::Line { from, to, arrow } => {
-                let reach = if arrow {
+                let reach = if arrow || self.measure.is_some() {
                     arrow_head(self.style.width)
                 } else {
                     0.0
@@ -221,6 +261,20 @@ impl Shape {
                     y1: from.1.max(to.1) + pad,
                 }
             }
+            Geometry::PolyLine(ref points) | Geometry::Polygon(ref points) => {
+                let r = tight(std::slice::from_ref(points));
+                let pad = self.ink_pad();
+                TextRect {
+                    x0: r.x0 - pad,
+                    y0: r.y0 - pad,
+                    x1: r.x1 + pad,
+                    y1: r.y1 + pad,
+                }
+            }
+        };
+        match shape_measure::caption(self) {
+            Some(caption) => line.union(&caption.rect),
+            None => line,
         }
     }
 
@@ -235,6 +289,8 @@ impl Shape {
             Geometry::Ink(ref strokes) => strokes.iter().all(|s| s.len() < 2),
             Geometry::Rectangle(r) | Geometry::Oval(r) => r.is_empty(),
             Geometry::Line { from, to, .. } => from == to,
+            Geometry::PolyLine(ref points) => points.len() < 2,
+            Geometry::Polygon(ref points) => points.len() < 3,
         }
     }
 
@@ -247,35 +303,61 @@ impl Shape {
                 r.x1 - r.x0 >= MIN_DRAWN && r.y1 - r.y0 >= MIN_DRAWN
             }
             Geometry::Line { from, to, .. } => (to.0 - from.0).hypot(to.1 - from.1) >= MIN_DRAWN,
+            Geometry::PolyLine(ref points) => {
+                points
+                    .windows(2)
+                    .map(|w| segment_length(w[0], w[1]))
+                    .sum::<f32>()
+                    >= MIN_DRAWN
+            }
+            Geometry::Polygon(ref points) => {
+                // Three points on a line enclose nothing.
+                points.len() >= 3 && polygon_area(points) >= MIN_DRAWN
+            }
         }
     }
 
     /// Whether the pointer at a point is on it: anywhere in a filled box, else near its outline
-    /// or line (so that what is inside a frame can still be reached).
+    /// or line (so that what is inside a frame can still be reached). The caption of a
+    /// measurement counts too.
     pub fn hit(&self, x: f32, y: f32) -> bool {
         let slop = HIT_SLOP + self.style.width / 2.0;
         let filled = self.style.fill.is_some();
-        match self.geometry {
-            Geometry::Rectangle(r) => {
-                let near = |d: f32, a: f32, b: f32| d >= a - slop && d <= b + slop;
-                let in_outer = near(x, r.x0, r.x1) && near(y, r.y0, r.y1);
-                let deep = x > r.x0 + slop && x < r.x1 - slop && y > r.y0 + slop && y < r.y1 - slop;
-                in_outer && (filled || !deep)
+        let on_caption = shape_measure::caption(self)
+            .is_some_and(|c| x >= c.rect.x0 && x <= c.rect.x1 && y >= c.rect.y0 && y <= c.rect.y1);
+        on_caption
+            || match self.geometry {
+                Geometry::Rectangle(r) => {
+                    let near = |d: f32, a: f32, b: f32| d >= a - slop && d <= b + slop;
+                    let in_outer = near(x, r.x0, r.x1) && near(y, r.y0, r.y1);
+                    let deep =
+                        x > r.x0 + slop && x < r.x1 - slop && y > r.y0 + slop && y < r.y1 - slop;
+                    in_outer && (filled || !deep)
+                }
+                Geometry::Oval(r) => {
+                    let (cx, cy) = ((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0);
+                    let (a, b) = ((r.x1 - r.x0) / 2.0, (r.y1 - r.y0) / 2.0);
+                    let inside = |a: f32, b: f32| {
+                        a > 0.0 && b > 0.0 && ((x - cx) / a).powi(2) + ((y - cy) / b).powi(2) <= 1.0
+                    };
+                    inside(a + slop, b + slop) && (filled || !inside(a - slop, b - slop))
+                }
+                Geometry::Line { from, to, .. } => distance_to_segment((x, y), from, to) <= slop,
+                Geometry::Ink(ref strokes) => strokes.iter().any(|s| {
+                    s.windows(2)
+                        .any(|w| distance_to_segment((x, y), w[0], w[1]) <= slop)
+                }),
+                Geometry::PolyLine(ref points) => points
+                    .windows(2)
+                    .any(|w| distance_to_segment((x, y), w[0], w[1]) <= slop),
+                Geometry::Polygon(ref points) => {
+                    let edge = |i: usize| {
+                        let (a, b) = (points[i], points[(i + 1) % points.len()]);
+                        distance_to_segment((x, y), a, b) <= slop
+                    };
+                    (0..points.len()).any(edge) || (filled && inside_polygon(points, x, y))
+                }
             }
-            Geometry::Oval(r) => {
-                let (cx, cy) = ((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0);
-                let (a, b) = ((r.x1 - r.x0) / 2.0, (r.y1 - r.y0) / 2.0);
-                let inside = |a: f32, b: f32| {
-                    a > 0.0 && b > 0.0 && ((x - cx) / a).powi(2) + ((y - cy) / b).powi(2) <= 1.0
-                };
-                inside(a + slop, b + slop) && (filled || !inside(a - slop, b - slop))
-            }
-            Geometry::Line { from, to, .. } => distance_to_segment((x, y), from, to) <= slop,
-            Geometry::Ink(ref strokes) => strokes.iter().any(|s| {
-                s.windows(2)
-                    .any(|w| distance_to_segment((x, y), w[0], w[1]) <= slop)
-            }),
-        }
     }
 
     /// The handles of a picked shape: what each drags and where it sits.
@@ -283,7 +365,7 @@ impl Shape {
         let boxed = match self.geometry {
             Geometry::Ink(_) => Some(self.bounds()),
             Geometry::Rectangle(r) | Geometry::Oval(r) => Some(r),
-            Geometry::Line { .. } => None,
+            Geometry::Line { .. } | Geometry::PolyLine(_) | Geometry::Polygon(_) => None,
         };
         match boxed {
             Some(r) => {
@@ -304,6 +386,11 @@ impl Shape {
             }
             None => match self.geometry {
                 Geometry::Line { from, to, .. } => vec![(Grab::From, from), (Grab::To, to)],
+                Geometry::PolyLine(ref points) | Geometry::Polygon(ref points) => points
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &p)| (Grab::Vertex(i), p))
+                    .collect(),
                 _ => Vec::new(),
             },
         }
@@ -341,7 +428,7 @@ impl Shape {
                         let p = if keep { snap_angle(from, p) } else { p };
                         (from, clamp(p))
                     }
-                    Grab::Move | Grab::Side { .. } => {
+                    Grab::Move | Grab::Side { .. } | Grab::Vertex(_) => {
                         let low = (from.0.min(to.0), from.1.min(to.1));
                         let high = (from.0.max(to.0), from.1.max(to.1));
                         let dx = dx.clamp(-low.0, (w - high.0).max(-low.0));
@@ -350,6 +437,12 @@ impl Shape {
                     }
                 };
                 Geometry::Line { from, to, arrow }
+            }
+            Geometry::PolyLine(ref points) => {
+                Geometry::PolyLine(drag_points(points, grab, (dx, dy), size, keep, false))
+            }
+            Geometry::Polygon(ref points) => {
+                Geometry::Polygon(drag_points(points, grab, (dx, dy), size, keep, true))
             }
         };
         after
@@ -442,7 +535,7 @@ pub(crate) fn drag_box(r: TextRect, grab: Grab, dx: f32, dy: f32, size: (f32, f3
 }
 
 /// `to` turned around `from` to the nearest multiple of 45 degrees, at the same distance along it.
-fn snap_angle(from: Point, to: Point) -> Point {
+pub(crate) fn snap_angle(from: Point, to: Point) -> Point {
     let (dx, dy) = (to.0 - from.0, to.1 - from.1);
     let step = std::f32::consts::FRAC_PI_4;
     let angle = (dy.atan2(dx) / step).round() * step;
@@ -495,6 +588,76 @@ pub fn drawn(kind: ShapeKind, start: Point, end: Point, size: (f32, f32), keep: 
     }
 }
 
+fn segment_length(a: Point, b: Point) -> f32 {
+    (b.0 - a.0).hypot(b.1 - a.1)
+}
+
+/// The area enclosed by a polygon (view points squared), whatever way round it goes.
+fn polygon_area(points: &[Point]) -> f32 {
+    let mut twice = 0.0;
+    for (i, a) in points.iter().enumerate() {
+        let b = points[(i + 1) % points.len()];
+        twice += a.0 * b.1 - b.0 * a.1;
+    }
+    (twice / 2.0).abs()
+}
+
+/// Whether a point is inside a polygon (even-odd rule).
+fn inside_polygon(points: &[Point], x: f32, y: f32) -> bool {
+    let mut inside = false;
+    for (i, a) in points.iter().enumerate() {
+        let b = points[(i + 1) % points.len()];
+        if (a.1 > y) != (b.1 > y) && x < (b.0 - a.0) * (y - a.1) / (b.1 - a.1) + a.0 {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// The vertices after `grab` was dragged by `delta`, kept on a page of `size`: one vertex (turned
+/// to a multiple of 45 degrees to the one before it, or after it for the first, with `keep`), or
+/// all of them.
+fn drag_points(
+    points: &[Point],
+    grab: Grab,
+    delta: (f32, f32),
+    size: (f32, f32),
+    keep: bool,
+    closed: bool,
+) -> Vec<Point> {
+    let (w, h) = size;
+    let (dx, dy) = delta;
+    match grab {
+        Grab::Vertex(i) if i < points.len() => {
+            let mut out = points.to_vec();
+            let mut p = (points[i].0 + dx, points[i].1 + dy);
+            // The vertex the segment into this one starts at.
+            let anchor = if i > 0 {
+                Some(points[i - 1])
+            } else if closed && points.len() > 1 {
+                points.last().copied()
+            } else {
+                points.get(1).copied()
+            };
+            if keep && let Some(anchor) = anchor {
+                p = snap_angle(anchor, p);
+            }
+            out[i] = (p.0.clamp(0.0, w), p.1.clamp(0.0, h));
+            out
+        }
+        _ => {
+            let low = points
+                .iter()
+                .fold((f32::MAX, f32::MAX), |m, p| (m.0.min(p.0), m.1.min(p.1)));
+            let high = points
+                .iter()
+                .fold((f32::MIN, f32::MIN), |m, p| (m.0.max(p.0), m.1.max(p.1)));
+            let dx = dx.clamp(-low.0, (w - high.0).max(-low.0));
+            let dy = dy.clamp(-low.1, (h - high.1).max(-low.1));
+            points.iter().map(|p| (p.0 + dx, p.1 + dy)).collect()
+        }
+    }
+}
 fn distance_to_segment(p: Point, a: Point, b: Point) -> f32 {
     let (dx, dy) = (b.0 - a.0, b.1 - a.1);
     let length = dx * dx + dy * dy;
@@ -507,191 +670,5 @@ fn distance_to_segment(p: Point, a: Point, b: Point) -> f32 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const PAGE: (f32, f32) = (200.0, 100.0);
-
-    fn shape(geometry: Geometry) -> Shape {
-        Shape {
-            page: 0,
-            geometry,
-            style: ShapeStyle::default(),
-            comment: String::new(),
-        }
-    }
-
-    fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> TextRect {
-        TextRect { x0, y0, x1, y1 }
-    }
-
-    #[test]
-    fn a_drawn_box_is_the_same_from_any_corner() {
-        let kind = ShapeKind::Rectangle;
-        let want = Geometry::Rectangle(rect(10.0, 20.0, 50.0, 60.0));
-        assert_eq!(drawn(kind, (10.0, 20.0), (50.0, 60.0), PAGE, false), want);
-        assert_eq!(drawn(kind, (50.0, 60.0), (10.0, 20.0), PAGE, false), want);
-        // Kept on the page.
-        assert_eq!(
-            drawn(ShapeKind::Oval, (190.0, 90.0), (500.0, 500.0), PAGE, false),
-            Geometry::Oval(rect(190.0, 90.0, 200.0, 100.0))
-        );
-    }
-
-    #[test]
-    fn shift_draws_squares_and_angles_of_45_degrees() {
-        // The longer side wins, limited by the page.
-        assert_eq!(
-            drawn(ShapeKind::Rectangle, (10.0, 10.0), (50.0, 20.0), PAGE, true),
-            Geometry::Rectangle(rect(10.0, 10.0, 50.0, 50.0))
-        );
-        assert_eq!(
-            drawn(ShapeKind::Oval, (10.0, 80.0), (90.0, 90.0), PAGE, true),
-            Geometry::Oval(rect(10.0, 80.0, 30.0, 100.0))
-        );
-        let Geometry::Line { to, arrow, .. } =
-            drawn(ShapeKind::Arrow, (10.0, 10.0), (60.0, 14.0), PAGE, true)
-        else {
-            panic!("not a line");
-        };
-        assert!(arrow);
-        assert_eq!(to, (60.0, 10.0));
-    }
-
-    #[test]
-    fn a_click_is_no_shape() {
-        let dot = shape(drawn(
-            ShapeKind::Line,
-            (10.0, 10.0),
-            (11.0, 11.0),
-            PAGE,
-            false,
-        ));
-        assert!(!dot.worth_keeping());
-        let flat = shape(Geometry::Rectangle(rect(10.0, 10.0, 90.0, 11.0)));
-        assert!(!flat.worth_keeping() && !flat.is_empty());
-    }
-
-    #[test]
-    fn a_level_line_still_has_an_area() {
-        let line = shape(Geometry::Line {
-            from: (10.0, 10.0),
-            to: (50.0, 10.0),
-            arrow: false,
-        });
-        assert!(!line.bounds().is_empty() && !line.is_empty());
-    }
-
-    #[test]
-    fn a_frame_is_hit_on_its_outline_only_unless_filled() {
-        let mut frame = shape(Geometry::Rectangle(rect(10.0, 10.0, 100.0, 80.0)));
-        assert!(frame.hit(10.0, 40.0) && frame.hit(97.0, 40.0) && frame.hit(8.0, 40.0));
-        assert!(!frame.hit(50.0, 40.0) && !frame.hit(200.0, 40.0));
-        frame.style.fill = Some([0; 3]);
-        assert!(frame.hit(50.0, 40.0));
-        let mut oval = shape(Geometry::Oval(rect(10.0, 10.0, 110.0, 70.0)));
-        // The corner of the box is outside the oval.
-        assert!(oval.hit(10.0, 40.0) && !oval.hit(12.0, 12.0) && !oval.hit(60.0, 40.0));
-        oval.style.fill = Some([0; 3]);
-        assert!(oval.hit(60.0, 40.0));
-        let line = shape(Geometry::Line {
-            from: (0.0, 0.0),
-            to: (100.0, 100.0),
-            arrow: true,
-        });
-        assert!(line.hit(50.0, 52.0) && !line.hit(50.0, 70.0) && !line.hit(120.0, 120.0));
-    }
-
-    #[test]
-    fn a_stroke_is_sampled_simplified_and_hit() {
-        let start = drawn(ShapeKind::Pencil, (10.0, 10.0), (10.0, 10.0), PAGE, false);
-        let mut ink = shape(start);
-        assert!(!ink.worth_keeping(), "a single point");
-        for i in 1..=40 {
-            ink.extend_stroke((10.0 + i as f32, 10.0), PAGE);
-            // Nearer than a sample step: not kept.
-            ink.extend_stroke((10.1 + i as f32, 10.0), PAGE);
-        }
-        ink.extend_stroke((50.0, 500.0), PAGE);
-        let Geometry::Ink(strokes) = &ink.geometry else {
-            panic!("not ink");
-        };
-        assert_eq!(strokes[0].len(), 42);
-        ink.simplify_strokes();
-        assert_eq!(
-            ink.geometry,
-            Geometry::Ink(vec![vec![(10.0, 10.0), (50.0, 10.0), (50.0, 100.0)]])
-        );
-        assert!(ink.hit(30.0, 11.0) && ink.hit(50.0, 60.0) && !ink.hit(30.0, 40.0));
-        assert_eq!(ink.bounds(), rect(8.0, 8.0, 52.0, 102.0));
-        assert!(simplify(&[], 1.0).is_empty());
-    }
-
-    #[test]
-    fn a_drawing_is_moved_and_stretched_by_its_box() {
-        let ink = shape(Geometry::Ink(vec![vec![(10.0, 10.0), (30.0, 20.0)]]));
-        assert_eq!(ink.handles().len(), 8);
-        let moved = ink.dragged(Grab::Move, 5.0, 0.0, PAGE, false);
-        assert_eq!(
-            moved.geometry,
-            Geometry::Ink(vec![vec![(15.0, 10.0), (35.0, 20.0)]])
-        );
-        // The bounds are 8..32 by 8..22: twice as wide inside them.
-        let wide = ink.dragged(Grab::Side { x: 1, y: 0 }, 20.0, 0.0, PAGE, false);
-        assert_eq!(
-            wide.geometry,
-            Geometry::Ink(vec![vec![(10.0, 10.0), (50.0, 20.0)]])
-        );
-        // A level stroke has no height to scale.
-        let level = shape(Geometry::Ink(vec![vec![(10.0, 10.0), (30.0, 10.0)]]));
-        let tall = level.dragged(Grab::Side { x: 0, y: 1 }, 0.0, 30.0, PAGE, false);
-        assert_eq!(tall.geometry, level.geometry);
-    }
-
-    #[test]
-    fn handles_resize_and_move_within_the_page() {
-        let square = shape(Geometry::Rectangle(rect(10.0, 10.0, 50.0, 50.0)));
-        assert_eq!(square.handles().len(), 8);
-        let corner = square.handle_at(51.0, 49.0, 3.0);
-        assert_eq!(corner, Some(Grab::Side { x: 1, y: 1 }));
-        let bigger = square.dragged(Grab::Side { x: 1, y: 1 }, 10.0, 500.0, PAGE, false);
-        assert_eq!(
-            bigger.geometry,
-            Geometry::Rectangle(rect(10.0, 10.0, 60.0, 100.0))
-        );
-        // Never turned inside out.
-        let thin = square.dragged(Grab::Side { x: -1, y: 0 }, 500.0, 0.0, PAGE, false);
-        assert_eq!(
-            thin.geometry,
-            Geometry::Rectangle(rect(46.0, 10.0, 50.0, 50.0))
-        );
-        let moved = square.dragged(Grab::Move, -100.0, 5.0, PAGE, false);
-        assert_eq!(
-            moved.geometry,
-            Geometry::Rectangle(rect(0.0, 15.0, 40.0, 55.0))
-        );
-        let line = shape(Geometry::Line {
-            from: (10.0, 10.0),
-            to: (50.0, 30.0),
-            arrow: false,
-        });
-        let turned = line.dragged(Grab::To, 0.0, -18.0, PAGE, true);
-        assert_eq!(
-            turned.geometry,
-            Geometry::Line {
-                from: (10.0, 10.0),
-                to: (50.0, 10.0),
-                arrow: false
-            }
-        );
-        let moved = line.dragged(Grab::Move, 500.0, 0.0, PAGE, false);
-        assert_eq!(
-            moved.geometry,
-            Geometry::Line {
-                from: (160.0, 10.0),
-                to: (200.0, 30.0),
-                arrow: false
-            }
-        );
-    }
-}
+#[path = "shape_tests.rs"]
+mod tests;

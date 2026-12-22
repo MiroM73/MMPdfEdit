@@ -244,6 +244,7 @@ impl PdfiumBackend {
             stamp,
             outline: session.outline().to_vec(),
             label_ranges: session.label_ranges(),
+            viewports: session.viewports(),
         };
         // Asked twice: the first session stays, it may have changes.
         if let Some(editing) = self.edits.get(&doc) {

@@ -35,7 +35,7 @@ impl ShapeTool {
 pub(super) fn cursor_of(grab: Grab) -> CursorIcon {
     match grab {
         Grab::Move => CursorIcon::Move,
-        Grab::From | Grab::To => CursorIcon::Grab,
+        Grab::From | Grab::To | Grab::Vertex(_) => CursorIcon::Grab,
         Grab::Side { x: 0, .. } => CursorIcon::ResizeVertical,
         Grab::Side { y: 0, .. } => CursorIcon::ResizeHorizontal,
         Grab::Side { x, y } if x == y => CursorIcon::ResizeNwSe,
@@ -109,28 +109,32 @@ impl Tool for ShapeTool {
     }
 
     fn paint_overlay(&self, painter: &Painter, to_screen: PageToScreen<'_>, edit: &DocEdit) {
-        let accent = Color32::from_rgb(0, 120, 215);
         if let Some(shape) = edit.shaping() {
             paint_shape(painter, to_screen, shape);
         }
         let shown = edit
             .shaping()
             .or_else(|| edit.picked_shape().map(|(_, shape)| shape));
-        let Some(shape) = shown else {
-            return;
-        };
-        for (_, (x, y)) in shape.handles() {
-            let page = shape.page;
-            if let Some(at) = to_screen(PagePos { page, x, y }) {
-                let square = Rect::from_center_size(at, egui::Vec2::splat(2.0 * HANDLE));
-                painter.rect_filled(square, 0.0, Color32::WHITE);
-                painter.rect_stroke(
-                    square,
-                    0.0,
-                    Stroke::new(1.0, accent),
-                    egui::StrokeKind::Middle,
-                );
-            }
+        if let Some(shape) = shown {
+            paint_handles(painter, to_screen, shape);
+        }
+    }
+}
+
+/// The handles of a shape that is picked or being dragged.
+pub(super) fn paint_handles(painter: &Painter, to_screen: PageToScreen<'_>, shape: &Shape) {
+    let accent = Color32::from_rgb(0, 120, 215);
+    for (_, (x, y)) in shape.handles() {
+        let page = shape.page;
+        if let Some(at) = to_screen(PagePos { page, x, y }) {
+            let square = Rect::from_center_size(at, egui::Vec2::splat(2.0 * HANDLE));
+            painter.rect_filled(square, 0.0, Color32::WHITE);
+            painter.rect_stroke(
+                square,
+                0.0,
+                Stroke::new(1.0, accent),
+                egui::StrokeKind::Middle,
+            );
         }
     }
 }
@@ -205,7 +209,7 @@ impl Tool for EraserTool {
 }
 
 /// A shape as it is being drawn: what the file will show, painted by egui.
-fn paint_shape(painter: &Painter, to_screen: PageToScreen<'_>, shape: &Shape) {
+pub(super) fn paint_shape(painter: &Painter, to_screen: PageToScreen<'_>, shape: &Shape) {
     let page = shape.page;
     let at = |x: f32, y: f32| to_screen(PagePos { page, x, y });
     let (Some(origin), Some(unit)) = (at(0.0, 0.0), at(1.0, 0.0)) else {
@@ -275,13 +279,33 @@ fn paint_shape(painter: &Painter, to_screen: PageToScreen<'_>, shape: &Shape) {
             };
             outline(vec![a, b]);
             let length = (b - a).length();
-            if arrow && length > 0.0 {
+            let measured = shape.measure.is_some();
+            if (arrow || measured) && length > 0.0 {
                 let head = (arrow_head(style.width) * scale).min(length);
-                let back = (a - b).angle();
-                let end = |turn: f32| b + head * egui::Vec2::angled(back + turn);
                 let turn = std::f32::consts::FRAC_PI_6;
-                painter.add(Paint::line(vec![end(turn), b, end(-turn)], stroke));
+                // A distance has an arrow head at both ends.
+                let ends = if measured {
+                    vec![(a, b), (b, a)]
+                } else {
+                    vec![(a, b)]
+                };
+                for (from, tip) in ends {
+                    let back = (from - tip).angle();
+                    let end = |turn: f32| tip + head * egui::Vec2::angled(back + turn);
+                    painter.add(Paint::line(vec![end(turn), tip, end(-turn)], stroke));
+                }
             }
         }
+        Geometry::PolyLine(ref points) => {
+            outline(points.iter().filter_map(|&(x, y)| at(x, y)).collect());
+        }
+        Geometry::Polygon(ref points) => {
+            let mut screen: Vec<Pos2> = points.iter().filter_map(|&(x, y)| at(x, y)).collect();
+            if let Some(&first) = screen.first() {
+                screen.push(first);
+            }
+            outline(screen);
+        }
     }
+    super::measure::paint_caption(painter, to_screen, shape);
 }

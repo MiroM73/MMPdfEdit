@@ -82,6 +82,7 @@ impl RedactMark {
                 geometry: Geometry::Rectangle(rect),
                 style: ShapeStyle::default(),
                 comment: String::new(),
+                measure: None,
             }
             .handles()
         })

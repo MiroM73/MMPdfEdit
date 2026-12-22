@@ -12,13 +12,17 @@ use lopdf::{Dictionary, Document, Object, ObjectId, dictionary};
 use crate::pdf::annot::{PageGeometry, Rotation, UserRect};
 use crate::pdf::appearance::{colour, compressed, number as num};
 use crate::pdf::edit_parse::{self as parse, NO_ROTATE};
+use crate::pdf::measure::{self, Scale};
 use crate::pdf::shape::{Geometry, Shape, ShapeStyle, arrow_head};
+use crate::pdf::shape_measure;
 use crate::pdf::text::TextRect;
 
 /// Half the angle between the two strokes of an arrow head.
 const ARROW_ANGLE: f32 = std::f32::consts::PI / 6.0;
 /// Distance of the control points of a Bézier quarter circle, relative to the radius.
 const KAPPA: f32 = 0.552_284_8;
+/// A polyline or polygon with more vertices than this is no drawing but a damaged file.
+const MAX_VERTICES: usize = 100_000;
 
 /// `/Rect` of a shape.
 pub fn rect(geometry: PageGeometry, shape: &Shape) -> UserRect {
@@ -35,8 +39,24 @@ fn dashes(width: f32) -> [f32; 2] {
 pub fn set_entries(dict: &mut Dictionary, page: PageGeometry, shape: &Shape, rect: UserRect) {
     // What would describe another look.
     for key in [
-        "AS", "BE", "RD", "IC", "IT", "LE", "L", "LL", "LLE", "LLO", "Cap", "CA", "Border",
+        "AS",
+        "BE",
+        "RD",
+        "IC",
+        "IT",
+        "LE",
+        "L",
+        "LL",
+        "LLE",
+        "LLO",
+        "Cap",
+        "CA",
+        "Border",
         "InkList",
+        "Measure",
+        "MMMeasure",
+        "Vertices",
+        "CP",
     ] {
         dict.remove(key.as_bytes());
     }
@@ -45,6 +65,8 @@ pub fn set_entries(dict: &mut Dictionary, page: PageGeometry, shape: &Shape, rec
         Geometry::Oval(_) => "Circle",
         Geometry::Line { .. } => "Line",
         Geometry::Ink(_) => "Ink",
+        Geometry::PolyLine(_) => "PolyLine",
+        Geometry::Polygon(_) => "Polygon",
     };
     dict.set("Type", "Annot");
     dict.set("Subtype", subtype);
@@ -90,12 +112,45 @@ pub fn set_entries(dict: &mut Dictionary, page: PageGeometry, shape: &Shape, rec
         Geometry::Line { from, to, arrow } => {
             let (a, b) = (page.to_user(from.0, from.1), page.to_user(to.0, to.1));
             dict.set("L", [a.0, a.1, b.0, b.1].map(Object::from).to_vec());
-            let end = if arrow { "OpenArrow" } else { "None" };
-            dict.set(
-                "LE",
-                vec![Object::Name("None".into()), Object::Name(end.into())],
-            );
+            if shape.measure.is_some() {
+                // A distance: arrow heads at both ends and its value as the caption.
+                let open = || Object::Name("OpenArrow".into());
+                dict.set("LE", vec![open(), open()]);
+                dict.set("IT", "LineDimension");
+                dict.set("Cap", true);
+                dict.set("CP", "Inline");
+            } else {
+                let end = if arrow { "OpenArrow" } else { "None" };
+                dict.set(
+                    "LE",
+                    vec![Object::Name("None".into()), Object::Name(end.into())],
+                );
+            }
         }
+        Geometry::PolyLine(ref points) | Geometry::Polygon(ref points) => {
+            let closed = matches!(shape.geometry, Geometry::Polygon(_));
+            let vertices: Vec<Object> = points
+                .iter()
+                .map(|&(x, y)| page.to_user(x, y))
+                .flat_map(|(x, y)| [Object::from(x), Object::from(y)])
+                .collect();
+            dict.set("Vertices", vertices);
+            dict.set(
+                "IT",
+                if closed {
+                    "PolygonDimension"
+                } else {
+                    "PolyLineDimension"
+                },
+            );
+            if closed && let Some(fill) = style.fill {
+                dict.set("IC", parts(fill));
+            }
+        }
+    }
+    if let Some(scale) = shape.measure {
+        dict.set("Measure", scale.measure_dict());
+        dict.set("MMMeasure", 1_i64);
     }
 }
 
@@ -104,10 +159,38 @@ pub fn subject(shape: &Shape) -> &'static str {
     match shape.geometry {
         Geometry::Rectangle(_) => "Rectangle",
         Geometry::Oval(_) => "Oval",
+        Geometry::Line { .. } if shape.measure.is_some() => "Distance",
         Geometry::Line { arrow: false, .. } => "Line",
         Geometry::Line { arrow: true, .. } => "Arrow",
         Geometry::Ink(_) => "Pencil",
+        Geometry::PolyLine(_) => "Perimeter",
+        Geometry::Polygon(_) => "Area",
     }
+}
+
+/// The two strokes of an arrow head at `tip`, of a line that comes from `from` (user space).
+fn head_strokes(from: (f32, f32), tip: (f32, f32), width: f32) -> Option<String> {
+    let length = (tip.0 - from.0).hypot(tip.1 - from.1);
+    if length <= 0.0 {
+        return None;
+    }
+    let head = arrow_head(width).min(length);
+    // Back along the line, turned to both sides.
+    let back = (from.1 - tip.1).atan2(from.0 - tip.0);
+    let end = |turn: f32| {
+        let (sin, cos) = (back + turn).sin_cos();
+        (tip.0 + head * cos, tip.1 + head * sin)
+    };
+    let (l, r) = (end(ARROW_ANGLE), end(-ARROW_ANGLE));
+    Some(format!(
+        "[] 0 d {} {} m {} {} l {} {} l S\n",
+        num(l.0),
+        num(l.1),
+        num(tip.0),
+        num(tip.1),
+        num(r.0),
+        num(r.1)
+    ))
 }
 
 /// Adds the appearance stream of a shape to `doc`. `rect` is [`rect`].
@@ -222,7 +305,35 @@ pub fn appearance(
                     point(r.0, r.1)
                 );
             }
+            if shape.measure.is_some() {
+                for (from, tip) in [(a, b), (b, a)] {
+                    content.extend(head_strokes(from, tip, style.width));
+                }
+            }
         }
+        Geometry::PolyLine(ref points) | Geometry::Polygon(ref points) => {
+            let closed = matches!(shape.geometry, Geometry::Polygon(_));
+            let user: Vec<(f32, f32)> = points.iter().map(|&(x, y)| page.to_user(x, y)).collect();
+            if let Some(first) = user.first() {
+                content.push_str("1 j\n");
+                let fill = style.fill.filter(|_| closed);
+                if let Some(fill) = fill {
+                    let _ = writeln!(content, "{} rg", colour(fill));
+                }
+                let _ = writeln!(content, "{} m", point(first.0, first.1));
+                for p in &user[1..] {
+                    let _ = writeln!(content, "{} l", point(p.0, p.1));
+                }
+                if closed {
+                    content.push_str("h\n");
+                }
+                content.push_str(if fill.is_some() { "B\n" } else { "S\n" });
+            }
+        }
+    }
+    if let Some(caption) = shape_measure::caption(shape) {
+        content.push_str(&shape_measure::content(&caption, page, style.color));
+        shape_measure::resources(&mut resources);
     }
     content.push_str("Q\n");
     let bbox: Vec<Object> = [rect.x0, rect.y0, rect.x1, rect.y1]
@@ -289,7 +400,17 @@ fn border(doc: &Document, dict: &Dictionary) -> (f32, bool, bool) {
     }
 }
 
-/// Reads a `/Square`, `/Circle`, `/Line` or `/Ink` annotation of the page `page`. The flag tells whether
+/// What [`read`] found.
+pub struct Read {
+    pub geometry: Geometry,
+    pub style: ShapeStyle,
+    /// Our appearance can draw all it has: when not, only its comment may change.
+    pub drawable: bool,
+    /// The scale of a measurement (#125).
+    pub measure: Option<Scale>,
+}
+
+/// Reads a `/Square`, `/Circle`, `/Line`, `/Ink`, `/PolyLine` or `/Polygon` annotation. The flag tells whether
 /// our appearance can draw all it has: when not, only its comment may change. `None` when what
 /// it needs is missing.
 pub fn read(
@@ -298,7 +419,7 @@ pub fn read(
     geometry: PageGeometry,
     rect: TextRect,
     flags: i64,
-) -> Option<(Geometry, ShapeStyle, bool)> {
+) -> Option<Read> {
     let subtype = name_of(doc, dict, b"Subtype")?;
     let (width, dashed, odd_border) = border(doc, dict);
     let color = colour_of(doc, dict, b"C");
@@ -313,6 +434,9 @@ pub fn read(
         .and_then(|o| parse::numbers(doc, o))
         .is_some_and(|v| v.iter().any(|d| d.abs() > 0.01));
     let intent = name_of(doc, dict, b"IT");
+    let measure = parse::get(doc, dict, b"Measure").and_then(|o| measure::read(doc, o));
+    // Written by this program: its look is known, so it may be drawn again.
+    let ours = parse::get(doc, dict, b"MMMeasure").is_some();
     let mut drawable = !(odd_border || cloudy || shrunk || width <= 0.0 || color.is_none())
         && (flags & NO_ROTATE == 0 || geometry.rotate == Rotation::None);
     let mut fill = None;
@@ -324,6 +448,38 @@ pub fn read(
                 Geometry::Rectangle(rect)
             } else {
                 Geometry::Oval(rect)
+            }
+        }
+        b"Line" if measure.is_some() => {
+            let [x0, y0, x1, y1] = parse::numbers(doc, dict.get(b"L").ok()?)?.try_into().ok()?;
+            let (from, to) = (geometry.to_view(x0, y0), geometry.to_view(x1, y1));
+            let ends = parse::get(doc, dict, b"LE").and_then(|o| o.as_array().ok());
+            let open = ends.is_some_and(|e| {
+                e.len() == 2
+                    && e.iter()
+                        .all(|o| o.as_name().ok() == Some(&b"OpenArrow"[..]))
+            });
+            let long = |key: &[u8]| {
+                parse::get(doc, dict, key)
+                    .and_then(|o| {
+                        parse::numbers(doc, o).or_else(|| parse::number(doc, o).map(|v| vec![v]))
+                    })
+                    .is_some_and(|v| v.iter().any(|&v| v != 0.0))
+            };
+            let caption = parse::get(doc, dict, b"Cap").and_then(|o| o.as_bool().ok());
+            let placed = name_of(doc, dict, b"CP").is_none_or(|p| p == b"Inline");
+            // Only what we write ourselves is drawn again: another program's dimension line has
+            // its own look (offsets, extension lines, a caption on top), kept as it is.
+            drawable &= ours
+                && open
+                && intent == Some(&b"LineDimension"[..])
+                && caption == Some(true)
+                && placed
+                && !(long(b"LL") || long(b"LLE") || long(b"LLO") || long(b"CO"));
+            Geometry::Line {
+                from,
+                to,
+                arrow: false,
             }
         }
         b"Line" => {
@@ -360,6 +516,38 @@ pub fn read(
                 && caption != Some(true);
             Geometry::Line { from, to, arrow }
         }
+        b"PolyLine" | b"Polygon" => {
+            // Without a scale it is a plain polygon: listed, never drawn (the caller's fallback).
+            measure?;
+            let closed = subtype == b"Polygon";
+            let numbers = parse::numbers(doc, parse::get(doc, dict, b"Vertices")?)?;
+            let (pairs, rest) = numbers.as_chunks::<2>();
+            let least = if closed { 3 } else { 2 };
+            if !rest.is_empty() || pairs.len() < least || pairs.len() > MAX_VERTICES {
+                return None;
+            }
+            let points = pairs
+                .iter()
+                .map(|&[x, y]| geometry.to_view(x, y))
+                .collect::<Vec<_>>();
+            let wanted: &[u8] = if closed {
+                b"PolygonDimension"
+            } else {
+                b"PolyLineDimension"
+            };
+            let ends = parse::get(doc, dict, b"LE").and_then(|o| o.as_array().ok());
+            let plain_ends = ends.is_none_or(|e| {
+                e.iter()
+                    .all(|o| o.as_name().ok().is_none_or(|n| n == b"None"))
+            });
+            drawable &= ours && intent == Some(wanted) && plain_ends;
+            if closed {
+                fill = colour_of(doc, dict, b"IC");
+                Geometry::Polygon(points)
+            } else {
+                Geometry::PolyLine(points)
+            }
+        }
         b"Ink" => {
             drawable &= intent.is_none();
             let list = parse::get(doc, dict, b"InkList")?.as_array().ok()?;
@@ -388,5 +576,10 @@ pub fn read(
         dashed,
         opacity,
     };
-    Some((shape, style, drawable))
+    Some(Read {
+        geometry: shape,
+        style,
+        drawable,
+        measure,
+    })
 }

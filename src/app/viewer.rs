@@ -287,6 +287,7 @@ impl App {
             tools::ToolAction::SnapshotSave => self.save_snapshot(),
             tools::ToolAction::ZoomToRect { page, rect } => self.zoom_to_rect(page, rect),
             tools::ToolAction::ZoomStep { at, up } => self.zoom_step_at(ctx, at, up),
+            tools::ToolAction::Calibrate => self.open_calibrate(),
         }
     }
 }

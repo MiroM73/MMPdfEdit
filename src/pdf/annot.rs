@@ -436,6 +436,9 @@ impl Annot {
                     point(to);
                 }
                 Geometry::Ink(strokes) => strokes.iter_mut().flatten().for_each(point),
+                Geometry::PolyLine(points) | Geometry::Polygon(points) => {
+                    points.iter_mut().for_each(point)
+                }
             },
             Self::Stamp(stamp) => rect(&mut stamp.rect),
             Self::Other(other) => rect(&mut other.rect),

@@ -239,6 +239,7 @@ pub(super) fn scan(
             media: parse::media_box(doc, dict),
             annots,
             array,
+            viewports: crate::pdf::measure::viewports(doc, dict, geometry),
         });
     }
     let slot_of: HashMap<ObjectId, usize> = pages
@@ -249,4 +250,18 @@ pub(super) fn scan(
     scanner.number_links(doc, &slot_of, pages.len());
     scanner.number_signatures(super::sigfield::find(doc, &pages, bytes));
     Ok((pages, scanner.finish()))
+}
+
+impl super::EditSession {
+    /// The viewports with a scale the pages of the file have (#125), by page slot.
+    pub fn viewports(
+        &self,
+    ) -> std::collections::BTreeMap<super::PageId, Vec<crate::pdf::measure::Viewport>> {
+        self.pages
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| !p.viewports.is_empty())
+            .map(|(slot, p)| (slot, p.viewports.clone()))
+            .collect()
+    }
 }

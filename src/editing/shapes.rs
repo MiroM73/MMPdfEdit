@@ -7,6 +7,7 @@ use crate::pdf::PageSize;
 use crate::pdf::annot::{Access, Annot};
 use crate::pdf::edit::AnnotKey;
 use crate::pdf::shape::{Grab, Point, Shape, ShapeKind, ShapeStyle, drawn};
+use crate::pdf::shape_measure::readout;
 
 /// A shape under the pointer while the button is down.
 #[derive(Clone, Debug)]
@@ -100,7 +101,7 @@ impl DocEdit {
 
     /// The button went down with a shape tool: on a handle or a shape it starts dragging it,
     /// elsewhere it starts a new one. Before the edit session is there only new ones are drawn
-    /// (they wait for it).
+    /// (they wait for it); a measurement is not: its scale comes from the session.
     pub fn shape_press(
         &mut self,
         page: usize,
@@ -110,6 +111,34 @@ impl DocEdit {
         kind: ShapeKind,
         style: ShapeStyle,
     ) {
+        if self.grab_press(page, x, y, reach, kind) {
+            return;
+        }
+        if kind.is_measure() && !self.measure_may_start() {
+            return;
+        }
+        let style = ShapeStyle {
+            fill: style.fill.filter(|_| kind.fills()),
+            ..style
+        };
+        let measure = kind.is_measure().then(|| self.scale_at(page, x, y));
+        let now = Shape {
+            page,
+            geometry: drawn(kind, (x, y), (x, y), (f32::MAX, f32::MAX), false),
+            style,
+            comment: String::new(),
+            measure,
+        };
+        self.shaping = Some(Shaping::Drawing {
+            kind,
+            from: (x, y),
+            now,
+        });
+    }
+
+    /// The button went down on a handle or a shape that may be changed: it is dragged from now
+    /// on. `false`: there is nothing to take hold of (`shaping` is empty then).
+    pub fn grab_press(&mut self, page: usize, x: f32, y: f32, reach: f32, kind: ShapeKind) -> bool {
         self.shaping = None;
         if self.phase == Phase::Ready
             && let Some((key, grab)) = self.grab_at(page, x, y, reach, kind)
@@ -125,23 +154,9 @@ impl DocEdit {
                     before,
                 });
             }
-            return;
+            return true;
         }
-        let style = ShapeStyle {
-            fill: style.fill.filter(|_| kind.is_closed()),
-            ..style
-        };
-        let now = Shape {
-            page,
-            geometry: drawn(kind, (x, y), (x, y), (f32::MAX, f32::MAX), false),
-            style,
-            comment: String::new(),
-        };
-        self.shaping = Some(Shaping::Drawing {
-            kind,
-            from: (x, y),
-            now,
-        });
+        false
     }
 
     /// The pointer moved with the button down, over `page` of `size`; the shape stays on its
@@ -172,13 +187,29 @@ impl DocEdit {
             Some(Shaping::Drawing { mut now, .. }) => {
                 now.simplify_strokes();
                 if now.worth_keeping() {
+                    // The comment of a measurement is its value.
+                    if let Some(value) = readout(&now) {
+                        now.comment = value;
+                    }
                     self.pick(None);
                     self.add(vec![Annot::Shape(now)]);
                 }
             }
             Some(Shaping::Changing {
-                key, before, now, ..
-            }) if now != before => self.change(Some(key), Some(Annot::Shape(now))),
+                key,
+                before,
+                mut now,
+                ..
+            }) if now != before => {
+                // The comment follows the value while it still is the value; one the user wrote
+                // stays.
+                if let (Some(old), Some(new)) = (readout(&before), readout(&now))
+                    && before.comment == old
+                {
+                    now.comment = new;
+                }
+                self.change(Some(key), Some(Annot::Shape(now)))
+            }
             Some(Shaping::Changing { .. }) | None => {}
         }
     }
@@ -305,7 +336,7 @@ impl DocEdit {
         };
         let mut after = shape.clone();
         after.style = ShapeStyle {
-            fill: style.fill.filter(|_| after.kind().is_closed()),
+            fill: style.fill.filter(|_| after.kind().fills()),
             ..style
         };
         if &after != shape {

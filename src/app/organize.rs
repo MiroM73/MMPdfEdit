@@ -117,6 +117,8 @@ impl App {
         let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
             return false;
         };
+        // A perimeter or an area being placed would end up on the wrong page (#125).
+        doc.edit.cancel_measure();
         if !doc.edit.pages_allowed {
             self.info(t!("edit.error.pages_forbidden"));
             false

@@ -49,6 +49,19 @@ impl App {
             .map(|(key, shape)| (key, shape.style));
         let old = picked.map_or_else(|| self.cfg.shapes.of(kind), |(_, style)| style);
         let mut style: ShapeStyle = old;
+        // The scale a measurement made now would have (that of the picked one when there is one).
+        let scale_text = if kind.is_measure() {
+            self.doc().map(|d| {
+                d.edit
+                    .picked_shape()
+                    .and_then(|(_, s)| s.measure)
+                    .unwrap_or_else(|| d.edit.scale_at(d.view.current, 0.0, 0.0))
+                    .ratio_text()
+            })
+        } else {
+            None
+        }
+        .unwrap_or_default();
         ui.horizontal_wrapped(|ui| {
             ui.label(t!("shapebar.color"));
             for color in LINE_COLORS {
@@ -56,7 +69,7 @@ impl App {
                     style.color = color;
                 }
             }
-            if kind.is_closed() {
+            if kind.fills() {
                 ui.separator();
                 ui.label(t!("shapebar.fill"));
                 let none = ui.selectable_label(style.fill.is_none(), t!("shapebar.fill.none"));
@@ -79,6 +92,24 @@ impl App {
                         ui.selectable_value(&mut style.width, width, format!("{width}"));
                     }
                 });
+            if kind.is_measure() {
+                ui.separator();
+                ui.label(t!("shapebar.unit"));
+                let mut unit = self.cfg.measure_unit;
+                egui::ComboBox::from_id_salt("measure_unit")
+                    .width(uizoom::px(ui.ctx(), 56.0))
+                    .selected_text(unit.label())
+                    .show_ui(ui, |ui| {
+                        for u in crate::pdf::measure::Unit::ALL {
+                            ui.selectable_value(&mut unit, u, u.label());
+                        }
+                    });
+                if unit != self.cfg.measure_unit {
+                    self.cfg.measure_unit = unit;
+                    self.cfg_dirty = true;
+                }
+                ui.weak(t!("shapebar.scale", scale = scale_text));
+            }
             if kind != ShapeKind::Pencil {
                 ui.checkbox(&mut style.dashed, t!("shapebar.dashed"));
             }
@@ -95,6 +126,7 @@ impl App {
             ui.separator();
             ui.weak(match kind {
                 ShapeKind::Pencil => t!("shapebar.pencil_hint"),
+                k if k.is_measure() => t!("shapebar.measure_hint"),
                 _ => t!("shapebar.hint"),
             });
         });

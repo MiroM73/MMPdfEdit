@@ -67,6 +67,7 @@ fn shapes_are_drawn_where_they_were_placed() {
                     );
                     assert!(!red(0.0, 0.0, drawn.at(mid.0, area.y0 + 5.0)), "{rotate}");
                 }
+                Geometry::PolyLine(_) | Geometry::Polygon(_) => unreachable!("not in this list"),
                 Geometry::Line { arrow, .. } => {
                     assert!(red(0.0, 0.0, drawn.at(mid.0, mid.1)), "{rotate}: the line");
                     // The stroke of the head below the tip, level to the left of it: only an

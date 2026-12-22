@@ -570,6 +570,8 @@ fn looking_into_a_box_changes_nothing() {
 
 #[path = "editing_tests_comments.rs"]
 mod comment_tests;
+#[path = "editing_tests_measure.rs"]
+mod measure_tests;
 #[path = "editing_tests_pages.rs"]
 mod page_tests;
 

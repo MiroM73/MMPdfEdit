@@ -475,6 +475,7 @@ fn shape(geometry: Geometry, fill: Option<[u8; 3]>) -> Annot {
             opacity: 1.0,
         },
         comment: "a shape".into(),
+        measure: None,
     })
 }
 
@@ -536,6 +537,8 @@ fn only_new_annotations_get_the_author() {
 mod callout_tests;
 #[path = "exchange_tests.rs"]
 mod exchange_tests;
+#[path = "edit_measure_tests.rs"]
+mod measure_tests;
 #[path = "edit_shapes_tests.rs"]
 mod shapes_tests;
 #[path = "stamp_turn_tests.rs"]

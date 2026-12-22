@@ -257,6 +257,9 @@ pub struct App {
     crop_win: native_window::ToolWindow,
     marks_win: native_window::ToolWindow,
     number_dlg: dialogs::NumberDialog,
+    /// Comment → Calibrate (#125).
+    calibrate_win: native_window::ToolWindow,
+    calibrate_dlg: dialogs::CalibrateDialog,
     crop_dlg: dialogs::CropDialog,
     marks_dlg: dialogs::MarksDialog,
     /// Protect → Redact (#108): marks being made, Search and Mark, Apply Redactions.
@@ -345,6 +348,8 @@ impl App {
             crop_win: native_window::ToolWindow::new("crop"),
             marks_win: native_window::ToolWindow::new("marks"),
             number_dlg: dialogs::NumberDialog::default(),
+            calibrate_win: native_window::ToolWindow::new("calibrate"),
+            calibrate_dlg: dialogs::CalibrateDialog::default(),
             crop_dlg: dialogs::CropDialog::default(),
             marks_dlg: dialogs::MarksDialog::default(),
             redact: Default::default(),
@@ -700,6 +705,7 @@ impl eframe::App for App {
         self.merge_window(&ctx);
         self.replace_window(&ctx);
         self.number_window(&ctx);
+        self.calibrate_window(&ctx);
         self.crop_window(&ctx);
         self.marks_window(&ctx);
         self.redact_search_window(&ctx);

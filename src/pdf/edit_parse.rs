@@ -275,7 +275,7 @@ pub struct Parsed {
 }
 
 /// The kinds that are listed but never drawn. Links, form fields and popups are no comments.
-const OTHER_KINDS: [&[u8]; 5] = [b"Polygon", b"PolyLine", b"Squiggly", b"Caret", b"Sound"];
+const OTHER_KINDS: [&[u8]; 3] = [b"Squiggly", b"Caret", b"Sound"];
 
 /// How far two coordinates of a quad may differ and still be on one straight line.
 const STRAIGHT: f32 = 0.5;
@@ -435,18 +435,19 @@ pub fn annotation(
             };
             (Annot::Note(note), Access::Full)
         }
-        b"Square" | b"Circle" | b"Line" | b"Ink" => {
+        b"Square" | b"Circle" | b"Line" | b"Ink" | b"PolyLine" | b"Polygon" => {
             let shown = shown_at(geometry, rect, flags);
             let read = shape_ap::read(doc, dict, geometry, shown, flags);
             match read {
-                Some((place, style, drawable)) => {
+                Some(read) => {
                     let shape = Shape {
                         page,
-                        geometry: place,
-                        style,
+                        geometry: read.geometry,
+                        style: read.style,
                         comment: comment(),
+                        measure: read.measure,
                     };
-                    let access = if drawable {
+                    let access = if read.drawable {
                         Access::Full
                     } else {
                         Access::Comment
