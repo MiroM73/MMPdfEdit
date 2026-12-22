@@ -25,21 +25,32 @@ commit with `Closes #N` (or `Refs #N` for a part of it). Pushing and releases: `
   the issue (section *To discuss with the advisor*) and summarised at the end of this file.
 - Every issue also follows the procedure at the top of this file.
 
+## Order of the next work
+Agreed with the owner on 2026-12-22. Batches run with parallel workers (`docs/parallel-agents.md`), the rest one issue
+at a time; collisions in the code are checked before each batch.
+
+1. Batch A: #199, #198, #202
+2. Batch B: #122 (in steps, after a plan), #195, #136 – finishes phase 12
+3. One at a time: #64, then #27
+4. Batch C: #200, #127, #143
+5. Batch D: #135 (after #200, both change XFDF), #203, #201
+6. Batch E: #184, #197, #144
+7. One at a time: signatures #190 → #188 → #186 → #173, then #55, #128, #130
+
 ## Phase 12 – Forms and review
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
 | 1 | #123 | Form data: import / export (FDF, XFDF, CSV), reset, flatten | pure parsers / writers | no | done |
 | 2 | #122 | Create form fields and edit their properties | new AcroForm structure through the edit layer | yes – field tree, `/DR` fonts | open |
-| 3 | #78 | Common Acrobat formats and calculate scripts without a script engine (moved here from *Later*) | interpreter of the few standard scripts | yes | later → open when wanted |
-| 4 | #124 | Compare Documents | diff of the whole text as one word sequence; visual mode → #201, comments in a copy → #202 | yes – alignment, cost | done |
-| 5 | #125 | Measure tools with a calibrated scale | `/Measure` annotations | no | done |
+| 3 | #124 | Compare Documents | diff of the whole text as one word sequence; visual mode → #201, comments in a copy → #202 | yes – alignment, cost | done |
+| 4 | #125 | Measure tools with a calibrated scale | `/Measure` annotations | no | done |
 
 ## Phase 13 – Reliability, distribution, maintenance
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
 | 1 | #126 | Diagnostics: log file, Help → Report a problem | small rolling log, no document content | no | done |
-| 2 | #27 | PDFium in a separate process (crash / hang affects one document) | the `PdfBackend` boundary already speaks in messages; shared memory for bitmaps | **yes – process model** | open (pull forward when crashes hurt) |
-| 3 | #64 | Reduce the memory an edited document takes | read the base from the file (`FILE_SHARE_DELETE`), no second copy in `IncrementalDocument` | yes | open |
+| 2 | #27 | PDFium in a separate process (crash / hang affects one document) | the `PdfBackend` boundary already speaks in messages; shared memory for bitmaps | **yes – process model** | open – pulled forward, before batch C (2026-12-22) |
+| 3 | #64 | Reduce the memory an edited document takes | read the base from the file (`FILE_SHARE_DELETE`), no second copy in `IncrementalDocument` | yes | open – pulled forward, before batch C (2026-12-22) |
 | 4 | #55 | Find: quadratic regular expressions, long pages searched in part | word-boundary rule inside the matcher (`regex-automata`) | yes | open |
 | 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | open |
 | 6 | #128 | Installer and winget / Scoop manifests | per-user installer that keeps the updater (#42) working | yes – installer technology | open |
@@ -91,6 +102,7 @@ Issues put aside:
 |-------|------|----------|---------|--------|
 | #22 | Optional Tesseract OCR engine (from phase 11) | second `OcrEngine`; matters for Linux and more languages | yes | postponed by the owner (2026-12-20) |
 | #82 | Scan: document feeder (ADF) and duplex (from phase 11) | needs a scanner with a feeder to check | no | later → open when a scanner is available |
+| #78 | Common Acrobat formats and calculate scripts without a script engine (from phase 12) | interpreter of the few standard scripts | yes | put aside by the owner (2026-12-22) |
 
 Ideas without an issue yet:
 
