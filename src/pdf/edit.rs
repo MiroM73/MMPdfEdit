@@ -113,7 +113,9 @@ pub use redact_marks::{
 pub use sanitize::{Found, Item, Items, sanitize, survey};
 use scan::{Scanner, scan};
 pub use security::{NewSecurity, Security, SecurityChange};
-pub use split::{Part, PlanError, SplitBy, Splitter, every, part_names, ranges};
+pub use split::{
+    Part, PlanError, SplitBy, Splitter, clean_stem, every, part_names, ranges, unique_pdf_names,
+};
 pub use types::*;
 pub(crate) use write::utf16 as utf16_string;
 use write::{
@@ -390,6 +392,17 @@ impl EditSession {
     /// The document is certified against new annotations: warn the user.
     pub fn certified(&self) -> bool {
         self.certified
+    }
+
+    /// Whether the permissions of a protected file allow filling in its form: "fill in forms" (bit 9)
+    /// or "add or modify annotations" (bit 6), which includes it. The same rule as `Rights::may_fill`
+    /// of the window, for the command line.
+    pub fn may_fill(&self) -> bool {
+        self.doc.encryption_state.as_ref().is_none_or(|state| {
+            state
+                .permissions()
+                .intersects(lopdf::Permissions::FILLABLE | lopdf::Permissions::ANNOTABLE)
+        })
     }
 
     /// The annotations the document has now, on the pages as shown. Those of a page that is turned
@@ -947,6 +960,10 @@ mod formflat_tests;
 #[cfg(test)]
 #[path = "edit_formexport_tests.rs"]
 mod formexport_tests;
+
+#[cfg(test)]
+#[path = "../fillform_tests.rs"]
+mod fillform_tests;
 
 #[cfg(test)]
 #[path = "edit_label_tests.rs"]

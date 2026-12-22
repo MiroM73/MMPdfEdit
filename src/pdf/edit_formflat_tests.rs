@@ -218,6 +218,7 @@ fn job(
         page_size: None,
         keep_headers: false,
         no_pictures: false,
+        fill: crate::fillform::FillOptions::default(),
     }
 }
 

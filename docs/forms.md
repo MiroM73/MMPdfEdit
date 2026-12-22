@@ -42,7 +42,7 @@ The **Form** tab has the commands (enabled when the document has form fields).
   command line has the same as `--convert formdata` ([command line](command-line.md)).
 - **Import…** reads an XFDF, FDF or CSV file (the type is known by the extension, else by the content) into the fields
   as **one step** of the history (one Ctrl+Z takes it all back). A CSV file uses the first row of values; with more rows
-  the status bar says that only the first was used (filling many documents from many rows is not done). The status bar
+  the status bar says that only the first was used (many copies from many rows: `--convert fillform`, below). The status bar
   tells how many fields were filled and how many skipped. **Skipped** are: names the form does not have, read-only
   fields, password fields, a text longer than the field's length limit, a value that is not among the choices of a
   combo or list box (an *editable* combo box takes any text), and a check box / radio button state that does not exist
@@ -53,6 +53,13 @@ The **Form** tab has the commands (enabled when the document has form fields).
   prepared for editing yet (the file is read first), and needs the permission to fill in forms. The text is drawn with
   the font of the Typewriter style, like a typed value. Names with a dot in a partial name (`/T`) are ambiguous in the
   file formats: `a.b` is read as field `b` of group `a`. Fields with only hidden widgets cannot be filled.
+- **One copy per row (command line, #197):** `mmpdfedit form.pdf --convert fillform --form-data people.csv --output copies`
+  fills the form once for every row of the CSV file (header row = field names) and writes `copies\form - 1.pdf`,
+  `form - 2.pdf`, ... Every copy starts from the original file and gets its values by the rules of Import above (so the
+  same values are skipped); the names come from `--fill-name "{Surname} {n}"` (`{n}`, `{file}`, any column), `--flatten`
+  draws the fields into the pages. Files that exist are never replaced (the run stops before it writes anything). The
+  report names, per row, the fields that were skipped. The values are drawn with the first usual installed font, not with
+  the font chosen in Preferences. See [command-line.md](command-line.md).
 - **Reset form** sets every field that can be changed to its default value (`/DV` of the field, also inherited), or
   empty / off / nothing selected when it has none; password fields are cleared; read-only fields stay. One step of the history.
 - **Clear field** is in the **right-click menu** of a field: empties it, turns a check box or radio group off, selects nothing.

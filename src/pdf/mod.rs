@@ -23,7 +23,7 @@ pub mod fileinfo;
 pub(crate) mod form;
 mod form_ap;
 pub mod formdata;
-mod formdata_csv;
+pub(crate) mod formdata_csv;
 mod formdata_fdf;
 mod formdata_xfdf;
 pub mod inmemory;

@@ -59,6 +59,8 @@ pub enum Target {
     Word(crate::textflow_write::WordFormat),
     /// The values of the form fields as XFDF, FDF or CSV (#123).
     FormData,
+    /// One copy of a form per row of a CSV file (#197).
+    FillForm,
 }
 
 impl Target {
@@ -74,6 +76,7 @@ impl Target {
             "rtf" => Some(Target::Word(WordFormat::Rtf)),
             "html" | "htm" => Some(Target::Word(WordFormat::Html)),
             "formdata" | "form" => Some(Target::FormData),
+            "fillform" | "fill" => Some(Target::FillForm),
             other => Format::parse(other).map(Target::Image),
         }
     }

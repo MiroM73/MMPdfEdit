@@ -41,7 +41,7 @@ pub use field_props::{
 };
 pub use fields::{FieldDraft, FieldOp};
 pub use form_design::{Arrange, FieldClip, NewField, handles_of};
-pub use form_fill::{FormFill, FormReport};
+pub use form_fill::{FormFill, FormReport, groups_of, plan_fill};
 pub use snap::SNAP_REACH;
 pub use textbox::{Active, Handle, Restyle, Style};
 

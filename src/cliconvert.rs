@@ -40,6 +40,8 @@ pub struct Job {
     pub keep_headers: bool,
     /// `--convert docx|rtf|html`: leave out the pictures of the pages (#193).
     pub no_pictures: bool,
+    /// `--convert fillform`: the data file, the name template, flattening (#197).
+    pub fill: crate::fillform::FillOptions,
 }
 
 /// Converts the files one after another. `Ok` = the report, `Err` = the message for the first
@@ -51,6 +53,7 @@ pub fn run(job: &Job) -> Result<String, String> {
         Target::Merge => return merge(job),
         Target::Images => return images(job),
         Target::FormData => return form_data(job),
+        Target::FillForm => return fill_form(job),
         _ => {}
     }
     let mut pdf = PdfService::start_engine(|| {}, Some(crate::cli::ENGINE_LIMIT));
@@ -67,7 +70,7 @@ pub fn run(job: &Job) -> Result<String, String> {
     Ok(report.join("\n"))
 }
 
-fn name_of(file: &Path) -> String {
+pub(crate) fn name_of(file: &Path) -> String {
     file.file_name().map_or_else(
         || file.display().to_string(),
         |n| n.to_string_lossy().into_owned(),
@@ -75,7 +78,7 @@ fn name_of(file: &Path) -> String {
 }
 
 /// Whether two paths name one file.
-fn same_file(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
     a == b
         || matches!(
             (std::fs::canonicalize(a), std::fs::canonicalize(b)),
@@ -84,7 +87,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 }
 
 /// [`splitmerge::pdf_message`] for a console: a password cannot be asked for there.
-fn pdf_text(error: &EditError) -> String {
+pub(crate) fn pdf_text(error: &EditError) -> String {
     match error {
         EditError::Encrypted => t!("cli.convert.password"),
         e => splitmerge::pdf_message(e),
@@ -134,6 +137,14 @@ fn split(job: &Job) -> Result<String, String> {
         report.push(t!("cli.convert.done", file = name, count = written));
     }
     Ok(report.join("\n"))
+}
+
+/// `--convert fillform`: one copy of the form per row of the data file (#197).
+fn fill_form(job: &Job) -> Result<String, String> {
+    let [file] = job.files.as_slice() else {
+        return Err(t!("cli.error.fill_one_file"));
+    };
+    crate::fillform::run(file, &job.fill, job.output.as_deref())
 }
 
 /// `--convert formdata`: the values of the form fields of each file as an XFDF, FDF or CSV file
@@ -308,7 +319,7 @@ fn convert_file(pdf: &mut PdfService, file: &Path, job: &Job) -> Result<usize, S
         Target::Text => write_text(pdf, doc, &pages, &stem, file, job),
         Target::Ocr => write_ocr(pdf, doc, &info, &pages, &stem, file, job),
         Target::Word(format) => write_word(pdf, doc, &info, &pages, &stem, file, job, format),
-        Target::Split | Target::Merge | Target::Images | Target::FormData => {
+        Target::Split | Target::Merge | Target::Images | Target::FormData | Target::FillForm => {
             Err("not a page format".to_owned())
         }
     };

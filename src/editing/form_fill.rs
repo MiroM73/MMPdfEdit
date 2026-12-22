@@ -40,7 +40,7 @@ pub enum FormReport {
 }
 
 /// The widgets of one field.
-type Group = Vec<(AnnotKey, Field, Access)>;
+pub type Group = Vec<(AnnotKey, Field, Access)>;
 
 /// What a field is to hold.
 #[derive(Clone, Debug, PartialEq)]
@@ -219,17 +219,81 @@ fn empty_wanted(first: &Field) -> Wanted {
     }
 }
 
+/// The widgets by field (the widgets of one field together, in the order of the keys).
+pub fn groups_of(widgets: impl IntoIterator<Item = (AnnotKey, Field, Access)>) -> Vec<Group> {
+    let mut groups: BTreeMap<u64, Group> = BTreeMap::new();
+    for (key, field, access) in widgets {
+        groups
+            .entry(field.group)
+            .or_default()
+            .push((key, field, access));
+    }
+    groups.into_values().collect()
+}
+
+/// What putting the values of a form data file into the fields comes to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FillPlan {
+    /// The changes of the widgets, to be applied as one step.
+    pub changes: Vec<Change>,
+    /// How many fields were given a value.
+    pub filled: usize,
+    /// The names of what was not used: fields that are read-only or cannot hold the value, and
+    /// names of the file that the form does not have.
+    pub skipped: Vec<String>,
+}
+
+/// The changes that give the fields in `groups` the values of `data` (`font` draws them). The last
+/// entry of a name counts. A field is skipped when it is not fully accessible, when its kind cannot
+/// take the value, or when the value does not fit (`/MaxLen`, no such choice).
+pub fn plan_fill(groups: &[Group], data: &FormData, font: &str) -> FillPlan {
+    let by_name: HashMap<&str, &[String]> = data
+        .entries
+        .iter()
+        .filter(|e| !e.name.is_empty())
+        .map(|e| (e.name.as_str(), e.values.as_slice()))
+        .collect();
+    let mut used: HashSet<&str> = HashSet::new();
+    let mut plan = FillPlan::default();
+    for group in groups {
+        let Some((_, first, _)) = group.first() else {
+            continue;
+        };
+        let Some((&name, values)) = by_name.get_key_value(first.name.as_str()) else {
+            continue;
+        };
+        used.insert(name);
+        let changed = group
+            .iter()
+            .all(|(_, _, access)| *access == Access::Full)
+            .then(|| wanted_from(group, values))
+            .flatten()
+            .and_then(|wanted| changes_for(group, &wanted, font));
+        match changed {
+            Some(more) => {
+                plan.filled += 1;
+                plan.changes.extend(more);
+            }
+            None => plan.skipped.push(first.name.clone()),
+        }
+    }
+    // What the file names and the form does not have, in the order of the file.
+    let mut unknown = HashSet::new();
+    for entry in &data.entries {
+        if !entry.name.is_empty()
+            && !used.contains(entry.name.as_str())
+            && unknown.insert(&entry.name)
+        {
+            plan.skipped.push(entry.name.clone());
+        }
+    }
+    plan
+}
+
 impl DocEdit {
     /// The widgets of the document by field, with the values last asked for.
     fn groups(&self) -> Vec<Group> {
-        let mut groups: BTreeMap<u64, Group> = BTreeMap::new();
-        for (key, field, access) in self.all_fields() {
-            groups
-                .entry(field.group)
-                .or_default()
-                .push((key, field, access));
-        }
-        groups.into_values().collect()
+        groups_of(self.all_fields())
     }
 
     /// Puts the values of a form data file into the fields, as one step of the history. Queued
@@ -245,47 +309,13 @@ impl DocEdit {
             self.form_report = Some(FormReport::Busy);
             return;
         }
-        // The last entry of a name counts.
-        let by_name: HashMap<&str, &[String]> = fill
-            .data
-            .entries
-            .iter()
-            .filter(|e| !e.name.is_empty())
-            .map(|e| (e.name.as_str(), e.values.as_slice()))
-            .collect();
-        let mut used: HashSet<&str> = HashSet::new();
-        let (mut filled, mut skipped) = (0, 0);
-        let mut changes = Vec::new();
-        for group in self.groups() {
-            let Some((_, first, _)) = group.first() else {
-                continue;
-            };
-            let Some((&name, values)) = by_name.get_key_value(first.name.as_str()) else {
-                continue;
-            };
-            used.insert(name);
-            let changed = group
-                .iter()
-                .all(|(_, _, access)| *access == Access::Full)
-                .then(|| wanted_from(&group, values))
-                .flatten()
-                .and_then(|wanted| changes_for(&group, &wanted, &fill.font));
-            match changed {
-                Some(more) => {
-                    filled += 1;
-                    changes.extend(more);
-                }
-                None => skipped += 1,
-            }
-        }
-        // What the file names and the form does not have.
-        skipped += by_name.keys().filter(|name| !used.contains(*name)).count();
-        if !changes.is_empty() {
-            self.change_group(changes);
+        let plan = plan_fill(&self.groups(), &fill.data, &fill.font);
+        if !plan.changes.is_empty() {
+            self.change_group(plan.changes);
         }
         self.form_report = Some(FormReport::Imported {
-            filled,
-            skipped,
+            filled: plan.filled,
+            skipped: plan.skipped.len(),
             extra_rows: fill.extra_rows,
         });
     }

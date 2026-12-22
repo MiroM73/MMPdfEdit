@@ -32,6 +32,7 @@ mod endsession;
 mod enhance;
 mod export;
 mod fileassoc;
+mod fillform;
 mod folderscan;
 mod fonts;
 mod http;
@@ -261,6 +262,11 @@ fn command_line(cfg: &config::Config) -> Startup {
             page_size: opts.page_size,
             keep_headers: opts.keep_headers,
             no_pictures: opts.no_pictures,
+            fill: fillform::FillOptions {
+                data: opts.form_data,
+                name: opts.fill_name,
+                flatten: opts.flatten,
+            },
             merge: splitmerge::MergeOptions {
                 keep_bookmarks: !opts.no_bookmarks,
                 file_bookmarks: opts.file_bookmarks,

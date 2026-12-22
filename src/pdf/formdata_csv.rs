@@ -127,7 +127,13 @@ impl Records<'_> {
     }
 }
 
-pub fn read(bytes: &[u8]) -> Result<Read, FormDataError> {
+/// The header row of a file and the reader of its rows of values.
+struct Opened<'a> {
+    header: Vec<String>,
+    records: Records<'a>,
+}
+
+fn open(bytes: &[u8]) -> Result<Opened<'_>, FormDataError> {
     let text = std::str::from_utf8(bytes).map_err(|_| FormDataError::NotFormData)?;
     let text = text.strip_prefix(BOM).unwrap_or(text);
     let mut records = Records {
@@ -135,22 +141,59 @@ pub fn read(bytes: &[u8]) -> Result<Read, FormDataError> {
         delimiter: delimiter(text),
     };
     let header = records.next_record()?.ok_or(FormDataError::NotFormData)?;
+    Ok(Opened { header, records })
+}
+
+/// The values of one row as the entries of a form, named by the header; a short row is padded with
+/// empty cells, cells beyond the header are not used.
+pub fn row_data(header: &[String], row: &[String]) -> FormData {
+    let entries = header
+        .iter()
+        .enumerate()
+        .map(|(i, name)| Entry {
+            name: name.clone(),
+            values: vec![row.get(i).cloned().unwrap_or_default()],
+            button: false,
+        })
+        .collect();
+    FormData { entries }
+}
+
+/// A whole file: the header row and every row of values (`NoValues` when there is none).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Table {
+    pub header: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+}
+
+pub fn read_table(bytes: &[u8]) -> Result<Table, FormDataError> {
+    let Opened {
+        header,
+        mut records,
+    } = open(bytes)?;
+    let mut rows = Vec::new();
+    while let Some(row) = records.next_record()? {
+        rows.push(row);
+    }
+    if rows.is_empty() {
+        return Err(FormDataError::NoValues);
+    }
+    Ok(Table { header, rows })
+}
+
+/// The first row of values; the others are only counted, none is kept.
+pub fn read(bytes: &[u8]) -> Result<Read, FormDataError> {
+    let Opened {
+        header,
+        mut records,
+    } = open(bytes)?;
     let row = records.next_record()?.ok_or(FormDataError::NoValues)?;
     let mut extra_rows = 0;
     while records.next_record()?.is_some() {
         extra_rows += 1;
     }
-    let entries = header
-        .into_iter()
-        .enumerate()
-        .map(|(i, name)| Entry {
-            name,
-            values: vec![row.get(i).cloned().unwrap_or_default()],
-            button: false,
-        })
-        .collect();
     Ok(Read {
-        data: FormData { entries },
+        data: row_data(&header, &row),
         extra_rows,
     })
 }

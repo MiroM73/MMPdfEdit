@@ -141,20 +141,25 @@ const MAX_NAME: usize = 150;
 /// name cannot hold are replaced, and two parts never get the same name.
 pub fn part_names(template: &str, stem: &str, parts: &[Part]) -> Vec<String> {
     let width = parts.len().to_string().len();
+    unique_pdf_names(parts.iter().enumerate().map(|(i, part)| {
+        file_stem(&fill(
+            template,
+            stem,
+            &format!("{:0width$}", i + 1),
+            &part.title,
+        ))
+    }))
+}
+
+/// `stems` (as [`file_stem`] or [`clean_stem`] makes them) as names of PDF files, none the same as
+/// another: Windows does not tell names apart by case, so a clash gets ` (2)`, ` (3)` ...
+pub fn unique_pdf_names(stems: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut taken = HashSet::new();
-    parts
-        .iter()
-        .enumerate()
-        .map(|(i, part)| {
-            let name = file_stem(&fill(
-                template,
-                stem,
-                &format!("{:0width$}", i + 1),
-                &part.title,
-            ));
+    stems
+        .into_iter()
+        .map(|name| {
             let mut unique = name.clone();
             let mut copy = 2;
-            // Windows does not tell names apart by case.
             while !taken.insert(unique.to_lowercase()) {
                 unique = format!("{name} ({copy})");
                 copy += 1;
@@ -189,6 +194,17 @@ fn fill(template: &str, stem: &str, number: &str, title: &str) -> String {
 
 /// `name` as a file name Windows accepts.
 fn file_stem(name: &str) -> String {
+    let clean = clean_stem(name);
+    if clean.is_empty() {
+        "part".into()
+    } else {
+        clean
+    }
+}
+
+/// `name` as the name of a file in a folder: no characters Windows refuses, no path, no dots and
+/// blanks at the end, no device name. Empty when nothing is left (the caller picks a name then).
+pub fn clean_stem(name: &str) -> String {
     let clean: String = name
         .chars()
         .map(|c| match c {
@@ -201,7 +217,7 @@ fn file_stem(name: &str) -> String {
     // Windows drops dots and blanks at the end; `..` must not be a name.
     let clean = clean.trim().trim_end_matches(['.', ' ']);
     if clean.is_empty() {
-        return "part".into();
+        return String::new();
     }
     let device = clean.split('.').next().unwrap_or_default().trim_end();
     let upper = device.to_ascii_uppercase();

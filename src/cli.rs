@@ -50,6 +50,10 @@ pub struct Options {
     pub ocr_lang: Option<String>,
     /// `--page-size own|a4|letter`: the page size of `--convert images`.
     pub page_size: Option<crate::imagepdf::PageSize>,
+    /// `--form-data FILE`, `--fill-name TEMPLATE`, `--flatten` of `--convert fillform` (#197).
+    pub form_data: Option<PathBuf>,
+    pub fill_name: Option<String>,
+    pub flatten: bool,
     /// UI language for this run only (not saved).
     pub lang: Option<String>,
     pub help: bool,
@@ -95,6 +99,12 @@ pub enum CliError {
     NeedsImages(String),
     /// `--keep-headers` without `--convert docx`, `rtf` or `html`.
     NeedsWord(String),
+    /// An option of `--convert fillform` without it.
+    NeedsFill(String),
+    /// `--convert fillform` without `--form-data`.
+    FillNeedsData,
+    /// `--convert fillform` with more than one PDF.
+    FillNeedsOneFile,
     /// `--page` with `--print`: the whole document would be printed.
     PageWithPrint,
     /// `--output` with more than one FILE: every file would overwrite the previous one.
@@ -128,6 +138,9 @@ impl CliError {
             CliError::InvalidPageSize(v) => t!("cli.error.page_size", value = v),
             CliError::NeedsImages(o) => t!("cli.error.needs_images", option = o),
             CliError::NeedsWord(o) => t!("cli.error.needs_word", option = o),
+            CliError::NeedsFill(o) => t!("cli.error.needs_fill", option = o),
+            CliError::FillNeedsData => t!("cli.error.needs_form_data"),
+            CliError::FillNeedsOneFile => t!("cli.error.fill_one_file"),
             CliError::PageWithPrint => t!("cli.error.page_print"),
             CliError::OutputNeedsOneFile => t!("cli.error.output_one_file"),
         };
@@ -174,6 +187,8 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
                 | "--split-ranges"
                 | "--split-size"
                 | "--split-name"
+                | "--form-data"
+                | "--fill-name"
                 | "--lang"
                 | crate::update::AFTER_UPDATE_ARG
         );
@@ -241,6 +256,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
             "--split-ranges" => o.split = Some(SplitBy::Ranges(value)),
             "--split-bookmarks" => o.split = Some(SplitBy::Bookmarks),
             "--split-name" => o.split_name = Some(value),
+            "--form-data" => o.form_data = Some(PathBuf::from(value)),
+            "--fill-name" => o.fill_name = Some(value),
+            "--flatten" => o.flatten = true,
             "--keep-headers" => o.keep_headers = true,
             "--no-pictures" => o.no_pictures = true,
             "--no-bookmarks" => o.no_bookmarks = true,
@@ -314,6 +332,22 @@ fn check_split(o: &Options) -> Result<(), CliError> {
     let merge = o.convert == Some(Target::Merge);
     let images = o.convert == Some(Target::Images);
     let formdata = o.convert == Some(Target::FormData);
+    let fill = o.convert == Some(Target::FillForm);
+    for (set, name) in [
+        (o.form_data.is_some(), "--form-data"),
+        (o.fill_name.is_some(), "--fill-name"),
+        (o.flatten, "--flatten"),
+    ] {
+        if set && !fill {
+            return Err(CliError::NeedsFill(name.into()));
+        }
+    }
+    if fill && o.form_data.is_none() {
+        return Err(CliError::FillNeedsData);
+    }
+    if fill && o.files.len() > 1 {
+        return Err(CliError::FillNeedsOneFile);
+    }
     if split && o.split.is_none() {
         return Err(CliError::SplitNeedsMode);
     }
@@ -335,7 +369,7 @@ fn check_split(o: &Options) -> Result<(), CliError> {
             return Err(CliError::NeedsMerge(name.into()));
         }
     }
-    if split || merge || images || formdata {
+    if split || merge || images || formdata || fill {
         for (set, name) in [(o.page.is_some(), "--page"), (o.dpi.is_some(), "--dpi")] {
             if set {
                 return Err(CliError::NotWithPages(name.into()));
@@ -368,11 +402,11 @@ pub fn check_lang(value: &str, available: &[String]) -> Result<String, CliError>
 /// its description are separated by a tab (message box) instead of padding (console).
 pub fn help_text(languages: &str, tabs: bool) -> String {
     let meta = |key: &str| format!("<{}>", t!(key));
-    let opts: [(String, String); 21] = [
+    let opts: [(String, String); 24] = [
         ("--page <N>".into(), t!("cli.opt.page")),
         ("--print".into(), t!("cli.opt.print")),
         (
-            "--convert <png|jpg|txt|docx|rtf|html|ocr|formdata|split|merge|images>".into(),
+            "--convert <png|jpg|txt|docx|rtf|html|ocr|formdata|fillform|split|merge|images>".into(),
             t!("cli.opt.convert"),
         ),
         ("--split-every <N>".into(), t!("cli.opt.split_every")),
@@ -388,6 +422,15 @@ pub fn help_text(languages: &str, tabs: bool) -> String {
                 title = "{title}"
             ),
         ),
+        (
+            format!("--form-data {}", meta("cli.meta.file")),
+            t!("cli.opt.form_data"),
+        ),
+        (
+            format!("--fill-name {}", meta("cli.meta.name")),
+            t!("cli.opt.fill_name", file = "{file}", number = "{n}"),
+        ),
+        ("--flatten".into(), t!("cli.opt.flatten")),
         ("--no-bookmarks".into(), t!("cli.opt.no_bookmarks")),
         ("--file-bookmarks".into(), t!("cli.opt.file_bookmarks")),
         ("--dpi <N>".into(), t!("cli.opt.dpi")),
@@ -606,6 +649,71 @@ mod tests {
             assert_eq!(p(args), Err(CliError::NeedsWord("--no-pictures".into())));
         }
         assert!(help_text("en, sk", false).contains("--no-pictures"));
+    }
+
+    #[test]
+    fn convert_fillform_takes_one_pdf_and_its_options() {
+        use crate::export::Target;
+        let o = p(&[
+            "a.pdf",
+            "--convert",
+            "fillform",
+            "--form-data",
+            "p.csv",
+            "--output",
+            "out",
+            "--fill-name={Name} {n}",
+            "--flatten",
+        ])
+        .unwrap();
+        assert_eq!(o.convert, Some(Target::FillForm));
+        assert_eq!(o.form_data, Some(PathBuf::from("p.csv")));
+        assert_eq!(o.output, Some(PathBuf::from("out")));
+        assert_eq!(o.fill_name.as_deref(), Some("{Name} {n}"));
+        assert!(o.flatten);
+        let plain = p(&["a.pdf", "--convert=fillform", "--form-data=p.csv"]).unwrap();
+        assert!(!plain.flatten && plain.fill_name.is_none());
+        assert_eq!(
+            p(&["a.pdf", "--convert=fillform"]),
+            Err(CliError::FillNeedsData)
+        );
+        assert_eq!(
+            p(&["a.pdf", "b.pdf", "--convert=fillform", "--form-data=p.csv"]),
+            Err(CliError::FillNeedsOneFile)
+        );
+        for (option, name) in [("--page", "--page"), ("--dpi", "--dpi")] {
+            assert_eq!(
+                p(&[
+                    "a.pdf",
+                    "--convert=fillform",
+                    "--form-data=p.csv",
+                    option,
+                    "200"
+                ]),
+                Err(CliError::NotWithPages(name.into()))
+            );
+        }
+        assert_eq!(
+            p(&[
+                "a.pdf",
+                "--convert=fillform",
+                "--form-data=p.csv",
+                "--split-every=2"
+            ]),
+            Err(CliError::NeedsSplit("--split-every".into()))
+        );
+        for args in [
+            &["a.pdf", "--convert=formdata", "--form-data=p.csv"][..],
+            &["a.pdf", "--fill-name=x"][..],
+            &["a.pdf", "--convert=png", "--flatten"][..],
+        ] {
+            assert!(matches!(p(args), Err(CliError::NeedsFill(_))), "{args:?}");
+        }
+        let help = help_text("en, sk", false);
+        for word in ["fillform", "--form-data", "--fill-name", "--flatten"] {
+            assert!(help.contains(word), "{word}");
+        }
+        assert!(CliError::FillNeedsData.message().contains("--form-data"));
     }
 
     #[test]
