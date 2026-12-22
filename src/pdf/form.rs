@@ -71,13 +71,42 @@ fn flags(doc: &Document, chain: &[&Dictionary]) -> i64 {
 }
 
 /// The on-state of a button: the name in `/AP /N` that is not Off.
-fn on_state(doc: &Document, widget: &Dictionary) -> Option<String> {
+pub(crate) fn on_state(doc: &Document, widget: &Dictionary) -> Option<String> {
     let ap = get(doc, widget, b"AP")?.as_dict().ok()?;
     let normal = get(doc, ap, b"N")?.as_dict().ok()?;
     normal
         .iter()
         .map(|(name, _)| String::from_utf8_lossy(name).into_owned())
         .find(|name| name != OFF)
+}
+
+/// The export value of a check box or radio button widget (#198): the entry of the field's `/Opt`
+/// at the position of the widget in the `/Kids` of the field node `field` (ISO 32000-1 12.7.4.2.3;
+/// not the number in the name of the on-state). A field merged with its only widget, with no
+/// `/Kids`, uses entry 0. `chain` is the field node and the nodes above it, nearest first.
+/// `None` for a missing, too short or non-text entry, an empty one and `Off`.
+pub fn export_value(
+    doc: &Document,
+    field: &Dictionary,
+    chain: &[&Dictionary],
+    widget: Option<ObjectId>,
+) -> Option<String> {
+    let options = inherited(doc, chain, b"Opt")?.as_array().ok()?;
+    let index = match get(doc, field, b"Kids") {
+        Some(Object::Array(kids)) => {
+            let widget = widget?;
+            kids.iter()
+                .position(|kid| kid.as_reference().ok() == Some(widget))?
+        }
+        Some(_) => return None,
+        None => 0,
+    };
+    let entry = crate::pdf::edit_parse::resolve(doc, options.get(index)?)?;
+    let Object::String(..) = entry else {
+        return None;
+    };
+    let export = lopdf::decode_text_string(entry).ok()?;
+    (!export.is_empty() && export != OFF).then_some(export)
 }
 
 /// `/DV` of a field: a string, a name (a button's state) or an array of strings; empty without one.
@@ -211,6 +240,7 @@ pub fn widget(
     let mut value_text = String::new();
     let mut checked = false;
     let mut selected: Vec<usize> = Vec::new();
+    let mut export = None;
     let kind = match field_type {
         b"Tx" => {
             match value {
@@ -239,6 +269,11 @@ pub fn widget(
                 return None;
             }
             let on = on_state(doc, dict).unwrap_or_else(|| "Yes".into());
+            let node = match parent_node(dict) {
+                Some(_) => chain.get(1).copied().unwrap_or(dict),
+                None => dict,
+            };
+            export = export_value(doc, node, &chain, id);
             let state = get(doc, dict, b"AS").and_then(|o| o.as_name().ok());
             checked = match state {
                 Some(name) => name != OFF.as_bytes(),
@@ -311,6 +346,7 @@ pub fn widget(
         font: String::new(),
         default: default_values(doc, &chain),
         required: ff & REQUIRED != 0,
+        export,
     };
     Some((Annot::Field(field), access))
 }

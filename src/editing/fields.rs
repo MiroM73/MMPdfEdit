@@ -274,6 +274,7 @@ mod tests {
             font: String::new(),
             default: Vec::new(),
             required: false,
+            export: None,
         })
     }
 

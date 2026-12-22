@@ -62,6 +62,7 @@ fn text(page: usize, y: f32, x: f32) -> Field {
         font: String::new(),
         default: Vec::new(),
         required: false,
+        export: None,
     }
 }
 

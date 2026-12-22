@@ -53,6 +53,7 @@ mod pages;
 mod pagestate;
 mod redact;
 mod redact_marks;
+mod refresh_looks;
 mod sanitize;
 mod scan;
 mod scanpage;
@@ -69,7 +70,9 @@ mod xfdf_import;
 pub use clean::clean;
 #[cfg(test)]
 pub use clean::clean_with;
-pub use clean::{Flatten, rewrite, rewrite_flattened};
+#[cfg(test)]
+pub use clean::rewrite_flattened;
+pub use clean::{Flatten, rewrite, rewrite_flattened_with};
 pub use crop::CropRect;
 pub use import::{ImportSet, Source};
 pub use info::decode_text as label_text;
@@ -804,6 +807,10 @@ mod formdata_tests;
 #[cfg(test)]
 #[path = "edit_formflat_tests.rs"]
 mod formflat_tests;
+
+#[cfg(test)]
+#[path = "edit_formexport_tests.rs"]
+mod formexport_tests;
 
 #[cfg(test)]
 #[path = "edit_label_tests.rs"]

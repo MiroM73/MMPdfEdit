@@ -21,7 +21,7 @@ use crate::editing::{Phase, Saved};
 use crate::ocr::OcrPage;
 use crate::pdf::edit::{
     EditError, Flatten, OptimiseOptions, OptimiseProgress, Security, Snapshot, Splitter, Stamp,
-    optimise, rewrite_flattened, sanitize,
+    optimise, rewrite_flattened_with, sanitize,
 };
 use crate::pdf::fileinfo::size_text;
 use crate::pdf::formdata::Format;
@@ -368,6 +368,12 @@ impl App {
         let boxes = doc.edit.current();
         let stamp = doc.edit.stamp;
         let revision = doc.edit.revision;
+        // What a form with /NeedAppearances is drawn again with when it is flattened (#198).
+        let form_font = self.saving.jobs[at]
+            .derive
+            .as_ref()
+            .is_some_and(|d| matches!(d.output, CopyOutput::Pdf { flatten } if flatten.form))
+            .then(|| (self.typing.list().to_vec(), self.cfg.type_font.clone()));
         let job = &mut self.saving.jobs[at];
         if let Some(derive) = &job.derive {
             if let Some(marked) = &derive.marked {
@@ -396,6 +402,7 @@ impl App {
                 derive.layers.clone(),
                 derive.output,
                 derive.optimise.clone(),
+                form_font,
             );
             job.stage = Stage::Cleaning(rx, answer);
             return;

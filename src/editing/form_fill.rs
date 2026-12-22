@@ -69,8 +69,11 @@ fn indexes(choices: &[Choice], values: &[String]) -> Option<Vec<usize>> {
 }
 
 /// The state of a check box or radio group that `text` names: `Off`, or the on-state of one of the
-/// widgets. A check box also takes what a spreadsheet makes of a yes (`TRUE`, `1`, `x`).
-fn state_named(group: &Group, text: &str) -> Option<String> {
+/// widgets. A text names a widget by its export value from `/Opt` or by the name of its on-state;
+/// `exports_first` says which wins when both exist (a form data file from another program carries
+/// export values, `/DV` is a state name). A check box also takes what a spreadsheet makes of a yes
+/// (`TRUE`, `1`, `x`).
+fn state_named(group: &Group, text: &str, exports_first: bool) -> Option<String> {
     let text = text.trim();
     if text.is_empty() || text == OFF {
         return Some(OFF.to_owned());
@@ -79,12 +82,25 @@ fn state_named(group: &Group, text: &str) -> Option<String> {
         FieldKind::Check { on } | FieldKind::Radio { on, .. } => Some(on.clone()),
         _ => None,
     };
-    if let Some(on) = group
-        .iter()
-        .filter_map(|(_, f, _)| on_of(f))
-        .find(|on| on == text)
-    {
-        return Some(on);
+    let by_export = || {
+        group
+            .iter()
+            .find(|(_, f, _)| f.export.as_deref() == Some(text))
+            .and_then(|(_, f, _)| on_of(f))
+    };
+    let by_name = || {
+        group
+            .iter()
+            .filter_map(|(_, f, _)| on_of(f))
+            .find(|on| on == text)
+    };
+    let found = if exports_first {
+        by_export().or_else(by_name)
+    } else {
+        by_name().or_else(by_export)
+    };
+    if found.is_some() {
+        return found;
     }
     let check = group
         .iter()
@@ -120,7 +136,7 @@ fn wanted_from(group: &Group, values: &[String]) -> Option<Wanted> {
         }
         FieldKind::Check { .. } | FieldKind::Radio { .. } => {
             let text = values.first().map_or("", String::as_str);
-            state_named(group, text).map(Wanted::State)
+            state_named(group, text, true).map(Wanted::State)
         }
     }
 }
@@ -185,7 +201,7 @@ fn reset_wanted(group: &Group) -> Option<Wanted> {
         FieldKind::Check { .. } | FieldKind::Radio { .. } => {
             let state = default
                 .first()
-                .and_then(|d| state_named(group, d))
+                .and_then(|d| state_named(group, d, false))
                 .unwrap_or_else(|| OFF.to_owned());
             Some(Wanted::State(state))
         }

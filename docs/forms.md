@@ -33,7 +33,9 @@ The **Form** tab has the commands (enabled when the document has form fields).
   byte order mark, a header row of the field names and one row of values, comma, quoted as RFC 4180 says). A text is
   the text, a combo box or list box has the export value(s) of its choice(s) (several values of a list box that allows
   them are separate values in XFDF / FDF and one cell joined by newlines in CSV), a check box or radio group has the
-  name of its on-state or `Off`. One entry per field, not per widget. **Not exported:** push buttons, signature fields
+  **export value** of its shown widget from `/Opt` (Acrobat names the on-states `0`, `1`, … and keeps `Yes`, `No` in
+  `/Opt`; the entry is picked by the position of the widget in the `/Kids` of the field, not by the number in the
+  state's name), else the name of its on-state, or `Off`. One entry per field, not per widget. **Not exported:** push buttons, signature fields
   and **password fields**. The values are written as they are: nothing is changed to keep a spreadsheet from reading a
   cell that starts with `=` as a formula, because the data must come back unchanged (watch for it when a CSV comes from
   an untrusted form). Exporting follows the permission to copy (the command is disabled when it is forbidden); the
@@ -44,7 +46,9 @@ The **Form** tab has the commands (enabled when the document has form fields).
   tells how many fields were filled and how many skipped. **Skipped** are: names the form does not have, read-only
   fields, password fields, a text longer than the field's length limit, a value that is not among the choices of a
   combo or list box (an *editable* combo box takes any text), and a check box / radio button state that does not exist
-  (a check box also takes `Yes` / `No`, `true` / `false`, `1` / `0`). A check box or radio group is **set** to the
+  (a check box also takes `Yes` / `No`, `true` / `false`, `1` / `0`). A check box or radio button is named by its
+  export value (`/Opt`, what files of other programs carry) or by the name of its on-state (what older files of this
+  program carry); when both exist the export value wins. A check box or radio group is **set** to the
   state of the file (not toggled). A text being typed into a field is accepted first. Import also works on a document that is not
   prepared for editing yet (the file is read first), and needs the permission to fill in forms. The text is drawn with
   the font of the Typewriter style, like a typed value. Names with a dot in a partial name (`/T`) are ambiguous in the
@@ -58,6 +62,12 @@ The **Form** tab has the commands (enabled when the document has form fields).
   every rewritten copy comes up first. A field that has a value but **no appearance** in the file would lose its text:
   then nothing is written and the message says how many fields it is (open the document, change a value of each, or
   use the document as it is).
+  When the form says **`/NeedAppearances true`** (its appearances may be older than its values) the appearance of every
+  visible text and choice field is **made new from its current value** first, with the font of the Typewriter style,
+  so the copy shows what the field holds (read-only fields too; a password field as stars; a field whose value cannot
+  be read keeps the look it has; buttons keep theirs; an empty field is flattened empty). If a field cannot be drawn
+  again (no font is found, or the font has no glyph for a character of the value) nothing is written and the message
+  says how many fields it is. Without the flag nothing changes.
 - **Highlight required fields** (on by default, remembered) draws a thin **red outline** inside every field the form
   marks as *required*; it is never printed. (**View → Highlight Fields** is the tint of all fields.)
 

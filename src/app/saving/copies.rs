@@ -17,6 +17,7 @@ pub(super) fn start_cleaning(
     layers: Vec<(usize, OcrPage)>,
     output: CopyOutput,
     progress: Option<Arc<OptimiseProgress>>,
+    form_font: Option<(Vec<crate::fonts::FontEntry>, String)>,
 ) -> (Receiver<CopyEvent>, Sender<bool>) {
     let (tx, rx) = channel();
     let (answer, asked) = channel();
@@ -39,14 +40,23 @@ pub(super) fn start_cleaning(
                     bytes.extend_from_slice(&snapshot.tail);
                 }
                 let cleaned = match output {
-                    CopyOutput::Pdf { flatten } => rewrite_flattened(
-                        &bytes,
-                        password,
-                        keep.as_deref(),
-                        &security,
-                        &layers,
-                        flatten,
-                    ),
+                    CopyOutput::Pdf { flatten } => {
+                        // Read here, off the UI thread, and only when a form with
+                        // /NeedAppearances draws its fields again (#198).
+                        let font = || {
+                            let (list, wanted) = form_font.as_ref()?;
+                            crate::fonts::load_wanted(list, wanted)
+                        };
+                        rewrite_flattened_with(
+                            &bytes,
+                            password,
+                            keep.as_deref(),
+                            &security,
+                            &layers,
+                            flatten,
+                            &font,
+                        )
+                    }
                     CopyOutput::Sanitized(items) => sanitize(&bytes, password, items, &security),
                     CopyOutput::Optimised(options) => {
                         let progress = progress.clone().unwrap_or_default();
@@ -252,6 +262,9 @@ impl App {
                 Err(CopyFailure::NoFields) => t!("form.error.no_fields"),
                 Err(CopyFailure::Clean(EditError::NoLook(count))) => {
                     t!("flatten.form.no_look", count = count)
+                }
+                Err(CopyFailure::Clean(EditError::NoRefresh(count))) => {
+                    t!("flatten.form.no_refresh", count = count)
                 }
                 Err(CopyFailure::Clean(EditError::Damaged)) => t!("copy.error.damaged"),
                 Err(CopyFailure::Clean(EditError::Changed)) => t!("save.error.changed"),

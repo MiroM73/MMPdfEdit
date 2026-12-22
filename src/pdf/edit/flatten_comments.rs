@@ -40,7 +40,7 @@ const COMMENTS: [&[u8]; 16] = [
 ];
 
 /// The appearance stream an annotation shows now (`/AP /N`, picked by `/AS`).
-fn appearance(doc: &Document, annot: &Dictionary) -> Option<ObjectId> {
+pub(super) fn appearance(doc: &Document, annot: &Dictionary) -> Option<ObjectId> {
     let ap = parse::get(doc, annot, b"AP")?.as_dict().ok()?;
     let normal = ap.get(b"N").ok()?;
     let shown = parse::resolve(doc, normal)?;

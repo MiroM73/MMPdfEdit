@@ -15,6 +15,7 @@ use super::ocrlayer::{Layers, add_text_layer};
 use super::pages::{inherited_raw, tree_root};
 use super::security::{Security, authorise, target_state};
 use super::{EditError, read_document};
+use crate::pdf::appearance::Font;
 
 /// What of an array holds elements that are *removed* when they name something that is gone (a list
 /// of things); any other array keeps its place and gets a null (a destination `[page /Fit]`, the
@@ -103,10 +104,11 @@ pub fn rewrite(
         comments: flatten_comments,
         form: false,
     };
-    rewrite_flattened(bytes, password, keep, security, layers, flatten)
+    rewrite_flattened_with(bytes, password, keep, security, layers, flatten, &|| None)
 }
 
 /// [`rewrite`] that draws the comments, the form or both into the pages (#102, #123).
+#[cfg(test)]
 pub fn rewrite_flattened(
     bytes: &[u8],
     password: Option<&str>,
@@ -114,6 +116,21 @@ pub fn rewrite_flattened(
     security: &Security,
     layers: &Layers,
     flatten: Flatten,
+) -> Result<Cleaned, EditError> {
+    rewrite_flattened_with(bytes, password, keep, security, layers, flatten, &|| None)
+}
+
+/// [`rewrite_flattened`] that can draw the fields of a form with `/NeedAppearances true` again (#198):
+/// `font` gives what their values are drawn with, it is asked only for such a form. Without a font the
+/// form is refused when a field has to be drawn again.
+pub fn rewrite_flattened_with(
+    bytes: &[u8],
+    password: Option<&str>,
+    keep: Option<&[usize]>,
+    security: &Security,
+    layers: &Layers,
+    flatten: Flatten,
+    font: &dyn Fn() -> Option<Font>,
 ) -> Result<Cleaned, EditError> {
     authorise(bytes, security)?;
     let (mut doc, damaged) = read_document(bytes, password)?;
@@ -123,7 +140,7 @@ pub fn rewrite_flattened(
     }
     let signatures = count_signatures(&doc);
     let ocr_skipped = add_text_layer(&mut doc, layers)?;
-    let bytes = write_flattened(doc, keep, security, flatten)?;
+    let bytes = write_flattened(doc, keep, security, flatten, font)?;
     Ok(Cleaned {
         bytes,
         signatures,
@@ -154,7 +171,7 @@ pub(super) fn write_document(
         comments: flatten_comments,
         form: false,
     };
-    write_flattened(doc, keep, security, flatten)
+    write_flattened(doc, keep, security, flatten, &|| None)
 }
 
 fn write_flattened(
@@ -162,6 +179,7 @@ fn write_flattened(
     keep: Option<&[usize]>,
     security: &Security,
     what: Flatten,
+    font: &dyn Fn() -> Option<Font>,
 ) -> Result<Vec<u8>, EditError> {
     let shown: Vec<ObjectId> = doc.get_pages().into_values().collect();
     let pages: Vec<ObjectId> = match keep {
@@ -179,6 +197,9 @@ fn write_flattened(
         keep_labels(&mut doc, keep.unwrap_or_default());
     }
 
+    if what.form && super::refresh_looks::needs_appearances(&doc) {
+        super::refresh_looks::refresh(&mut doc, &pages, font().as_ref())?;
+    }
     if what.any() {
         super::flatten_comments::flatten(&mut doc, &pages, what)?;
     }

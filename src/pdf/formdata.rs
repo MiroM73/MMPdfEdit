@@ -294,31 +294,42 @@ fn terminal(doc: &Document, path: &[&Dictionary], kids: &[&Object], out: &mut Fo
                 return;
             }
             // What the widgets show wins over `/V`, like where the program reads a field.
-            let widgets: Vec<&Dictionary> = if kids.is_empty() {
-                vec![field]
+            // The widgets with their objects (the position in `/Kids` finds the export value).
+            let widgets: Vec<(Option<ObjectId>, &Dictionary)> = if kids.is_empty() {
+                vec![(None, field)]
             } else {
                 kids.iter()
-                    .filter_map(|k| resolve(doc, k)?.as_dict().ok())
+                    .filter_map(|k| {
+                        let dict = resolve(doc, k)?.as_dict().ok()?;
+                        Some((k.as_reference().ok(), dict))
+                    })
                     .collect()
             };
             let states: Vec<Option<&[u8]>> = widgets
                 .iter()
-                .map(|w| get(doc, w, b"AS").and_then(|o| o.as_name().ok()))
+                .map(|(_, w)| get(doc, w, b"AS").and_then(|o| o.as_name().ok()))
                 .collect();
-            let state = if states.iter().any(Option::is_some) {
-                states
-                    .iter()
-                    .flatten()
-                    .find(|s| **s != form::OFF.as_bytes())
-                    .map_or_else(
-                        || form::OFF.to_owned(),
-                        |s| String::from_utf8_lossy(s).into_owned(),
-                    )
+            let shown = if states.iter().any(Option::is_some) {
+                widgets.iter().zip(&states).find_map(|(w, s)| {
+                    let s = (*s).filter(|s| *s != form::OFF.as_bytes())?;
+                    Some((*w, String::from_utf8_lossy(s).into_owned()))
+                })
             } else {
                 match value {
-                    Some(Object::Name(name)) => String::from_utf8_lossy(name).into_owned(),
-                    _ => form::OFF.to_owned(),
+                    Some(Object::Name(name)) => {
+                        let name = String::from_utf8_lossy(name).into_owned();
+                        let widget = widgets.iter().find(|(_, w)| {
+                            form::on_state(doc, w).as_deref() == Some(name.as_str())
+                        });
+                        widget.map(|w| (*w, name))
+                    }
+                    _ => None,
                 }
+            };
+            // The export value of the shown widget names the state when the field has one (#198).
+            let state = match shown {
+                Some(((id, _), name)) => form::export_value(doc, field, &chain, id).unwrap_or(name),
+                None => form::OFF.to_owned(),
             };
             (vec![state], true)
         }

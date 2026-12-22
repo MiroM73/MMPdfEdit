@@ -1059,6 +1059,7 @@ form.import.rows = Použil sa len prvý riadok hodnôt, ďalšie riadky sa vynec
 form.reset.done = Formulár obnovený: zmenených polí {count}.
 form.busy = Počkaj, kým sa dokončí operácia so stranami, a skús to znova.
 flatten.form.no_look = Formulár sa nedá sploštiť: {count} polí má hodnotu, ale nemá vzhľad, ktorým by sa dala nakresliť.
+flatten.form.no_refresh = Formulár sa nedá sploštiť: {count} polí potrebuje nový vzhľad (formulár si ho pýta), ktorý sa nedá nakresliť: nie je dostupné písmo alebo mu chýba znak hodnoty.
 cli.convert.no_form = Dokument nemá žiadne polia formulára.
 cli.convert.form_format = Výstupný súbor pre formdata musí končiť na .xfdf, .fdf alebo .csv.
 comments.kind.other = Iné

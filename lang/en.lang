@@ -1059,6 +1059,7 @@ form.import.rows = Only the first row of values was used; {count} more row(s) we
 form.reset.done = Form reset: {count} field(s) changed.
 form.busy = Wait until the operation on the pages is done, then try again.
 flatten.form.no_look = The form cannot be flattened: {count} field(s) have a value but no appearance to draw it with.
+flatten.form.no_refresh = The form cannot be flattened: {count} field(s) need a new appearance (the form asks for it) that cannot be drawn: no font is available or it lacks a character of the value.
 cli.convert.no_form = The document has no form fields.
 cli.convert.form_format = The output file of formdata must end in .xfdf, .fdf or .csv.
 comments.kind.other = Other

@@ -88,6 +88,9 @@ pub enum EditError {
     /// A copy with the form drawn into its pages cannot be made: this many fields have a value
     /// and no appearance to draw it with (#123).
     NoLook(usize),
+    /// The form asks for new appearances (`/NeedAppearances true`) and this many fields cannot get
+    /// one: there is no font, or it has no glyph for the value (#198).
+    NoRefresh(usize),
     /// The PDF engine failed.
     Engine(String),
 }
@@ -121,6 +124,12 @@ impl fmt::Display for EditError {
             Self::Printing => f.write_str("the document is being printed"),
             Self::NoLook(count) => {
                 write!(f, "{count} form fields have a value but no appearance")
+            }
+            Self::NoRefresh(count) => {
+                write!(
+                    f,
+                    "{count} form fields cannot be drawn again from their value"
+                )
             }
             Self::Engine(e) => f.write_str(e),
         }

@@ -338,6 +338,9 @@ pub struct Field {
     pub default: Vec<String>,
     /// The field is required (`/Ff` bit 2, #123).
     pub required: bool,
+    /// Check box and radio button: the export value of this widget from `/Opt` (#198), what form
+    /// data files of other programs name the on-state by; `None` without a usable `/Opt` entry.
+    pub export: Option<String>,
 }
 
 impl Field {

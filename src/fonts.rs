@@ -144,6 +144,19 @@ pub fn choose<'a>(list: &'a [FontEntry], wanted: &str) -> Option<&'a FontEntry> 
         .or_else(|| list.first())
 }
 
+/// Reads the font [`choose`] picks from `list`; the installed fonts are listed first when `list` is empty
+/// (nothing asked for them yet). Slow: not for the UI thread.
+pub fn load_wanted(list: &[FontEntry], wanted: &str) -> Option<Font> {
+    let scanned;
+    let list = if list.is_empty() {
+        scanned = scan(&font_dirs());
+        &scanned
+    } else {
+        list
+    };
+    choose(list, wanted).and_then(|entry| load(entry).ok())
+}
+
 /// Reads the font of an entry.
 pub fn load(entry: &FontEntry) -> Result<Font, FontError> {
     let data = std::fs::read(&entry.path).map_err(|_| FontError::Unreadable)?;
@@ -275,6 +288,13 @@ pub fn drop_bitmap_strikes(data: &mut [u8], index: u32) {
 mod tests {
     use super::*;
     use eframe::egui::FontDefinitions;
+
+    /// Flatten Form right after the start: nobody has listed the fonts yet (#198).
+    #[cfg(windows)]
+    #[test]
+    fn a_font_is_found_without_a_list() {
+        assert!(load_wanted(&[], "").is_some());
+    }
 
     #[test]
     fn a_folder_is_scanned_with_its_subfolders() {
