@@ -25,6 +25,9 @@ the version information into the exe; this uses the resource compiler `rc.exe` o
 Renderer: OpenGL (glow) by default, wgpu (DX12 preferred) when OpenGL cannot start;
 `MMPDFEDIT_RENDERER=wgpu` forces wgpu.
 
+PDFium runs in helper processes (`mmpdfedit --pdf-engine`, one per open document);
+`MMPDFEDIT_ENGINE=inprocess` runs it inside the program, e.g. for a debugger.
+
 ## PDFium for development
 
 Quickest: `scripts\get-pdfium.ps1 -Dest target\spike` downloads the pinned build (checksum verified, the same

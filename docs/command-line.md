@@ -51,6 +51,8 @@ mmpdfedit book.pdf --convert split --split-bookmarks --split-name "{n} {title}" 
 mmpdfedit cover.pdf text.pdf --convert merge --output book.pdf --file-bookmarks
 ```
 
+A page the PDF engine works on for more than 5 minutes ends the run of `--print` and `--convert` with an error.
+
 `--convert` ends the run like `--print`: no message box, exit code 0 / 1 (error: the file cannot be opened – also a
 password-protected one –, no such page, page too large for the dpi; for `split` and `merge` a file whose permissions forbid it) / 2 (invalid command line).
 

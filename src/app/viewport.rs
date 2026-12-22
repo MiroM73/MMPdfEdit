@@ -381,6 +381,10 @@ impl App {
                     egui::Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
                     egui::StrokeKind::Outside,
                 );
+                if let Some(message) = doc.failed_pages.get(&page) {
+                    paint_message(ui, on_screen, paper, message);
+                    continue;
+                }
                 // The part of the page to show now and the part to prepare, in page pixels.
                 let area_px = |r: egui::Rect| {
                     let r = r.intersect(prect);
@@ -683,6 +687,24 @@ impl App {
 fn jump_to(ui: &mut egui::Ui, area: egui::ScrollArea, offset: egui::Vec2) -> egui::ScrollArea {
     ui.spacing_mut().scroll.kinetic.rubber_band = false;
     area.scroll_offset(offset)
+}
+
+/// Writes `message` on a page that cannot be drawn, in the middle of its part in view.
+fn paint_message(ui: &egui::Ui, page: egui::Rect, paper: egui::Color32, message: &str) {
+    let seen = page.intersect(ui.clip_rect());
+    if !seen.is_positive() {
+        return;
+    }
+    let ink = if paper.intensity() > 0.5 {
+        egui::Color32::from_rgb(150, 40, 20)
+    } else {
+        egui::Color32::from_rgb(255, 160, 130)
+    };
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let width = (seen.width() - 24.0).max(40.0);
+    let text = ui.painter().layout(message.to_owned(), font, ink, width);
+    let at = seen.center() - text.size() / 2.0;
+    ui.painter().with_clip_rect(seen).galley(at, text, ink);
 }
 
 #[cfg(test)]

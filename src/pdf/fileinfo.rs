@@ -6,7 +6,7 @@ use std::io;
 use std::path::Path;
 
 /// What the Document Properties window shows that comes from the document itself.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DocProperties {
     pub title: String,
     pub author: String,

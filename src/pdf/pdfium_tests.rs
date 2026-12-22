@@ -211,7 +211,7 @@ fn pdfium_reads_the_security_that_was_set() {
     .bytes;
     let path = make("sec-restricted", &restricted);
     backend.open(5, &path, None).unwrap();
-    let permissions = backend.docs.get(&5).unwrap().permissions();
+    let permissions = backend.engine.docs.get(&5).unwrap().permissions();
     assert!(!permissions.annotation_bit());
     assert!(permissions.assemble_bit());
     // Remove: no password, no restriction.
@@ -220,7 +220,7 @@ fn pdfium_reads_the_security_that_was_set() {
         .bytes;
     let path = make("sec-removed", &opened);
     backend.open(6, &path, None).unwrap();
-    let permissions = backend.docs.get(&6).unwrap().permissions();
+    let permissions = backend.engine.docs.get(&6).unwrap().permissions();
     assert!(permissions.annotation_bit());
     // Printing and copying (#81), also with AES-256: allowed by default, forbidden when
     // switched off, everything allowed again with the owner password.

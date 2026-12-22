@@ -382,7 +382,7 @@ pub fn install_panic_hook() {
     }));
 }
 
-fn panic_text(info: &std::panic::PanicHookInfo<'_>) -> String {
+pub(crate) fn panic_text(info: &std::panic::PanicHookInfo<'_>) -> String {
     let payload = info.payload();
     let message = payload
         .downcast_ref::<&str>()

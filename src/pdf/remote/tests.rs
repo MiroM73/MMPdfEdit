@@ -1,0 +1,542 @@
+//! Tests with real helper processes. The helper is this test program, told to run one test
+//! ([`helper`]) that never returns. All of them need `pdfium.dll` and skip themselves without it.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+
+use super::*;
+use crate::pdf::backend::Backend;
+use crate::pdf::service::{CancelToken, PdfService, Priority, Response};
+use crate::pdf::{PageSize, PdfBackend, Tile, edit};
+
+/// The full name of [`helper`].
+pub(super) const HELPER: &str = "pdf::remote::tests::helper";
+pub(super) const IS_HELPER: &str = "MMPDFEDIT_TEST_HELPER";
+
+thread_local! {
+    /// The fault of the processes this thread starts (see `server::FAULT`).
+    pub(super) static FAULT: RefCell<Option<String>> = const { RefCell::new(None) };
+}
+
+#[test]
+#[ignore = "started by the other tests as the helper process"]
+fn helper() {
+    if std::env::var_os(IS_HELPER).is_some() {
+        serve();
+    }
+}
+
+/// Three pages of 200 x 100 points: red, green, blue.
+fn three_pages() -> Vec<u8> {
+    let mut pdf = String::from("%PDF-1.4\n");
+    pdf += "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n";
+    pdf += "2 0 obj<</Type/Pages/Kids[3 0 R 4 0 R 5 0 R]/Count 3>>endobj\n";
+    for (page, color) in [(3, "1 0 0"), (4, "0 1 0"), (5, "0 0 1")] {
+        pdf += &format!(
+            "{page} 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 100]/Contents {} 0 R>>endobj\n",
+            page + 3
+        );
+        let content = format!("{color} rg 0 0 200 100 re f");
+        pdf += &format!(
+            "{} 0 obj<</Length {}>>stream\n{content}\nendstream endobj\n",
+            page + 3,
+            content.len()
+        );
+    }
+    // A whole file: an edit session refuses one whose table has to be rebuilt.
+    let mut offsets = Vec::new();
+    for n in 1..=8 {
+        offsets.push(pdf.find(&format!("\n{n} 0 obj")).unwrap() + 1);
+    }
+    let start = pdf.len();
+    pdf += "xref\n0 9\n0000000000 65535 f \n";
+    for offset in offsets {
+        pdf += &format!("{offset:010} 00000 n \n");
+    }
+    pdf += &format!("trailer<</Size 9/Root 1 0 R>>\nstartxref\n{start}\n%%EOF\n");
+    pdf.into_bytes()
+}
+
+struct Temp(PathBuf);
+
+impl Temp {
+    fn new(name: &str) -> Self {
+        let file = format!("mmpdfedit-remote-{name}-{}.pdf", std::process::id());
+        let path = std::env::temp_dir().join(file);
+        std::fs::write(&path, three_pages()).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn spec(doc: DocId, page: usize) -> RenderSpec {
+    RenderSpec {
+        doc,
+        page,
+        width: 20,
+        height: 10,
+        tile: Tile {
+            x: 0,
+            y: 0,
+            w: 20,
+            h: 10,
+        },
+        dark: Default::default(),
+        revision: 0,
+        turn: crate::pageview::Turn::R0,
+    }
+}
+
+/// An engine whose processes fail as `fault` says; `None` without PDFium.
+fn start(fault: Option<&str>, watch: Watch) -> Option<Backend<RemoteEngine>> {
+    FAULT.set(fault.map(str::to_owned));
+    match RemoteEngine::start(watch) {
+        Ok(engine) => Some(Backend::new(engine)),
+        Err(PdfError::Library(e)) if super::super::pdfium::library_path().is_none() => {
+            eprintln!("skipped, no PDFium: {e}");
+            None
+        }
+        Err(e) => panic!("the helper does not start: {e}"),
+    }
+}
+
+fn color(bitmap: &Bitmap) -> [u8; 4] {
+    bitmap.rgba[..4].try_into().unwrap()
+}
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const GREEN: [u8; 4] = [0, 255, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+#[test]
+fn a_document_is_shown_by_another_process() {
+    let Some(mut backend) = start(None, Watch::default()) else {
+        return;
+    };
+    let file = Temp::new("shown");
+    let info = backend.open(1, &file.0, None).unwrap();
+    let size = PageSize {
+        width: 200.0,
+        height: 100.0,
+    };
+    assert_eq!(info.pages, [size; 3]);
+    for (page, wanted) in [RED, GREEN, BLUE].into_iter().enumerate() {
+        assert_eq!(color(&backend.render(&spec(1, page)).unwrap()), wanted);
+    }
+    assert_eq!(backend.render(&spec(1, 3)), Err(PdfError::NoSuchTarget));
+    assert_eq!(backend.page_text(1, 0).unwrap(), PageText::default());
+    assert_eq!(backend.outline(1).unwrap(), []);
+    assert_eq!(
+        backend.properties(1).unwrap().file_size,
+        Some(three_pages().len() as u64)
+    );
+    // The process has let go of the file when `close` returns.
+    backend.close(1);
+    std::fs::remove_file(&file.0).unwrap();
+    assert_eq!(backend.render(&spec(1, 0)), Err(PdfError::NoSuchTarget));
+}
+
+#[test]
+fn a_crash_costs_one_job() {
+    let Some(mut backend) = start(Some("crash@2"), Watch::default()) else {
+        return;
+    };
+    let file = Temp::new("crash");
+    backend.open(1, &file.0, None).unwrap();
+    assert_eq!(backend.render(&spec(1, 1)), Err(PdfError::Crashed));
+    // The document is there again, in another process.
+    assert_eq!(color(&backend.render(&spec(1, 0)).unwrap()), RED);
+    // The page is not tried again (a crash would count), its text still is.
+    for _ in 0..2 * MAX_CRASHES {
+        assert_eq!(backend.render(&spec(1, 1)), Err(PdfError::Crashed));
+    }
+    assert_eq!(backend.engine.crashes, 1);
+    assert!(backend.page_text(1, 1).is_ok());
+    assert_eq!(color(&backend.render(&spec(1, 2)).unwrap()), BLUE);
+}
+
+/// The changes live in the program: they are there after the crash, on the page and for Save.
+#[test]
+fn unsaved_changes_survive_a_crash() {
+    let Some(mut backend) = start(Some("crash@2"), Watch::default()) else {
+        return;
+    };
+    let file = Temp::new("changes");
+    backend.open(1, &file.0, None).unwrap();
+    let loaded = edit::load_file(&file.0, None).unwrap();
+    backend.edit_install(1, loaded).unwrap();
+    // Without its first page the document starts green.
+    let delete = edit::EditOp::Pages(edit::PageOp::Delete { pages: vec![0] });
+    let edited = backend.edit(1, &delete).unwrap();
+    assert!(edited.reorganised.is_some());
+    assert_eq!(color(&backend.render(&spec(1, 0)).unwrap()), GREEN);
+    // The page that crashes is the blue one now.
+    assert_eq!(backend.render(&spec(1, 1)), Err(PdfError::Crashed));
+    assert_eq!(color(&backend.render(&spec(1, 0)).unwrap()), GREEN);
+    let bytes = backend.snapshot(1).unwrap().bytes().unwrap();
+    assert!(bytes.len() > three_pages().len());
+    // And it can be changed further.
+    let edited = backend.edit(1, &delete).unwrap();
+    assert!(edited.reorganised.is_some());
+    assert_eq!(color(&backend.render(&spec(1, 0)).unwrap()), BLUE);
+}
+
+/// A base on disk goes to the helper as a handle: the file can be replaced under it.
+#[test]
+fn a_large_base_is_read_through_a_handle() {
+    let Some(mut backend) = start(None, Watch::default()) else {
+        return;
+    };
+    let file = Temp::new("handle");
+    backend.open(1, &file.0, None).unwrap();
+    let loaded = edit::load_file_from(&file.0, None, 0).unwrap();
+    backend.edit_install(1, loaded).unwrap();
+    let other = file.0.with_extension("new");
+    std::fs::write(&other, b"something else").unwrap();
+    std::fs::rename(&other, &file.0).unwrap();
+    for (page, wanted) in [RED, GREEN, BLUE].into_iter().enumerate() {
+        assert_eq!(color(&backend.render(&spec(1, page)).unwrap()), wanted);
+    }
+    // Also by a process that is started later.
+    backend.engine.client = None;
+    assert_eq!(color(&backend.render(&spec(1, 1)).unwrap()), GREEN);
+}
+
+#[test]
+fn a_replaced_file_is_not_shown_after_a_crash() {
+    let Some(mut backend) = start(None, Watch::default()) else {
+        return;
+    };
+    let file = Temp::new("replaced");
+    backend.open(1, &file.0, None).unwrap();
+    backend.engine.client = None;
+    let mut bytes = three_pages();
+    bytes.extend_from_slice(b"\n% longer\n");
+    std::fs::write(&file.0, bytes).unwrap();
+    for _ in 0..2 {
+        assert!(matches!(
+            backend.render(&spec(1, 0)),
+            Err(PdfError::Open(_))
+        ));
+    }
+}
+
+#[test]
+fn a_hang_is_stopped_from_another_thread() {
+    let watch = Watch::default();
+    let Some(mut backend) = start(Some("hang@3"), watch.clone()) else {
+        return;
+    };
+    let file = Temp::new("hang");
+    backend.open(1, &file.0, None).unwrap();
+    assert_eq!(watch.waiting(), None);
+    assert!(!watch.stop(Duration::ZERO), "nothing to stop");
+    let stopper = std::thread::spawn(move || {
+        while !watch.stop(Duration::from_millis(300)) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    assert_eq!(backend.render(&spec(1, 2)), Err(PdfError::Stopped));
+    stopper.join().unwrap();
+    // Asked again, the page says the same.
+    assert_eq!(backend.render(&spec(1, 2)), Err(PdfError::Stopped));
+    assert_eq!(color(&backend.render(&spec(1, 0)).unwrap()), RED);
+}
+
+#[test]
+fn a_panic_in_the_helper_is_an_error() {
+    let Some(mut backend) = start(Some("panic@1"), Watch::default()) else {
+        return;
+    };
+    let file = Temp::new("panic");
+    backend.open(1, &file.0, None).unwrap();
+    assert!(matches!(
+        backend.render(&spec(1, 0)),
+        Err(PdfError::Failed(_))
+    ));
+    assert_eq!(backend.engine.crashes, 0);
+    assert_eq!(color(&backend.render(&spec(1, 1)).unwrap()), GREEN);
+}
+
+#[test]
+fn a_process_that_somebody_ended_is_replaced() {
+    let Some(mut backend) = start(None, Watch::default()) else {
+        return;
+    };
+    let file = Temp::new("ended");
+    backend.open(1, &file.0, None).unwrap();
+    let process = backend.engine.client.as_ref().unwrap().process();
+    client::lock(&process).kill().unwrap();
+    client::lock(&process).wait().unwrap();
+    assert_eq!(color(&backend.render(&spec(1, 0)).unwrap()), RED);
+    assert_eq!(backend.engine.crashes, 0);
+}
+
+/// The service gives every document its own process: one that hangs holds up nobody.
+#[test]
+fn a_document_that_hangs_holds_up_nobody() {
+    if super::super::pdfium::library_path().is_none() {
+        return;
+    }
+    let (good, bad) = (Temp::new("good"), Temp::new("bad"));
+    let mut service = PdfService::start_lanes(
+        |watch| {
+            FAULT.set(Some("hang@3".into()));
+            RemoteEngine::start(watch).map(Backend::new)
+        },
+        || {},
+        None,
+    );
+    let next = |service: &PdfService| {
+        for _ in 0..1000 {
+            match service.poll() {
+                Some(Response::Ready { .. }) => {}
+                Some(response) => return response,
+                None => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        panic!("no answer");
+    };
+    let hanging = service.open(bad.0.clone(), None);
+    assert!(matches!(
+        next(&service),
+        Response::Opened { result: Ok(_), .. }
+    ));
+    let _token: CancelToken = service.render(spec(hanging, 2), Priority::High);
+    let doc = service.open(good.0.clone(), None);
+    assert!(matches!(
+        next(&service),
+        Response::Opened { doc: d, result: Ok(_), .. } if d == doc
+    ));
+    let _token = service.render(spec(doc, 0), Priority::High);
+    let Response::Rendered { spec: s, result } = next(&service) else {
+        panic!("another answer");
+    };
+    assert_eq!((s.doc, color(&result.unwrap())), (doc, RED));
+    assert!(service.waiting(hanging).is_some());
+    assert_eq!(service.waiting(doc), None);
+    service.stop(hanging, Duration::ZERO);
+    let Response::Rendered { spec: s, result } = next(&service) else {
+        panic!("another answer");
+    };
+    assert_eq!((s.doc, result), (hanging, Err(PdfError::Stopped)));
+    // Closed first, asked afterwards: the file is free when the answer comes.
+    service.close(hanging);
+    service.release(hanging);
+    assert!(matches!(next(&service), Response::Released { doc } if doc == hanging));
+    std::fs::remove_file(&bad.0).unwrap();
+}
+
+/// A tab whose document hangs can be closed: its process does not stay behind.
+#[test]
+fn closing_ends_a_hang() {
+    if super::super::pdfium::library_path().is_none() {
+        return;
+    }
+    let file = Temp::new("close-hang");
+    let mut service = PdfService::start_lanes(
+        |watch| {
+            FAULT.set(Some("hang@1".into()));
+            RemoteEngine::start(watch).map(Backend::new)
+        },
+        || {},
+        None,
+    );
+    let doc = service.open(file.0.clone(), None);
+    let _first = service.render(spec(doc, 0), Priority::High);
+    let _second = service.render(spec(doc, 1), Priority::High);
+    while service
+        .waiting(doc)
+        .is_none_or(|t| t < Duration::from_millis(500))
+    {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    service.close(doc);
+    service.release(doc);
+    loop {
+        match service.recv().expect("the service is alive") {
+            Response::Released { .. } => break,
+            // What was asked before the close is refused, in no new process.
+            Response::Rendered { spec, result } if spec.page == 1 => {
+                assert_eq!(result, Err(PdfError::NoSuchTarget));
+            }
+            _ => {}
+        }
+    }
+    std::fs::remove_file(&file.0).unwrap();
+}
+
+/// A thread that waits for a file in memory is let go when it is cancelled.
+#[test]
+fn a_cancelled_thread_does_not_wait_for_a_hang() {
+    if super::super::pdfium::library_path().is_none() {
+        return;
+    }
+    let service = PdfService::start_lanes(
+        |watch| {
+            FAULT.set(Some("hang@1".into()));
+            RemoteEngine::start(watch).map(Backend::new)
+        },
+        || {},
+        None,
+    );
+    let cancel = CancelToken::default();
+    let bytes = Arc::new(three_pages());
+    let file = service.engine().open(bytes, None, &cancel).unwrap();
+    let (id, tile) = (file.id(), spec(0, 0).tile);
+    let waiting = std::thread::spawn({
+        let cancel = cancel.clone();
+        move || file.render(0, (20, 10), tile, &cancel)
+    });
+    while service.waiting(id).is_none() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    cancel.cancel();
+    assert_eq!(waiting.join().unwrap(), Err(PdfError::Cancelled));
+    assert_eq!(service.waiting(id), None);
+}
+
+/// Nothing is started for a document that is being closed, but its print job may end.
+#[test]
+fn a_closing_document_starts_nothing() {
+    let watch = Watch::default();
+    let Some(backend) = start(None, watch.clone()) else {
+        return;
+    };
+    let process = || backend.engine.client.as_ref().unwrap().process();
+    assert!(watch.begin(process(), true));
+    watch.close();
+    assert!(!watch.end(), "a page for the printer is not stopped");
+    assert!(!watch.begin(process(), false));
+    assert!(watch.begin(process(), true));
+    assert!(watch.stop(Duration::ZERO));
+    assert!(watch.end());
+}
+
+/// Cancelling overtakes the end of a print job that still waits (#56), also between lanes.
+#[test]
+fn an_abort_overtakes_the_end_of_a_job() {
+    use crate::pdf::mock::MockBackend;
+    let (open_gate, gate) = std::sync::mpsc::channel();
+    let (entered, is_in) = std::sync::mpsc::channel();
+    let first = MockBackend {
+        gate: Some(Mutex::new(gate)),
+        entered: Some(entered),
+        ..MockBackend::default()
+    };
+    let prints = first.prints.clone();
+    let first = Mutex::new(Some(first));
+    let mut service = PdfService::start_lanes(
+        move |_| Ok(first.lock().unwrap().take().unwrap_or_default()),
+        || {},
+        None,
+    );
+    let doc = service.open("a.pdf".into(), None);
+    let settings = PrintSettings {
+        printer: "mock".into(),
+        devmode: Vec::new(),
+        scaling: Default::default(),
+        annotations: true,
+        auto_rotate: true,
+        job_name: String::new(),
+        output: None,
+    };
+    service.print_start(3, doc, settings);
+    while !matches!(service.recv().unwrap(), Response::PrintStarted { .. }) {}
+    let _token = service.render(spec(doc, 0), Priority::High);
+    is_in.recv().unwrap();
+    service.print_end(3);
+    service.print_abort(3);
+    open_gate.send(()).unwrap();
+    while !matches!(service.recv().unwrap(), Response::PrintFinished { .. }) {}
+    service.release(doc);
+    while !matches!(service.recv().unwrap(), Response::Released { .. }) {}
+    assert_eq!(*prints.lock().unwrap(), ["start", "abort"]);
+}
+
+/// The time limit of the command line.
+#[test]
+fn a_hang_ends_by_itself_with_a_limit() {
+    if super::super::pdfium::library_path().is_none() {
+        return;
+    }
+    let file = Temp::new("limit");
+    let mut service = PdfService::start_lanes(
+        |watch| {
+            FAULT.set(Some("hang@1".into()));
+            RemoteEngine::start(watch).map(Backend::new)
+        },
+        || {},
+        Some(Duration::from_millis(2500)),
+    );
+    let doc = service.open(file.0.clone(), None);
+    let _token = service.render(spec(doc, 0), Priority::High);
+    loop {
+        match service.recv().expect("the service is alive") {
+            Response::Rendered { result, .. } => {
+                assert_eq!(result, Err(PdfError::Stopped));
+                break;
+            }
+            Response::Opened { result, .. } => assert!(result.is_ok()),
+            _ => {}
+        }
+    }
+}
+
+/// A print job has a process of its own, which gets the document as it is shown.
+#[cfg(windows)]
+#[test]
+fn prints_from_a_process_of_its_own() {
+    use crate::print::{PrintSettings, Scaling};
+    const DRIVER: &str = "Microsoft Print to PDF";
+    let Some(mut backend) = start(None, Watch::default()) else {
+        return;
+    };
+    if !crate::pdf::winprint::list_printers()
+        .iter()
+        .any(|p| p == DRIVER)
+    {
+        eprintln!("skipped, no {DRIVER}");
+        return;
+    }
+    let (file, out) = (Temp::new("print"), Temp::new("print-out"));
+    std::fs::remove_file(&out.0).unwrap();
+    backend.open(1, &file.0, None).unwrap();
+    let settings = PrintSettings {
+        printer: DRIVER.into(),
+        devmode: Vec::new(),
+        scaling: Scaling::Fit,
+        annotations: true,
+        auto_rotate: true,
+        job_name: "MM PdfEdit test".into(),
+        output: Some(out.0.clone()),
+    };
+    let opened = Backend::<RemoteEngine>::open_print(1, &settings).unwrap();
+    backend.print_start(5, 1, &settings, opened).unwrap();
+    assert!(backend.engine.is_printing(1));
+    // The view goes on from the process of the document.
+    assert_eq!(color(&backend.render(&spec(1, 1)).unwrap()), GREEN);
+    backend.print_page(5, 0).unwrap();
+    backend.print_page(5, 2).unwrap();
+    backend.print_end(5).unwrap();
+    assert!(!backend.engine.is_printing(1));
+    assert_eq!(backend.open(2, &out.0, None).unwrap().pages.len(), 2);
+    backend.close(2);
+    // Never another file than the one on screen.
+    let mut other = three_pages();
+    other.extend_from_slice(b"\n% longer\n");
+    let new = file.0.with_extension("new");
+    std::fs::write(&new, other).unwrap();
+    backend.engine.unload(1);
+    std::fs::rename(&new, &file.0).unwrap();
+    let opened = Backend::<RemoteEngine>::open_print(1, &settings).unwrap();
+    assert!(matches!(
+        backend.print_start(6, 1, &settings, opened),
+        Err(PdfError::Open(_))
+    ));
+}

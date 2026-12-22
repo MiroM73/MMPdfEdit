@@ -9,7 +9,6 @@
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
-use crate::pdf::pdfium::PdfiumBackend;
 use crate::pdf::service::{PdfService, Response};
 use crate::pdf::{PdfError, PrintId, winprint};
 use crate::print::{PrintSettings, print_sequence};
@@ -35,7 +34,7 @@ pub fn run(job: &Job, cfg: &Config) -> Result<String, String> {
         Some(p) => return Err(t!("cli.print.no_printer", printer = p)),
         None => winprint::default_printer().ok_or_else(|| t!("cli.print.no_default"))?,
     };
-    let mut pdf = PdfService::start(PdfiumBackend::load, || {});
+    let mut pdf = PdfService::start_engine(|| {}, Some(crate::cli::ENGINE_LIMIT));
     let mut report = Vec::new();
     for (n, file) in job.files.iter().enumerate() {
         let name = file.file_name().map_or_else(

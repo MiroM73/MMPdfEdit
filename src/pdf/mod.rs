@@ -1,18 +1,22 @@
 //! The PDF engine behind a trait.
 //!
-//! PDFium is not thread-safe, so **every** call runs on one worker thread that owns the library and
-//! all open documents ([`service::PdfService`]). The UI thread only sends jobs and polls the
-//! answers; it never touches the library. [`PdfBackend`] is the blocking interface the worker
-//! calls; [`pdfium::PdfiumBackend`] is the real implementation, `mock::MockBackend` (tests only)
-//! lets everything above it be tested without `pdfium.dll`.
+//! PDFium is not thread-safe and native code: a crash of it ends its process. The program therefore
+//! runs it in a helper process per open document ([`remote`], #27), and every document has a worker
+//! thread that talks to it ([`service::PdfService`]). The UI thread only sends jobs and polls the
+//! answers. [`PdfBackend`] is the blocking interface a worker calls; [`backend::Backend`] is the real
+//! implementation (edit sessions in this process, PDFium behind [`engine::RawEngine`]),
+//! `mock::MockBackend` (tests only) lets everything above it be tested without `pdfium.dll`.
 
 pub mod annot;
 pub mod appearance;
 pub mod attach;
+pub mod backend;
 pub mod callout;
+mod composite;
 pub mod dark;
 pub mod edit;
 mod edit_parse;
+pub(crate) mod engine;
 pub(crate) mod field_design;
 pub mod field_order;
 pub mod fileinfo;
@@ -35,6 +39,8 @@ mod picture_render;
 mod pictures;
 pub(crate) mod protocol;
 pub mod redactmark;
+pub mod remote;
+mod router;
 pub mod service;
 pub mod shape;
 pub mod shape_ap;
@@ -81,7 +87,16 @@ pub mod winprint {
 /// not wait for it. Handed to the worker with `PdfBackend::print_start`; dropping it cancels the
 /// job.
 #[derive(Default)]
-pub struct PrintOpened(#[cfg(windows)] pub(crate) Option<Box<winprint::PrintSession>>);
+pub enum PrintOpened {
+    /// No printer (tests).
+    #[default]
+    Nothing,
+    /// Opened in this process.
+    #[cfg(windows)]
+    Session(Box<winprint::PrintSession>),
+    /// Opened in a helper process of its own (#27).
+    Process(Box<remote::Client>),
+}
 
 impl fmt::Debug for PrintOpened {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -110,14 +125,14 @@ pub const MAX_OUTLINE_DEPTH: usize = 64;
 pub const MAX_OUTLINE_ITEMS: usize = 10_000;
 
 /// The size of a page in PDF points (1/72 inch), after the page rotation.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PageSize {
     pub width: f32,
     pub height: f32,
 }
 
 /// What the UI needs to know about a document right after opening it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DocInfo {
     pub pages: Vec<PageSize>,
     /// The document has an AcroForm (form fields to fill, #15).
@@ -147,7 +162,7 @@ pub struct DocInfo {
 
 /// What an open document allows after its owner password was entered (#172): everything the
 /// permissions can forbid.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rights {
     pub may_print: bool,
     pub may_copy: bool,
@@ -206,7 +221,7 @@ pub enum UnlockError {
 
 /// One entry of the outline (bookmarks) of a document. `page` is 0-based; it is `None` when the
 /// entry points nowhere inside the document (no destination, another file, a web address).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OutlineItem {
     pub title: String,
     pub page: Option<usize>,
@@ -219,11 +234,12 @@ pub struct OutlineItem {
     pub open: bool,
     /// Its action is one the program does not change (web address, launch, script …).
     pub kept: bool,
+    #[serde(deserialize_with = "remote::bytes::nested")]
     pub children: Vec<OutlineItem>,
 }
 
 /// A rectangle of pixels inside a page rendered at some size (a tile).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Tile {
     pub x: u32,
     pub y: u32,
@@ -232,7 +248,7 @@ pub struct Tile {
 }
 
 /// What to render: `tile` of `page` as it looks when the whole page is `width` x `height` pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct RenderSpec {
     pub doc: DocId,
     pub page: usize,
@@ -250,15 +266,16 @@ pub struct RenderSpec {
 }
 
 /// A rendered page or tile: tightly packed RGBA, row after row, straight alpha.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Bitmap {
     pub width: u32,
     pub height: u32,
+    #[serde(with = "remote::bytes")]
     pub rgba: Vec<u8>,
 }
 
 /// A picture of a page for the export to Word (#193): drawn alone, as it is seen on the page.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PagePicture {
     /// Where it is on the page: the space of [`text::PageText`] (points, top left, after the
     /// rotation of the page).
@@ -266,12 +283,13 @@ pub struct PagePicture {
     pub width: u32,
     pub height: u32,
     /// Tightly packed RGBA, row after row, straight alpha.
+    #[serde(with = "remote::bytes")]
     pub rgba: Vec<u8>,
     /// Every pixel is opaque (the picture may be stored as a JPEG).
     pub opaque: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum PdfError {
     /// The document is encrypted and no password (or a wrong one) was given.
     Password,
@@ -288,8 +306,20 @@ pub enum PdfError {
     /// The file is missing, or its drive / share does not answer (Windows cannot tell them apart);
     /// found before the worker was asked (#58).
     Unreachable,
+    /// The helper process that ran PDFium for the document ended unexpectedly (#27). It is started
+    /// again for the next job; the job that ended it is not tried again.
+    Crashed,
+    /// The user (or the time limit of the command line) ended a job that did not answer (#27).
+    Stopped,
     /// Rendering or another operation failed.
     Failed(String),
+}
+
+impl PdfError {
+    /// The engine did not survive the job.
+    pub fn is_crash(&self) -> bool {
+        matches!(self, Self::Crashed | Self::Stopped)
+    }
 }
 
 impl fmt::Display for PdfError {
@@ -304,6 +334,8 @@ impl fmt::Display for PdfError {
             Self::Unreachable => {
                 f.write_str("the file is missing, or its drive or share does not answer")
             }
+            Self::Crashed => f.write_str("the PDF engine crashed on this document"),
+            Self::Stopped => f.write_str("the PDF engine did not answer and was stopped"),
             Self::Failed(e) => f.write_str(e),
         }
     }

@@ -87,7 +87,7 @@ fn probe_cache_growth() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(0);
-    backend.cache_limit = if limit_mb == 0 {
+    backend.engine.cache_limit = if limit_mb == 0 {
         u64::MAX
     } else {
         limit_mb << 20
@@ -133,13 +133,17 @@ fn probe_cache_growth() {
                 "page {:3}: memory {:.0} MB, reopens {}",
                 p + 1,
                 mb(process_memory().unwrap()),
-                backend.reopens
+                backend.engine.reopens
             );
         }
     }
     println!("slowest render {slowest:?}");
     let t = std::time::Instant::now();
-    let _ = backend.pdfium.load_pdf_from_file(&path, None).unwrap();
+    let _ = backend
+        .engine
+        .pdfium
+        .load_pdf_from_file(&path, None)
+        .unwrap();
     println!("one load_pdf_from_file: {:?}", t.elapsed());
 }
 
@@ -154,8 +158,8 @@ fn keeps_the_document_when_the_file_changed_on_disk() {
     };
     std::fs::write(&path, scan_pdf(2)).unwrap();
     backend.open(1, &path, None).unwrap();
-    backend.cache_limit = 0;
-    backend.min_pages = 1;
+    backend.engine.cache_limit = 0;
+    backend.engine.min_pages = 1;
     // Another program replaces the file by one with a different page count.
     std::fs::write(&other, scan_pdf(3)).unwrap();
     std::fs::rename(&other, &path).unwrap();
@@ -175,7 +179,7 @@ fn keeps_the_document_when_the_file_changed_on_disk() {
         turn: crate::pageview::Turn::R0,
     };
     backend.render(&spec).unwrap();
-    assert_eq!(backend.reopens, 0, "the old document is kept");
+    assert_eq!(backend.engine.reopens, 0, "the old document is kept");
 }
 
 #[test]
@@ -204,17 +208,17 @@ fn reopens_the_document_when_the_caches_grew() {
     };
     // The normal limit is far away: nothing is reopened.
     backend.render(&spec).unwrap();
-    assert_eq!(backend.reopens, 0);
+    assert_eq!(backend.engine.reopens, 0);
     // A limit of zero reopens after every render (when the memory is measurable) and the
     // document keeps working.
-    backend.cache_limit = 0;
-    backend.min_pages = 1;
+    backend.engine.cache_limit = 0;
+    backend.engine.min_pages = 1;
     for _ in 0..3 {
         let bmp = backend.render(&spec).unwrap();
         assert_eq!(&bmp.rgba[(50 * 200 + 50) * 4..][..4], [255, 0, 0, 255]);
     }
     if process_memory().is_some() {
-        assert_eq!(backend.reopens, 3);
+        assert_eq!(backend.engine.reopens, 3);
     }
 }
 

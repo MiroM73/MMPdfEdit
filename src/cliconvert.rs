@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 
 use crate::export::{self, ExportError, Format, PageImage, Target};
 use crate::pdf::edit::{EditError, SplitBy, Splitter};
-use crate::pdf::pdfium::PdfiumBackend;
 use crate::pdf::service::{PdfService, Priority, Response};
 use crate::pdf::{DocInfo, PdfError, RenderSpec};
 use crate::save::{self, Content};
@@ -54,7 +53,7 @@ pub fn run(job: &Job) -> Result<String, String> {
         Target::FormData => return form_data(job),
         _ => {}
     }
-    let mut pdf = PdfService::start(PdfiumBackend::load, || {});
+    let mut pdf = PdfService::start_engine(|| {}, Some(crate::cli::ENGINE_LIMIT));
     let mut report = Vec::new();
     for file in &job.files {
         let name = file.file_name().map_or_else(

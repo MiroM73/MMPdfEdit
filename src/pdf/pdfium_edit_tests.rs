@@ -6,9 +6,11 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::FontDefinitions;
 
+use super::super::PdfiumBackend;
 use super::*;
 use crate::pdf::annot::{Annot, FreeText};
 use crate::pdf::appearance::Font;
+use crate::pdf::composite::Composite;
 use crate::pdf::dark::Dark;
 use crate::pdf::edit::{Change, load_file};
 use crate::pdf::pdfium::lock_engine;
@@ -153,10 +155,10 @@ fn an_added_text_appears_in_a_tile_and_can_be_hidden() {
 
     // The caches are dropped: the changes stay, though the file on disk is gone.
     std::fs::remove_file(&temp.0).unwrap();
-    backend.min_pages = 1;
-    backend.cache_limit = 0;
+    backend.engine.min_pages = 1;
+    backend.engine.cache_limit = 0;
     assert_eq!(ink(&mut backend, 1), with_text);
-    assert!(backend.reopens > 0);
+    assert!(backend.engine.reopens > 0);
     assert_eq!(ink(&mut backend, 1), with_text);
     backend.close(1);
     assert!(backend.edits.is_empty());
@@ -343,11 +345,7 @@ fn the_worker_prepares_and_edits() {
 
 #[test]
 fn a_read_goes_on_from_the_base_into_the_update() {
-    let mut both = Composite {
-        base: Arc::new(b"abc".to_vec().into()),
-        tail: Arc::new(b"defg".to_vec()),
-        position: 0,
-    };
+    let mut both = Composite::new(Arc::new(b"abc".to_vec().into()), Arc::new(b"defg".to_vec()));
     let mut buffer = [0; 5];
     assert_eq!(both.read(&mut buffer).unwrap(), 5);
     assert_eq!(&buffer, b"abcde");
@@ -433,7 +431,7 @@ fn pages_file(n: usize) -> Vec<u8> {
 }
 
 fn width_of(backend: &PdfiumBackend, doc: u64, page: i32) -> f32 {
-    let document = backend.docs.get(&doc).unwrap();
+    let document = backend.engine.docs.get(&doc).unwrap();
     document.pages().page_size(page).unwrap().width().value
 }
 
@@ -458,7 +456,7 @@ fn deleting_and_turning_pages_in_the_worker_and_after_a_cache_trim() {
     // Pages 1 and 3 are left, in that order, and keep their pictures.
     assert_eq!(reorganised.from, vec![Some(1), Some(3)]);
     assert_eq!(reorganised.sizes, vec![(110.0, 100.0), (130.0, 100.0)]);
-    assert_eq!(backend.docs.get(&1).unwrap().pages().len(), 2);
+    assert_eq!(backend.engine.docs.get(&1).unwrap().pages().len(), 2);
     assert_eq!(width_of(&backend, 1, 1), 130.0);
 
     let turned = backend
@@ -474,9 +472,9 @@ fn deleting_and_turning_pages_in_the_worker_and_after_a_cache_trim() {
     assert_eq!((width_of(&backend, 1, 1) as u32, 100), (100, 100));
 
     // The engine's caches are dropped from memory, with the pages as they are now (#26).
-    backend.cache_limit = 0;
-    backend.min_pages = 1;
-    let before = backend.reopens;
+    backend.engine.cache_limit = 0;
+    backend.engine.min_pages = 1;
+    let before = backend.engine.reopens;
     let spec = RenderSpec {
         doc: 1,
         page: 1,
@@ -493,8 +491,11 @@ fn deleting_and_turning_pages_in_the_worker_and_after_a_cache_trim() {
         turn: crate::pageview::Turn::R0,
     };
     backend.render(&spec).unwrap();
-    assert!(backend.reopens > before, "the document was not reopened");
-    assert_eq!(backend.docs.get(&1).unwrap().pages().len(), 2);
+    assert!(
+        backend.engine.reopens > before,
+        "the document was not reopened"
+    );
+    assert_eq!(backend.engine.docs.get(&1).unwrap().pages().len(), 2);
     assert_eq!(width_of(&backend, 1, 1), 100.0);
 
     // Moving: the pages are shown in the new order (the widths tell them apart).
@@ -520,7 +521,7 @@ fn deleting_and_turning_pages_in_the_worker_and_after_a_cache_trim() {
         ..PageState::default()
     };
     assert!(backend.edit(1, &EditOp::Pages(PageOp::Set(wrong))).is_err());
-    assert_eq!(backend.docs.get(&1).unwrap().pages().len(), 4);
+    assert_eq!(backend.engine.docs.get(&1).unwrap().pages().len(), 4);
     let _ = std::fs::remove_file(&path);
 }
 
@@ -561,9 +562,9 @@ fn inserting_pages_in_the_worker_and_after_a_cache_trim() {
     assert_eq!(width_of(&backend, 1, 5), 110.0);
 
     // From memory again: the inserted pages are still there.
-    backend.cache_limit = 0;
-    backend.min_pages = 1;
-    let before = backend.reopens;
+    backend.engine.cache_limit = 0;
+    backend.engine.min_pages = 1;
+    let before = backend.engine.reopens;
     let spec = RenderSpec {
         doc: 1,
         page: 5,
@@ -580,8 +581,11 @@ fn inserting_pages_in_the_worker_and_after_a_cache_trim() {
         turn: crate::pageview::Turn::R0,
     };
     backend.render(&spec).unwrap();
-    assert!(backend.reopens > before, "the document was not reopened");
-    assert_eq!(backend.docs.get(&1).unwrap().pages().len(), 6);
+    assert!(
+        backend.engine.reopens > before,
+        "the document was not reopened"
+    );
+    assert_eq!(backend.engine.docs.get(&1).unwrap().pages().len(), 6);
     assert_eq!(width_of(&backend, 1, 4), 130.0);
     let _ = std::fs::remove_file(&path);
 }

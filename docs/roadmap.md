@@ -18,7 +18,7 @@ commit with `Closes #N` (or `Refs #N` for a part of it). Pushing and releases: `
 - Phases 5–13 were agreed with the owner on 2026-12-11 (groups of features that belong together, modelled on the
   PDF-XChange Editor ribbon). The phases are independent of each other except where a *Depends on* is named; the
   owner picks the next one. Recommended order: **5 → 6 → 7 → 8 → 9 → 10 → 11 → 12 → 13**, with the reliability
-  issues #27 / #64 / #55 pulled forward whenever a big file or a hostile PDF hurts.
+  issue #55 pulled forward whenever a big file or a hostile PDF hurts.
 - **Advisor column:** *yes* = the issue changes the worker protocol, the edit layer, `unsafe` Win32 code or needs a
   design choice, so it needs a written plan **before** the first code – by the Opus main session itself, or with the
   advisor when the main session runs on a weaker model (`CLAUDE.md` → Advisor and independent review). The questions are in
@@ -31,7 +31,7 @@ at a time; collisions in the code are checked before each batch.
 
 1. Batch A: #199, #198, #202 (done)
 2. Batch B: #122 (in steps, after a plan), #195, #136 – finishes phase 12 (done)
-3. One at a time: #64 (done), then #27
+3. One at a time: #64, #27 (done)
 4. Batch C: #200, #127, #143
 5. Batch D: #135 (after #200, both change XFDF), #203, #201
 6. Batch E: #184, #197, #144
@@ -41,7 +41,7 @@ at a time; collisions in the code are checked before each batch.
 | Order | Issue | What | Approach | Advisor | Status |
 |-------|-------|------|----------|---------|--------|
 | 1 | #126 | Diagnostics: log file, Help → Report a problem | small rolling log, no document content | no | done |
-| 2 | #27 | PDFium in a separate process (crash / hang affects one document) | the `PdfBackend` boundary already speaks in messages; shared memory for bitmaps | **yes – process model** | open – pulled forward, before batch C (2026-12-22) |
+| 2 | #27 | PDFium in a separate process (crash / hang affects one document) | one process per document, edit sessions stay in the program, messages over pipes | **yes – process model** | done (2026-12-22) |
 | 3 | #64 | Reduce the memory an edited document takes | read the base from the file (`FILE_SHARE_DELETE`), no second copy in `IncrementalDocument` | yes | done (2026-12-22) |
 | 4 | #55 | Find: quadratic regular expressions, long pages searched in part | word-boundary rule inside the matcher (`regex-automata`) | yes | open |
 | 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | open |
@@ -88,6 +88,7 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #203 | Merge Files: layers, attachments, structure tree | open |
 | #204 | Export to Word: tables not recognised yet, tables over a page break | open |
 | #205 | Edit Form: small follow-ups | open |
+| #206 | Find in a folder: skip a file the PDF engine hangs on | open |
 
 ## Later / ideas
 Issues put aside:
@@ -106,5 +107,4 @@ Ideas without an issue yet:
 
 ## To discuss with the advisor (before the first code of each)
 1. **#130 + #114 (tab detach, split view, new window):** one process with several OS windows (`DocView` with several viewports, shared edit session) – the architecture for both at once.
-2. **#27 (separate PDFium process):** one process or one per document, shared-memory bitmaps, what must become serialisable; whether to do it before the big new write features.
-3. **#128 / #129 (installer, Linux):** technology and whether Linux is worth the upkeep now.
+2. **#128 / #129 (installer, Linux):** technology and whether Linux is worth the upkeep now.

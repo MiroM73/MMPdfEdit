@@ -9,6 +9,7 @@ use crate::app::viewport::{FramesDone, ViewFrame, merge_frames};
 use crate::app::*;
 use crate::panes::PaneState;
 use crate::pdf::RenderSpec;
+use crate::pdf::service::SLOW;
 use crate::previews;
 use crate::splitview::{self, SplitDir};
 use crate::tools;
@@ -92,7 +93,35 @@ impl App {
         }
     }
 
+    /// Asks what to do when the engine has been busy with the document of the active tab for long
+    /// (#27): it may hang, or the page is only very complex. `PdfService` wakes the window for it.
+    fn slow_engine_bar(&mut self, ui: &mut egui::Ui) {
+        let tab = self.tabs.get(self.active);
+        let Some(id) = tab.and_then(|t| t.doc.as_ref().map(|d| d.id).or(t.opening)) else {
+            return;
+        };
+        let Some(busy) = self.pdf.waiting(id).filter(|busy| *busy >= SLOW) else {
+            return;
+        };
+        egui::Frame::new()
+            .fill(ui.visuals().faint_bg_color)
+            .inner_margin(6.0)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.colored_label(
+                        ui.visuals().warn_fg_color,
+                        t!("tab.not_responding", seconds = busy.as_secs()),
+                    );
+                    let stop = ui.button(t!("tab.stop"));
+                    if stop.on_hover_text(t!("tab.stop.hint")).clicked() {
+                        self.pdf.stop(id, SLOW);
+                    }
+                });
+            });
+    }
+
     pub(in crate::app) fn central_panel(&mut self, ui: &mut egui::Ui) {
+        self.slow_engine_bar(ui);
         if self.doc().is_none() {
             self.no_document_view(ui);
             return;

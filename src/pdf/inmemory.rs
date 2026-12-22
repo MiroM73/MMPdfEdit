@@ -4,10 +4,12 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::time::Duration;
 
 use super::edit::{Secret, Snapshot};
 use super::protocol::{CancelToken, Job, Priority, Request};
+use super::router::Router;
 use super::text::PageText;
 use super::{Bitmap, DocId, PdfBackend, PdfError, RenderSpec};
 
@@ -65,14 +67,14 @@ impl std::fmt::Debug for MemoryJob {
 /// the view needs first. Never for the UI thread.
 #[derive(Clone)]
 pub struct Engine {
-    tx: Sender<Job>,
+    tx: Router,
 }
 
 /// The ids of the documents in memory; those of the UI count from 1.
 static NEXT_IN_MEMORY: AtomicU64 = AtomicU64::new(1 << 48);
 
 impl Engine {
-    pub(super) fn new(tx: Sender<Job>) -> Self {
+    pub(super) fn new(tx: Router) -> Self {
         Self { tx }
     }
 
@@ -90,15 +92,20 @@ impl Engine {
             layout: 0,
         };
         let gone = || PdfError::Failed("internal error in the PDF engine".into());
-        self.tx.send(job).map_err(|_| gone())?;
+        if !self.tx.send(job) {
+            return Err(gone());
+        }
         // A cancelled job is dropped by the worker, and with it the sender of the answer.
-        answers.recv().unwrap_or_else(|_| {
-            Err(if cancel.is_cancelled() {
-                PdfError::Cancelled
-            } else {
-                gone()
-            })
-        })
+        // The engine may hang on a running one: it is not waited for either, and closing the document
+        // (`InMemory` is dropped by the caller) ends its process (#27).
+        loop {
+            match answers.recv_timeout(Duration::from_millis(100)) {
+                Ok(answer) => return answer,
+                Err(_) if cancel.is_cancelled() => return Err(PdfError::Cancelled),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err(gone()),
+            }
+        }
     }
 
     /// Opens a file that is in memory.

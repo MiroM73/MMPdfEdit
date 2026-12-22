@@ -10,7 +10,7 @@ pub const MAX_LINES: usize = 400;
 pub const MAX_LINE_CHARS: usize = 200;
 
 /// A number at the end of a line (a page number of a table of contents).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Trailing {
     /// The digits or the roman numeral as written.
     pub number: String,
@@ -21,7 +21,7 @@ pub struct Trailing {
 }
 
 /// One line of a page.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct StyledLine {
     pub text: String,
     /// The line in view coordinates (points, top left of the page as shown, y down).
@@ -35,7 +35,7 @@ pub struct StyledLine {
 }
 
 /// The lines of a page, its size as shown and its links (a table of contents is often linked).
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PageStyles {
     pub width: f32,
     pub height: f32,

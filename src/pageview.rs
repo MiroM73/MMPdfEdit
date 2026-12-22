@@ -12,7 +12,9 @@ use crate::pdf::PageSize;
 use crate::pdf::text::TextRect;
 
 /// How far the view is turned clockwise, in quarter turns.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Turn {
     #[default]
     R0,

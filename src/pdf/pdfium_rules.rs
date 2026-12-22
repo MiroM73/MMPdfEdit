@@ -232,7 +232,7 @@ fn to_view(segments: &[Seg], to_view: &Affine) -> Vec<TextRect> {
     out
 }
 
-impl PdfiumBackend {
+impl LocalEngine {
     pub(super) fn read_page_rules(
         &self,
         doc: DocId,

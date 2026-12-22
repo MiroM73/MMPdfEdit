@@ -315,7 +315,7 @@ impl App {
             }
             Err(PdfError::NotPdf) => t!("error.not_pdf", file = name),
             Err(PdfError::Unreachable) => t!("error.file_unreachable", file = name),
-            Err(e) => t!("error.open_pdf", file = name, error = e),
+            Err(e) => t!("error.open_pdf", file = name, error = engine_error(&e)),
         };
         tab.password = None;
         // The file stays in its tab with the reason; the other tabs are not affected.
@@ -364,6 +364,15 @@ impl App {
             Ok(bmp) => bmp,
             // A page that is not there any more: nothing to show, nothing wrong.
             Err(PdfError::NoSuchTarget) => return,
+            // The engine did not survive the page: the other pages go on in a new process (#27).
+            // With unsaved changes that is so for any error, the document must stay.
+            Err(e) if e.is_crash() || doc.edit.unsaved() => {
+                let reason = engine_error(&e);
+                let message = t!("tab.page_failed", page = spec.page + 1, error = reason);
+                doc.failed_pages.insert(spec.page, message.clone());
+                self.info(message);
+                return;
+            }
             Err(e) => {
                 // The engine failed (or panicked) on this document: the tab shows the problem and
                 // offers to open it again, the other tabs go on.
@@ -465,5 +474,14 @@ impl App {
         }
         tab.error = Some(message.clone());
         self.info(message);
+    }
+}
+
+/// An error of the engine for the user; the crash and the stop of its process are translated.
+pub(in crate::app) fn engine_error(error: &PdfError) -> String {
+    match error {
+        PdfError::Crashed => t!("error.engine_crashed"),
+        PdfError::Stopped => t!("error.engine_stopped"),
+        other => other.to_string(),
     }
 }

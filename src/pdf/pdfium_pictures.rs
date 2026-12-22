@@ -32,7 +32,7 @@ pub(super) fn picture_scale(density: f32, w: f32, h: f32, pixels: f64) -> f32 {
     natural.min(MAX_DPI / 72.0).min(fits)
 }
 
-impl PdfiumBackend {
+impl LocalEngine {
     pub(super) fn read_page_pictures(
         &self,
         doc: DocId,

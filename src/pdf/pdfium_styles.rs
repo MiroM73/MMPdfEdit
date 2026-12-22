@@ -4,7 +4,7 @@
 
 use pdfium_render::prelude::*;
 
-use super::{PdfiumBackend, TEXT_SCALE};
+use super::{LocalEngine, TEXT_SCALE};
 use crate::pdf::styles::{self, PageStyles, StyledChar};
 use crate::pdf::text::{TextDir, TextRect};
 use crate::pdf::{DocId, PdfError};
@@ -35,7 +35,7 @@ fn is_bold(c: &PdfPageTextChar<'_>) -> bool {
     styles::bold_name(&c.font_name()) || c.font_is_bold_reenforced()
 }
 
-impl PdfiumBackend {
+impl LocalEngine {
     pub(super) fn read_page_styles(&self, doc: DocId, page: usize) -> Result<PageStyles, PdfError> {
         let document = self.docs.get(&doc).ok_or(PdfError::NoSuchTarget)?;
         let index = i32::try_from(page).map_err(|_| PdfError::NoSuchTarget)?;

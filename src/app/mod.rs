@@ -72,7 +72,6 @@ use crate::commands::{self, Action, CommandState};
 use crate::config::{Config, FindScope};
 use crate::pageview::Turn;
 use crate::pdf::dark::Dark;
-use crate::pdf::pdfium::PdfiumBackend;
 use crate::pdf::service::{PdfService, Response};
 use crate::pdf::shape::ShapeKind;
 use crate::pdf::text::{Matcher, SearchOptions};
@@ -312,7 +311,7 @@ impl App {
         let (cfg, _first_run) = Config::load();
         crate::shortcuts::install(&cfg.shortcuts);
         let repaint = cc.egui_ctx.clone();
-        let mut pdf = PdfService::start(PdfiumBackend::load, move || repaint.request_repaint());
+        let mut pdf = PdfService::start_engine(move || repaint.request_repaint(), None);
         // A file on a server that does not answer must not hold up the worker for ~20 s (#58).
         pdf.check_before_open(std::path::Path::try_exists);
         let mut app = Self {

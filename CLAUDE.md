@@ -88,8 +88,10 @@ it again – `docs/reuse.md` says where each feature lives.
 - Win32 calls are declared directly (`unsafe extern "system"` + `#[link(name = "...")]`) with a
   `// SAFETY:` comment; no binding crate unless the project really needs one. **Exception in this
   project:** the `windows` crate is allowed for the COM / WinRT parts only (WIA scanning, Windows.Media.Ocr).
-- **PDFium is not thread-safe:** every PDFium call runs on the single backend worker thread; the UI
-  sends jobs and never touches the library (see `docs/requirements-questions.md`).
+- **PDFium runs in a helper process per open document** (#27, `docs/architecture.md` → PDFium in helper
+  processes) and is not thread-safe: only `LocalEngine` calls it, on one thread. A new engine function goes
+  through `RawEngine`, `remote/wire.rs` (call + reply), `remote/server.rs` and `RemoteEngine`; edit sessions stay
+  in the program (`Backend`). The UI sends jobs and never touches the library.
 - Idle CPU matters: repaint only when something changes (`request_repaint_after`), never every frame.
 - **Separately opened windows (tool windows, dialogs, lists, statistics …) are movable outside the
   main window by default** – every new window of this kind is built like MM PortLens'

@@ -201,7 +201,7 @@ pub fn place_page(
 }
 
 /// Everything the worker needs to print; plain data, so it can cross the channel.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PrintSettings {
     /// The printer name as the system lists it.
     pub printer: String,

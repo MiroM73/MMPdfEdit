@@ -1,25 +1,23 @@
-//! The PDFium side of editing (#12). PDFium never changes a document: a document with an edit
+//! The engine side of editing (#12). PDFium never changes a document: a document with an edit
 //! session is opened as the file that was read (`edit/base.rs`) followed by the update of the session.
 //! Every change closes it and opens it again, and is checked: if PDFium sees other annotations than
 //! the session expects, the change is taken back.
 
 use std::collections::HashSet;
-use std::io::{Read, Seek, SeekFrom};
 use std::sync::Arc;
 
-use pdfium_render::prelude::*;
-
-use super::PdfiumBackend;
+use super::Backend;
 use crate::pdf::annot::Annot;
 use crate::pdf::edit::file_stamp;
 use crate::pdf::edit::{
     Base, EditError, EditInfo, EditOp, EditSession, Edited, Listing, Loaded, PageOp, Snapshot,
 };
+use crate::pdf::engine::{Facts, Origin, RawEngine, Which};
 use crate::pdf::{DocId, PdfError, Rights, UnlockError};
 
 /// The edit session of an open document.
 pub(super) struct Editing {
-    session: Box<EditSession>,
+    pub(super) session: Box<EditSession>,
     /// The update the document is shown with.
     tail: Arc<Vec<u8>>,
     /// The pages that were compared with what PDFium sees of the file.
@@ -33,82 +31,26 @@ pub(super) struct Editing {
     may_modify: bool,
 }
 
-/// Two parts read as one file, without copying them together.
-struct Composite {
-    base: Arc<Base>,
-    tail: Arc<Vec<u8>>,
-    position: u64,
-}
-
-/// A read fills the whole buffer, also across the end of the base: `pdfium-render` asks once for
-/// the block PDFium wants and does not read the rest.
-impl Read for Composite {
-    fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
-        let at = usize::try_from(self.position).unwrap_or(usize::MAX / 2);
-        let length = self.base.len();
-        let mut filled = length.saturating_sub(at).min(buffer.len());
-        if filled > 0 {
-            self.base.read_exact_at(at, &mut buffer[..filled])?;
-        }
-        if let Some(rest) = (at + filled)
-            .checked_sub(length)
-            .and_then(|from| self.tail.get(from..))
-        {
-            let more = rest.len().min(buffer.len() - filled);
-            buffer[filled..filled + more].copy_from_slice(&rest[..more]);
-            filled += more;
-        }
-        self.position += filled as u64;
-        Ok(filled)
-    }
-}
-
-impl Seek for Composite {
-    fn seek(&mut self, to: SeekFrom) -> std::io::Result<u64> {
-        let end = (self.base.len() + self.tail.len()) as u64;
-        let position = match to {
-            SeekFrom::Start(at) => Some(at),
-            SeekFrom::End(offset) => end.checked_add_signed(offset),
-            SeekFrom::Current(offset) => self.position.checked_add_signed(offset),
-        };
-        self.position = position.ok_or(std::io::ErrorKind::InvalidInput)?;
-        Ok(self.position)
-    }
-}
-
-/// What the permissions of a document allow, as far as this program asks.
-pub(super) fn rights_of(permissions: &PdfPermissions) -> Rights {
-    Rights {
-        may_print: permissions.print_bit(),
-        may_copy: permissions.copy_bit(),
-        may_assemble: permissions.assemble_bit(),
-        may_modify: permissions.modify_bit(),
-        may_annotate: permissions.annotation_bit(),
-        may_fill: permissions.form_fill_bit(),
-    }
-}
-
 /// How many changed pages one page operation compares with the engine.
 const MAX_CHECKED: usize = 32;
 
-fn engine(e: PdfiumError) -> EditError {
+fn engine(e: PdfError) -> EditError {
     EditError::Engine(e.to_string())
 }
 
-fn annot_count(document: &PdfDocument, page: usize) -> Result<usize, EditError> {
-    let index = i32::try_from(page).map_err(|_| EditError::NoSuchTarget)?;
-    let page = document.pages().get(index).map_err(engine)?;
-    Ok(page.annotations().len())
-}
-
-/// Whether PDFium shows `page` as the session reads it from the file.
-fn check_page(document: &PdfDocument, session: &EditSession, page: usize) -> Result<(), EditError> {
-    let index = i32::try_from(page).map_err(|_| EditError::NoSuchTarget)?;
+/// Whether the engine shows `page` as the session reads it from the file.
+fn check_page<E: RawEngine>(
+    raw: &mut E,
+    doc: DocId,
+    of: Which,
+    session: &EditSession,
+    page: usize,
+) -> Result<(), EditError> {
     let (width, height) = session.view_size(page).ok_or(EditError::NoSuchTarget)?;
-    let size = document.pages().page_size(index).map_err(engine)?;
-    let same = (size.width().value - width).abs() < 0.5
-        && (size.height().value - height).abs() < 0.5
-        && annot_count(document, page)? == session.annot_count(page);
+    let facts = raw.page_facts(doc, page, of).map_err(engine)?;
+    let same = (facts.width - width).abs() < 0.5
+        && (facts.height - height).abs() < 0.5
+        && facts.annots == session.annot_count(page);
     if same {
         Ok(())
     } else {
@@ -116,59 +58,18 @@ fn check_page(document: &PdfDocument, session: &EditSession, page: usize) -> Res
     }
 }
 
-impl PdfiumBackend {
-    fn load_composite(
-        &self,
+impl<E: RawEngine> Backend<E> {
+    /// Loads base + update next to the document on screen.
+    fn load_parts(
+        &mut self,
         doc: DocId,
         base: Arc<Base>,
         tail: Arc<Vec<u8>>,
-    ) -> Result<PdfDocument<'static>, EditError> {
+    ) -> Result<Facts, EditError> {
         let password = self.sources.get(&doc).and_then(|s| s.password.as_deref());
-        let reader = Composite {
-            base,
-            tail,
-            position: 0,
-        };
-        self.pdfium
-            .load_pdf_from_reader(reader, password)
+        self.engine
+            .load(doc, &Origin::Parts { base, tail }, password)
             .map_err(engine)
-    }
-
-    /// Opens a file that is in memory (#108). It has no source: its caches go when it is closed.
-    pub(super) fn load_memory(
-        &mut self,
-        doc: DocId,
-        bytes: &Arc<Vec<u8>>,
-        password: Option<&str>,
-    ) -> Result<usize, PdfError> {
-        let reader = Composite {
-            base: Arc::new(Base::Memory(bytes.clone())),
-            tail: Arc::default(),
-            position: 0,
-        };
-        let document = self
-            .pdfium
-            .load_pdf_from_reader(reader, password)
-            .map_err(super::map_open_error)?;
-        let pages = usize::try_from(document.pages().len()).unwrap_or(0);
-        self.docs.insert(doc, document);
-        Ok(pages)
-    }
-
-    /// The document as it is shown, opened again for printing the form fields without the
-    /// comments (#41). From memory when it has an edit session, else from its file.
-    #[cfg(windows)]
-    pub(super) fn print_copy(&self, doc: DocId) -> Result<PdfDocument<'static>, PdfError> {
-        let failed = |e: PdfiumError| PdfError::Failed(e.to_string());
-        if let Some(editing) = self.edits.get(&doc) {
-            return self
-                .load_composite(doc, editing.session.base(), editing.tail.clone())
-                .map_err(|e| PdfError::Failed(format!("{e:?}")));
-        }
-        let source = self.sources.get(&doc).ok_or(PdfError::NoSuchTarget)?;
-        self.pdfium
-            .load_pdf_from_file(&source.path, source.password.as_deref())
-            .map_err(failed)
     }
 
     /// Opens the document again with `password` and shows that from now on, when the password is
@@ -183,53 +84,54 @@ impl PdfiumBackend {
         doc: DocId,
         password: &str,
     ) -> Result<Rights, UnlockError> {
-        #[cfg(windows)]
-        if self.prints.values().any(|p| p.doc == doc) {
+        if self.engine.is_printing(doc) {
             return Err(UnlockError::Printing);
         }
-        let no_such = || UnlockError::Other(PdfError::NoSuchTarget);
-        let source = self.sources.get(&doc).ok_or_else(no_such)?;
-        let shown = self.docs.get(&doc).ok_or_else(no_such)?;
-        let loaded = if let Some(editing) = self.edits.get(&doc) {
-            let reader = Composite {
+        let source = self
+            .sources
+            .get_mut(&doc)
+            .ok_or(UnlockError::Other(PdfError::NoSuchTarget))?;
+        let origin = if let Some(editing) = self.edits.get(&doc) {
+            Origin::Parts {
                 base: editing.session.base(),
                 tail: editing.tail.clone(),
-                position: 0,
-            };
-            self.pdfium.load_pdf_from_reader(reader, Some(password))
+            }
         } else {
             if file_stamp(&source.path) != source.stamp {
                 return Err(UnlockError::Changed);
             }
-            self.pdfium.load_pdf_from_file(&source.path, Some(password))
+            Origin::File {
+                path: source.path.clone(),
+                stamp: source.stamp,
+            }
         };
-        let document = loaded.map_err(|e| match super::map_open_error(e) {
-            PdfError::Password => UnlockError::Password,
-            other => UnlockError::Other(other),
-        })?;
-        if document.pages().len() != shown.pages().len() {
+        let facts = self
+            .engine
+            .load(doc, &origin, Some(password))
+            .map_err(|e| match e {
+                PdfError::Password => UnlockError::Password,
+                other => UnlockError::Other(other),
+            })?;
+        if facts.pages != source.pages {
+            self.engine.discard(doc);
             return Err(UnlockError::Other(PdfError::Failed(
                 "the document has another number of pages now".into(),
             )));
         }
-        let permissions = document.permissions();
-        let rights = rights_of(permissions);
+        let rights = facts.rights;
         // The user password opens the file with the permissions it has: not the owner's.
         if !rights.all() {
+            self.engine.discard(doc);
             return Err(UnlockError::Password);
         }
-        self.docs.insert(doc, document);
-        self.pictures.forget(doc);
+        self.engine.show(doc).map_err(UnlockError::Other)?;
+        source.rights = rights;
+        source.password = Some(password.to_owned());
         if let Some(editing) = self.edits.get_mut(&doc) {
             editing.may_annotate = rights.may_annotate;
             editing.may_fill = rights.may_fill;
             editing.may_assemble = rights.may_assemble;
             editing.may_modify = rights.may_modify;
-        }
-        if let Some(source) = self.sources.get_mut(&doc) {
-            source.password = Some(password.to_owned());
-            source.touched.clear();
-            source.baseline = super::process_memory().unwrap_or(source.baseline);
         }
         Ok(rights)
     }
@@ -257,26 +159,25 @@ impl PdfiumBackend {
         if loaded.stamp != source.stamp {
             return Err(EditError::Changed);
         }
-        let document = self.docs.get(&doc).ok_or(EditError::NoSuchTarget)?;
-        let permissions = document.permissions();
-        let (may_annotate, may_assemble, may_fill) = (
-            permissions.annotation_bit(),
-            permissions.assemble_bit(),
-            permissions.form_fill_bit(),
-        );
+        let Rights {
+            may_annotate,
+            may_assemble,
+            may_fill,
+            may_modify,
+            ..
+        } = source.rights;
         if !may_annotate && !may_assemble && !may_fill {
             return Err(EditError::Forbidden);
         }
-        let may_modify = permissions.modify_bit();
         let session = loaded.session;
-        if usize::try_from(document.pages().len()).ok() != Some(session.page_count()) {
+        if source.pages != session.page_count() {
             return Err(EditError::Mismatch);
         }
         // From the base of the session from now on (`edit/base.rs`): its bytes stay as they are
         // when a save or another program replaces the file on disk.
         let tail = Arc::new(Vec::new());
-        let document = self.load_composite(doc, session.base(), tail.clone())?;
-        self.docs.insert(doc, document);
+        self.load_parts(doc, session.base(), tail.clone())?;
+        self.engine.show(doc).map_err(engine)?;
         let answer = info(&session, loaded.stamp, may_assemble);
         self.edits.insert(
             doc,
@@ -294,8 +195,7 @@ impl PdfiumBackend {
     }
 
     pub(super) fn apply_edit(&mut self, doc: DocId, op: &EditOp) -> Result<Edited, EditError> {
-        #[cfg(windows)]
-        if self.prints.values().any(|p| p.doc == doc) {
+        if self.engine.is_printing(doc) {
             return Err(EditError::Printing);
         }
         if let EditOp::Pages(pages) = op {
@@ -307,7 +207,6 @@ impl PdfiumBackend {
         if let EditOp::Outline(tree) = op {
             return self.apply_outline_op(doc, tree);
         }
-        let document = self.docs.get(&doc).ok_or(EditError::NoSuchTarget)?;
         let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
         // Not even hiding a box: nothing of it is shown that could change.
         // Filling a form is allowed by its own permission, everything else needs the annotation one.
@@ -358,7 +257,7 @@ impl PdfiumBackend {
         // All of them are checked before anything is changed.
         for &page in &pages {
             if !editing.checked.contains(&page) {
-                check_page(document, session, page)?;
+                check_page(&mut self.engine, doc, Which::Shown, session, page)?;
                 editing.checked.insert(page);
             }
         }
@@ -416,6 +315,9 @@ impl PdfiumBackend {
                 editing.session.hide(hidden_before);
             }
             return Err(error);
+        }
+        for &page in &pages {
+            self.engine.page_changed(doc, page);
         }
         let session = &self.edits.get(&doc).ok_or(EditError::NoSuchTarget)?.session;
         let meta = applied
@@ -527,12 +429,12 @@ impl PdfiumBackend {
         editing.checked = check.into_iter().collect();
         let pages = editing.session.page_count();
         let mut reorganised = editing.session.reorganised(change);
-        if let Some(document) = self.docs.get(&doc) {
-            reorganised.labels = crate::pdf::pdfium::page_labels(document);
+        self.engine.pages_changed(doc);
+        if let Ok(labels) = self.engine.labels(doc) {
+            reorganised.labels = labels;
         }
         if let Some(source) = self.sources.get_mut(&doc) {
             source.pages = pages;
-            source.touched.clear();
         }
         Ok(Edited {
             imported: None,
@@ -550,36 +452,23 @@ impl PdfiumBackend {
         let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
         let tail = Arc::new(editing.session.tail()?.bytes);
         let base = editing.session.base();
-        let document = self.load_composite(doc, base, tail.clone())?;
+        let facts = self.load_parts(doc, base, tail.clone())?;
         let editing = self.edits.get_mut(&doc).ok_or(EditError::NoSuchTarget)?;
-        if usize::try_from(document.pages().len()).ok() != Some(editing.session.page_count()) {
-            return Err(EditError::Mismatch);
-        }
-        for &page in pages {
-            check_page(&document, &editing.session, page)?;
-        }
-        editing.tail = tail;
-        self.docs.insert(doc, document);
-        self.pictures.forget(doc);
-        Ok(())
-    }
-
-    /// Opens an edited document again, to drop PDFium's caches (#26).
-    pub(super) fn reopen_edited(&mut self, doc: DocId) {
-        let Some(editing) = self.edits.get(&doc) else {
-            return;
+        let checked = if facts.pages == editing.session.page_count() {
+            pages.iter().try_for_each(|&page| {
+                let session = &editing.session;
+                check_page(&mut self.engine, doc, Which::Loaded, session, page)
+            })
+        } else {
+            Err(EditError::Mismatch)
         };
-        let (base, tail) = (editing.session.base(), editing.tail.clone());
-        if let Ok(document) = self.load_composite(doc, base, tail) {
-            self.docs.insert(doc, document);
-            #[cfg(test)]
-            {
-                self.reopens += 1;
-            }
-            if let Some(source) = self.sources.get_mut(&doc) {
-                source.baseline = super::process_memory().unwrap_or(source.baseline);
-            }
+        if let Err(error) = checked {
+            self.engine.discard(doc);
+            return Err(error);
         }
+        self.engine.show(doc).map_err(engine)?;
+        editing.tail = tail;
+        Ok(())
     }
 
     /// Checks a list of comments read from the file (#13): it must be the file PDFium shows. A
@@ -601,15 +490,17 @@ impl PdfiumBackend {
         if listing.stamp != source.stamp {
             return Err(EditError::Changed);
         }
-        let document = self.docs.get(&doc).ok_or(EditError::NoSuchTarget)?;
-        if usize::try_from(document.pages().len()).ok() != Some(listing.pages) {
+        if source.pages != listing.pages {
             return Err(EditError::Mismatch);
         }
         let mut listing = listing;
         // Offered, every change would be refused.
-        let permissions = document.permissions();
-        let (may_annotate, may_fill) = (permissions.annotation_bit(), permissions.form_fill_bit());
-        let may_modify = permissions.modify_bit();
+        let Rights {
+            may_annotate,
+            may_fill,
+            may_modify,
+            ..
+        } = source.rights;
         for listed in &mut listing.annots {
             let allowed = match listed.annot {
                 Annot::Field(_) => may_fill,

@@ -257,7 +257,7 @@ pub fn forward(dir: &Path, paths: &[PathBuf], page: Option<usize>) -> bool {
 }
 
 #[cfg(windows)]
-fn allow_foreground(pid: u32) {
+pub(crate) fn allow_foreground(pid: u32) {
     #[link(name = "user32")]
     unsafe extern "system" {
         fn AllowSetForegroundWindow(process_id: u32) -> i32;
@@ -269,7 +269,7 @@ fn allow_foreground(pid: u32) {
 }
 
 #[cfg(not(windows))]
-fn allow_foreground(_pid: u32) {}
+pub(crate) fn allow_foreground(_pid: u32) {}
 
 #[cfg(test)]
 mod tests {

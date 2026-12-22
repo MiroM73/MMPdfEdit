@@ -1,4 +1,6 @@
-//! The worker thread that owns the PDF engine, and the handle the UI uses to talk to it.
+//! The worker threads that own the PDF engines, and the handle the UI uses to talk to them: one
+//! worker per open document, each with a helper process that runs PDFium (#27, `router.rs`), or one
+//! for all documents ([`PdfService::start`]: the tests, and `MMPDFEDIT_ENGINE=inprocess`).
 //!
 //! The UI sends [`Request`]s (never blocking) and polls [`Response`]s once per frame. The worker
 //! collects everything that is queued, runs the most urgent job first and drops render jobs whose
@@ -9,20 +11,27 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
+use std::time::Duration;
 
+use super::backend::{Backend, PdfiumBackend};
 use super::edit::{self, EditError, EditOp, Stamp};
 use super::inmemory::Engine;
 pub use super::protocol::{CancelToken, Priority, Request, Response};
 use super::protocol::{Job, Layouts, failure};
+use super::remote::{RemoteEngine, Watch};
+use super::router::{Alone, End, Lane, LaneEnd, Router, Shared, closing, opening};
 use super::text::Matcher;
 use super::{DocId, PdfBackend, PdfError, PrintId, PrintOpened, RenderSpec};
 use crate::print::PrintSettings;
 
 const INTERNAL_ERROR: &str = "internal error in the PDF engine";
+
+/// After this long without an answer the user is asked whether to go on waiting (#27).
+pub const SLOW: Duration = Duration::from_secs(10);
 
 /// Whether a file can be read: `Ok(false)` = missing, or its drive / share does not answer
 /// (Windows says "not found" for both). `Path::try_exists` in the program, fakes in tests.
@@ -30,7 +39,7 @@ pub type OpenCheck = fn(&Path) -> std::io::Result<bool>;
 
 /// The UI side: sends jobs to the worker thread and collects its answers.
 pub struct PdfService {
-    tx: Sender<Job>,
+    tx: Router,
     rx: Receiver<Response>,
     next_doc: DocId,
     open_check: Option<OpenCheck>,
@@ -63,11 +72,91 @@ impl PdfService {
         let shared = layouts.clone();
         let spawned = thread::Builder::new()
             .name("pdf-worker".into())
-            .spawn(move || worker(make, &jobs, &answers, &wake, &shared));
+            .spawn(move || worker(make, &jobs, &answers, &wake, &shared, &Alone));
         if let Err(e) = spawned {
             // No thread, no engine: the channels are dropped, every send will fail quietly.
             eprintln!("cannot start the PDF worker thread: {e}");
         }
+        Self::with(Router::Single(tx), rx, layouts, B::open_print)
+    }
+
+    /// Starts PDFium in helper processes, one for every open document (#27). `limit` ends a job
+    /// that takes longer; the window has none and asks the user ([`waiting`](Self::waiting)).
+    pub fn start_engine(wake: impl Fn() + Send + Sync + 'static, limit: Option<Duration>) -> Self {
+        if std::env::var_os("MMPDFEDIT_ENGINE").is_some_and(|v| v == "inprocess") {
+            return Self::start(PdfiumBackend::load, wake);
+        }
+        if let Some(limit) = limit {
+            super::remote::limit_printer(limit);
+        }
+        Self::start_lanes(
+            |watch| RemoteEngine::start(watch).map(Backend::new),
+            wake,
+            limit,
+        )
+    }
+
+    /// Starts a worker for every document. `make` creates the backend of each on its thread.
+    pub(super) fn start_lanes<B: PdfBackend + 'static>(
+        make: impl Fn(Watch) -> Result<B, PdfError> + Send + Sync + 'static,
+        wake: impl Fn() + Send + Sync + 'static,
+        limit: Option<Duration>,
+    ) -> Self {
+        let (answers, rx) = channel::<Response>();
+        let layouts = Layouts::default();
+        let (make, wake) = (Arc::new(make), Arc::new(wake));
+        // The first worker says whether there is an engine, the others need not repeat it.
+        let first = AtomicBool::new(true);
+        let start = {
+            let (answers, wake, layouts) =
+                (Mutex::new(answers.clone()), wake.clone(), layouts.clone());
+            move |lanes: Weak<Shared>| {
+                let (tx, jobs) = channel::<Job>();
+                let watch = Watch::default();
+                let lane = LaneEnd {
+                    lanes,
+                    announce: first.swap(false, Ordering::Relaxed),
+                };
+                let answers = answers.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let (make, wake, layouts) = (make.clone(), wake.clone(), layouts.clone());
+                let seen = watch.clone();
+                thread::Builder::new()
+                    .name("pdf-worker".into())
+                    .spawn(move || {
+                        worker(move || make(seen), &jobs, &answers, &*wake, &layouts, &lane)
+                    })?;
+                Ok(Lane { tx, watch })
+            }
+        };
+        let router = Router::lanes(Box::new(start), answers, wake).unwrap_or_else(|e| {
+            eprintln!("cannot start the PDF worker thread: {e}");
+            Router::Single(channel().0)
+        });
+        if let Router::Lanes(shared) = &router {
+            let shared = Arc::downgrade(shared);
+            let _ = thread::Builder::new()
+                .name("pdf-slow".into())
+                .spawn(move || {
+                    while let Some(shared) = shared.upgrade() {
+                        match limit {
+                            Some(limit) => shared.stop_slow(limit),
+                            None => shared.report_slow(SLOW),
+                        }
+                        shared.stop_closing();
+                        drop(shared);
+                        thread::sleep(Duration::from_secs(1));
+                    }
+                });
+        }
+        Self::with(router, rx, layouts, B::open_print)
+    }
+
+    fn with(
+        tx: Router,
+        rx: Receiver<Response>,
+        layouts: Layouts,
+        open_print: fn(DocId, &PrintSettings) -> Result<PrintOpened, PdfError>,
+    ) -> Self {
         Self {
             tx,
             rx,
@@ -77,7 +166,21 @@ impl PdfService {
             sources: RefCell::default(),
             unlocking: RefCell::default(),
             layouts,
-            open_print: B::open_print,
+            open_print,
+        }
+    }
+
+    /// How long the engine has been busy with one job of `doc`; `None` when it is not (or when it
+    /// cannot be stopped because it runs in this process).
+    pub fn waiting(&self, doc: DocId) -> Option<Duration> {
+        self.tx.watch(doc)?.waiting()
+    }
+
+    /// Ends the job of `doc` the engine has been busy with for at least `at_least`: it fails with
+    /// [`PdfError::Stopped`], the document goes on in a new process.
+    pub fn stop(&self, doc: DocId, at_least: Duration) {
+        if let Some(watch) = self.tx.watch(doc) {
+            watch.stop(at_least);
         }
     }
 
@@ -344,6 +447,7 @@ impl PdfService {
     /// dialog of "Microsoft Print to PDF") and wait for the user, and the worker must go on with
     /// the tiles, thumbnails and searches meanwhile (#40). The result comes back as a request.
     pub fn print_start(&self, id: PrintId, doc: DocId, settings: PrintSettings) {
+        self.tx.print_of(id, doc);
         let (tx, open) = (self.tx.clone(), self.open_print);
         let job = settings.clone();
         let spawned = thread::Builder::new()
@@ -603,18 +707,16 @@ fn worker<B: PdfBackend>(
     answers: &Sender<Response>,
     wake: &impl Fn(),
     layouts: &Layouts,
+    end: &impl End,
 ) {
-    let mut backend = match make() {
-        Ok(b) => {
-            let _ = answers.send(Response::Ready { engine: b.name() });
-            Some(b)
-        }
-        Err(e) => {
-            let _ = answers.send(Response::Unavailable(e.clone()));
-            None
-        }
-    };
-    wake();
+    let mut backend = make();
+    if end.announces() {
+        let _ = answers.send(match &backend {
+            Ok(b) => Response::Ready { engine: b.name() },
+            Err(e) => Response::Unavailable(e.clone()),
+        });
+        wake();
+    }
 
     let mut queue: Vec<Job> = Vec::new();
     // The print jobs that were aborted: a printer that was still being opened (a driver's box
@@ -661,7 +763,14 @@ fn worker<B: PdfBackend>(
                     }
                 }
             }
-            let answer = run(backend.as_mut(), job.request);
+            let closes = closing(&job.request);
+            let opens = opening(&job.request);
+            let answer = run(&mut backend, job.request);
+            // A document that did not open is never closed.
+            let failed = matches!(&answer, Some(Response::Opened { result: Err(_), .. }));
+            if let Some(doc) = closes.or(opens.filter(|_| failed)) {
+                end.closed(doc);
+            }
             if let Some(a) = answer {
                 let _ = answers.send(a);
                 // After every answer: with a long queue of background jobs an urgent answer must
@@ -706,10 +815,10 @@ fn take_print_steps(queue: &mut Vec<Job>, id: PrintId) -> Vec<Request> {
 }
 
 /// Runs one job; a panic inside the engine becomes an error answer instead of killing the worker.
-fn run<B: PdfBackend>(backend: Option<&mut B>, request: Request) -> Option<Response> {
-    let Some(b) = backend else {
-        let e = PdfError::Library("the PDF engine did not start".into());
-        return failure(&request, e);
+fn run<B: PdfBackend>(backend: &mut Result<B, PdfError>, request: Request) -> Option<Response> {
+    let b = match backend {
+        Ok(b) => b,
+        Err(e) => return failure(&request, e.clone()),
     };
     // The loaded session moves into the engine, so this job cannot be borrowed like the others.
     let request = match request {

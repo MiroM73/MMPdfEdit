@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 /// How a character looks. The default is the plain black letter (also what an unknown style is).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CharStyle {
     pub bold: bool,
     pub italic: bool,
@@ -17,7 +17,7 @@ pub struct CharStyle {
 }
 
 /// The characters from `start` on (up to the next run) look like `style`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StyleRun {
     pub start: usize,
     pub style: CharStyle,

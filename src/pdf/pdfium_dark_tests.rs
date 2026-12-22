@@ -104,7 +104,7 @@ fn dark_pages_keep_the_pictures() {
         "paper inverted, rotated"
     );
     // Two pages, rendered several times with the pictures kept: each was walked once (#35).
-    assert_eq!(backend.pictures.walks, 2);
+    assert_eq!(backend.engine.pictures.walks, 2);
     // Another zoom uses the same boxes.
     let double = render(
         &mut backend,
@@ -115,7 +115,7 @@ fn dark_pages_keep_the_pictures() {
     );
     assert_eq!(px(&double, 190, 100), [255, 200, 200, 255], "zoomed");
     assert_eq!(px(&double, 210, 100), [0, 0, 0, 255], "zoomed paper");
-    assert_eq!(backend.pictures.walks, 2);
+    assert_eq!(backend.engine.pictures.walks, 2);
     // A closed document is forgotten.
     backend.close(1);
     backend.open(1, &path, None).unwrap();
@@ -126,7 +126,7 @@ fn dark_pages_keep_the_pictures() {
         whole(200, 100),
         Dark::KeepImages,
     );
-    assert_eq!(backend.pictures.walks, 3);
+    assert_eq!(backend.engine.pictures.walks, 3);
 }
 
 /// The picture of `IMAGE_PDF` (left half of a 200 x 100 page) inside two nested forms. Each of
@@ -207,7 +207,7 @@ fn dark_pages_keep_the_pictures_inside_forms() {
     let turned = render(1, 100, 200);
     // The pictures in the forms were drawn alone, not kept as boxes (#177).
     assert_eq!(
-        backend.pictures.exact_pictures(),
+        backend.engine.pictures.exact_pictures(),
         3,
         "isolated in nested forms"
     );

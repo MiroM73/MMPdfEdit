@@ -11,14 +11,14 @@ pub const MAX_PAGE_LINKS: usize = 5_000;
 
 /// A link on a page: its area in view coordinates (points, top left of the rotated page, y down,
 /// like the page text) and its target.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PageLink {
     pub rect: TextRect,
     pub target: LinkTarget,
 }
 
 /// Where a link leads.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum LinkTarget {
     /// A page of the same document (0-based); `at` is the point of the destination to put at the
     /// top left of the view (view coordinates of that page), `zoom` the zoom it asks for (1.0 =

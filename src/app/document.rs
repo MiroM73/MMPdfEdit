@@ -31,6 +31,9 @@ pub(in crate::app) struct DocView {
     pub tiles: TileCache<RenderSpec, egui::TextureHandle>,
     /// Tiles asked for and not delivered yet.
     pub pending: HashMap<RenderSpec, CancelToken>,
+    /// The pages the engine cannot draw (it crashed on them, or was stopped, #27) and what the view
+    /// says instead of them. They are not asked for again until they change.
+    pub failed_pages: HashMap<usize, String>,
     /// Small pictures of the pages around the view, shown until their tiles arrive.
     pub previews: Previews<egui::TextureHandle>,
     /// What the side panes keep for this document (thumbnails, outline, ...).
@@ -92,6 +95,7 @@ impl DocView {
     /// A page looks different now: it is rendered again (the old pictures stand in meanwhile).
     pub fn page_changed(&mut self, page: usize) {
         *self.revisions.entry(page).or_insert(0) += 1;
+        self.failed_pages.remove(&page);
         self.links.forget(page);
         self.pane.thumb_failed.remove(&page);
     }
@@ -341,6 +345,7 @@ impl DocView {
             split: None,
             tiles: TileCache::new(cache_bytes),
             pending: HashMap::new(),
+            failed_pages: HashMap::new(),
             previews: Previews::default(),
             pane: PaneState::new(thumb_bytes),
             text: search::TextState::default(),

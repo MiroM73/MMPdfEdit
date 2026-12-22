@@ -41,6 +41,7 @@ impl DocView {
             .collect();
         let page = |old: usize| to.get(&old).copied();
 
+        self.failed_pages.clear();
         // Pages that look different get a revision nothing was rendered with.
         let fresh = self.revisions.values().copied().max().unwrap_or(0) + 1;
         let old = std::mem::take(&mut self.revisions);

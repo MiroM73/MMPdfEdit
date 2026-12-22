@@ -12,6 +12,9 @@ use crate::pdf::edit::SplitBy;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+/// A job of the PDF engine that takes longer is ended: nobody can be asked (#27).
+pub const ENGINE_LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+
 use crate::t;
 
 /// The parsed command line.

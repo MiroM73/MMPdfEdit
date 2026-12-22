@@ -44,7 +44,7 @@ fn prints_into_a_pdf_through_the_print_driver() {
     backend.print_page(7, 0).unwrap();
     backend.print_page(7, 1).unwrap();
     backend.print_end(7).unwrap();
-    assert!(backend.prints.is_empty());
+    assert!(backend.engine.prints.is_empty());
     let info = backend.open(2, &out, None).unwrap();
     assert_eq!(info.pages.len(), 2);
     let (w, h) = (
@@ -79,7 +79,7 @@ fn prints_into_a_pdf_through_the_print_driver() {
     backend.print_start_threaded(8, 1, &settings).unwrap();
     backend.print_page(8, 0).unwrap();
     backend.print_abort(8);
-    assert!(backend.prints.is_empty());
+    assert!(backend.engine.prints.is_empty());
 }
 
 /// A form field prints with and without "Print annotations" (#41); a comment only with it. A
@@ -133,7 +133,7 @@ trailer<</Root 1 0 R/Size 9>>
         backend.print_start_threaded(9, 1, &settings).unwrap();
         backend.print_page(9, 0).unwrap();
         backend.print_end(9).unwrap();
-        assert!(backend.print_copies.is_empty());
+        assert!(backend.engine.print_copies.is_empty());
         let info = backend.open(2, &out, None).unwrap();
         let (w, h) = (
             info.pages[0].width as u32 / 4,
@@ -282,7 +282,7 @@ fn a_document_in_memory_prints_through_the_print_driver() {
         backend.print_page(11, page).unwrap();
     }
     backend.print_end(11).unwrap();
-    assert!(backend.prints.is_empty());
+    assert!(backend.engine.prints.is_empty());
     let info = backend.open(2, &out, None).unwrap();
     assert_eq!(info.pages.len(), pages);
     // A job that is running when the document is closed is dropped with it.
@@ -293,5 +293,5 @@ fn a_document_in_memory_prints_through_the_print_driver() {
     };
     backend.print_start_threaded(12, id, &settings).unwrap();
     backend.close(id);
-    assert!(backend.prints.is_empty());
+    assert!(backend.engine.prints.is_empty());
 }

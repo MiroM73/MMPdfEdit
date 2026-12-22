@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use lopdf::Permissions;
 
+use super::super::PdfiumBackend;
 use super::*;
 use crate::pdf::annot::{Annot, FreeText};
 use crate::pdf::appearance::Font;
@@ -87,7 +88,7 @@ fn add(text: &str) -> EditOp {
 }
 
 fn permissions_of(backend: &PdfiumBackend, doc: u64) -> Rights {
-    super::rights_of(backend.docs.get(&doc).unwrap().permissions())
+    crate::pdf::pdfium::rights_of(backend.engine.docs.get(&doc).unwrap().permissions())
 }
 
 /// The owner password, and only that, lifts the restrictions; a wrong password and the user
@@ -126,7 +127,7 @@ fn only_the_owner_password_lifts_the_restrictions() {
             let rights = backend.unlock(id, "owner").unwrap();
             assert_eq!(rights, Rights::ALL, "{label}");
             assert_eq!(permissions_of(&backend, id), Rights::ALL, "{label}");
-            assert_eq!(backend.docs[&id].pages().len(), 2, "{label}");
+            assert_eq!(backend.engine.docs[&id].pages().len(), 2, "{label}");
             assert_eq!(
                 backend.sources[&id].password.as_deref(),
                 Some("owner"),
@@ -203,7 +204,7 @@ fn unlocking_keeps_the_session_and_its_changes() {
             backend.edit(id, &rotate).unwrap();
             assert_eq!(backend.edits[&id].session.annotations().len(), 1, "{label}");
             // The document on screen is the one with the session.
-            assert_eq!(backend.docs[&id].pages().len(), 2, "{label}");
+            assert_eq!(backend.engine.docs[&id].pages().len(), 2, "{label}");
             // Saved: still encrypted, still restricted; the user password still opens it.
             let snapshot = backend.snapshot(id).unwrap();
             assert_eq!(snapshot.password.as_ref().unwrap().0, "owner", "{label}");

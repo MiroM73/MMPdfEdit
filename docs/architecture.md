@@ -88,6 +88,8 @@ HDC printing and page handles).
   pixels leave as raw RGBA). `pdfium.dll` is loaded at run time from next to the exe, then the current
   directory, in debug builds also `target/spike`. The `Pdfium` handle is leaked once so documents are
   `'static`. A missing library is not fatal: the status bar says so and every job fails with the error.
+- **Since #27** PDFium runs in helper processes and every document has a worker of its own, see *PDFium in helper
+  processes*; what follows describes one worker.
 - **Threading** (`pdf/service.rs`): `PdfService::start(make, wake)` spawns the `pdf-worker` thread, which
   creates the backend itself (it need not be `Send`) and owns all documents. The UI sends `Request`s
   (`open`, `render`, `close`) and polls `Response`s once per frame (`App::poll_pdf`); `wake` repaints the
@@ -141,6 +143,44 @@ HDC printing and page handles).
 - Not yet: the shortcuts window generated from the registry; editing and saving (#12, #14, see point 3 of
   the spike section). (Tile rendering came with #3, the ribbon with #5.)
 
+## PDFium in helper processes (issue #27)
+
+- **Why:** a crash of native code cannot be caught in its process and a hang cannot be ended. PDFium runs in
+  `mmpdfedit --pdf-engine` (hidden option, first thing in `main`; no settings, no log, no window), **one process per open
+  document**. One costs about 3 MB of private memory; what PDFium caches belongs to the document in any case and goes
+  when the tab is closed.
+- **Layers:** `PdfBackend` (what a worker calls) <- `backend.rs` `Backend<E>` (files, passwords, **edit sessions**, plain Rust,
+  in the program) <- `engine.rs` `RawEngine` (what only PDFium can do, plain data) <- `pdfium.rs` `LocalEngine` (calls
+  PDFium in this process) or `remote/` `RemoteEngine` (asks a helper, which runs a `LocalEngine`). The tests of the engine
+  use `PdfiumBackend` = `Backend<LocalEngine>`. **Unsaved changes survive a crash** because the session is above the
+  boundary: the next job starts a process and loads the document again from its `Origin` (file, or base + update).
+- **A change** is loaded next to the document on screen (`load`), compared with the session (`page_facts`), then
+  `show`n or `discard`ed.
+- **Protocol** (`remote/wire.rs`): one call, one answer over stdin / stdout, 4 bytes of length + `postcard`. Pixels go the
+  same way: measured about 1 ms per MB (a tile is 1 MB), so there is no shared memory with a process that reads hostile
+  files. The base of a session goes once: in pieces, or for a file read from the disk (#64) as a duplicated handle.
+  The helper says its version first: after an update in place the exe on disk is another one.
+- **Workers** (`router.rs`): a *lane* = worker thread + engine + process per document; jobs, priorities and page layouts work
+  inside a lane as before. The next lane is started ahead (`spare`), its process is one more in the Task Manager. A lane
+  ends when its document is closed or did not open. `Release` after `Close` is answered when the process is gone, so the
+  file is free. A job for a document without a lane is answered with `NoSuchTarget`.
+- **Crash:** the job fails with `PdfError::Crashed`, the log gets the exit code. The same work on the same page is not tried
+  again (`deadly`), after `MAX_CRASHES` processes the document gets no new one until it is opened again. The view writes the
+  reason on the page (`DocView::failed_pages`) and does not ask for it again until the page changes.
+- **Hang:** `Watch` knows the running call and its process. After `SLOW` (10 s) `PdfService` wakes the window and the tab
+  asks (`viewer.rs::slow_engine_bar`); *Stop* ends the process, the job fails with `PdfError::Stopped`. Nothing is ended
+  without the user, a complex page may just take long. The command line cannot ask: `cli::ENGINE_LIMIT` (5 minutes per
+  job, also for opening a printer). Closing a tab ends a running call at once, only a page on its way to the printer
+  gets 10 s so that the job can be cancelled in the spooler. A thread that waits for a file in memory gives up when it is
+  cancelled.
+- **Printing** has a process per job: a device context cannot move between processes, and a printer driver that
+  crashes takes nothing along. The box of a driver appears in the helper (`AllowSetForegroundWindow`).
+- **No orphans:** the helper has a thread that only reads calls; when the pipe closes (the program ended in any way)
+  it ends the process, also while PDFium hangs.
+- **Trying it:** in debug builds `MMPDFEDIT_ENGINE_FAULT=crash@2` / `hang@2` / `panic@2` fails when page 2 is drawn;
+  `MMPDFEDIT_ENGINE=inprocess` (any build) runs PDFium in the program with one worker, as before #27.
+- **Tests** (`remote/tests.rs`): real processes; the helper is the test program running the ignored test `helper`.
+
 ## Document view (issue #3)
 
 - **Opening:** File → Open (Ctrl+O, `rfd` dialog on the UI thread), drop a `.pdf` on the window, or
@@ -191,7 +231,7 @@ HDC printing and page handles).
   empty window is ~240 / ~290 MB). PDFium itself caches per document: alone it grows ~0.5 MB per page
   touched and **plateaus at ~265 MB** for this file (all pages touched), and is freed when the document is
   closed (measured without the UI). So the memory is bounded by the tile cache plus the document size.
-- **PDFium cache trimming (issue #26):** `PdfiumBackend::trim_caches` (called after every `render` and
+- **PDFium cache trimming (issue #26):** `LocalEngine::trim_caches` (called after every `render` and
   `page_text`, so also during Find) reopens a document when the process private bytes grew by 256 MB
   (`CACHE_LIMIT`) since the document was (re)opened **and** the document touched at least 64 distinct
   pages since then (the counter is process-wide, so a small file must not be blamed for the tile cache).
@@ -230,8 +270,8 @@ HDC printing and page handles).
 - **A bad file does not take the others down:** an open error, or an engine error / caught panic while
   rendering (`Rendered { Err }`; cancelled jobs send no answer, so an error is always real) only marks that tab
   (`fail_tab`: its document is closed in the worker, the tab shows the reason). The other tabs go on. A real
-  crash or hang of PDFium (native code) cannot be caught in the same process: see *Crash handling* and issue
-  #27 (process isolation).
+  crash or hang of PDFium (native code) ends only the helper process of the document: see *PDFium in helper
+  processes*.
 - **Memory with many tabs:** a tab that is left frees its textures (`DocTab::release_tiles`); a restored
   session opens **only the active tab**, the others are opened on their first activation.
 - **Per-document zoom:** `DocTab::zoom`; `Config::zoom_*` is only the zoom a new document starts with.
@@ -459,7 +499,7 @@ HDC printing and page handles).
 ## Text: select, copy, find (issue #7)
 
 - **Page text** (`pdf/text.rs`): `PageText` = `TextChar { ch, rect }` in reading order, rectangles in the viewer's
-  space (points, top left of the **rotated** page, y down). `PdfiumBackend::page_text` takes PDFium's loose
+  space (points, top left of the **rotated** page, y down). `LocalEngine::page_text` takes PDFium's loose
   character boxes (user space) and converts them with `FPDF_PageToDevice` at 1/64 pt precision, so rotation and a
   MediaBox not starting at 0,0 are handled in this one place (real-PDFium test with both). Capped at 200 000
   chars per page. Pure helpers (unit-tested): `Matcher::find` (case option; whitespace / line breaks count as one space;
@@ -578,7 +618,7 @@ HDC printing and page handles).
 ## Dark pages (issue #8)
 - **Where:** a post-process of the rendered tile **on the worker thread**: `RenderSpec::dark` (`pdf::dark::Dark`: Off /
   Invert / KeepImages) is part of the tile key, so a toggle needs no special invalidation (`DocTab::release_tiles`
-  just drops the old ones at once). `PdfiumBackend::render` renders as before and then calls
+  just drops the old ones at once). `LocalEngine::render` renders as before and then calls
   `dark::invert_lightness`. Thumbnails stay as the paper looks (`dark` Off).
 - **The maths:** HSL `L -> 1 - L` with hue and saturation kept is `c' = 255 + c - max - min` per channel (white <->
   black, a pure colour stays); alpha is untouched.
@@ -637,7 +677,7 @@ HDC printing and page handles).
 - **Vendored `pdfium-render`:** `vendor/pdfium-render` (0.9.7, `[patch.crates-io]`) with `PdfPage::page_handle()` made
   `pub` – the only way to hand the `FPDF_PAGE` to `FPDF_RenderPage`. Changes are listed in its `PATCHES.md`.
 - **Threads:** a device context is a raw handle and PDFium is single-threaded, so the **worker creates and owns
-  the print session** (`pdf::winprint::PrintSession`, kept in `PdfiumBackend::prints`); the UI sends only plain data
+  the print session** (`pdf::winprint::PrintSession`, kept in `LocalEngine::prints`); the UI sends only plain data
   (`print::PrintSettings`: printer name, `DEVMODE` bytes, scaling, flags, optional output file). The job is not one
   blocking request: `PrintStart` -> one `PrintPage` per page (the UI sends the next when the answer arrives) ->
   `PrintEnd`; `PrintAbort` (High priority) drops the session, whose `Drop` calls `AbortDoc`. When the worker picks an abort, it
@@ -815,7 +855,7 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
 - **Refused files** (`EditSession::load`): no `%PDF` at offset 0, unreadable, cross-reference table rebuilt by
   scanning, still encrypted. A DocMDP certification that forbids annotations is only reported (`certified()`).
 - An update keeps the old bytes: deleted or replaced text stays recoverable in the saved file.
-- **Worker** (`pdf/protocol.rs`, `pdf/pdfium_edit.rs`): `PdfService::prepare_edit` reads and parses the file on
+- **Worker** (`pdf/protocol.rs`, `pdf/backend_edit.rs`): `PdfService::prepare_edit` reads and parses the file on
   a thread of its own (as #58: it needs no PDFium) and hands the session to the worker, so the service keeps
   path and password of every open document in memory. The worker refuses a file changed on disk since it was
   opened, a document whose permissions forbid annotations or whose page count differs, and then shows it **from
@@ -1075,7 +1115,7 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   `/Parent` = root and the inheritable keys (`Resources`, `MediaBox`, `CropBox`, `Rotate`) copied from its old
   ancestors (unresolved, so a shared `/Resources` stays a reference). Old inner nodes stay in the file,
   unreferenced. Deleted pages stay in the file too (#60 removes them).
-- **Worker** (`pdfium_edit.rs::apply_page_op`): `EditOp::Pages(PageOp)` -> session -> `rebuild` (reload
+- **Worker** (`backend_edit.rs::apply_page_op`): `EditOp::Pages(PageOp)` -> session -> `rebuild` (reload
   composite, compare the page count and the size / annotations of the ends and of changed pages) -> on a mismatch
   the state is restored. `Editing::checked` is reset (its numbers mean other pages now), `Source::pages` /
   `touched` follow the new count (the #26 trim reopens an edited document from memory, base + tail, so a
@@ -1396,7 +1436,7 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
   second click area (above the field's) that opens `choices_menu`.
 - **Keyboard on buttons** (#75): check boxes and radio buttons are focusable click areas (egui: Space / Enter on the focused widget is a click); `tab_order` includes them, a focused button takes Tab with a focus lock filter and passes it on through `tabbed`, the next stop being an editor (`begin_field`) or a button (`request_focus`). `layer` notes the pass in `button_focus_id()` so the viewer does not scroll the page on that Space.
 - **Scripts notice** (#76): `form::has_scripts` (pure; only for a file that has an `/AcroForm`) looks for `/Names /JavaScript`, a catalog `/AA`, a non-empty `/AcroForm /CO`, any dictionary with `/S /JavaScript` and any widget with `/AA`. `list_file` stores the result in `Listing::scripts`; `comments_listed` sets `DocView::scripts` (kept, also when the session's list replaces the file's) and says it once with `info`; `status_messages` draws the persistent marker.
-- **XFA notice** (#79): `PdfiumBackend::open` asks `FPDF_GetFormType` (`PdfFormType::XfaFull` / `XfaForeground`; PDFium decides from `/AcroForm /XFA` alone, also in a build without XFA) and returns `DocInfo::xfa` → `DocView::xfa`. The status bar shows *⚠ XFA form* while the document is shown and the info line says it once when the document is opened. Detection needs no listing of the file (an XFA fallback page often has no fields). Rendering the XFA layout is not planned.
+- **XFA notice** (#79): `LocalEngine::open` asks `FPDF_GetFormType` (`PdfFormType::XfaFull` / `XfaForeground`; PDFium decides from `/AcroForm /XFA` alone, also in a build without XFA) and returns `DocInfo::xfa` → `DocView::xfa`. The status bar shows *⚠ XFA form* while the document is shown and the info line says it once when the document is opened. Detection needs no listing of the file (an XFA fallback page often has no fields). Rendering the XFA layout is not planned.
 - **Rotated widgets** (#77, `/MK /R`): `form::widget_turn` reads 0 / 90 / 180 / 270; `fields.rs` draws the appearance (`form_ap::appearance`, `check_mark`) upright in a box of the widget's size with the sides swapped for 90 / 270 and `form_ap::turn_appearance` sets the `/Matrix` ([0 1 -1 0 w 0], [-1 0 0 -1 w h], [0 -1 1 0 0 h]; counterclockwise). Check: the test renders a field on pages with `/Rotate` 90 / 180 / 270 and the same `/MK /R` and asserts the text is wider than tall and starts at the left end of the box on the screen (swapping two matrices fails it; mutation-checked). The egui editor is not turned (egui cannot turn a `TextEdit`), like on a page turned in the session.
 - **Apply rules** (`EditSession::apply`): a field is never deleted or added, only `value`, `checked` and `font`
   change (`Field::same_widget`), a text longer than `/MaxLen` or a choice that is not listed (not editable combo) is
@@ -1408,7 +1448,7 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
   widget itself). The parent dictionary is read from the base and written once per node. A button field's `/V` is
   the on-state of the checked widget of the group, else `/Off`. `/RV` is dropped. The font of an `Annot::Field`
   (`Annot::font`) goes through the same replacement / loading as the font of a text box (`take_outbox`).
-- **Permissions:** `pdfium_edit.rs` allows a request whose changes are all fields with the *fill forms* permission
+- **Permissions:** `backend_edit.rs` allows a request whose changes are all fields with the *fill forms* permission
   (`PdfPermissions::form_fill_bit`, vendor patch: bit 9 or bit 6), anything else needs the annotation permission;
   the list read from a file marks fields / comments `View` by the same rule.
 - **UI state** (`editing/fields.rs`): `FieldOp::Toggle` / `Set` become one group of changes (all widgets of the field
@@ -1522,7 +1562,7 @@ is drawn at a lower resolution (`ocr::dpi_for`).
 
 ## Links (issue #93)
 
-- **Engine** (`pdf/links.rs`, `PdfiumBackend::read_page_links`): `PageLink { rect, target }`, the rectangle in view
+- **Engine** (`pdf/links.rs`, `LocalEngine::read_page_links`): `PageLink { rect, target }`, the rectangle in view
   coordinates through the same page → device conversion (1/64 pt) as the page text (`to_view`), so rotation and the
   page box are handled in one place. `LinkTarget`: `Page { page, at, zoom }` (an `/XYZ`, `/FitH`, `/FitV` point is
   converted on the *target* page; a coordinate the destination leaves out stays `None`, on a page turned by a quarter
@@ -1978,7 +2018,7 @@ For the user, with the entries of the file: `docs/measure.md`.
 - `view::Layout::directed(.., cover, rtl, ..)`: with `rtl` the two slots of every row are swapped (the earlier page
   right, a lone cover left, a lone last page right); spreads, `visible`, `page_at`, `most_visible` and the one-page
   modes are unchanged (`Layout::new` is the left-to-right shortcut used by the tests).
-- The document's wish is read on the worker at open: `PdfiumBackend::reads_right_to_left` loads the file a second
+- The document's wish is read on the worker at open: `LocalEngine::reads_right_to_left` loads the file a second
   time through the public `Pdfium::bindings()` (`FPDF_LoadDocument` parses lazily – trailer, xref, catalog),
   `FPDF_VIEWERREF_GetName("Direction")`, `FPDF_CloseDocument`; pdfium-render keeps the `FPDF_DOCUMENT` of an open
   `PdfDocument` private. An earlier version read the whole file into memory and parsed it with lopdf on every open –

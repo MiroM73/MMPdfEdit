@@ -6,7 +6,9 @@
 //! thread never touches the pixels.
 
 /// How a page is rendered.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum Dark {
     /// As the document looks on paper.
     #[default]

@@ -204,7 +204,7 @@ fn char_style(c: &PdfPageTextChar<'_>, last: &mut Option<(String, Option<Arc<str
     }
 }
 
-impl PdfiumBackend {
+impl LocalEngine {
     /// The characters of a page; with `styles` also the look of the letters (a few more calls to
     /// PDFium for every letter: the viewer and the search do not need them).
     pub(super) fn read_page_text(

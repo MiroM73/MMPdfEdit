@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// A rectangle in points, `x0 <= x1`, `y0 <= y1`, y down.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextRect {
     pub x0: f32,
     pub y0: f32,
@@ -39,7 +39,9 @@ impl TextRect {
 
 /// The way text runs as it is seen on the screen (#66): to the right, downwards (turned by 90°
 /// clockwise), to the left (upside down) or upwards.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum TextDir {
     #[default]
     Right,
@@ -71,7 +73,7 @@ impl TextDir {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextChar {
     pub ch: char,
     /// The box of the glyph; empty for characters without one (generated line breaks, spaces).
@@ -114,7 +116,7 @@ impl PageText {
 }
 
 /// The characters of one page in reading order, as PDFium reports them.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PageText {
     pub chars: Vec<TextChar>,
     /// How the characters look (bold, italic, family, colour; #194) as runs over `chars`; empty

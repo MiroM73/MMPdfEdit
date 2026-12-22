@@ -67,6 +67,9 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [saving](docs/saving.md): Save (Ctrl+S) and Save As (Ctrl+Shift+S); changes are appended to
   the file, unsaved ones are marked with `*` and asked about before anything is closed; a recovery copy of
   unsaved changes survives a crash or a shutdown (it holds document content, can be turned off)
+- a damaged PDF does not take the program down: every document has its own process of the PDF engine; a page that
+  crashes it is left out, the other pages, the other documents and unsaved changes stay, and an engine that does not
+  answer can be stopped
 - updates (Help → Check for Updates, Windows): the program asks GitHub for a new release at start (can be set to once a day or never) and installs it over itself
 - printing (Home → Print…, Ctrl+P, Windows): printer and its driver properties, page range, copies, fit / shrink / actual size, annotations; see [printing](docs/printing.md)
 - [command line](docs/command-line.md): `mmpdfedit file.pdf --page N`, `--print` (silent printing), `--lang`; Help → Default app for PDF files (Windows)

@@ -1,4 +1,5 @@
-//! The real engine: PDFium through `pdfium-render`.
+//! The real engine: PDFium through `pdfium-render`, called in this process. The program runs it in a
+//! helper process (`remote/`, #27); the edit sessions are above it (`backend.rs`).
 //!
 //! `pdfium.dll` (Linux: `libpdfium.so`) is loaded at run time from next to the exe. Documents
 //! borrow the `Pdfium` handle, so the handle is leaked once (it lives as long as the process, and
@@ -11,13 +12,12 @@ use pdfium_render::prelude::*;
 
 use crate::pageview::Turn;
 
-#[cfg(windows)]
-use super::PrintId;
-
 use super::{
     Bitmap, DocId, DocInfo, DocProperties, MAX_OUTLINE_DEPTH, MAX_OUTLINE_ITEMS, OutlineItem,
-    PagePicture, PageSize, PdfBackend, PdfError, RenderSpec,
-    edit::{self, EditError, EditInfo, EditOp, Edited, Snapshot, Stamp, file_stamp},
+    PagePicture, PageSize, PdfError, PrintId, PrintOpened, RenderSpec, Rights,
+    composite::Composite,
+    edit::{Stamp, file_stamp},
+    engine::{Facts, Origin, PageFacts, RawEngine, Which},
     fileinfo,
     links::{LinkTarget, MAX_PAGE_LINKS, PageLink},
     pictures::{self, PictureCache},
@@ -25,10 +25,10 @@ use super::{
 };
 
 #[cfg(test)]
-use super::dark::Dark;
+pub(crate) use super::backend::PdfiumBackend;
+#[cfg(test)]
+use super::{PdfBackend, dark::Dark};
 
-#[path = "pdfium_edit.rs"]
-mod editing;
 #[path = "pdfium_styles.rs"]
 mod page_styles;
 #[path = "pdfium_read.rs"]
@@ -43,19 +43,20 @@ use reading::read_outline_level;
 /// integer coordinate conversion.
 const TEXT_SCALE: f32 = 64.0;
 
-pub struct PdfiumBackend {
+pub struct LocalEngine {
     pdfium: &'static Pdfium,
-    docs: HashMap<DocId, PdfDocument<'static>>,
-    /// How to reopen each document (see [`CACHE_LIMIT`]).
-    sources: HashMap<DocId, Source>,
-    /// The documents with an edit session (#12); shown as base + update.
-    edits: HashMap<DocId, editing::Editing>,
-    cache_limit: u64,
-    min_pages: usize,
+    /// The documents on screen.
+    pub(super) docs: HashMap<DocId, PdfDocument<'static>>,
+    /// How to reopen each of them (see [`CACHE_LIMIT`]).
+    opened: HashMap<DocId, Opened>,
+    /// The documents loaded next to them (see [`RawEngine::load`]).
+    loaded: HashMap<DocId, (PdfDocument<'static>, Opened)>,
+    pub(super) cache_limit: u64,
+    pub(super) min_pages: usize,
     /// Where the pictures are on the pages rendered dark with the pictures kept.
     pictures: PictureCache,
     #[cfg(test)]
-    reopens: u32,
+    pub(super) reopens: u32,
     /// The running print jobs (Windows only, see `winprint.rs`).
     #[cfg(windows)]
     prints: HashMap<PrintId, super::winprint::PrintSession>,
@@ -72,17 +73,28 @@ pub struct PdfiumBackend {
 const CACHE_LIMIT: u64 = 256 * 1024 * 1024;
 
 /// What is needed to open a document again, and the process memory at that moment.
-struct Source {
-    path: PathBuf,
+struct Opened {
+    origin: Origin,
     password: Option<String>,
-    /// The page count and the file stamp at open: a reopen must find the same document.
+    /// The page count: a reopen must find the same document.
     pages: usize,
-    stamp: Stamp,
     /// The process memory at the last (re)open.
     baseline: u64,
     /// The pages touched since then; only a document that touched many is worth reopening (the
-    /// memory counter is process-wide and also holds the UI's caches and other documents).
+    /// memory counter is process-wide and also holds other things).
     touched: std::collections::HashSet<usize>,
+}
+
+impl Opened {
+    fn new(origin: Origin, password: Option<&str>, pages: usize) -> Self {
+        Self {
+            origin,
+            password: password.map(str::to_owned),
+            pages,
+            baseline: process_memory().unwrap_or(0),
+            touched: Default::default(),
+        }
+    }
 }
 
 /// A document that touched fewer distinct pages than this since its last open is never reopened.
@@ -156,16 +168,24 @@ pub fn library_dirs() -> Vec<PathBuf> {
     dirs
 }
 
-/// The process-wide PDFium handle (see [`PdfiumBackend::load`]).
+/// The library that [`LocalEngine::load`] takes.
+pub(super) fn library_path() -> Option<PathBuf> {
+    library_dirs()
+        .into_iter()
+        .map(|dir| Pdfium::pdfium_platform_library_name_at_path(&dir))
+        .find(|path| path.exists())
+}
+
+/// The process-wide PDFium handle (see [`LocalEngine::load`]).
 static SHARED: std::sync::OnceLock<&'static Pdfium> = std::sync::OnceLock::new();
 
 /// The handle of the loaded library (tests that need PDFium's own calls).
 #[cfg(test)]
 pub(crate) fn shared() -> &'static Pdfium {
-    SHARED.get().expect("PdfiumBackend::load succeeded")
+    SHARED.get().expect("LocalEngine::load succeeded")
 }
 
-impl PdfiumBackend {
+impl LocalEngine {
     /// The document asks for right-to-left spreads (`/ViewerPreferences /Direction /R2L`, #158).
     /// pdfium-render does not hand out the handle of a loaded document, so the file is loaded a
     /// second time through the bindings (PDFium reads only the trailer and the catalog) just for
@@ -202,8 +222,8 @@ impl PdfiumBackend {
         Self {
             pdfium,
             docs: HashMap::new(),
-            sources: HashMap::new(),
-            edits: HashMap::new(),
+            opened: HashMap::new(),
+            loaded: HashMap::new(),
             cache_limit: CACHE_LIMIT,
             min_pages: MIN_PAGES_TOUCHED,
             pictures: PictureCache::default(),
@@ -283,7 +303,19 @@ pub(super) fn page_config(spec: &RenderSpec) -> Result<PdfRenderConfig, PdfError
         .rotate(rotation, false))
 }
 
-impl PdfBackend for PdfiumBackend {
+/// What the permissions of a document allow, as far as this program asks.
+pub(super) fn rights_of(permissions: &PdfPermissions) -> Rights {
+    Rights {
+        may_print: permissions.print_bit(),
+        may_copy: permissions.copy_bit(),
+        may_assemble: permissions.assemble_bit(),
+        may_modify: permissions.modify_bit(),
+        may_annotate: permissions.annotation_bit(),
+        may_fill: permissions.form_fill_bit(),
+    }
+}
+
+impl RawEngine for LocalEngine {
     fn name(&self) -> String {
         "PDFium".into()
     }
@@ -335,7 +367,7 @@ impl PdfBackend for PdfiumBackend {
             document.permissions().print_bit(),
             document.permissions().copy_bit(),
         );
-        let rights = editing::rights_of(document.permissions());
+        let rights = rights_of(document.permissions());
         let title = document
             .metadata()
             .get(PdfDocumentMetadataTagType::Title)
@@ -344,17 +376,12 @@ impl PdfBackend for PdfiumBackend {
         let right_to_left = self.reads_right_to_left(path, password);
         self.pictures.forget(doc);
         self.docs.insert(doc, document);
-        self.sources.insert(
-            doc,
-            Source {
-                path: path.to_path_buf(),
-                password: password.map(str::to_owned),
-                pages: pages.len(),
-                stamp: file_stamp(path),
-                touched: Default::default(),
-                baseline: process_memory().unwrap_or(0),
-            },
-        );
+        let origin = Origin::File {
+            path: path.to_path_buf(),
+            stamp: file_stamp(path),
+        };
+        self.opened
+            .insert(doc, Opened::new(origin, password, pages.len()));
         Ok(DocInfo {
             pages,
             has_form,
@@ -370,13 +397,95 @@ impl PdfBackend for PdfiumBackend {
         })
     }
 
-    fn open_memory(
+    fn load(
         &mut self,
         doc: DocId,
-        bytes: &std::sync::Arc<Vec<u8>>,
+        origin: &Origin,
         password: Option<&str>,
-    ) -> Result<usize, PdfError> {
-        self.load_memory(doc, bytes, password)
+    ) -> Result<Facts, PdfError> {
+        self.loaded.remove(&doc);
+        let document = self
+            .document_from(origin, password)
+            .map_err(map_open_error)?;
+        let facts = Facts {
+            pages: usize::try_from(document.pages().len()).unwrap_or(0),
+            rights: rights_of(document.permissions()),
+        };
+        let opened = Opened::new(origin.clone(), password, facts.pages);
+        self.loaded.insert(doc, (document, opened));
+        Ok(facts)
+    }
+
+    fn show(&mut self, doc: DocId) -> Result<(), PdfError> {
+        let (document, opened) = self.loaded.remove(&doc).ok_or(PdfError::NoSuchTarget)?;
+        self.docs.insert(doc, document);
+        self.opened.insert(doc, opened);
+        self.pictures.forget(doc);
+        Ok(())
+    }
+
+    fn discard(&mut self, doc: DocId) {
+        self.loaded.remove(&doc);
+    }
+
+    fn unload(&mut self, doc: DocId) {
+        self.docs.remove(&doc);
+    }
+
+    fn reopen(&mut self, doc: DocId) {
+        let Some(opened) = self.opened.get(&doc) else {
+            return;
+        };
+        let Ok(document) = self.document_from(&opened.origin, opened.password.as_deref()) else {
+            return;
+        };
+        // A file that was replaced on disk meanwhile: the document on screen is kept.
+        if document.pages().len() as usize != opened.pages {
+            return;
+        }
+        if let Origin::File { path, stamp } = &opened.origin
+            && file_stamp(path) != *stamp
+        {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.reopens += 1;
+        }
+        self.docs.insert(doc, document); // drops the old one and its caches
+        if let Some(opened) = self.opened.get_mut(&doc) {
+            opened.baseline = process_memory().unwrap_or(opened.baseline);
+        }
+    }
+
+    fn file_moved(&mut self, doc: DocId, path: &Path, stamp: Stamp) {
+        if let Some(opened) = self.opened.get_mut(&doc) {
+            opened.origin.move_file(path, stamp);
+        }
+    }
+
+    fn page_facts(&mut self, doc: DocId, page: usize, of: Which) -> Result<PageFacts, PdfError> {
+        let document = match of {
+            Which::Shown => self.docs.get(&doc),
+            Which::Loaded => self.loaded.get(&doc).map(|(document, _)| document),
+        }
+        .ok_or(PdfError::NoSuchTarget)?;
+        let index = i32::try_from(page).map_err(|_| PdfError::NoSuchTarget)?;
+        let failed = |e: PdfiumError| PdfError::Failed(e.to_string());
+        let size = document.pages().page_size(index).map_err(failed)?;
+        let page = document.pages().get(index).map_err(failed)?;
+        Ok(PageFacts {
+            width: size.width().value,
+            height: size.height().value,
+            annots: page.annotations().len(),
+        })
+    }
+
+    fn labels(&mut self, doc: DocId) -> Result<Vec<String>, PdfError> {
+        self.docs
+            .get(&doc)
+            .map(page_labels)
+            .ok_or(PdfError::NoSuchTarget)
     }
 
     fn render(&mut self, spec: &RenderSpec) -> Result<Bitmap, PdfError> {
@@ -416,11 +525,6 @@ impl PdfBackend for PdfiumBackend {
 
     fn outline(&mut self, doc: DocId) -> Result<Vec<OutlineItem>, PdfError> {
         let document = self.docs.get(&doc).ok_or(PdfError::NoSuchTarget)?;
-        // An edited document shows the outline of its session (#94): the pane edits that tree,
-        // and a damaged outline may be read differently by the engine.
-        if let Some(items) = self.edited_outline(doc) {
-            return Ok(items);
-        }
         let page_count = usize::try_from(document.pages().len()).unwrap_or(0);
         let mut budget = MAX_OUTLINE_ITEMS;
         Ok(read_outline_level(
@@ -432,14 +536,8 @@ impl PdfBackend for PdfiumBackend {
         ))
     }
 
-    fn page_text(&mut self, doc: DocId, page: usize) -> Result<PageText, PdfError> {
-        let text = self.read_page_text(doc, page, false);
-        self.trim_caches(doc, page);
-        text
-    }
-
-    fn page_text_styled(&mut self, doc: DocId, page: usize) -> Result<PageText, PdfError> {
-        let text = self.read_page_text(doc, page, true);
+    fn page_text(&mut self, doc: DocId, page: usize, styled: bool) -> Result<PageText, PdfError> {
+        let text = self.read_page_text(doc, page, styled);
         self.trim_caches(doc, page);
         text
     }
@@ -493,15 +591,57 @@ impl PdfBackend for PdfiumBackend {
         Ok(count)
     }
 
+    #[cfg(not(windows))]
+    fn open_print(
+        _doc: DocId,
+        _settings: &crate::print::PrintSettings,
+    ) -> Result<PrintOpened, PdfError> {
+        Err(PdfError::Failed("printing is not supported here".into()))
+    }
+
+    #[cfg(not(windows))]
+    fn print_start(
+        &mut self,
+        _id: PrintId,
+        _doc: DocId,
+        _settings: &crate::print::PrintSettings,
+        _opened: PrintOpened,
+    ) -> Result<(), PdfError> {
+        Err(PdfError::Failed("printing is not supported here".into()))
+    }
+
+    #[cfg(not(windows))]
+    fn print_page(&mut self, _id: PrintId, _page: usize) -> Result<(), PdfError> {
+        Err(PdfError::NoSuchTarget)
+    }
+
+    #[cfg(not(windows))]
+    fn print_end(&mut self, _id: PrintId) -> Result<(), PdfError> {
+        Err(PdfError::NoSuchTarget)
+    }
+
+    #[cfg(not(windows))]
+    fn print_abort(&mut self, _id: PrintId) {}
+
+    #[cfg(not(windows))]
+    fn is_printing(&self, _doc: DocId) -> bool {
+        false
+    }
+
+    #[cfg(windows)]
+    fn is_printing(&self, doc: DocId) -> bool {
+        self.prints.values().any(|p| p.doc == doc)
+    }
+
     #[cfg(windows)]
     fn open_print(
         doc: DocId,
         settings: &crate::print::PrintSettings,
-    ) -> Result<super::PrintOpened, PdfError> {
+    ) -> Result<PrintOpened, PdfError> {
         use super::winprint::{PrintSession, render_page_fn};
         let render = render_page_fn()
             .ok_or_else(|| PdfError::Failed("the PDF library cannot print".into()))?;
-        PrintSession::start(settings, doc, render).map(|s| super::PrintOpened(Some(Box::new(s))))
+        PrintSession::start(settings, doc, render).map(|s| PrintOpened::Session(Box::new(s)))
     }
 
     #[cfg(windows)]
@@ -510,12 +650,12 @@ impl PdfBackend for PdfiumBackend {
         id: PrintId,
         doc: DocId,
         settings: &crate::print::PrintSettings,
-        opened: super::PrintOpened,
+        opened: PrintOpened,
     ) -> Result<(), PdfError> {
         // Dropping `opened` (the document is gone, the copy fails) cancels the job in the spooler.
-        let session = opened
-            .0
-            .ok_or_else(|| PdfError::Failed("the printer was not opened".into()))?;
+        let PrintOpened::Session(session) = opened else {
+            return Err(PdfError::Failed("the printer was not opened".into()));
+        };
         if !self.docs.contains_key(&doc) {
             return Err(PdfError::NoSuchTarget);
         }
@@ -584,48 +724,6 @@ impl PdfBackend for PdfiumBackend {
         self.prints.remove(&id);
     }
 
-    fn edit_install(&mut self, doc: DocId, loaded: edit::Loaded) -> Result<EditInfo, EditError> {
-        self.install_session(doc, loaded)
-    }
-
-    fn edit(&mut self, doc: DocId, op: &EditOp) -> Result<Edited, EditError> {
-        self.apply_edit(doc, op)
-    }
-
-    fn snapshot(&mut self, doc: DocId) -> Result<Snapshot, EditError> {
-        self.edit_snapshot(doc)
-    }
-
-    fn listed(&mut self, doc: DocId, listing: edit::Listing) -> Result<edit::Listing, EditError> {
-        self.check_listing(doc, listing)
-    }
-
-    /// A document that is not edited is read from its new file from now on (the old one may be
-    /// changed or deleted); an edited one is in memory and only its record changes.
-    fn moved(&mut self, doc: DocId, path: &Path, stamp: Stamp) {
-        let Some(source) = self.sources.get_mut(&doc) else {
-            return;
-        };
-        source.path = path.to_path_buf();
-        source.stamp = stamp;
-        #[cfg(windows)]
-        if self.prints.values().any(|p| p.doc == doc) {
-            return;
-        }
-        if !self.edits.contains_key(&doc)
-            && let Ok(document) = self
-                .pdfium
-                .load_pdf_from_file(path, source.password.as_deref())
-        {
-            self.docs.insert(doc, document);
-            self.pictures.forget(doc);
-        }
-    }
-
-    fn unlock(&mut self, doc: DocId, password: &str) -> Result<super::Rights, super::UnlockError> {
-        self.unlock_document(doc, password)
-    }
-
     fn properties(&mut self, doc: DocId) -> Result<DocProperties, PdfError> {
         let document = self.docs.get(&doc).ok_or(PdfError::NoSuchTarget)?;
         let meta = document.metadata();
@@ -651,11 +749,6 @@ impl PdfBackend for PdfiumBackend {
             PdfDocumentVersion::Other(n) if n >= 10 => format!("{}.{}", n / 10, n % 10),
             _ => String::new(),
         };
-        let file_size = self
-            .sources
-            .get(&doc)
-            .and_then(|s| std::fs::metadata(&s.path).ok())
-            .map(|m| m.len());
         Ok(DocProperties {
             title: text(PdfDocumentMetadataTagType::Title),
             author: text(PdfDocumentMetadataTagType::Author),
@@ -666,40 +759,8 @@ impl PdfBackend for PdfiumBackend {
             created: date(PdfDocumentMetadataTagType::CreationDate),
             modified: date(PdfDocumentMetadataTagType::ModificationDate),
             version,
-            file_size,
+            file_size: None,
         })
-    }
-
-    fn relocate(&mut self, doc: DocId, to: &Path) -> Result<Stamp, PdfError> {
-        let source = self.sources.get(&doc).ok_or(PdfError::NoSuchTarget)?;
-        let (from, password) = (source.path.clone(), source.password.clone());
-        #[cfg(windows)]
-        if self.prints.values().any(|p| p.doc == doc) {
-            return Err(PdfError::Failed("the document is being printed".into()));
-        }
-        // PDFium reads the file as it goes and keeps it open: let go of it. An edited document is
-        // shown from its session, so it is made from that again.
-        let edited = self.edits.contains_key(&doc);
-        if edited {
-            self.reopen_edited(doc);
-        } else {
-            self.docs.remove(&doc);
-        }
-        let moved = fileinfo::move_file(&from, to);
-        if !edited {
-            let now = if moved.is_ok() { to } else { &from };
-            if let Ok(document) = self.pdfium.load_pdf_from_file(now, password.as_deref()) {
-                self.docs.insert(doc, document);
-                self.pictures.forget(doc);
-            }
-        }
-        moved.map_err(|e| PdfError::Failed(e.to_string()))?;
-        let stamp = file_stamp(to);
-        if let Some(source) = self.sources.get_mut(&doc) {
-            source.path = to.to_path_buf();
-            source.stamp = stamp;
-        }
-        Ok(stamp)
     }
 
     fn close(&mut self, doc: DocId) {
@@ -717,8 +778,8 @@ impl PdfBackend for PdfiumBackend {
             self.prints.retain(|_, p| p.doc != doc);
         }
         self.docs.remove(&doc);
-        self.sources.remove(&doc);
-        self.edits.remove(&doc);
+        self.opened.remove(&doc);
+        self.loaded.remove(&doc);
         self.pictures.forget(doc);
     }
 }
@@ -737,25 +798,29 @@ fn keep_widgets(page: &mut PdfPage<'_>) {
     }
 }
 
-#[cfg(all(test, windows))]
-impl PdfiumBackend {
-    /// A print job started as the service does it: the printer is opened on a thread of its own
-    /// and handed to the backend (#40).
-    pub(super) fn print_start_threaded(
-        &mut self,
-        id: PrintId,
-        doc: DocId,
-        settings: &crate::print::PrintSettings,
-    ) -> Result<(), PdfError> {
-        let job = settings.clone();
-        let opened = std::thread::spawn(move || Self::open_print(doc, &job))
-            .join()
-            .expect("the thread of the printer")?;
-        self.print_start(id, doc, settings, opened)
+impl LocalEngine {
+    fn document_from(
+        &self,
+        origin: &Origin,
+        password: Option<&str>,
+    ) -> Result<PdfDocument<'static>, PdfiumError> {
+        match origin {
+            Origin::File { path, .. } => self.pdfium.load_pdf_from_file(path, password),
+            Origin::Parts { base, tail } => self
+                .pdfium
+                .load_pdf_from_reader(Composite::new(base.clone(), tail.clone()), password),
+        }
     }
-}
 
-impl PdfiumBackend {
+    /// The document as it is shown, opened again for printing the form fields without the
+    /// comments (#41).
+    #[cfg(windows)]
+    fn print_copy(&self, doc: DocId) -> Result<PdfDocument<'static>, PdfError> {
+        let opened = self.opened.get(&doc).ok_or(PdfError::NoSuchTarget)?;
+        self.document_from(&opened.origin, opened.password.as_deref())
+            .map_err(|e| PdfError::Failed(e.to_string()))
+    }
+
     /// Drops the caches PDFium built up for `doc` by opening it again, once the process memory
     /// grew by the limit since the last open and the document touched enough pages. Skipped while
     /// a print job uses the document. A reopen that finds a different file (replaced on disk
@@ -764,49 +829,25 @@ impl PdfiumBackend {
     /// A document being edited is reopened from its session (the file with the changes of its
     /// session), whatever happened to the file on disk.
     fn trim_caches(&mut self, doc: DocId, page: usize) {
-        let Some(source) = self.sources.get_mut(&doc) else {
+        let Some(opened) = self.opened.get_mut(&doc) else {
             return;
         };
-        source.touched.insert(page);
-        if source.touched.len() < self.min_pages {
+        opened.touched.insert(page);
+        if opened.touched.len() < self.min_pages {
             return;
         }
         let Some(now) = process_memory() else { return };
-        if now.saturating_sub(source.baseline) < self.cache_limit {
+        if now.saturating_sub(opened.baseline) < self.cache_limit {
             return;
         }
-        #[cfg(windows)]
-        if self.prints.values().any(|p| p.doc == doc) {
+        if self.is_printing(doc) {
             return;
         }
-        source.touched.clear();
-        source.baseline = now;
-        if self.edits.contains_key(&doc) {
-            self.reopen_edited(doc);
-            return;
+        if let Some(opened) = self.opened.get_mut(&doc) {
+            opened.touched.clear();
+            opened.baseline = now;
         }
-        let Some(source) = self.sources.get(&doc) else {
-            return;
-        };
-        let Ok(document) = self
-            .pdfium
-            .load_pdf_from_file(&source.path, source.password.as_deref())
-        else {
-            return;
-        };
-        if document.pages().len() as usize != source.pages
-            || file_stamp(&source.path) != source.stamp
-        {
-            return;
-        }
-        #[cfg(test)]
-        {
-            self.reopens += 1;
-        }
-        self.docs.insert(doc, document); // drops the old one and its caches
-        if let Some(source) = self.sources.get_mut(&doc) {
-            source.baseline = process_memory().unwrap_or(now);
-        }
+        self.reopen(doc);
     }
 }
 

@@ -137,7 +137,10 @@ impl App {
             self.find_all_closed(doc.id);
             self.copy_closed(doc.id);
         }
-        // A document that is being opened is closed when its answer arrives (`document_opened`).
+        // Being opened: not waited for, the engine may hang on it (#27).
+        if let Some(id) = tab.opening {
+            self.pdf.close(id);
+        }
         if index < self.active || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }

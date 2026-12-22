@@ -301,6 +301,10 @@ fn command_line(cfg: &config::Config) -> Startup {
 }
 
 fn main() -> eframe::Result {
+    // Started by the program itself to run PDFium for one document (#27): nothing else is touched.
+    if pdf::remote::is_helper() {
+        pdf::remote::serve();
+    }
     // Restarted by the updater: first the old process has to be gone (it still writes the settings
     // and the session, and holds the single instance lock).
     if let Ok(opts) = cli::parse(std::env::args_os().skip(1))

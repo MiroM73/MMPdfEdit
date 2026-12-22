@@ -810,7 +810,11 @@ fn a_page_with_hundreds_of_pictures_keeps_their_boxes() {
             return;
         };
         let shown = rig.whole((100, 100), Dark::KeepImages);
-        assert_eq!(rig.backend.pictures.exact_pictures(), exact, "{count}");
+        assert_eq!(
+            rig.backend.engine.pictures.exact_pictures(),
+            exact,
+            "{count}"
+        );
         assert!(is_dark(px(&shown, 4, 4)), "the paper is dark");
         let corner = px(&shown, 14, 14);
         assert_eq!(is_bright(corner), exact == 0, "{count}: {corner:?}");
