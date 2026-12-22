@@ -637,6 +637,10 @@ pub fn entries(items: &[Item]) -> Vec<Entry> {
                 page: item.page,
                 kind: match item.dict.get(b"IT").and_then(Object::as_name) {
                     Ok(b"FreeTextCallout") => "callout",
+                    // Measurements (#125).
+                    Ok(b"LineDimension") => "distance",
+                    Ok(b"PolyLineDimension") => "perimeter",
+                    Ok(b"PolygonDimension") => "area",
                     _ => element_of(subtype)?,
                 },
                 author: read(b"T"),
@@ -764,5 +768,25 @@ mod tests {
         assert_eq!(read(b"<html/>").unwrap_err(), XfdfError::NotXfdf);
         assert_eq!(read(b"%PDF-1.7").unwrap_err(), XfdfError::NotXfdf);
         assert_eq!(read(&[0xff, 0xfe]).unwrap_err(), XfdfError::NotXfdf);
+    }
+
+    /// Measurements are named by what they measure, not by the shape they are drawn with.
+    #[test]
+    fn a_summary_names_measurements() {
+        let item = |subtype: &str, intent: &str| {
+            let mut read = read(FILE.as_bytes()).unwrap().items.remove(0);
+            read.dict.set("Subtype", subtype);
+            read.dict.set("IT", intent);
+            read
+        };
+        let kinds: Vec<&str> = entries(&[
+            item("Line", "LineDimension"),
+            item("PolyLine", "PolyLineDimension"),
+            item("Polygon", "PolygonDimension"),
+        ])
+        .iter()
+        .map(|e| e.kind)
+        .collect();
+        assert_eq!(kinds, ["distance", "perimeter", "area"]);
     }
 }
