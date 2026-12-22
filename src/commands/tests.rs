@@ -5,7 +5,7 @@ use std::collections::HashSet;
 /// a collision, the shortcuts window lists in it): the parts joined must keep it.
 #[test]
 fn the_commands_keep_their_order() {
-    const IDS: [&str; 140] = [
+    const IDS: [&str; 148] = [
         "file.open",
         "file.save",
         "file.save_as",
@@ -140,6 +140,14 @@ fn the_commands_keep_their_order() {
         "pages.split",
         "pages.merge",
         "convert.merge",
+        "form.edit",
+        "form.text",
+        "form.check",
+        "form.radio",
+        "form.combo",
+        "form.list",
+        "form.button",
+        "form.props",
         "form.export",
         "form.import",
         "form.reset",
@@ -606,4 +614,57 @@ fn form_commands_need_fields_and_the_right_permissions() {
     };
     let toggle = of("form.highlight_required").checked.unwrap();
     assert!(toggle(&on) && !toggle(&form));
+}
+
+/// The commands of Edit Form (#122): they need a document that may be changed; the properties also
+/// a selected field; the tool of the mode shows as checked.
+#[test]
+fn edit_form_commands() {
+    let by_id = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap();
+    let none = CommandState::default();
+    let doc = CommandState {
+        has_document: true,
+        ..Default::default()
+    };
+    let denied = CommandState {
+        has_document: true,
+        design_denied: true,
+        ..Default::default()
+    };
+    for id in [
+        "form.edit",
+        "form.text",
+        "form.check",
+        "form.radio",
+        "form.combo",
+        "form.list",
+        "form.button",
+    ] {
+        let c = by_id(id);
+        assert!(!(c.enabled)(&none), "{id} needs a document");
+        assert!((c.enabled)(&doc), "{id} works in a document without a form");
+        assert!(
+            !(c.enabled)(&denied),
+            "{id} must not work where changes are refused"
+        );
+        assert_eq!(disabled_reason(c, &none), Some("command.no_document"));
+        assert_eq!(disabled_reason(c, &denied), Some("field.err.denied"));
+    }
+    let props = by_id("form.props");
+    assert!(!(props.enabled)(&doc));
+    assert_eq!(disabled_reason(props, &doc), Some("field.none_selected"));
+    let picked = CommandState {
+        form_selected: true,
+        ..doc
+    };
+    assert!((props.enabled)(&picked));
+    // The mode is checked while one of its tools is on, the tool of the kind only for its own.
+    let on = CommandState {
+        form_tool: Some("form_check"),
+        ..doc
+    };
+    assert!(by_id("form.edit").checked.is_some_and(|f| f(&on)));
+    assert!(by_id("form.check").checked.is_some_and(|f| f(&on)));
+    assert!(!by_id("form.text").checked.is_some_and(|f| f(&on)));
+    assert!(!by_id("form.edit").checked.is_some_and(|f| f(&doc)));
 }

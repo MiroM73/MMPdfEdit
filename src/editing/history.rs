@@ -97,6 +97,7 @@ impl DocEdit {
         let Ok(edited) = result else {
             // A refused paste must not pick whatever is added next.
             self.pick_next = false;
+            self.form.refused();
             match waiting {
                 Some(Waiting::Undo(step)) => self.history.push_undo(step),
                 Some(Waiting::Redo(step)) => self.history.push_redo(step),
@@ -201,6 +202,8 @@ impl DocEdit {
                 {
                     self.picked = Some(one.key);
                 }
+                // A new field is selected, to move or restyle it (#122).
+                self.form.created(&edited.applied);
                 // A new box stays selected, to move or restyle it.
                 if let [one] = &edited.applied[..]
                     && one.before.is_none()
@@ -224,12 +227,7 @@ impl DocEdit {
     fn reorganised(&mut self, done: &Reorganised) {
         self.pages = done.change.after.clone();
         self.label_ranges.clone_from(&done.label_ranges);
-        self.restricted = done
-            .annots
-            .iter()
-            .filter(|a| a.access != Access::Full)
-            .map(|a| (a.key, a.access))
-            .collect();
+        self.restricted = restricted_of(&done.annots);
         self.notes = done
             .annots
             .iter()
@@ -243,6 +241,7 @@ impl DocEdit {
             })
             .collect();
         self.active = Active::Idle;
+        self.form.reset();
         self.shaping = None;
         self.erasing = None;
         self.stamping = None;
@@ -271,8 +270,13 @@ impl DocEdit {
     fn take(&mut self, applied: &Applied) {
         match &applied.after {
             Some(annot) => {
-                let access = self.restricted.get(&applied.key).copied();
-                let access = access.unwrap_or(Access::Full);
+                let outside = self.restricted.get(&applied.key).copied();
+                // A field is as fillable as its design says, unless something outside the design
+                // (the permissions) forbids it: that stays.
+                let access = match annot {
+                    Annot::Field(field) => outside.unwrap_or_else(|| field.access()),
+                    _ => outside.unwrap_or(Access::Full),
+                };
                 // The answer brings the new time (and the parent of a reply that comes back).
                 let meta = self
                     .notes
@@ -294,6 +298,7 @@ impl DocEdit {
                         self.signature_removed = Some(field.name);
                     }
                 }
+                self.form.forget(applied.key);
                 if self.picked == Some(applied.key) {
                     self.picked = None;
                 }

@@ -111,6 +111,12 @@ impl App {
         let target = doc.edit.clipboard_annot(listed(doc));
         let copy_comment = target.is_some_and(|(_, a, access)| copyable(a, access, true));
         let delete = free && target.is_some_and(|(_, _, access)| access != Access::View);
+        // A form tool deletes the selected fields (#122).
+        let delete = if crate::tools::form_design::is_form_tool(&self.cfg.tool) {
+            free && !doc.edit.form_selection().is_empty()
+        } else {
+            delete
+        };
         let has_selection = doc.selection.is_some() && !doc.copy_denied;
         let paste = free
             && self
@@ -161,6 +167,12 @@ impl App {
 
     pub(in crate::app) fn clip_delete(&mut self) {
         if self.printing_active() {
+            return;
+        }
+        if crate::tools::form_design::is_form_tool(&self.cfg.tool) {
+            if let Some(doc) = self.doc_mut() {
+                doc.edit.delete_form_selection();
+            }
             return;
         }
         let target = self.doc().and_then(|d| d.edit.clipboard_target());

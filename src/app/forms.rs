@@ -429,9 +429,26 @@ pub(in crate::app) fn layer(
                     egui::StrokeKind::Inside,
                 );
             }
+            if look.enabled && matches!(field.kind, FieldKind::Button) {
+                // A push button has nothing to fill, but it can be clicked (#122).
+                let id = field_id(ui, doc.id, look.slot, key);
+                let response = ui.interact(screen, id, egui::Sense::click());
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    if !field.design.tooltip.is_empty() {
+                        response.clone().on_hover_text(&field.design.tooltip);
+                    }
+                }
+                if look.focused && response.clicked() {
+                    doc.pressed_button = Some(field.design.action.clone());
+                }
+                continue;
+            }
             if !look.enabled || access != Access::Full {
                 continue;
             }
+            // The font the value is drawn with: that of the family of the field (#122).
+            let font = crate::editing::form_font_name(&field.design.font, &look.font);
             let id = field_id(ui, doc.id, look.slot, key);
             let drafted = doc.edit.field_draft().is_some_and(|d| d.key == key);
             if drafted && page.turned() {
@@ -478,7 +495,7 @@ pub(in crate::app) fn layer(
                     if button.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                     }
-                    choices_menu(doc, &button, key, field, stamp, &look.font);
+                    choices_menu(doc, &button, key, field, stamp, &font);
                     if button.hovered() || button.clicked() {
                         continue;
                     }
@@ -526,12 +543,11 @@ pub(in crate::app) fn layer(
                 }
                 FieldKind::Text { .. } | FieldKind::Combo { editable: true, .. } => {
                     if response.clicked() {
-                        doc.edit
-                            .begin_field(key, field.value.clone(), &look.font, stamp);
+                        doc.edit.begin_field(key, field.value.clone(), &font, stamp);
                     }
                 }
                 FieldKind::Combo { .. } | FieldKind::List { .. } => {
-                    choices_menu(doc, &response, key, field, stamp, &look.font);
+                    choices_menu(doc, &response, key, field, stamp, &font);
                 }
             }
             // Right click: the choices of an editable combo box, and Clear Field (#123).
@@ -552,7 +568,7 @@ pub(in crate::app) fn layer(
                                 let op = FieldOp::Set {
                                     key,
                                     value: choice.export.clone(),
-                                    font: look.font.clone(),
+                                    font: font.clone(),
                                 };
                                 doc.edit.request_field(op, stamp);
                                 ui.close();
@@ -564,7 +580,7 @@ pub(in crate::app) fn layer(
                         .add_enabled(filled, egui::Button::new(t!("form.clear_field")))
                         .clicked()
                     {
-                        let font = look.font.clone();
+                        let font = font.clone();
                         doc.edit.request_field(FieldOp::Clear { key, font }, stamp);
                         ui.close();
                     }
@@ -585,8 +601,12 @@ pub(in crate::app) fn layer(
             doc.edit.finish_field();
             ui.memory_mut(|m| m.request_focus(id));
         } else {
-            doc.edit
-                .begin_field(next, field.value.clone(), &look.font, stamp);
+            doc.edit.begin_field(
+                next,
+                field.value.clone(),
+                &crate::editing::form_font_name(&field.design.font, &look.font),
+                stamp,
+            );
         }
         ui.ctx().request_repaint();
     }

@@ -407,6 +407,8 @@ pub struct Config {
     pub bookmark_gen_window: ToolWindowState,
     /// The window of a link (#96).
     pub link_window: ToolWindowState,
+    /// The properties window of a form field (#122).
+    pub field_window: ToolWindowState,
     /// View → Show Link Borders (#96).
     pub link_borders: bool,
     pub gen_method: crate::outline_gen::Method,
@@ -601,6 +603,7 @@ impl Default for Config {
             bookmark_import_window: ToolWindowState::default(),
             bookmark_gen_window: ToolWindowState::default(),
             link_window: ToolWindowState::default(),
+            field_window: ToolWindowState::default(),
             link_borders: false,
             gen_method: crate::outline_gen::Method::Headings,
             gen_max_levels: 3,

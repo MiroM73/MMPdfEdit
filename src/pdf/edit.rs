@@ -890,6 +890,10 @@ mod design_review_tests;
 mod formdata_tests;
 
 #[cfg(test)]
+#[path = "edit_formgesture_tests.rs"]
+mod formgesture_tests;
+
+#[cfg(test)]
 #[path = "edit_formflat_tests.rs"]
 mod formflat_tests;
 

@@ -239,6 +239,17 @@ const ICONS: &[(&str, &str)] = &[
     ("dark_pages", include_str!("../assets/icons/moon.svg")),
     ("keep_images", include_str!("../assets/icons/photo.svg")),
     ("forms", include_str!("../assets/icons/forms.svg")),
+    ("form_edit", include_str!("../assets/icons/form-edit.svg")),
+    ("form_text", include_str!("../assets/icons/form-text.svg")),
+    ("form_check", include_str!("../assets/icons/form-check.svg")),
+    ("form_radio", include_str!("../assets/icons/form-radio.svg")),
+    ("form_combo", include_str!("../assets/icons/form-combo.svg")),
+    ("form_list", include_str!("../assets/icons/form-list.svg")),
+    (
+        "form_button",
+        include_str!("../assets/icons/form-button.svg"),
+    ),
+    ("form_props", include_str!("../assets/icons/form-props.svg")),
 ];
 
 fn table() -> &'static HashMap<&'static str, Arc<[u8]>> {

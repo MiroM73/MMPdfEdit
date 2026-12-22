@@ -52,9 +52,9 @@ on its own (`Refs #122`, the last one `Closes #122`).
 
 ## Steps
 
-1. **Engine** – model, reading, rules, writing, permissions; tests in `pdf/edit_design_tests.rs` and rendering by PDFium.
+1. **Engine** (done) – model, reading, rules, writing, permissions; tests in `pdf/edit_design_tests.rs` and rendering by PDFium.
    No UI.
-2. **Edit Form mode** – commands in the Form tab, a tool per field type (drag a rectangle, a click gives the usual size),
+2. **Edit Form mode** (done: src/editing/form_design.rs, field_props.rs, src/tools/form_design.rs, dialogs/field_props.rs) – commands in the Form tab, a tool per field type (drag a rectangle, a click gives the usual size),
    select / move / resize / delete, the properties window (`ToolWindow`), Undo as one step per change, automatic names
    (*Text1*, *Text2* …), while the mode is on the fields are not filled. `docs/forms.md`.
 3. **Arrangement** – several selected fields, copy / paste / duplicate, align / distribute / same size, tab order

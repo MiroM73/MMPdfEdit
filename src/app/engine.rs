@@ -40,6 +40,11 @@ impl App {
             eraser: self.cfg.tool == "eraser",
             calibrate: self.cfg.tool == "calibrate",
             stamp: self.cfg.tool == "stamp",
+            form_tool: crate::tools::form_design::form_tool_id(&self.cfg.tool),
+            design_denied: self.redact_denied() || self.printing_active(),
+            form_selected: self
+                .doc()
+                .is_some_and(|d| !d.edit.form_selection().is_empty()),
             redact_tool: self.cfg.tool == "redact",
             redact_denied: self.redact_denied(),
             redactions: self.has_redactions(),
@@ -117,6 +122,9 @@ impl App {
                 self.cfg.highlight_required = !self.cfg.highlight_required;
                 self.cfg_dirty = true;
             }
+            Action::EditForm => self.edit_form_mode(),
+            Action::FormTool(kind) => self.form_tool(kind),
+            Action::FieldProperties => self.open_field_window(),
             Action::ShapeTool(kind) => self.set_tool(kind.id()),
             Action::EraserTool => self.set_tool("eraser"),
             Action::CalibrateTool => self.set_tool("calibrate"),

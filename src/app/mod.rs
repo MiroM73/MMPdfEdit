@@ -20,6 +20,7 @@ mod engine;
 mod findall;
 mod findbar;
 mod folderfind;
+mod form_design;
 mod form_files;
 mod forms;
 mod fullscreen;
@@ -199,6 +200,9 @@ pub struct App {
     /// The window of a link of the Link tool (#96).
     link_dialog: Option<dialogs::LinkDialog>,
     link_win: native_window::ToolWindow,
+    /// The properties window of the selected form fields (#122).
+    field_dialog: Option<dialogs::FieldDialog>,
+    field_win: native_window::ToolWindow,
     /// Comment → Link Web Addresses running over the pages (#96).
     url_job: Option<link_urls::UrlJob>,
     /// Documents closed for Move to Trash: the file is moved when the worker let go of it (#92).
@@ -397,6 +401,8 @@ impl App {
             bookmark_gen_win: native_window::ToolWindow::new("bookmarks_gen"),
             link_dialog: None,
             link_win: native_window::ToolWindow::new("link_props"),
+            field_dialog: None,
+            field_win: native_window::ToolWindow::new("field_props"),
             url_job: None,
             trashing: Vec::new(),
             print_dlg: printing::PrintDialog::default(),
@@ -648,6 +654,7 @@ impl eframe::App for App {
         self.route_zoom(&ctx);
         self.typewriter_frame(&ctx);
         self.comments_frame(&ctx);
+        self.form_design_frame(&ctx);
         self.bookmarks_frame();
         self.link_urls_frame();
         self.redact_frame();
@@ -736,6 +743,7 @@ impl eframe::App for App {
         self.bookmark_import_window(&ctx);
         self.bookmark_gen_window(&ctx);
         self.link_window(&ctx);
+        self.field_window(&ctx);
         self.find_results_window(&ctx);
         self.update_window(&ctx);
         self.poll_update(&ctx);

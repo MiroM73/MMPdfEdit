@@ -71,6 +71,60 @@ The **Form** tab has the commands (enabled when the document has form fields).
 - **Highlight required fields** (on by default, remembered) draws a thin **red outline** inside every field the form
   marks as *required*; it is never printed. (**View → Highlight Fields** is the tint of all fields.)
 
+## Creating and editing fields (#122)
+
+**Form → Edit Form** switches to the mode that makes and arranges the fields; choosing it again goes back to the Hand
+tool. A document without any form is the usual case: the first field makes the form (`/AcroForm`, its fonts and
+default appearance are written, without `/NeedAppearances`, so every program shows the same). The Form tab has a
+group **Edit Form** with a tool for each kind: **Text Field, Check Box, Radio Button, Combo Box, List Box, Button**, and
+**Field Properties…**. While a form tool is on, the fields are not filled: every field is outlined with its name.
+
+- **Drawing.** Drag a rectangle on the page; a plain click (or a drag smaller than 4 points) makes a field of the usual
+  size with its top left corner at the point, moved in if it would leave the page: text and combo 150 × 20 points, list
+  150 × 60, button 80 × 24, check box and radio button 14 × 14. The new field is selected and the tool is
+  **Select Fields** (`form_edit`); with **Shift** held when the button goes up the tool stays, to draw more fields.
+- **Names.** Automatic and not translated, like other PDF programs: `Text1`, `Check1`, `Group1` (radio buttons),
+  `Combo1`, `List1`, `Button1`; the number is one more than the highest in use, and no name is used twice. A new radio
+  button **joins the group of the selected radio button** (with the next free export value `1`, `2` …); with nothing
+  selected (Escape) it makes a group of its own. A check box has the on-state `Yes`.
+- **New fields look** like this: a thin (1 point) black border, a white background for text, combo and list fields,
+  light grey for a button with the caption *Button*; black mark for check box and radio button.
+- **Select Fields.** Click selects the smallest field under the pointer, **Ctrl+click** adds it to the selection or
+  takes it out, a drag on empty paper is a **rubber band**, a drag on a selected field **moves all selected fields of
+  the page** (kept on the page as one block), eight **handles** resize it when exactly one is selected. **Delete** or
+  **Backspace** (also *Delete* in the Home tab and the menu) deletes the selected fields, **Escape** lets go of the
+  selection (or drops the gesture being made), **Enter** or a **double click** opens the properties, the right-click
+  menu has *Properties…* and *Delete*. Every finished gesture is **one step** of Undo / Redo; the arrow keys keep
+  scrolling the pages.
+- **Field Properties** (a window of its own, it follows the selection while it is open). *General*: name (for a field of
+  another program only its last part; a dot is not allowed, the name must be unused), tooltip, read-only, required.
+  *Look*: font (Helvetica, Times, Courier; a font of the file stays as it is), size (or *Auto*), text colour,
+  background and border colour (or *none*), border width, alignment. *Options* by kind:
+  text (multi-line, password, limit of characters, comb, default value), check box (export value, mark: tick, dot,
+  cross, square, diamond), radio button (export value of this button, may be switched off, mark; the name is the name
+  of the group), combo and list box (a table of choices with label and export value, add, remove, up, down; editable;
+  several choices; default), button (caption; when clicked: nothing, open a web page, reset the form; an action of
+  the file that the program cannot change is shown as *another action, kept*). **Apply** (and Enter in the name field,
+  **OK**) sends every change as **one Undo step**, for every widget of the field (the widgets that share a name,
+  also the buttons of a radio group, change together). A value that cannot be used is not sent; the window says why
+  (empty name, a dot, a name already used, an export value used twice in a group, a wrong limit, a value longer than
+  the new limit, a choice without a label, a web address that is empty, not ASCII or not allowed). When choices or the
+  limit change, the values stay valid: a value that is no longer a choice becomes empty, the selection of a list
+  follows the choices by their export value. A new default value also fills the field when it was empty.
+  With several fields selected only what they have in common is shown (look, required, read-only) and only what was
+  changed is applied.
+- **Filling** a field made here works like any other (text drawn with the font of the Typewriter style, Times and
+  Courier as *Times New Roman* and *Courier New* when installed). A read-only field and a push button are not filled.
+  A **push button** clicked with the Hand or Select Text tool opens its web page (through the same checks and the
+  same question as a link, *Preferences → Web links*) or resets the form; a tooltip shows when the pointer rests on it.
+- **When it is refused.** Nothing is created or changed in a document that is **signed or certified** (the signature
+  would stop being valid), that has an **XFA** form or a form the program cannot read (the status bar says why), or whose
+  permissions forbid changing it (annotations and modifying the contents; the owner password allows it). A field of
+  another program is changed only where it is simple (one page, one place in the field tree); the status bar says when a
+  field cannot be.
+- Not done here: copy, paste and duplicate of fields, align and distribute, the tab order, calculated fields and
+  scripts (JavaScript is never written).
+
 ## Printing
 
 File → Print prints the filled values (the copy is made from the document as shown, with the changes not saved yet). PDFium draws form fields only through
@@ -91,7 +145,8 @@ printed. Measured with "Microsoft Print to PDF" (test `form_fields_print_without
 
 ## What is not done
 
-- Read-only fields, signature fields and push buttons are shown, not changed.
+- Read-only fields, signature fields and push buttons are shown, not filled (a push button can be clicked).
+- Creating fields (#122) works in documents that are not signed; copy, paste, align and the tab order of fields are not done yet (step 3 of #122).
 - JavaScript of a form (format, keystroke, validate and calculate scripts) is not run: a calculated field keeps what
   the file says. A form that has such scripts (document-level JavaScript, a widget's `/AA`, a JavaScript action, a
   calculation order `/AcroForm /CO`) is marked: the status bar shows **⚠ Scripts are not run** as long as the

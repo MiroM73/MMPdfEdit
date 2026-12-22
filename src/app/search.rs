@@ -366,8 +366,19 @@ impl DocView {
 impl App {
     pub(in crate::app) fn set_tool(&mut self, id: &str) {
         if self.cfg.tool != id {
+            let was_form = crate::tools::form_design::is_form_tool(&self.cfg.tool);
+            let is_form = crate::tools::form_design::is_form_tool(id);
             self.cfg.tool = id.to_owned();
             self.cfg_dirty = true;
+            // The Delete key of a form tool belongs to the fields: no comment stays picked, and
+            // the fields are let go when the mode ends (#122).
+            if let Some(doc) = self.doc_mut() {
+                if is_form {
+                    doc.edit.pick(None);
+                } else if was_form {
+                    doc.edit.form_clear();
+                }
+            }
             // A shape tool starts with nothing picked: its bar is for what it draws next, not
             // for the shape drawn before (#97).
             if ShapeKind::from_id(id).is_some()

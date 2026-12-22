@@ -21,6 +21,7 @@ use crate::pdf::shape::{ShapeKind, ShapeStyle};
 
 mod comments;
 pub mod crop;
+pub mod form_design;
 mod hand;
 pub mod links;
 pub mod measure;
@@ -76,6 +77,8 @@ pub struct PointerEvent {
     pub shift: bool,
     /// Alt is held (the Zoom tool zooms out).
     pub alt: bool,
+    /// Ctrl (Command) is held (Edit Form adds to the selection).
+    pub ctrl: bool,
     /// Screen points per page point, for things of a fixed size on the screen (handles).
     pub scale: f32,
 }
@@ -250,6 +253,11 @@ pub enum ToolAction {
         at: PagePos,
         up: bool,
     },
+    /// Open the properties window of the selected form fields (#122).
+    FieldWindow,
+    /// A field was made: the tool is the one that selects and moves fields (Shift keeps the
+    /// creation tool).
+    FormEdit,
     /// Open the window of a link (#96): a new one drawn at `rect`, or the link `key`.
     LinkWindow {
         key: Option<AnnotKey>,
@@ -384,7 +392,11 @@ pub fn all() -> Vec<Box<dyn Tool>> {
         Box::new(stamps::StampTool::default()),
         Box::new(redact::RedactTool::default()),
         Box::new(sign::SignTool::default()),
+        Box::new(form_design::FormEditTool::default()),
     ];
+    for kind in crate::editing::NewField::ALL {
+        tools.push(Box::new(form_design::FormCreateTool::new(kind)));
+    }
     for kind in ShapeKind::ALL {
         if kind.is_placed() {
             // A perimeter or an area is placed point by point (#125).

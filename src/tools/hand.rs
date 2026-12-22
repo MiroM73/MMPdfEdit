@@ -116,6 +116,7 @@ mod tests {
                 at: Some(at),
                 shift: false,
                 alt: false,
+                ctrl: false,
                 scale: 1.0,
             };
             tool.pointer(&event, &mut ctx);

@@ -119,6 +119,11 @@ pub enum Action {
     ResetForm,
     FlattenForm,
     HighlightRequired,
+    /// Edit Form (#122): the mode that makes and arranges fields, a tool per kind of field, and the
+    /// properties of the selected ones.
+    EditForm,
+    FormTool(crate::editing::NewField),
+    FieldProperties,
     /// Rectangle, Oval, Line or Arrow (#97).
     ShapeTool(ShapeKind),
     EraserTool,
@@ -305,12 +310,19 @@ pub struct CommandState {
     pub calibrate: bool,
     /// The Stamp tool is active (#99).
     pub stamp: bool,
+    /// The form tool that is active: its id (#122).
+    pub form_tool: Option<&'static str>,
+    /// The document cannot be given form fields: its permissions forbid changing it, or it is
+    /// being printed.
+    pub design_denied: bool,
     /// The Mark Area tool is active (#108).
     pub redact_tool: bool,
     /// The permissions of the document forbid changing what is on its pages (#108).
     pub redact_denied: bool,
     /// The document has marks for redaction; `None`: not known yet.
     pub redactions: Option<bool>,
+    /// Form fields are selected in Edit Form mode (#122).
+    pub form_selected: bool,
     /// Text of the document is selected.
     pub has_selection: bool,
     /// The Link tool is active (#96).

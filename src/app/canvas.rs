@@ -424,7 +424,8 @@ fn hover_of(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) ->
 /// The pointer events of this frame, in the order of [`PointerKind`].
 fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> Vec<PointerEvent> {
     let mut events = Vec::new();
-    let (shift, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
+    let (shift, alt, ctrl) =
+        ui.input(|i| (i.modifiers.shift, i.modifiers.alt, i.modifiers.command));
     let scale = pages.first().map_or(1.0, |p| p.scale);
     // Where the button went down, not where the pointer is when the frame is handled: a quick
     // drag has moved on by then, and a drag from the first character of a line would start at the
@@ -441,6 +442,7 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
             at: under(pages, pos),
             shift,
             alt,
+            ctrl,
             scale,
         });
     }
@@ -453,6 +455,7 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
             at: here,
             shift,
             alt,
+            ctrl,
             scale,
         });
     } else if response.clicked() {
@@ -461,6 +464,7 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
             at: here,
             shift,
             alt,
+            ctrl,
             scale,
         });
     } else if response.dragged() {
@@ -474,6 +478,7 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
             at,
             shift,
             alt,
+            ctrl,
             scale,
         });
     }
@@ -483,6 +488,7 @@ fn events(ui: &egui::Ui, response: &egui::Response, pages: &[PageOnScreen]) -> V
             at: here,
             shift,
             alt,
+            ctrl,
             scale,
         });
     }

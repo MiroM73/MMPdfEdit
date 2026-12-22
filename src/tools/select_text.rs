@@ -177,6 +177,7 @@ mod tests {
                 at,
                 shift,
                 alt: false,
+                ctrl: false,
                 scale: 1.0,
             };
             tool.pointer(&event, &mut ctx);
@@ -234,6 +235,7 @@ mod tests {
                 at: Some(PagePos { page: 0, x, y: 5.0 }),
                 shift: false,
                 alt: false,
+                ctrl: false,
                 scale: 1.0,
             };
             tool.pointer(&event, &mut ctx);

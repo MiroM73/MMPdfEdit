@@ -160,6 +160,13 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
         } else {
             "form.error.fill_denied"
         }),
+        Action::EditForm | Action::FormTool(_) | Action::FieldProperties if !s.has_document => {
+            Some("command.no_document")
+        }
+        Action::EditForm | Action::FormTool(_) | Action::FieldProperties if s.design_denied => {
+            Some("field.err.denied")
+        }
+        Action::FieldProperties => Some("field.none_selected"),
         Action::Scan if !windows => Some("tabmenu.windows_only"),
         Action::SignDocument if !windows => Some("tabmenu.windows_only"),
         Action::EnterOwnerPassword if !s.has_document => Some("command.no_document"),
@@ -298,7 +305,42 @@ pub(super) fn is_hand(s: &CommandState) -> bool {
         || s.snapshot_tool
         || s.zoom_tool
         || s.redact_tool
+        || s.form_tool.is_some()
         || s.stamp)
+}
+
+/// Making form fields: any open document (one without a form is the main use) that may be changed.
+pub(super) fn can_design_form(s: &CommandState) -> bool {
+    s.has_document && !s.design_denied
+}
+
+/// Edit Form is on while any of the form tools is.
+pub(super) fn is_form_mode(s: &CommandState) -> bool {
+    s.form_tool.is_some()
+}
+
+pub(super) fn is_form_text(s: &CommandState) -> bool {
+    s.form_tool == Some("form_text")
+}
+pub(super) fn is_form_check(s: &CommandState) -> bool {
+    s.form_tool == Some("form_check")
+}
+pub(super) fn is_form_radio(s: &CommandState) -> bool {
+    s.form_tool == Some("form_radio")
+}
+pub(super) fn is_form_combo(s: &CommandState) -> bool {
+    s.form_tool == Some("form_combo")
+}
+pub(super) fn is_form_list(s: &CommandState) -> bool {
+    s.form_tool == Some("form_list")
+}
+pub(super) fn is_form_button(s: &CommandState) -> bool {
+    s.form_tool == Some("form_button")
+}
+
+/// Field Properties needs a field to be selected.
+pub(super) fn has_form_selection(s: &CommandState) -> bool {
+    can_design_form(s) && s.form_selected
 }
 
 pub(super) fn is_rectangle(s: &CommandState) -> bool {

@@ -128,7 +128,8 @@ impl App {
         if !matches!(
             tool.as_str(),
             "eraser" | "stamp" | "redact" | "distance" | "perimeter" | "area" | "calibrate"
-        ) {
+        ) && !crate::tools::form_design::is_form_tool(&tool)
+        {
             return;
         }
         let Some(doc) = self.doc() else {

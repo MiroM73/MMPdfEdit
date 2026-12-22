@@ -19,7 +19,9 @@ use crate::undo::{Cost, UndoStack};
 
 pub mod clipboard;
 mod comments;
+mod field_props;
 mod fields;
+mod form_design;
 mod form_fill;
 mod history;
 mod links;
@@ -33,7 +35,11 @@ pub use comments::{
     COLORS, CommentDraft, CommentOp, CommentRef, NoteClick, commentable, markups, recolorable,
 };
 use comments::{Moving, Queued};
+pub use field_props::{
+    ActionProps, ChoiceRow, KindProps, MarkStyle, Props, PropsError, form_font_name, props_changes,
+};
 pub use fields::{FieldDraft, FieldOp};
+pub use form_design::{NewField, handles_of};
 pub use form_fill::{FormFill, FormReport};
 pub use textbox::{Active, Handle, Restyle, Style};
 
@@ -250,6 +256,8 @@ pub struct DocEdit {
     pub sign_area: Option<(usize, crate::pdf::text::TextRect)>,
     /// A mark for redaction being drawn or dragged on the page (#108).
     marking: Option<redact::Marking>,
+    /// The fields selected in Edit Form mode and the gesture of the pointer (#122).
+    form: form_design::FormDesign,
     /// The drawings the eraser has passed over while the button is down (#98).
     erasing: Option<shapes::Erasing>,
     /// The scales, the measurement being placed and the calibration line (#125).
@@ -322,6 +330,7 @@ impl Default for DocEdit {
             shaping: None,
             sign_area: None,
             marking: None,
+            form: form_design::FormDesign::default(),
             erasing: None,
             measure: measure::MeasureState::default(),
             stamping: None,
@@ -332,6 +341,20 @@ impl Default for DocEdit {
             restored: false,
         }
     }
+}
+
+/// What may be done with the annotations that do not allow everything. A field that cannot be
+/// filled because it is read-only (or a push button) is not restricted from outside: its access
+/// follows its design, which the user may change (#122).
+fn restricted_of(annots: &[crate::pdf::edit::Listed]) -> HashMap<AnnotKey, Access> {
+    annots
+        .iter()
+        .filter(|a| match &a.annot {
+            Annot::Field(field) => a.access != Access::Full && a.access != field.access(),
+            _ => a.access != Access::Full,
+        })
+        .map(|a| (a.key, a.access))
+        .collect()
 }
 
 /// The font a change gets instead of its own (see [`DocEdit::take_outbox`]).
@@ -467,12 +490,7 @@ impl DocEdit {
         self.outline = info.outline;
         self.set_viewports(info.viewports);
         self.outline_answered = true;
-        self.restricted = info
-            .annots
-            .iter()
-            .filter(|a| a.access != Access::Full)
-            .map(|a| (a.key, a.access))
-            .collect();
+        self.restricted = restricted_of(&info.annots);
         self.notes = info
             .annots
             .into_iter()

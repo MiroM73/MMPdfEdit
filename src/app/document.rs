@@ -48,6 +48,8 @@ pub(in crate::app) struct DocView {
     pub edit: crate::editing::DocEdit,
     /// A click of the Hand tool that waits for the Comments pane's list of the file (#68).
     pub pick_waiting: Option<crate::tools::PagePos>,
+    /// A push button of the form was clicked: what it does is done by the next frame (#122).
+    pub pressed_button: Option<crate::pdf::field_design::ButtonAction>,
     /// Whether a page has comments, as far as it was asked (#70): a click on a page without any
     /// does not read the file.
     pub comment_pages: HashMap<usize, bool>,
@@ -343,6 +345,7 @@ impl DocView {
             revisions: HashMap::new(),
             edit: Default::default(),
             pick_waiting: None,
+            pressed_button: None,
             comment_pages: HashMap::new(),
             count_waiting: None,
             has_form: false,

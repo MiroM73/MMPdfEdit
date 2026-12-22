@@ -288,6 +288,8 @@ impl App {
             tools::ToolAction::ZoomToRect { page, rect } => self.zoom_to_rect(page, rect),
             tools::ToolAction::ZoomStep { at, up } => self.zoom_step_at(ctx, at, up),
             tools::ToolAction::Calibrate => self.open_calibrate(),
+            tools::ToolAction::FieldWindow => self.open_field_window(),
+            tools::ToolAction::FormEdit => self.set_tool(tools::form_design::EDIT_TOOL),
         }
     }
 }

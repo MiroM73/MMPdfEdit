@@ -186,7 +186,7 @@ impl App {
 
     /// A link to a web address: only `http(s)` and `mailto` are ever handed to the system, after
     /// asking unless the settings say otherwise.
-    fn open_web_link(&mut self, uri: &str) {
+    pub(in crate::app) fn open_web_link(&mut self, uri: &str) {
         let Some(address) = links::uri_to_open(uri) else {
             self.info(t!("link.refused", uri = uri));
             return;
