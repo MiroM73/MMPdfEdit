@@ -69,6 +69,8 @@ mod sigverify_win;
 mod splitmerge;
 mod splitview;
 mod textflow;
+mod textflow_edges;
+mod textflow_order;
 mod textflow_runs;
 mod textflow_write;
 mod tilecache;
@@ -237,6 +239,7 @@ fn command_line(cfg: &config::Config) -> Startup {
             split: opts.split,
             split_name: opts.split_name,
             page_size: opts.page_size,
+            keep_headers: opts.keep_headers,
             merge: splitmerge::MergeOptions {
                 keep_bookmarks: !opts.no_bookmarks,
                 file_bookmarks: opts.file_bookmarks,

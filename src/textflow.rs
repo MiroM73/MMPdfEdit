@@ -6,8 +6,9 @@
 //! paragraph breaks (spacing, indentation, a short last line), headings by the size of the
 //! letters (or by a line that is bold and nothing else), bullets and numbers, words divided at the
 //! end of a line, and the look of the text as runs (bold, italic, family, colour, web links; #194,
-//! `textflow_runs.rs`). Pictures, tables and running headers are not recognised
-//! (`docs/convert-to-word.md`).
+//! `textflow_runs.rs`). Running headers, footers and page numbers, text that runs another way and
+//! diagonal watermarks are handled by `textflow_edges.rs` (#196). Pictures and tables are not
+//! recognised (`docs/convert-to-word.md`).
 //!
 //! All coordinates are those of [`PageText`]: points, y down.
 
@@ -17,6 +18,8 @@ use std::sync::Arc;
 use crate::pdf::links::{LinkTarget, PageLink, uri_to_open};
 use crate::pdf::text::{LINE_HYPHEN, PageText, TextDir, TextRect};
 use crate::pdf::textstyle::{CharStyle, StyleCursor, visible_color};
+use crate::textflow_edges::{Group, PageData, diagonal_marks, find_edges, to_frame, turned_groups};
+use crate::textflow_order::reading_order;
 pub use crate::textflow_runs::{Run, Style};
 use crate::textflow_runs::{
     collapse_spaces, drop_prefix, normalize, plain_text, push_part, push_run, push_sep,
@@ -38,7 +41,7 @@ pub struct Line {
 }
 
 impl Line {
-    fn centre_y(&self) -> f32 {
+    pub(crate) fn centre_y(&self) -> f32 {
         (self.rect.y0 + self.rect.y1) / 2.0
     }
 }
@@ -85,14 +88,33 @@ impl Flow {
 }
 
 /// The lines of one column (or of one single-column stretch) of a page, top to bottom.
-type Region = Vec<Line>;
+pub(crate) type Region = Vec<Line>;
+
+/// One piece of the flow in reading order: a region of a page, or a group of lines that run
+/// another way (their rectangles are in the frame of their direction).
+enum Item {
+    Region(Region),
+    Turned(Group),
+}
 
 /// Collects the pages one after the other (the size of the body text is the one of the whole
-/// document, so a page with a few big letters does not make them the body).
-#[derive(Default)]
+/// document, so a page with a few big letters does not make them the body). Running headers
+/// and footers can only be told when all pages are known, so the lines are kept until
+/// [`FlowBuilder::finish`].
 pub struct FlowBuilder {
-    regions: Vec<Region>,
+    pages: Vec<PageData>,
     empty_pages: usize,
+    leave_out_edges: bool,
+}
+
+impl Default for FlowBuilder {
+    fn default() -> Self {
+        Self {
+            pages: Vec::new(),
+            empty_pages: 0,
+            leave_out_edges: true,
+        }
+    }
 }
 
 impl FlowBuilder {
@@ -100,40 +122,143 @@ impl FlowBuilder {
         Self::default()
     }
 
+    /// Running headers, footers and page numbers are left out (the default) or kept (#196).
+    pub fn set_leave_out_edges(&mut self, on: bool) {
+        self.leave_out_edges = on;
+    }
+
     /// Adds the next page.
+    #[cfg(test)]
     pub fn add_page(&mut self, page: &PageText) {
         self.add_page_with_links(page, &[]);
     }
 
-    /// Adds the next page; the letters inside the area of a web or mail link lead to it.
+    /// Adds the next page; the letters inside the area of a web or mail link lead to it. Without
+    /// the size of the page nothing of it is taken for a header or a footer.
+    #[cfg(test)]
     pub fn add_page_with_links(&mut self, page: &PageText, links: &[PageLink]) {
-        let lines = page_lines(page, &web_links(links));
-        if lines.is_empty() {
-            self.empty_pages += 1;
-            return;
-        }
-        self.regions.extend(reading_order(lines));
+        self.add_page_sized(page, links, None);
     }
 
-    pub fn finish(self) -> Flow {
-        let body = body_size(&self.regions);
-        let (family, mostly_bold) = look_of_document(&self.regions);
+    /// Adds the next page with its size in points (width, height, after the rotation, as the
+    /// text boxes are given): the lines in the margins can then be recognised as running lines.
+    pub fn add_page_sized(
+        &mut self,
+        page: &PageText,
+        links: &[PageLink],
+        size: Option<(f32, f32)>,
+    ) {
+        let links = web_links(links);
+        let lines = lines_of_dir(page, &links, TextDir::Right);
+        let mut turned = Vec::new();
+        for dir in [TextDir::Down, TextDir::Up, TextDir::Left] {
+            if page.chars.iter().any(|c| c.dir == dir) {
+                turned.extend(
+                    lines_of_dir(page, &links, dir)
+                        .into_iter()
+                        .map(|l| (dir, l)),
+                );
+            }
+        }
+        if lines.is_empty() && turned.is_empty() {
+            self.empty_pages += 1;
+        }
+        // An empty page is kept: the numbers of the pages are compared with their positions.
+        self.pages.push(PageData {
+            lines,
+            turned,
+            size,
+        });
+    }
+
+    /// Takes the running lines out of the pages (unless that would leave nothing).
+    fn strip_edges(&mut self) {
+        let lines = || self.pages.iter().flat_map(|p| &p.lines);
+        let body = body_size(lines());
+        let marks = find_edges(&self.pages, body);
+        let left = |m: &[Vec<bool>], total: &dyn Fn(&PageData) -> usize| {
+            self.pages
+                .iter()
+                .zip(m)
+                .map(|(p, m)| total(p) - m.iter().filter(|x| **x).count())
+                .sum::<usize>()
+        };
+        if left(&marks.lines, &|p| p.lines.len()) + left(&marks.turned, &|p| p.turned.len()) == 0 {
+            return;
+        }
+        for ((page, lines), turned) in self.pages.iter_mut().zip(marks.lines).zip(marks.turned) {
+            let mut keep = lines.into_iter().map(|m| !m);
+            page.lines.retain(|_| keep.next().unwrap_or(true));
+            let mut keep = turned.into_iter().map(|m| !m);
+            page.turned.retain(|_| keep.next().unwrap_or(true));
+        }
+    }
+
+    pub fn finish(mut self) -> Flow {
+        if self.leave_out_edges {
+            self.strip_edges();
+        }
+        let mut pages: Vec<Vec<Item>> = Vec::with_capacity(self.pages.len());
+        for page in &mut self.pages {
+            let lines = std::mem::take(&mut page.lines);
+            let mut items: Vec<Item> = if lines.is_empty() {
+                Vec::new()
+            } else {
+                reading_order(lines).into_iter().map(Item::Region).collect()
+            };
+            // A turned group goes after the regions that start above it.
+            for group in turned_groups(page) {
+                let at = items
+                    .iter()
+                    .rposition(|it| match it {
+                        Item::Region(r) => r[0].rect.y0 <= group.top,
+                        Item::Turned(g) => g.top <= group.top,
+                    })
+                    .map_or(0, |i| i + 1);
+                items.insert(at, Item::Turned(group));
+            }
+            pages.push(items);
+        }
+        let regions: Vec<&Region> = pages
+            .iter()
+            .flatten()
+            .filter_map(|it| match it {
+                Item::Region(r) => Some(r),
+                Item::Turned(_) => None,
+            })
+            .collect();
+        let body = body_size(regions.iter().copied().flatten());
+        let (family, mostly_bold) = look_of_document(&regions);
         let mut blocks: Vec<Block> = Vec::new();
-        for region in &self.regions {
-            let mut found = Vec::new();
-            region_blocks(region, body, !mostly_bold, &mut found);
-            let mut found = found.into_iter();
-            if let Some(first) = found.next() {
-                match blocks.last_mut() {
-                    Some(last) => {
-                        if let Some(first) = continue_paragraph(last, first) {
-                            blocks.push(first);
+        // The last block that is text of the article: a paragraph goes on after a turned one.
+        let mut last_flow: Option<usize> = None;
+        for item in pages.iter().flatten() {
+            match item {
+                Item::Region(region) => {
+                    let mut found = Vec::new();
+                    region_blocks(region, body, !mostly_bold, &mut found);
+                    let mut found = found.into_iter();
+                    let before = blocks.len();
+                    if let Some(first) = found.next() {
+                        match last_flow.and_then(|i| blocks.get_mut(i)) {
+                            Some(last) => {
+                                if let Some(first) = continue_paragraph(last, first) {
+                                    blocks.push(first);
+                                }
+                            }
+                            None => blocks.push(first),
                         }
                     }
-                    None => blocks.push(first),
+                    blocks.extend(found);
+                    // A paragraph that was joined to the earlier one adds no block.
+                    if blocks.len() > before {
+                        last_flow = Some(blocks.len() - 1);
+                    }
+                }
+                Item::Turned(group) => {
+                    region_blocks(&group.lines, body, !mostly_bold, &mut blocks);
                 }
             }
-            blocks.extend(found);
         }
         for block in &mut blocks {
             // A heading is bold by its style already.
@@ -172,10 +297,10 @@ fn web_links(links: &[PageLink]) -> Vec<WebLink> {
 
 /// The family most of the letters are set in, and whether most of them are bold (then bold
 /// says nothing about a heading).
-fn look_of_document(regions: &[Region]) -> (Option<Arc<str>>, bool) {
+fn look_of_document(regions: &[&Region]) -> (Option<Arc<str>>, bool) {
     let mut families: BTreeMap<Arc<str>, usize> = BTreeMap::new();
     let (mut bold, mut all) = (0usize, 0usize);
-    for run in regions.iter().flatten().flat_map(|l| &l.runs) {
+    for run in regions.iter().copied().flatten().flat_map(|l| &l.runs) {
         let letters = run.text.chars().filter(|c| *c != ' ').count();
         all += letters;
         if run.style.bold {
@@ -202,7 +327,7 @@ pub fn analyse(pages: &[PageText]) -> Flow {
     builder.finish()
 }
 
-fn median(values: &mut [f32]) -> f32 {
+pub(crate) fn median(values: &mut [f32]) -> f32 {
     if values.is_empty() {
         return 0.0;
     }
@@ -270,8 +395,16 @@ fn run_style(style: &CharStyle) -> Style {
 
 /// Splits the characters into lines: at a line break PDFium generated, where the next letter is
 /// on another line, jumps back, or is far to the right (the other column of an interleaved
-/// stream). Letters that run another way than to the right are not part of the flow.
-fn page_lines(page: &PageText, links: &[WebLink]) -> Vec<Line> {
+/// stream). Only the letters that run in `dir` are taken; the others are lines of their own
+/// direction. The boxes of a turned line are in the frame of its direction (`to_frame`: the text
+/// looks horizontal), so the same rules cut it. Diagonal watermarks are dropped from the lines
+/// to the right.
+fn lines_of_dir(page: &PageText, links: &[WebLink], dir: TextDir) -> Vec<Line> {
+    let drop = if dir == TextDir::Right {
+        diagonal_marks(page)
+    } else {
+        Vec::new()
+    };
     let mut lines: Vec<Line> = Vec::new();
     let mut cur = Pending::default();
     let mut cursor = StyleCursor::new(&page.styles);
@@ -312,7 +445,7 @@ fn page_lines(page: &PageText, links: &[WebLink]) -> Vec<Line> {
     for (index, c) in page.chars.iter().enumerate() {
         // The cursor walks over every character, also those left out below.
         let char_style = cursor.at(index);
-        if c.dir != TextDir::Right {
+        if c.dir != dir || drop.get(index).copied().unwrap_or(false) {
             continue;
         }
         match c.ch {
@@ -339,7 +472,7 @@ fn page_lines(page: &PageText, links: &[WebLink]) -> Vec<Line> {
                     cur.push_like_last(ch);
                     continue;
                 }
-                let r = c.rect;
+                let r = to_frame(dir, c.rect);
                 let h = r.y1 - r.y0;
                 if let Some(line) = cur.rect {
                     let line_h = line.y1 - line.y0;
@@ -369,7 +502,8 @@ fn page_lines(page: &PageText, links: &[WebLink]) -> Vec<Line> {
                     }
                     None => Style::default(),
                 };
-                let (cx, cy) = ((r.x0 + r.x1) / 2.0, (r.y0 + r.y1) / 2.0);
+                // The links are given on the page, not in the frame of the text.
+                let (cx, cy) = ((c.rect.x0 + c.rect.x1) / 2.0, (c.rect.y0 + c.rect.y1) / 2.0);
                 let link = links
                     .iter()
                     .find(|l| {
@@ -409,131 +543,10 @@ pub fn marker_len(text: &str) -> Option<usize> {
     None
 }
 
-/// Puts the lines of a page in reading order, in regions: a stretch with columns gives one region
-/// per column, everything else (also headings across the columns) is one region.
-fn reading_order(mut lines: Vec<Line>) -> Vec<Region> {
-    lines.sort_by(|a, b| {
-        a.centre_y()
-            .total_cmp(&b.centre_y())
-            .then(a.rect.x0.total_cmp(&b.rect.x0))
-    });
-    let mut sizes: Vec<f32> = lines.iter().map(|l| l.size).collect();
-    let gutter = (1.2 * median(&mut sizes)).max(6.0);
-    let cuts = find_gutters(&lines, gutter);
-    if cuts.is_empty() {
-        return vec![join_rows(lines)];
-    }
-    // A line crosses a gutter when it has text on both sides of its cut.
-    let crosses = |l: &Line| cuts.iter().any(|c| l.rect.x0 < *c && l.rect.x1 > *c);
-    let mut out: Vec<Region> = Vec::new();
-    let mut columns: Vec<Region> = vec![Vec::new(); cuts.len() + 1];
-    let mut wide: Region = Vec::new();
-    for line in lines {
-        if crosses(&line) {
-            // A heading across the columns ends the stretch of columns before it.
-            out.extend(
-                columns
-                    .iter_mut()
-                    .map(std::mem::take)
-                    .filter(|c| !c.is_empty()),
-            );
-            wide.push(line);
-        } else {
-            if !wide.is_empty() {
-                out.push(std::mem::take(&mut wide));
-            }
-            let at = cuts.iter().filter(|c| **c <= line.rect.x0).count();
-            columns[at].push(line);
-        }
-    }
-    out.extend(columns.into_iter().filter(|c| !c.is_empty()));
-    if !wide.is_empty() {
-        out.push(wide);
-    }
-    out.into_iter().map(join_rows).collect()
-}
-
-/// The vertical gutters of a page, as the x of their cuts: ranges at least `gutter` wide that
-/// (almost) no line crosses, with two lines at least on each side. A few lines may cross (a
-/// heading over the columns, a caption): they are not part of the columns.
-fn find_gutters(lines: &[Line], gutter: f32) -> Vec<f32> {
-    if lines.len() < 4 {
-        return Vec::new();
-    }
-    let allowed = (lines.len() / 4).max(1);
-    let mut marks: Vec<f32> = lines.iter().flat_map(|l| [l.rect.x0, l.rect.x1]).collect();
-    marks.sort_by(f32::total_cmp);
-    marks.dedup();
-    // The ranges of low coverage; the cut is the middle of the emptiest stretch of a range.
-    let mut found: Vec<f32> = Vec::new();
-    let mut open: Vec<(f32, f32, usize)> = Vec::new();
-    let close = |open: &mut Vec<(f32, f32, usize)>, found: &mut Vec<f32>| {
-        let (Some(first), Some(last)) = (open.first(), open.last()) else {
-            return;
-        };
-        let (s, e) = (first.0, last.1);
-        let left = lines.iter().filter(|l| l.rect.x1 <= s + 0.5).count();
-        let right = lines.iter().filter(|l| l.rect.x0 >= e - 0.5).count();
-        if e - s >= gutter && left >= 2 && right >= 2 && 2 * (left + right) >= lines.len() {
-            let least = open.iter().map(|o| o.2).min().unwrap_or(0);
-            let (mut best, mut run): ((f32, f32), Option<f32>) = ((s, s), None);
-            for o in open.iter() {
-                if o.2 == least {
-                    let from = *run.get_or_insert(o.0);
-                    if o.1 - from > best.1 - best.0 {
-                        best = (from, o.1);
-                    }
-                } else {
-                    run = None;
-                }
-            }
-            found.push((best.0 + best.1) / 2.0);
-        }
-        open.clear();
-    };
-    for pair in marks.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        let covering = lines
-            .iter()
-            .filter(|l| l.rect.x0 < b && l.rect.x1 > a)
-            .count();
-        if covering <= allowed {
-            open.push((a, b, covering));
-        } else {
-            close(&mut open, &mut found);
-        }
-    }
-    close(&mut open, &mut found);
-    found
-}
-
-/// Lines on the same row of one region (the pieces of a line that were cut at a wide gap, the
-/// cells of a table row) are one line again; the columns were told apart before.
-fn join_rows(lines: Vec<Line>) -> Vec<Line> {
-    let mut out: Vec<Line> = Vec::with_capacity(lines.len());
-    for line in lines {
-        if let Some(prev) = out.last_mut() {
-            let overlap = prev.rect.y1.min(line.rect.y1) - prev.rect.y0.max(line.rect.y0);
-            let small = (prev.rect.y1 - prev.rect.y0).min(line.rect.y1 - line.rect.y0);
-            if overlap > 0.6 * small && line.rect.x0 >= prev.rect.x1 {
-                prev.text.push_str("  ");
-                push_run(&mut prev.runs, Run::plain("  "));
-                push_part(&mut prev.text, &mut prev.runs, &line.text, &line.runs);
-                prev.bold = prev.bold && line.bold;
-                prev.rect = prev.rect.union(&line.rect);
-                prev.hyphen = line.hyphen;
-                continue;
-            }
-        }
-        out.push(line);
-    }
-    out
-}
-
 /// The usual size of the letters of the document: the median over all letters of the lines.
-fn body_size(regions: &[Region]) -> f32 {
+fn body_size<'a>(lines: impl Iterator<Item = &'a Line>) -> f32 {
     let mut sizes: Vec<f32> = Vec::new();
-    for line in regions.iter().flatten() {
+    for line in lines {
         // A line counts as often as it has letters, so a few big headings do not decide.
         let n = line.text.chars().count().div_ceil(8).max(1);
         sizes.extend(std::iter::repeat_n(line.size, n));

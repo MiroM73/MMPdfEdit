@@ -37,6 +37,8 @@ pub struct Job {
     pub merge: MergeOptions,
     /// `--convert images`: the page size.
     pub page_size: Option<crate::imagepdf::PageSize>,
+    /// `--convert docx|rtf|html`: keep running headers, footers and page numbers (#196).
+    pub keep_headers: bool,
 }
 
 /// Converts the files one after another. `Ok` = the report, `Err` = the message for the first
@@ -304,7 +306,7 @@ fn convert_file(pdf: &mut PdfService, file: &Path, job: &Job) -> Result<usize, S
         Target::Image(format) => write_images(pdf, doc, &info, &pages, &stem, file, job, format),
         Target::Text => write_text(pdf, doc, &pages, &stem, file, job),
         Target::Ocr => write_ocr(pdf, doc, &info, &pages, &stem, file, job),
-        Target::Word(format) => write_word(pdf, doc, &pages, &stem, file, job, format),
+        Target::Word(format) => write_word(pdf, doc, &info, &pages, &stem, file, job, format),
         Target::Split | Target::Merge | Target::Images | Target::FormData => {
             Err("not a page format".to_owned())
         }
@@ -412,9 +414,11 @@ fn write_text(
 }
 
 /// `--convert docx|rtf|html`: the text flow of the pages (#121).
+#[allow(clippy::too_many_arguments)]
 fn write_word(
     pdf: &PdfService,
     doc: u64,
+    info: &DocInfo,
     pages: &[usize],
     stem: &str,
     file: &Path,
@@ -422,6 +426,7 @@ fn write_word(
     format: crate::textflow_write::WordFormat,
 ) -> Result<usize, String> {
     let mut builder = crate::textflow::FlowBuilder::new();
+    builder.set_leave_out_edges(!job.keep_headers);
     for &page in pages {
         pdf.page_text_styled(doc, page);
         let page_text = loop {
@@ -446,7 +451,8 @@ fn write_word(
                 _ => {}
             }
         };
-        builder.add_page_with_links(&page_text, &links);
+        let size = info.pages.get(page).map(|s| (s.width, s.height));
+        builder.add_page_sized(&page_text, &links, size);
     }
     let flow = builder.finish();
     if flow.is_empty() {

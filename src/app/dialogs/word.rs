@@ -37,6 +37,8 @@ struct Job {
     text: Option<PageText>,
     links_asked: bool,
     builder: FlowBuilder,
+    /// The size of each page of `pages` (width, height), for the headers and footers.
+    sizes: Vec<Option<(f32, f32)>>,
     format: WordFormat,
     path: PathBuf,
     title: String,
@@ -69,8 +71,8 @@ impl App {
         let native = self.cfg.separate_windows && !ctx.embed_viewports();
         let spec = ToolSpec {
             title: t!("word.title"),
-            default_size: [460.0, 330.0],
-            min_size: [400.0, 280.0],
+            default_size: [460.0, 360.0],
+            min_size: [400.0, 310.0],
             on_top: false,
         };
         let (pages, current) = self
@@ -78,19 +80,25 @@ impl App {
             .map_or((0, 0), |d| (d.pages.len(), d.view.current));
         let mut window = std::mem::replace(&mut self.word_win, ToolWindow::new("word"));
         let mut state = std::mem::take(&mut self.cfg.word_window);
-        let before = (state.clone(), self.cfg.word_format);
+        let before = (
+            state.clone(),
+            self.cfg.word_format,
+            self.cfg.word_leave_out_edges,
+        );
         let mut dlg = std::mem::take(&mut self.word_dlg);
         let mut format = self.cfg.word_format;
+        let mut leave_out = self.cfg.word_leave_out_edges;
         let mut request = None;
         window.show(ctx, native, &spec, &mut state, |ui| {
-            request = word_ui(ui, &mut dlg, &mut format, pages, current);
+            request = word_ui(ui, &mut dlg, &mut format, &mut leave_out, pages, current);
         });
         self.word_win = window;
-        if before != (state.clone(), format) {
+        if before != (state.clone(), format, leave_out) {
             self.cfg_dirty = true;
         }
         self.cfg.word_window = state;
         self.cfg.word_format = format;
+        self.cfg.word_leave_out_edges = leave_out;
         self.word_dlg = dlg;
         match request {
             Some(Request::Start) => self.word_start(ctx),
@@ -126,6 +134,12 @@ impl App {
             },
         };
         let format = self.cfg.word_format;
+        let mut builder = FlowBuilder::new();
+        builder.set_leave_out_edges(self.cfg.word_leave_out_edges);
+        let sizes = pages
+            .iter()
+            .map(|&p| doc.pages.get(p).map(|s| (s.width, s.height)))
+            .collect();
         let stem = tab
             .path
             .file_stem()
@@ -149,7 +163,8 @@ impl App {
             asked: false,
             text: None,
             links_asked: false,
-            builder: FlowBuilder::new(),
+            builder,
+            sizes,
             format,
             path,
             title: stem,
@@ -245,7 +260,8 @@ impl App {
             Ok(text) => job.text = Some(text),
             // A page without readable text counts as a page without text.
             Err(_) => {
-                job.builder.add_page(&PageText::default());
+                let size = job.sizes.get(job.at).copied().flatten();
+                job.builder.add_page_sized(&PageText::default(), &[], size);
                 job.at += 1;
             }
         }
@@ -269,7 +285,8 @@ impl App {
         }
         if let Some(text) = job.text.take() {
             let links = result.as_deref().unwrap_or_default();
-            job.builder.add_page_with_links(&text, links);
+            let size = job.sizes.get(job.at).copied().flatten();
+            job.builder.add_page_sized(&text, links, size);
         }
         job.links_asked = false;
         job.at += 1;
@@ -300,6 +317,7 @@ fn word_ui(
     ui: &mut egui::Ui,
     dlg: &mut WordDialog,
     format: &mut WordFormat,
+    leave_out: &mut bool,
     pages: usize,
     current: usize,
 ) -> Option<Request> {
@@ -343,6 +361,14 @@ fn word_ui(
                     ui.radio_value(format, WordFormat::Html, "HTML");
                 });
             });
+            ui.end_row();
+
+            ui.label(t!("word.layout"));
+            ui.add_enabled(
+                !busy,
+                egui::Checkbox::new(leave_out, t!("word.leave_out_edges")),
+            )
+            .on_hover_text(t!("word.leave_out_edges.hint"));
             ui.end_row();
         });
     ui.add_space(4.0);

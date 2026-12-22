@@ -37,6 +37,8 @@ pub struct Options {
     /// `--no-bookmarks` and `--file-bookmarks` of `--convert merge`.
     pub no_bookmarks: bool,
     pub file_bookmarks: bool,
+    /// `--keep-headers`: `--convert docx|rtf|html` keeps running headers, footers and page numbers.
+    pub keep_headers: bool,
     /// `--dpi N`: the resolution of the pictures of `--convert`.
     pub dpi: Option<u32>,
     /// `--ocr-lang TAG`: the language of `--convert ocr` (default: the first installed).
@@ -86,6 +88,8 @@ pub enum CliError {
     InvalidPageSize(String),
     /// `--page-size` without `--convert images`.
     NeedsImages(String),
+    /// `--keep-headers` without `--convert docx`, `rtf` or `html`.
+    NeedsWord(String),
     /// `--page` with `--print`: the whole document would be printed.
     PageWithPrint,
     /// `--output` with more than one FILE: every file would overwrite the previous one.
@@ -118,6 +122,7 @@ impl CliError {
             CliError::NotWithPages(o) => t!("cli.error.split_pages", option = o),
             CliError::InvalidPageSize(v) => t!("cli.error.page_size", value = v),
             CliError::NeedsImages(o) => t!("cli.error.needs_images", option = o),
+            CliError::NeedsWord(o) => t!("cli.error.needs_word", option = o),
             CliError::PageWithPrint => t!("cli.error.page_print"),
             CliError::OutputNeedsOneFile => t!("cli.error.output_one_file"),
         };
@@ -231,6 +236,7 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
             "--split-ranges" => o.split = Some(SplitBy::Ranges(value)),
             "--split-bookmarks" => o.split = Some(SplitBy::Bookmarks),
             "--split-name" => o.split_name = Some(value),
+            "--keep-headers" => o.keep_headers = true,
             "--no-bookmarks" => o.no_bookmarks = true,
             "--file-bookmarks" => o.file_bookmarks = true,
             "--printer" => o.printer = Some(value),
@@ -263,6 +269,9 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
     }
     if o.page_size.is_some() && o.convert != Some(crate::export::Target::Images) {
         return Err(CliError::NeedsImages("--page-size".into()));
+    }
+    if o.keep_headers && !matches!(o.convert, Some(crate::export::Target::Word(_))) {
+        return Err(CliError::NeedsWord("--keep-headers".into()));
     }
     check_split(&o)?;
     if o.files.is_empty() && !o.help && !o.version {
@@ -350,7 +359,7 @@ pub fn check_lang(value: &str, available: &[String]) -> Result<String, CliError>
 /// its description are separated by a tab (message box) instead of padding (console).
 pub fn help_text(languages: &str, tabs: bool) -> String {
     let meta = |key: &str| format!("<{}>", t!(key));
-    let opts: [(String, String); 19] = [
+    let opts: [(String, String); 20] = [
         ("--page <N>".into(), t!("cli.opt.page")),
         ("--print".into(), t!("cli.opt.print")),
         (
@@ -373,6 +382,7 @@ pub fn help_text(languages: &str, tabs: bool) -> String {
         ("--no-bookmarks".into(), t!("cli.opt.no_bookmarks")),
         ("--file-bookmarks".into(), t!("cli.opt.file_bookmarks")),
         ("--dpi <N>".into(), t!("cli.opt.dpi")),
+        ("--keep-headers".into(), t!("cli.opt.keep_headers")),
         (
             "--page-size <own|a4|letter>".into(),
             t!("cli.opt.page_size"),
@@ -552,6 +562,24 @@ mod tests {
         // The help knows both.
         let help = help_text("en, sk", false);
         assert!(help.contains("--page-size <own|a4|letter>") && help.contains("images"));
+    }
+
+    #[test]
+    fn keep_headers_belongs_to_the_word_formats() {
+        for name in ["docx", "rtf", "html"] {
+            let o = p(&["a.pdf", "--convert", name, "--keep-headers"]).unwrap();
+            assert!(o.keep_headers);
+            assert!(!p(&["a.pdf", "--convert", name]).unwrap().keep_headers);
+        }
+        for args in [
+            &["a.pdf", "--convert", "png", "--keep-headers"][..],
+            &["a.pdf", "--convert", "txt", "--keep-headers"][..],
+            &["a.pdf", "--keep-headers"][..],
+        ] {
+            assert_eq!(p(args), Err(CliError::NeedsWord("--keep-headers".into())));
+        }
+        assert!(p(&["a.pdf", "--convert=docx", "--keep-headers=1"]).is_err());
+        assert!(help_text("en, sk", false).contains("--keep-headers"));
     }
 
     #[test]

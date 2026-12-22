@@ -279,12 +279,15 @@ fn control_characters_do_not_reach_the_text() {
 }
 
 #[test]
-fn letters_running_another_way_are_left_out() {
+fn letters_running_another_way_are_a_paragraph_of_their_own() {
     let mut chars = line("body text", 72.0, 100.0, 10.0);
     for c in &mut chars {
         c.dir = TextDir::Up;
     }
-    assert!(analyse(&[page(vec![chars])]).is_empty());
+    // Since #196 they are written in their own direction (details: textflow_edges_tests.rs).
+    let flow = analyse(&[page(vec![chars])]);
+    let all: String = flow.blocks.iter().map(|b| b.text.as_str()).collect();
+    assert_eq!(all.replace(' ', ""), "bodytext");
 }
 
 #[test]

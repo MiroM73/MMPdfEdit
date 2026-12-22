@@ -262,3 +262,107 @@ fn reading_the_styles_costs() {
     backend.close(1);
     let _ = std::fs::remove_file(&path);
 }
+
+/// A report of 20 pages (#196): a title in the header, a page number at the foot, a paragraph
+/// that runs over every page end; page 1 has a label turned up the margin, page 5 a diagonal
+/// watermark. The pages are 280 x 180 (the crop box of `document`).
+fn report() -> Vec<u8> {
+    let mut doc = document(20, 0);
+    let font = doc.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    });
+    let pages: Vec<_> = doc.page_iter().collect();
+    for (i, page) in pages.into_iter().enumerate() {
+        let mut stream = String::new();
+        stream.push_str("BT /F1 6 Tf 40 178 Td (Annual Report of the Board) Tj ET\n");
+        stream.push_str(&format!(
+            "BT /F1 8 Tf 40 140 Td (words of page {} that go on and on and) Tj ET\n",
+            i + 1
+        ));
+        let end = if i == 19 {
+            "and the end."
+        } else {
+            "and then more and"
+        };
+        stream.push_str(&format!(
+            "BT /F1 8 Tf 40 130 Td (and so it continues {end}) Tj ET\n"
+        ));
+        stream.push_str(&format!("BT /F1 6 Tf 140 16 Td ({}) Tj ET\n", i + 1));
+        if i == 0 {
+            stream.push_str("BT /F1 6 Tf 0 1 -1 0 22 60 Tm (Margin label) Tj ET\n");
+        }
+        if i == 4 {
+            stream
+                .push_str("BT /F1 20 Tf 0.7071 0.7071 -0.7071 0.7071 90 40 Tm (WATERMARK) Tj ET\n");
+        }
+        let content = doc.add_object(Stream::new(Dictionary::new(), stream.into_bytes()));
+        let dict = doc.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+        dict.set("Contents", content);
+        dict.set(
+            "Resources",
+            dictionary! { "Font" => dictionary! { "F1" => font } },
+        );
+    }
+    saved(doc)
+}
+
+#[test]
+fn a_report_of_20_pages_loses_its_header_and_page_numbers() {
+    let path =
+        std::env::temp_dir().join(format!("mmpdfedit-flow-report-{}.pdf", std::process::id()));
+    std::fs::write(&path, report()).unwrap();
+    let texts: Vec<_> = {
+        let _engine = lock_engine();
+        let Ok(mut backend) = PdfiumBackend::load() else {
+            eprintln!("skipped, no PDFium");
+            let _ = std::fs::remove_file(&path);
+            return;
+        };
+        backend.open(1, &path, None).unwrap();
+        let texts = (0..20).map(|p| backend.page_text(1, p).unwrap()).collect();
+        backend.close(1);
+        texts
+    };
+    let _ = std::fs::remove_file(&path);
+    let run = |leave_out: bool| {
+        let mut builder = FlowBuilder::new();
+        builder.set_leave_out_edges(leave_out);
+        for t in &texts {
+            builder.add_page_sized(t, &[], Some((280.0, 180.0)));
+        }
+        builder.finish()
+    };
+    let flow = run(true);
+    let blocks: Vec<&str> = flow.blocks.iter().map(|b| b.text.as_str()).collect();
+    let all = blocks.join("|");
+    assert!(!all.contains("Annual"), "{all}");
+    assert!(!all.contains("WATERMARK") && !all.contains("W|A"), "{all}");
+    // The paragraph runs over all page ends, a turned label is a paragraph of its own.
+    assert_eq!(blocks.len(), 2, "{blocks:?}");
+    assert!(blocks.contains(&"Margin label"), "{blocks:?}");
+    let body = blocks.iter().find(|b| b.contains("page 1 ")).unwrap();
+    assert!(
+        body.contains("page 20 ") && body.ends_with("and the end."),
+        "{body}"
+    );
+    assert!(!body.contains(" 7 and") && !body.starts_with('1'), "{body}");
+    // With the option off the lines are back.
+    let flow = run(false);
+    let all: String = flow
+        .blocks
+        .iter()
+        .map(|b| b.text.as_str())
+        .collect::<Vec<_>>()
+        .join("|");
+    assert_eq!(
+        all.matches("Annual Report of the Board").count(),
+        20,
+        "{all}"
+    );
+    assert!(
+        all.contains("|7|") || all.contains("7|") || all.contains("|7"),
+        "{all}"
+    );
+}

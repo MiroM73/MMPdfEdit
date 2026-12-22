@@ -35,14 +35,34 @@ See [command-line.md](command-line.md).
   question or exclamation mark, colon …, or a divided word) and goes on with a lower-case letter is joined.
 - **Hyphenation:** a word divided at the end of a line is joined again (`divid-` / `ed` → `divided`); a hyphen before a
   capital letter or a digit stays.
+- **Running headers, footers and page numbers:** a line in the top or bottom margin (the outer 12 % of the page) that
+  is the outermost text there is left out when it has the **same text** on at least three pages
+  at the same distance from the edge (a chapter title that changes every ten pages is one), or when it is a **page
+  number that follows the pages** (`5`, `- 5 -`, `Page 5 of 20`, `Strana 5`, roman numerals `iv`, or a title with the
+  number at its very start or end such as `Annual report 2026  5`; a few pages without a number do not matter, and
+  numbering that restarts in every section is fine). A header of
+  several lines is peeled from the edge inwards, a header with a title on the left and a number on the right goes
+  as a whole. Letters as big as a heading, numbered text such as `Question 1`, `Question 2` or `Chapter 1`, `Chapter 2` (one word and a
+  number is never a page number) or `Note 7 …`, the figures of a table, a year
+  repeated in a table, footnotes and the last line of the body stay. With one or two pages only an unmistakable page
+  number goes (`- 5 -`, `5 / 20`, `Page 5`), never a bare number. The window has the option **Leave out headers, footers
+  and page numbers** (on by default); `--keep-headers` brings them back on the command line. A document that would be
+  left without any text keeps its lines.
+- **Text that runs another way** (rotated labels, text down the margin): written as a paragraph of its own, in the
+  direction it reads, after the text that starts above it; it never joins the text around it, and a paragraph that
+  goes on over it is still joined. A rotated line in the margin with the same text on three or more pages is a running
+  line, like a header.
+- **Diagonal watermarks** (a long slanted run of single letters such as `CONFIDENTIAL` across the page) are always left
+  out, whatever the option says.
 - **Scans:** the text layer made by **Convert → OCR…** is read like any other text. Pages without any text are left out and
   the program says how many; a scan that was not recognised gives the message to run OCR first.
 
 ## What is not
 
-Pictures, tables (the cells of a row become one line with a double space), underline and strike-through, running
-headers and footers (they are paragraphs like the others), text that is rotated (it is left out). These are the ideas
-for later versions.
+Pictures, tables (the cells of a row become one line with a double space), underline and strike-through; headers
+and footers are left out, not written into the header and footer parts of Word. These are the ideas for later
+versions. Pages are told by their text only: a header that differs on every page (a changing chapter title next to a
+fixed text on the same row) stays.
 
 Documents whose permissions forbid copying text cannot be exported (the owner password allows it: Protect → Enter Owner
 Password…).
