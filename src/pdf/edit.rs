@@ -56,6 +56,7 @@ mod sanitize;
 mod scan;
 mod scanpage;
 mod security;
+mod sigfield;
 pub mod sign;
 pub mod sign_look;
 mod split;
@@ -204,6 +205,10 @@ impl Entry {
 
     /// The popup window of an annotation goes where the annotation goes.
     fn popup(&self) -> Option<ObjectId> {
+        // A widget has no popup: what the entry says is not another field's widget to remove.
+        if matches!(self.original, Some(Annot::EmptySignature(_))) {
+            return None;
+        }
         let dict = &self.slot.as_ref()?.dict;
         dict.get(b"Popup").ok()?.as_reference().ok()
     }
@@ -268,7 +273,7 @@ impl EditSession {
         }
         let certified = parse::certified_against_annotations(&doc);
         let base_info = info::read(&doc);
-        let (pages, entries) = scan(&doc)?;
+        let (pages, entries) = scan(&doc, &bytes)?;
         let slot_of: HashMap<ObjectId, PageId> = pages
             .iter()
             .enumerate()
@@ -337,7 +342,10 @@ impl EditSession {
                     // A field is only filled, its place is never written: it is shown where the
                     // turned page has it (#77).
                     listed.annot = self.field_shown(e, listed.annot);
-                } else if self.state.turn_of(e.page) != e.turn {
+                } else if self.state.turn_of(e.page) != e.turn
+                    && !matches!(listed.annot, Annot::EmptySignature(_))
+                {
+                    // (An empty signature field is only taken out, its place is never written.)
                     listed.access = Access::View;
                 }
                 Some(listed)
@@ -398,6 +406,13 @@ impl EditSession {
         self.view_of(self.entries.get(&key)?.page)
     }
 
+    /// Whether the annotation `key` is an empty signature field (taking it out changes the form).
+    pub fn is_signature_field(&self, key: AnnotKey) -> bool {
+        self.entries
+            .get(&key)
+            .is_some_and(|e| matches!(e.original, Some(Annot::EmptySignature(_))))
+    }
+
     /// How many entries `/Annots` of a page (as shown) has with the current changes.
     pub fn annot_count(&self, page: usize) -> usize {
         self.slot_at(page)
@@ -446,12 +461,20 @@ impl EditSession {
         {
             now.rect = have.rect;
         }
+        // An undo comes back with the place of a shown page; the field is the one of the file.
+        if let (Some(Annot::EmptySignature(now)), Some(Annot::EmptySignature(was))) =
+            (after.as_ref(), original.as_ref())
+            && (now.id, &now.name) == (was.id, &was.name)
+        {
+            after.clone_from(&original);
+        }
         // The positions of an annotation are those of its page as it was turned when it was made:
         // on a page turned otherwise it can only be looked at. (An undo meets the page as it was
         // when the step was made.)
-        // (A field is no such annotation: its place is never written.)
+        // (A field is no such annotation: its place is never written, nor is that of an empty
+        // signature field, which is only taken out.)
         if entry.is_some_and(|e| self.state.turn_of(slot) != e.turn)
-            && !matches!(original, Some(Annot::Field(_)))
+            && !matches!(original, Some(Annot::Field(_) | Annot::EmptySignature(_)))
             && entry.is_none_or(|e| e.current.as_ref() != after.as_ref())
         {
             return Err(EditError::NotEditable);
@@ -544,6 +567,8 @@ impl EditSession {
                         return Err(EditError::UnknownFont(field.font.clone()));
                     }
                 }
+                // Only ever taken out (`after: None`), never written.
+                Annot::EmptySignature(_) => return Err(EditError::NotEditable),
                 // Never drawn by us.
                 Annot::Other(_) if !comment_only => return Err(EditError::NotEditable),
                 Annot::Other(_) => {}
@@ -742,6 +767,10 @@ mod sanitize_tests;
 #[cfg(test)]
 #[path = "edit_sign_tests.rs"]
 mod sign_tests;
+
+#[cfg(test)]
+#[path = "edit_sigfield_tests.rs"]
+mod sigfield_tests;
 
 #[cfg(test)]
 #[path = "edit_security_tests.rs"]

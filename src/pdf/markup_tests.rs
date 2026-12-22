@@ -101,7 +101,7 @@ fn what_may_be_changed_depends_on_the_access() {
             Annot::Stamp(s) => s.comment = text.into(),
             Annot::Attachment(a) => a.comment = text.into(),
             Annot::Text(t) => t.text = text.into(),
-            Annot::Field(_) | Annot::Link(_) => {}
+            Annot::Field(_) | Annot::Link(_) | Annot::EmptySignature(_) => {}
         }
         annot
     };

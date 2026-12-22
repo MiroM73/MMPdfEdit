@@ -33,7 +33,7 @@ pub fn copyable(annot: &Annot, access: Access, same_document: bool) -> bool {
                 AttachedFile::Kept { .. } => same_document,
                 AttachedFile::New { .. } => true,
             },
-            Annot::Other(_) | Annot::Field(_) | Annot::Link(_) => false,
+            Annot::Other(_) | Annot::Field(_) | Annot::Link(_) | Annot::EmptySignature(_) => false,
         }
 }
 

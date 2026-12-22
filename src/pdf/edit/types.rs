@@ -170,8 +170,8 @@ pub fn list_file(path: &Path, password: Option<&str>) -> Result<Listing, EditErr
     let stamp = file_stamp(path);
     let bytes = std::fs::read(path).map_err(|e| EditError::Unreadable(e.to_string()))?;
     let (doc, damaged) = read_document(&bytes, password)?;
+    let (pages, entries) = scan(&doc, &bytes)?;
     drop(bytes);
-    let (pages, entries) = scan(&doc)?;
     let mut annots: Vec<Listed> = entries
         .iter()
         .filter_map(|(&key, entry)| entry.listed(key))

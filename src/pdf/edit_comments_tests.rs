@@ -179,6 +179,7 @@ fn every_kind_of_comment_is_listed() {
                 Annot::Other(o) => &o.subtype,
                 Annot::Field(_) => "field",
                 Annot::Link(_) => "link",
+                Annot::EmptySignature(_) => "empty signature",
                 Annot::Redact(_) => "redact",
             };
             (kind, l.access)

@@ -478,3 +478,65 @@ fn a_change_made_before_the_answer_starts_from_the_last_one() {
         Some([0, 255, 0])
     );
 }
+
+/// A page with one empty signature field.
+fn with_signature_field() -> EditSession {
+    let bodies = [
+        "<</Type/Catalog/Pages 2 0 R/AcroForm<</Fields[4 0 R]/SigFlags 3>>>>",
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Annots[4 0 R]>>",
+        "<</Type/Annot/Subtype/Widget/FT/Sig/T(Approval)/Rect[10 10 110 50]/F 4>>",
+    ];
+    let mut out = b"%PDF-1.6\n".to_vec();
+    let mut offsets = Vec::new();
+    for (i, body) in bodies.iter().enumerate() {
+        offsets.push(out.len());
+        out.extend_from_slice(format!("{} 0 obj\n{body}\nendobj\n", i + 1).as_bytes());
+    }
+    let xref = out.len();
+    let size = offsets.len() + 1;
+    out.extend_from_slice(format!("xref\n0 {size}\n0000000000 65535 f \n").as_bytes());
+    for o in offsets {
+        out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
+    }
+    let end = format!("trailer\n<</Size {size}/Root 1 0 R>>\nstartxref\n{xref}\n%%EOF\n");
+    out.extend_from_slice(end.as_bytes());
+    EditSession::load(out, None).unwrap()
+}
+
+/// #187: an empty signature field is taken out as one step; asked before the session is there it
+/// waits (and makes the file be prepared), the message of success comes with the answer of the
+/// worker, a field the session does not know is reported.
+#[test]
+fn an_empty_signature_field_is_removed_as_one_step_once_the_session_is_ready() {
+    let mut session = with_signature_field();
+    let id = (4, 0);
+    let mut edit = DocEdit::default();
+    // Not there yet: it waits, the window may offer the button once.
+    assert!(edit.can_remove_signature_field(id));
+    edit.remove_signature_field(id);
+    assert!(edit.has_queued() && !edit.has_outbox());
+    assert!(!edit.can_remove_signature_field(id), "asked for already");
+    edit.ready(EditInfo {
+        annots: session.annotations(),
+        ..EditInfo::default()
+    });
+    assert!(!edit.can_remove_signature_field((8, 0)));
+    assert!(edit.can_remove_signature_field(id));
+    assert_eq!(edit.run_queued_ops(), 0);
+    assert!(edit.has_outbox(), "one change on its way");
+    assert!(!edit.can_remove_signature_field(id), "being removed");
+    assert_eq!(edit.take_signature_removed(), None, "not before the answer");
+    run(&mut edit, &mut session);
+    assert_eq!(edit.take_signature_removed().as_deref(), Some("Approval"));
+    assert_eq!(edit.take_signature_removed(), None);
+    assert!(edit.comments().next().is_none(), "not a comment");
+    assert!(edit.can_undo());
+    // Unknown: nothing is sent, the refusal is remembered once.
+    let mut other = DocEdit::default();
+    other.ready(EditInfo::default());
+    other.remove_signature_field(id);
+    assert!(!other.has_outbox());
+    assert!(other.take_signature_refused());
+    assert!(!other.take_signature_refused());
+}

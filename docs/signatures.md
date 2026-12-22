@@ -22,6 +22,26 @@ a signature: nothing is verified when a file is opened.
 - *Copy Report* copies the result as text.
 - Open parts of the check are in #173.
 
+## Removing an empty signature field
+
+A signature field that was added by mistake and never signed can be taken out (issue #187): in *Protect → Sign
+Document…* choose it in the list of the place of the signature and press **Remove Field**. It is a change of the open
+document like any other: *Undo* brings the field back, *Save* writes it, and the window reads the fields again.
+
+- Only a plain, empty field is offered (the message that it was removed appears once the change is done): an indirect object with `/FT /Sig`, without a value (own or inherited),
+  without `/Kids`, `/SV` or `/Lock`, not read-only, listed once by one page and once by the form. Anything else stays.
+- **Signed fields are never touched.** A document with any signature, time stamp or certification (`/Perms`) offers
+  nothing: taking a field out after signing is a change no signature allows.
+- The field goes out of the page (`/Annots`), of `/AcroForm /Fields` or the `/Kids` of its parent (a parent that is left
+  with nothing and is no widget goes as well) and of `/CO`; with no signature field left `/SigFlags` becomes 0. The
+  field object itself stays in the file unreferenced, until the document is optimised.
+- A form with `/AcroForm /XFA` offers nothing (the XFA data would still hold the field), nor does a field tree that is
+  too deep or large or not made of objects.
+- The document permissions have to allow changing form fields (annotations and modifying the contents); filling in
+  forms alone is not enough.
+- A page turned in the session does not block it. The removal is one step of the history; it is not a comment (the
+  Comments pane does not list it, Delete All Comments and Select All leave it alone).
+
 ## Signing a document
 
 *Protect → Sign Document…* (issue #110, Windows only) signs the file with a certificate of your Windows certificate

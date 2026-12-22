@@ -191,6 +191,20 @@ pub enum Annot {
     Field(Field),
     /// A link (#96). Not a comment either.
     Link(LinkAnnot),
+    /// A signature field that was never signed (#187). Not a comment, not a field that is filled:
+    /// it can only be taken out of the document.
+    EmptySignature(EmptySignature),
+}
+
+/// An empty signature field of the file: where it is and what it is called. It is known by the
+/// object of its widget (the session numbers it like every annotation).
+#[derive(Clone, Debug, PartialEq)]
+pub struct EmptySignature {
+    pub page: usize,
+    pub rect: TextRect,
+    /// The qualified field name.
+    pub name: String,
+    pub id: (u32, u16),
 }
 
 /// A link on a page: its area (view coordinates) and where it leads.
@@ -369,6 +383,7 @@ impl Annot {
             Self::Other(other) => other.page,
             Self::Field(field) => field.page,
             Self::Link(link) => link.page,
+            Self::EmptySignature(field) => field.page,
         }
     }
 
@@ -385,6 +400,7 @@ impl Annot {
             Self::Other(other) => other.page = page,
             Self::Field(field) => field.page = page,
             Self::Link(link) => link.page = page,
+            Self::EmptySignature(field) => field.page = page,
         }
     }
 
@@ -424,6 +440,7 @@ impl Annot {
             Self::Stamp(stamp) => rect(&mut stamp.rect),
             Self::Other(other) => rect(&mut other.rect),
             Self::Link(link) => rect(&mut link.rect),
+            Self::EmptySignature(field) => rect(&mut field.rect),
             Self::Field(_) => {}
         }
     }
@@ -439,7 +456,7 @@ impl Annot {
             Self::Attachment(file) => &file.comment,
             Self::Redact(mark) => &mark.comment,
             Self::Other(other) => &other.comment,
-            Self::Field(_) | Self::Link(_) => "",
+            Self::Field(_) | Self::Link(_) | Self::EmptySignature(_) => "",
         }
     }
 
@@ -454,7 +471,7 @@ impl Annot {
             Self::Attachment(file) => file.comment = comment,
             Self::Redact(mark) => mark.comment = comment,
             Self::Other(other) => other.comment = comment,
-            Self::Field(_) | Self::Link(_) => {}
+            Self::Field(_) | Self::Link(_) | Self::EmptySignature(_) => {}
         }
     }
 
@@ -472,7 +489,7 @@ impl Annot {
                 Self::Attachment(file) => file.comment.clear(),
                 Self::Redact(mark) => mark.comment.clear(),
                 Self::Other(other) => other.comment.clear(),
-                Self::Field(_) | Self::Link(_) => {}
+                Self::Field(_) | Self::Link(_) | Self::EmptySignature(_) => {}
             }
             annot
         };
@@ -494,6 +511,7 @@ impl Annot {
             Self::Other(other) => other.rect,
             Self::Field(field) => field.rect,
             Self::Link(link) => link.rect,
+            Self::EmptySignature(field) => field.rect,
             Self::Markup(markup) => {
                 let mut quads = markup.quads.iter();
                 let first = quads.next().map(|q| q.rect).unwrap_or_default();
@@ -520,7 +538,11 @@ impl Annot {
             }) => Some(*color),
             Self::Stamp(_) => None,
             Self::Attachment(file) => Some(file.color),
-            Self::Redact(_) | Self::Other(_) | Self::Field(_) | Self::Link(_) => None,
+            Self::Redact(_)
+            | Self::Other(_)
+            | Self::Field(_)
+            | Self::Link(_)
+            | Self::EmptySignature(_) => None,
         }
     }
 
@@ -561,14 +583,18 @@ impl Annot {
             | Self::Redact(_)
             | Self::Other(_)
             | Self::Field(_)
-            | Self::Link(_) => None,
+            | Self::Link(_)
+            | Self::EmptySignature(_) => None,
         }
     }
 
     /// Whether it is a comment (the Comments pane lists it, the Hand tool picks it): not a form
-    /// field, not a link.
+    /// field, not a link, not an empty signature field.
     pub fn is_comment(&self) -> bool {
-        !matches!(self, Self::Field(_) | Self::Link(_))
+        !matches!(
+            self,
+            Self::Field(_) | Self::Link(_) | Self::EmptySignature(_)
+        )
     }
 }
 

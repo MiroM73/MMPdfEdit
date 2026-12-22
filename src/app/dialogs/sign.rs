@@ -112,6 +112,8 @@ enum Request {
     Open,
     Show,
     Close,
+    /// Take the chosen empty field out of the document (#187).
+    RemoveField,
 }
 
 /// What the window knows of the document it signs.
@@ -121,6 +123,8 @@ struct Subject {
     /// Page and size of the rectangle drawn.
     area: Option<(usize, f32, f32)>,
     drawing: bool,
+    /// The chosen empty field may be taken out (the session knows it, or will be asked).
+    removable: bool,
 }
 
 fn now() -> i64 {
@@ -195,6 +199,23 @@ impl App {
     }
 
     pub(in crate::app) fn sign_window(&mut self, ctx: &egui::Context) {
+        // A removal that the worker has done (it says so once, not when it is only asked for).
+        let removed: Vec<String> = self
+            .tabs
+            .iter_mut()
+            .filter_map(|t| t.doc.as_mut()?.edit.take_signature_removed())
+            .collect();
+        for name in removed {
+            self.info(t!("sign.remove.done", name = name));
+        }
+        // Dropped (a page operation is on its way) or not a field the session knows.
+        let mut refused = false;
+        for doc in self.tabs.iter_mut().filter_map(|t| t.doc.as_mut()) {
+            refused |= doc.edit.take_signature_refused();
+        }
+        if refused {
+            self.info(t!("sign.remove.refused"));
+        }
         for outcome in self.sign_left.poll() {
             let text = match outcome {
                 Outcome::Written(path) => t!("sign.left_over", path = path.display()),
@@ -285,6 +306,15 @@ impl App {
                 }
             }
             Request::Close => self.sign_win.close(),
+            Request::RemoveField => {
+                let Some(field) = self.chosen_field().cloned() else {
+                    return;
+                };
+                if let Some(doc) = self.doc_mut() {
+                    doc.edit.remove_signature_field(field.id);
+                    self.sign_dlg.field = None;
+                }
+            }
         }
     }
 
@@ -302,6 +332,14 @@ impl App {
         }
     }
 
+    /// The empty field chosen in the window.
+    fn chosen_field(&self) -> Option<&EmptyField> {
+        let Phase::Ready(found) = &self.sign_dlg.phase else {
+            return None;
+        };
+        found.fields.get(self.sign_dlg.field?)
+    }
+
     fn sign_subject(&self) -> Subject {
         let Some(doc) = self.doc() else {
             return Subject::default();
@@ -313,6 +351,10 @@ impl App {
                 .sign_area
                 .map(|(page, r)| (page, r.x1 - r.x0, r.y1 - r.y0)),
             drawing: self.cfg.tool == "sign",
+            removable: self
+                .chosen_field()
+                .is_some_and(|f| doc.edit.can_remove_signature_field(f.id))
+                && !self.printing_active(),
         }
     }
 
@@ -645,6 +687,15 @@ fn place_ui(
                     ui.selectable_value(field, Some(i), name(Some(i)));
                 }
             });
+        if field.is_some()
+            && ui
+                .add_enabled(subject.removable, egui::Button::new(t!("sign.remove")))
+                .on_hover_text(t!("sign.remove.hint"))
+                .on_disabled_hover_text(t!("sign.remove.unavailable"))
+                .clicked()
+        {
+            *request = Some(Request::RemoveField);
+        }
     }
     ui.radio_value(&mut settings.visible, false, t!("sign.invisible"));
     ui.radio_value(&mut settings.visible, true, t!("sign.visible"));

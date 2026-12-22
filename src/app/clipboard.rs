@@ -313,7 +313,11 @@ impl App {
             }
             Annot::Stamp(stamp) => self.cfg.stamp_opacity = stamp.opacity,
             Annot::Attachment(file) => self.cfg.attach_icon = file.icon.name().to_owned(),
-            Annot::Redact(_) | Annot::Other(_) | Annot::Field(_) | Annot::Link(_) => return,
+            Annot::Redact(_)
+            | Annot::Other(_)
+            | Annot::Field(_)
+            | Annot::Link(_)
+            | Annot::EmptySignature(_) => return,
         }
         self.cfg_dirty = true;
         self.info(t!("clipboard.default_set"));

@@ -239,7 +239,7 @@ fn kind(row: &Row) -> String {
         Annot::Redact(_) => t!("comments.kind.redact"),
         Annot::Other(o) => o.subtype.clone(),
         Annot::Field(f) => f.name.clone(),
-        Annot::Link(_) => String::new(),
+        Annot::Link(_) | Annot::EmptySignature(_) => String::new(),
     }
 }
 

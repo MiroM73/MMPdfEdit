@@ -287,7 +287,13 @@ impl DocEdit {
                 self.notes.insert(applied.key, note);
             }
             None => {
-                self.notes.remove(&applied.key);
+                let gone = self.notes.remove(&applied.key);
+                if self.signature_removing == Some(applied.key) {
+                    self.signature_removing = None;
+                    if let Some(Annot::EmptySignature(field)) = gone.map(|n| n.annot) {
+                        self.signature_removed = Some(field.name);
+                    }
+                }
                 if self.picked == Some(applied.key) {
                     self.picked = None;
                 }

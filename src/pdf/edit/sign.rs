@@ -145,7 +145,7 @@ fn refuse<T>(e: impl std::fmt::Display) -> Result<T, SignError> {
 }
 
 /// All fields with their qualified names (`parent.child`), bounded, a cycle cut.
-fn fields(doc: &lopdf::Document) -> Vec<(Option<ObjectId>, String)> {
+pub(super) fn fields(doc: &lopdf::Document) -> Vec<(Option<ObjectId>, String)> {
     fn walk(
         doc: &lopdf::Document,
         object: &Object,
@@ -198,7 +198,7 @@ fn fields(doc: &lopdf::Document) -> Vec<(Option<ObjectId>, String)> {
     out
 }
 
-fn catalog(doc: &lopdf::Document) -> Option<&Dictionary> {
+pub(super) fn catalog(doc: &lopdf::Document) -> Option<&Dictionary> {
     let root = doc.trailer.get(b"Root").ok()?.as_reference().ok()?;
     doc.get_dictionary(root).ok()
 }
@@ -224,17 +224,16 @@ fn free_name(doc: &lopdf::Document) -> String {
         .unwrap_or_default()
 }
 
-/// Checks that an existing field may be signed: an empty signature field without constraints.
-fn check_field(doc: &lopdf::Document, id: ObjectId) -> Result<Dictionary, SignError> {
-    let dict = doc.get_dictionary(id).map_err(|_| SignError::NoSuchField)?;
-    // `/FT` may be inherited from a parent.
-    let mut kind = None;
+/// The type of a field (`/FT`), which may be inherited from a parent.
+pub(super) fn field_type(doc: &lopdf::Document, dict: &Dictionary) -> Option<Vec<u8>> {
     let mut at = Some(dict);
     for _ in 0..16 {
-        let Some(d) = at else { break };
-        if let Ok(Object::Name(n)) = d.get(b"FT") {
-            kind = Some(n.clone());
-            break;
+        let d = at?;
+        // (The name may be an object of its own.)
+        if let Ok(ft) = d.get(b"FT")
+            && let Ok((_, Object::Name(n))) = doc.dereference(ft)
+        {
+            return Some(n.clone());
         }
         at = d
             .get(b"Parent")
@@ -242,6 +241,14 @@ fn check_field(doc: &lopdf::Document, id: ObjectId) -> Result<Dictionary, SignEr
             .and_then(|p| p.as_reference().ok())
             .and_then(|p| doc.get_dictionary(p).ok());
     }
+    None
+}
+
+/// Checks that an existing field may be signed: an empty signature field without constraints.
+/// (Removing an empty field (#187) asks for exactly this.)
+pub(super) fn check_field(doc: &lopdf::Document, id: ObjectId) -> Result<Dictionary, SignError> {
+    let dict = doc.get_dictionary(id).map_err(|_| SignError::NoSuchField)?;
+    let kind = field_type(doc, dict);
     if kind.as_deref() != Some(b"Sig")
         || dict.get(b"Subtype").ok().and_then(|s| s.as_name().ok()) != Some(b"Widget".as_slice())
     {
@@ -348,19 +355,24 @@ fn locks_fields(doc: &lopdf::Document) -> bool {
 /// The empty signature fields of a document that may be signed (see [`prepare`]).
 pub fn empty_fields(bytes: &[u8]) -> Result<Vec<EmptyField>, SignError> {
     let (doc, _) = read_document(bytes, None)?;
-    let pages = annotation_pages(&doc);
-    Ok(fields(&doc)
+    Ok(empty_fields_in(&doc))
+}
+
+/// The same for a document that is read already.
+pub(super) fn empty_fields_in(doc: &lopdf::Document) -> Vec<EmptyField> {
+    let pages = annotation_pages(doc);
+    fields(doc)
         .into_iter()
         .filter_map(|(id, name)| {
             let id = id?;
-            check_field(&doc, id).ok()?;
+            check_field(doc, id).ok()?;
             Some(EmptyField {
                 id,
                 name,
                 page: pages.get(&id).copied(),
             })
         })
-        .collect())
+        .collect()
 }
 
 /// Builds the update that holds the signature; the CMS is not there yet.

@@ -103,6 +103,8 @@ impl EditSession {
         // page.
         let rebuilt_tree = !self.state.order.iter().copied().eq(0..self.base_pages);
         let info_changed = self.info != self.base_info;
+        // Empty signature fields taken out (#187): the form changes even when no page does.
+        let removed_signatures = self.removed_signatures();
         // A bookmark of a page that was deleted or replaced needs the outline written again.
         let outline_changed = self.outline != self.base_outline || {
             let mut slots = Vec::new();
@@ -121,6 +123,7 @@ impl EditSession {
             && self.state.labels.is_none()
             && self.state.marks.is_empty()
             && self.state.stripped.is_empty()
+            && removed_signatures.is_empty()
         {
             return Ok(Tail::default());
         }
@@ -229,7 +232,7 @@ impl EditSession {
                     attachment_dictionary(&mut update, entry, file, page, &mut files)
                 }
                 // `apply` lets only its comment change.
-                Annot::Other(_) => return Err(EditError::NotEditable),
+                Annot::Other(_) | Annot::EmptySignature(_) => return Err(EditError::NotEditable),
                 Annot::Link(link) => self.link_dictionary(entry, link, page),
             };
             update.set_object(ids[&key], dict);
@@ -256,6 +259,10 @@ impl EditSession {
         let relabelled = rebuilt_tree || self.state.labels.is_some();
         if relabelled || outline_changed || !layers.is_empty() {
             self.write_catalog(&mut update, relabelled, outline_changed, &layers);
+        }
+        // After everything that writes the catalog, the field nodes and the arrays: it merges.
+        if !removed_signatures.is_empty() {
+            self.cut_signature_fields(&mut update, &removed_signatures)?;
         }
         for (&slot, &turn) in &self.state.turn {
             let degrees = self.pages[slot].geometry.rotate.plus(turn).degrees();

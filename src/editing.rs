@@ -25,6 +25,7 @@ mod history;
 mod links;
 mod redact;
 mod shapes;
+mod signature;
 mod stamps;
 mod textbox;
 pub use comments::{
@@ -104,6 +105,7 @@ impl Cost for Step {
                 }
                 _ => 0,
             },
+            Some(Annot::EmptySignature(field)) => field.name.len(),
             None => 0,
         };
         let changes: usize = self
@@ -218,6 +220,11 @@ pub struct DocEdit {
     /// A click of the typewriter and an action of the pane made before the session was ready:
     /// done when it is.
     queued: Vec<Queued>,
+    /// A queued removal of an empty signature field found no such field (#187).
+    signature_refused: bool,
+    /// The entry whose removal was asked for, and the name of the field once it is done.
+    signature_removing: Option<AnnotKey>,
+    signature_removed: Option<String>,
     /// The annotation picked in the Comments pane.
     picked: Option<AnnotKey>,
     /// The comment being written in the pane.
@@ -296,6 +303,9 @@ impl Default for DocEdit {
             pages_answered: false,
             stamp: None,
             queued: Vec::new(),
+            signature_refused: false,
+            signature_removing: None,
+            signature_removed: None,
             picked: None,
             comment: None,
             field_draft: None,

@@ -316,7 +316,13 @@ impl PdfiumBackend {
             } else {
                 editing.may_annotate
             };
-            if !allowed {
+            // Taking out an empty signature field changes the form itself: the permission that
+            // creates and modifies form fields (annotations, bit 6, together with modifying the
+            // contents, bit 4) is needed, filling in forms is not enough (#187).
+            let fields = changes
+                .iter()
+                .any(|c| c.key.is_some_and(|k| editing.session.is_signature_field(k)));
+            if !allowed || (fields && !(editing.may_annotate && editing.may_modify)) {
                 return Err(EditError::Forbidden);
             }
         }
@@ -596,11 +602,13 @@ impl PdfiumBackend {
         // Offered, every change would be refused.
         let permissions = document.permissions();
         let (may_annotate, may_fill) = (permissions.annotation_bit(), permissions.form_fill_bit());
+        let may_modify = permissions.modify_bit();
         for listed in &mut listing.annots {
-            let allowed = if matches!(listed.annot, Annot::Field(_)) {
-                may_fill
-            } else {
-                may_annotate
+            let allowed = match listed.annot {
+                Annot::Field(_) => may_fill,
+                // Taking out a signature field changes the form (#187).
+                Annot::EmptySignature(_) => may_annotate && may_modify,
+                _ => may_annotate,
             };
             if !allowed {
                 listed.access = crate::pdf::annot::Access::View;

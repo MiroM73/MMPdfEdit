@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use lopdf::{Document, Object, ObjectId};
 
 use super::{AnnotKey, EditError, Entry, Meta, Page, Slot};
-use crate::pdf::annot::PageGeometry;
+use crate::pdf::annot::{Access, Annot, EmptySignature, PageGeometry};
 use crate::pdf::edit_parse as parse;
 use crate::pdf::form;
 
@@ -152,6 +152,40 @@ impl Scanner {
         }
     }
 
+    /// Numbers the empty signature fields that may be taken out (#187), after the links, so the
+    /// keys of everything else are those they always had.
+    fn number_signatures(&mut self, found: Vec<super::sigfield::Found>) {
+        for field in found {
+            let key = self.next_key;
+            self.next_key += 1;
+            let annot = Annot::EmptySignature(EmptySignature {
+                page: field.slot,
+                rect: field.rect,
+                name: field.name,
+                id: field.id,
+            });
+            self.entries.insert(
+                key,
+                Entry {
+                    page: field.slot,
+                    slot: Some(Slot {
+                        index: field.index,
+                        id: Some(field.id),
+                        dict: field.dict,
+                    }),
+                    original: Some(annot.clone()),
+                    current: Some(annot),
+                    access: Access::Delete,
+                    meta: Meta::default(),
+                    name: String::new(),
+                    modified: String::new(),
+                    turn: 0,
+                    crop: None,
+                },
+            );
+        }
+    }
+
     /// Links the replies to their parents; the entries.
     pub(super) fn finish(mut self) -> BTreeMap<AnnotKey, Entry> {
         let parents: HashMap<AnnotKey, AnnotKey> = self
@@ -178,7 +212,10 @@ impl Scanner {
 }
 
 /// The pages of `doc` and the annotations that get a key.
-pub(super) fn scan(doc: &Document) -> Result<(Vec<Page>, BTreeMap<AnnotKey, Entry>), EditError> {
+pub(super) fn scan(
+    doc: &Document,
+    bytes: &[u8],
+) -> Result<(Vec<Page>, BTreeMap<AnnotKey, Entry>), EditError> {
     let mut pages = Vec::new();
     let mut scanner = Scanner::new(1);
     scanner.links = Some(Vec::new());
@@ -210,5 +247,6 @@ pub(super) fn scan(doc: &Document) -> Result<(Vec<Page>, BTreeMap<AnnotKey, Entr
         .map(|(slot, p)| (p.id, slot))
         .collect();
     scanner.number_links(doc, &slot_of, pages.len());
+    scanner.number_signatures(super::sigfield::find(doc, &pages, bytes));
     Ok((pages, scanner.finish()))
 }

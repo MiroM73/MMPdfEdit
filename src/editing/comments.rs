@@ -94,6 +94,8 @@ pub(super) enum Queued {
     Reset(String),
     /// Remove All Marks of the redaction (#108).
     NoRedactions,
+    /// Take out the empty signature field with this widget (#187).
+    RemoveSignature((u32, u16)),
 }
 
 /// A click of the Sticky Note tool.
@@ -140,7 +142,11 @@ pub fn hit_in<'a>(
                 .then_some(2),
                 Annot::Redact(m) => m.hit(x, y).then_some(1),
                 Annot::Other(o) => inside(o.rect, x, y).then_some(2),
-                Annot::Note(_) | Annot::Text(_) | Annot::Field(_) | Annot::Link(_) => None,
+                Annot::Note(_)
+                | Annot::Text(_)
+                | Annot::Field(_)
+                | Annot::Link(_)
+                | Annot::EmptySignature(_) => None,
             }?;
             let b = annot.bounds();
             Some(((rank, (b.x1 - b.x0) * (b.y1 - b.y0)), key))
@@ -243,6 +249,7 @@ impl DocEdit {
                 Queued::Fill(fill) => self.fill_form(fill),
                 Queued::Reset(font) => self.reset_form(&font),
                 Queued::NoRedactions => self.remove_redactions(),
+                Queued::RemoveSignature(id) => self.remove_signature_field(id),
                 Queued::NoteClick(click) => self.note_click(click),
                 Queued::Pick(page, x, y) => self.pick(self.hit_comment(page, x, y)),
                 Queued::Field(op, stamp) if stamp == self.stamp => self.run_field(op),
@@ -358,7 +365,7 @@ impl DocEdit {
             Annot::Attachment(a) => a.comment.clone_from(&draft.text),
             Annot::Redact(m) => m.comment.clone_from(&draft.text),
             Annot::Other(o) => o.comment.clone_from(&draft.text),
-            Annot::Text(_) | Annot::Field(_) | Annot::Link(_) => return,
+            Annot::Text(_) | Annot::Field(_) | Annot::Link(_) | Annot::EmptySignature(_) => return,
         }
         draft.committed = Some(draft.text.clone());
         let key = draft.key;
@@ -685,7 +692,8 @@ impl DocEdit {
             | Annot::Redact(_)
             | Annot::Other(_)
             | Annot::Field(_)
-            | Annot::Link(_) => return,
+            | Annot::Link(_)
+            | Annot::EmptySignature(_) => return,
         }
         if Some(&after) != self.latest(key) {
             self.change(Some(key), Some(after));
