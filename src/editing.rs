@@ -422,8 +422,10 @@ impl DocEdit {
                 continue;
             };
             for name in changes.iter().filter_map(|c| c.after.as_ref()?.font()) {
-                // A field that was never filled has no font.
-                if name.is_empty() {
+                // A field that was never filled has no font, and going back to it needs none. A
+                // new change without a name (no font was chosen in the settings yet) gets the
+                // usual font, which is known only when the installed fonts are listed: it waits.
+                if name.is_empty() && !matches!(waiting, Waiting::Change(_)) {
                     continue;
                 }
                 let replaced = replacement(waiting, name, &replace);

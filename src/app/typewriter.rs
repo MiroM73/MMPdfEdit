@@ -68,7 +68,7 @@ impl App {
     pub(in crate::app) fn typewriter_frame(&mut self, ctx: &egui::Context) {
         let active_tool = is_text_tool(&self.cfg.tool);
         // A form is filled with the same fonts (#15).
-        let forms = self.doc().is_some_and(|d| d.has_form);
+        let forms = self.doc().is_some_and(|d| d.is_form());
         // Text stamps are written with the font of the typewriter (#99).
         self.read_fonts(ctx, active_tool || forms || self.cfg.tool == "stamp");
         self.typing.loaded.receive();

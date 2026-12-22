@@ -56,6 +56,7 @@ pub(in crate::app) struct DocView {
     /// A click that waits for that answer.
     pub count_waiting: Option<crate::tools::PagePos>,
     /// The document has form fields to fill (#15): their list is read from the file at once.
+    /// Fields made here (#122) count too: [`Self::is_form`].
     pub has_form: bool,
     /// The title of the document information; empty when there is none (tab title style, #92).
     pub title: String,
@@ -316,6 +317,11 @@ pub(in crate::app) fn strip_verbatim(text: &str) -> String {
 }
 
 impl DocView {
+    /// Whether the document has form fields now: those of the file, or made here (#122).
+    pub fn is_form(&self) -> bool {
+        self.has_form || self.edit.has_fields()
+    }
+
     #[cfg(test)]
     pub(in crate::app) fn for_test() -> Self {
         Self::new(1, Vec::new(), ZoomMode::FitWidth, 1024, 1024)

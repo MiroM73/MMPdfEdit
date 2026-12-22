@@ -236,6 +236,12 @@ impl DocEdit {
         })
     }
 
+    /// Whether the document has any form field (the session is ready).
+    pub fn has_fields(&self) -> bool {
+        let mut notes = self.notes.values();
+        notes.any(|note| matches!(note.annot, Annot::Field(_)))
+    }
+
     /// Every widget of the document with the values last asked for (the session is ready).
     pub fn all_fields(&self) -> Vec<(AnnotKey, Field, Access)> {
         self.notes
@@ -413,6 +419,29 @@ mod tests {
                 (2, "new".into(), "Arial".into())
             ]
         );
+    }
+
+    /// No font was chosen in the settings and the installed ones are not listed yet: the change has
+    /// to wait for the list, or it would be sent without a font and refused (#122).
+    #[test]
+    fn a_value_without_a_font_name_waits_for_the_usual_font() {
+        let kind = FieldKind::Text {
+            multiline: false,
+            password: false,
+            comb: false,
+            max_len: None,
+        };
+        let mut edit = ready(vec![(1, widget(5, kind, false, ""), Access::Full)]);
+        edit.request_field(
+            FieldOp::Set {
+                key: 1,
+                value: "x".into(),
+                font: String::new(),
+            },
+            None,
+        );
+        assert_eq!(edit.outbox_fonts(|_| None), [""]);
+        assert_eq!(edit.outbox_fonts(|_| Some("Usual".into())), ["Usual"]);
     }
 
     #[test]

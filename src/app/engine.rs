@@ -72,7 +72,7 @@ impl App {
             dark_pages: self.tabs.get(self.active).is_some_and(|t| t.dark.is_on()),
             highlight_fields: self.cfg.highlight_fields,
             highlight_required: self.cfg.highlight_required,
-            has_form: self.doc().is_some_and(|d| d.has_form),
+            has_form: self.doc().is_some_and(|d| d.is_form()),
             fill_denied: self.doc().is_some_and(|d| !d.rights.may_fill),
             has_signatures: self.doc().is_some_and(|d| d.signature_fields > 0),
             restricted: self.doc().is_some_and(|d| !d.rights.all()),

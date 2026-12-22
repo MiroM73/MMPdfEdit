@@ -170,10 +170,17 @@ fn choices_ui(ui: &mut egui::Ui, choices: &mut Vec<ChoiceRow>, with_default: boo
             ui.end_row();
             let last = choices.len().saturating_sub(1);
             for (at, row) in choices.iter_mut().enumerate() {
-                ui.add(egui::TextEdit::singleline(&mut row.label).desired_width(130.0));
+                // (A grid gives a text field no more than its column has: the column starts
+                // as wide as the least size of its cells.)
+                ui.add(
+                    egui::TextEdit::singleline(&mut row.label)
+                        .min_size(egui::vec2(150.0, 0.0))
+                        .desired_width(150.0),
+                );
                 ui.add(
                     egui::TextEdit::singleline(&mut row.export)
                         .hint_text(row.label.clone())
+                        .min_size(egui::vec2(110.0, 0.0))
                         .desired_width(110.0),
                 );
                 if with_default {
