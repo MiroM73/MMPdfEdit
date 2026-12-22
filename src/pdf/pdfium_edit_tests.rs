@@ -344,7 +344,7 @@ fn the_worker_prepares_and_edits() {
 #[test]
 fn a_read_goes_on_from_the_base_into_the_update() {
     let mut both = Composite {
-        base: Arc::new(b"abc".to_vec()),
+        base: Arc::new(b"abc".to_vec().into()),
         tail: Arc::new(b"defg".to_vec()),
         position: 0,
     };

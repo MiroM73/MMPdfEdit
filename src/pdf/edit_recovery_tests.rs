@@ -34,7 +34,7 @@ impl Place {
         let header =
             recovery::Header::new(&self.file(), file_stamp(&self.file()), prefix, 0).unwrap();
         let records = self.dir.join("recovery");
-        recovery::write(&records, "r.mmrec", &header, base, tail).unwrap();
+        recovery::write(&records, "r.mmrec", &header, &base.to_vec().into(), tail).unwrap();
         recovery::bytes_of(&records.join("r.mmrec")).unwrap().1
     }
 }
@@ -123,7 +123,7 @@ fn a_recovered_document_can_be_changed_and_recovered_again() {
         .apply_pages(&PageOp::Delete { pages: vec![1] })
         .unwrap();
     let tail = second.tail().unwrap().bytes;
-    let bytes = place.recovered(base.len(), &second.base(), &tail);
+    let bytes = place.recovered(base.len(), &second.base().read_all(0).unwrap(), &tail);
     assert_eq!(bytes, whole(&mut second));
     let third = session(&bytes, None);
     assert_eq!(third.page_count(), second.page_count());

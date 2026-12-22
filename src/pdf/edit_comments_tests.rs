@@ -7,21 +7,23 @@ use super::*;
 #[ignore]
 fn probe_session() {
     let memory = || crate::pdf::pdfium::process_memory().unwrap_or(0) / 1_048_576;
-    let bytes = match (std::env::var("PROBE_PDF"), std::env::var("PROBE_SYNTH_MB")) {
-        (Ok(path), _) => std::fs::read(path).unwrap(),
+    let mut temporary = None;
+    let path = match (std::env::var("PROBE_PDF"), std::env::var("PROBE_SYNTH_MB")) {
+        (Ok(path), _) => path.into(),
         // A scan-like file: 300 pages of incompressible data (#64).
-        (_, Ok(mb)) => synthetic_scan(300, mb.parse::<usize>().unwrap() << 20),
+        (_, Ok(mb)) => {
+            let bytes = synthetic_scan(300, mb.parse::<usize>().unwrap() << 20);
+            temporary.insert(TempFile::new("probe", &bytes)).0.clone()
+        }
         _ => return,
     };
     let before = memory();
     let start = std::time::Instant::now();
-    println!("read {} bytes in {:?}", bytes.len(), start.elapsed());
-    let start = std::time::Instant::now();
-    let mut s = session(&bytes, None);
-    let copy = bytes.clone();
-    drop(bytes);
+    let mut s = load_file(&path, None).unwrap().session;
+    s.add_font(font());
     println!(
-        "session: {:?}, +{} MB, {} pages",
+        "session of {:?}: {:?}, +{} MB, {} pages",
+        s.base(),
         start.elapsed(),
         memory().saturating_sub(before),
         s.page_count()
@@ -34,9 +36,11 @@ fn probe_session() {
     if let Ok(n) = std::env::var("PROBE_INSERT") {
         let n: usize = n.parse().unwrap();
         let after_session = memory();
+        let copy = std::fs::read(&path).unwrap();
         let start = std::time::Instant::now();
         let pages: Vec<usize> = (0..n).collect();
         let set = Arc::new(ImportSet::from_file(&copy, None, &pages).unwrap());
+        drop(copy);
         println!(
             "import set of {n} pages: {:?}, +{} MB",
             start.elapsed(),

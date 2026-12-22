@@ -54,7 +54,7 @@ pub fn form_data_for_export(
 impl EditSession {
     /// The names of the comments that are there now.
     fn comment_names(&self) -> HashMap<String, AnnotKey> {
-        let doc = self.inc.get_prev_documents();
+        let doc = &self.doc;
         self.entries
             .iter()
             .filter(|(_, entry)| entry.current.is_some())
@@ -122,12 +122,8 @@ impl EditSession {
         fallback: &str,
     ) -> Option<Applied> {
         let slot = self.slot_at(item.page)?;
-        let parsed = parse::annotation(
-            self.inc.get_prev_documents(),
-            &item.dict,
-            item.page,
-            self.shown_geometry(slot),
-        )?;
+        let parsed =
+            parse::annotation(&self.doc, &item.dict, item.page, self.shown_geometry(slot))?;
         let mut annot = parsed.annot;
         match &mut annot {
             // What is only partly understood would be drawn differently from what was meant.
@@ -142,7 +138,7 @@ impl EditSession {
             _ => return None,
         }
         let done = self.apply(None, Some(annot)).ok()?;
-        let doc = self.inc.get_prev_documents();
+        let doc = &self.doc;
         let (author, modified) = parse::author_and_date(doc, &item.dict);
         let entry = self.entries.get_mut(&done.key)?;
         entry.meta.author = author;

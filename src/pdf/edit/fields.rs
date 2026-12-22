@@ -45,7 +45,7 @@ impl EditSession {
         nodes: &mut BTreeMap<ObjectId, Dictionary>,
         place: Place,
     ) -> Result<Dictionary, EditError> {
-        let prev = self.inc.get_prev_documents();
+        let prev = &self.doc;
         let was = match &entry.original {
             Some(Annot::Field(was)) => Some(was),
             _ => None,

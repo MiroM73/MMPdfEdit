@@ -1,4 +1,6 @@
 //! Building the incremental update of the edit session: the tail (moved out of `edit.rs`, #171).
+use lopdf::IncrementalDocument;
+
 use super::*;
 
 impl EditSession {
@@ -83,8 +85,7 @@ impl EditSession {
             }
             Map::Vacant(empty) => {
                 let dict = self
-                    .inc
-                    .get_prev_documents()
+                    .doc
                     .get_dictionary(self.pages[slot].id)
                     .map_err(|e| EditError::Write(e.to_string()))?;
                 Ok(empty.insert(dict.clone()))
@@ -143,7 +144,7 @@ impl EditSession {
             return Ok(Tail::default());
         }
 
-        let mut update = Document::new_from_prev(self.inc.get_prev_documents());
+        let mut update = Document::new_from_prev(&self.doc);
         // The numbers of the inserted pages are taken; what is made now comes after them.
         update.max_id = update.max_id.max(self.reserved);
         // A hybrid file's extra table belongs to its own section only.
@@ -235,7 +236,7 @@ impl EditSession {
                     };
                     let ap = stamp_ap::appearance(
                         &mut update,
-                        self.inc.get_prev_documents(),
+                        &self.doc,
                         stamp,
                         original,
                         page.geometry,
@@ -308,16 +309,30 @@ impl EditSession {
             update.set_object(self.pages[slot].id, dict);
         }
         if info_changed {
-            info::write(&mut update, self.inc.get_prev_documents(), &self.info);
+            info::write(&mut update, &self.doc, &self.info);
         }
 
-        self.inc.new_document = update;
+        // A stream of the file is named by an update, never repeated: its data is not here.
+        if slim::has_dropped(&update) {
+            return Err(EditError::Write("a stream has no data".into()));
+        }
+        // `lopdf` writes the base again and counts the positions from its start. It gets zeros of
+        // the same length (memory the system does not provide until it is touched) and the last
+        // byte, which decides about a line break; of the parsed file it needs only the trailer,
+        // the kind of the cross-reference table and the encryption.
+        let mut zeros = vec![0; self.base.len()];
+        if let (Some(end), Some(last)) = (zeros.last_mut(), self.base.last()) {
+            *end = last;
+        }
+        let mut prev = Document::new_from_prev(&self.doc);
+        prev.encryption_state.clone_from(&self.doc.encryption_state);
+        let mut inc = IncrementalDocument::create_from(zeros, prev);
+        inc.new_document = update;
         let mut out = SkipWriter {
             skip: self.base.len(),
             out: Vec::new(),
         };
-        self.inc
-            .save_to(&mut out)
+        inc.save_to(&mut out)
             .map_err(|e| EditError::Write(e.to_string()))?;
         Ok(Tail {
             bytes: out.out,
@@ -333,7 +348,7 @@ impl EditSession {
         update: &mut Document,
         dicts: &mut BTreeMap<PageId, Dictionary>,
     ) -> Result<(), EditError> {
-        let prev = self.inc.get_prev_documents();
+        let prev = &self.doc;
         fn damaged<E>(_: E) -> EditError {
             EditError::Unreadable("the page tree cannot be read".into())
         }
@@ -376,7 +391,7 @@ impl EditSession {
         outline: bool,
         layers: &[ObjectId],
     ) {
-        let prev = self.inc.get_prev_documents();
+        let prev = &self.doc;
         let Some(root) = prev
             .trailer
             .get(b"Root")
@@ -448,7 +463,7 @@ impl EditSession {
                 (set.ranges.clone(), order.collect())
             }
             None => {
-                let Some(old) = labels::read(self.inc.get_prev_documents())? else {
+                let Some(old) = labels::read(&self.doc)? else {
                     return Ok(None);
                 };
                 let order = self.state.order.iter();

@@ -229,10 +229,19 @@ pub(super) fn add_layers(prev: &Document, catalog: &mut Dictionary, new: &[Objec
     catalog.set("OCProperties", properties);
 }
 
+/// Whether a value has our key in it, at any depth.
+pub(super) fn has_tag(object: &Object) -> bool {
+    match object {
+        Object::Dictionary(d) => d.has(TAG) || d.iter().any(|(_, value)| has_tag(value)),
+        Object::Array(items) => items.iter().any(has_tag),
+        _ => false,
+    }
+}
+
 impl EditSession {
     /// The kinds of mark (bits) a page has in the file, as it was read or inserted.
     fn file_marks(&self, slot: PageId) -> u8 {
-        let prev = self.inc.get_prev_documents();
+        let prev = &self.doc;
         // An inserted page has its objects in the set it came with (not copied: a set of scans
         // is large).
         let none = BTreeMap::new();
@@ -344,7 +353,7 @@ impl EditSession {
         if slots.is_empty() {
             return Ok(Vec::new());
         }
-        let prev = self.inc.get_prev_documents();
+        let prev = &self.doc;
         let marks_of =
             |slot: PageId| -> &[Mark] { self.state.marks.get(&slot).map_or(&[], |m| m.as_slice()) };
 

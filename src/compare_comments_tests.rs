@@ -553,7 +553,7 @@ fn an_encrypted_newer_document_stays_encrypted_and_keeps_its_own_comment() {
         })),
     )
     .unwrap();
-    let mut with_own = own.base().to_vec();
+    let mut with_own = own.base().read_all(0).unwrap();
     with_own.extend(own.tail().unwrap().bytes);
 
     let size = (300.0, 200.0);

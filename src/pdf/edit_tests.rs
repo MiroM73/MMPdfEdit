@@ -185,7 +185,7 @@ pub(super) fn session(base: &[u8], password: Option<&str>) -> EditSession {
 }
 
 pub(super) fn whole(session: &mut EditSession) -> Vec<u8> {
-    let mut bytes = session.base().to_vec();
+    let mut bytes = session.base().read_all(0).unwrap();
     bytes.extend(session.tail().unwrap().bytes);
     bytes
 }

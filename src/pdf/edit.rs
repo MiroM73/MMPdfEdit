@@ -15,9 +15,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use lopdf::{
-    Dictionary, Document, IncrementalDocument, LoadOptions, Object, ObjectId, xref::XrefRecovery,
-};
+use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, xref::XrefRecovery};
 
 use crate::pdf::annot::{Access, Annot, LinkDest, PageGeometry, UserRect};
 use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance};
@@ -32,6 +30,7 @@ use crate::pdf::stamp::StampLook;
 use crate::pdf::stamp_ap;
 use crate::pdf::text::TextRect;
 
+mod base;
 mod clean;
 mod crop;
 mod design;
@@ -62,12 +61,14 @@ mod security;
 mod sigfield;
 pub mod sign;
 pub mod sign_look;
+mod slim;
 mod split;
 mod taborder;
 mod tail;
 mod types;
 mod write;
 mod xfdf_import;
+pub use base::Base;
 #[cfg(test)]
 pub use clean::clean;
 #[cfg(test)]
@@ -248,8 +249,9 @@ impl Entry {
 }
 
 pub struct EditSession {
-    inc: IncrementalDocument,
-    base: Arc<Vec<u8>>,
+    /// The file as it was parsed, without the data of its streams (`slim.rs`).
+    doc: Document,
+    base: Arc<Base>,
     /// The pages by slot: those of the file, in the order of the file.
     pages: Vec<Page>,
     /// How many of them the file has.
@@ -307,7 +309,17 @@ const _: fn() = || {
 impl EditSession {
     /// Reads `bytes`, the whole file. `password` opens an encrypted one.
     pub fn load(bytes: Vec<u8>, password: Option<&str>) -> Result<Self, EditError> {
-        let (doc, damaged) = read_document(&bytes, password)?;
+        Self::load_from(bytes, None, password)
+    }
+
+    /// [`load`](Self::load); with the `file` the bytes were read from, the session reads them from
+    /// there again instead of keeping them (`base.rs`).
+    pub(super) fn load_from(
+        bytes: Vec<u8>,
+        file: Option<std::fs::File>,
+        password: Option<&str>,
+    ) -> Result<Self, EditError> {
+        let (mut doc, damaged) = read_document(&bytes, password)?;
         // An update points back to the table before it.
         if damaged {
             return Err(EditError::Damaged);
@@ -323,12 +335,12 @@ impl EditSession {
         let (base_outline, base_items) = outline_io::read_with_base(&doc, &slot_of, pages.len());
         // New annotations are numbered after those of the file.
         let next_key = entries.keys().next_back().map_or(1, |key| key + 1);
-        let base = Arc::new(bytes);
+        let base = Arc::new(Base::new(bytes, file));
+        slim::drop_stream_data(&mut doc);
         let reserved = doc.max_id;
-        let inc = IncrementalDocument::create_from(base.to_vec(), doc);
         let count = pages.len();
         Ok(Self {
-            inc,
+            doc,
             base,
             base_pages: count,
             inserted: BTreeMap::new(),
@@ -415,7 +427,7 @@ impl EditSession {
                 .slot
                 .as_ref()
                 .and_then(|s| s.dict.get(b"Rect").ok())
-                .and_then(|o| parse::rectangle(self.inc.get_prev_documents(), o))
+                .and_then(|o| parse::rectangle(&self.doc, o))
         };
         let shown = self.shown_geometry(entry.page);
         let made = self.pages[entry.page].framed(entry.turn, entry.crop);
@@ -740,14 +752,14 @@ impl EditSession {
     /// Whether the file has this object and it is a stream (an appearance to share).
     fn has_form(&self, id: Option<(u32, u16)>) -> bool {
         id.is_some_and(|id| {
-            let found = self.inc.get_prev_documents().get_object(id);
+            let found = self.doc.get_object(id);
             found.and_then(Object::as_stream).is_ok()
         })
     }
 
     /// Whether the file has this embedded file (a copy shares it).
     fn has_file(&self, id: (u32, u16)) -> bool {
-        let doc = self.inc.get_prev_documents();
+        let doc = &self.doc;
         doc.get_object(id).is_ok_and(|o| o.as_stream().is_ok())
     }
 
@@ -977,3 +989,7 @@ mod redact_pages_tests;
 #[cfg(test)]
 #[path = "edit_redact_marks_tests.rs"]
 pub(crate) mod redact_marks_tests;
+
+#[cfg(test)]
+#[path = "edit_base_tests.rs"]
+mod base_tests;

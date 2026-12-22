@@ -175,9 +175,19 @@ pub struct Loaded {
 /// Reads a file for editing. Slow for a large file or a slow drive: not for the UI thread, and not
 /// for the worker (it needs no engine).
 pub fn load_file(path: &Path, password: Option<&str>) -> Result<Loaded, EditError> {
+    load_file_from(path, password, base::MIN_ON_DISK)
+}
+
+/// [`load_file`]; a file of at least `on_disk` bytes is not kept in memory (`base.rs`).
+pub(in crate::pdf) fn load_file_from(
+    path: &Path,
+    password: Option<&str>,
+    on_disk: u64,
+) -> Result<Loaded, EditError> {
     let stamp = file_stamp(path);
-    let bytes = std::fs::read(path).map_err(|e| EditError::Unreadable(e.to_string()))?;
-    let session = Box::new(EditSession::load(bytes, password)?);
+    let (bytes, file) =
+        base::read(path, on_disk).map_err(|e| EditError::Unreadable(e.to_string()))?;
+    let session = Box::new(EditSession::load_from(bytes, file, password)?);
     Ok(Loaded { stamp, session })
 }
 
@@ -433,7 +443,7 @@ pub struct Snapshot {
     /// A document that was never edited has no bytes here: its file (read by whoever needs it, on
     /// a thread of its own) and the stamp it had when it was opened.
     pub file: Option<(std::path::PathBuf, Stamp)>,
-    pub base: Arc<Vec<u8>>,
+    pub base: Arc<Base>,
     pub tail: Arc<Vec<u8>>,
 }
 
@@ -447,8 +457,10 @@ impl Snapshot {
             }
             return std::fs::read(path).map_err(|e| EditError::Unreadable(e.to_string()));
         }
-        let mut bytes = Vec::with_capacity(self.base.len() + self.tail.len());
-        bytes.extend_from_slice(&self.base);
+        let mut bytes = self
+            .base
+            .read_all(self.tail.len())
+            .map_err(|e| EditError::Unreadable(e.to_string()))?;
         bytes.extend_from_slice(&self.tail);
         Ok(bytes)
     }

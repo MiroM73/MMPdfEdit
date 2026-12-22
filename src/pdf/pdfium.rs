@@ -48,7 +48,7 @@ pub struct PdfiumBackend {
     docs: HashMap<DocId, PdfDocument<'static>>,
     /// How to reopen each document (see [`CACHE_LIMIT`]).
     sources: HashMap<DocId, Source>,
-    /// The documents with an edit session (#12); they are shown from memory.
+    /// The documents with an edit session (#12); shown as base + update.
     edits: HashMap<DocId, editing::Editing>,
     cache_limit: u64,
     min_pages: usize,
@@ -678,7 +678,7 @@ impl PdfBackend for PdfiumBackend {
             return Err(PdfError::Failed("the document is being printed".into()));
         }
         // PDFium reads the file as it goes and keeps it open: let go of it. An edited document is
-        // shown from memory, so it is made from memory again.
+        // shown from its session, so it is made from that again.
         let edited = self.edits.contains_key(&doc);
         if edited {
             self.reopen_edited(doc);
@@ -761,7 +761,7 @@ impl PdfiumBackend {
     /// a print job uses the document. A reopen that finds a different file (replaced on disk
     /// meanwhile) or fails keeps the old document; the baseline is reset either way, so a failing
     /// reopen is not retried on every page.
-    /// A document being edited is reopened from memory (the file with the changes of its
+    /// A document being edited is reopened from its session (the file with the changes of its
     /// session), whatever happened to the file on disk.
     fn trim_caches(&mut self, doc: DocId, page: usize) {
         let Some(source) = self.sources.get_mut(&doc) else {

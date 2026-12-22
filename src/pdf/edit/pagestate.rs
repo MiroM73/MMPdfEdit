@@ -4,7 +4,7 @@ use super::*;
 
 impl EditSession {
     /// The file as it was read.
-    pub fn base(&self) -> Arc<Vec<u8>> {
+    pub fn base(&self) -> Arc<Base> {
         self.base.clone()
     }
 

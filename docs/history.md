@@ -354,6 +354,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-22: **Print Summary…** (#136): the comments of the document as A4 pages in the Print window. Checked by printing into a PDF. Measurements are named in the summary.
 - 2026-12-22: **Edit Form** (#122): form fields of six kinds are drawn, moved, resized, copied, aligned and put into a tab order, their properties changed; one step of Undo each. An independent review of the engine proved 3 serious and several smaller faults (undo of a delete on a turned page, values of a file lost by a move), all fixed with tests. Checked in the running program (which found that a text field needed a chosen font) and in PDF-XChange Editor: filled and saved there, read here again.
 - 2026-12-22: **release v0.16.0**: #122, #136, #195 (phase 12 finished).
+- 2026-12-22: **Memory of an edited document** (#64): the file is read from the disk through a handle that keeps it from changing (16 MiB and more, fixed NTFS drives), `lopdf` gets no second copy and the parsed file loses its stream data. Session of a synthetic 130 MB scan: +1 MB instead of about +430 MB. Checked in the running program with a 124 MB scan: 301 MB private memory when open, 272 MB after the first edit and after two saves (853 MB before, measured in #63 with a similar file); the saved file is the original plus the update. The whole test suite was also run once with every file read from the disk.
 
 ## Open ideas
 

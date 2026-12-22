@@ -28,16 +28,14 @@ pub(super) fn start_cleaning(
         .spawn(move || {
             let made = || {
                 let password = snapshot.password.as_ref().map(|s| s.0.as_str());
-                let mut bytes;
+                let bytes;
                 if let Some((path, stamp)) = &snapshot.file {
                     if crate::pdf::edit::file_stamp(path) != *stamp {
                         return Err(CopyFailure::Clean(EditError::Changed));
                     }
                     bytes = std::fs::read(path).map_err(|e| CopyFailure::Save(SaveError::Io(e)))?;
                 } else {
-                    bytes = Vec::with_capacity(snapshot.base.len() + snapshot.tail.len());
-                    bytes.extend_from_slice(&snapshot.base);
-                    bytes.extend_from_slice(&snapshot.tail);
+                    bytes = snapshot.bytes().map_err(CopyFailure::Clean)?;
                 }
                 let cleaned = match output {
                     CopyOutput::Pdf { flatten } => {

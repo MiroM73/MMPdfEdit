@@ -419,7 +419,7 @@ impl EditSession {
         update: &mut Document,
         removed: &[ObjectId],
     ) -> Result<(), EditError> {
-        let prev = self.inc.get_prev_documents();
+        let prev = &self.doc;
         let mut work = Work { prev, update };
         let mut all: HashSet<ObjectId> = removed.iter().copied().collect();
         let mut taken: HashSet<ObjectId> = HashSet::new();

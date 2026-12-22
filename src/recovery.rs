@@ -21,7 +21,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::pdf::edit::Stamp;
+use crate::pdf::edit::{Base, Stamp};
 
 const MAGIC: &[u8] = b"MMPDFREC1\n";
 const VERSION: u32 = 1;
@@ -113,10 +113,9 @@ pub fn file_name(key: &str) -> String {
 
 /// Writes the record of a document: temporary file, then rename, so a crash while writing leaves
 /// the older record. `base[header.prefix_len..]` and the tail are the appended bytes.
-pub fn write(dir: &Path, file: &str, header: &Header, base: &[u8], tail: &[u8]) -> io::Result<()> {
+pub fn write(dir: &Path, file: &str, header: &Header, base: &Base, tail: &[u8]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let json = serde_json::to_vec(header).map_err(io::Error::other)?;
-    let extra = base.get(header.prefix_len as usize..).unwrap_or_default();
     let target = dir.join(file);
     let temporary = dir.join(format!("{file}.tmp"));
     let result = (|| {
@@ -124,7 +123,7 @@ pub fn write(dir: &Path, file: &str, header: &Header, base: &[u8], tail: &[u8]) 
         out.write_all(MAGIC)?;
         out.write_all(&(json.len() as u32).to_le_bytes())?;
         out.write_all(&json)?;
-        out.write_all(extra)?;
+        base.copy_to(header.prefix_len as usize, &mut out)?;
         out.write_all(tail)?;
         out.sync_all()?;
         drop(out);
@@ -304,6 +303,10 @@ mod tests {
     use super::*;
     use crate::pdf::edit::file_stamp;
 
+    fn base(bytes: &[u8]) -> Base {
+        bytes.to_vec().into()
+    }
+
     fn folder(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("mmpdfedit-rec-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -345,14 +348,21 @@ mod tests {
         let records = dir.join("recovery");
         // The file is the base: the tail follows.
         let header = header_for(&file, 10);
-        write(&records, "r.mmrec", &header, b"BASE-BYTES", b"-TAIL").unwrap();
+        write(&records, "r.mmrec", &header, &base(b"BASE-BYTES"), b"-TAIL").unwrap();
         let (found, bytes) = bytes_of(&records.join("r.mmrec")).unwrap();
         assert_eq!(bytes, b"BASE-BYTES-TAIL");
         assert_eq!(found.pages, 3);
         // A recovered document that was not saved: its base is the file and the old tail, the
         // file is still the old one.
         let header = header_for(&file, 10);
-        write(&records, "r.mmrec", &header, b"BASE-BYTES-OLD", b"-NEW").unwrap();
+        write(
+            &records,
+            "r.mmrec",
+            &header,
+            &base(b"BASE-BYTES-OLD"),
+            b"-NEW",
+        )
+        .unwrap();
         assert_eq!(
             bytes_of(&records.join("r.mmrec")).unwrap().1,
             b"BASE-BYTES-OLD-NEW"
@@ -360,7 +370,14 @@ mod tests {
         // The file after a save is the base and the tail, and only a prefix of it is the base.
         fs::write(&file, b"BASE-BYTES-OLD-NEW").unwrap();
         let header = header_for(&file, 14);
-        write(&records, "r.mmrec", &header, b"BASE-BYTES-OLD", b"+LATER").unwrap();
+        write(
+            &records,
+            "r.mmrec",
+            &header,
+            &base(b"BASE-BYTES-OLD"),
+            b"+LATER",
+        )
+        .unwrap();
         assert_eq!(
             bytes_of(&records.join("r.mmrec")).unwrap().1,
             b"BASE-BYTES-OLD+LATER"
@@ -378,7 +395,7 @@ mod tests {
         fs::write(&file, b"BASE").unwrap();
         let records = dir.join("recovery");
         let header = header_for(&file, 4);
-        write(&records, "r.mmrec", &header, b"BASE", b"TAIL").unwrap();
+        write(&records, "r.mmrec", &header, &base(b"BASE"), b"TAIL").unwrap();
         assert!(check(&header).is_ok());
         fs::write(&file, b"BASE and more").unwrap();
         assert_eq!(
@@ -402,7 +419,7 @@ mod tests {
         let opened = records.join("opened");
         fs::create_dir_all(&opened).unwrap();
         let header = header_for(&file, 4);
-        write(&records, "good.mmrec", &header, b"BASE", b"TAIL").unwrap();
+        write(&records, "good.mmrec", &header, &base(b"BASE"), b"TAIL").unwrap();
         fs::write(records.join("bad.mmrec"), b"MMPDFREC1\nshort").unwrap();
         fs::write(records.join("half.mmrec.tmp"), b"x").unwrap();
         fs::write(opened.join("open-4294967290-1.pdf"), b"x").unwrap();
@@ -430,7 +447,7 @@ mod tests {
         let records = dir.join("recovery");
         let mut header = header_for(&file, 4);
         header.written = 1_000;
-        write(&records, "old.mmrec", &header, b"BASE", b"TAIL").unwrap();
+        write(&records, "old.mmrec", &header, &base(b"BASE"), b"TAIL").unwrap();
         assert!(tidy(&records, &records.join("opened")).is_empty());
         assert!(!records.join("old.mmrec").exists());
         let _ = fs::remove_dir_all(dir);

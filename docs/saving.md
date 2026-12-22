@@ -21,6 +21,9 @@ update asks first: **Save**, **Don't Save** or **Cancel**, one document after an
   opened, can still be recovered**. Saving does not remove secrets: use **Home → Cleaned Copy…** (below).
 - The new file is written next to the old one first and only then takes its place. When saving fails, the old
   file stays as it was and the document stays unsaved; the status bar says why.
+- While a **large document (16 MB and more) has changes**, or had some since it was opened, the program reads its file
+  from the disk instead of keeping it in memory. Until the tab is closed, other programs cannot write into that file
+  (they can read, rename, replace or delete it). Files on network and removable drives are kept in memory instead.
 
 ## Cleaned copy
 

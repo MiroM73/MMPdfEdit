@@ -16,7 +16,7 @@ pub(crate) fn session(bytes: &[u8]) -> EditSession {
 }
 
 pub(crate) fn whole(s: &mut EditSession) -> Vec<u8> {
-    let mut bytes = s.base().to_vec();
+    let mut bytes = s.base().read_all(0).unwrap();
     bytes.extend(s.tail().unwrap().bytes);
     bytes
 }

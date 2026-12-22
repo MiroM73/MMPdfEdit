@@ -1,5 +1,5 @@
 //! The PDFium side of editing (#12). PDFium never changes a document: a document with an edit
-//! session is opened from memory, as the file that was read followed by the update of the session.
+//! session is opened as the file that was read (`edit/base.rs`) followed by the update of the session.
 //! Every change closes it and opens it again, and is checked: if PDFium sees other annotations than
 //! the session expects, the change is taken back.
 
@@ -13,7 +13,7 @@ use super::PdfiumBackend;
 use crate::pdf::annot::Annot;
 use crate::pdf::edit::file_stamp;
 use crate::pdf::edit::{
-    EditError, EditInfo, EditOp, EditSession, Edited, Listing, Loaded, PageOp, Snapshot,
+    Base, EditError, EditInfo, EditOp, EditSession, Edited, Listing, Loaded, PageOp, Snapshot,
 };
 use crate::pdf::{DocId, PdfError, Rights, UnlockError};
 
@@ -35,7 +35,7 @@ pub(super) struct Editing {
 
 /// Two parts read as one file, without copying them together.
 struct Composite {
-    base: Arc<Vec<u8>>,
+    base: Arc<Base>,
     tail: Arc<Vec<u8>>,
     position: u64,
 }
@@ -45,15 +45,18 @@ struct Composite {
 impl Read for Composite {
     fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
         let at = usize::try_from(self.position).unwrap_or(usize::MAX / 2);
-        let mut filled = 0;
-        for (part, start) in [(&self.base, 0), (&self.tail, self.base.len())] {
-            let from = (at + filled).checked_sub(start);
-            let Some(rest) = from.and_then(|from| part.get(from..)) else {
-                continue;
-            };
-            let length = rest.len().min(buffer.len() - filled);
-            buffer[filled..filled + length].copy_from_slice(&rest[..length]);
-            filled += length;
+        let length = self.base.len();
+        let mut filled = length.saturating_sub(at).min(buffer.len());
+        if filled > 0 {
+            self.base.read_exact_at(at, &mut buffer[..filled])?;
+        }
+        if let Some(rest) = (at + filled)
+            .checked_sub(length)
+            .and_then(|from| self.tail.get(from..))
+        {
+            let more = rest.len().min(buffer.len() - filled);
+            buffer[filled..filled + more].copy_from_slice(&rest[..more]);
+            filled += more;
         }
         self.position += filled as u64;
         Ok(filled)
@@ -117,7 +120,7 @@ impl PdfiumBackend {
     fn load_composite(
         &self,
         doc: DocId,
-        base: Arc<Vec<u8>>,
+        base: Arc<Base>,
         tail: Arc<Vec<u8>>,
     ) -> Result<PdfDocument<'static>, EditError> {
         let password = self.sources.get(&doc).and_then(|s| s.password.as_deref());
@@ -139,7 +142,7 @@ impl PdfiumBackend {
         password: Option<&str>,
     ) -> Result<usize, PdfError> {
         let reader = Composite {
-            base: bytes.clone(),
+            base: Arc::new(Base::Memory(bytes.clone())),
             tail: Arc::default(),
             position: 0,
         };
@@ -173,7 +176,7 @@ impl PdfiumBackend {
     /// then as the user password, and refuses one that is neither, also for a file that opens
     /// without a password; a user password opens the file with the permissions it had, which is
     /// not the owner's. The edit session, its changes and the view stay as they are: a document
-    /// with a session is read again from memory, one without from its file, and only while that
+    /// with a session is read again from the session, one without from its file, and only while that
     /// is still the file that was opened. Nothing changes unless everything succeeded.
     pub(super) fn unlock_document(
         &mut self,
@@ -269,7 +272,8 @@ impl PdfiumBackend {
         if usize::try_from(document.pages().len()).ok() != Some(session.page_count()) {
             return Err(EditError::Mismatch);
         }
-        // From memory from now on: the file on disk may change, and a save may replace it.
+        // From the base of the session from now on (`edit/base.rs`): its bytes stay as they are
+        // when a save or another program replaces the file on disk.
         let tail = Arc::new(Vec::new());
         let document = self.load_composite(doc, session.base(), tail.clone())?;
         self.docs.insert(doc, document);
@@ -633,7 +637,7 @@ impl PdfiumBackend {
             return Ok(Snapshot {
                 password,
                 file: Some((source.path.clone(), source.stamp)),
-                base: Arc::new(Vec::new()),
+                base: Arc::default(),
                 tail: Arc::new(Vec::new()),
             });
         };

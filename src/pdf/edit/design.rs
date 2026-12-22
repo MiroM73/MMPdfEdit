@@ -147,8 +147,10 @@ impl EditSession {
     }
 
     fn read_form_index(&self) -> Result<FormIndex, FormLock> {
-        let doc = self.inc.get_prev_documents();
-        if sigfield::signed(doc, &self.base) {
+        let doc = &self.doc;
+        // (Read once for the session, and only when a field is designed.)
+        let bytes = self.base.read_all(0).map_err(|_| FormLock::Damaged)?;
+        if sigfield::signed(doc, &bytes) {
             return Err(FormLock::Signed);
         }
         if form::acro_form(doc).is_some_and(|a| a.has(b"XFA")) {
@@ -205,7 +207,7 @@ impl EditSession {
         after: Option<&mut Field>,
     ) -> Result<(), EditError> {
         let index = self.form_index()?;
-        let doc = self.inc.get_prev_documents();
+        let doc = &self.doc;
         // Only another place in the tab order of the page (#122): it is the order of `/Annots`,
         // so it does not depend on the tree of the fields or on the page being turned. The
         // form must not be signed (checked by `form_index`).
@@ -495,7 +497,7 @@ impl EditSession {
             return Ok(());
         }
         fonts.insert(FormFont::STANDARD[0]);
-        let prev = self.inc.get_prev_documents();
+        let prev = &self.doc;
         let root = prev
             .trailer
             .get(b"Root")
@@ -606,7 +608,7 @@ impl EditSession {
     /// the place of the widget in `/Kids`, so theirs go too, and the field is off when the widget
     /// that was on goes.
     pub(super) fn drop_button_values(&self, update: &mut Document) -> Result<(), EditError> {
-        let prev = self.inc.get_prev_documents();
+        let prev = &self.doc;
         let mut work = Work { prev, update };
         type Gone = (u64, Vec<ObjectId>, Vec<Vec<u8>>);
         let mut by_node: BTreeMap<ObjectId, Gone> = BTreeMap::new();

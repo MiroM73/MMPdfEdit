@@ -766,7 +766,7 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
 - **Groups:** the worker gets a list of `Change`s (`EditSession::apply_group`): all of them or none, one
   rebuild of the document and one undo step. Every page of a group is checked before anything is changed; a
   mismatch afterwards takes the whole group back (`revert`) and answers with one error.
-- **Edit session** (`pdf/edit.rs`, `edit/types.rs`, `edit/tail.rs`, `edit/write.rs`, `edit_parse.rs`): the file as it was read, a `lopdf::IncrementalDocument`
+- **Edit session** (`pdf/edit.rs`, `edit/types.rs`, `edit/tail.rs`, `edit/write.rs`, `edit_parse.rs`): the file as it was read (`Base`), the file parsed by `lopdf`
   and one entry per annotation (`AnnotKey`). `apply(key, new value)` returns the old value, so undo is
   applying that; a new annotation gets its key from the session and keeps it through undo / redo. `tail()`
   rebuilds **one** update from scratch against the base: an annotation equal to its value in the base is not
@@ -819,16 +819,31 @@ The plan and the write path are in `docs/issues/11-typewriter.md`, the user's vi
   a thread of its own (as #58: it needs no PDFium) and hands the session to the worker, so the service keeps
   path and password of every open document in memory. The worker refuses a file changed on disk since it was
   opened, a document whose permissions forbid annotations or whose page count differs, and then shows it **from
-  memory** (`Composite`: base + tail, read without copying). Every change rebuilds the tail and reopens the
+  the base of the session** (`Composite`: base + tail, read without copying). Every change rebuilds the tail and reopens the
   document; page size and annotation count are compared with the session on the first change of a page, the
   count after every change – a mismatch takes the group back. Edits are not allowed while the document is
-  printed; the cache trim of #26 reopens an edited document from memory.
+  printed; the cache trim of #26 reopens an edited document the same way.
 - **Reading base + tail:** `pdfium-render`'s read callback calls `read` once per block, so `Composite::read`
   must fill the whole buffer across the boundary (the planning spike did not).
 - **Showing changes:** `RenderSpec::revision` counts the changes of a page (`DocView::revisions`); tiles and
   thumbnails of the older revision stand in until the new ones arrive.
-- **Memory:** an edited document holds the file twice (PDFium's reader and `lopdf`) plus the parsed objects,
-  about three times its size.
+- **Memory (#64):** an edited document costs little more than an open one (a scan of 130 MB: +1 MB for the session,
+  it was +430 MB with the copies).
+  - **The base stays on disk** (`edit/base.rs`): a file of at least `MIN_ON_DISK` (16 MiB) on a fixed NTFS drive is read
+    through a handle opened with `FILE_SHARE_READ | FILE_SHARE_DELETE`, from before it is parsed until the session (and
+    every `Snapshot`) is dropped. Nobody can write into the file meanwhile, so the bytes cannot change; renaming,
+    deleting and replacing it (Save, `ReplaceFileW`) work, and the handle goes on reading the old file. Everything
+    else is kept in memory as before: small files, network shares, removable drives, FAT, files somebody has open for
+    writing, and other systems, where an open file can be overwritten. Never relax the share mode: Save writes the base
+    again, a base that changed would destroy the document.
+  - **No copy for `IncrementalDocument`:** `tail()` makes one for the moment of writing, with zeros of the length of
+    the base (lopdf writes them through `SkipWriter` and counts positions with them; the pages of that memory are never
+    touched) and the real last byte, and a shell of the parsed file (trailer, kind of table, encryption).
+  - **The parsed file has no stream data** (`edit/slim.rs`): dropped after `scan`, except the XMP packet and, in a file
+    with our page marks, the content of the pages. Code of the session that wants to read a stream of the file has to be
+    added to the exceptions. A dropped stream is marked (`start_position`), and `tail()` refuses to write one.
+  - Reading the file needs twice its size for a moment (the bytes and the parsed objects). The first change of a form
+    field reads the whole base once (`sigfield::signed`).
 
 ### The user interface
 
@@ -916,7 +931,7 @@ The plan is in `docs/issues/12-markup-annotations.md`.
   offers the colours, Edit comment and Delete, disabled while the document is printed
   (`Tool::changes_document` blocks the pointer of the note tool then).
 - **Hand tool picks comments** (#68, `HandTool`, `app/markup.rs`): the Hand tool is the default tool and an edit
-  session costs three to four times the file size (#64), so a click on a comment must not prepare one. The
+  session reads and parses the whole file (#64), so a click on a comment must not prepare one. The
   canvas senses clicks for a tool whose drag scrolls (`Sense::click()`: egui gives the drag to the scroll area
   and only a click without a drag to the canvas) and passes it only `Click` events. With a session the click
   picks from it (`hit_comment`); while one is being read it is queued (`pick_at`); without one it picks from

@@ -111,7 +111,7 @@ fn temporary_next_to(target: &Path) -> io::Result<(PathBuf, File)> {
 fn fill(file: &mut File, content: &Content) -> io::Result<()> {
     match content {
         Content::Edited(snapshot) => {
-            file.write_all(&snapshot.base)?;
+            snapshot.base.copy_to(0, file)?;
             file.write_all(&snapshot.tail)
         }
         Content::CopyOf(source) => io::copy(&mut File::open(source)?, file).map(drop),
@@ -210,7 +210,7 @@ mod tests {
         Content::Edited(Snapshot {
             password: None,
             file: None,
-            base: Arc::new(base.into()),
+            base: Arc::new(base.as_bytes().to_vec().into()),
             tail: Arc::new(tail.into()),
         })
     }

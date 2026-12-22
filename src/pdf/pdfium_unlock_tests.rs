@@ -207,7 +207,7 @@ fn unlocking_keeps_the_session_and_its_changes() {
             // Saved: still encrypted, still restricted; the user password still opens it.
             let snapshot = backend.snapshot(id).unwrap();
             assert_eq!(snapshot.password.as_ref().unwrap().0, "owner", "{label}");
-            let mut saved = snapshot.base.to_vec();
+            let mut saved = snapshot.base.read_all(0).unwrap();
             saved.extend_from_slice(&snapshot.tail);
             let reopened =
                 load(&saved, password.unwrap_or("")).unwrap_or_else(|e| panic!("{label}: {e}"));

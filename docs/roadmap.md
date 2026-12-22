@@ -31,7 +31,7 @@ at a time; collisions in the code are checked before each batch.
 
 1. Batch A: #199, #198, #202 (done)
 2. Batch B: #122 (in steps, after a plan), #195, #136 – finishes phase 12 (done)
-3. One at a time: #64, then #27
+3. One at a time: #64 (done), then #27
 4. Batch C: #200, #127, #143
 5. Batch D: #135 (after #200, both change XFDF), #203, #201
 6. Batch E: #184, #197, #144
@@ -42,7 +42,7 @@ at a time; collisions in the code are checked before each batch.
 |-------|-------|------|----------|---------|--------|
 | 1 | #126 | Diagnostics: log file, Help → Report a problem | small rolling log, no document content | no | done |
 | 2 | #27 | PDFium in a separate process (crash / hang affects one document) | the `PdfBackend` boundary already speaks in messages; shared memory for bitmaps | **yes – process model** | open – pulled forward, before batch C (2026-12-22) |
-| 3 | #64 | Reduce the memory an edited document takes | read the base from the file (`FILE_SHARE_DELETE`), no second copy in `IncrementalDocument` | yes | open – pulled forward, before batch C (2026-12-22) |
+| 3 | #64 | Reduce the memory an edited document takes | read the base from the file (`FILE_SHARE_DELETE`), no second copy in `IncrementalDocument` | yes | done (2026-12-22) |
 | 4 | #55 | Find: quadratic regular expressions, long pages searched in part | word-boundary rule inside the matcher (`regex-automata`) | yes | open |
 | 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | open |
 | 6 | #128 | Installer and winget / Scoop manifests | per-user installer that keeps the updater (#42) working | yes – installer technology | open |
