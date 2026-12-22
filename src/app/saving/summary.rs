@@ -139,7 +139,11 @@ impl App {
     pub(super) fn summary_made(&mut self, run: &SummaryRun, result: Result<usize, CopyFailure>) {
         match result {
             Ok(_) => match run.take() {
-                Some((file, name)) => self.open_summary_print(file, name),
+                Some((file, name)) => {
+                    // "Making the copy…" is over.
+                    self.status_info = None;
+                    self.open_summary_print(file, name);
+                }
                 None => self.info(t!("print.error", error = "internal error")),
             },
             Err(CopyFailure::NoComments) => self.info(t!("comments.none")),
