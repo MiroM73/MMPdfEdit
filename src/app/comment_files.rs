@@ -64,27 +64,30 @@ pub(in crate::app) fn summary_labels() -> xfdf::Labels {
     }
 }
 
-/// The comments of the document as the file of `output` (not a PDF).
+/// The comments of the document as the file of `output` (not a PDF), and how many of them an XFDF
+/// file has without the data of their stamp, picture or file because it would be too large (#135).
 pub(in crate::app) fn comment_file(
     bytes: &[u8],
     password: Option<&str>,
     output: CopyOutput,
     target: &Path,
-) -> Result<Vec<u8>, EditError> {
-    let items = crate::pdf::edit::comments_of(bytes, password)?;
+) -> Result<(Vec<u8>, usize), EditError> {
     if output == CopyOutput::Xfdf {
-        return Ok(xfdf::write(&items).into_bytes());
+        let (items, left_out) = crate::pdf::edit::comments_with_data(bytes, password)?;
+        let (text, too_large) = xfdf::write_counted(&items);
+        return Ok((text.into_bytes(), left_out + too_large));
     }
+    let items = crate::pdf::edit::comments_of(bytes, password)?;
     let labels = summary_labels();
     let html = target
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"));
-    Ok(if html {
+    let text = if html {
         xfdf::summary_html(&items, &labels)
     } else {
         xfdf::summary_text(&items, &labels)
-    }
-    .into_bytes())
+    };
+    Ok((text.into_bytes(), 0))
 }
 
 /// The file being read for a document.

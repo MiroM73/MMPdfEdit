@@ -14,7 +14,7 @@ pub(in crate::app) use summary::SummaryRun;
 use summary::start_summary;
 
 use crate::app::comment_files::{CopyOutput, comment_file};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
@@ -139,6 +139,8 @@ pub(in crate::app) struct SaveState {
     pub closing: Option<Closing>,
     /// The next request to close the window is ours: let it through.
     allow_close: bool,
+    /// The comments an XFDF export wrote without their data, by the file it wrote (#135).
+    data_left_out: HashMap<PathBuf, usize>,
 }
 
 impl SaveState {
@@ -187,6 +189,9 @@ enum CopyEvent {
     Signed(usize),
     /// A split would replace this many files: the thread waits for the answer.
     Exists(usize),
+    /// An XFDF export had to write this many comments without the data of their stamp, picture or
+    /// file (#135); it comes before `Done`.
+    DataLeftOut(usize),
     /// How many pages kept their own text instead of getting a recognised one (#20).
     Done(Result<usize, CopyFailure>),
 }

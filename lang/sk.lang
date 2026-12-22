@@ -569,6 +569,7 @@ dialog.extract_name = {name} - strany
 copy.working = Vytvára sa kópia…
 copy.done = Uložené: {path}
 copy.done_skipped = Uložené: {path} (stránky, ktoré už mali text, sa nemenili: {count})
+copy.done_no_data = Uložené: {path} (počet komentárov zapísaných bez údajov pečiatky, obrázka alebo súboru, lebo boli príliš veľké alebo sa nedali prečítať: {count})
 copy.error.damaged = Súbor je poškodený: bezpečne z neho nemožno urobiť kópiu.
 copy.error = Kópiu sa nepodarilo vytvoriť: {error}
 copy.signed.title = Podpísaný dokument

@@ -620,3 +620,29 @@ fn turning_the_picked_stamp_is_one_undoable_step() {
     run(&mut edit, &mut session);
     assert_eq!(edit.picked_stamp().unwrap().1.angle, 30.0);
 }
+
+/// #135: a stamp with the appearance it came with and an attached file are imported as one step.
+#[test]
+fn importing_a_stamp_and_a_file_is_one_undoable_step() {
+    let (mut edit, mut session) = ready();
+    let xml = r#"<DICT KEY="AP"><STREAM KEY="N"><NAME KEY="Subtype" VAL="Form"/>
+        <ARRAY KEY="BBox"><INT VAL="0"/><INT VAL="0"/><INT VAL="40"/><INT VAL="30"/></ARRAY>
+        <DATA MODE="FILTERED" ENCODING="HEX">71 51</DATA></STREAM></DICT>"#;
+    let file = format!(
+        r#"<xfdf xmlns="http://ns.adobe.com/xfdf/"><annots>
+        <stamp page="0" rect="10,10,50,40" name="a"><appearance>{}</appearance></stamp>
+        <fileattachment page="0" rect="60,10,80,30" name="b" file="x.txt"><data encoding="ascii">hello</data></fileattachment>
+        </annots></xfdf>"#,
+        crate::textflow_write_pictures::base64(xml.as_bytes())
+    );
+    edit.import(crate::pdf::xfdf::read(file.as_bytes()).unwrap().items);
+    run(&mut edit, &mut session);
+    assert_eq!(session.annotations().len(), 2);
+    assert!(edit.unsaved());
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert!(session.annotations().is_empty() && !edit.can_undo());
+    edit.redo();
+    run(&mut edit, &mut session);
+    assert_eq!(session.annotations().len(), 2);
+}

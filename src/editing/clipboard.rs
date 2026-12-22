@@ -27,7 +27,7 @@ pub fn copyable(annot: &Annot, access: Access, same_document: bool) -> bool {
             | Annot::Redact(_) => true,
             Annot::Stamp(stamp) => match stamp.look {
                 StampLook::Kept(appearance) => same_document && appearance.is_some(),
-                StampLook::Image(_) | StampLook::Text { .. } => true,
+                StampLook::Image(_) | StampLook::Form(_) | StampLook::Text { .. } => true,
             },
             Annot::Attachment(file) => match file.file {
                 AttachedFile::Kept { .. } => same_document,

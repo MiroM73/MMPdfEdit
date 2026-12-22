@@ -171,12 +171,22 @@ Comment → **Manage**:
   not offered. A document without comments says so and opens no window. The summary is independent of the
   tab: it can be closed or changed while the window is open.
 - **Export…** saves the comments as **XFDF**, the exchange format of other PDF programs, with the changes not
-  saved yet.
+  saved yet. Stamps, pictures and attached files carry their data: the appearance of a stamp (`<appearance>`,
+  the form of the stamp described as Acrobat does) with the turn of a stamp of ours, and an attached file
+  (`<data>`, compressed). A file with so much data that the XFDF would pass about 240 MB writes the comments that
+  do not fit without their data and says how many there were when it is saved.
 - **Import…** adds the comments of an XFDF file to the document as **one Undo step**. A comment with a name
   the document has already is not added again, so importing a file twice adds nothing. Text boxes, callouts,
-  marked text, notes with replies and states and shapes are imported. Stamps, pictures and attached files are
-  exported without their data and are counted as *not supported* on import (#135), as are other programs'
-  comments this program cannot draw.
+  marked text, notes with replies and states, shapes, **stamps, pictures and attached files** are imported
+  (#135): the stamp keeps its look and stays movable and turnable, the file comes out byte for byte the same.
+  Files of other programs are read as well: `<imagedata>` with a data URL or plain base64 (PNG, JPEG), an
+  `<appearance>` with a picture, `<data>` not compressed or already decoded. A stamp or file without its data
+  and other programs' comments this program cannot draw are counted as *not supported*. The file is checked
+  as strangers' data: an action, script, layer, link to another file or the structure of the document it comes
+  from is left out of an appearance, a file name is made a plain name (no folders), and an appearance that is
+  too deep, too large or has no box, a data stream that cannot be decoded within limits (a file of 256 MB, 512 MB
+  all together) or one with a filter the program does not undo is refused; the rest of the file is imported.
+  The picture of a stamp is drawn for the rotation of the page it was exported from.
 - **Flattened copy…** saves a copy with the comments drawn into the pages: they look the same and can no
   longer be picked, changed or listed. Links and form fields stay. Hidden comments are left out, and an
   attached file is **not** in the flattened copy (only its icon is drawn). The open document is not changed.

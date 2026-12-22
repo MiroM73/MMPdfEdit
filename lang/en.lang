@@ -569,6 +569,7 @@ dialog.extract_name = {name} - pages
 copy.working = Making the copy…
 copy.done = Saved: {path}
 copy.done_skipped = Saved: {path} ({count} page(s) already had text and were left as they are)
+copy.done_no_data = Saved: {path} ({count} comment(s) were written without the data of their stamp, picture or file, because it was too large or could not be read)
 copy.error.damaged = The file is damaged: a copy cannot be made safely from it.
 copy.error = The copy could not be made: {error}
 copy.signed.title = Signed document

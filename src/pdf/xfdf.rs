@@ -10,11 +10,15 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::edit::utf16_string;
 use super::edit_parse as parse;
+pub use super::xfdf_data::ItemData;
+use super::xfdf_data::{self, Budget};
 
 /// More comments than this are not read.
 pub const MAX_ITEMS: usize = 10_000;
-/// A larger file is not read.
-pub const MAX_BYTES: u64 = 20 * 1024 * 1024;
+/// More XML nodes than this are not read (each takes memory, also an empty element).
+const MAX_NODES: u32 = 4_000_000;
+/// A larger file is not read (#135: the data of pictures and attached files is in it).
+pub const MAX_BYTES: u64 = 256 * 1024 * 1024;
 
 /// The font an item of a text box names (`/MMFont`, else `/DS`).
 pub fn font_of(item: &Item) -> Option<String> {
@@ -82,6 +86,9 @@ pub struct Item {
     pub name: String,
     /// The `name` of the comment this one replies to.
     pub reply_to: Option<String>,
+    /// The picture, appearance or file of a stamp or an attachment (#135); only an export asks
+    /// for it.
+    pub data: Option<ItemData>,
 }
 
 /// What a file has.
@@ -171,6 +178,17 @@ pub fn name_of(doc: &Document, id: Option<ObjectId>, dict: &Dictionary) -> Strin
 
 /// The comments of a document, as they are written to XFDF: every value copied, no references.
 pub fn collect(doc: &Document) -> Vec<Item> {
+    collect_with(doc, None).0
+}
+
+/// [`collect`] with the pictures, appearances and files of stamps and attachments (#135), for an
+/// export; the count is that of the comments whose data is left out (too large or too complex).
+pub fn collect_with_data(doc: &Document) -> (Vec<Item>, usize) {
+    collect_with(doc, Some(xfdf_data::READ_BUDGET))
+}
+
+fn collect_with(doc: &Document, mut budget: Option<usize>) -> (Vec<Item>, usize) {
+    let mut left_out = 0;
     let all = annotations(doc);
     let names: HashMap<ObjectId, String> = all
         .iter()
@@ -215,13 +233,25 @@ pub fn collect(doc: &Document) -> Vec<Item> {
             // The scale of a measurement (#200); written as attributes of our own.
             "Measure",
             "MMMeasure",
+            // How a stamp of ours was turned (#132).
+            "MMStamp",
         ] {
             if let Some(value) = parse::get(doc, dict, key.as_bytes()) {
                 copy.set(key, direct(doc, value, 0));
             }
         }
+        let data = match (&mut budget, subtype) {
+            (Some(left), Some(subtype)) => {
+                xfdf_data::of(doc, dict, subtype, left).unwrap_or_else(|()| {
+                    left_out += 1;
+                    None
+                })
+            }
+            _ => None,
+        };
         out.push(Item {
             page,
+            data,
             name: name_of(doc, id, dict),
             reply_to: dict
                 .get(b"IRT")
@@ -231,7 +261,7 @@ pub fn collect(doc: &Document) -> Vec<Item> {
             dict: copy,
         });
     }
-    out
+    (out, left_out)
 }
 
 /// A value with what it refers to put in its place.
@@ -256,8 +286,15 @@ fn direct(doc: &Document, value: &Object, depth: usize) -> Object {
 }
 
 /// The XFDF file of the comments.
+#[cfg(test)]
 pub fn write(items: &[Item]) -> String {
+    write_counted(items).0
+}
+
+/// [`write`], and how many comments had their data left out because the file would be too large.
+pub fn write_counted(items: &[Item]) -> (String, usize) {
     let doc = Document::new();
+    let mut budget = Budget::default();
     let mut out = String::from(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <xfdf xmlns=\"http://ns.adobe.com/xfdf/\" xml:space=\"preserve\">\n<annots>\n",
@@ -388,6 +425,8 @@ pub fn write(items: &[Item]) -> String {
             attributes.push(("inreplyto", parent.clone()));
             attributes.push(("replyType", "reply".into()));
         }
+        let (data_attributes, data_text) = xfdf_data::write(item, &mut budget);
+        attributes.extend(data_attributes);
 
         let _ = write!(out, "<{element}");
         for (key, value) in attributes {
@@ -431,10 +470,11 @@ pub fn write(items: &[Item]) -> String {
                 .collect();
             let _ = write!(out, "<vertices>{}</vertices>", points.join(";"));
         }
+        out.push_str(&data_text);
         let _ = writeln!(out, "</{element}>");
     }
     out.push_str("</annots>\n</xfdf>\n");
-    out
+    (out, budget.left_out)
 }
 
 /// Finite numbers separated by commas or semicolons.
@@ -463,7 +503,12 @@ fn name_object(value: &str) -> Object {
     Object::Name(value.as_bytes().to_vec())
 }
 
-fn item(node: roxmltree::Node<'_, '_>, subtype: &str) -> Option<Item> {
+fn item(
+    node: roxmltree::Node<'_, '_>,
+    element: &str,
+    subtype: &str,
+    budget: &mut usize,
+) -> Option<Item> {
     let attribute = |name: &str| node.attribute(name);
     let child = |name: &str| {
         node.children()
@@ -590,11 +635,13 @@ fn item(node: roxmltree::Node<'_, '_>, subtype: &str) -> Option<Item> {
     {
         dict.set("Vertices", array(&vertices));
     }
+    let data = xfdf_data::read(node, element, &mut dict, budget);
     Some(Item {
         page,
         name: attribute("name").unwrap_or_default().to_owned(),
         reply_to: attribute("inreplyto").map(str::to_owned),
         dict,
+        data,
     })
 }
 
@@ -605,13 +652,20 @@ pub fn read(bytes: &[u8]) -> Result<Read, XfdfError> {
     }
     let text = std::str::from_utf8(bytes).map_err(|_| XfdfError::NotXfdf)?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    // The default options refuse a document type, so no entity is ever expanded.
-    let tree = roxmltree::Document::parse(text).map_err(|_| XfdfError::NotXfdf)?;
+    // A document type is refused, so no entity is ever expanded; the nodes are counted.
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        nodes_limit: MAX_NODES,
+        ..Default::default()
+    };
+    let tree =
+        roxmltree::Document::parse_with_options(text, options).map_err(|_| XfdfError::NotXfdf)?;
     let root = tree.root_element();
     if root.tag_name().name() != "xfdf" {
         return Err(XfdfError::NotXfdf);
     }
     let mut out = Read::default();
+    let mut budget = xfdf_data::READ_BUDGET;
     let annots = root
         .children()
         .filter(|c| c.tag_name().name() == "annots")
@@ -622,7 +676,7 @@ pub fn read(bytes: &[u8]) -> Result<Read, XfdfError> {
             return Err(XfdfError::TooLarge);
         }
         let kind = KINDS.iter().find(|(e, _)| *e == node.tag_name().name());
-        match kind.and_then(|(_, subtype)| item(node, subtype)) {
+        match kind.and_then(|(element, subtype)| item(node, element, subtype, &mut budget)) {
             Some(item) => out.items.push(item),
             None => out.unknown += 1,
         }

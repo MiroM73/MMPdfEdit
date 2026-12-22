@@ -49,12 +49,14 @@ pub mod signature;
 pub mod signature_diff;
 pub mod stamp;
 pub mod stamp_ap;
+pub mod stamp_form;
 pub mod styles;
 pub mod text;
 pub mod textstyle;
 #[cfg(windows)]
 pub mod winprint;
 pub mod xfdf;
+mod xfdf_data;
 
 /// Printing exists on Windows only; the other systems get an empty printer list (the Print
 /// command is disabled there), so the UI code needs no `cfg`.

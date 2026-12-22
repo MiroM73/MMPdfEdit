@@ -3,11 +3,17 @@
 //! document has already is left out, so importing a file twice changes nothing.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+
+use lopdf::Document;
 
 use super::{AnnotKey, Applied, EditError, EditSession};
-use crate::pdf::annot::{Access, Annot};
+use crate::pdf::annot::{Access, Annot, PageGeometry, Rotation};
+use crate::pdf::attach::{AttachedFile, Attachment, Icon};
 use crate::pdf::edit_parse as parse;
-use crate::pdf::xfdf::{self, Item};
+use crate::pdf::stamp::{Stamp, StampLook};
+use crate::pdf::stamp_ap;
+use crate::pdf::xfdf::{self, Item, ItemData};
 
 /// What an import did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -23,6 +29,99 @@ pub struct Imported {
 pub fn comments_of(bytes: &[u8], password: Option<&str>) -> Result<Vec<Item>, EditError> {
     let (doc, _) = super::read_document(bytes, password)?;
     Ok(xfdf::collect(&doc))
+}
+
+/// [`comments_of`] with the pictures, appearances and files of stamps and attachments, for an XFDF
+/// export (#135); the count is that of the comments whose data is left out (too large or too
+/// complex).
+pub fn comments_with_data(
+    bytes: &[u8],
+    password: Option<&str>,
+) -> Result<(Vec<Item>, usize), EditError> {
+    let (doc, _) = super::read_document(bytes, password)?;
+    Ok(xfdf::collect_with_data(&doc))
+}
+
+/// A stamp or an attached file made of the data an item came with (#135); `None` when it is not
+/// one that can be added (hidden, locked, of a kind that does not fit its data).
+fn data_annot(
+    doc: &Document,
+    item: &Item,
+    data: &ItemData,
+    geometry: PageGeometry,
+) -> Option<Annot> {
+    let dict = &item.dict;
+    let subtype = parse::get(doc, dict, b"Subtype")?.as_name().ok()?;
+    let flags = parse::get(doc, dict, b"F")
+        .and_then(|o| o.as_i64().ok())
+        .unwrap_or(0);
+    // What cannot be edited is no comment to add (as `parse::annotation` has it).
+    let refused =
+        parse::HIDDEN | parse::NO_VIEW | parse::READ_ONLY | parse::LOCKED | parse::LOCKED_CONTENTS;
+    if flags & refused != 0 {
+        return None;
+    }
+    let rect = parse::rectangle(doc, dict.get(b"Rect").ok()?)?;
+    let comment = parse::unix_lines(&parse::text(doc, dict, b"Contents").unwrap_or_default());
+    match (data, subtype) {
+        (ItemData::File { name, bytes }, b"FileAttachment") => {
+            let icon = parse::get(doc, dict, b"Name")
+                .and_then(|o| o.as_name().ok())
+                .map(Icon::from_name)
+                .unwrap_or_default();
+            let color = dict
+                .get(b"C")
+                .ok()
+                .and_then(|o| parse::numbers(doc, o))
+                .and_then(|v| parse::colour(&v))
+                .unwrap_or(parse::YELLOW);
+            Some(Annot::Attachment(Attachment {
+                page: item.page,
+                rect: parse::shown_at(geometry, rect, flags),
+                icon,
+                color,
+                comment,
+                file: AttachedFile::New {
+                    name: name.clone(),
+                    data: bytes.clone(),
+                },
+            }))
+        }
+        (ItemData::Image(_) | ItemData::Form(_), b"Stamp") => {
+            // Where a turned page would draw it elsewhere than it is shown, it is not added.
+            if flags & parse::NO_ROTATE != 0 && geometry.rotate != Rotation::default() {
+                return None;
+            }
+            let shown = parse::shown_at(geometry, rect, flags);
+            let opacity = dict
+                .get(b"CA")
+                .ok()
+                .and_then(|o| parse::number(doc, o))
+                .unwrap_or(1.0)
+                .clamp(0.0, 1.0);
+            let (look, angle, rect) = match data {
+                ItemData::Form(form) => {
+                    // A stamp of ours that was turned: the form inside, and the turn it had.
+                    let (angle, unturned) = stamp_ap::read_turn(doc, dict, shown);
+                    match form.inner().filter(|_| angle != 0.0) {
+                        Some(inner) => (StampLook::Form(Arc::new(inner)), angle, unturned),
+                        None => (StampLook::Form(form.clone()), 0.0, shown),
+                    }
+                }
+                ItemData::Image(image) => (StampLook::Image(image.clone()), 0.0, shown),
+                ItemData::File { .. } => return None,
+            };
+            Some(Annot::Stamp(Stamp {
+                page: item.page,
+                rect,
+                opacity,
+                comment,
+                look,
+                angle,
+            }))
+        }
+        _ => None,
+    }
 }
 
 /// The values of the form fields of the file `bytes`, for an export (#123).
@@ -122,21 +221,26 @@ impl EditSession {
         fallback: &str,
     ) -> Option<Applied> {
         let slot = self.slot_at(item.page)?;
-        let parsed =
-            parse::annotation(&self.doc, &item.dict, item.page, self.shown_geometry(slot))?;
-        let mut annot = parsed.annot;
-        match &mut annot {
-            // What is only partly understood would be drawn differently from what was meant.
-            _ if parsed.access != Access::Full => return None,
-            Annot::Text(note) => {
-                if !self.fonts.contains_key(&note.font) {
-                    fallback.clone_into(&mut note.font);
+        let geometry = self.shown_geometry(slot);
+        let annot = if let Some(data) = &item.data {
+            data_annot(&self.doc, item, data, geometry)?
+        } else {
+            let parsed = parse::annotation(&self.doc, &item.dict, item.page, geometry)?;
+            let mut annot = parsed.annot;
+            match &mut annot {
+                // What is only partly understood would be drawn differently from what was meant.
+                _ if parsed.access != Access::Full => return None,
+                Annot::Text(note) => {
+                    if !self.fonts.contains_key(&note.font) {
+                        fallback.clone_into(&mut note.font);
+                    }
                 }
+                Annot::Note(note) => note.parent = parent,
+                Annot::Markup(_) | Annot::Shape(_) => {}
+                _ => return None,
             }
-            Annot::Note(note) => note.parent = parent,
-            Annot::Markup(_) | Annot::Shape(_) => {}
-            _ => return None,
-        }
+            annot
+        };
         let done = self.apply(None, Some(annot)).ok()?;
         let doc = &self.doc;
         let (author, modified) = parse::author_and_date(doc, &item.dict);

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use super::appearance::Font;
 use super::picture::EncodedImage;
 use super::shape::{Grab, HIT_SLOP, Point, drag_box};
+use super::stamp_form::StampForm;
 use super::text::TextRect;
 
 /// The shortest side a stamp can be made.
@@ -31,6 +32,8 @@ pub enum StampLook {
         /// PostScript name.
         font: String,
     },
+    /// An appearance that came from another document (XFDF, #135): written as a form of its own.
+    Form(Arc<StampForm>),
     /// The appearance the file has (its object): it is kept, and fitted into the box. A copy in
     /// the same file uses it too. `None` when it is not an object of its own.
     Kept(Option<(u32, u16)>),

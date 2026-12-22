@@ -535,6 +535,8 @@ fn only_new_annotations_get_the_author() {
 
 #[path = "callout_tests.rs"]
 mod callout_tests;
+#[path = "exchange_data_tests.rs"]
+mod exchange_data_tests;
 #[path = "exchange_tests.rs"]
 mod exchange_tests;
 #[path = "edit_measure_tests.rs"]

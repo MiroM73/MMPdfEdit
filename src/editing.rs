@@ -84,6 +84,7 @@ impl Cost for Step {
             Some(Annot::Stamp(stamp)) => {
                 let picture = match &stamp.look {
                     StampLook::Image(image) => image.bytes(),
+                    StampLook::Form(form) => form.bytes(),
                     _ => 0,
                 };
                 // Both values of a change hold the same picture.

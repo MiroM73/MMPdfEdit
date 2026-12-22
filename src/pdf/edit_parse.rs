@@ -34,7 +34,7 @@ pub(crate) const NO_ROTATE: i64 = 16;
 pub(crate) const NO_VIEW: i64 = 32;
 pub(crate) const READ_ONLY: i64 = 64;
 pub(crate) const LOCKED: i64 = 128;
-const LOCKED_CONTENTS: i64 = 512;
+pub(crate) const LOCKED_CONTENTS: i64 = 512;
 
 /// The object itself, following references. `None` for a dangling one.
 pub fn resolve<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a Object> {
@@ -100,7 +100,7 @@ pub(crate) fn text(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<Stri
 }
 
 /// A line break of a PDF string may be CR, LF or both.
-fn unix_lines(text: &str) -> String {
+pub(crate) fn unix_lines(text: &str) -> String {
     text.replace("\r\n", "\n").replace('\r', "\n")
 }
 
@@ -279,7 +279,7 @@ const OTHER_KINDS: [&[u8]; 3] = [b"Squiggly", b"Caret", b"Sound"];
 
 /// How far two coordinates of a quad may differ and still be on one straight line.
 const STRAIGHT: f32 = 0.5;
-const YELLOW: [u8; 3] = [255, 255, 0];
+pub(crate) const YELLOW: [u8; 3] = [255, 255, 0];
 const RED: [u8; 3] = [255, 0, 0];
 
 /// The lines of `/QuadPoints` and whether all of them are upright. Programs write the four
@@ -358,7 +358,7 @@ fn quad_dir(corners: [(f32, f32); 4]) -> TextDir {
 
 /// Where an annotation is drawn, in view coordinates. With NoRotate it does not turn with the
 /// page: it hangs upright from the top left corner of `/Rect` (what PDFium does, for every kind).
-fn shown_at(geometry: PageGeometry, rect: UserRect, flags: i64) -> TextRect {
+pub(crate) fn shown_at(geometry: PageGeometry, rect: UserRect, flags: i64) -> TextRect {
     if flags & NO_ROTATE == 0 {
         return geometry.rect_to_view(rect);
     }

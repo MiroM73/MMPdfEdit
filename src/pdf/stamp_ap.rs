@@ -16,16 +16,27 @@ use super::stamp::{
     FRAME, LABEL_SIZE, LINE_SIZE, Stamp, StampLook, boxed_in, normalised, same_angle, text_layout,
     turned_bounds,
 };
+use super::stamp_form::StampForm;
 use super::text::TextRect;
 
-/// The image objects written so far: a picture used twice is in the file once.
-pub type Images = HashMap<*const EncodedImage, ObjectId>;
+/// The image and form objects written so far: a picture used twice is in the file once.
+#[derive(Default)]
+pub struct Images {
+    pictures: HashMap<*const EncodedImage, ObjectId>,
+    forms: HashMap<*const StampForm, ObjectId>,
+}
+
+impl Images {
+    pub fn new() -> Self {
+        Self::default()
+    }
+}
 
 /// The value of `/Subj`.
 pub fn subject(stamp: &Stamp) -> &'static str {
     match stamp.look {
         StampLook::Image(_) => "Image",
-        StampLook::Text { .. } | StampLook::Kept(_) => "Stamp",
+        StampLook::Text { .. } | StampLook::Form(_) | StampLook::Kept(_) => "Stamp",
     }
 }
 
@@ -233,8 +244,18 @@ fn draw_upright(
     }
     match &stamp.look {
         StampLook::Kept(_) => return None,
+        // A form of another document is the whole appearance: it has its own box and matrix, and
+        // readers fit it to the rectangle.
+        StampLook::Form(form) => {
+            let id = *images
+                .forms
+                .entry(Arc::as_ptr(form))
+                .or_insert_with(|| form.add_to(doc));
+            return Some(id);
+        }
         StampLook::Image(image) => {
             let id = *images
+                .pictures
                 .entry(Arc::as_ptr(image))
                 .or_insert_with(|| image.add_to(doc));
             resources.set("XObject", dictionary! { "Im" => id });

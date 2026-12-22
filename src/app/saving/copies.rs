@@ -79,8 +79,12 @@ pub(super) fn start_cleaning(
                             .map_err(CopyFailure::Save);
                     }
                     CopyOutput::Xfdf | CopyOutput::Summary => {
-                        let data = comment_file(&bytes, password, output, &target)
+                        let (data, left_out) = comment_file(&bytes, password, output, &target)
                             .map_err(CopyFailure::Clean)?;
+                        if left_out > 0 {
+                            // Not the pages of the OCR: told before the answer (#135).
+                            let _ = tx.send(CopyEvent::DataLeftOut(left_out));
+                        }
                         return save::write(&target, &Content::Bytes(data), None)
                             .map(|_| 0)
                             .map_err(CopyFailure::Save);
@@ -187,6 +191,10 @@ impl App {
                 Some(CopyEvent::Done(result)) => {
                     done.push((self.saving.jobs.remove(at), result));
                 }
+                Some(CopyEvent::DataLeftOut(count)) => {
+                    let target = self.saving.jobs[at].target.clone();
+                    self.saving.data_left_out.insert(target, count);
+                }
                 Some(CopyEvent::Signed(count)) => {
                     let text = t!("copy.signed.text", count = count);
                     asks.push((at, "copy.signed.title", text));
@@ -232,6 +240,7 @@ impl App {
                 .as_ref()
                 .filter(|_| result.is_ok())
                 .map_or(AfterCopy::Nothing, |d| d.after);
+            let left_out = self.saving.data_left_out.remove(&job.target).unwrap_or(0);
             let split = job.derive.as_ref().is_some_and(|d| d.split.is_some());
             let optimised = job.derive.as_ref().and_then(|d| d.optimise.clone());
             let message = match result {
@@ -255,6 +264,11 @@ impl App {
                     )
                 }
                 Err(CopyFailure::NotSmaller) => t!("optimise.not_smaller"),
+                Ok(0) if left_out > 0 => t!(
+                    "copy.done_no_data",
+                    path = job.target.display(),
+                    count = left_out
+                ),
                 Ok(0) => t!("copy.done", path = job.target.display()),
                 Ok(skipped) => t!(
                     "copy.done_skipped",

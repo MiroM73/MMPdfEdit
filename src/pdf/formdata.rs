@@ -20,7 +20,7 @@ use super::edit_parse::{get, resolve, text};
 use super::form;
 
 /// A larger file is not read.
-pub const MAX_BYTES: u64 = super::xfdf::MAX_BYTES;
+pub const MAX_BYTES: u64 = 20 * 1024 * 1024;
 /// More fields than this are not read (or written).
 pub const MAX_FIELDS: usize = 50_000;
 /// How deep the names of fields are nested (the dots of `a.b.c`).

@@ -120,7 +120,9 @@ use write::{
     SkipWriter, attachment_dictionary, comment_dictionary, dictionary_of, markup_dictionary,
     note_dictionary, pdf_date, redact_dictionary, shape_dictionary, stamp_dictionary,
 };
-pub use xfdf_import::{Imported, comments_of, form_data_for_export, form_data_of};
+pub use xfdf_import::{
+    Imported, comments_of, comments_with_data, form_data_for_export, form_data_of,
+};
 
 /// What writing an annotation needs to know of its page.
 #[derive(Clone, Copy)]
