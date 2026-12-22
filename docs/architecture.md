@@ -1161,7 +1161,15 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   of the objects reachable from a page without crossing into the page tree, shared ones once per part.
 - **Merge** (`pdf/edit/merge.rs`): `Merger::add` takes pages with `Source::take` (one source in memory at a
   time), shifts the set behind the objects already taken and collects a new outline whose slots are page indexes
-  of the result; `finish` writes a flat `/Pages` root, catalog and outline. Insert Pages' limits apply (#145).
+  of the result; `finish` writes a flat `/Pages` root, catalog and outline and drops unreachable objects.
+- **What a merge carries** (#145, `merge_form.rs`): `Source::take_linked` shares the code of `take` (Insert, Replace and
+  Duplicate Pages pass no `Linker` and stay as they were). A page taken twice cuts the list into runs, each taken like a
+  source of its own, so no annotation is shared. `Copy::number` writes `Null` for any reference to a page, so a link's target is
+  resolved **before** copying (`LinkSlot`) and `/Dest` is set when the pages have their place. Widgets come with exactly the
+  field nodes above them (`/Kids` rebuilt, cycles cut); signed signature fields do not. `FormMerge` renames root
+  fields (`name_2`), joins `/DR` (equal resources shared, others renamed and `/DA` with them) and writes `/DA` / `/Q` of a
+  source onto its root fields. Labels: `labels::relabel` per run, a source without labels counts by position. Web
+  bookmarks keep title bytes, colour and style through a small `Document` given to `outline_io::write` as `prev`.
 - **Owner password of a source** (#166): lopdf tries the empty password first and then ignores the one given, and
   `permissions()` is the raw `/P`, so `Source::open` checks the password itself when the file forbids assembling:
   `security::password_guard` is a small document with only `/ID` and the re-encoded `/Encrypt`. The owner's password
@@ -2116,10 +2124,36 @@ For the user `docs/convert-to-word.md`.
   is taken in `opening.rs` by `word_text_received` (only for the page the job asked for) and does **not** enter the viewer's
   text cache (which keeps only a few pages). Layout of a page runs on the UI thread (milliseconds); `finish()` and the file
   write run on a thread. The command is `convert.word` (`can_export`: not for documents that forbid copying text).
+- **Pictures** (#193): `Request::PagePictures` → `pdf/pdfium_pictures.rs`: the walk of the dark pages (`pictures.rs`,
+  strips joined, clips applied), the pure rules `textflow_pictures::wanted` (no bullets, nothing that fills 80 % of the page, no
+  text over it: a scan with an OCR layer stays text), then `render_kept` draws each picture alone (at most 220 dpi and
+  4 Mpx). The window encodes a page on a thread before it asks for the next one (PNG, JPEG when under two thirds; 50 MB in
+  all). `arrange` cuts the region the picture overlaps at its centre, or the whole page when it lies across columns;
+  without pictures `reading_order` runs as before. A paragraph that goes on below a picture stays one paragraph. Repeated logos
+  in the margins go with the running lines. Writers in `textflow_write_pictures.rs`. `Config::word_pictures`, `--no-pictures`.
 - CLI: `Target::Word(WordFormat)`, `cliconvert::write_word`.
 - Tests: synthetic pages (columns row by row, heading over columns, indent, short last line, lists, hyphen, boxes without a
   space), the writers (the DOCX is read back with `update::unzip`), and `pdf/edit_textflow_tests.rs` – a real two-column
   PDF whose stream alternates the columns, read by PDFium.
+
+## Compare Documents (issue #124)
+
+For the user `docs/compare.md`.
+
+- **No page alignment:** the words of a whole document are one sequence (`compare.rs`, `Word::key`: line hyphen dropped, ligatures
+  written out; case and punctuation count). Text that reflows over a page break stays equal and an inserted page is one run of
+  added words. Headers, footers and page numbers would stand in the middle, so they are left out by default
+  (`textflow_edges::running_rects`, `Config::compare_leave_out_edges`).
+- `compare_diff.rs` (pure, on numbers): common ends off, anchors = runs of 4, then 1 words unique on both sides, longest
+  rising chain, gaps on an explicit stack; a gap without anchors goes to Myers with at most 1000 edits, beyond that it is one
+  edit. So unrelated documents cost a bounded time (2 × 250 000 words: under a second in a debug build).
+- After the diff: a pair that differs only in a hyphen at a line end is equal; a pure insertion / deletion **slides** to a page,
+  line or sentence start (else an inserted page takes the first word of the next one); whole pages become `PagesAdded` /
+  `PagesRemoved`; changes with at most 2 equal words between them are joined.
+- Window (`dialogs/compare.rs`): a thread reads both documents through `Engine::text` (no change of the worker protocol). The result
+  belongs to two (`DocId`, `edit.revision`) pairs: after an edit or a close the overlay goes and the list is greyed. The overlay
+  is painted in `viewport.rs` after `search::text_layer`, from marks indexed by page.
+- `compare_report.rs` (pure): HTML (escaped, no script) or text; off when a document forbids copying text.
 
 ## Optimise (issue #120)
 

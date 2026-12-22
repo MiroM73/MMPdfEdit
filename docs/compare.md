@@ -8,6 +8,7 @@ worksheet), lists the differences and shows them in colour on the pages of both.
 1. Open both documents. The active document is preset as the **Newer** one, the tab next to it as the **Older** one;
    change them in the two lists, *Swap* exchanges them, *Open file…* opens another file (it becomes the older one).
    The command is available with at least two tabs open.
+   Two files of the same name are told apart by their folder.
 2. Press *Compare*. The window waits until the changes made in both documents are settled, then reads the text of
    every page on a thread of its own (a progress bar counts the pages, *Cancel* stops it) and compares.
 3. The result shows a summary (`Changed: 3 · Pages added: 1`), notes and the list of the differences, one line each:
@@ -59,4 +60,4 @@ time of reading the pages from the engine) and the work can be cancelled at any 
 - Changes of formatting, pictures and the lines of tables are not seen; scans need OCR first.
 - A change that replaces words *and* adds whole pages is one *Changed* entry, not split into pages.
 - Running headers inside text that runs sideways or diagonally (watermarks) are not recognised.
-- The visual mode (an overlay of the rendered pages, for scans) and comments added to a copy are separate issues.
+- The visual mode (an overlay of the rendered pages, for scans) and comments added to a copy are separate issues (#201, #202).

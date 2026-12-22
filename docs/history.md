@@ -338,6 +338,10 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-22: **Remove an empty signature field** (#187): Protect → Sign Document… → *Remove Field*, undoable; nothing is offered in a document with a signature or certification. The review found signed files with unusual structures that were not recognised as signed (fixed, tests). Checked in the running program (remove, undo, redo, save) and in PDF-XChange Editor.
 - 2026-12-22: **Signing after the window was closed** (#189): the program says when the signed file was written after all. Tested with unit tests only (signing needs a certificate of the owner).
 - 2026-12-22: **Export to Word: headers, footers, page numbers, rotated text** (#196): running lines and page numbers are left out (option, `--keep-headers`), rotated text is a paragraph of its own, diagonal watermarks go.
+- 2026-12-22: **Batch #124, #145, #193** (three Sonnet workers after plans in `docs/issues/`): one UI check of the batch in the running program. New issues #201 – #203.
+- 2026-12-22: **Compare Documents** (#124): Review → Compare Documents… lists what changed in the text of two open documents and colours it on the pages of both; report as HTML or text. Checked in the running program with a 6-page contract and a copy with three edited sentences and an inserted page: exactly those four entries.
+- 2026-12-22: **Merge Files carries links, form fields, page labels and web bookmarks** (#145): fields of the same name in several files become `name_2`. Checked with two filled-in copies of a form (labels i, ii, 1, i, ii, 1, both values kept).
+- 2026-12-22: **Export to Word keeps the pictures** (#193): between the paragraphs where they are on the page, in DOCX, RTF and HTML; scans, backgrounds and repeated logos are left out, `--no-pictures`. Checked in Word (COM): DOCX and RTF open, the figure is between the same paragraphs.
 
 ## Open ideas
 

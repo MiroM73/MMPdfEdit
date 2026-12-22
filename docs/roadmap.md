@@ -31,7 +31,7 @@ commit with `Closes #N` (or `Refs #N` for a part of it). Pushing and releases: `
 | 1 | #123 | Form data: import / export (FDF, XFDF, CSV), reset, flatten | pure parsers / writers | no | done |
 | 2 | #122 | Create form fields and edit their properties | new AcroForm structure through the edit layer | yes – field tree, `/DR` fonts | open |
 | 3 | #78 | Common Acrobat formats and calculate scripts without a script engine (moved here from *Later*) | interpreter of the few standard scripts | yes | later → open when wanted |
-| 4 | #124 | Compare Documents | word diff with page alignment; visual mode for scans | yes – alignment, cost | open |
+| 4 | #124 | Compare Documents | diff of the whole text as one word sequence; visual mode → #201, comments in a copy → #202 | yes – alignment, cost | done |
 | 5 | #125 | Measure tools with a calibrated scale | `/Measure` annotations | no | done |
 
 ## Phase 13 – Reliability, distribution, maintenance
@@ -52,7 +52,7 @@ Moved here from phase 10 by the owner (2026-12-17): the program is built for one
 |-------|-------|------|----------|---------|--------|
 | 1 | #130 | Move a tab into its own window (detach / attach, Move to New Window) and New Window for the same document (from #114) | one process with several OS windows: per-window state in a `WindowState` (one instance first, no behaviour change), then Move to New Window, then drag out / in; keys per window; session per window | **yes – process model, step 1 estimate** | open |
 
-Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it), #145 (Merge carries links, form fields and page labels), #146 (Insert / Replace Pages ignore the permissions of the source file; done 2026-12-18), #166 (offer the owner password of such a source file; done).
+Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it), #145 (Merge carries links, form fields and page labels; done), #146 (Insert / Replace Pages ignore the permissions of the source file; done 2026-12-18), #166 (offer the owner password of such a source file; done).
 
 ## Small follow-ups (outside the phases)
 Done next to the large issues of the phases, where they do not touch the same files.
@@ -64,7 +64,7 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #136 | Comments: print the summary | open |
 | #143 | Duplicate Pages shares the page content | open |
 | #144 | Separately opened tool windows expose no controls to UI Automation | open |
-| #145 | Merge Files carries links, form fields and page labels | open |
+| #145 | Merge Files carries links, form fields and page labels | done |
 | #173 | Signatures: open the signed version, better comparison of revisions, time stamps (checking and adding) | open |
 | #184 | Sanitize: hidden layers and hidden text | open |
 | #186 | Sign: encrypted documents | open |
@@ -72,7 +72,7 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #188 | Sign: proper support of `/Lock` and FieldMDP | open |
 | #189 | Sign: closing the window while signing does not report the written file | done |
 | #190 | Sign: questions left open by the review | open |
-| #193 | Export to Word: pictures | open |
+| #193 | Export to Word: pictures | done |
 | #194 | Export to Word: bold, italic, fonts, colours, hyperlinks | done |
 | #195 | Export to Word: tables as Word tables | open |
 | #196 | Export to Word: running headers, footers, page numbers, rotated text | done |
@@ -80,6 +80,9 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #198 | Form data: export values in `/Opt` of buttons, `/NeedAppearances` when flattening | open |
 | #199 | Status bar says *Signed* for empty signature fields | open |
 | #200 | Measuring: snapping, ratio, XFDF, digit groups | open |
+| #201 | Compare Documents: visual mode for scans | open |
+| #202 | Compare Documents: a copy with the differences as comments | open |
+| #203 | Merge Files: layers, attachments, structure tree | open |
 
 ## Later / ideas
 Issues put aside:
