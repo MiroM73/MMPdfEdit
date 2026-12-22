@@ -360,6 +360,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-22: **Portable copy, export and import of settings** (#127): `portable.txt` next to the exe keeps everything in `data\`. Checked: no file in `%APPDATA%\MMPdfEdit` changed during the whole check; an import with one wrong value took the others, changed language and theme at once and kept a backup.
 - 2026-12-22: **Measuring: snapping, `1 : 100`, scale in XFDF, digit groups** (#200): checked with a drawing (300 pt between two corners = 105.8 mm by dragging near them, `37 987 183.9 mm²`).
 - 2026-12-22: **Duplicate Pages shares the content** (#143): a copy of a scanned page of 910 KB with a comment and a reply added 785 bytes. Known: the comments of a page turned in the session are view-only on its copy too, as on the page itself.
+- 2026-12-22: **release v0.16.1**: #64, #27, #200, #127, #143.
 
 ## Open ideas
 
