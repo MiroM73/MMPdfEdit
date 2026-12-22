@@ -353,6 +353,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-22: **Export to Word: tables** (#195): ruled tables (also merged cells) and clear tables without rules become Word, RTF and HTML tables. Checked in Word (COM) with a page of both kinds beside a two-column article; no table was found in eight documents without one.
 - 2026-12-22: **Print Summary…** (#136): the comments of the document as A4 pages in the Print window. Checked by printing into a PDF. Measurements are named in the summary.
 - 2026-12-22: **Edit Form** (#122): form fields of six kinds are drawn, moved, resized, copied, aligned and put into a tab order, their properties changed; one step of Undo each. An independent review of the engine proved 3 serious and several smaller faults (undo of a delete on a turned page, values of a file lost by a move), all fixed with tests. Checked in the running program (which found that a text field needed a chosen font) and in PDF-XChange Editor: filled and saved there, read here again.
+- 2026-12-22: **release v0.16.0**: #122, #136, #195 (phase 12 finished).
 
 ## Open ideas
 
