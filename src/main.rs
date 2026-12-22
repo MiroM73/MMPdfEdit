@@ -20,6 +20,7 @@ mod compare_visual_model;
 mod compare_visual_pages;
 #[cfg(test)]
 mod compare_visual_synth;
+mod compare_visual_tiles;
 mod config;
 mod console;
 mod cropbox;

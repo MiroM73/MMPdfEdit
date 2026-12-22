@@ -1,11 +1,12 @@
 //! Compare Documents, visual mode (#201), part 3: the differences of two registered page pictures.
 //! Ink of one page with no ink of the other within a small distance (a line that is a bit lighter or
 //! a pixel off is no difference), blocks whose mean darkness differs (a photo changed without
-//! edges), specks dropped, the rest joined into boxes: a changed paragraph is one box. Pure. All
+//! edges), tiles with other letters (`compare_visual_tiles.rs`), specks dropped, the rest joined into boxes: a changed paragraph is one box. Pure. All
 //! distances are in millimetres and turned into pixels with the resolution of the pictures.
 
 use crate::compare::Kind;
 use crate::compare_visual_align::{Affine, Grey, warp};
+use crate::compare_visual_tiles::{middle, other_shapes, whole};
 
 /// Ink: darker than `INK` is ink, darker than `WEAK` still counts as ink of the other picture
 /// (levels of the stretched darkness 0..255, so the brightness of a scan does not matter).
@@ -20,6 +21,8 @@ const SPECK_MM2: f32 = 1.0;
 const BLOCK_MM: f32 = 2.0;
 const BLOCK_DIFF: i32 = 56;
 const BLOCK_MIN: usize = 6;
+/// This part of the ink of a tile must have ink of the other page at its place to have stayed.
+const STAYED: f32 = 0.95;
 /// Differences closer than this are one box (mm): across lines and along a line (about two equal
 /// words between two changes, as in the text mode).
 const JOIN_Y_MM: f32 = 6.0;
@@ -179,6 +182,7 @@ pub fn differences(a: &Grey, b: &Grey, to_b: &Affine, dpi: f32) -> Vec<Found> {
         diff[i] = (only_a[i] * A_ONLY) | (only_b[i] * B_ONLY);
     }
     block_differences(a, &bw, dpi, &mut diff);
+    shape_differences(a, &bw, dpi, &mut diff);
     clear_borders(a, &bw, &mut diff);
     let ink = a.px.iter().chain(&bw.px).filter(|&&v| v >= INK).count();
     let turned = runs_vertically(a);
@@ -212,6 +216,43 @@ fn runs_vertically(a: &Grey) -> bool {
 
 fn threshold(g: &Grey, level: u8) -> Vec<u8> {
     g.px.iter().map(|&v| (v >= level) as u8).collect()
+}
+
+/// Other letters in the same place: marks the ink of both pages there, or of one when it is only
+/// drawn over what stayed (a stamp on a text).
+fn shape_differences(a: &Grey, b: &Grey, dpi: f32, diff: &mut [u8]) {
+    let (w, h) = (a.w, a.h);
+    let r = px(RADIUS_MM / 2.0, dpi);
+    let near_a = dilate(&threshold(a, WEAK), w, h, r, r);
+    let near_b = dilate(&threshold(b, WEAK), w, h, r, r);
+    // Nearly all ink of `g` in the tile has ink of the other page at its place.
+    let stayed = |g: &Grey, near: &[u8], [x0, y0, x1, y1]: [usize; 4]| {
+        let (mut ink, mut found) = (0u32, 0u32);
+        for y in y0..y1 {
+            for i in y * w + x0..y * w + x1 {
+                if g.px[i] >= INK {
+                    ink += 1;
+                    found += u32::from(near[i]);
+                }
+            }
+        }
+        found as f32 >= STAYED * ink as f32
+    };
+    for tile in other_shapes(a, b) {
+        let area = whole(tile);
+        let (old, new) = (stayed(a, &near_b, area), stayed(b, &near_a, area));
+        let [x0, y0, x1, y1] = middle(tile);
+        for y in y0..y1 {
+            for i in y * w + x0..y * w + x1 {
+                if a.px[i] >= INK && (!old || new) {
+                    diff[i] |= A_BLOCK;
+                }
+                if b.px[i] >= INK && (!new || old) {
+                    diff[i] |= B_BLOCK;
+                }
+            }
+        }
+    }
 }
 
 /// Blocks whose mean darkness differs much (a picture changed without edges): marks their pixels.

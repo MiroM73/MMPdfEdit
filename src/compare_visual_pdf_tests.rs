@@ -10,7 +10,7 @@ use crate::compare::{CompareError, Comparison, Kind, Side};
 use crate::compare_comments::{annotations, write_copy};
 use crate::compare_visual::compare_visual;
 use crate::compare_visual_align::Grey;
-use crate::compare_visual_synth::{Edit, Scan, page, scan};
+use crate::compare_visual_synth::{Edit, Rng, Scan, page, scan};
 use crate::pdf::annot::Annot;
 use crate::pdf::edit::EditSession;
 use crate::pdf::edit::redact_marks_tests::text_file;
@@ -307,4 +307,79 @@ fn dump_text_case() {
     let boxes: Vec<[f32; 4]> = found.iter().map(|f| f.older).collect();
     dump_boxes(&a, &boxes, "text-older");
     dump_boxes(&b, &boxes, "text-newer");
+}
+
+/// A page of six paragraphs of five lines of real letters; paragraph `other` has other words in
+/// the same lines, and `sum` is a number in the last line.
+fn letter(seed: u64, other: Option<usize>, sum: &str) -> String {
+    let words = [
+        "the", "contract", "supplier", "shall", "deliver", "goods", "within", "thirty", "days",
+        "after", "written", "order", "unless", "parties", "agree", "payment", "is", "due", "upon",
+        "receipt", "of", "invoice", "and", "any", "delay", "carries", "interest", "law",
+    ];
+    let mut out = String::from("BT /F1 11 Tf 13 TL 50 720 Td\n");
+    for k in 0..6 {
+        let own = if other == Some(k) { 777 } else { 0 };
+        let mut rng = Rng::new(seed * 100 + k as u64 + own);
+        for line in 0..5 {
+            let mut text = String::new();
+            while text.len() < 64 {
+                text.push_str(words[rng.below(words.len())]);
+                text.push(' ');
+            }
+            if k == 5 && line == 4 {
+                text = format!("the parties agree upon the sum of {sum} euro without tax");
+            }
+            out.push_str(&format!("({}) Tj T*\n", text.trim_end()));
+        }
+        out.push_str("T*\n");
+    }
+    out.push_str("ET");
+    out
+}
+
+/// Words made of real letters: strokes of other words lie near each other everywhere, which pages
+/// of blocks do not show (a replaced paragraph was once seen as three specks).
+#[test]
+fn a_paragraph_of_real_letters_is_found_whole_and_unchanged_scans_are_alike() {
+    let _lock = lock_engine();
+    let Some(s) = setup() else { return };
+    let size = (600.0, 800.0);
+    let (w, h) = (833u32, 1111u32);
+    let cancel = CancelToken::default();
+    let drawn = |text: String| {
+        let doc = s
+            .engine
+            .open(Arc::new(digital(&[text], 0)), None, &cancel)
+            .unwrap();
+        let tile = crate::pdf::Tile { x: 0, y: 0, w, h };
+        let b = doc.render(0, (w, h), tile, &cancel).unwrap();
+        Grey::from_rgba(w as usize, h as usize, &b.rgba)
+    };
+    let scanned =
+        |page: &Grey, seed: u64| image_pdf(&[&scan(page, &Scan::random(seed), seed + 500)], size);
+    for seed in 1..=5u64 {
+        let plain = drawn(letter(seed, None, "1300"));
+        let first = scanned(&plain, seed * 3);
+        let same = compare_files(&s, &first, &scanned(&plain, seed * 3 + 1), size).unwrap();
+        assert!(same.changes.is_empty(), "seed {seed}: {:?}", same.visual);
+
+        let changed = drawn(letter(seed, Some(2), "1300"));
+        let c = compare_files(&s, &first, &scanned(&changed, seed * 3 + 2), size).unwrap();
+        assert_eq!(kinds(&c), [Kind::Changed], "seed {seed}: {:?}", c.visual);
+        let (_, r) = c.place_at(0, Side::Older).unwrap();
+        // Five lines of 64 letters of 6.6 pt; the scan moved them by up to a few millimetres.
+        let (wide, high) = (r.x1 - r.x0, r.y1 - r.y0);
+        assert!(wide > 390.0 && wide < 480.0, "seed {seed}: {r:?}");
+        assert!(high > 55.0 && high < 90.0, "seed {seed}: {r:?}");
+        let middle = (r.y0 + r.y1) / 2.0;
+        assert!((middle - 262.0).abs() < 25.0, "seed {seed}: {r:?}");
+
+        // One number: a small place in the last paragraph.
+        let number = drawn(letter(seed, None, "8650"));
+        let c = compare_files(&s, &first, &scanned(&number, seed * 3 + 2), size).unwrap();
+        assert_eq!(c.changes.len(), 1, "seed {seed}: {:?}", c.visual);
+        let (_, r) = c.place_at(0, Side::Older).unwrap();
+        assert!(r.x1 - r.x0 < 60.0 && r.y0 > 480.0, "seed {seed}: {r:?}");
+    }
 }

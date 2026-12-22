@@ -340,6 +340,28 @@ fn skew_of(dark: &Grey) -> f32 {
     })
 }
 
+/// The smallest turn (degrees) worth taking out of a page before its fingerprint is made.
+const LEAST_TURN: f32 = 0.2;
+
+/// The page with its lines of text level, at half the size (grey, paper white): two scans of a
+/// sheet are never put on the glass at the same angle, and a turned page has another fingerprint.
+pub fn levelled_half(grey: &Grey) -> Grey {
+    let dark = darkness(grey);
+    let angle = skew_of(&dark);
+    if angle.abs() < LEAST_TURN {
+        return half(grey);
+    }
+    let (cx, cy) = (dark.w as f64 / 2.0, dark.h as f64 / 2.0);
+    let mut level = warp(
+        &dark,
+        &Affine::turn(f64::from(angle), cx, cy),
+        dark.w,
+        dark.h,
+    );
+    level.px.iter_mut().for_each(|v| *v = 255 - *v);
+    half(&level)
+}
+
 /// The least-squares affine map taking the points `(x, y)` to `(u, v)`.
 /// A point and where it goes: `(x, y, u, v)`.
 type Pair = (f64, f64, f64, f64);

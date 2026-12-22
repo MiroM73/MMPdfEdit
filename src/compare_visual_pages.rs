@@ -12,8 +12,9 @@ use crate::compare_visual_diff::{blank_borders, drop_small};
 pub const SIG: usize = 64;
 /// The side of the box that is taken out of the map (the large structure).
 const WIDE: usize = 15;
-/// Ink at this level of the stretched darkness counts for blank / sparse.
-const INK: u8 = 110;
+/// Ink at this level of the stretched darkness counts for blank / sparse. Low: letters of small text
+/// are only grey in a thumbnail, and a page of them is not a sparse one.
+const INK: u8 = 60;
 /// A thumbnail with fewer ink pixels is blank; with less than this part of ink it is sparse (a page
 /// number, a stamp): two sparse pages are alike.
 const BLANK_PIXELS: usize = 3;

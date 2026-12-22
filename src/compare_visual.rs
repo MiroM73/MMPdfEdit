@@ -6,7 +6,7 @@
 //! (the engine in the program, drawn pages in the tests).
 
 use crate::compare::{Change, CompareError, Comparison, DocWords, Kind, Visual};
-use crate::compare_visual_align::{Grey, darkness, register};
+use crate::compare_visual_align::{Grey, darkness, levelled_half, register};
 use crate::compare_visual_diff::{Found, differences};
 use crate::compare_visual_pages::{Fingerprint, Op, align, fingerprint, remove_common};
 use crate::pdf::text::TextRect;
@@ -15,8 +15,8 @@ use crate::pdf::text::TextRect;
 pub const DPI: f32 = 100.0;
 /// A picture has at most this many pixels: a large sheet is compared at a lower resolution.
 const MAX_PIXELS: f64 = 4_000_000.0;
-/// The long side of the small picture a fingerprint is made of.
-const THUMB_SIDE: f32 = 256.0;
+/// The long side of the small picture a fingerprint is made of (levelled and halved first).
+const THUMB_SIDE: f32 = 512.0;
 /// Which part of the progress the fingerprints take; the pairs take the rest.
 const FINGERPRINT_SHARE: f32 = 0.3;
 
@@ -100,7 +100,7 @@ pub fn compare_visual(
             let long = size.0.max(size.1).max(1.0);
             let (w, h) = picture_size(*size, THUMB_SIDE / long * 72.0);
             match pictures(side, page, w, h) {
-                Some(grey) => prints[side].push(fingerprint(&grey)),
+                Some(grey) => prints[side].push(fingerprint(&levelled_half(&grey))),
                 None => {
                     failed[side][page] = true;
                     prints[side].push(Fingerprint::blank());
