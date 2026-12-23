@@ -81,7 +81,7 @@ impl App {
             if let Some(doc) = tab.doc.as_mut()
                 && (index != active || !active_tool)
             {
-                doc.edit.finish_typing();
+                doc.edit.end_typing();
                 doc.edit.deselect();
             }
         }

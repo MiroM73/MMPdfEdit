@@ -442,6 +442,8 @@ fn a_held_arrow_is_shown_live_and_is_one_step_when_let_go() {
     let (mut edit, mut session, a) = one_text();
     for _ in 0..3 {
         edit.form_nudge((1.0, 0.0), true, &PAGES);
+        // The typewriter ends the typing in every frame; the move goes on.
+        edit.end_typing();
     }
     // Held without a repeat in the frame: nothing happens.
     edit.form_nudge((0.0, 0.0), true, &PAGES);

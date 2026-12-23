@@ -416,6 +416,12 @@ impl DocEdit {
         // Fields being moved by the arrow keys are settled here too: whatever finishes the typing
         // (undo, save, closing, another change) sees them where they are shown.
         self.finish_form_nudge();
+        self.end_typing();
+    }
+
+    /// The typing alone. The typewriter asks for this in every frame while its tool is not chosen, so
+    /// it must leave a move by the arrow keys alone: a held key would become many steps.
+    pub fn end_typing(&mut self) {
         if !matches!(self.active, Active::Typing(_)) {
             return;
         }
