@@ -74,16 +74,35 @@ See [command-line.md](command-line.md).
   rows and cells, merged cells where inner rules are missing (`gridSpan` / `vMerge`, `colspan` / `rowspan`), borders as
   drawn, a header row (repeated on every page in Word) when the first row is bold throughout and the others are not,
   widths fitted to the text width. A single box around text is no table. Tables **without rules** are recognised only
-  when it is safe: at least three rows of two or more short cells (one line each) whose columns line up at the left,
+  when it is safe: at least three rows of two or more short cells whose columns line up at the left,
   the right or the centre. Body text in columns, lists with bullets, and contents pages (dot leaders, or titles with
   ascending page numbers) stay as they were. Multi-line cells are joined like paragraphs. There is no option: tables are
   always looked for.
+  - **Horizontal rules only** (#204): two or more rules of the same length (at least 100 pt), such as a line under the
+    header and one at the end, or top, header and bottom line. The header stands between the first two rules (at most
+    three lines) or just above the first one, its cells are at most 40 letters; at least two rows follow. The other
+    cells may be long or have several lines. Two or more columns of running text are only accepted when a rule parts
+    every row, so an article between the rules under a page header and above a footer stays an article.
+  - **Cells of several lines without any rule** (#204): three columns or more, the rows parted by a larger gap or each
+    starting in the first column; with two columns a larger gap between all rows and a bold header row are needed.
+    The first column must hold short text, and at least three rows are needed.
+  - **Over a page break** (#204): a table that ends a page and one that begins the next page (after running headers,
+    footers and page numbers are left out) with the same columns become one table, also over more pages. A header row
+    repeated on the next page is left out when every cell has the same text; a part that starts with another header
+    stays a table of its own. A row divided by the page break stays two rows. With the running lines kept
+    (`--keep-headers`) they stand between the parts, which then stay apart.
+  - **Turned text** (#204): a table written sideways (a landscape table on a portrait page, a rotated page) is found
+    in the same way and written upright.
 - **Scans:** the text layer made by **Convert → OCR…** is read like any other text. Pages without any text are left out and
   the program says how many; a scan that was not recognised gives the message to run OCR first.
 
 ## What is not
 
-Text wrapped around a picture, underline and strike-through; tables on a page that is rotated (its text is read turned), tables that go on over a page break (they stay two tables), cells with several columns of text inside, and tables without rules whose rows have several lines; headers
+Text wrapped around a picture, underline and strike-through; cells with several columns of text inside; a table with
+horizontal rules only that has no header or a heading over several columns; a table without any rule whose first
+column wraps or holds long text; a part of a table on the next page that is too short to be recognised by itself (one
+row of a ruled table, two rows of a table without rules), and a header repeated there that is neither bold nor marked
+by a rule (it stays as a row); headers
 and footers are left out, not written into the header and footer parts of Word. These are the ideas for later
 versions. Pages are told by their text only: a header that differs on every page (a changing chapter title next to a
 fixed text on the same row) stays.

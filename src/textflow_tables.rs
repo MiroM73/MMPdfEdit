@@ -18,7 +18,8 @@ pub struct Table {
     pub rows: Vec<Vec<Cell>>,
     /// The width of each column of the grid in points (the writers fit them to the text width).
     pub widths: Vec<f32>,
-    /// The first row is a header: it is bold throughout and the other rows are not.
+    /// The first row is a header: it is bold throughout and the other rows are not, or a rule
+    /// separates it in a table with horizontal rules only.
     pub header: bool,
     /// The table was drawn with rules.
     pub borders: bool,
@@ -49,18 +50,31 @@ pub(crate) struct RawTable {
     pub rows: Vec<Vec<RawCell>>,
     pub widths: Vec<f32>,
     pub borders: bool,
+    /// The columns from left to right (in the frame of the text): the grid lines, or the extents
+    /// of the text.
+    pub columns: Vec<(f32, f32)>,
+    /// A horizontal rule separates the first row as a header.
+    pub header_by_rule: bool,
+    /// The text of the table runs another way than to the right.
+    pub turned: bool,
 }
 
 impl RawTable {
-    /// The cells' lines become paragraphs; the first row is a header when it is bold throughout.
+    /// The first row is a header: separated by a rule, or bold throughout (and not all rows are).
+    pub fn is_header(&self) -> bool {
+        self.rows.len() >= 2
+            && (self.header_by_rule || {
+                let bold = |row: &[RawCell]| {
+                    let lines: Vec<&Line> = row.iter().flat_map(|c| &c.lines).collect();
+                    !lines.is_empty() && lines.iter().all(|l| l.bold)
+                };
+                bold(&self.rows[0]) && !self.rows[1..].iter().all(|r| bold(r))
+            })
+    }
+
+    /// The cells' lines become paragraphs.
     pub fn into_table(self) -> Table {
-        let header = self.rows.len() >= 2 && {
-            let bold = |row: &[RawCell]| {
-                let lines: Vec<&Line> = row.iter().flat_map(|c| &c.lines).collect();
-                !lines.is_empty() && lines.iter().all(|l| l.bold)
-            };
-            bold(&self.rows[0]) && !self.rows[1..].iter().all(|r| bold(r))
-        };
+        let header = self.is_header();
         Table {
             rows: self
                 .rows
@@ -149,10 +163,10 @@ const MAX_CELLS: usize = 4000;
 
 /// A straight rule: its position across and its extent along.
 #[derive(Clone, Copy, Debug)]
-struct Seg {
-    pos: f32,
-    a: f32,
-    b: f32,
+pub(crate) struct Seg {
+    pub pos: f32,
+    pub a: f32,
+    pub b: f32,
 }
 
 /// A vertical rule inside a table: lines of text are cut at it, so the cells do not run together
@@ -167,7 +181,7 @@ pub(crate) struct Barrier {
 /// The grid of a table drawn with rules.
 #[derive(Clone, Debug)]
 pub(crate) struct Grid {
-    rect: TextRect,
+    pub rect: TextRect,
     /// The x of the vertical grid lines and the y of the horizontal ones.
     xs: Vec<f32>,
     ys: Vec<f32>,
@@ -210,7 +224,7 @@ fn merge(mut segs: Vec<Seg>) -> Vec<Seg> {
 }
 
 /// The horizontal and the vertical rules among the thin rectangles.
-fn split_rules(rules: &[TextRect]) -> (Vec<Seg>, Vec<Seg>) {
+pub(crate) fn split_rules(rules: &[TextRect]) -> (Vec<Seg>, Vec<Seg>) {
     let (mut h, mut v) = (Vec::new(), Vec::new());
     for r in rules {
         let (w, t) = (r.x1 - r.x0, r.y1 - r.y0);
@@ -478,6 +492,9 @@ fn raw_table(grid: &Grid, found: Vec<(usize, Line)>) -> RawTable {
         rows: out,
         widths: grid.xs.windows(2).map(|w| w[1] - w[0]).collect(),
         borders: true,
+        columns: grid.xs.windows(2).map(|w| (w[0], w[1])).collect(),
+        header_by_rule: false,
+        turned: false,
     }
 }
 

@@ -302,8 +302,9 @@ fn running_headers_still_go_and_every_page_keeps_its_table() {
         b.add_page_ruled(&s.page, &[], Some((300.0, 400.0)), &s.rules);
     }
     let flow = b.finish();
-    // Three tables, no header and no page number; a table is never joined over a page break.
-    assert_eq!(flow.tables.len(), 3, "{:?}", flow.blocks);
+    // No header of the page and no page number; the three parts are one table (#204).
+    assert_eq!(flow.tables.len(), 1, "{:?}", flow.blocks);
+    assert_eq!(flow.tables[0].rows.len(), 7);
     assert!(
         flow.blocks.iter().all(|b| matches!(b.kind, Kind::Table(_))),
         "{:?}",
@@ -568,3 +569,6 @@ fn a_wide_table_is_fitted_to_the_text_width() {
         .sum();
     assert!(total <= (crate::textflow_write_pictures::AREA_WIDTH * 20.0) as i64 + 3);
 }
+
+#[path = "textflow_tables_more_tests.rs"]
+mod more;

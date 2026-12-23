@@ -10,7 +10,7 @@ use crate::textflow::{Line, marker_len, median};
 use crate::textflow_tables::{RawCell, RawTable};
 
 /// At least this many rows of a table without rules.
-const MIN_ROWS: usize = 3;
+pub(crate) const MIN_ROWS: usize = 3;
 /// A cell is at most this long (letters) on the median.
 const MAX_MEDIAN_CHARS: usize = 28;
 /// A cell longer than this is a sentence.
@@ -18,27 +18,27 @@ const LONG_CELL: usize = 40;
 /// At most this share of the cells may be long.
 const MAX_LONG_SHARE: f32 = 0.2;
 /// Rows are one table when the distance of their centres is under this many line heights.
-const MAX_PITCH: f32 = 2.5;
+pub(crate) const MAX_PITCH: f32 = 2.5;
 /// A column of a body text: this share of the consecutive cells go on a sentence.
 const MAX_RUN_ON: f32 = 0.3;
 
 /// One row of pieces of text.
-struct Row {
+pub(crate) struct Row {
     /// Indices into the lines, left to right.
-    pieces: Vec<usize>,
-    y0: f32,
-    y1: f32,
-    size: f32,
+    pub pieces: Vec<usize>,
+    pub y0: f32,
+    pub y1: f32,
+    pub size: f32,
 }
 
 impl Row {
-    fn centre(&self) -> f32 {
+    pub(crate) fn centre(&self) -> f32 {
         (self.y0 + self.y1) / 2.0
     }
 }
 
 /// The lines that lie on the same row.
-fn rows_of(lines: &[Line]) -> Vec<Row> {
+pub(crate) fn rows_of(lines: &[Line]) -> Vec<Row> {
     let mut order: Vec<usize> = (0..lines.len()).collect();
     order.sort_by(|&a, &b| {
         lines[a]
@@ -84,7 +84,7 @@ struct Found {
 
 /// The columns of the rows: x ranges that some piece covers, with a gap of free space between
 /// them in every row.
-fn columns_of(rows: &[Row], lines: &[Line]) -> Vec<(f32, f32)> {
+pub(crate) fn columns_of(rows: &[Row], lines: &[Line]) -> Vec<(f32, f32)> {
     let size = {
         let mut s: Vec<f32> = rows.iter().map(|r| r.size).collect();
         median(&mut s)
@@ -110,7 +110,7 @@ fn columns_of(rows: &[Row], lines: &[Line]) -> Vec<(f32, f32)> {
 }
 
 /// The column of a piece.
-fn column_of(columns: &[(f32, f32)], line: &Line) -> usize {
+pub(crate) fn column_of(columns: &[(f32, f32)], line: &Line) -> usize {
     let cx = (line.rect.x0 + line.rect.x1) / 2.0;
     columns
         .iter()
@@ -119,7 +119,7 @@ fn column_of(columns: &[(f32, f32)], line: &Line) -> usize {
 }
 
 /// The most common value of the anchors (within `tol`) as a share of all.
-fn best_alignment(values: &[f32], tol: f32) -> f32 {
+pub(crate) fn best_alignment(values: &[f32], tol: f32) -> f32 {
     let mut sorted = values.to_vec();
     sorted.sort_by(f32::total_cmp);
     let mut best = 0;
@@ -148,13 +148,13 @@ fn fill_share(col: &[&Line]) -> f32 {
 }
 
 /// Only a bullet or a number such as `•`, `3.` or `b)`.
-fn is_marker(text: &str) -> bool {
+pub(crate) fn is_marker(text: &str) -> bool {
     let t = text.trim();
     !t.is_empty() && t.chars().count() <= 4 && marker_len(&format!("{t} x")).is_some()
 }
 
 /// A page number or a Roman numeral.
-fn page_number(text: &str) -> Option<u32> {
+pub(crate) fn page_number(text: &str) -> Option<u32> {
     let t = text.trim();
     if t.len() <= 4 && !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit()) {
         return t.parse().ok();
@@ -163,7 +163,7 @@ fn page_number(text: &str) -> Option<u32> {
 }
 
 /// Dots that lead the eye from a title to its page.
-fn has_leader(text: &str) -> bool {
+pub(crate) fn has_leader(text: &str) -> bool {
     text.contains("....") || text.contains("…") || text.contains(". . .") || text.contains("· ·")
 }
 
@@ -396,6 +396,9 @@ pub(crate) fn aligned_tables(lines: Vec<Line>) -> (Vec<Line>, Vec<RawTable>) {
             rows: cells,
             widths,
             borders: false,
+            columns: f.columns,
+            header_by_rule: false,
+            turned: false,
         });
     }
     (lines.into_iter().flatten().collect(), tables)

@@ -30,8 +30,9 @@ use crate::textflow_runs::{
     collapse_spaces, drop_prefix, normalize, plain_text, push_part, push_run, push_sep,
 };
 pub use crate::textflow_tables::Table;
-use crate::textflow_tables::{Barrier, RawTable, barriers, ruled_grids, ruled_tables};
-use crate::textflow_tables_aligned::aligned_tables;
+use crate::textflow_tables::{Barrier, RawTable};
+use crate::textflow_tables_join::FlowTables;
+use crate::textflow_tables_page::tables_of_dir;
 
 /// A line on the page: its text without the line break and the box of its letters.
 #[derive(Clone, Debug, PartialEq)]
@@ -117,6 +118,17 @@ enum Item {
     Table(usize, f32),
 }
 
+impl Item {
+    /// Where it starts on the page.
+    fn top(&self) -> f32 {
+        match self {
+            Item::Region(r) => r[0].rect.y0,
+            Item::Turned(g) => g.top,
+            Item::Picture(_, top) | Item::Table(_, top) => *top,
+        }
+    }
+}
+
 /// Collects the pages one after the other (the size of the body text is the one of the whole
 /// document, so a page with a few big letters does not make them the body). Running headers
 /// and footers can only be told when all pages are known, so the lines are kept until
@@ -187,25 +199,19 @@ impl FlowBuilder {
         rules: &[TextRect],
     ) {
         let links = web_links(links);
-        let grids = ruled_grids(rules);
-        let lines = lines_of_dir(page, &links, TextDir::Right, &barriers(&grids));
-        let (lines, mut tables) = ruled_tables(&grids, lines);
-        let (lines, aligned) = aligned_tables(lines);
-        tables.extend(aligned);
-        self.tables.push(tables);
+        let (lines, mut tables) = tables_of_dir(page, &links, TextDir::Right, rules);
         let mut turned = Vec::new();
         for dir in [TextDir::Down, TextDir::Up, TextDir::Left] {
             if page.chars.iter().any(|c| c.dir == dir) {
-                turned.extend(
-                    lines_of_dir(page, &links, dir, &[])
-                        .into_iter()
-                        .map(|l| (dir, l)),
-                );
+                let (lines, found) = tables_of_dir(page, &links, dir, rules);
+                turned.extend(lines.into_iter().map(|l| (dir, l)));
+                tables.extend(found);
             }
         }
-        if lines.is_empty() && turned.is_empty() {
+        if lines.is_empty() && turned.is_empty() && tables.is_empty() {
             self.empty_pages += 1;
         }
+        self.tables.push(tables);
         // An empty page is kept: the numbers of the pages are compared with their positions.
         self.pages.push(PageData {
             lines,
@@ -260,10 +266,11 @@ impl FlowBuilder {
         let mut pages: Vec<Vec<Item>> = Vec::with_capacity(self.pages.len());
         let (media, placed) = std::mem::take(&mut self.pictures).into_parts();
         let mut pictures: Vec<FlowPicture> = Vec::new();
-        let mut tables: Vec<Table> = Vec::new();
-        // The text of the tables counts for the family and the weight of the document, but not
-        // for the size of the body text (small print in a table is no body).
-        let mut table_text: Vec<Region> = Vec::new();
+        // The tables, and the one that ends the page before (it may go on, #204). Their text
+        // counts for the family and the weight of the document, but not for the size of the body
+        // text (small print in a table is no body).
+        let mut tables = FlowTables::default();
+        let mut open: Option<usize> = None;
         for (n, page) in self.pages.iter_mut().enumerate() {
             let lines = std::mem::take(&mut page.lines);
             let here = placed.get(n).map_or(&[][..], Vec::as_slice);
@@ -275,6 +282,13 @@ impl FlowBuilder {
                 .into_iter()
                 .map(Some)
                 .collect();
+            // The tables of turned text are placed like the turned paragraphs.
+            let turned_tables: Vec<RawTable> = raw
+                .iter_mut()
+                .filter(|t| t.as_ref().is_some_and(|t| t.turned))
+                .filter_map(Option::take)
+                .collect();
+            raw.retain(Option::is_some);
             let mut items: Vec<Item> = if here.is_empty() && raw.is_empty() {
                 if lines.is_empty() {
                     Vec::new()
@@ -299,31 +313,45 @@ impl FlowBuilder {
                         Piece::Picture(i) => {
                             let t = raw.get_mut(i - here.len())?.take()?;
                             let top = t.rect.y0;
-                            table_text.push(
-                                t.rows
-                                    .iter()
-                                    .flatten()
-                                    .flat_map(|c| c.lines.iter().cloned())
-                                    .collect(),
-                            );
-                            tables.push(t.into_table());
-                            Some(Item::Table(tables.len() - 1, top))
+                            Some(Item::Table(tables.add(t), top))
                         }
                     })
                     .collect()
             };
-            // A turned group goes after the regions that start above it.
-            for group in turned_groups(page) {
+            // Turned paragraphs and tables go after the regions that start above them.
+            let mut turned: Vec<Item> = turned_groups(page).into_iter().map(Item::Turned).collect();
+            for t in turned_tables {
+                let top = t.rect.y0;
+                turned.push(Item::Table(tables.add(t), top));
+            }
+            turned.sort_by(|a, b| a.top().total_cmp(&b.top()));
+            for item in turned {
                 let at = items
                     .iter()
-                    .rposition(|it| match it {
-                        Item::Region(r) => r[0].rect.y0 <= group.top,
-                        Item::Turned(g) => g.top <= group.top,
-                        Item::Picture(_, top) | Item::Table(_, top) => *top <= group.top,
-                    })
+                    .rposition(|it| it.top() <= item.top())
                     .map_or(0, |i| i + 1);
-                items.insert(at, Item::Turned(group));
+                items.insert(at, item);
             }
+            let mut goes_on = None;
+            if let (Some(a), Some(&Item::Table(b, _))) = (open, items.first())
+                && tables.go_on(a, b)
+            {
+                goes_on = Some(a);
+                items.remove(0);
+                for item in &mut items {
+                    if let Item::Table(at, _) = item
+                        && *at > b
+                    {
+                        *at -= 1;
+                    }
+                }
+            }
+            open = match items.last() {
+                Some(&Item::Table(at, _)) => Some(at),
+                Some(_) => None,
+                // The whole page was a part of the table (or had nothing at all).
+                None => goes_on,
+            };
             pages.push(items);
         }
         let regions: Vec<&Region> = pages
@@ -335,7 +363,7 @@ impl FlowBuilder {
             })
             .collect();
         let body = body_size(regions.iter().copied().flatten());
-        let looks: Vec<&Region> = regions.iter().copied().chain(&table_text).collect();
+        let looks: Vec<&Region> = regions.iter().copied().chain(&tables.text).collect();
         let (family, mostly_bold) = look_of_document(&looks);
         let mut blocks: Vec<Block> = Vec::new();
         // The last block that is text of the article: a paragraph goes on after a turned one.
@@ -386,6 +414,7 @@ impl FlowBuilder {
                 }
             }
         }
+        let mut tables = tables.tables;
         for table in &mut tables {
             for block in table.rows.iter_mut().flatten().flat_map(|c| &mut c.blocks) {
                 block.runs = normalize(&block.runs, true, family.as_deref());
@@ -410,7 +439,7 @@ impl FlowBuilder {
 }
 
 /// The areas of the links that may be followed from a document in Word, with their addresses.
-struct WebLink {
+pub(crate) struct WebLink {
     rect: TextRect,
     url: Arc<str>,
 }
@@ -541,7 +570,12 @@ fn run_style(style: &CharStyle) -> Style {
 /// direction. The boxes of a turned line are in the frame of its direction (`to_frame`: the text
 /// looks horizontal), so the same rules cut it. Diagonal watermarks are dropped from the lines
 /// to the right.
-fn lines_of_dir(page: &PageText, links: &[WebLink], dir: TextDir, walls: &[Barrier]) -> Vec<Line> {
+pub(crate) fn lines_of_dir(
+    page: &PageText,
+    links: &[WebLink],
+    dir: TextDir,
+    walls: &[Barrier],
+) -> Vec<Line> {
     let drop = if dir == TextDir::Right {
         diagonal_marks(page)
     } else {
