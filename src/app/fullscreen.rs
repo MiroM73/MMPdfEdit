@@ -479,7 +479,11 @@ fn shortcut_tip(ui: &egui::Ui, action: Action) -> String {
         return String::new();
     };
     match crate::shortcuts::of(c) {
-        Some(s) => format!("{} ({})", t!(c.label), ui.ctx().format_shortcut(&s)),
+        Some(s) => format!(
+            "{} ({})",
+            t!(c.label),
+            crate::shortcuts::shown(ui.ctx(), &s)
+        ),
         None => t!(c.label),
     }
 }

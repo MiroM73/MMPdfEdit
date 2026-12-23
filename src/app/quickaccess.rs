@@ -36,7 +36,7 @@ pub(in crate::app) fn tooltip(
     state: &commands::CommandState,
 ) -> String {
     let mut tip = match crate::shortcuts::of(c) {
-        Some(s) => format!("{} ({})", t!(c.label), ctx.format_shortcut(&s)),
+        Some(s) => format!("{} ({})", t!(c.label), crate::shortcuts::shown(ctx, &s)),
         None => t!(c.label),
     };
     if let Some(why) = commands::disabled_reason(c, state) {

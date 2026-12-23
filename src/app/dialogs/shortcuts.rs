@@ -110,7 +110,7 @@ fn cells(ctx: &egui::Context, r: &shortcuts::Row) -> [String; 3] {
         t!(r.command.tab.label()),
         t!(r.command.label),
         r.shortcut
-            .map(|s| ctx.format_shortcut(&s))
+            .map(|s| crate::shortcuts::shown(ctx, &s))
             .unwrap_or_default(),
     ]
 }
@@ -132,7 +132,7 @@ fn shortcuts_content(
                 Err(Refused::Reserved) => Some(t!("shortcuts.reserved")),
                 Err(Refused::Taken(other)) => Some(t!(
                     "shortcuts.taken",
-                    shortcut = ui.ctx().format_shortcut(&s),
+                    shortcut = crate::shortcuts::shown(ui.ctx(), &s),
                     command = t!(other.label)
                 )),
             };

@@ -152,8 +152,12 @@ pub fn words(query: &str) -> Vec<String> {
         .collect()
 }
 
-/// How good the best hit of an entry is (smaller is better).
-fn rank(e: &Entry, words: &[String]) -> u8 {
+/// How good the hits of an entry are (smaller is better): a name that starts with everything typed is
+/// the best, else the places of all words count, so one short word ("o") does not decide alone.
+fn rank(e: &Entry, words: &[String]) -> usize {
+    if e.name.folded.starts_with(&words.join(" ")) {
+        return 0;
+    }
     let of = |w: &String| {
         if e.name.folded.starts_with(w.as_str()) {
             0
@@ -165,7 +169,7 @@ fn rank(e: &Entry, words: &[String]) -> u8 {
             3
         }
     };
-    words.iter().map(of).min().unwrap_or(3)
+    1 + words.iter().map(of).sum::<usize>()
 }
 
 /// The entries that have every word of `query`, the best first; within one rank in the order of
@@ -175,7 +179,7 @@ pub fn search(query: &str, entries: &[Entry]) -> Vec<Hit> {
     if words.is_empty() {
         return Vec::new();
     }
-    let mut found: Vec<(u8, Hit)> = entries
+    let mut found: Vec<(usize, Hit)> = entries
         .iter()
         .enumerate()
         .filter(|(_, e)| {
@@ -301,5 +305,18 @@ mod tests {
         ];
         let order: Vec<usize> = search("open", &e).iter().map(|h| h.index).collect();
         assert_eq!(order, [4, 5, 2, 1, 0, 3]);
+    }
+
+    /// "o" also starts "Otvoriť": the name typed in full wins all the same.
+    #[test]
+    fn all_words_decide_the_order() {
+        let e = [
+            entry("", "Otvoriť v predvolenom programe", "", ""),
+            entry("", "O programe", "", "Verzia programu"),
+            entry("", "Zoom", "", "O programe"),
+        ];
+        let order = |q: &str| -> Vec<usize> { search(q, &e).iter().map(|h| h.index).collect() };
+        assert_eq!(order("o programe"), [1, 0, 2]);
+        assert_eq!(order("programe o"), [0, 1, 2]);
     }
 }

@@ -26,6 +26,21 @@ pub fn format(s: &KeyboardShortcut) -> String {
     text
 }
 
+/// The shortcut as the user sees it (`Ctrl+Shift+K`, on a Mac with its symbols). egui writes the names
+/// of the full stop and the comma out (`Ctrl+Period`); the keyboard shows the characters.
+pub fn shown(ctx: &eframe::egui::Context, s: &KeyboardShortcut) -> String {
+    let text = ctx.format_shortcut(s);
+    let sign = match s.logical_key {
+        Key::Period => ".",
+        Key::Comma => ",",
+        _ => return text,
+    };
+    match text.strip_suffix(s.logical_key.name()) {
+        Some(modifiers) => format!("{modifiers}{sign}"),
+        None => text,
+    }
+}
+
 /// The shortcut a text made by [`format`] stands for; `None` for anything else. Built like the
 /// shortcuts of the registry (Ctrl is `Modifiers::COMMAND`), so that they compare equal.
 pub fn parse(text: &str) -> Option<KeyboardShortcut> {
@@ -267,6 +282,15 @@ mod tests {
 
     fn sc(m: Modifiers, k: Key) -> KeyboardShortcut {
         KeyboardShortcut::new(m, k)
+    }
+
+    #[test]
+    fn the_full_stop_is_shown_as_the_key_says() {
+        let ctx = eframe::egui::Context::default();
+        let text = |k| shown(&ctx, &sc(Modifiers::COMMAND, k));
+        assert!(text(Key::Period).ends_with('.') && !text(Key::Period).contains("Period"));
+        assert!(text(Key::Comma).ends_with(','));
+        assert!(text(Key::K).ends_with('K'));
     }
 
     #[test]

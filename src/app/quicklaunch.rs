@@ -68,7 +68,7 @@ impl Index {
                 shortcut: Folded::new(
                     shortcuts
                         .get(c)
-                        .map(|(s, _)| ctx.format_shortcut(&s))
+                        .map(|(s, _)| crate::shortcuts::shown(ctx, &s))
                         .unwrap_or_default(),
                 ),
                 description: Folded::new(crate::i18n::tr(&format!("desc.{}", c.id))),
@@ -282,7 +282,7 @@ impl QuickLaunch {
         let glass = magnifier(ui);
         let hint = match COMMANDS.iter().find(|c| c.action == Action::QuickLaunch) {
             Some(c) => match crate::shortcuts::of(c) {
-                Some(s) => format!("{} ({})", t!(c.label), ctx.format_shortcut(&s)),
+                Some(s) => format!("{} ({})", t!(c.label), crate::shortcuts::shown(&ctx, &s)),
                 None => t!(c.label),
             },
             None => String::new(),
@@ -566,9 +566,18 @@ impl RowText {
             let painter = ui.painter();
             let below = top + self.name.size().y;
             let shortcut_x = rect.max.x - pad.x - self.shortcut.size().x;
-            painter.galley(egui::pos2(text_x, top), self.name, tint);
-            painter.galley(egui::pos2(shortcut_x, top), self.shortcut, tint);
-            painter.galley(egui::pos2(text_x, below), self.description, tint);
+            // The weak colours cannot be read on the colour of the selection.
+            let on_selection = (selected && enabled).then_some(visuals.selection.stroke.color);
+            for (at, galley) in [
+                (egui::pos2(text_x, top), self.name),
+                (egui::pos2(shortcut_x, top), self.shortcut),
+                (egui::pos2(text_x, below), self.description),
+            ] {
+                match on_selection {
+                    Some(color) => painter.galley_with_override_text_color(at, galley, color),
+                    None => painter.galley(at, galley, tint),
+                }
+            }
         }
         if enabled {
             response

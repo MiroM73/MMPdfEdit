@@ -181,7 +181,11 @@ impl App {
             return false;
         };
         let tip = match crate::shortcuts::of(c) {
-            Some(s) => format!("{} ({})", t!(c.label), ui.ctx().format_shortcut(&s)),
+            Some(s) => format!(
+                "{} ({})",
+                t!(c.label),
+                crate::shortcuts::shown(ui.ctx(), &s)
+            ),
             None => t!(c.label),
         };
         icon_button_with(ui, c.icon, enabled, &tip)
@@ -211,7 +215,7 @@ impl App {
                         let mut entry = egui::Button::new(t!(c.label))
                             .selected(c.checked.is_some_and(|f| f(&state)));
                         if let Some(s) = crate::shortcuts::of(c) {
-                            entry = entry.shortcut_text(ui.ctx().format_shortcut(&s));
+                            entry = entry.shortcut_text(crate::shortcuts::shown(ui.ctx(), &s));
                         }
                         if ui.add_enabled((c.enabled)(&state), entry).clicked() {
                             chosen = Some(c.action);
