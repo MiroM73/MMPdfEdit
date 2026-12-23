@@ -382,6 +382,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-23: **Find in a folder: skip a hanging file** (#206).
 - 2026-12-23: **Quick Launch** (#209): Ctrl+., search box for commands with a description of every command in English and Slovak. The check in the program changed the order of the hits for several words.
 - 2026-12-23: Forms: Tab back to the same field lost the typed text, fixed.
+- 2026-12-23: **release v0.16.5**: #188, #206, #209.
 
 ## Open ideas
 
