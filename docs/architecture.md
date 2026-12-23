@@ -412,6 +412,12 @@ HDC printing and page handles).
   captured, or the keyboard is in a text field outside the window (asked from the previous frame: egui takes the focus
   off a text field on Esc before our code runs). Over a presentation the window on top closes, whoever has the focus
   (`set_esc_closes_windows`, #164). The Find bar and the bookmark rename consume the Esc they act on.
+- **Tool windows for screen readers** (#144, `app/window_access.rs`, Windows): eframe sets AccessKit up for the main window
+  only and egui-winit drops the tree of a window without an adapter. A separate window gets a `SubclassingAdapter`
+  (`accesskit_windows`) of its own, kept in its `ToolWindow`. It must exist before the window is shown, so the first frame
+  makes the window hidden; it is found as the new hidden window of the thread with the right title, then shown by a
+  viewport command. The egui plugin `Exchange` takes the tree out of the output and puts requests into the input of that
+  window; the tree goes to the adapter after the frame, when no egui lock is held. Without a client asking, no tree is made.
 - The ribbon group names are centred under their own buttons (an earlier version stretched the first group
   across the whole ribbon, so only one group was shown).
 - **Tab strip under the ribbon** (like PDF-XChange): panel order is ribbon, tab strip, document.
@@ -1152,6 +1158,11 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   pages (same walk as `take`, links and widgets left out) are appended to the new pages of the set before the
   replacement, so they are ordinary imported comments and `Set(before)` still undoes everything; moving the
   session's entries to the new slot would not be undone by a `PageState`.
+- **Layers of inserted pages** (#207): `ImportSet::layers` is the `LayerPart` of `merge_layers.rs` (of the kept comments too), shifted
+  into the `Pool` of the pages. `tail()` lists the layers of the pools that have a page shown in `/OCProperties`
+  (`add_to_catalog`): each one by name in `/ON` or `/OFF`, so the base state of the document does not matter; what the document has
+  stays. Undo needs nothing: a pool without a shown page is not written. A document with layers and no `/Order` gets none.
+  `/StructParents` and `/StructParent` of copied objects go. `marks::layers` does not reuse a mark layer the file hides.
 - **Duplicate Pages** (`PageOp::Duplicate`, `pdf/edit/duplicate.rs`, #143) happens in the session, without a snapshot: a copy is a new slot
   whose dictionary refers to the **same** `/Contents` and `/Resources`, with the turn, crop box and marks of the original copied in the
   `PageState`. Its comments are its own: dictionaries under new numbers in a pool of the copy (appearances stay shared), entries with the
@@ -1488,6 +1499,10 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
 - **Export values of buttons** (#198): `form::export_value` reads `/Opt` at the position of the widget in the `/Kids` of its field
   (not the number in the on-state name) into `Field::export`. Files carry the export value; `state_named` takes the export value
   first on import and the on-state first for `/DV`. The document itself (`/V`, `/AS`) always has on-state names.
+- **One copy per CSV row** (#197, `fillform.rs`, `--convert fillform`): `formdata_csv::read_table` gives all rows; every copy is a new
+  `EditSession` from the original bytes, without PDFium. `plan_fill` (`editing/form_fill.rs`) is the rule book of the window and the
+  command: values → changes of widgets and the names of what was skipped. File names share `clean_stem` / `unique_pdf_names` with
+  Split. All targets are checked before the first write; nothing is replaced.
 - **Flatten Form** (#123): `Flatten { comments, form }` of `rewrite_flattened`; `flatten_comments.rs` draws the widgets by
   the rule of the comments (an appearance without resources gets `/DR`), then `/AcroForm` goes. A filled field without an
   appearance refuses the copy (`EditError::NoLook`). With `/NeedAppearances true` (#198) `refresh_looks.rs` first makes the
@@ -2179,7 +2194,7 @@ Design, promises and limits: `docs/issues/107-redaction.md`; for the user `docs/
 
 For the user `docs/sanitize.md`.
 
-- **Core** (`pdf/edit/sanitize.rs`, pure): `Item` (eight kinds), `Items` (a bit set, `Copy` so it can sit in `CopyOutput`),
+- **Core** (`pdf/edit/sanitize.rs`, pure): `Item` (ten kinds), `Items` (a bit set, `Copy` so it can sit in `CopyOutput`),
   `Found` (a count per item and the older revisions), `survey` and `sanitize`. Both go through one function, `strip`: the
   survey strips a copy of everything and counts what went, so the number in the window is what the item removes.
   `sanitize` reads the file, strips, and writes it with `clean::write_document` (`Security::Keep`, so an encrypted file stays
@@ -2191,8 +2206,15 @@ For the user `docs/sanitize.md`.
   (clearing `/V` alone would leave the value in the appearance stream, so the whole form goes); *Scripts* = `/Names /JavaScript`,
   `/AA` everywhere, `/A` and `/OpenAction` that are or lead (by `/Next`) to a JavaScript action, `/AcroForm /XFA`; *Links* =
   `Link` annotations; *Thumbnails* = `/Thumb`; *Bookmarks* = `/Outlines` (and `/PageMode /UseOutlines` is reset).
-- Not covered, on purpose: content of switched-off layers and invisible text (#184). Never delete `/OCProperties` for that: the
-  content would become visible.
+- **Hidden layers and hidden text** (#184, `pdf/edit/hidden/`): one function for the survey and the removal, on the strict lexer, fonts and
+  structure code of redaction. `layers.rs` decides what a viewer hides (`/BaseState`, `/ON`, `/OFF`, `/AS` for View, `/OCMD` with `/P` and
+  `/VE`); a state that cannot be told, or that PDFium reads the other way, is *unsure* and refused when content depends on it.
+  `walk.rs` / `run.rs` read every stream that is drawn, once per way it is drawn (resources, inherited text state), and all ways must give
+  the same bytes. In a hidden span painting goes and the graphics state stays (readers apply it); the advance of removed text is
+  written only when visible text goes on from there. `reach.rs` counts only resources that something visible draws, so a
+  shared dictionary keeps nothing alive; `groups.rs` takes unused groups out of `/OCProperties` (deleting it whole would show the
+  content). *Fail closed*: `EditError::Hidden(Blocked)` with reasons and pages; `sanitize` surveys its own result and gives no file
+  when something is left. Without `/OCProperties` and without the operator `Tr` no page is read strictly.
 - Where it runs: `CopyOutput::Sanitized(Items)` goes through the same thread as a cleaned copy (`saving/copies.rs`
   `start_cleaning`): the file dialog, the check that the target is not an open tab and the question about signatures that a
   rewrite ends all come from there.

@@ -34,7 +34,7 @@ at a time; collisions in the code are checked before each batch.
 3. One at a time: #64, #27 (done)
 4. Batch C: #200, #127, #143 (done)
 5. Batch D: #135 (after #200, both change XFDF), #203, #201 (done)
-6. Batch E: #184, #197, #144, #207
+6. Batch E: #184, #197, #144, #207 (done)
 7. One at a time: signatures #190 → #188 → #186 → #173, then #55, #128, #130
 
 ## Phase 13 – Reliability, distribution, maintenance
@@ -66,10 +66,10 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #135 | XFDF: the data of stamps, pictures and attached files | done |
 | #136 | Comments: print the summary | done |
 | #143 | Duplicate Pages shares the page content | done |
-| #144 | Separately opened tool windows expose no controls to UI Automation | open |
+| #144 | Separately opened tool windows expose no controls to UI Automation | done |
 | #145 | Merge Files carries links, form fields and page labels | done |
 | #173 | Signatures: open the signed version, better comparison of revisions, time stamps (checking and adding) | open |
-| #184 | Sanitize: hidden layers and hidden text | open |
+| #184 | Sanitize: hidden layers and hidden text | done |
 | #186 | Sign: encrypted documents | open |
 | #187 | Sign: clear an empty signature field | done |
 | #188 | Sign: proper support of `/Lock` and FieldMDP | open |
@@ -79,14 +79,15 @@ Done next to the large issues of the phases, where they do not touch the same fi
 | #194 | Export to Word: bold, italic, fonts, colours, hyperlinks | done |
 | #195 | Export to Word: tables as Word tables | done |
 | #196 | Export to Word: running headers, footers, page numbers, rotated text | done |
-| #197 | Fill many copies of a form from the rows of a CSV file | open |
+| #197 | Fill many copies of a form from the rows of a CSV file | done |
 | #198 | Form data: export values in `/Opt` of buttons, `/NeedAppearances` when flattening | done |
 | #199 | Status bar says *Signed* for empty signature fields | done |
 | #200 | Measuring: snapping, ratio, XFDF, digit groups | done |
 | #201 | Compare Documents: visual mode for scans | done |
 | #202 | Compare Documents: a copy with the differences as comments | done |
 | #203 | Merge Files: layers, attachments, structure tree | done |
-| #207 | Insert / Replace Pages: the content of a hidden layer becomes visible | open |
+| #207 | Insert / Replace Pages: the content of a hidden layer becomes visible | done |
+| #208 | Sanitize: moves by `cm` and visible clip paths around removed content | open |
 | #204 | Export to Word: tables not recognised yet, tables over a page break | open |
 | #205 | Edit Form: small follow-ups | open |
 | #206 | Find in a folder: skip a file the PDF engine hangs on | open |

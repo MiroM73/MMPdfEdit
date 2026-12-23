@@ -37,7 +37,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   drag a rectangle, remove white margins), blank page, extract pages, split a document, merge files; picking several in Thumbnails, undoable until saved
 - [forms](docs/forms.md) (Hand tool): fill text fields, check boxes, radio buttons, combo and list boxes of
   AcroForms, Tab between fields, *Highlight Fields*; undoable and saved with the document; the *Form* tab exports and
-  imports the data (XFDF, FDF, CSV; `--convert formdata`), resets the form and saves a flattened copy
+  imports the data (XFDF, FDF, CSV; `--convert formdata`), resets the form and saves a flattened copy;
+  `--convert fillform` fills one copy per row of a CSV file
 - [creating forms](docs/forms.md) (Form → Edit Form): draw text fields, check boxes, radio buttons, combo and list boxes and buttons,
   change their properties, move, resize, copy and align them, set the tab order
 - cleaned copy (Home → Cleaned Copy…): the document written again without deleted pages, comments, text and
@@ -50,7 +51,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [redaction](docs/redaction.md) (Protect → Redact): mark areas, selected text or the hits of a search and remove them for good
   into a new file that is checked before it is written
 - [sanitize](docs/sanitize.md) (Protect → Sanitize Document…): choose what to remove from a copy before sharing it –
-  metadata, attachments, comments, scripts, thumbnails, form fields, links, bookmarks; old revisions never carry over
+  metadata, attachments, comments, scripts, thumbnails, form fields, links, bookmarks, the content of hidden layers, invisible
+  text; old revisions never carry over
 - [digital signatures](docs/signatures.md) (Protect → Signatures…): who signed, whether the signature is intact and
   trusted, what was added after signing; Protect → Sign Document… signs with a certificate of Windows (smart cards
   included), invisibly or visibly; an empty signature field can be removed

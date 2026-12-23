@@ -8,7 +8,7 @@ saved, and a document with such a change is marked with `*` like any unsaved one
 | What | How |
 |------|-----|
 | **Rotate** the page in view, or the pages picked in Thumbnails, a quarter turn | Organize → *Rotate Left* / *Rotate Right*, or right click a thumbnail |
-| **Insert** pages of another PDF | Organize → *Insert Pages…*: choose the file, the pages (empty = all, or `1-3, 5, 8-`) and the place (after / before the page in view, at the start, at the end); the first inserted page is shown |
+| **Insert** pages of another PDF | Organize → *Insert Pages…*: choose the file, the pages (empty = all, or `1-3, 5, 8-`) and the place (after / before the page in view, at the start, at the end); the first inserted page is shown. Layers of the pages come along: one that is hidden in the other file stays hidden |
 | **Replace** pages with those of another PDF | Organize → *Replace Pages…*, or right click a thumbnail → *Replace…*: the pages to replace (filled in from the pick, e.g. `2` or `3-5`), the file, its pages (empty = its first ones, as many as are replaced) and *Keep the comments of the old pages* (on). One page takes the place of one page, so the two numbers must agree |
 | **Duplicate** pages | Organize → *Duplicate Pages*, or right click a thumbnail → *Duplicate*: copies of the picked pages (else the page in view), comments included, as they are shown now; the copies stand together behind the last picked page |
 | A **blank** page | Organize → *Blank Page*: after the page in view, as large as the page it follows (as shown) |
