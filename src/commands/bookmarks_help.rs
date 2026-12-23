@@ -179,4 +179,15 @@ pub(super) const BOOKMARKS_HELP: &[Command] = &[
         None,
         Action::ReportProblem,
     ),
+    cmd(
+        "quick.launch",
+        "menu.help.quick_launch",
+        "search",
+        Tab::Help,
+        "group.help",
+        key(Modifiers::COMMAND, Key::Period),
+        not_full_screen,
+        None,
+        Action::QuickLaunch,
+    ),
 ];

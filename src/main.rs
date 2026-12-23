@@ -63,6 +63,7 @@ mod power;
 mod presentation;
 mod previews;
 mod print;
+mod quicksearch;
 mod reading;
 mod recent;
 mod recovery;

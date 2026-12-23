@@ -146,6 +146,10 @@ impl App {
             Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::About => self.about.open(),
             Action::Shortcuts => self.shortcuts_win.open(),
+            Action::QuickLaunch => {
+                self.quick.activate();
+                ctx.request_repaint();
+            }
             Action::CheckUpdates => self.show_updates(ctx),
             Action::DefaultApp => self.open_assoc_dialog(),
             Action::OpenLogFolder => self.open_log_folder(),
@@ -305,24 +309,8 @@ impl App {
         let state = self.command_state();
         // Keys a text field uses itself stay with it (and are not consumed, or it never sees them).
         let typing = ctx.text_edit_focused();
-        // A shortcut also matches with an extra Shift: those with Shift are asked first, or
-        // Ctrl+Shift+S would be taken by Ctrl+S.
-        let shifted =
-            |c: &&commands::Command| effective.get(c).is_some_and(|(s, _)| s.modifiers.shift);
-        let all = || commands::COMMANDS.iter();
-        for c in all().filter(shifted).chain(all().filter(|c| !shifted(c))) {
-            let Some((shortcut, scope)) = effective.get(c) else {
-                continue;
-            };
-            // Duplicating fields is no key of a text field, but it waits until the typing is over.
-            let waits =
-                scope == commands::ShortcutScope::Viewer || c.action == Action::FormDuplicate;
-            if typing && waits {
-                continue;
-            }
-            if (c.enabled)(&state) && ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
-                self.run_action(ctx, c.action);
-            }
+        for action in shortcut_actions(ctx, &effective, &state, typing) {
+            self.run_action(ctx, action);
         }
         // The back / forward buttons of the mouse, as in a web browser (#93).
         let (back, forward) = ctx.input(|i| {
@@ -338,4 +326,33 @@ impl App {
             self.nav_forward();
         }
     }
+}
+
+/// The commands whose shortcuts were pressed, the pressed keys taken from the frame. While
+/// `typing` in a text field the keys it uses itself are left to it.
+pub(in crate::app) fn shortcut_actions(
+    ctx: &egui::Context,
+    effective: &crate::shortcuts::Effective,
+    state: &CommandState,
+    typing: bool,
+) -> Vec<Action> {
+    // A shortcut also matches with an extra Shift: those with Shift are asked first, or
+    // Ctrl+Shift+S would be taken by Ctrl+S.
+    let shifted = |c: &&commands::Command| effective.get(c).is_some_and(|(s, _)| s.modifiers.shift);
+    let all = || commands::COMMANDS.iter();
+    let mut pressed = Vec::new();
+    for c in all().filter(shifted).chain(all().filter(|c| !shifted(c))) {
+        let Some((shortcut, scope)) = effective.get(c) else {
+            continue;
+        };
+        // Duplicating fields is no key of a text field, but it waits until the typing is over.
+        let waits = scope == commands::ShortcutScope::Viewer || c.action == Action::FormDuplicate;
+        if typing && waits {
+            continue;
+        }
+        if (c.enabled)(state) && ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
+            pressed.push(c.action);
+        }
+    }
+    pressed
 }

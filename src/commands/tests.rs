@@ -5,7 +5,7 @@ use std::collections::HashSet;
 /// a collision, the shortcuts window lists in it): the parts joined must keep it.
 #[test]
 fn the_commands_keep_their_order() {
-    const IDS: [&str; 161] = [
+    const IDS: [&str; 162] = [
         "file.open",
         "file.save",
         "file.save_as",
@@ -119,6 +119,7 @@ fn the_commands_keep_their_order() {
         "help.default_app",
         "help.open_log",
         "help.report",
+        "quick.launch",
         "pages.rotate_left",
         "pages.rotate_right",
         "pages.delete",
@@ -508,6 +509,30 @@ fn translation_keys_exist() {
         }
         for k in keys {
             assert!(map.contains_key(k), "{code}: missing translation key {k}");
+        }
+    }
+}
+
+/// Every command has a description in every built-in language, and no description is left over
+/// from a command that is gone (#209).
+#[test]
+fn every_command_has_a_description() {
+    for (code, map) in crate::i18n::builtin_catalogs() {
+        for c in COMMANDS {
+            let text = map.get(&format!("desc.{}", c.id));
+            assert!(
+                text.is_some_and(|t| !t.trim().is_empty()),
+                "{code}: command {} has no description",
+                c.id
+            );
+        }
+        for key in map.keys() {
+            if let Some(id) = key.strip_prefix("desc.") {
+                assert!(
+                    COMMANDS.iter().any(|c| c.id == id),
+                    "{code}: {key} has no command"
+                );
+            }
         }
     }
 }

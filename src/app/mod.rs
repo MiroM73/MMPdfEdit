@@ -35,6 +35,7 @@ mod page_copy;
 mod placesync;
 mod printing;
 mod quickaccess;
+mod quicklaunch;
 mod recover;
 mod redact;
 mod ribbon;
@@ -177,6 +178,7 @@ pub struct App {
     ocr_dlg: dialogs::OcrDialog,
     enhance_win: native_window::ToolWindow,
     enhance_dlg: dialogs::EnhanceDialog,
+    quick: quicklaunch::QuickLaunch,
     scan_win: native_window::ToolWindow,
     scan_dlg: dialogs::ScanDialog,
     create_pdf_win: native_window::ToolWindow,
@@ -452,6 +454,7 @@ impl App {
             find_all: findall::FindAll::default(),
             folder_find: folderfind::FolderFind::default(),
             find_results: native_window::ToolWindow::new("find_results"),
+            quick: Default::default(),
             title: String::new(),
             elevated: crate::elevation::is_elevated(),
         };
@@ -658,6 +661,8 @@ impl eframe::App for App {
         self.poll_share();
         self.close_missing_session_tabs();
         self.handle_dropped_files(&ctx);
+        // Before everything that reads keys: those of the Quick Launch box are its own (#209).
+        self.quick.keys(&ctx, self.full_screen.is_some());
         self.presentation_keys(&ctx);
         self.handle_shortcuts(&ctx);
         self.route_zoom(&ctx);

@@ -26,6 +26,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, RwLock};
 
 /// Built-in language files (code, content).
@@ -76,6 +77,14 @@ fn catalog() -> &'static RwLock<Catalog> {
         })
     })
 }
+
+/// Grows with every language switch or reload: what is built from translated texts and kept can
+/// see that it is stale.
+pub fn generation() -> u64 {
+    GENERATION.load(Ordering::Relaxed)
+}
+
+static GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// Parses the content of a language file.
 pub fn parse(text: &str) -> HashMap<String, String> {
@@ -233,6 +242,7 @@ pub fn set_language(code: &str) -> String {
     cat.english = load_language("en");
     cat.current = load_language(&resolved);
     cat.code = resolved.clone();
+    GENERATION.fetch_add(1, Ordering::Relaxed);
     resolved
 }
 

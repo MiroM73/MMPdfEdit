@@ -30,6 +30,7 @@ The files of `src/` and the conventions of the code.
 | `src/app/viewstate.rs`, `src/app/viewer.rs`, `src/app/viewport.rs`, `src/splitview.rs` | the per-view state (scroll, zoom, current page, Back / Forward); the central panel coordinating one or two views; one scrolling page view (`show_view`, `merge_frames`); pure split rules (#114) |
 | `src/app/ribbon.rs`, `src/app/statusbar.rs` | the ribbon (from the command registry), the status bar |
 | `src/shortcuts.rs`, `src/app/dialogs/shortcuts.rs`, `src/app/quickaccess.rs` | custom keyboard shortcuts (#117): the effective table and conflict check (pure), the Keyboard Shortcuts window, the quick access toolbar |
+| `src/quicksearch.rs`, `src/app/quicklaunch.rs`, `src/app/quicklaunch_tests.rs` | Quick Launch (#209): the search that ignores case and diacritics and keeps the positions for the highlight (pure, tested); the box in the quick access toolbar, its list and keys |
 | `src/view.rs`, `src/view_tests.rs` | zoom, view modes, spreads, page layout, visible tiles (pure, tested; #3, #112) |
 | `src/tools/snapshot.rs`, `src/tools/zoom.rs`, `src/app/loupe.rs` | Snapshot and Zoom tools, the loupe window (#115) |
 | `src/mail.rs`, `src/app/share.rs` | the Share tab (#118): MAPI / `xdg-email`, temporary copies, the commands |

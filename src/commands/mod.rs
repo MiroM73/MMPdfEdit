@@ -154,6 +154,8 @@ pub enum Action {
     OpenLogFolder,
     /// Help → Report a Problem (#126).
     ReportProblem,
+    /// The search box for commands in the quick access toolbar (#209).
+    QuickLaunch,
     ZoomIn,
     ZoomOut,
     ActualSize,

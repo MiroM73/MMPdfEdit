@@ -75,19 +75,19 @@ impl App {
         self.cfg_dirty = true;
     }
 
-    /// The row of buttons; returns the command to run. Nothing is drawn while the toolbar is empty.
+    /// The row of buttons and the Quick Launch box after them (there also when the toolbar is
+    /// empty); returns the command to run.
     pub(in crate::app) fn quick_access_bar(
         &mut self,
         ui: &mut egui::Ui,
         state: &commands::CommandState,
     ) -> Option<Action> {
         let list = commands_of(&self.cfg.quick_access);
-        if list.is_empty() {
-            return None;
-        }
         let (mut run, mut remove) = (None, None);
         let z = uizoom::factor(ui.ctx());
         ui.horizontal(|ui| {
+            // As high as a button also when there is none.
+            ui.set_min_height(BUTTON * z);
             ui.spacing_mut().item_spacing.x = 2.0 * z;
             for c in list {
                 let enabled = (c.enabled)(state);
@@ -128,6 +128,7 @@ impl App {
                     }
                 });
             }
+            run = run.or(self.quick.show(ui, state));
         });
         if let Some(id) = remove {
             self.toggle_quick_access(id);

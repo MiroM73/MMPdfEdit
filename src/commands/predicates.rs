@@ -550,3 +550,8 @@ pub(super) fn is_area(s: &CommandState) -> bool {
 pub(super) fn is_calibrate(s: &CommandState) -> bool {
     s.calibrate
 }
+
+/// The quick access toolbar is not drawn over a full screen or a presentation (#209).
+pub(super) fn not_full_screen(s: &CommandState) -> bool {
+    !s.full_screen
+}

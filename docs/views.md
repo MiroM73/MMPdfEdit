@@ -45,6 +45,24 @@ A disabled button (or toolbar entry) tells in its tooltip why it is disabled.
 The groups View → Zoom and Go To and Comment → Mark Text and Shapes show small icon buttons in two rows without
 labels (the name is in the tooltip); the other groups have large buttons.
 
+## Quick Launch (issue #209)
+
+The box after the buttons of the quick access toolbar searches the commands. **Ctrl+.** (the command
+*Help → Quick Launch*, so the shortcut can be changed in Keyboard Shortcuts) or a click puts the cursor into it.
+
+- The list opens from 2 characters. Every word typed has to be in the tab, the name, the shortcut or the
+  description of a command; case and diacritics do not matter (*tlacit* finds *Tlačiť*). Hits in the name come
+  first.
+- Every row has the icon, the name, the shortcut and a short description; the text found is highlighted.
+- **Up / Down**, **Page Up / Page Down** select, **Enter** or a click runs the command. A disabled command is
+  greyed and does nothing; its tooltip says why.
+- **Esc** closes the list, empties the box and gives the keyboard back to the document; a click elsewhere
+  closes the list.
+- In a window too narrow for the box only the magnifier stays; a click or the shortcut opens the box under it.
+- There is no box in full screen and presentation (the toolbar is not shown there).
+
+The descriptions are the keys `desc.<command id>` of the language files.
+
 ## Minimised ribbon (issue #117)
 
 Double click a ribbon tab, click the arrow at the right end of the tab row, press **Ctrl+F1** or use
