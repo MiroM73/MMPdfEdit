@@ -71,6 +71,7 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 | #204 | Export to Word: tables not recognised yet, tables over a page break | open |
 | #205 | Edit Form: small follow-ups | open |
 | #206 | Find in a folder: skip a file the PDF engine hangs on | open |
+| #209 | Quick Launch: search box for commands in the quick access toolbar | open |
 
 ## Later / ideas
 Issues put aside:
