@@ -367,37 +367,30 @@ pub(super) fn annotation_pages(doc: &Document) -> HashMap<ObjectId, usize> {
 
 /// `P` of the DocMDP reference of a signature dictionary (default 2 when the entry is missing);
 /// `None` when the signature has no DocMDP reference.
-fn docmdp_of(doc: &Document, sig: &Dictionary) -> Option<u8> {
+pub(super) fn docmdp_of(doc: &Document, sig: &Dictionary) -> Option<u8> {
     let Some(Object::Array(references)) = value(doc, sig, b"Reference") else {
         return None;
     };
-    let mut found = None;
-    for reference in references {
-        let Some(r) = dict(doc, reference) else {
-            continue;
-        };
-        if value(doc, r, b"TransformMethod")
-            .and_then(name_of)
-            .as_deref()
-            != Some("DocMDP")
-        {
-            continue;
-        }
-        let p = value(doc, r, b"TransformParams")
-            .and_then(|o| dict(doc, o))
-            .and_then(|params| value(doc, params, b"P"))
-            .and_then(|p| p.as_i64().ok());
-        // A value that is not 1..=3 is the most restrictive reading.
-        let p = match p {
-            None => 2,
-            Some(1) => 1,
-            Some(2) => 2,
-            Some(3) => 3,
-            Some(_) => 1,
-        };
-        found = Some(found.map_or(p, |f: u8| f.min(p)));
+    let of = |r| docmdp_level(doc, dict(doc, r)?);
+    references.iter().filter_map(of).min()
+}
+
+/// The level one signature reference sets; `None` when it is no DocMDP reference.
+pub(super) fn docmdp_level(doc: &Document, reference: &Dictionary) -> Option<u8> {
+    let method = value(doc, reference, b"TransformMethod").and_then(name_of);
+    if method.as_deref() != Some("DocMDP") {
+        return None;
     }
-    found
+    let p = value(doc, reference, b"TransformParams")
+        .and_then(|o| dict(doc, o))
+        .and_then(|params| value(doc, params, b"P"))
+        .and_then(|p| p.as_i64().ok());
+    // A value that is not 1..=3 is the most restrictive reading.
+    Some(match p {
+        None | Some(2) => 2,
+        Some(3) => 3,
+        Some(_) => 1,
+    })
 }
 
 /// The signature dictionary as an entry; `field`, `page` and `origin` are the caller's.

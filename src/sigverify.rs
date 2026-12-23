@@ -297,7 +297,7 @@ pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, Veri
         ScanError::Unreadable(e) => VerifyError::Unreadable(e),
     })?;
     let scan = signature::scan_document(&loaded.doc, bytes, loaded.damaged);
-    let mut revisions: HashMap<usize, Option<signature::Loaded>> = HashMap::new();
+    let mut revisions: HashMap<usize, Option<Revision>> = HashMap::new();
     let signatures = scan
         .entries
         .iter()
@@ -325,6 +325,13 @@ pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, Veri
 /// More signatures than this are listed but not verified: each one hashes the whole file.
 const MAX_VERIFIED: usize = 100;
 
+/// A signed revision and what its signatures lock.
+struct Revision {
+    doc: lopdf::Document,
+    damaged: bool,
+    locks: DocumentLocks,
+}
+
 struct Context<'a> {
     too_many: bool,
     bytes: &'a [u8],
@@ -333,7 +340,7 @@ struct Context<'a> {
     damaged: bool,
     doc_mdp: Option<u8>,
     /// The signed revisions already parsed, by their end.
-    revisions: &'a mut HashMap<usize, Option<signature::Loaded>>,
+    revisions: &'a mut HashMap<usize, Option<Revision>>,
 }
 
 /// The tighter of two DocMDP levels.
@@ -456,7 +463,13 @@ fn later_changes(
     let bytes = ctx.bytes;
     let revision = ctx.revisions.entry(end).or_insert_with(|| {
         let prefix = &bytes[..end];
-        signature::load(prefix, password).ok()
+        let signature::Loaded { doc, damaged } = signature::load(prefix, password).ok()?;
+        let locks = DocumentLocks::read(&doc);
+        Some(Revision {
+            doc,
+            damaged,
+            locks,
+        })
     });
     let Some(revision) = revision.as_ref() else {
         return not_examined("the signed revision cannot be read".into());
@@ -479,7 +492,7 @@ fn later_changes(
     // A signature that no field of the signed revision holds: what it locks is not known.
     let lock = entry
         .dict_id
-        .and_then(|id| DocumentLocks::read(&revision.doc).of_signature(id))
+        .and_then(|id| revision.locks.of_signature(id))
         .unwrap_or_else(Restriction::unclear);
     let docmdp = tighter(report.docmdp, lock.p);
     let changes = signature_diff::compare(&revision.doc, ctx.full, &lock);

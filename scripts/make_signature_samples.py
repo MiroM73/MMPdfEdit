@@ -342,11 +342,28 @@ def locks(write, sign):
         pdf.obj(9, text_field("other", "9999", 17, "72 500 272 520"))
         look_of(pdf, 17, "9999")
 
+    # A second field "total" over the first one, claimed by the validation data of the catalog.
+    def claimed(pdf):
+        pdf.obj(1, "<</Type/Catalog/Pages 2 0 R/AcroForm 6 0 R/DSS<</Certs[17 0 R]>>>>")
+        pdf.obj(
+            3,
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R"
+            "/Resources<</Font<</F1 5 0 R>>>>/Annots[7 0 R 9 0 R 10 0 R 12 0 R 13 0 R 17 0 R]>>",
+        )
+        pdf.obj(
+            6,
+            "<</Fields[7 0 R 9 0 R 11 0 R 12 0 R 13 0 R 17 0 R]/SigFlags 3"
+            "/DR<</Font<</F1 5 0 R>>>>/DA(/F1 12 Tf 0 g)>>",
+        )
+        pdf.obj(17, text_field("total", "9999", 18, "72 500 272 520"))
+        look_of(pdf, 18, "9999")
+
     later("attacks/40_locked_field_filled.pdf", filled, 18)
     later("attacks/41_locked_value_through_parent.pdf", through_parent)
     later("attacks/42_lock_loosened.pdf", loosened, 18)
     later("attacks/43_lock_removed.pdf", removed, 18)
     later("attacks/44_field_renamed_out_of_lock.pdf", renamed, 18)
+    later("attacks/45_locked_field_doubled_through_dss.pdf", claimed, 19)
 
     # The second person fills in what is free and signs it.
     def second(pdf):

@@ -120,12 +120,9 @@ fn the_actions_lock_what_they_name() {
     check(lock("Include", vec![s("b")]), [false, false, false, true]);
     check(lock("Include", vec![]), [false; 4]);
     check(lock("Exclude", vec![s("b")]), [true, true, true, false]);
-    // A named field with others below it frees only itself, and its value is theirs too.
-    check(lock("Exclude", vec![s("a")]), [true; 4]);
-    check(
-        lock("Exclude", vec![s("a"), s("a.x"), s("a.x.y")]),
-        [false, false, false, true],
-    );
+    // A named field is free with everything below it, one below a locked field alone.
+    check(lock("Exclude", vec![s("a")]), [false, false, false, true]);
+    check(lock("Exclude", vec![s("a.x")]), [true, false, false, true]);
     // A name that only starts like it.
     check(lock("Include", vec![s("a.")]), [false; 4]);
 }
@@ -358,45 +355,53 @@ fn a_reference_that_no_signature_leads_to_locks_everything() {
     assert_eq!(blocked(&DocumentLocks::read(&doc), a), None);
     // Nested in some object, also in the dictionary of a stream.
     let nested = dictionary! { "X" => vec![Object::Dictionary(field_mdp(params("Include", "z")))] };
+    let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
     let objects = [
         Object::Dictionary(nested.clone()),
         Object::Stream(lopdf::Stream::new(nested, Vec::new())),
     ];
     for object in objects {
         let mut doc = doc.clone();
-        doc.add_object(object);
+        let id = doc.add_object(object);
+        // Left over in the file, as when a signature was taken out: nothing leads to it.
+        let locks = DocumentLocks::read(&doc);
+        assert_eq!((blocked(&locks, a), locks.new_field()), (None, None));
+        let way = doc.add_object(vec![Object::from(id)]);
+        doc.get_dictionary_mut(root).unwrap().set("Other", way);
         let locks = DocumentLocks::read(&doc);
         assert_eq!(blocked(&locks, a), Some(Blocked::Unclear));
         assert_eq!(locks.new_field(), Some(Blocked::Unclear));
     }
 }
 
-/// A signature in `S` that locks nothing, and `change` made to the finished document.
-fn changed(change: &dyn Fn(&mut Document, ObjectId)) -> Option<Blocked> {
-    let mut f = Form::new();
-    let a = f.node(s("a"), None);
-    f.signed("S", Dictionary::new());
-    let mut doc = f.done();
-    change(&mut doc, a);
-    blocked(&DocumentLocks::read(&doc), a)
+/// A signature in `S` and `change` made to the finished document: what blocks the field `a`, first when
+/// the document speaks of no lock, then when a field that is not signed has one.
+fn changed(change: &dyn Fn(&mut Document, ObjectId)) -> [Option<Blocked>; 2] {
+    [false, true].map(|with_lock| {
+        let mut f = Form::new();
+        let a = f.node(s("a"), None);
+        f.signed("S", Dictionary::new());
+        let empty = f.node(s("T"), None);
+        if with_lock {
+            f.set(empty, "Lock", lock("Include", vec![s("z")]));
+        }
+        let mut doc = f.done();
+        change(&mut doc, a);
+        blocked(&DocumentLocks::read(&doc), a)
+    })
 }
 
 #[test]
-fn a_tree_that_is_not_read_to_its_end_locks_everything_once_there_is_a_signature() {
+fn a_tree_that_is_not_read_to_its_end_locks_everything_once_a_signature_and_a_lock_are_there() {
     let kids = |doc: &mut Document, a: ObjectId, kids: Object| {
         doc.get_dictionary_mut(a).unwrap().set("Kids", kids);
     };
-    assert_eq!(changed(&|_, _| {}), None);
+    let unclear = [None, Some(Blocked::Unclear)];
+    assert_eq!(changed(&|_, _| {}), [None, None]);
     // A field written directly into the array.
     let direct: Object = vec![Object::Dictionary(dictionary! { "T" => s("d") })].into();
-    assert_eq!(
-        changed(&|d, a| kids(d, a, direct.clone())),
-        Some(Blocked::Unclear)
-    );
-    assert_eq!(
-        changed(&|d, a| kids(d, a, Object::Integer(1))),
-        Some(Blocked::Unclear)
-    );
+    assert_eq!(changed(&|d, a| kids(d, a, direct.clone())), unclear);
+    assert_eq!(changed(&|d, a| kids(d, a, Object::Integer(1))), unclear);
     // Deeper than the program reads.
     assert_eq!(
         changed(&|d, a| {
@@ -407,12 +412,12 @@ fn a_tree_that_is_not_read_to_its_end_locks_everything_once_there_is_a_signature
                 at = next;
             }
         }),
-        Some(Blocked::Unclear)
+        unclear
     );
     // An object that is gone is nothing.
     assert_eq!(
         changed(&|d, a| kids(d, a, vec![Object::Reference((99, 0))].into())),
-        None
+        [None, None]
     );
     // The same without any signature: nothing is locked.
     let mut f = Form::new();
@@ -420,8 +425,17 @@ fn a_tree_that_is_not_read_to_its_end_locks_everything_once_there_is_a_signature
     let mut doc = f.done();
     kids(&mut doc, a, direct.clone());
     assert_eq!(blocked(&DocumentLocks::read(&doc), a), None);
-    // The signature may be in the part that was not read.
+    // The signature may be in the part that was not read, with its lock or with a level.
+    let mut level = doc.clone();
     doc.add_object(dictionary! { "Type" => "Sig" });
+    assert_eq!(blocked(&DocumentLocks::read(&doc), a), None);
+    doc.add_object(dictionary! { "Lock" => lock("All", vec![]) });
+    let none = dictionary! { "TransformMethod" => "DocMDP", "TransformParams" => dictionary! { "P" => 1 } };
+    level.add_object(dictionary! { "Type" => "Sig", "Reference" => vec![Object::from(none)] });
+    assert_eq!(
+        blocked(&DocumentLocks::read(&level), a),
+        Some(Blocked::Unclear)
+    );
     assert_eq!(
         blocked(&DocumentLocks::read(&doc), a),
         Some(Blocked::Unclear)
@@ -545,7 +559,7 @@ fn the_reference_of_a_signature_says_what_the_lock_says() {
     );
     assert_eq!(made.get(b"Data").unwrap().as_reference().unwrap(), (1, 0));
     assert!(matches!(
-        FieldLock::read(&doc, written, b"TransformParams"),
+        FieldLock::read(&doc, written, b"TransformParams", &mut Budget(100)),
         FieldLock::Include(names) if names.contains("Čiastka") && names.len() == 2
     ));
     let all = of(lock("All", vec![])).unwrap().unwrap();
@@ -553,4 +567,111 @@ fn the_reference_of_a_signature_says_what_the_lock_says() {
     assert!(!params.has(b"Fields"));
     assert_eq!(reference(&doc, &Dictionary::new(), (1, 0)), Ok(None));
     assert_eq!(of(lock("Some", vec![])), Err(()));
+}
+
+#[test]
+fn the_level_in_the_parameters_of_a_reference_counts() {
+    let build = |in_reference: Option<i64>, in_lock: Option<i64>| {
+        let mut f = Form::new();
+        let b = f.node(s("b"), None);
+        let mut rule = params("Include", "a");
+        if let Some(p) = in_reference {
+            rule.set("P", p);
+        }
+        let references: Vec<Object> = vec![field_mdp(rule).into()];
+        let sig = f.signed("S", dictionary! { "Reference" => references });
+        let mut lock = lock("Include", vec![s("a")]);
+        if let Some(p) = in_lock {
+            lock.set("P", p);
+        }
+        f.set(sig, "Lock", lock);
+        let doc = f.done();
+        let locks = DocumentLocks::read(&doc);
+        let value = doc.get_dictionary(sig).unwrap().get(b"V").unwrap();
+        let of = locks.of_signature(value.as_reference().unwrap()).unwrap();
+        (of.p, blocked(&locks, b).is_some())
+    };
+    assert_eq!(build(None, None), (None, false));
+    assert_eq!(build(Some(2), None), (Some(2), false));
+    // The tighter one, wherever it is; an unknown one is 1.
+    assert_eq!(build(Some(1), Some(3)), (Some(1), true));
+    assert_eq!(build(Some(3), Some(2)), (Some(2), false));
+    assert_eq!(build(Some(7), None), (Some(1), true));
+}
+
+#[test]
+fn a_signature_that_allows_no_changes_closes_the_form_without_any_lock() {
+    let with_level = |p: i64, in_catalog: bool| {
+        let mut f = Form::new();
+        let a = f.node(s("a"), None);
+        let reference = dictionary! {
+            "TransformMethod" => "DocMDP", "TransformParams" => dictionary! { "P" => p },
+        };
+        let value = dictionary! { "Reference" => vec![Object::from(reference)] };
+        if !in_catalog {
+            f.signed("S", value.clone());
+        }
+        let mut doc = f.done();
+        if in_catalog {
+            let value = doc.add_object(value);
+            let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+            let root = doc.get_dictionary_mut(root).unwrap();
+            root.set("Perms", dictionary! { "DocMDP" => value });
+        }
+        let locks = DocumentLocks::read(&doc);
+        assert_eq!(blocked(&locks, a), locks.new_field());
+        locks.new_field()
+    };
+    let closed = |by: &str| Some(Blocked::NoChanges { by: by.into() });
+    assert_eq!(with_level(1, false), closed("S"));
+    assert_eq!(with_level(1, true), closed(""));
+    for p in [2, 3] {
+        assert_eq!((with_level(p, false), with_level(p, true)), (None, None));
+    }
+}
+
+#[test]
+fn thousands_of_signatures_with_one_rule_are_read_once() {
+    let mut f = Form::new();
+    let a = f.node(s("a"), None);
+    for n in 0..8000 {
+        let sig = f.signed(&format!("s{n}"), Dictionary::new());
+        f.set(sig, "Lock", lock("Include", vec![s("z")]));
+    }
+    let locks = f.locks();
+    assert_eq!((blocked(&locks, a), locks.work), (None, 8001));
+
+    // Every one with a rule of its own: a bound is hit, and everything is locked.
+    let mut f = Form::new();
+    let a = f.node(s("a"), None);
+    for n in 0..8000 {
+        let sig = f.signed(&format!("s{n}"), Dictionary::new());
+        f.set(sig, "Lock", lock("Include", vec![s(&format!("z{n}"))]));
+    }
+    let locks = f.locks();
+    assert_eq!(blocked(&locks, a), Some(Blocked::Unclear));
+    assert!(locks.work <= 5_000_001);
+}
+
+#[test]
+fn a_rule_of_endless_length_is_not_understood() {
+    // Many references in one signature: the same one is one rule, too many different ones are none.
+    let refs = |name: &dyn Fn(usize) -> String| -> Vec<Object> {
+        let one = |n| Object::from(field_mdp(params("Include", &name(n))));
+        (0..8000).map(one).collect()
+    };
+    assert_eq!(with_references(refs(&|_| "a".into())), [true, false]);
+    assert_eq!(with_references(refs(&|n| format!("z{n}"))), [true, true]);
+
+    // One long list that thousands of locks share.
+    let mut f = Form::new();
+    let a = f.node(s("a"), None);
+    let names: Vec<Object> = (0..5000).map(|n| s(&format!("z{n}"))).collect();
+    let list = f.doc.add_object(names);
+    for n in 0..2000 {
+        let sig = f.signed(&format!("s{n}"), Dictionary::new());
+        let rule = dictionary! { "Action" => "Include", "Fields" => list };
+        f.set(sig, "Lock", rule);
+    }
+    assert!(blocked(&f.locks(), a).is_some());
 }

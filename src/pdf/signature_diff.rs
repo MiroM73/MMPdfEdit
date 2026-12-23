@@ -7,6 +7,8 @@
 //! A signature without DocMDP restricts nothing by itself; it gets the rules of level 3 (the
 //! changes are still listed, and `Other` is still not allowed).
 
+mod rules;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
@@ -29,8 +31,9 @@ pub enum ChangeKind {
     Comment,
     /// The modification date or the producer of the document information.
     Metadata,
-    /// A field the signature locks (`/Lock`, FieldMDP; #188) was filled in or signed, or a signature
-    /// field with a locked name was added.
+    /// A field the signature locks (`/Lock`, FieldMDP; #188) was filled in or signed, a signature
+    /// field with a locked name or a visible time stamp was added, or the form was given something
+    /// that changes how locked fields are drawn.
     LockedField,
     /// Anything else, or anything not understood: page content, resources, the page tree, the
     /// catalog, a new form field ...
@@ -112,8 +115,11 @@ struct Compare<'a> {
     p: &'a Document,
     f: &'a Document,
     out: Changes,
-    /// Objects already put into a kind (new objects reached from a classified change).
+    /// New objects reached from a classified change. That says only that they are not lost: a field
+    /// or an annotation among them is still looked at itself.
     claimed: HashSet<ObjectId>,
+    /// Fields and annotations that were put into a kind themselves.
+    classified: HashSet<ObjectId>,
     p_nodes: HashMap<ObjectId, FieldNode>,
     f_nodes: HashMap<ObjectId, FieldNode>,
     lock: &'a Restriction,
@@ -150,6 +156,7 @@ pub fn compare(prefix: &Document, full: &Document, lock: &Restriction) -> Change
         lock,
         locked,
         claimed: HashSet::new(),
+        classified: HashSet::new(),
         p_annots: annotation_ids(prefix),
         f_annots: annotation_ids(full),
         pages: full.get_pages().values().copied().collect(),
@@ -308,9 +315,6 @@ impl Compare<'_> {
         }
         let dss = self.dss_reach();
         for id in changed {
-            if self.claimed.contains(&id) {
-                continue;
-            }
             let (Some(old), Some(new)) = (self.p.objects.get(&id), self.f.objects.get(&id)) else {
                 continue;
             };
@@ -339,6 +343,8 @@ impl Compare<'_> {
                 });
             }
         }
+        self.rest_of_the_tree();
+        self.awaited_objects();
         for id in added {
             if !self.claimed.contains(&id) {
                 self.out.bump(ChangeKind::Other, || {
@@ -501,7 +507,22 @@ impl Compare<'_> {
                     );
                 }
                 "SigFlags" => self.out.bump(ChangeKind::Signature, String::new),
+                "NeedAppearances" if self.draws_again(new) => {
+                    self.out.bump(ChangeKind::LockedField, || {
+                        "the form asks for its fields to be drawn again (/NeedAppearances)".into()
+                    });
+                }
                 "NeedAppearances" => self.out.bump(ChangeKind::FormFill, String::new),
+                "DA" | "DR" if !old.has(key.as_bytes()) && !self.lock.locks.is_empty() => {
+                    self.out.bump(ChangeKind::LockedField, || {
+                        format!(
+                            "the form entry /{key}, which locked fields are drawn with, was added"
+                        )
+                    });
+                    if let Ok(v) = new.get(key.as_bytes()) {
+                        self.claim(v);
+                    }
+                }
                 "DA" | "DR" if !old.has(key.as_bytes()) => {
                     self.out.bump(ChangeKind::Signature, String::new);
                     if let Ok(v) = new.get(key.as_bytes()) {
@@ -539,9 +560,10 @@ impl Compare<'_> {
 
     /// A new object that is a field or an annotation; its kind says what the change is.
     fn new_object(&mut self, id: ObjectId) {
-        if !self.claimed.insert(id) {
+        if !self.classified.insert(id) {
             return;
         }
+        self.claimed.insert(id);
         let Some(object) = self.f.objects.get(&id).cloned() else {
             self.out.bump(ChangeKind::Other, || {
                 format!("object {} {} is missing", id.0, id.1)
@@ -550,10 +572,16 @@ impl Compare<'_> {
         };
         let kind = if let Some(node) = self.f_nodes.get(&id) {
             if node.signature_field {
-                if self.locked.contains(&id) && !self.is_free_time_stamp(node) {
+                let locked = self.locked.contains(&id);
+                let stamp = !self.lock.locks.is_empty() && self.is_time_stamp(node);
+                if (locked || stamp) && !self.is_free_time_stamp(id, node) {
                     let name = node.name.clone();
                     self.out.bump(ChangeKind::LockedField, || {
-                        format!("a signature field with the locked name {name} was added")
+                        if locked {
+                            format!("a signature field with the locked name {name} was added")
+                        } else {
+                            format!("a visible or incomplete time stamp ({name}) was added")
+                        }
                     });
                     self.claim(&object);
                     return;
@@ -595,33 +623,13 @@ impl Compare<'_> {
         self.claim(&object);
     }
 
-    fn is_time_stamp(&self, node: &FieldNode) -> bool {
-        let Some(v) = &node.value else {
-            return false;
-        };
-        dict(self.f, v).is_some_and(|d| {
-            matches!(d.get(b"SubFilter"), Ok(Object::Name(n)) if n == b"ETSI.RFC3161")
-                || matches!(d.get(b"Type"), Ok(Object::Name(n)) if n == b"DocTimeStamp")
-        })
-    }
-
-    /// A document time stamp in a new field is allowed whatever is locked, as long as the field is
-    /// nothing else: no fields below it, a name no field had and no `Include` lists.
-    fn is_free_time_stamp(&self, node: &FieldNode) -> bool {
-        let real = node.value.as_ref().and_then(|v| dict(self.f, v));
-        real.is_some_and(
-            |d| matches!(d.get(b"SubFilter"), Ok(Object::Name(n)) if n == b"ETSI.RFC3161"),
-        ) && !node.has_field_kids
-            && !self.lock.names(&node.name)
-            && !self.p_nodes.values().any(|n| n.name == node.name)
-    }
-
     fn field_changed(&mut self, id: ObjectId, old: &Object, new: &Object) {
         let (Object::Dictionary(old), Object::Dictionary(new_dict)) = (old, new) else {
             self.out
                 .bump(ChangeKind::Other, || "a field is not a dictionary".into());
             return;
         };
+        self.classified.insert(id);
         let keys = differing_keys(old, new_dict);
         let Some(node) = self.f_nodes.get(&id).cloned() else {
             return;
@@ -697,6 +705,11 @@ impl Compare<'_> {
             });
             return;
         };
+        if rules::rearranged(old, new) {
+            self.out.bump(ChangeKind::Other, || {
+                "the order of the annotations of a page changed, or one is listed twice".into()
+            });
+        }
         for item in new.iter().filter(|o| !old.contains(o)) {
             match item.as_reference() {
                 Ok(id) if !self.p.objects.contains_key(&id) => self.new_object(id),

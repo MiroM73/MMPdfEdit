@@ -21,9 +21,10 @@ for themselves):
   button opens the choices, a click elsewhere in the field types (the right-click menu has the choices too).
 
 **Fields that a signature locks** (#188, [signatures](signatures.md)) can only be looked at, like read-only ones: the
-pointer shows it, a tip says which signature locks the field, and a click says the same in the status bar. Reset Form and
-Clear Field leave them, Import and `--convert fillform` count them as skipped. When it cannot be worked out what a
-signature locks, all fields are locked.
+pointer shows it, a tip says why (which signature locks the field), and a click says the same in the status bar. Reset
+Form and Clear Field leave them, Import and `--convert fillform` count them as skipped. All fields are locked after a
+signature or certification that allows no changes of the document, and when it cannot be worked out what a signature
+locks.
 
 Everything is undoable (Ctrl+Z / Ctrl+Y) until saved, and saved with Ctrl+S like comments. The fields work on a
 document that is not prepared for editing: the first change reads the file (a message in the status bar), the click

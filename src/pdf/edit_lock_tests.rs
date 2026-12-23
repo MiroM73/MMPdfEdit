@@ -88,7 +88,20 @@ fn fill(bytes: &[u8], name: &str, value: &str) -> Result<Vec<u8>, EditError> {
     Ok(whole(&mut session))
 }
 
-const REFUSED: EditError = EditError::FormLocked(FormLock::Field);
+/// Why a value was refused.
+fn refusal<T: std::fmt::Debug>(result: Result<T, EditError>) -> Blocked {
+    match result.unwrap_err() {
+        EditError::FormLocked(FormLock::Field(why)) => why,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn locked(field: &str, by: &str) -> Blocked {
+    Blocked::Field {
+        field: field.into(),
+        by: by.into(),
+    }
+}
 
 fn verified(bytes: &[u8]) -> Report {
     verify_bytes(bytes, None).unwrap()
@@ -144,11 +157,20 @@ fn two_people_sign_one_form_and_both_signatures_stay_intact() {
     let filled = fill(&two_people(), "Kupujúci", "Anna").unwrap();
     let once = sign_field(&filled, "Buyer").unwrap();
     // The first part is closed, the second is not.
-    assert_eq!(fill(&once, "Kupujúci", "Eva").unwrap_err(), REFUSED);
+    assert_eq!(
+        refusal(fill(&once, "Kupujúci", "Eva")),
+        locked("Kupujúci", "Buyer")
+    );
     let filled = fill(&once, "Predávajúci", "Peter").unwrap();
     let twice = sign_field(&filled, "Seller").unwrap();
-    assert_eq!(fill(&twice, "Predávajúci", "x").unwrap_err(), REFUSED);
-    assert_eq!(fill(&twice, "Kupujúci", "x").unwrap_err(), REFUSED);
+    assert_eq!(
+        refusal(fill(&twice, "Predávajúci", "x")),
+        locked("Predávajúci", "Seller")
+    );
+    assert_eq!(
+        refusal(fill(&twice, "Kupujúci", "x")),
+        locked("Kupujúci", "Buyer")
+    );
 
     let report = verified(&twice);
     let buyer = of(&report, "Buyer");
@@ -293,7 +315,10 @@ fn a_lock_that_allows_no_changes_ends_the_signing() {
     let closed = SignError::Locked(Blocked::NoChanges { by: "First".into() });
     assert_eq!(sign_field(&once, "Second"), Err(closed.clone()));
     assert_eq!(sign(&once, &spec(visible())), Err(closed));
-    assert_eq!(fill(&once, "b", "x").unwrap_err(), REFUSED);
+    assert_eq!(
+        refusal(fill(&once, "b", "x")),
+        Blocked::NoChanges { by: "First".into() }
+    );
     // Another program did it: not allowed, also for a field that is not in the list.
     let id = id_of(&once, "b");
     let forged = update(&once, &[id], |d| {
@@ -390,7 +415,7 @@ fn a_locked_field_can_only_be_looked_at_whoever_asks() {
         })),
     };
     let group = [change(other, &free), change(key, &buyer)];
-    assert_eq!(s.apply_group(&group).unwrap_err(), REFUSED);
+    assert_eq!(refusal(s.apply_group(&group)), locked("Kupujúci", "Buyer"));
     assert!(!s.is_dirty());
     // What it is already may be said.
     assert!(s.apply(Some(key), Some(Annot::Field(buyer))).is_ok());
@@ -459,8 +484,8 @@ fn a_parent_of_a_locked_field_is_locked_with_it() {
     });
     assert!(fill(&base, "p", "x").is_ok());
     let once = sign_field(&base, "S").unwrap();
-    assert_eq!(fill(&once, "p", "x").unwrap_err(), REFUSED);
-    assert_eq!(fill(&once, "p.k", "x").unwrap_err(), REFUSED);
+    assert_eq!(refusal(fill(&once, "p", "x")), locked("p", "S"));
+    assert_eq!(refusal(fill(&once, "p.k", "x")), locked("p.k", "S"));
     let p = id_of(&once, "p");
     let forged = update(&once, &[p], |d| {
         d.get_dictionary_mut(p).unwrap().set("V", s("x"));
@@ -504,7 +529,10 @@ fn a_later_change_of_a_locked_field_is_reported_with_its_name() {
         assert_eq!(kinds(&found), [ChangeKind::LockedField, ChangeKind::Other]);
         assert!(matches!(&found.lock.locks[..], [FieldLock::Include(n)] if n.contains("Kupujúci")));
         // The reference in the signature still locks it for the editor.
-        assert_eq!(fill(&forged, "Kupujúci", "x").unwrap_err(), REFUSED);
+        assert_eq!(
+            refusal(fill(&forged, "Kupujúci", "x")),
+            locked("Kupujúci", "Buyer")
+        );
     }
 
     // Renamed out of the lock.
@@ -525,7 +553,10 @@ fn a_new_signature_field_with_a_locked_name_is_reported_and_a_time_stamp_is_not(
         let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
         let page = *doc.get_pages().get(&1).unwrap();
         update(bytes, &[root, page], |d| {
-            let value = d.add_object(dictionary! { "Type" => "Sig", "SubFilter" => sub_filter });
+            let value = d.add_object(dictionary! {
+                "Type" => "Sig", "SubFilter" => sub_filter, "Contents" => s("0"),
+                "ByteRange" => vec![0.into(), 1.into(), 2.into(), 3.into()],
+            });
             let field = d.add_object(dictionary! {
                 "Type" => "Annot", "Subtype" => "Widget", "FT" => "Sig", "T" => s(name),
                 "V" => value, "Rect" => vec![0.into(), 0.into(), 0.into(), 0.into()],
@@ -620,3 +651,6 @@ fn the_buttons_of_a_locked_group_are_locked_together() {
     assert_eq!(buttons.len(), 2);
     assert!(buttons.iter().all(|l| l.access == Access::View));
 }
+
+#[path = "edit_lock_forgery_tests.rs"]
+mod forgeries;

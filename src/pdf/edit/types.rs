@@ -102,7 +102,7 @@ pub enum EditError {
 }
 
 /// Why the fields of a document cannot be created, changed or deleted (#122), or filled.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FormLock {
     /// A signature or a certification, which such a change would break.
     Signed,
@@ -110,8 +110,8 @@ pub enum FormLock {
     Xfa,
     /// The tree of the fields is not understood.
     Damaged,
-    /// A signature locks the field: it cannot be filled either (#188).
-    Field,
+    /// The signatures of the document do not let the field be filled either (#188).
+    Field(crate::pdf::field_lock::Blocked),
 }
 
 impl fmt::Display for EditError {
@@ -161,7 +161,14 @@ impl fmt::Display for EditError {
             Self::FormLocked(FormLock::Signed) => f.write_str("the document is signed"),
             Self::FormLocked(FormLock::Xfa) => f.write_str("the document has an XFA form"),
             Self::FormLocked(FormLock::Damaged) => f.write_str("the form is damaged"),
-            Self::FormLocked(FormLock::Field) => f.write_str("a signature locks the field"),
+            Self::FormLocked(FormLock::Field(why)) => {
+                use crate::pdf::field_lock::Blocked as Why;
+                f.write_str(match why {
+                    Why::Field { .. } | Why::NewField { .. } => "a signature locks the field",
+                    Why::NoChanges { .. } => "a signature allows no changes of the document",
+                    Why::Unclear => "it is not clear which fields the signatures lock",
+                })
+            }
             Self::FieldName(name) => write!(f, "the field name \"{name}\" cannot be used"),
         }
     }

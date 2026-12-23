@@ -608,7 +608,7 @@ mod samples {
             }
             seen += 1;
         }
-        assert_eq!(seen, 15);
+        assert_eq!(seen, 16);
     }
 
     /// The good case next to them (#188): two people sign one form, each locks a part of it.

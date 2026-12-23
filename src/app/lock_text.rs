@@ -20,6 +20,7 @@ pub(in crate::app) fn blocked_text(blocked: &Blocked) -> String {
     match blocked {
         Blocked::Field { field, by } => t!("lock.field", field = field, by = signature(by)),
         Blocked::NewField { by } => t!("lock.new_field", by = signature(by)),
+        Blocked::NoChanges { by } if by.is_empty() => t!("lock.no_changes_certified"),
         Blocked::NoChanges { by } => t!("lock.no_changes", by = signature(by)),
         Blocked::Unclear => t!("lock.unclear"),
     }
@@ -69,7 +70,10 @@ mod tests {
     fn a_lock_is_told_with_its_names() {
         let many = (0..25).map(|n| format!("f{n:02}")).collect();
         let text = lock_text(&Restriction {
-            locks: vec![FieldLock::Include(many), FieldLock::All],
+            locks: vec![
+                FieldLock::Include(std::sync::Arc::new(many)),
+                FieldLock::All,
+            ],
             p: Some(1),
         });
         assert_eq!(text.lines().count(), 3);
@@ -80,5 +84,14 @@ mod tests {
             by: "Buyer".into(),
         });
         assert!(blocked.contains("total") && blocked.contains("Buyer"));
+        // The refusal of an edit gives the real reason, and a certification may have no field.
+        let refused = |why: Blocked| {
+            use crate::pdf::edit::{EditError, FormLock};
+            crate::app::edits::message(&EditError::FormLocked(FormLock::Field(why)))
+        };
+        let closed = |by: &str| refused(Blocked::NoChanges { by: by.into() });
+        assert_eq!(refused(Blocked::Unclear), t!("lock.unclear"));
+        assert!(closed("Buyer").contains("Buyer"));
+        assert_eq!(closed(""), t!("lock.no_changes_certified"));
     }
 }

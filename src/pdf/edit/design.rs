@@ -144,7 +144,7 @@ impl EditSession {
         self.form_index
             .get_or_init(|| self.read_form_index())
             .as_ref()
-            .map_err(|&lock| EditError::FormLocked(lock))
+            .map_err(|lock| EditError::FormLocked(lock.clone()))
     }
 
     fn read_form_index(&self) -> Result<FormIndex, FormLock> {

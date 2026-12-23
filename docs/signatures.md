@@ -32,17 +32,26 @@ A signature can close form fields for good (issue #188): the `/Lock` of its fiel
 signature say which. That is how a form is signed by several people one after the other: each signature locks the part
 its signer filled in, the rest stays open for the next one.
 
-- The *Signatures* window (and *Copy Report*) has a line **Locks** for such a signature: all form fields, these fields
-  (with everything below them), or all except these; also the rule for the whole document that a PDF 2.0 file can add
-  (no changes / filling and signing / also comments), which holds from that signature on.
+- The *Signatures* window (and *Copy Report*) has a line **Locks** for such a signature: all form fields, these fields,
+  or all except these. A named field always stands for itself and everything below it, so *all except* a group leaves
+  the whole group open. A rule for the whole document that the lock (PDF 2.0) or the reference (Acrobat) can add
+  (no changes / filling and signing / also comments) holds from that signature on; the tightest one counts.
 - When a locked field was filled in or signed **after** the signature, or a signature field with a locked name was added,
   the list of later changes says *changes of form fields this signature locks* with the names of the fields: such a change
   is never allowed. What is locked is read from the signed part of the file, so a lock that was loosened later does not
-  count. A document time stamp in a new field stays allowed.
-- **Filling in** a locked field is refused ([forms](forms.md)), **signing** one too; both say which signature locks it.
+  count.
+- For a signature with a lock the same is said of a later `/NeedAppearances true`, `/DR` or `/DA` of the form (programs
+  would draw the locked fields anew with it) and of a new document **time stamp** that can be seen or is not complete. A
+  time stamp in a new field that shows nowhere stays allowed.
+- **Filling in** a locked field is refused ([forms](forms.md)), **signing** one too; both say why. After any signature that
+  allows no changes at all (DocMDP level 1, with or without the entry in the catalog) nothing can be filled in or signed.
 - Whatever cannot be worked out counts as **all fields locked**: a rule that is not complete or not known, a field name
-  that cannot be decoded for certain, a form whose fields cannot all be read, a lock that belongs to no signature of
-  the form. *All except* a group of fields does not open the fields inside the group: the standard does not say so.
+  that cannot be decoded for certain, a lock that belongs to no signature of the form (but not one that is only left
+  over in the file, unreachable), a form whose fields cannot all be read when a lock is anywhere in the file, and a file
+  with so many different rules that checking them would take too long.
+- What this does **not** promise: the comparison knows the changes described here and may miss others (issue #173). A new
+  *visible signature* placed over a locked field, for example, is still reported as an allowed further signature, and
+  a comment over it as a comment. Look at the page, not only at the report.
 
 ## Removing an empty signature field
 

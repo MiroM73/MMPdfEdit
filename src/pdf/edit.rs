@@ -577,9 +577,10 @@ impl EditSession {
         }
         // A field that a signature locks keeps its value (#188), whoever asks.
         if after != original
-            && matches!(&original, Some(Annot::Field(was)) if was.design.locked.is_some())
+            && let Some(Annot::Field(was)) = &original
+            && let Some(why) = &was.design.locked
         {
-            return Err(EditError::FormLocked(FormLock::Field));
+            return Err(EditError::FormLocked(FormLock::Field(why.clone())));
         }
         // An undo comes back with the place of a shown page; the field is the one of the file.
         if let (Some(Annot::EmptySignature(now)), Some(Annot::EmptySignature(was))) =
