@@ -376,6 +376,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-23: **Sign: open questions** (#190): *Sign…* for an empty field in the Signatures window, a warning before signing a field that shows nowhere. PDF-XChange Editor accepts a new field under DocMDP `/P 2` and keeps our look with `/NeedAppearances true`, which signing leaves alone. A smart card and Adobe Acrobat stay untried.
 - 2026-12-23: **Export to Word: more tables** (#204): over a page break, with horizontal rules only, with cells of several lines, turned text. Compared on four real books with v0.16.3: no text lost but the repeated headers; it showed 13 index pages taken for tables, fixed.
 - 2026-12-23: **Edit Form follow-ups** (#205): arrow keys move fields, Duplicate Field is a command, Paste at the click, copies keep a font of the file. The check in the program found that a held key made a step per repeat, fixed.
+- 2026-12-23: **release v0.16.4**: #190, #204, #205.
 
 ## Open ideas
 
