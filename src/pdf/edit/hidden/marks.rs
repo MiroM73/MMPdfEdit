@@ -71,7 +71,6 @@ impl Run<'_, '_> {
                         let written = mark.written;
                         if mark.hides {
                             self.depth -= 1;
-                            self.steps += 1;
                         }
                         self.close(mark);
                         if written {

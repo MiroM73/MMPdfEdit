@@ -33,7 +33,9 @@ the file do not count. Content that depends on several layers is worked out from
 The content is really taken out of the pages, forms, patterns, glyphs that are drawings, soft masks and the appearances of comments, with
 the pictures and fonts that only it used, and with the texts that repeat it for screen readers – also where they stand around a drawing
 that lost only a part. The moves between hidden letters go too, because they tell how wide each letter was; where visible text goes on after
-them, a single move to its place is left. A comment, link or field whose whole appearance is on a hidden layer goes with its text or value, and
+them, a single move to its place is left. The same goes for moves of the whole drawing (operator `cm`): of many steps between hidden
+parts a single one remains, and only where something visible follows. A clip path under which only hidden content was drawn goes, also when
+it was set outside of the hidden part. A comment, link or field whose whole appearance is on a hidden layer goes with its text or value, and
 so do the replies to a removed comment (when such a reply has a look of its own on the page, the item is refused). A page that lost something loses its small picture (thumbnail). The pages look the same: what is
 visible stays in its place. Layers that are on stay as they are. Private data of other programs (`/PieceInfo`), which may hold the whole
 drawing once more, go as well, and so do fonts and pictures that no page uses.
@@ -62,8 +64,13 @@ What stays:
 - Names of colours (spot colours) that only a hidden layer used.
 - The **name** of a hidden layer that a rule for visible content still names (*show this when layer A or layer B is on*).
 - The author of a comment and the name and tooltip of a field, when only a part of its appearance was hidden.
-- The outline of a *visible* cut (clip path) under which only hidden content was drawn, and moves of the whole drawing (operator `cm`)
-  between hidden parts: they can tell the shape or the width of what was there.
+- Moves of the whole drawing (operator `cm`) between two visible things, as one total: it can tell how much room the hidden content took.
+  Single steps remain where they cannot be joined: something visible is drawn between them, or a clip path or a soft mask that visible
+  content needs is set between them. The one step after a single hidden letter can remain too, when visible content was drawn before that
+  letter with the same matrix.
+- The outline of a cut (clip path) that something visible is drawn under, also when it was made around hidden content – for instance
+  boxes around words that are not ended before visible content follows; of a cut that is painted as well; and of a cut around a drawing
+  that is used as a whole (a form) whose own content was all hidden.
 - Colours, line widths and empty groups of operators in the content, which tell that something was there, not what.
 - How far visible text on the same line was moved by the hidden text before it, as one number.
 - Bookmarks, names of destinations, attachments and other texts elsewhere in the document that say the same as the hidden content: nobody can tell

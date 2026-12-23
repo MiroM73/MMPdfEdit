@@ -36,10 +36,26 @@ fn operators(content: &[u8]) -> Option<Vec<(Vec<u8>, Vec<u8>)>> {
     Some(list)
 }
 
-/// Puts hidden spans around some of the operators. A mark of the content may not be cut.
+/// Clip paths that are put around some of the spans.
+const CLIPS: [&str; 3] = [
+    "q 5 5 m 590 40 l 300 780 l h W n",
+    "q 10 20 560 700 re W n",
+    "q 40 40 m 560 90 l 500 760 l 70 640 l h W* n",
+];
+
+/// Puts hidden spans around some of the operators, a clip path around some of them, and moves of
+/// their own (`cm`) between operators. A mark of the content may not be cut.
 fn with_spans(list: &[(Vec<u8>, Vec<u8>)], dice: &mut Dice) -> Vec<u8> {
     let mut out = Vec::new();
     let mut at = 0;
+    let mut in_text = false;
+    // A path is being made: a state or a matrix does not belong there.
+    let mut in_path = false;
+    let path_after = |open: bool, name: &[u8]| match name {
+        b"m" | b"re" => true,
+        b"n" | b"f" | b"F" | b"f*" | b"S" | b"s" | b"B" | b"B*" | b"b" | b"b*" => false,
+        _ => open,
+    };
     while at < list.len() {
         let hide = dice.roll(3) == 0;
         let length = 1 + dice.roll(if hide { 9 } else { 14 });
@@ -59,17 +75,42 @@ fn with_spans(list: &[(Vec<u8>, Vec<u8>)], dice: &mut Dice) -> Vec<u8> {
         }
         let cut = open != 0 || list[at].0 == b"EMC";
         let hide = hide && !cut;
+        // Around whole text objects only.
+        let count = |name: &[u8]| list[at..end].iter().filter(|op| op.0 == name).count();
+        let open = list[at..end]
+            .iter()
+            .fold(in_path, |open, op| path_after(open, &op.0));
+        let apart = !in_text && !in_path && !open && count(b"BT") == count(b"ET");
+        let clip = apart && dice.roll(5) == 0;
+        if clip {
+            out.extend_from_slice(CLIPS[dice.roll(CLIPS.len())].as_bytes());
+            out.push(b'\n');
+        }
         if hide {
             out.extend_from_slice(b"/OC /MMOff BDC\n");
             if dice.roll(4) == 0 {
                 out.extend_from_slice(b"/Span <</ActualText (SECRETWORD)>> BDC EMC\n");
             }
         }
-        for (_, text) in &list[at..end] {
+        for (name, text) in &list[at..end] {
             out.extend_from_slice(text);
+            in_text = (in_text || name == b"BT") && name != b"ET";
+            in_path = path_after(in_path, name);
+            if !in_text && !in_path && dice.roll(7) == 0 {
+                let step = [
+                    "1 0 0 1 1.37 0.61 cm\n",
+                    "1 0 0 1 -0.83 1.19 cm\n",
+                    "1.01 0 0 1.01 0 0 cm\n",
+                    "0.99 0.01 -0.01 0.99 0 0 cm\n",
+                ];
+                out.extend_from_slice(step[dice.roll(step.len())].as_bytes());
+            }
         }
         if hide {
             out.extend_from_slice(b"EMC\n");
+        }
+        if clip {
+            out.extend_from_slice(b"Q\n");
         }
         at = end;
     }

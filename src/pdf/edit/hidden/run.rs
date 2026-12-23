@@ -101,6 +101,13 @@ pub struct Choice {
     pub glyphs: Drawing,
 }
 
+impl Choice {
+    /// Something visible is painted with its soft mask.
+    pub fn masks_visible(&self) -> bool {
+        self.mask.as_ref().is_some_and(|mask| mask.is(false))
+    }
+}
+
 /// Streams that are painted with once something visible is painted with a choice.
 #[derive(Default)]
 pub struct Drawing {
@@ -136,9 +143,8 @@ pub struct Run<'w, 'a> {
     pub pending: Option<f64>,
     pub path: Path,
     pub frames: Vec<Frame>,
-    /// Goes up with everything a matrix counts for besides what is painted: a state that comes
-    /// back, a soft mask, a clip path, the end of a hidden span.
-    pub steps: usize,
+    /// The graphics states with a soft mask, and the matrix or clip path each was chosen under.
+    pub masks: Vec<(usize, Rc<Choice>)>,
     pub settings: Vec<Setting>,
     /// `TD` operators that go: their place, the setting and the leading.
     pub leadings: Vec<(Range<usize>, usize, f64)>,
@@ -232,7 +238,7 @@ impl<'w, 'a> Run<'w, 'a> {
             pending: Some(0.0),
             path: Path::default(),
             frames: Vec::new(),
-            steps: 0,
+            masks: Vec::new(),
             settings: Vec::new(),
             leadings: Vec::new(),
             line: Line::default(),
@@ -475,7 +481,6 @@ impl<'w, 'a> Run<'w, 'a> {
         if self.path_operator(op) || self.text_operator(op)? || self.mark_operator(op)? {
             return Ok(());
         }
-        self.steps += usize::from(matches!(&op.name[..], b"q" | b"Q" | b"gs"));
         match &op.name[..] {
             b"q" => {
                 if self.states.len() >= MAX_STATES {
@@ -595,6 +600,9 @@ impl<'w, 'a> Run<'w, 'a> {
             choice.glyphs = self.glyph_drawing(std::slice::from_ref(font));
         }
         let choice = self.chosen(choice);
+        if let Some(frame) = self.state.frame.filter(|_| mask == Some(true)) {
+            self.masks.push((frame, Rc::clone(&choice)));
+        }
         let set = Rc::make_mut(&mut self.state.set);
         // Of several nobody knows which one a program takes, so none ends what was before.
         if look.own {

@@ -950,6 +950,10 @@ mod hidden_around_tests;
 mod hidden_fuzz_tests;
 
 #[cfg(test)]
+#[path = "edit_hidden_frames_tests.rs"]
+mod hidden_frames_tests;
+
+#[cfg(test)]
 #[path = "edit_hidden_leak_tests.rs"]
 mod hidden_leak_tests;
 

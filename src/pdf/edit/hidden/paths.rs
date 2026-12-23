@@ -1,7 +1,17 @@
 //! Paths, and what is in effect for all that is painted after it: matrices (`cm`) and clip paths
-//! (#184). A clip path of hidden content may be the outline of a hidden text, and a matrix the place of
-//! a hidden letter. Both go unless something visible is painted under them.
+//! (#184). A clip path may be the outline of a hidden text, and a matrix the place of a hidden letter.
+//!
+//! All of it is decided at the end of the stream (`settle_frames`). A matrix or clip path is
+//! *affected* when it was set in a hidden span, when hidden content was painted under it, when a
+//! hidden matrix was multiplied into it, or when the one around it is affected and nothing visible was
+//! painted with that one before. Others keep their bytes. Of the affected ones:
+//!
+//! - those under which nothing visible is painted go;
+//! - a matrix that nothing is painted with directly, and under which only one more matrix leads to
+//!   something visible, is multiplied into that one: of many steps between hidden letters one
+//!   remains, which tells the place of what is seen and no more.
 
+use std::cell::Cell;
 use std::ops::Range;
 
 use super::Reason;
@@ -10,6 +20,9 @@ use super::needs::Needs;
 use super::run::{Run, Use};
 use crate::pdf::edit::redact::lexer::Op;
 
+/// The largest number of a product that is written: readers keep numbers as 32 bit.
+const MAX_PRODUCT: f64 = 1e9;
+
 /// The most points of a clip path that stays although hidden content made it: two rectangles.
 const MAX_POINTS: usize = 8;
 
@@ -17,21 +30,28 @@ const MAX_POINTS: usize = 8;
 pub struct Frame {
     outer: Option<usize>,
     what: What,
-    in_hidden: bool,
+    /// Set in a hidden span; at the end: affected.
+    affected: bool,
+    /// Something is painted under it, or under one inside it.
     used: Use,
+    /// Something visible is painted with this one as the innermost.
+    direct: Cell<bool>,
+    /// The one around it was `direct` already when this one was set.
+    after_visible: bool,
+    /// Something else that stays is placed by exactly this matrix.
+    pinned: bool,
 }
 
 enum What {
     /// `cm`, and where it is in the output.
     Matrix {
         at: Range<usize>,
-        /// Its numbers, with those of hidden ones before it that it stands for.
+        /// Its numbers, with those of the ones that were multiplied into it.
         numbers: Option<[f64; 6]>,
         joined: bool,
-        /// `Run::steps` when it was set.
-        step: usize,
     },
-    /// The operators of a clip path; none for text that cuts. `plain`: its shape tells nothing.
+    /// The operators of a clip path; none for text that cuts. `plain`: it may stay over visible
+    /// content, because it was not made by hidden content or its shape tells nothing.
     Clip {
         path: Vec<Range<usize>>,
         plain: bool,
@@ -135,7 +155,18 @@ impl Run<'_, '_> {
         }
         let mut path = std::mem::take(&mut self.path);
         if !hidden && (paints || !path.hidden) {
+            let at = self.out.len();
             self.keep(op);
+            // A clip path that nothing paints goes when only hidden content was painted under it.
+            // One that is painted as well stays with its path.
+            if path.clips && !paints {
+                path.ops.push(at..self.out.len());
+                let clip = What::Clip {
+                    path: path.ops,
+                    plain: true,
+                };
+                self.enter(clip, false);
+            }
             return true;
         }
         if path.clips {
@@ -168,48 +199,38 @@ impl Run<'_, '_> {
     pub fn matrix(&mut self, op: &Op) {
         let at = self.out.len();
         self.keep(op);
-        let at = at..self.out.len();
-        let hidden = self.hidden();
-        let (mut numbers, mut joined) = (op.numbers::<6>(), false);
-        // Of hidden ones that follow each other, as those between hidden letters, only the product
-        // counts.
-        let last = self.state.frame.filter(|_| hidden);
-        if let Some(last) = last.map(|last| &mut self.frames[last])
-            && let What::Matrix {
-                at: before,
-                numbers: Some(m),
-                step,
-                ..
-            } = &last.what
-            && last.in_hidden
-            && *step == self.steps
-            && let Some(n) = numbers
-        {
-            let row = |x: f64, y: f64| [x * m[0] + y * m[2], x * m[1] + y * m[3]];
-            let ([a, b], [c, d], [e, f]) = (row(n[0], n[1]), row(n[2], n[3]), row(n[4], n[5]));
-            let product = [a, b, c, d, e + m[4], f + m[5]];
-            if product.iter().all(|v| v.is_finite()) {
-                self.patches.push((before.clone(), Vec::new()));
-                (numbers, joined) = (Some(product), true);
-                self.state.frame = last.outer;
-            }
+        // Readers do not agree on the matrix of a path that is being made.
+        let in_path = !self.path.ops.is_empty();
+        if in_path {
+            self.pin();
         }
-        let step = self.steps;
         let what = What::Matrix {
-            at,
-            numbers,
-            joined,
-            step,
+            at: at..self.out.len(),
+            numbers: op.numbers::<6>(),
+            joined: false,
         };
-        self.enter(what, hidden);
+        self.enter(what, self.hidden());
+        if in_path {
+            self.pin();
+        }
+    }
+
+    fn pin(&mut self) {
+        if let Some(frame) = self.state.frame {
+            self.frames[frame].pinned = true;
+        }
     }
 
     fn enter(&mut self, what: What, in_hidden: bool) {
+        let outer = self.state.frame;
         self.frames.push(Frame {
-            outer: self.state.frame,
+            outer,
             what,
-            in_hidden,
+            affected: in_hidden,
             used: Use::default(),
+            direct: Cell::new(false),
+            after_visible: outer.is_some_and(|outer| self.frames[outer].direct.get()),
+            pinned: false,
         });
         self.state.frame = Some(self.frames.len() - 1);
     }
@@ -217,6 +238,9 @@ impl Run<'_, '_> {
     /// Something is painted under all that is in effect now.
     pub fn note_frames(&self, hidden: bool) {
         let mut at = self.state.frame;
+        if let Some(frame) = at.filter(|_| !hidden) {
+            self.frames[frame].direct.set(true);
+        }
         while let Some(frame) = at.map(|at| &self.frames[at]) {
             // Then those around it know it too.
             if frame.used.is(hidden) {
@@ -227,33 +251,88 @@ impl Run<'_, '_> {
         }
     }
 
-    /// What nothing visible is painted under goes.
+    /// What becomes of the matrices and clip paths. Those around one come before it in the list.
     pub fn settle_frames(&mut self) {
-        for frame in std::mem::take(&mut self.frames) {
+        let mut frames = std::mem::take(&mut self.frames);
+        // A soft mask is placed by the matrix of the moment it was chosen.
+        for (frame, choice) in std::mem::take(&mut self.masks) {
+            frames[frame].pinned |= choice.masks_visible();
+        }
+        // How many of those directly inside lead to something visible, and the last of them.
+        let mut inside = vec![(0_usize, 0_usize); frames.len()];
+        for (at, frame) in frames.iter().enumerate() {
+            if let Some(outer) = frame.outer.filter(|_| frame.used.is(false)) {
+                inside[outer] = (inside[outer].0 + 1, at);
+            }
+        }
+        for at in 0..frames.len() {
+            let frame = &frames[at];
             let visible = frame.used.is(false);
-            let hidden = frame.in_hidden || frame.used.is(true);
-            match frame.what {
-                What::Matrix { at, .. } if hidden && !visible => {
-                    self.patches.push((at, Vec::new()));
+            let around = frame.outer.filter(|_| !frame.after_visible);
+            let affected = frame.affected
+                || frame.used.is(true)
+                || around.is_some_and(|outer| frames[outer].affected);
+            frames[at].affected = affected;
+            let (count, only) = inside[at];
+            let joins = affected && count == 1 && !frames[at].direct.get() && !frames[at].pinned;
+            if joins && self.join(&mut frames, at, only) {
+                continue;
+            }
+            match &mut frames[at].what {
+                What::Matrix { at, .. } if affected && !visible => {
+                    self.patches.push((at.clone(), Vec::new()));
                 }
                 What::Matrix {
                     at,
                     numbers: Some(numbers),
                     joined: true,
-                    ..
                 } => {
                     let line = format!("{} cm\n", numbers.map(exact).join(" "));
-                    self.patches.push((at, line.into_bytes()));
+                    self.patches.push((at.clone(), line.into_bytes()));
                 }
-                What::Clip { path, .. } if !visible => {
-                    self.patches
-                        .extend(path.into_iter().map(|at| (at, Vec::new())));
+                What::Clip { path, .. } if affected && !visible => {
+                    let path = std::mem::take(path).into_iter();
+                    self.patches.extend(path.map(|at| (at, Vec::new())));
                 }
-                What::Clip { plain: false, .. } => {
+                What::Clip { plain: false, .. } if visible => {
                     self.done.refusals.insert(Reason::Clip);
                 }
                 _ => {}
             }
         }
+    }
+
+    /// The matrix `outer` goes and is multiplied into `inner`; `false`: they are not two matrices
+    /// with a product that can be written.
+    fn join(&mut self, frames: &mut [Frame], outer: usize, inner: usize) -> bool {
+        let (before, after) = frames.split_at_mut(inner);
+        let What::Matrix {
+            at,
+            numbers: Some(m),
+            ..
+        } = &before[outer].what
+        else {
+            return false;
+        };
+        let inner = &mut after[0];
+        let What::Matrix {
+            numbers: Some(n),
+            joined,
+            ..
+        } = &mut inner.what
+        else {
+            return false;
+        };
+        // Row vectors: the inner one is applied first.
+        let row = |x: f64, y: f64| [x * m[0] + y * m[2], x * m[1] + y * m[3]];
+        let ([a, b], [c, d], [e, f]) = (row(n[0], n[1]), row(n[2], n[3]), row(n[4], n[5]));
+        let product = [a, b, c, d, e + m[4], f + m[5]];
+        if !product.iter().all(|v| v.abs() <= MAX_PRODUCT) {
+            return false;
+        }
+        (*n, *joined) = (product, true);
+        inner.affected = true;
+        self.patches.push((at.clone(), Vec::new()));
+        true
     }
 }
