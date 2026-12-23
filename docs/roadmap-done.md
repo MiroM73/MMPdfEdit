@@ -222,6 +222,8 @@ Found by the owner while reading (2026-12-19), done before the rest of phase 9. 
 | #188 | Sign: proper support of `/Lock` and FieldMDP | done (v0.16.5) |
 | #206 | Find in a folder: skip a file the PDF engine hangs on | done (v0.16.5) |
 | #209 | Quick Launch: search box for commands in the quick access toolbar | done (v0.16.5) |
+| #186 | Sign: encrypted documents | done (v0.16.6) |
+| #208 | Sanitize: moves by `cm` and visible clip paths around removed content | done (v0.16.6) |
 
 ## Questions discussed before the code (finished issues)
 1. **#87 follow-up – Rename of an edited document:** now refused for unsaved changes because the recovery copy holds the old path; is it worth updating the recovery header instead?

@@ -383,6 +383,10 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-23: **Quick Launch** (#209): Ctrl+., search box for commands with a description of every command in English and Slovak. The check in the program changed the order of the hits for several words.
 - 2026-12-23: Forms: Tab back to the same field lost the typed text, fixed.
 - 2026-12-23: **release v0.16.5**: #188, #206, #209.
+- 2026-12-23: Batch H (parallel agents): #186, #208, #55; new issue #213.
+- 2026-12-23: **Find: regular expressions in one pass** (#55): the rules of a hit are inside the matching; `cat|category` as whole words finds both.
+- 2026-12-23: **Sign: encrypted documents** (#186): RC4, AES-128, AES-256; the permissions of the document decide; checked in PDF-XChange Editor.
+- 2026-12-23: **Sanitize: moves and clip paths around removed content** (#208): single steps between hidden letters become one, clip paths of hidden content go.
 
 ## Open ideas
 

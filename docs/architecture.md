@@ -618,16 +618,17 @@ HDC printing and page handles).
   case-insensitive flag) and runs on the same collapsed page text as a plain query, so a line break is **one space**
   (`\n` never matches, `^` / `$` are the ends of the page). Byte offsets are mapped back to page characters. Matches of
   nothing or of spaces only are not hits. *Whole words* uses the rule of the plain search, not `\b` (which counts `_`
-  as a letter); a rejected match restarts one character later, but another length at the same start is not tried
-  (`cat|category` as whole words misses `category`; write `category|cat`).
-  With *Whole words* the restart is at the next place a word can start (a match right after a letter is never a
-  hit). A page with a `LINE_HYPHEN` is searched
+  as a letter). A hit is the leftmost match, by the
+  priority of the pattern, among the **allowed** ones: not of spaces only and, with *Whole words*, no `in_word` character
+  right before or after it (`_` is none, unlike `\w`). `regex_scan::Scanner` (#55) takes the match of the `regex` engine when it is allowed;
+  otherwise a small PikeVM over the NFA of `regex-automata`, with these rules inside the matching, finds the next hit in one
+  pass, so `cat|category` finds `category`. A page with a `LINE_HYPHEN` is searched
   twice, with the halves joined and with a `-` between them (only matches over the hyphen are taken from the second).
-- **Limits of a search** (#54). *Time:* a restart inside the text can make a regular expression quadratic in the
-  page length (rejected matches, with or without *Whole words*: `[a-z].*m`, `[a-z].*q|x*`), so `regex_ranges` stops
-  at `REGEX_PAGE_TIME` (200 ms per page, both passes of a hyphenated page together; checked between matches). The
-  hits found so far are kept and the page is counted in `FindState::cut_pages`. Measured on one page of 200 000
-  characters: `[a-z].*m` as whole words 66 s before, 0.2 s now. *Hits:* a search keeps at most `MAX_HITS` (10 000)
+- **Limits of a search** (#54). *Time:* rejected matches cost one pass since #55 (`[a-z].*m` as whole words on 200 000
+  characters: 66 s before, 8 ms now). Still quadratic, as in every engine that finds all matches: patterns whose every hit is
+  decided only at the end of the page because a preferred alternative stays open (`[a-z].*Q|x` without a `Q`). For them the search
+  stops at `REGEX_PAGE_TIME` (200 ms per page, both passes of a hyphenated page together; checked between matches and in the
+  VM). The hits found so far are kept and the page is counted in `FindState::cut_pages`. *Hits:* a search keeps at most `MAX_HITS` (10 000)
   over everything it covers (the document, all open documents, the files of the folder), plain queries too.
   `FindState::new` gets the hits the search already has elsewhere; its jobs share an `AtomicUsize`, so the worker
   builds snippets for one hit over the limit at most (`.` on one such page would be 170 000 snippets, 38 MB).
@@ -2134,10 +2135,10 @@ For the user, with the entries of the file: `docs/measure.md`.
 
 Design: `docs/issues/109-sign.md` (approved 2026-12-20).
 
-- **Core** (`pdf/edit/sign.rs`, pure, no certificate): `prepare(bytes, &SignSpec, reserve)` writes one incremental update
+- **Core** (`pdf/edit/sign.rs`, pure, no certificate): `prepare(bytes, password, &SignSpec, reserve)` writes one incremental update
   (signature dictionary, field + widget, `/AcroForm` `/Fields` `/SigFlags 3`, optional DocMDP) and returns the file with
   placeholders; `seal(prepared, &dyn Signer)` sets `/ByteRange`, asks the signer for the CMS of the two ranges and puts it
-  in the gap. Refused: encrypted (the writer would encrypt `/Contents`), damaged, certified with `/P 1`, a certification
+  in the gap. Refused: an encryption that is not understood or permissions that forbid it (#186, below), damaged, certified with `/P 1`, a certification
   that is not the first signature, a field that has a value or `/SV`, a field an earlier signature locks (#188, below); a CMS larger than the reservation
   is `TooSmall`, never cut.
 - **Placeholders:** `/ByteRange [0 1000000001 1000000002 1000000003]` and `/Contents` as a hex string of zeros; both are looked
@@ -2157,6 +2158,15 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
   3 KB, rounded to 1 KB. Chain building and the usage rule are shared with `sigverify_win`. Tests (`sign_win_tests.rs`)
   use an unnamed CNG key and a self-signed certificate (`CERT_CREATE_SELFSIGN_NO_KEY_INFO`, else crypt32 searches the
   providers and hangs); checked with OpenSSL `cms -verify -cades` as well.
+- **Encrypted documents** (#186): lopdf encrypts every string and stream of the update and leaves a direct `/Contents` of a
+  signature in clear. `edit/sign_rights.rs` accepts only V1 / V2 (RC4), V4 with V2 / AESV2 and V5 with AESV3, with one named filter for
+  strings and streams, because lopdf takes RC4 for an unknown name and no encryption for a missing one. Rights: an existing field =
+  bit 9 (from revision 3) or 6, a new field = 6 and 4, certifying = also 4; the owner password lifts all, an empty one never
+  counts. `edit/sign_source.rs` reads every object that is written again from the file once more: lopdf keeps a string it
+  cannot decrypt as it is, and it would be encrypted twice. The window reads again when `doc.rights` change. The verifier compares
+  `/Contents` with the gap in encrypted files too (not an indirect one), and a later change of `/Encrypt` is never allowed
+  (`signature_diff/encryption.rs`). Verified with PDF-XChange Editor (2026-12-23): two signatures each with RC4, AES-128 and
+  AES-256, *not modified*.
 - **Look** (`pdf/edit/sign_look.rs`): a form XObject with text in the embedded Ubuntu Light (subset, so diacritics
   work) that shrinks to fit, an optional picture on the left, turned by the page rotation. The rectangle of a new field
   is given as the page is shown (as for stamps) and converted to user space by the core.
@@ -2270,6 +2280,10 @@ For the user `docs/sanitize.md`.
   shared dictionary keeps nothing alive; `groups.rs` takes unused groups out of `/OCProperties` (deleting it whole would show the
   content). *Fail closed*: `EditError::Hidden(Blocked)` with reasons and pages; `sanitize` surveys its own result and gives no file
   when something is left. Without `/OCProperties` and without the operator `Tr` no page is read strictly.
+- **Matrices and clip paths around hidden content** (#184, #208, `hidden/paths.rs`): decided at the end of a stream
+  (`settle_frames`). They form a tree of frames; one that hidden content touched is *affected*. Without anything visible under it, it goes; an
+  affected matrix with nothing painted directly and one matrix inside that leads to something visible is multiplied into
+  that one. A clip path or a soft mask that visible content needs stops the joining.
 - Where it runs: `CopyOutput::Sanitized(Items)` goes through the same thread as a cleaned copy (`saving/copies.rs`
   `start_cleaning`): the file dialog, the check that the target is not an open tab and the question about signatures that a
   rewrite ends all come from there.
