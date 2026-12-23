@@ -410,6 +410,86 @@ mod tests {
         }
     }
 
+    /// A later update that opens the permissions or changes the passwords is never an allowed change
+    /// (#186), whichever password the file is opened with; a comment still is.
+    #[test]
+    fn a_later_change_of_the_encryption_is_not_allowed() {
+        use crate::pdf::edit::sign_encrypted_tests::{Cipher, protected, read, state};
+        use crate::pdf::edit::tests::{note, session, whole};
+        use lopdf::Permissions;
+        let signer = test_signer("First", Kind::Ecdsa);
+        for cipher in [Cipher::Rc4, Cipher::Aes256] {
+            let base = protected(cipher, "heslo", Permissions::PRINTABLE, false);
+            let request = request(true);
+            let (once, _) =
+                signed(&base, Some("owner"), &request, &signer, "First".into()).unwrap();
+            let doc = read(&once, Some("heslo"));
+            let id = doc.encryption_state.as_ref().unwrap();
+            let id = id.encrypt_object_id().unwrap().0;
+            let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap().0;
+            // The new user password and permissions.
+            for (user, allowed) in [
+                ("heslo", Permissions::all()),
+                ("ine", Permissions::PRINTABLE),
+                ("", Permissions::PRINTABLE),
+            ] {
+                let forged = state(&doc, cipher, user, allowed).encode().unwrap();
+                let mut out = once.clone();
+                let at = out.len() + 1;
+                out.extend(format!("\n{id} 0 obj\n").bytes());
+                lopdf::Writer::write_object(&mut out, &forged.into()).unwrap();
+                out.extend(b"\nendobj\n");
+                let xref = out.len();
+                out.extend(
+                    format!(
+                        "xref\n{id} 1\n{at:010} 00000 n \ntrailer\n<</Size {}/Root {root} 0 R\
+                         /Encrypt {id} 0 R/Prev {}/ID[<07070707070707070707070707070707>\
+                         <07070707070707070707070707070707>]>>\nstartxref\n{xref}\n%%EOF\n",
+                        doc.max_id + 1,
+                        doc.xref_start
+                    )
+                    .bytes(),
+                );
+                for password in [Some(user).filter(|u| !u.is_empty()), Some("owner")] {
+                    let case = format!("{cipher:?} {user:?} {password:?}");
+                    let report = sigverify::verify_bytes(&out, password).unwrap();
+                    let found = report
+                        .signatures
+                        .iter()
+                        .find(|s| s.state != State::NotSigned);
+                    let found = found.unwrap();
+                    assert_eq!(found.later, Later::NotAllowed, "{case}");
+                    assert!(
+                        found
+                            .changes
+                            .others
+                            .iter()
+                            .any(|o| o.contains("encryption")),
+                        "{case}: {:?}",
+                        found.changes
+                    );
+                }
+            }
+        }
+        let base = protected(Cipher::Aes256, "heslo", Permissions::all(), false);
+        let (once, _) = signed(
+            &base,
+            Some("heslo"),
+            &request(true),
+            &signer,
+            "First".into(),
+        )
+        .unwrap();
+        let mut later = session(&once, Some("heslo"));
+        later.apply(None, Some(note(0, "later"))).unwrap();
+        let report = sigverify::verify_bytes(&whole(&mut later), Some("heslo")).unwrap();
+        let found = report
+            .signatures
+            .iter()
+            .find(|s| s.state != State::NotSigned);
+        assert_eq!(found.unwrap().later, Later::Allowed);
+    }
+
     /// Files for a look in other programs: `MMPDFEDIT_SIGN_DUMP=<folder> cargo test -- --ignored
     /// samples_of_signed_encrypted_documents`. The certificate exists only in memory.
     #[test]

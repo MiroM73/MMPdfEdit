@@ -30,10 +30,15 @@ pub(crate) enum Cipher {
 }
 
 /// The three of the acceptance criteria.
-const CIPHERS: [Cipher; 3] = [Cipher::Rc4, Cipher::Aes128, Cipher::Aes256];
-const OWNER: &str = "owner";
+pub(super) const CIPHERS: [Cipher; 3] = [Cipher::Rc4, Cipher::Aes128, Cipher::Aes256];
+pub(super) const OWNER: &str = "owner";
 
-fn state(doc: &Document, cipher: Cipher, user: &str, permissions: Permissions) -> EncryptionState {
+pub(crate) fn state(
+    doc: &Document,
+    cipher: Cipher,
+    user: &str,
+    permissions: Permissions,
+) -> EncryptionState {
     let filters = |filter: Arc<dyn CryptFilter>| BTreeMap::from([(b"StdCF".to_vec(), filter)]);
     let name = b"StdCF".to_vec();
     let version = match cipher {
@@ -75,7 +80,7 @@ fn state(doc: &Document, cipher: Cipher, user: &str, permissions: Permissions) -
 }
 
 /// A page with an empty signature field on it and a string in the catalog.
-fn form() -> Document {
+pub(super) fn form() -> Document {
     let mut doc = document(1, 0);
     let page = first_page(&doc);
     let empty = field(&mut doc, "Approval", "Sig");
@@ -97,7 +102,7 @@ pub(crate) fn protected(cipher: Cipher, user: &str, allowed: Permissions, modern
     write(doc, modern)
 }
 
-fn write(mut doc: Document, modern: bool) -> Vec<u8> {
+pub(super) fn write(mut doc: Document, modern: bool) -> Vec<u8> {
     // (A new document of lopdf gets a cross-reference stream unless it is told otherwise.)
     doc.reference_table.cross_reference_type = if modern {
         XrefType::CrossReferenceStream
@@ -115,7 +120,7 @@ fn has_table(bytes: &[u8]) -> bool {
     bytes[xref..].starts_with(b"xref")
 }
 
-fn read_start(bytes: &[u8]) -> usize {
+pub(super) fn read_start(bytes: &[u8]) -> usize {
     let key = b"startxref\n";
     let at = bytes.windows(key.len()).rposition(|w| w == key).unwrap() + key.len();
     let digits = bytes[at..].iter().take_while(|b| b.is_ascii_digit());
@@ -124,14 +129,15 @@ fn read_start(bytes: &[u8]) -> usize {
 }
 
 /// [`form`] as Acrobat writes it: the dictionaries packed in one encrypted object stream.
-fn packed(cipher: Cipher, user: &str) -> Vec<u8> {
+/// `pack`: which of the dictionaries.
+pub(super) fn packed(cipher: Cipher, user: &str, pack: fn(&Dictionary) -> bool) -> Vec<u8> {
     let doc = form();
     let state = state(&doc, cipher, user, Permissions::all());
     let (container, encrypt, xref) = (doc.max_id + 1, doc.max_id + 2, doc.max_id + 3);
     let (mut head, mut body, mut inside) = (String::new(), Vec::new(), Vec::new());
     let mut alone = Vec::new();
     for (&id, object) in &doc.objects {
-        if matches!(object, Object::Stream(_)) {
+        if !object.as_dict().is_ok_and(pack) {
             alone.push((id.0, object.clone()));
             continue;
         }
@@ -180,17 +186,21 @@ fn packed(cipher: Cipher, user: &str) -> Vec<u8> {
     out
 }
 
-fn sign(bytes: &[u8], password: Option<&str>, spec: &SignSpec) -> Result<Vec<u8>, SignError> {
+pub(super) fn sign(
+    bytes: &[u8],
+    password: Option<&str>,
+    spec: &SignSpec,
+) -> Result<Vec<u8>, SignError> {
     let signer = Fake::new();
     seal(prepare(bytes, password, spec, signer.reserve())?, &signer)
 }
 
-fn read(bytes: &[u8], password: Option<&str>) -> Document {
+pub(crate) fn read(bytes: &[u8], password: Option<&str>) -> Document {
     let options = LoadOptions::with_password(password.unwrap_or_default());
     Document::load_mem_with_options(bytes, options).unwrap()
 }
 
-fn entries(bytes: &[u8], password: Option<&str>) -> Vec<SigEntry> {
+pub(super) fn entries(bytes: &[u8], password: Option<&str>) -> Vec<SigEntry> {
     signature::scan(bytes, password).unwrap().entries
 }
 
@@ -225,7 +235,7 @@ fn strings<'a>(object: &'a Object, out: &mut Vec<&'a [u8]>) {
 }
 
 /// The last `/Encrypt` of the raw bytes: the number of its object.
-fn encrypt_number(bytes: &[u8]) -> String {
+pub(super) fn encrypt_number(bytes: &[u8]) -> String {
     let key = b"/Encrypt ";
     let at = bytes.windows(key.len()).rposition(|w| w == key).unwrap() + key.len();
     let digits = bytes[at..].iter().take_while(|b| b.is_ascii_digit());
@@ -233,7 +243,7 @@ fn encrypt_number(bytes: &[u8]) -> String {
 }
 
 /// Checks the update of a signature on the raw bytes; the entry of the signature.
-fn check(base: &[u8], out: &[u8], password: Option<&str>, spec: &SignSpec) -> SigEntry {
+pub(super) fn check(base: &[u8], out: &[u8], password: Option<&str>, spec: &SignSpec) -> SigEntry {
     assert!(out.starts_with(base), "the file is only extended");
     let tail = &out[base.len()..];
     assert_eq!(
@@ -315,7 +325,7 @@ fn check(base: &[u8], out: &[u8], password: Option<&str>, spec: &SignSpec) -> Si
     entry
 }
 
-fn invisible() -> Target {
+pub(super) fn invisible() -> Target {
     Target::New {
         page: 0,
         rect: None,
@@ -323,11 +333,11 @@ fn invisible() -> Target {
 }
 
 /// The empty field of the document.
-fn existing(bytes: &[u8], password: Option<&str>) -> Target {
+pub(super) fn existing(bytes: &[u8], password: Option<&str>) -> Target {
     Target::Field(places(bytes, password).unwrap().fields[0].id)
 }
 
-fn with_look(target: Target) -> SignSpec {
+pub(super) fn with_look(target: Target) -> SignSpec {
     let mut spec = spec(target);
     spec.look = Some(look(true));
     spec
@@ -411,7 +421,7 @@ fn a_second_signature_after_the_first_one() {
 fn a_file_with_encrypted_object_streams() {
     for cipher in CIPHERS {
         let password = Some("heslo");
-        let base = packed(cipher, "heslo");
+        let base = packed(cipher, "heslo", |_| true);
         assert!(!holds(&base, b"/Catalog"), "the catalog is packed");
         let before = drawn(&base, password, 0).map(|s| s.drawn);
         for spec in [with_look(visible()), spec(existing(&base, password))] {
@@ -520,17 +530,15 @@ fn a_wrong_or_missing_password_is_said() {
     for cipher in CIPHERS {
         let closed = protected(cipher, "heslo", Permissions::all(), false);
         let restricted = protected(cipher, "", Permissions::all(), false);
-        for (base, password) in [
-            (&closed, None),
-            (&closed, Some("")),
-            (&closed, Some("zle")),
-            (&restricted, Some("zle")),
-        ] {
+        for (base, password) in [(&closed, None), (&closed, Some("")), (&closed, Some("zle"))] {
             let error = prepare(base, password, &spec(visible()), 512).unwrap_err();
             assert_eq!(error, SignError::Password, "{cipher:?} {password:?}");
             assert_eq!(places(base, password).unwrap_err(), SignError::Password);
         }
-        assert!(sign(&restricted, Some(""), &spec(visible())).is_ok());
+        // A file that opens without a password is open, whatever was given.
+        for password in ["", "zle"] {
+            assert!(sign(&restricted, Some(password), &spec(visible())).is_ok());
+        }
     }
     // An empty owner password makes nobody the owner.
     let mut doc = form();

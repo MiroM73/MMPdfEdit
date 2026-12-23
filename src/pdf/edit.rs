@@ -68,6 +68,7 @@ mod sigfield;
 pub mod sign;
 pub mod sign_look;
 pub mod sign_rights;
+mod sign_source;
 mod slim;
 mod split;
 mod taborder;
@@ -959,6 +960,10 @@ mod sign_tests;
 #[cfg(test)]
 #[path = "edit_sign_encrypted_tests.rs"]
 pub(crate) mod sign_encrypted_tests;
+
+#[cfg(test)]
+#[path = "edit_sign_encrypted_review_tests.rs"]
+mod sign_encrypted_review_tests;
 
 #[cfg(test)]
 #[path = "edit_lock_tests.rs"]

@@ -29,7 +29,7 @@ pub(super) fn rect(x0: f32, y0: f32, x1: f32, y1: f32) -> TextRect {
     TextRect { x0, y0, x1, y1 }
 }
 
-pub(super) fn note(page: usize, text: &str) -> Annot {
+pub(crate) fn note(page: usize, text: &str) -> Annot {
     Annot::Text(FreeText {
         page,
         rect: rect(30.0, 40.0, 190.0, 60.0),
@@ -178,13 +178,13 @@ pub(super) fn by_hand(annots: &str, objects: &[&str], free: usize) -> Vec<u8> {
     out
 }
 
-pub(super) fn session(base: &[u8], password: Option<&str>) -> EditSession {
+pub(crate) fn session(base: &[u8], password: Option<&str>) -> EditSession {
     let mut session = EditSession::load(base.to_vec(), password).unwrap();
     session.add_font(font());
     session
 }
 
-pub(super) fn whole(session: &mut EditSession) -> Vec<u8> {
+pub(crate) fn whole(session: &mut EditSession) -> Vec<u8> {
     let mut bytes = session.base().read_all(0).unwrap();
     bytes.extend(session.tail().unwrap().bytes);
     bytes

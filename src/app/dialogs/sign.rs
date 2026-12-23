@@ -140,8 +140,46 @@ pub(in crate::app) struct SignDialog {
     field: Option<usize>,
     /// The field to choose once the fields are read (#190).
     wanted: Option<ObjectId>,
+    /// The field that was chosen before the window read the document again.
+    kept: Option<ObjectId>,
     /// Why the last attempt failed.
     error: Option<String>,
+}
+
+impl SignDialog {
+    /// The document is `revision` with `rights` now: what was read (or could not be) of another
+    /// one is read again. It is asked for once for each change, also when it fails again.
+    fn refresh(&mut self, revision: u64, rights: Rights) {
+        if revision == self.revision && Some(rights) == self.rights {
+            return;
+        }
+        match &self.phase {
+            Phase::Ready(found) => {
+                let chosen = self.field.and_then(|i| found.fields.get(i));
+                self.kept = chosen.map(|f| f.id).or(self.kept);
+            }
+            Phase::Failed(_) => {}
+            Phase::Waiting | Phase::Reading(_) => return,
+        }
+        self.phase = Phase::Waiting;
+        self.error = None;
+    }
+
+    /// Takes what was read of `revision` with `rights`; what is outdated is read again in the next
+    /// frame.
+    fn fill(&mut self, found: Found, revision: u64, rights: Rights) {
+        if revision == self.revision && Some(rights) == self.rights {
+            // The field chosen before, when it is still there; one that is asked for goes first.
+            let kept = self.kept.take();
+            self.field = kept.and_then(|id| found.fields.iter().position(|f| f.id == id));
+            match take_wanted(&found.fields, &mut self.wanted) {
+                Some(Ok(at)) => self.field = Some(at),
+                Some(Err(())) => self.error = Some(t!("sign.wanted_gone")),
+                None => {}
+            }
+        }
+        self.phase = Phase::Ready(found);
+    }
 }
 
 enum Request {
@@ -425,16 +463,13 @@ impl App {
         };
         let edit = &doc.edit;
         let settled = edit.settled() && !edit.has_queued() && edit.phase != Session::Preparing;
-        let (id, revision, rights) = (doc.id, edit.revision, Some(doc.rights));
+        let (id, revision, rights) = (doc.id, edit.revision, doc.rights);
         let engine = self.pdf.engine();
         let dlg = &mut self.sign_dlg;
-        let outdated = revision != dlg.revision || rights != dlg.rights;
-        if outdated && matches!(dlg.phase, Phase::Ready(_)) {
-            dlg.phase = Phase::Waiting;
-        }
+        dlg.refresh(revision, rights);
         if settled && matches!(dlg.phase, Phase::Waiting) {
             dlg.revision = revision;
-            dlg.rights = rights;
+            dlg.rights = Some(rights);
             dlg.field = None;
             dlg.phase = match start_reading(engine, ctx, id) {
                 Ok(rx) => Phase::Reading(rx),
@@ -443,17 +478,7 @@ impl App {
         }
         if let Phase::Reading(rx) = &dlg.phase {
             match rx.try_recv() {
-                Ok(Ok(found)) => {
-                    // What is outdated is read again in the next frame.
-                    if revision == dlg.revision && rights == dlg.rights {
-                        match take_wanted(&found.fields, &mut dlg.wanted) {
-                            Some(Ok(at)) => dlg.field = Some(at),
-                            Some(Err(())) => dlg.error = Some(t!("sign.wanted_gone")),
-                            None => {}
-                        }
-                    }
-                    dlg.phase = Phase::Ready(found);
-                }
+                Ok(Ok(found)) => dlg.fill(found, revision, rights),
                 Ok(Err(e)) => dlg.phase = Phase::Failed(e),
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
                 Err(TryRecvError::Disconnected) => {

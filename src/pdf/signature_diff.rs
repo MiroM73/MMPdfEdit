@@ -7,7 +7,10 @@
 //! A signature without DocMDP restricts nothing by itself; it gets the rules of level 3 (the
 //! changes are still listed, and `Other` is still not allowed).
 
+mod encryption;
 mod rules;
+
+pub use encryption::{other_encryption, same_encryption};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -167,6 +170,7 @@ pub fn compare(prefix: &Document, full: &Document, lock: &Restriction) -> Change
     };
     c.annot_arrays = c.indirect_annot_arrays();
     c.fields_arrays = c.indirect_fields_arrays();
+    c.encryption();
     c.run();
     c.out
 }

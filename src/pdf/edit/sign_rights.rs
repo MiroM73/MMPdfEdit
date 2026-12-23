@@ -2,6 +2,7 @@
 //! its encryption has to be one that is understood for certain, and its permissions decide what may
 //! be signed. The core asks here before it builds anything; the window shows the same answer.
 
+use lopdf::encryption::PasswordAlgorithm;
 use lopdf::{Document, EncryptionState, Permissions};
 
 use super::security::password_guard;
@@ -83,6 +84,23 @@ fn understood(state: &EncryptionState) -> bool {
         })
 }
 
+/// Whether `password` is the owner's. The rule of the standard is asked (PDFDocEncoding up to
+/// revision 4, SASLprep after it), then the bytes of the text as they are, which PDFium takes too.
+fn is_owner(guard: &Document, revision: i64, password: &str) -> bool {
+    // An empty owner password makes nobody the owner, nor does one that is empty only once it is
+    // encoded.
+    if guard.authenticate_raw_owner_password(b"").is_ok() {
+        return false;
+    }
+    let encoded = PasswordAlgorithm::try_from(guard)
+        .ok()
+        .and_then(|algorithm| algorithm.sanitize_password(password).ok())
+        // lopdf leaves out the characters PDFDocEncoding does not have: that is another password.
+        .filter(|bytes| revision > 4 || bytes.len() == password.encode_utf16().count())
+        .is_some_and(|bytes| guard.authenticate_raw_owner_password(bytes).is_ok());
+    encoded || guard.authenticate_raw_owner_password(password).is_ok()
+}
+
 /// Reads a document to be signed: the document, whether it is damaged, and what may be signed.
 pub(super) fn open(
     bytes: &[u8],
@@ -101,16 +119,12 @@ pub(super) fn open(
     }
     let mut rights = SignRights::of(state.permissions(), state.revision());
     // lopdf tries the empty password first and then ignores the one given, so whether it is the
-    // owner's is asked here. An empty one never is (as PDFium has it).
+    // owner's is asked here. One that is not leaves the rights of `/P`: the file is open.
     if let Some(password) = password.filter(|p| !p.is_empty())
         && let Some(guard) = password_guard(&doc)?
+        && is_owner(&guard, state.revision(), password)
     {
-        if guard.authenticate_owner_password(password).is_ok() {
-            rights = SignRights::ALL;
-        } else if guard.authenticate_password("").is_ok() {
-            // The file needs no password and this one is not the owner's: it is wrong.
-            return Err(SignError::Password);
-        }
+        rights = SignRights::ALL;
     }
     Ok((doc, damaged, rights))
 }

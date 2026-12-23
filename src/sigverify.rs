@@ -297,7 +297,7 @@ pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, Veri
         ScanError::Unreadable(e) => VerifyError::Unreadable(e),
     })?;
     let scan = signature::scan_document(&loaded.doc, bytes, loaded.damaged);
-    let mut revisions: HashMap<usize, Option<Revision>> = HashMap::new();
+    let mut revisions: HashMap<usize, Result<Revision, Unread>> = HashMap::new();
     let signatures = scan
         .entries
         .iter()
@@ -332,6 +332,13 @@ struct Revision {
     locks: DocumentLocks,
 }
 
+/// Why a signed revision is not there.
+enum Unread {
+    Damaged,
+    /// The password of the file does not open it.
+    Password,
+}
+
 struct Context<'a> {
     too_many: bool,
     bytes: &'a [u8],
@@ -340,7 +347,7 @@ struct Context<'a> {
     damaged: bool,
     doc_mdp: Option<u8>,
     /// The signed revisions already parsed, by their end.
-    revisions: &'a mut HashMap<usize, Option<Revision>>,
+    revisions: &'a mut HashMap<usize, Result<Revision, Unread>>,
 }
 
 /// The tighter of two DocMDP levels.
@@ -463,16 +470,36 @@ fn later_changes(
     let bytes = ctx.bytes;
     let revision = ctx.revisions.entry(end).or_insert_with(|| {
         let prefix = &bytes[..end];
-        let signature::Loaded { doc, damaged } = signature::load(prefix, password).ok()?;
+        let signature::Loaded { doc, damaged } =
+            signature::load(prefix, password).map_err(|e| match e {
+                ScanError::WrongPassword => Unread::Password,
+                ScanError::Unreadable(_) => Unread::Damaged,
+            })?;
+        // (Without a password an encrypted file is read as one without objects.)
+        if doc.is_encrypted() {
+            return Err(Unread::Password);
+        }
         let locks = DocumentLocks::read(&doc);
-        Some(Revision {
+        Ok(Revision {
             doc,
             damaged,
             locks,
         })
     });
-    let Some(revision) = revision.as_ref() else {
-        return not_examined("the signed revision cannot be read".into());
+    let revision = match revision {
+        Ok(revision) => &*revision,
+        Err(Unread::Damaged) => {
+            return not_examined("the signed revision cannot be read".into());
+        }
+        // The password opens the file, but not what was signed: the encryption was changed (#186).
+        Err(Unread::Password) => {
+            let why = "the signed revision has another password";
+            return (
+                Later::NotAllowed,
+                signature_diff::other_encryption(),
+                vec![Note::NotExamined(why.into())],
+            );
+        }
     };
     if revision.damaged {
         return not_examined("the signed revision has no usable cross-reference table".into());
@@ -483,9 +510,15 @@ fn later_changes(
         before.is_some() && before == ctx.full.objects.get(&id)
     });
     if !in_revision {
+        // With another key every text of the file reads differently, those of the signature too.
+        let (later, changes) = if signature_diff::same_encryption(&revision.doc, ctx.full) {
+            (Later::NotExamined, none)
+        } else {
+            (Later::NotAllowed, signature_diff::other_encryption())
+        };
         return (
-            Later::NotExamined,
-            none,
+            later,
+            changes,
             vec![Note::Structure(Structure::NotInSignedRevision)],
         );
     }

@@ -130,4 +130,7 @@ The **permissions** of the document decide what can be signed:
 - In old files with 40-bit RC4 (security handler revision 2) only the comments permission counts for the fields: the
   one for filling forms did not exist yet.
 - Still refused: an encryption the program cannot write for certain (an unknown security handler or crypt filter,
-  different filters for texts and streams, or a file that encrypts only its attachments).
+  different filters for texts and streams, or a file that encrypts only its attachments), and a file in which a text
+  that would have to be written again cannot be decrypted for certain.
+- A later change of the passwords or permissions is never an allowed change after a signature: *Signatures…* lists it
+  with the other changes, whichever password the document was opened with.

@@ -159,3 +159,78 @@ fn the_permissions_switch_the_choices_off_with_the_reason() {
     found.signed = true;
     assert!(!found.certifiable());
 }
+
+fn found(ids: &[u32]) -> Found {
+    let field = |&number: &u32| EmptyField {
+        id: (number, 0),
+        name: format!("f{number}"),
+        page: Some(0),
+        unseen: None,
+        locked: None,
+        lock: Default::default(),
+    };
+    Found {
+        certs: Vec::new(),
+        fields: ids.iter().map(field).collect(),
+        new_locked: None,
+        rights: SignRights::ALL,
+        signed: false,
+    }
+}
+
+const SOME: Rights = Rights {
+    may_modify: false,
+    ..Rights::ALL
+};
+
+/// As `sign_step` does it: the reading is started and what it found is taken.
+fn read_again(dlg: &mut SignDialog, revision: u64, rights: Rights) {
+    assert!(matches!(dlg.phase, Phase::Waiting));
+    dlg.revision = revision;
+    dlg.rights = Some(rights);
+    dlg.field = None;
+}
+
+#[test]
+fn the_window_reads_again_and_keeps_the_chosen_field() {
+    let mut dlg = SignDialog::default();
+    read_again(&mut dlg, 1, SOME);
+    dlg.fill(found(&[4, 7]), 1, SOME);
+    dlg.field = Some(1);
+    dlg.error = Some("old".into());
+    dlg.refresh(1, SOME);
+    assert!(matches!(dlg.phase, Phase::Ready(_)) && dlg.error.is_some());
+    // The owner password was entered; the field is at another place of the list.
+    dlg.refresh(1, Rights::ALL);
+    assert!(dlg.error.is_none());
+    read_again(&mut dlg, 1, Rights::ALL);
+    // The document changed meanwhile: read once more, the choice is not lost.
+    dlg.fill(found(&[7]), 2, Rights::ALL);
+    dlg.refresh(2, Rights::ALL);
+    read_again(&mut dlg, 2, Rights::ALL);
+    dlg.fill(found(&[2, 4, 7]), 2, Rights::ALL);
+    assert_eq!(dlg.field, Some(2));
+    // A field that is gone is not an error, a new signature is chosen.
+    dlg.refresh(3, Rights::ALL);
+    read_again(&mut dlg, 3, Rights::ALL);
+    dlg.fill(found(&[4]), 3, Rights::ALL);
+    assert_eq!((dlg.field, &dlg.error), (None, &None));
+}
+
+#[test]
+fn a_failed_reading_is_tried_again_only_after_a_change() {
+    let mut dlg = SignDialog::default();
+    read_again(&mut dlg, 1, SOME);
+    dlg.phase = Phase::Failed("no".into());
+    dlg.refresh(1, SOME);
+    assert!(matches!(dlg.phase, Phase::Failed(_)));
+    dlg.refresh(1, Rights::ALL);
+    read_again(&mut dlg, 1, Rights::ALL);
+    dlg.phase = Phase::Failed("again".into());
+    for _ in 0..3 {
+        dlg.refresh(1, Rights::ALL);
+        assert!(matches!(dlg.phase, Phase::Failed(_)), "no loop");
+    }
+    dlg.refresh(2, Rights::ALL);
+    assert!(matches!(dlg.phase, Phase::Waiting));
+}

@@ -23,6 +23,7 @@ use lopdf::{Dictionary, IncrementalDocument, Object, ObjectId, dictionary};
 use super::EditError;
 use super::sign_look::{self, Look};
 use super::sign_rights::{self, Forbidden, SignRights};
+use super::sign_source::{check_decrypted, lock_objects};
 use super::write::{pdf_date, utf16};
 use crate::pdf::annot::Rotation;
 use crate::pdf::edit_parse::{page_geometry, rectangle};
@@ -550,6 +551,11 @@ pub fn prepare(
 
     // The field and where the form lists it.
     let mut new_field = None;
+    // The objects of the file whose content is copied into others.
+    let mut copied = Vec::new();
+    if let Some(field) = &existing {
+        copied.extend(lock_objects(&doc, field));
+    }
     match &spec.target {
         Target::New { page, rect } => {
             let listed: Vec<ObjectId> = doc.get_pages().into_values().collect();
@@ -584,8 +590,9 @@ pub fn prepare(
             match page_dict.get(b"Annots").ok() {
                 None => page_dict.set("Annots", vec![Object::Reference(field_id)]),
                 Some(annots) => {
-                    let (_, mut list) = array_of(&doc, annots)
+                    let (id, mut list) = array_of(&doc, annots)
                         .ok_or_else(|| SignError::Unreadable("/Annots is not an array".into()))?;
+                    copied.extend(id);
                     list.push(Object::Reference(field_id));
                     page_dict.set("Annots", list);
                 }
@@ -656,7 +663,10 @@ pub fn prepare(
         let mut perms = match catalog.get(b"Perms").ok() {
             None => Dictionary::new(),
             Some(Object::Dictionary(d)) => d.clone(),
-            Some(Object::Reference(id)) => doc.get_dictionary(*id).or_else(refuse)?.clone(),
+            Some(Object::Reference(id)) => {
+                copied.push(*id);
+                doc.get_dictionary(*id).or_else(refuse)?.clone()
+            }
             Some(_) => return refuse("/Perms is not a dictionary"),
         };
         perms.set("DocMDP", sig_id);
@@ -664,6 +674,9 @@ pub fn prepare(
     }
     update.set_object(root_id, catalog);
 
+    // Nothing that is still encrypted is encrypted again.
+    copied.extend(update.objects.keys());
+    check_decrypted(bytes, &doc, copied)?;
     // The dictionary that says how the file is encrypted stays the one of the file.
     let encrypt = doc.encryption_state.as_ref();
     if let Some(id) = encrypt.and_then(|s| s.encrypt_object_id())

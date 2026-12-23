@@ -97,7 +97,9 @@ pub(super) fn place_ui(
     }
     if settings.visible && field.is_none() {
         ui.horizontal(|ui| {
-            if ui.button(t!("sign.draw")).clicked() {
+            let allowed = found.refused(None).is_none();
+            let draw = egui::Button::new(t!("sign.draw"));
+            if ui.add_enabled(allowed, draw).clicked() {
                 *request = Some(Request::Draw);
             }
             match subject.area {
