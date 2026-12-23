@@ -1652,9 +1652,9 @@ sign.err.write = Podpísaný súbor sa nepodarilo zapísať: {error}
 sign.err.other = Podpisovanie zlyhalo: {error}
 sign.err.locked = Skorší podpis dokumentu zamyká polia; ďalšie podpisovanie takého dokumentu zatiaľ nie je podporované.
 sign.err.page_tree = Štruktúra strán súboru je nezvyčajná: podpis by sa mohol ocitnúť na inej strane. Najprv uložte opravenú kópiu.
-sign.unseen.no_page = Toto pole nie je na žiadnej strane: podpis v dokumente nikde neuvidíte.
-sign.unseen.hidden = Toto pole je skryté: podpis na strane neuvidíte.
-sign.unseen.no_size = Toto pole má nulový rozmer: podpis na strane neuvidíte.
+sign.unseen.no_page = Toto pole nie je na žiadnej strane: podpis v dokumente nikde neuvidíš.
+sign.unseen.hidden = Toto pole je skryté: podpis na strane neuvidíš.
+sign.unseen.no_size = Toto pole má nulový rozmer: podpis na strane neuvidíš.
 sign.wanted_gone = Toto pole sa nedá podpísať (nie je prázdne, predpisuje pravidlá podpisu, je len na čítanie, bolo odstránené alebo je neobvyklé). Namiesto neho je zvolený nový podpis.
 
 # Optimise (#120)
