@@ -195,6 +195,27 @@ Found by the owner while reading (2026-12-19), done before the rest of phase 9. 
 |-------|------|--------|
 | #179 | Dark pages: a scan stored as strips is decided as one picture | done (v0.13.7) |
 | #132 | Stamps: rotation | done (v0.13.7) |
+| #182 | Dark pages: black text of a scan stored as one picture with a photo | done (v0.15.1) |
+| #194 | Export to Word: bold, italic, fonts, colours, hyperlinks | done (v0.15.1) |
+| #187 | Sign: clear an empty signature field | done (v0.15.2) |
+| #189 | Sign: closing the window while signing does not report the written file | done (v0.15.2) |
+| #196 | Export to Word: running headers, footers, page numbers, rotated text | done (v0.15.2) |
+| #145 | Merge Files carries links, form fields and page labels | done (v0.15.3) |
+| #193 | Export to Word: pictures | done (v0.15.3) |
+| #198 | Form data: export values in `/Opt` of buttons, `/NeedAppearances` when flattening | done (v0.15.4) |
+| #199 | Status bar says *Signed* for empty signature fields | done (v0.15.4) |
+| #202 | Compare Documents: a copy with the differences as comments | done (v0.15.4) |
+| #136 | Comments: print the summary | done (v0.16.0) |
+| #195 | Export to Word: tables as Word tables | done (v0.16.0) |
+| #143 | Duplicate Pages shares the page content | done (v0.16.1) |
+| #200 | Measuring: snapping, ratio, XFDF, digit groups | done (v0.16.1) |
+| #135 | XFDF: the data of stamps, pictures and attached files | done (v0.16.2) |
+| #201 | Compare Documents: visual mode for scans | done (v0.16.2) |
+| #203 | Merge Files: layers, attachments, structure tree | done (v0.16.2) |
+| #144 | Separately opened tool windows expose no controls to UI Automation | done (v0.16.3) |
+| #184 | Sanitize: hidden layers and hidden text | done (v0.16.3) |
+| #197 | Fill many copies of a form from the rows of a CSV file | done (v0.16.3) |
+| #207 | Insert / Replace Pages: the content of a hidden layer becomes visible | done (v0.16.3) |
 
 ## Questions discussed before the code (finished issues)
 1. **#87 follow-up – Rename of an edited document:** now refused for unsaved changes because the recovery copy holds the old path; is it worth updating the recovery header instead?

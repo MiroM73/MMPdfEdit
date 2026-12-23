@@ -59,34 +59,14 @@ Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of 
 
 ## Small follow-ups (outside the phases)
 Done next to the large issues of the phases, where they do not touch the same files.
+A finished row moves to `docs/roadmap-done.md` once a release ships it, with the version.
 
 | Issue | What | Status |
 |-------|------|--------|
-| #182 | Dark pages: black text of a scan stored as one picture with a photo | done |
-| #135 | XFDF: the data of stamps, pictures and attached files | done |
-| #136 | Comments: print the summary | done |
-| #143 | Duplicate Pages shares the page content | done |
-| #144 | Separately opened tool windows expose no controls to UI Automation | done |
-| #145 | Merge Files carries links, form fields and page labels | done |
 | #173 | Signatures: open the signed version, better comparison of revisions, time stamps (checking and adding) | open |
-| #184 | Sanitize: hidden layers and hidden text | done |
 | #186 | Sign: encrypted documents | open |
-| #187 | Sign: clear an empty signature field | done |
 | #188 | Sign: proper support of `/Lock` and FieldMDP | open |
-| #189 | Sign: closing the window while signing does not report the written file | done |
 | #190 | Sign: questions left open by the review | open |
-| #193 | Export to Word: pictures | done |
-| #194 | Export to Word: bold, italic, fonts, colours, hyperlinks | done |
-| #195 | Export to Word: tables as Word tables | done |
-| #196 | Export to Word: running headers, footers, page numbers, rotated text | done |
-| #197 | Fill many copies of a form from the rows of a CSV file | done |
-| #198 | Form data: export values in `/Opt` of buttons, `/NeedAppearances` when flattening | done |
-| #199 | Status bar says *Signed* for empty signature fields | done |
-| #200 | Measuring: snapping, ratio, XFDF, digit groups | done |
-| #201 | Compare Documents: visual mode for scans | done |
-| #202 | Compare Documents: a copy with the differences as comments | done |
-| #203 | Merge Files: layers, attachments, structure tree | done |
-| #207 | Insert / Replace Pages: the content of a hidden layer becomes visible | done |
 | #208 | Sanitize: moves by `cm` and visible clip paths around removed content | open |
 | #204 | Export to Word: tables not recognised yet, tables over a page break | open |
 | #205 | Edit Form: small follow-ups | open |
