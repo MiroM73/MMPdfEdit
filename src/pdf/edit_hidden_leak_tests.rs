@@ -621,3 +621,131 @@ fn the_survey_can_be_stopped() {
     cancel.cancel();
     assert!(survey_until(&file, None, &cancel).is_err());
 }
+
+/// Actions, states and fonts that lead to more and more work: read quickly, or refused.
+#[test]
+fn small_files_do_not_take_all_memory_or_time() {
+    let quick = |file: &[u8]| {
+        let start = Instant::now();
+        let _ = survey(file, None);
+        let took = start.elapsed();
+        assert!(took < Duration::from_secs(20), "{took:?}");
+    };
+    // A list of actions whose next is the list again.
+    let mut l = Layered::new();
+    l.page(&format!("{BODY}{HIDDEN}"), dictionary! {});
+    let list = l.b.doc.new_object_id();
+    let one: Object = dictionary! { "S" => "GoTo", "Next" => list }.into();
+    l.b.doc.objects.insert(list, vec![one.clone(); 5000].into());
+    let root =
+        l.b.doc
+            .trailer
+            .get(b"Root")
+            .unwrap()
+            .as_reference()
+            .unwrap();
+    let root = l.b.doc.get_dictionary_mut(root).unwrap();
+    root.set("OpenAction", dictionary! { "S" => "GoTo", "Next" => list });
+    let file = l.bytes();
+    quick(&file);
+    assert!(
+        survey(&file, None)
+            .unwrap()
+            .blocked(Item::HiddenLayers)
+            .is_none()
+    );
+    // Graphics states that set nothing.
+    let mut l = Layered::new();
+    let content = format!(
+        "{HIDDEN}{}{}",
+        "/G gs ".repeat(20_000),
+        "0 0 1 1 re f ".repeat(100_000)
+    );
+    l.page(
+        &content,
+        dictionary! { "ExtGState" => dictionary! { "G" => dictionary! { "K" => 1 } } },
+    );
+    quick(&l.bytes());
+}
+
+/// A caret in a hidden layer with a visible line through the text as the other part of the mark.
+#[test]
+fn a_visible_part_of_a_hidden_mark_is_not_lost_silently() {
+    let file = |flags: i64, looks: bool| {
+        let mut l = Layered::new();
+        let page = l.page(BODY, dictionary! {});
+        let look =
+            l.b.doc
+                .add_object(form(&ONE, None, "1 0 0 rg 0 0 50 20 re f"));
+        let rect = numbers(&[50.0, 400.0, 100.0, 420.0]);
+        let off = l.off;
+        let caret = l.b.doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Caret", "Rect" => rect.clone(), "OC" => off,
+        "Contents" => literal("SECRET") });
+        let mut strike = dictionary! {
+        "Type" => "Annot", "Subtype" => "StrikeOut", "Rect" => rect, "F" => flags,
+        "IRT" => caret, "RT" => "Group" };
+        if looks {
+            strike.set("AP", dictionary! { "N" => look });
+        }
+        let strike = l.b.doc.add_object(strike);
+        l.b.set(page, "Annots", refs(&[caret, strike]));
+        l.bytes()
+    };
+    let layers = [Item::HiddenLayers];
+    assert_eq!(reasons(&file(4, true), &layers), [HiddenReason::Unusual]);
+    // One that is not seen itself goes along.
+    for (flags, looks) in [(4, false), (6, true)] {
+        let copy = try_clean(&file(flags, looks), &layers).unwrap();
+        assert!(!reveals(&copy, b"SECRET"));
+    }
+}
+
+/// `/IRT` on something that is no annotation takes nothing out of the document.
+#[test]
+fn a_page_is_no_reply() {
+    let mut l = Layered::new();
+    let page = l.page(BODY, dictionary! {});
+    let second = l.page(SHOWN, dictionary! {});
+    let off = l.off;
+    let note = l.b.doc.add_object(dictionary! {
+    "Type" => "Annot", "Subtype" => "Text", "Rect" => numbers(&[50.0, 400.0, 70.0, 420.0]),
+    "OC" => off, "Contents" => literal("SECRET") });
+    l.b.set(page, "Annots", refs(&[note]));
+    l.b.set(second, "IRT", Object::Reference(note));
+    let copy = try_clean(&l.bytes(), &[Item::HiddenLayers]).unwrap();
+    let (doc, _) = read_document(&copy, None).unwrap();
+    assert_eq!(doc.get_pages().len(), 2);
+    assert!(!reveals(&copy, b"SECRET"));
+}
+
+/// The other texts of an annotation or a field that lost a part of its look.
+#[test]
+fn every_text_beside_a_partly_hidden_look_counts() {
+    for (kind, key) in [
+        ("Square", "Subj"),
+        ("Redact", "OverlayText"),
+        ("Square", ""),
+    ] {
+        let mut l = Layered::new();
+        let own = l.resources();
+        let page = l.page(BODY, dictionary! {});
+        let look = form(&ONE, Some(own), &format!("{SPAN}0 0 9 9 re f"));
+        let look = l.b.doc.add_object(look);
+        let mut annot = dictionary! {
+        "Type" => "Annot", "Subtype" => kind, "F" => 4, "Rect" => numbers(&[50.0, 400.0, 100.0, 420.0]),
+        "AP" => dictionary! { "N" => look } };
+        if !key.is_empty() {
+            annot.set(key, literal("SECRET"));
+        }
+        let annot = l.b.doc.add_object(annot);
+        l.b.set(page, "Annots", refs(&[annot]));
+        let found = reasons(&l.bytes(), &[Item::HiddenLayers]);
+        let wanted: &[HiddenReason] = if key.is_empty() {
+            &[]
+        } else {
+            &[HiddenReason::Unusual]
+        };
+        assert_eq!(found, wanted, "{kind} {key}");
+    }
+}

@@ -55,6 +55,15 @@ fn hidden_look<'a>(walker: &Walker<'a>, annot: &'a Dictionary) -> Option<Vec<&'a
     all.then(|| layers.collect())
 }
 
+/// Whether an annotation is seen on the page by an appearance of its own.
+fn is_seen(doc: &Document, annot: &Dictionary) -> bool {
+    /// `/F`: Hidden and NoView.
+    const UNSEEN: i64 = 1 << 1 | 1 << 5;
+    let flags = get(doc, annot, b"F").and_then(|o| o.as_i64().ok());
+    let looks = get(doc, annot, b"AP").and_then(|o| o.as_dict().ok());
+    flags.unwrap_or(0) & UNSEEN == 0 && looks.is_some_and(|looks| get(doc, looks, b"N").is_some())
+}
+
 pub fn find(walker: &mut Walker, pages: &[ObjectId]) -> Gone {
     let doc = walker.doc;
     let mut gone = Gone::default();
@@ -84,10 +93,14 @@ pub fn find(walker: &mut Walker, pages: &[ObjectId]) -> Gone {
     }
     // What belongs to an annotation: its popup, and the replies to it with theirs.
     let mut belongs: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
-    for (&id, object) in &doc.objects {
-        let Ok(dict) = object.as_dict() else {
-            continue;
-        };
+    // Only what is on a page as an annotation: any object may have a key `/IRT`.
+    let mut on_pages: HashMap<ObjectId, (ObjectId, &Dictionary)> = HashMap::new();
+    for &page in pages {
+        for (id, annot) in of_page(doc, page) {
+            on_pages.extend(id.map(|id| (id, (page, annot))));
+        }
+    }
+    for (&id, &(_, dict)) in &on_pages {
         let parent = dict.get(b"Parent").ok().filter(|_| is(doc, dict, b"Popup"));
         for to in [dict.get(b"IRT").ok(), parent].into_iter().flatten() {
             if let Ok(to) = to.as_reference() {
@@ -104,9 +117,19 @@ pub fn find(walker: &mut Walker, pages: &[ObjectId]) -> Gone {
             belongs.entry(id).or_default().push(popup);
         }
     }
-    let mut waiting: Vec<ObjectId> = gone.ids.drain().collect();
+    let hidden = std::mem::take(&mut gone.ids);
+    let mut waiting: Vec<ObjectId> = hidden.iter().copied().collect();
     while let Some(id) = waiting.pop() {
         if gone.ids.insert(id) {
+            // The other part of one mark (`/RT /Group`: a caret and a line through the text) or a
+            // reply with a look of its own would be missed on the page.
+            if let Some(&(page, annot)) = on_pages.get(&id)
+                && !hidden.contains(&id)
+                && !is(doc, annot, b"Popup")
+                && is_seen(doc, annot)
+            {
+                walker.refuse(Reason::Unusual, Some(page));
+            }
             waiting.extend(belongs.remove(&id).unwrap_or_default());
         }
     }

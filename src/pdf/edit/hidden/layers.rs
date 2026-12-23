@@ -480,9 +480,17 @@ fn switched(
         let Some(Object::Dictionary(action)) = resolve(doc, action) else {
             continue;
         };
-        match get(doc, action, b"Next") {
-            Some(Object::Array(list)) => waiting.extend(list),
-            Some(_) => waiting.extend(action.get(b"Next").ok()),
+        let next = action.get(b"Next").ok();
+        match next.and_then(|o| resolve(doc, o)) {
+            Some(Object::Array(list)) => {
+                // Counted before they wait: a list may lead to itself. An indirect one is read once.
+                let list_id = next.and_then(|o| o.as_reference().ok());
+                if list_id.is_none_or(|id| seen.insert(id)) {
+                    left = left.checked_sub(list.len())?;
+                    waiting.extend(list);
+                }
+            }
+            Some(_) => waiting.extend(next),
             None => {}
         }
         if get(doc, action, b"S").and_then(|o| o.as_name().ok()) != Some(b"SetOCGState") {

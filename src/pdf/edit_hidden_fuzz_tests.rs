@@ -255,7 +255,9 @@ fn real_pages_with_random_spans_look_the_same() {
                     return;
                 };
                 let pages: Vec<usize> = (0..a.len())
-                    .filter(|&i| difference(&a[i..=i], &b[i..=i]) > 0)
+                    // One move instead of many is rounded in another way: the edge of a letter may
+                    // be a little lighter or darker.
+                    .filter(|&i| a[i].iter().zip(&b[i]).any(|(a, b)| a.abs_diff(*b) > 64))
                     .collect();
                 bad += pages.len();
                 println!("{name}: {} pages, not the same: {pages:?}", a.len());

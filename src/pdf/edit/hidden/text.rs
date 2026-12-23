@@ -395,7 +395,9 @@ impl Run<'_, '_> {
                 plain: state.is_plain(),
                 ..self.visit
             };
-            for font in state.values.clone().iter() {
+            let fonts = state.values.clone();
+            self.w.work(fonts.len());
+            for font in fonts.iter() {
                 self.glyphs(font, like);
             }
         }

@@ -151,6 +151,8 @@ pub struct Run<'w, 'a> {
     pub telling: usize,
     /// The fonts whose glyphs were followed, and how they were shown.
     pub shown: HashSet<(ObjectId, Option<u8>, bool)>,
+    /// The forms that were drawn already, and how.
+    visited: HashSet<Visit>,
     /// How many hidden spans are open.
     pub depth: usize,
     choices: Vec<Rc<Choice>>,
@@ -239,6 +241,7 @@ impl<'w, 'a> Run<'w, 'a> {
             around: None,
             telling: 0,
             shown: HashSet::new(),
+            visited: HashSet::new(),
             depth: 0,
             choices: Vec::new(),
             patches: Vec::new(),
@@ -433,6 +436,7 @@ impl<'w, 'a> Run<'w, 'a> {
     /// Something is painted with what is chosen now.
     pub fn paint(&mut self, hidden: bool, with: Needs) {
         self.note_frames(hidden);
+        self.w.work(self.state.set.len());
         let state = &self.state;
         for (_, choice) in state.set.iter() {
             choice.used.note(hidden);
@@ -596,9 +600,8 @@ impl<'w, 'a> Run<'w, 'a> {
         if look.own {
             set.retain(|(key, _)| !keys.contains(key));
         }
-        if keys.is_empty() {
-            keys.push(b"");
-        }
+        // One without a key that does something is not chosen, or every such operator would stay in
+        // the set to be looked at for all that is painted.
         self.w.work(set.len() + keys.len());
         set.extend(keys.into_iter().map(|key| (key, Rc::clone(&choice))));
         match mask {
@@ -666,7 +669,10 @@ impl<'w, 'a> Run<'w, 'a> {
                     plain: self.state.text.is_plain(),
                     ..self.visit
                 };
-                self.done.visits.push(visit);
+                // A drawing may be drawn very often, and be looked for on every page.
+                if self.visited.insert(visit) {
+                    self.done.visits.push(visit);
+                }
                 self.draws(id);
                 // It may show text with the settings from here.
                 self.note_settings(false, true);

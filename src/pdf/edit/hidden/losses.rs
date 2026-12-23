@@ -72,13 +72,21 @@ fn has_text(doc: &Document, tree: &Fields, id: Option<ObjectId>, annot: &Diction
         })
     };
     let captions = get(doc, annot, b"MK").and_then(|o| o.as_dict().ok());
-    if says(annot, &[b"Contents", b"RC"])
+    if says(annot, &[b"Contents", b"RC", b"Subj", b"OverlayText"])
         || captions.is_some_and(|dict| says(dict, &[b"CA", b"RC", b"AC"]))
     {
         return true;
     }
     if get(doc, annot, b"Subtype").and_then(|o| o.as_name().ok()) != Some(b"Widget") {
         return false;
+    }
+    // The XML form (XFA) has the values of all fields.
+    let form = doc
+        .catalog()
+        .ok()
+        .and_then(|root| get(doc, root, b"AcroForm"));
+    if form.is_some_and(|form| form.as_dict().is_ok_and(|form| form.has(b"XFA"))) {
+        return true;
     }
     let (mut dict, mut at) = (annot, id);
     for _ in 0..MAX_FIELDS {
