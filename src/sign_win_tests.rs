@@ -161,7 +161,7 @@ fn spec(name: &str) -> SignSpec {
 }
 
 fn signed(bytes: &[u8], signer: &WinSigner) -> Vec<u8> {
-    let prepared = prepare(bytes, &spec("Ján Test"), signer.reserve()).unwrap();
+    let prepared = prepare(bytes, None, &spec("Ján Test"), signer.reserve()).unwrap();
     seal(prepared, signer).unwrap()
 }
 

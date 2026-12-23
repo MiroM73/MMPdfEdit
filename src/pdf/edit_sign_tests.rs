@@ -2,14 +2,14 @@
 //! fake: it returns a DER sequence holding the SHA-256 of the two ranges, so a test can check what
 //! was hashed. Every result is read back with the parser of #109 (`signature::scan`).
 
-use lopdf::{Object, Permissions, Stream, dictionary};
+use lopdf::{Object, Stream, dictionary};
 use sha2::{Digest, Sha256};
 
 use std::sync::Arc;
 
 use super::sign::*;
 use super::sign_look::Look;
-use super::tests::{document, encrypted, modern, saved};
+use super::tests::{document, modern, saved};
 use super::*;
 use crate::pdf::field_lock::Blocked;
 use crate::pdf::picture::EncodedImage;
@@ -32,7 +32,7 @@ impl Fake {
 }
 
 /// The DER sequence the fake signer returns for these two ranges.
-fn blob(ranges: [&[u8]; 2]) -> Vec<u8> {
+pub(super) fn blob(ranges: [&[u8]; 2]) -> Vec<u8> {
     let mut hash = Sha256::new();
     hash.update(ranges[0]);
     hash.update(ranges[1]);
@@ -85,7 +85,7 @@ pub(super) fn visible() -> Target {
 
 pub(super) fn sign(bytes: &[u8], spec: &SignSpec) -> Result<Vec<u8>, SignError> {
     let signer = Fake::new();
-    seal(prepare(bytes, spec, signer.reserve())?, &signer)
+    seal(prepare(bytes, None, spec, signer.reserve())?, &signer)
 }
 
 pub(super) fn entries(bytes: &[u8]) -> Vec<SigEntry> {
@@ -94,7 +94,7 @@ pub(super) fn entries(bytes: &[u8]) -> Vec<SigEntry> {
 
 /// What the file says and what was hashed agree: the blob of the entry is the digest of the two
 /// ranges of its byte range.
-fn assert_signed_over(bytes: &[u8], entry: &SigEntry) {
+pub(super) fn assert_signed_over(bytes: &[u8], entry: &SigEntry) {
     let Content::Cms(found) = &entry.content else {
         panic!("not a signature: {:?}", entry.content);
     };
@@ -110,7 +110,7 @@ fn catalog_of(doc: &Document) -> Dictionary {
     doc.get_dictionary(root).unwrap().clone()
 }
 
-fn first_page(doc: &Document) -> ObjectId {
+pub(super) fn first_page(doc: &Document) -> ObjectId {
     *doc.get_pages().get(&1).unwrap()
 }
 
@@ -123,7 +123,7 @@ pub(super) fn with(build: impl FnOnce(&mut Document, ObjectId, ObjectId)) -> Vec
     saved(doc)
 }
 
-fn field(doc: &mut Document, name: &str, kind: &str) -> ObjectId {
+pub(super) fn field(doc: &mut Document, name: &str, kind: &str) -> ObjectId {
     doc.add_object(dictionary! {
         "Type" => "Annot", "Subtype" => "Widget", "FT" => kind,
         "T" => Object::string_literal(name),
@@ -209,7 +209,7 @@ fn an_invisible_signature_has_an_empty_rectangle() {
 fn the_range_covers_everything_but_the_gap() {
     let base = saved(document(1, 0));
     let signer = Fake::new();
-    let prepared = prepare(&base, &spec(visible()), signer.reserve()).unwrap();
+    let prepared = prepare(&base, None, &spec(visible()), signer.reserve()).unwrap();
     let gap = prepared.gap.clone();
     assert_eq!(gap.len(), 512 * 2 + 2);
     let out = seal(prepared, &signer).unwrap();
@@ -474,7 +474,7 @@ fn a_cms_that_does_not_fit_is_an_error_never_cut() {
         reserve: 100,
         size: Some(101),
     };
-    let prepared = prepare(&base, &spec(visible()), signer.reserve()).unwrap();
+    let prepared = prepare(&base, None, &spec(visible()), signer.reserve()).unwrap();
     assert_eq!(
         seal(prepared, &signer).unwrap_err(),
         SignError::TooSmall {
@@ -487,17 +487,8 @@ fn a_cms_that_does_not_fit_is_an_error_never_cut() {
         reserve: 100,
         size: Some(100),
     };
-    let prepared = prepare(&base, &spec(visible()), signer.reserve()).unwrap();
+    let prepared = prepare(&base, None, &spec(visible()), signer.reserve()).unwrap();
     assert!(seal(prepared, &signer).is_ok());
-}
-
-#[test]
-fn an_encrypted_file_is_refused_before_anything_is_written() {
-    let bytes = encrypted(true, "", Permissions::all());
-    assert_eq!(
-        prepare(&bytes, &spec(visible()), 512).unwrap_err(),
-        SignError::Encrypted
-    );
 }
 
 #[test]
@@ -506,7 +497,7 @@ fn a_damaged_file_is_refused() {
     let at = bytes.windows(9).rposition(|w| w == b"startxref").unwrap();
     bytes.truncate(at);
     bytes.extend_from_slice(b"startxref\n99999\n%%EOF\n");
-    assert!(prepare(&bytes, &spec(visible()), 512).is_err());
+    assert!(prepare(&bytes, None, &spec(visible()), 512).is_err());
 }
 
 #[test]
@@ -559,7 +550,7 @@ fn numbers_of(object: &Object) -> Vec<f32> {
     list.iter().map(|v| v.as_float().unwrap()).collect()
 }
 
-fn look(picture: bool) -> Look {
+pub(super) fn look(picture: bool) -> Look {
     let picture =
         picture.then(|| Arc::new(EncodedImage::from_pixels(2, 2, 3, vec![128; 12], 0).unwrap()));
     Look {

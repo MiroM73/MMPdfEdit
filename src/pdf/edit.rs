@@ -67,6 +67,7 @@ mod security;
 mod sigfield;
 pub mod sign;
 pub mod sign_look;
+pub mod sign_rights;
 mod slim;
 mod split;
 mod taborder;
@@ -954,6 +955,10 @@ mod hidden_leak_tests;
 #[cfg(test)]
 #[path = "edit_sign_tests.rs"]
 mod sign_tests;
+
+#[cfg(test)]
+#[path = "edit_sign_encrypted_tests.rs"]
+pub(crate) mod sign_encrypted_tests;
 
 #[cfg(test)]
 #[path = "edit_lock_tests.rs"]

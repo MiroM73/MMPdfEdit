@@ -259,7 +259,7 @@ fn a_locked_signature_field_is_refused_with_the_signature_that_locks_it() {
         sign_field(&once, "Second"),
         Err(SignError::Locked(blocked.clone()))
     );
-    let places = places(&once).unwrap();
+    let places = places(&once, None).unwrap();
     assert_eq!(places.new_locked, None);
     let listed: Vec<_> = places
         .fields

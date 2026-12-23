@@ -75,7 +75,7 @@ pub(super) fn place_ui(
         // What signing this field does to the others (#188).
         if let Some(chosen) = field
             .and_then(|i| found.fields.get(i))
-            .filter(|f| f.locked.is_none())
+            .filter(|_| found.refused(*field).is_none())
             && !chosen.lock.is_empty()
         {
             let text = format!("{}\n{}", t!("sign.field_locks"), lock_text(&chosen.lock));
@@ -148,7 +148,7 @@ pub(super) fn texts_ui(
         preview(ui, &found.certs, settings);
     }
     ui.separator();
-    ui.add_enabled_ui(!found.signed, |ui| {
+    ui.add_enabled_ui(found.certifiable(), |ui| {
         ui.label(t!("sign.certify"));
         for (level, label) in [
             (0, t!("sign.certify.none")),
@@ -161,6 +161,9 @@ pub(super) fn texts_ui(
     });
     if found.signed {
         ui.weak(t!("sign.certify.signed"));
+    } else if !found.rights.certify {
+        let why = egui::RichText::new(forbidden_text(Forbidden::Certify)).weak();
+        ui.add(egui::Label::new(why).wrap());
     }
 }
 

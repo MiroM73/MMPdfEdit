@@ -14,7 +14,9 @@ use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::*;
 use crate::config::SignSettings;
 use crate::editing::Phase as Session;
+use crate::pdf::Rights;
 use crate::pdf::edit::sign::{EmptyField, Places, SignError, Target, places};
+use crate::pdf::edit::sign_rights::{Forbidden, SignRights};
 use crate::pdf::field_lock::Blocked;
 use crate::pdf::protocol::CancelToken;
 use crate::pdf::signature::{self, Content};
@@ -31,17 +33,32 @@ struct Found {
     fields: Vec<EmptyField>,
     /// Why an earlier signature does not let a new field be added (#188).
     new_locked: Option<Blocked>,
+    /// What the permissions of the document allow (#186).
+    rights: SignRights,
     /// The document has a signature already (no certification then).
     signed: bool,
 }
 
 impl Found {
-    /// Why the chosen place (`None`: a new signature) cannot be signed.
+    /// Why an earlier signature does not let the chosen place (`None`: a new signature) be signed.
     fn locked(&self, field: Option<usize>) -> Option<&Blocked> {
         match field {
             Some(i) => self.fields.get(i)?.locked.as_ref(),
             None => self.new_locked.as_ref(),
         }
+    }
+
+    /// Why the chosen place cannot be signed: the permissions of the document, or a lock.
+    fn refused(&self, field: Option<usize>) -> Option<String> {
+        match self.rights.refuse(field.is_some(), false) {
+            Some(forbidden) => Some(forbidden_text(forbidden)),
+            None => self.locked(field).map(blocked_text),
+        }
+    }
+
+    /// Whether the document can be certified (only by its first signature, #186: if it may be).
+    fn certifiable(&self) -> bool {
+        !self.signed && self.rights.certify
     }
 }
 
@@ -115,6 +132,8 @@ enum Outcome {
 pub(in crate::app) struct SignDialog {
     doc: Option<DocId>,
     revision: u64,
+    /// The rights the window was filled with: the owner password changes them (#172).
+    rights: Option<Rights>,
     phase: Phase,
     job: Job,
     /// The chosen empty field; `None` = a new signature.
@@ -172,11 +191,22 @@ fn take_wanted(fields: &[EmptyField], wanted: &mut Option<ObjectId>) -> Option<R
     Some(fields.iter().position(|f| f.id == id).ok_or(()))
 }
 
+/// What the permissions of the document forbid, and what lifts it.
+fn forbidden_text(forbidden: Forbidden) -> String {
+    match forbidden {
+        Forbidden::NewField => t!("sign.err.forbidden.new"),
+        Forbidden::Field => t!("sign.err.forbidden.field"),
+        Forbidden::Certify => t!("sign.err.forbidden.certify"),
+    }
+}
+
 /// The sentence of a failure; empty when the user cancelled.
 fn failure_text(failure: &Failure) -> String {
     match failure {
         Failure::Sign(e) => match e {
-            SignError::Encrypted => t!("sign.err.encrypted"),
+            SignError::Password => t!("sign.err.password"),
+            SignError::Encryption => t!("sign.err.encryption"),
+            SignError::Forbidden(what) => forbidden_text(*what),
             SignError::Damaged => t!("sign.err.damaged"),
             SignError::Certified => t!("sign.err.certified"),
             SignError::CertifyNotFirst => t!("sign.err.certify_first"),
@@ -395,14 +425,16 @@ impl App {
         };
         let edit = &doc.edit;
         let settled = edit.settled() && !edit.has_queued() && edit.phase != Session::Preparing;
-        let (id, revision) = (doc.id, edit.revision);
+        let (id, revision, rights) = (doc.id, edit.revision, Some(doc.rights));
         let engine = self.pdf.engine();
         let dlg = &mut self.sign_dlg;
-        if revision != dlg.revision && matches!(dlg.phase, Phase::Ready(_)) {
+        let outdated = revision != dlg.revision || rights != dlg.rights;
+        if outdated && matches!(dlg.phase, Phase::Ready(_)) {
             dlg.phase = Phase::Waiting;
         }
         if settled && matches!(dlg.phase, Phase::Waiting) {
             dlg.revision = revision;
+            dlg.rights = rights;
             dlg.field = None;
             dlg.phase = match start_reading(engine, ctx, id) {
                 Ok(rx) => Phase::Reading(rx),
@@ -412,8 +444,8 @@ impl App {
         if let Phase::Reading(rx) = &dlg.phase {
             match rx.try_recv() {
                 Ok(Ok(found)) => {
-                    // Fields of an older revision are read again in the next frame.
-                    if revision == dlg.revision {
+                    // What is outdated is read again in the next frame.
+                    if revision == dlg.revision && rights == dlg.rights {
                         match take_wanted(&found.fields, &mut dlg.wanted) {
                             Some(Ok(at)) => dlg.field = Some(at),
                             Some(Err(())) => dlg.error = Some(t!("sign.wanted_gone")),
@@ -478,7 +510,7 @@ impl App {
             _ => return,
         };
         let visible = settings.visible;
-        let certify = (!found.signed && settings.certify > 0).then_some(settings.certify);
+        let certify = (found.certifiable() && settings.certify > 0).then_some(settings.certify);
 
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
         let mut dialog = rfd::FileDialog::new()
@@ -545,12 +577,14 @@ fn start_reading(
                 let snapshot = engine
                     .snapshot(id, &CancelToken::default())
                     .map_err(|e| e.to_string())?;
-                if snapshot.password.is_some() {
-                    return Err(t!("sign.err.encrypted"));
-                }
+                let password = snapshot.password.as_ref().map(|p| p.0.as_str());
                 let bytes = snapshot.bytes().map_err(|e| e.to_string())?;
-                let Places { fields, new_locked } = places(&bytes).map_err(fail)?;
-                let loaded = signature::load(&bytes, None);
+                let Places {
+                    fields,
+                    new_locked,
+                    rights,
+                } = places(&bytes, password).map_err(fail)?;
+                let loaded = signature::load(&bytes, password);
                 let signed = loaded.is_ok_and(|l| {
                     let s = signature::scan_document(&l.doc, &bytes, l.damaged);
                     s.doc_mdp.is_some() || s.entries.iter().any(|e| e.content != Content::Unsigned)
@@ -560,6 +594,7 @@ fn start_reading(
                     certs,
                     fields,
                     new_locked,
+                    rights,
                     signed,
                 })
             };
@@ -614,7 +649,7 @@ fn sign_ui(
             });
         });
     dlg.field = field;
-    let locked = found.locked(field);
+    let refused = found.refused(field);
     ui.separator();
     if subject.unsaved {
         ui.colored_label(ui.visuals().warn_fg_color, t!("sign.unsaved"));
@@ -622,8 +657,8 @@ fn sign_ui(
     if let Some(e) = &dlg.error {
         ui.colored_label(ui.visuals().error_fg_color, e);
     }
-    if let Some(why) = locked {
-        let why = egui::RichText::new(blocked_text(why)).color(ui.visuals().error_fg_color);
+    if let Some(why) = &refused {
+        let why = egui::RichText::new(why).color(ui.visuals().error_fg_color);
         ui.add(egui::Label::new(why).wrap());
     }
     let chosen = found
@@ -640,7 +675,7 @@ fn sign_ui(
             }
             return;
         }
-        let ready = chosen && placed && locked.is_none() && !subject.unsaved;
+        let ready = chosen && placed && refused.is_none() && !subject.unsaved;
         if ui
             .add_enabled(ready, egui::Button::new(t!("sign.sign")))
             .clicked()

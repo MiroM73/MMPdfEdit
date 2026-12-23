@@ -91,7 +91,7 @@ store (*Personal*). A smart card or token works too: Windows asks for its PIN, t
 - The signature is PAdES baseline B-B (`ETSI.CAdES.detached`, SHA-256). The signing time is the clock of your computer;
   trusted time stamps are not added.
 - The document has to be saved first, and the file on disk has to be the one that is open.
-- Encrypted documents, damaged files, documents certified with *no changes allowed* and signature fields that
+- Damaged files, documents certified with *no changes allowed* and signature fields that
   prescribe how they are to be signed (`/SV`) or are read-only are refused. So are files whose pages programs would count
   differently, and a signature that would break an earlier one.
 - **Fields an earlier signature locks** (above) stay in the list of the window; when one is chosen the window says which
@@ -103,8 +103,31 @@ store (*Personal*). A smart card or token works too: Windows asks for its PIN, t
 - Before signing a field that shows nowhere (hidden, on no page, or of no size) with *Visible on the page* chosen, the
   window warns; the field can be signed all the same.
 - The form's `/NeedAppearances` flag is left as the file has it: removing it could blank other fields.
+- **Encrypted documents** can be signed too, see [below](#signing-an-encrypted-document).
 - Signing with a real smart card and the look of the result in Adobe Acrobat have not been tried.
 - A second signature leaves the first one intact (it is then shown as *extended later*).
 - *Cancel* (or closing the window, switching to another tab, choosing the command again) asks the signing to stop. A
   signing that is past its last check finishes anyway; the program then says in the status line that the signed file was
   written after all, with its path (issue #189). A cancelled or failed signing writes nothing and says nothing.
+
+## Signing an encrypted document
+
+A document protected with a password or with restrictions (RC4, AES-128, AES-256) is signed like any other (issue #186).
+The signed file keeps its passwords, permissions and encryption. Everything the signature adds (name, reason, location,
+date, the look) is encrypted; only the signature value itself is not, as the PDF standard asks. The program checks the
+result with the password the document was opened with before it writes the file.
+
+The **permissions** of the document decide what can be signed:
+
+| What | Needs the permission |
+|------|----------------------|
+| an empty signature field of the document | *fill in form fields* **or** *add and change comments* |
+| a new signature, visible or invisible | *add and change comments* **and** *change the content* |
+| certifying the document, in addition to the above | *change the content* |
+
+- What is not allowed is switched off in the window, with the reason. The **owner password** lifts it: *Protect → Enter
+  Owner Password…*; the window then reads the document again by itself.
+- In old files with 40-bit RC4 (security handler revision 2) only the comments permission counts for the fields: the
+  one for filling forms did not exist yet.
+- Still refused: an encryption the program cannot write for certain (an unknown security handler or crypt filter,
+  different filters for texts and streams, or a file that encrypts only its attachments).

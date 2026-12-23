@@ -7,9 +7,13 @@
 //! hashes through the signer and puts the CMS into the gap. The update ends the file: nothing is
 //! written after it, so the second range reaches the last byte.
 //!
-//! Fail closed: an encrypted, damaged or certified file, a field with `/SV`, a field an earlier
-//! signature locks (#188, `field_lock.rs`) and a CMS that does not fit are errors; nothing is cut or
-//! guessed.
+//! An encrypted file (#186) is read with its password; lopdf encrypts every string and stream of the
+//! update with the key of the file, all but `/Contents` of the signature. What its permissions allow
+//! is asked first (`sign_rights.rs`).
+//!
+//! Fail closed: a damaged or certified file, an encryption that is not understood, a field with
+//! `/SV`, a field an earlier signature locks (#188, `field_lock.rs`) and a CMS that does not fit are
+//! errors; nothing is cut or guessed.
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::time::SystemTime;
@@ -18,7 +22,7 @@ use lopdf::{Dictionary, IncrementalDocument, Object, ObjectId, dictionary};
 
 use super::EditError;
 use super::sign_look::{self, Look};
-use super::types::read_document;
+use super::sign_rights::{self, Forbidden, SignRights};
 use super::write::{pdf_date, utf16};
 use crate::pdf::annot::Rotation;
 use crate::pdf::edit_parse::{page_geometry, rectangle};
@@ -37,8 +41,12 @@ const SENTINELS: [i64; 3] = [1_000_000_001, 1_000_000_002, 1_000_000_003];
 /// Why a document is not signed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SignError {
-    /// The file is encrypted: an update would encrypt the signature itself (not supported yet).
-    Encrypted,
+    /// The file is encrypted and the password is missing or wrong.
+    Password,
+    /// The file is encrypted in a way that is not understood for certain.
+    Encryption,
+    /// The permissions of the file do not allow it, and the password is not the owner's.
+    Forbidden(Forbidden),
     /// The file is damaged (its cross-reference table was rebuilt).
     Damaged,
     Unreadable(String),
@@ -77,7 +85,7 @@ pub enum SignError {
 impl From<EditError> for SignError {
     fn from(e: EditError) -> Self {
         match e {
-            EditError::Encrypted | EditError::WrongPassword => Self::Encrypted,
+            EditError::Encrypted | EditError::WrongPassword => Self::Password,
             EditError::Damaged => Self::Damaged,
             e => Self::Unreadable(format!("{e:?}")),
         }
@@ -388,7 +396,7 @@ fn pages_by_kids(doc: &lopdf::Document) -> Option<Vec<ObjectId>> {
 /// The empty signature fields of a document that may be signed (see [`prepare`]).
 #[cfg(test)]
 pub fn empty_fields(bytes: &[u8]) -> Result<Vec<EmptyField>, SignError> {
-    Ok(places(bytes)?.fields)
+    Ok(places(bytes, None)?.fields)
 }
 
 /// Where a document can be signed.
@@ -398,10 +406,12 @@ pub struct Places {
     pub fields: Vec<EmptyField>,
     /// Why no new field can be added.
     pub new_locked: Option<Blocked>,
+    /// What the permissions of the document allow.
+    pub rights: SignRights,
 }
 
-pub fn places(bytes: &[u8]) -> Result<Places, SignError> {
-    let (doc, _) = read_document(bytes, None)?;
+pub fn places(bytes: &[u8], password: Option<&str>) -> Result<Places, SignError> {
+    let (doc, _, rights) = sign_rights::open(bytes, password)?;
     let locks = DocumentLocks::read(&doc);
     let mut fields = empty_fields_in(&doc, true);
     for field in &mut fields {
@@ -412,6 +422,7 @@ pub fn places(bytes: &[u8]) -> Result<Places, SignError> {
     Ok(Places {
         fields,
         new_locked: locks.new_field(),
+        rights,
     })
 }
 
@@ -438,17 +449,23 @@ pub(super) fn empty_fields_in(doc: &lopdf::Document, own_lock: bool) -> Vec<Empt
 }
 
 /// Builds the update that holds the signature; the CMS is not there yet.
-/// `reserve` is the most bytes of CMS that will be put in.
-pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared, SignError> {
+/// `password` opens an encrypted file; `reserve` is the most bytes of CMS that will be put in.
+pub fn prepare(
+    bytes: &[u8],
+    password: Option<&str>,
+    spec: &SignSpec,
+    reserve: usize,
+) -> Result<Prepared, SignError> {
     if !(1..=3).contains(&spec.certify.unwrap_or(1)) || reserve == 0 {
         return Err(SignError::Write("a bad request".into()));
     }
-    let (doc, damaged) = read_document(bytes, None)?;
+    let (doc, damaged, rights) = sign_rights::open(bytes, password)?;
     if damaged {
         return Err(SignError::Damaged);
     }
-    if doc.encryption_state.is_some() || doc.trailer.has(b"Encrypt") {
-        return Err(SignError::Encrypted);
+    let existing = matches!(spec.target, Target::Field(_));
+    if let Some(forbidden) = rights.refuse(existing, spec.certify.is_some()) {
+        return Err(SignError::Forbidden(forbidden));
     }
     let scan = scan_document(&doc, bytes, false);
     if scan.doc_mdp == Some(1) {
@@ -646,6 +663,14 @@ pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared
         catalog.set("Perms", perms);
     }
     update.set_object(root_id, catalog);
+
+    // The dictionary that says how the file is encrypted stays the one of the file.
+    let encrypt = doc.encryption_state.as_ref();
+    if let Some(id) = encrypt.and_then(|s| s.encrypt_object_id())
+        && update.objects.keys().any(|k| k.0 == id.0)
+    {
+        return Err(SignError::Write("/Encrypt would be replaced".into()));
+    }
 
     // Written on the file; the update starts where the file ends.
     let update_at = bytes.len();

@@ -124,7 +124,8 @@ pub struct SigEntry {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Scan {
     pub file_len: usize,
-    /// The file is encrypted (the strings read by the parser are decrypted ones).
+    /// The file is encrypted (the strings read by the parser are decrypted ones; `/Contents` of a
+    /// signature is in clear in the file already).
     pub encrypted: bool,
     /// The cross-reference table had to be rebuilt.
     pub damaged: bool,
@@ -454,11 +455,13 @@ fn content_of(
         Err(Locate::Structure(s)) => return Content::Invalid(s),
         Err(Locate::Indefinite) => return Content::Unsupported(Unsupported::IndefiniteLength),
     };
-    // `/Contents` must say the same as the gap. An encrypted file's strings are decrypted by the
-    // parser, so only its presence can be asked there.
+    // `/Contents` must say the same as the gap. It is not encrypted in an encrypted file and the
+    // parser leaves it alone there (#186). Only one that is an object of its own is "decrypted" by
+    // the parser, which cannot tell what it belongs to: then its presence is all that can be asked.
+    let decrypted = encrypted && matches!(sig.get(b"Contents"), Ok(Object::Reference(_)));
     match value(doc, sig, b"Contents") {
         Some(Object::String(contents, _)) => {
-            if !encrypted && !contents_agree(contents, &located.der) {
+            if !decrypted && !contents_agree(contents, &located.der) {
                 return Content::Invalid(Structure::ContentsDiffer);
             }
         }

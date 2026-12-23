@@ -843,7 +843,7 @@ fn the_document_is_signed_afterwards_and_a_signed_file_offers_nothing() {
         certify: None,
         look: None,
     };
-    let signed = seal(prepare(&bytes, &spec, Fake.reserve()).unwrap(), &Fake).unwrap();
+    let signed = seal(prepare(&bytes, None, &spec, Fake.reserve()).unwrap(), &Fake).unwrap();
     let found = signature::scan(&signed, None).unwrap().entries;
     assert_eq!(found.len(), 1);
     assert!(matches!(found[0].content, Content::Cms(_)));

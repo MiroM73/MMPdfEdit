@@ -112,3 +112,50 @@ fn the_wanted_field_is_chosen_once_or_reported_missing() {
         assert_eq!(wanted, None);
     }
 }
+
+#[test]
+fn the_permissions_switch_the_choices_off_with_the_reason() {
+    let field = EmptyField {
+        id: (4, 0),
+        name: "f".into(),
+        page: Some(0),
+        unseen: None,
+        locked: Some(Blocked::Unclear),
+        lock: Default::default(),
+    };
+    let mut found = Found {
+        certs: Vec::new(),
+        fields: vec![field],
+        new_locked: None,
+        rights: SignRights::ALL,
+        signed: false,
+    };
+    assert_eq!(found.refused(None), None);
+    assert_eq!(
+        found.refused(Some(0)),
+        Some(blocked_text(&Blocked::Unclear))
+    );
+    assert!(found.certifiable());
+    // Filling only: no new signature, no certification; the lock still says why.
+    found.rights = SignRights {
+        field: true,
+        ..SignRights::default()
+    };
+    assert_eq!(
+        found.refused(None),
+        Some(forbidden_text(Forbidden::NewField))
+    );
+    assert_eq!(
+        found.refused(Some(0)),
+        Some(blocked_text(&Blocked::Unclear))
+    );
+    assert!(!found.certifiable());
+    found.rights = SignRights::default();
+    assert_eq!(
+        found.refused(Some(0)),
+        Some(forbidden_text(Forbidden::Field))
+    );
+    found.rights = SignRights::ALL;
+    found.signed = true;
+    assert!(!found.certifiable());
+}

@@ -161,9 +161,10 @@ fn signer(request: &Request) -> Result<(Box<dyn Signer>, String), Failure> {
     }
 }
 
-/// Makes and checks the signed bytes of `bytes`.
+/// Makes and checks the signed bytes of `bytes`; `password` opens an encrypted document.
 fn signed(
     bytes: &[u8],
+    password: Option<&str>,
     request: &Request,
     signer: &dyn Signer,
     name: String,
@@ -197,16 +198,16 @@ fn signed(
         certify: request.certify,
         look,
     };
-    let out = seal(prepare(bytes, &spec, signer.reserve())?, signer)?;
-    let state = check(bytes, &out)?;
+    let out = seal(prepare(bytes, password, &spec, signer.reserve())?, signer)?;
+    let state = check(bytes, &out, password)?;
     Ok((out, state))
 }
 
 /// The verifier reads the result: the new signature covers the file and is not damaged, and no
 /// signature the file had before got worse.
-fn check(before: &[u8], out: &[u8]) -> Result<State, Failure> {
+fn check(before: &[u8], out: &[u8], password: Option<&str>) -> Result<State, Failure> {
     let verify = |bytes: &[u8]| {
-        sigverify::verify_bytes(bytes, None).map_err(|e| Failure::Check(format!("{e:?}")))
+        sigverify::verify_bytes(bytes, password).map_err(|e| Failure::Check(format!("{e:?}")))
     };
     let report = verify(out)?;
     let bad = |s: &sigverify::SigReport| {
@@ -240,11 +241,12 @@ pub fn run(engine: &Engine, request: &Request, cancel: &AtomicBool) -> Result<Do
         .map_err(|e| Failure::Read(e.to_string()))?;
     let bytes = snapshot.bytes().map_err(|e| Failure::Read(e.to_string()))?;
     unchanged(&request.source, &bytes)?;
+    let password = snapshot.password.as_ref().map(|p| p.0.as_str());
     let (signer, name) = signer(request)?;
-    let (out, state) = signed(&bytes, request, signer.as_ref(), name)?;
+    let (out, state) = signed(&bytes, password, request, signer.as_ref(), name)?;
     let out = Arc::new(out);
     let opened = engine
-        .open(out.clone(), None, &token)
+        .open(out.clone(), password, &token)
         .map_err(|e| Failure::Check(e.to_string()))?;
     if opened.pages != request.pages {
         return Err(Failure::Check("the page count differs".into()));
@@ -310,7 +312,7 @@ mod tests {
     fn a_visible_signature_passes_its_own_check() {
         let signer = test_signer("Ján Test", Kind::Rsa);
         let base = saved(document(1, 0));
-        let (out, state) = signed(&base, &request(true), &signer, "Ján Test".into()).unwrap();
+        let (out, state) = signed(&base, None, &request(true), &signer, "Ján Test".into()).unwrap();
         assert_eq!(state, State::UnknownSigner);
         assert!(out.starts_with(&base));
     }
@@ -320,11 +322,11 @@ mod tests {
         let first = test_signer("First", Kind::Rsa);
         let second = test_signer("Second", Kind::Ecdsa);
         let base = saved(document(1, 0));
-        let (once, _) = signed(&base, &request(true), &first, "First".into()).unwrap();
-        signed(&once, &request(true), &second, "Second".into()).unwrap();
+        let (once, _) = signed(&base, None, &request(true), &first, "First".into()).unwrap();
+        signed(&once, None, &request(true), &second, "Second".into()).unwrap();
         // And with a trusted first one, which the second makes "extended".
         let _root = crate::sigverify_win::tests::TrustedRoot::new(&first.certificate());
-        signed(&once, &request(true), &second, "Second".into()).unwrap();
+        signed(&once, None, &request(true), &second, "Second".into()).unwrap();
     }
 
     /// Two people sign one form, each with a field that locks a part of it (#188): the first
@@ -338,8 +340,8 @@ mod tests {
         .unwrap();
         let signer = test_signer("Second", Kind::Ecdsa);
         let mut request = request(true);
-        request.place = Target::Field(places(&form).unwrap().fields[0].id);
-        let (out, _) = signed(&form, &request, &signer, "Second".into()).unwrap();
+        request.place = Target::Field(places(&form, None).unwrap().fields[0].id);
+        let (out, _) = signed(&form, None, &request, &signer, "Second".into()).unwrap();
         let report = sigverify::verify_bytes(&out, None).unwrap();
         assert_eq!(report.signatures[0].later, Later::Allowed);
         assert!(report.signatures[1].covers_whole_file);
@@ -350,11 +352,100 @@ mod tests {
                 .join("tests/signatures/attacks/40_locked_field_filled.pdf"),
         )
         .unwrap();
-        let refused = check(&form, &forged).unwrap_err();
+        let refused = check(&form, &forged, None).unwrap_err();
         assert!(
             matches!(&refused, Failure::Check(why) if why.contains("First")),
             "{refused:?}"
         );
+    }
+
+    /// An encrypted document (#186): the signature of Windows passes the check with the password it
+    /// was opened with, a second one too, and PDFium opens the result with it.
+    #[test]
+    fn an_encrypted_document_is_signed_and_passes_the_check() {
+        use crate::pdf::edit::sign_encrypted_tests::{Cipher, protected};
+        use crate::pdf::edit::tests::look;
+        let first = test_signer("Ján Test", Kind::Rsa);
+        let second = test_signer("Second", Kind::Ecdsa);
+        let all = lopdf::Permissions::all();
+        for cipher in [Cipher::Rc4, Cipher::Aes128, Cipher::Aes256] {
+            for (user, password) in [
+                ("heslo", Some("heslo")),
+                ("heslo", Some("owner")),
+                ("", None),
+            ] {
+                let base = protected(cipher, user, all, false);
+                let (once, state) =
+                    signed(&base, password, &request(true), &first, "Ján Test".into()).unwrap();
+                assert_eq!(state, State::UnknownSigner);
+                let (twice, state) =
+                    signed(&once, password, &request(true), &second, "Second".into()).unwrap();
+                assert_eq!(state, State::UnknownSigner);
+                let report = sigverify::verify_bytes(&twice, password).unwrap();
+                let found: Vec<_> = report
+                    .signatures
+                    .iter()
+                    .filter(|s| s.state != State::NotSigned)
+                    .collect();
+                assert_eq!(found.len(), 2);
+                assert_eq!(found[0].later, Later::Allowed, "{:?}", found[0].changes);
+                assert_eq!(found[0].name.as_deref(), Some("Ján Test"));
+                assert_eq!(found[0].reason.as_deref(), Some("Súhlasím"));
+                if let Some(seen) = look(&twice, password, 0) {
+                    assert_eq!((seen.pages, seen.annots), (1, 3));
+                    assert!(seen.drawn != look(&base, password, 0).unwrap().drawn);
+                }
+                // With one byte changed it is not intact any more.
+                let mut bad = once.clone();
+                bad[base.len() / 2] ^= 1;
+                assert!(check(&base, &bad, password).is_err());
+            }
+        }
+        let base = protected(Cipher::Aes256, "heslo", all, false);
+        for password in [None, Some("zle")] {
+            assert_eq!(
+                signed(&base, password, &request(true), &first, String::new()).unwrap_err(),
+                Failure::Sign(SignError::Password)
+            );
+        }
+    }
+
+    /// Files for a look in other programs: `MMPDFEDIT_SIGN_DUMP=<folder> cargo test -- --ignored
+    /// samples_of_signed_encrypted_documents`. The certificate exists only in memory.
+    #[test]
+    #[ignore = "writes files"]
+    fn samples_of_signed_encrypted_documents() {
+        use crate::pdf::edit::sign_encrypted_tests::{Cipher, protected};
+        let dir = PathBuf::from(std::env::var_os("MMPDFEDIT_SIGN_DUMP").expect("a folder"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let signer = test_signer("MM PdfEdit Test", Kind::Rsa);
+        let all = lopdf::Permissions::all();
+        for (name, cipher) in [
+            ("rc4", Cipher::Rc4),
+            ("aes128", Cipher::Aes128),
+            ("aes256", Cipher::Aes256),
+        ] {
+            for modern in [false, true] {
+                let base = protected(cipher, "test", all, modern);
+                let mut request = request(true);
+                let sign = |bytes: &[u8], request: &Request| {
+                    let name = "MM PdfEdit Test".into();
+                    signed(bytes, Some("test"), request, &signer, name)
+                        .unwrap()
+                        .0
+                };
+                let once = sign(&base, &request);
+                request.visible = false;
+                request.place = Target::New {
+                    page: 0,
+                    rect: None,
+                };
+                let twice = sign(&once, &request);
+                let kind = if modern { "xrefstream" } else { "table" };
+                std::fs::write(dir.join(format!("{name}_{kind}.pdf")), &once).unwrap();
+                std::fs::write(dir.join(format!("{name}_{kind}_two.pdf")), &twice).unwrap();
+            }
+        }
     }
 
     /// Nothing the program does afterwards writes into a signed file: a session of it has nothing
@@ -363,7 +454,7 @@ mod tests {
     fn a_signed_file_opened_again_has_nothing_to_save() {
         let signer = test_signer("Ján Test", Kind::Ecdsa);
         let base = saved(document(1, 0));
-        let (out, _) = signed(&base, &request(false), &signer, "Ján Test".into()).unwrap();
+        let (out, _) = signed(&base, None, &request(false), &signer, "Ján Test".into()).unwrap();
         let mut session = EditSession::load(out.clone(), None).unwrap();
         assert!(session.tail().unwrap().bytes.is_empty());
     }

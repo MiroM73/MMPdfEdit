@@ -192,7 +192,7 @@ pub(super) fn whole(session: &mut EditSession) -> Vec<u8> {
 
 /// What PDFium says about a file: the page count, and for `page` its size, the number of
 /// annotations and the pixels without and with them.
-pub(super) struct Seen {
+pub(crate) struct Seen {
     pub pages: usize,
     pub size: (f32, f32),
     pub annots: usize,
@@ -200,7 +200,7 @@ pub(super) struct Seen {
     pub drawn: Vec<u8>,
 }
 
-pub(super) fn look(bytes: &[u8], password: Option<&str>, page: usize) -> Option<Seen> {
+pub(crate) fn look(bytes: &[u8], password: Option<&str>, page: usize) -> Option<Seen> {
     let _engine = lock_engine();
     if let Err(e) = PdfiumBackend::load() {
         eprintln!("skipped, no PDFium: {e}");
