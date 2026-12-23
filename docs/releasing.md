@@ -1,11 +1,15 @@
 # Making a release
 
-How the Windows release archives are built and published (maintainer information).
+How the Windows release files are built and published (maintainer information).
 
 [← Back to README](../README.md)
 
-- Locally: `cargo build --release`, then `scripts\package.ps1` (needs 7-Zip) →
-  `dist\MMPdfEdit-v<version>-windows-x64.exe` (self-extracting) and `.zip`, each with a `.sha256`.
+- Locally: `cargo build --release`, then `scripts\package.ps1` (needs 7-Zip and
+  [Inno Setup 6](https://jrsoftware.org/isinfo.php)) → `dist\MMPdfEdit-v<version>-windows-x64.exe`
+  (self-extracting), `.zip` and `-setup.exe`, each with a `.sha256`. `ISCC.exe` is looked for in
+  `PATH`, `Program Files (x86)\Inno Setup 6`, `%LOCALAPPDATA%\Programs\Inno Setup 6` and
+  `target\innosetup`; `-NoInstaller` builds only the archives. The workflow installs Inno Setup with
+  Chocolatey when the runner has none.
 - On GitHub, in one step: `scripts\release.ps1 0.2.0` (add `-Publish` to publish right after the
   build, `-DryRun` to only run the checks and tests, `-SkipTests` when the local tests cannot pass
   for a reason outside the code). It checks the repository (master, clean, not behind, tag not used
@@ -21,6 +25,30 @@ How the Windows release archives are built and published (maintainer information
 - **Release notes** are written by hand for every release (sections *What's new*, *What's changed*,
   *What's fixed*, *Removed*, then the *Full Changelog* link) from `docs/history.md` and
   `git log v<prev>..v<new>`: `gh release edit v<version> --notes-file <file>`.
+
+## The setup
+
+`installer\mmpdfedit.iss` packs the same folder as the ZIP into a per-user setup (what it does for the
+user: [installing](installing.md)). Rules:
+
+- **Never change the `AppId`.** It is also in `src\installed.rs` and `scripts\manifests.ps1`, and the
+  mutex `AppMutex` in `src\installed.rs` (a test compares them).
+- The registry keys of the file association are written by `src\fileassoc.rs` alone: the setup runs
+  `mmpdfedit.exe --register-files --lang <en|sk>`, the uninstaller `--unregister-files` (both without a
+  window; not in `--help`).
+- The updater lists what it writes into an installed copy in `update-files.txt`; the uninstaller
+  removes those files. A file the program starts to create next to the exe in another way needs a line
+  in `[UninstallDelete]`.
+- The setup is not signed: SmartScreen warns about it (say so in the release notes when they name it).
+- The release notes name the setup next to the ZIP.
+
+## winget and Scoop
+
+After a release is published, `scripts\manifests.ps1 <version>` reads its `.sha256` files and writes
+the manifests into `target\manifests\<version>` (`winget\`, checked with `winget validate` when
+winget is there, and `scoop\mmpdfedit.json`). `-Dist dist` takes the sums of locally built files
+instead. Nothing is uploaded: the pull request to `microsoft/winget-pkgs` or a Scoop bucket is the
+owner's step. winget installs the setup, Scoop the ZIP.
 
 The archives contain `mmpdfedit.exe`, `pdfium.dll`, `lang\`, `licenses\` (PDFium and the libraries inside
 it, the icon set), `LICENSE` and `THIRD-PARTY-NOTICES.txt`. `package.ps1` downloads PDFium on its first run (network needed, cached in `target\pdfium`). `pdfium.dll` comes from

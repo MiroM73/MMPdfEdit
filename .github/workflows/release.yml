@@ -1,6 +1,6 @@
-# Builds the Windows release and packages it as a self-extracting archive and a plain ZIP.
-# - push of a tag "v*"  -> creates a draft GitHub release with both archives and their .sha256
-# - manual run          -> only uploads the archives as a workflow artifact (for testing)
+# Builds the Windows release and packages it as a self-extracting archive, a plain ZIP and a setup.
+# - push of a tag "v*"  -> creates a draft GitHub release with the three files and their .sha256
+# - manual run          -> only uploads the files as a workflow artifact (for testing)
 name: Release
 
 on:
@@ -29,6 +29,14 @@ jobs:
 
       - name: Build
         run: cargo build --release --locked
+
+      - name: Inno Setup 6 (for the installer)
+        shell: pwsh
+        run: |
+          if (-not (Test-Path (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'))) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Package
         shell: pwsh

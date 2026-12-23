@@ -354,6 +354,7 @@ update.skip = Skip this version
 update.later = Later
 update.downloading = Downloading and installing version {version}…
 update.cancel = Cancel
+update.err.no_write = the program folder {dir} is not writable ({error}); nothing was changed
 update.install_failed = The update failed: {error}
 update.install_failed_hint = If the program folder is not writable (e.g. Program Files), download the new version from the release page and replace the files yourself.
 update.restart_failed = the new version is installed but could not be started ({error}) – start MM PdfEdit again

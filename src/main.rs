@@ -42,6 +42,7 @@ mod icons;
 mod imagepdf;
 mod imagepdf_read;
 mod imagepdf_tiff;
+mod installed;
 mod instance;
 mod keylayout;
 mod mail;
@@ -321,17 +322,40 @@ fn command_line(cfg: &config::Config) -> Startup {
     }
 }
 
+/// `--register-files` / `--unregister-files` of setup and uninstaller (#128): the exit code. The
+/// settings are not read; setup passes its language with `--lang`.
+fn file_registration(opts: &cli::Options) -> i32 {
+    let res = if opts.register_files {
+        i18n::set_language(opts.lang.as_deref().unwrap_or(""));
+        fileassoc::register(&t!("assoc.type_name"))
+    } else {
+        fileassoc::unregister_if_ours()
+    };
+    match res {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("file association: {e}");
+            1
+        }
+    }
+}
+
 fn main() -> eframe::Result {
+    // Held by every process of the program, helpers too: setup and uninstaller wait for it (#128).
+    installed::hold_running_mutex();
     // Started by the program itself to run PDFium for one document (#27): nothing else is touched.
     if pdf::remote::is_helper() {
         pdf::remote::serve();
     }
-    // Restarted by the updater: first the old process has to be gone (it still writes the settings
-    // and the session, and holds the single instance lock).
-    if let Ok(opts) = cli::parse(std::env::args_os().skip(1))
-        && let Some(pid) = opts.after_update
-    {
-        update::wait_for_exit(pid);
+    if let Ok(opts) = cli::parse(std::env::args_os().skip(1)) {
+        if opts.register_files || opts.unregister_files {
+            std::process::exit(file_registration(&opts));
+        }
+        // Restarted by the updater: first the old process has to be gone (it still writes the
+        // settings and the session, and holds the single instance lock).
+        if let Some(pid) = opts.after_update {
+            update::wait_for_exit(pid);
+        }
     }
     let (cfg, _) = config::Config::load();
     // The log and the panic hook first: whatever follows can be investigated (#126).
@@ -353,6 +377,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     update::cleanup_old();
+    installed::sync_version();
     start(&startup)
 }
 

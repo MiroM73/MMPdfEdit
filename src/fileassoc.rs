@@ -112,6 +112,17 @@ pub fn registration_values(root: &str, exe: &str, type_name: &str) -> Vec<RegVal
     v
 }
 
+/// The program a registry command (`"C:\\x\\mmpdfedit.exe" "%1"`) starts.
+pub fn command_exe(command: &str) -> Option<&str> {
+    let exe = command.trim_start().strip_prefix('"')?.split('"').next()?;
+    (!exe.is_empty()).then_some(exe)
+}
+
+/// Whether the registration command starts exactly the program `exe` (not another copy of it).
+pub fn points_at(command: &str, exe: &str) -> bool {
+    command_exe(command).is_some_and(|c| normalize_path(c) == normalize_path(exe))
+}
+
 /// Which program opens an extension, judged by the ProgID strings only: the user's choice wins;
 /// without it the default file type of the extension.
 pub fn classify(user_choice: Option<&str>, class_default: Option<&str>) -> ExtStatus {
@@ -215,19 +226,23 @@ mod other {
         unsupported()
     }
 
+    pub fn unregister_if_ours() -> io::Result<()> {
+        unsupported()
+    }
+
     pub fn open_default_apps_settings() -> io::Result<()> {
         unsupported()
     }
 }
 
 #[cfg(windows)]
-mod os {
+pub(crate) mod os {
     use super::*;
     use std::ffi::c_void;
     use std::io;
 
     type Hkey = isize;
-    const HKEY_CURRENT_USER: Hkey = 0x8000_0001_u32 as i32 as isize;
+    pub(crate) const HKEY_CURRENT_USER: Hkey = 0x8000_0001_u32 as i32 as isize;
     const HKEY_LOCAL_MACHINE: Hkey = 0x8000_0002_u32 as i32 as isize;
     const KEY_WRITE: u32 = 0x2_0006;
     const KEY_READ: u32 = 0x2_0019;
@@ -324,7 +339,7 @@ mod os {
         }
     }
 
-    fn set_value(v: &RegValue) -> io::Result<()> {
+    pub(crate) fn set_value(v: &RegValue) -> io::Result<()> {
         let mut key: Hkey = 0;
         // SAFETY: NUL-terminated strings, `key` receives the opened handle.
         check(unsafe {
@@ -362,7 +377,7 @@ mod os {
         res
     }
 
-    fn get_string(root: Hkey, key: &str, name: &str) -> Option<String> {
+    pub(crate) fn get_string(root: Hkey, key: &str, name: &str) -> Option<String> {
         let mut buf = vec![0u16; 1024];
         let mut size = (buf.len() * 2) as u32;
         let name_w = wide(name);
@@ -389,12 +404,50 @@ mod os {
         Some(String::from_utf16_lossy(&buf[..len]))
     }
 
-    fn delete_tree(key: &str) -> io::Result<()> {
+    pub(crate) fn delete_tree(key: &str) -> io::Result<()> {
         // SAFETY: NUL-terminated string.
         match unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr()) } {
             0 | ERROR_FILE_NOT_FOUND => Ok(()),
             e => check(e),
         }
+    }
+
+    /// A `REG_DWORD` value under `HKEY_CURRENT_USER`; `None` when there is none.
+    pub(crate) fn get_dword(key: &str, name: &str) -> Option<u32> {
+        const RRF_RT_REG_DWORD: u32 = 0x10;
+        let mut data = 0u32;
+        let mut size = 4u32;
+        // SAFETY: NUL-terminated strings; `data` has the 4 bytes `size` says.
+        let res = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                wide(key).as_ptr(),
+                wide(name).as_ptr(),
+                RRF_RT_REG_DWORD,
+                std::ptr::null_mut(),
+                (&mut data as *mut u32).cast(),
+                &mut size,
+            )
+        };
+        (res == 0).then_some(data)
+    }
+
+    /// Writes a `REG_DWORD` value into an existing or new key under `HKEY_CURRENT_USER`.
+    pub(crate) fn set_dword(key: &str, name: &str, data: u32) -> io::Result<()> {
+        const REG_DWORD: u32 = 4;
+        let mut h: Hkey = 0;
+        // SAFETY: NUL-terminated string, `h` receives the opened handle.
+        check(unsafe {
+            RegOpenKeyExW(HKEY_CURRENT_USER, wide(key).as_ptr(), 0, KEY_WRITE, &mut h)
+        })?;
+        let bytes = data.to_le_bytes();
+        // SAFETY: NUL-terminated name, `bytes` has the 4 bytes given as the size.
+        let res = check(unsafe {
+            RegSetValueExW(h, wide(name).as_ptr(), 0, REG_DWORD, bytes.as_ptr(), 4)
+        });
+        // SAFETY: the handle was opened above.
+        unsafe { RegCloseKey(h) };
+        res
     }
 
     /// Deletes a key that has no values and no subkeys left (an extension key that only
@@ -482,6 +535,30 @@ mod os {
         delete_tree(&format!("{classes}\\Applications\\mmpdfedit.exe"))?;
         delete_tree(&format!("{root}\\{APP_NAME}"))?;
         delete_value(&format!("{root}\\RegisteredApplications"), APP_NAME)?;
+        Ok(())
+    }
+
+    /// [`unregister_under`], but only when the registration starts the program `exe`, so that
+    /// uninstalling one copy leaves the registration of another alone. `true` = removed.
+    pub fn unregister_under_if(root: &str, exe: &str) -> io::Result<bool> {
+        let command = get_string(
+            HKEY_CURRENT_USER,
+            &format!("{root}\\Classes\\{PROG_ID}\\shell\\open\\command"),
+            "",
+        );
+        if !command.is_some_and(|c| points_at(&c, exe)) {
+            return Ok(false);
+        }
+        unregister_under(root)?;
+        Ok(true)
+    }
+
+    /// `--unregister-files` (the uninstaller).
+    pub fn unregister_if_ours() -> io::Result<()> {
+        let exe = std::env::current_exe()?;
+        if unregister_under_if(ROOT, &exe.to_string_lossy())? {
+            notify_shell();
+        }
         Ok(())
     }
 
@@ -611,6 +688,23 @@ mod os {
             ok
         }
 
+        /// The uninstaller removes the registration only when it starts the uninstalled program.
+        #[test]
+        fn unregister_only_the_own_registration() {
+            let root = format!("Software\\MMPdfEditTest-own-{}", std::process::id());
+            let exe = r"C:\Programs\MM PdfEdit\mmpdfedit.exe";
+            let command = format!("{root}\\Classes\\{PROG_ID}\\shell\\open\\command");
+            // Nothing registered.
+            assert!(!unregister_under_if(&root, exe).unwrap());
+            register_under(&root, r"D:\portable\mmpdfedit.exe", "PDF file").unwrap();
+            assert!(!unregister_under_if(&root, exe).unwrap());
+            assert!(get_string(HKEY_CURRENT_USER, &command, "").is_some());
+            register_under(&root, exe, "PDF file").unwrap();
+            assert!(unregister_under_if(&root, &exe.to_uppercase()).unwrap());
+            assert!(get_string(HKEY_CURRENT_USER, &command, "").is_none());
+            delete_tree(&root).unwrap();
+        }
+
         /// Registration and removal in a separate test key under HKEY_CURRENT_USER.
         #[test]
         fn register_and_unregister() {
@@ -707,6 +801,16 @@ mod tests {
         assert_eq!(other_program(&[(".pdf", ExtStatus::Ours)]), None);
         let other = [(".pdf", ExtStatus::Other("PDF-XChange Editor".into()))];
         assert_eq!(other_program(&other).as_deref(), Some("PDF-XChange Editor"));
+    }
+
+    #[test]
+    fn the_command_points_at_one_copy() {
+        let exe = r"C:\Programs\MM PdfEdit\mmpdfedit.exe";
+        assert!(points_at(&open_command(exe), exe));
+        assert!(points_at(&open_command(&exe.to_uppercase()), exe));
+        assert!(!points_at(&open_command(r"D:\copy\mmpdfedit.exe"), exe));
+        assert!(!points_at(exe, exe), "not a command of ours");
+        assert!(!points_at("", exe));
     }
 
     #[test]

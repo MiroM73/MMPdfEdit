@@ -60,6 +60,10 @@ pub struct Options {
     pub version: bool,
     /// `--after-update PID` (not in the help): started by the updater of the process `PID`.
     pub after_update: Option<u32>,
+    /// `--register-files`, `--unregister-files` (not in the help): run by setup and uninstaller
+    /// (#128), handled before anything else is touched.
+    pub register_files: bool,
+    pub unregister_files: bool,
 }
 
 /// An invalid command line.
@@ -217,6 +221,8 @@ pub fn parse<I: IntoIterator<Item = OsString>>(args: I) -> Result<Options, CliEr
                 );
             }
             "--print" => o.print = true,
+            "--register-files" => o.register_files = true,
+            "--unregister-files" => o.unregister_files = true,
             "--convert" => {
                 o.convert = Some(
                     crate::export::Target::parse(&value).ok_or(CliError::InvalidFormat(value))?,
@@ -534,6 +540,15 @@ mod tests {
         assert_eq!(o.files, vec![PathBuf::from("a.pdf")]);
         // Not an option for people: the help does not list it.
         assert!(!help_text("en", false).contains("after-update"));
+        let args = ["--register-files", "--lang", "sk"].map(OsString::from);
+        let o = parse(args).unwrap();
+        assert!(o.register_files && !o.unregister_files);
+        assert!(
+            parse([OsString::from("--unregister-files")])
+                .unwrap()
+                .unregister_files
+        );
+        assert!(!help_text("en", false).contains("register-files"));
     }
 
     #[test]

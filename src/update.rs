@@ -425,6 +425,8 @@ pub fn download_and_install(
     exe: &Path,
     progress: &Progress,
 ) -> Result<Vec<String>, String> {
+    // Before the download: a folder without write access is told at once.
+    check_writable(exe.parent().ok_or("unknown program folder")?)?;
     let zip = release
         .zip
         .as_ref()
@@ -541,16 +543,13 @@ pub fn install(files: Vec<(String, Vec<u8>)>, exe: &Path) -> Result<Vec<String>,
     };
     let (new_exe, new_dll) = (program(EXE_IN_ZIP)?, program(PDFIUM)?);
 
-    // Write access first, so that nothing is changed when the folder is read-only (e.g. Program
-    // Files).
-    let probe = dir.join(".mmpdfedit-update-probe");
-    std::fs::write(&probe, b"")
-        .map_err(|e| format!("no write access to {}: {e}", dir.display()))?;
-    let _ = std::fs::remove_file(&probe);
+    // Write access first, so that nothing is changed when the folder is read-only.
+    check_writable(dir)?;
 
     swap(&[(exe.to_owned(), new_exe), (dir.join(PDFIUM), new_dll)])?;
 
     let mut warnings = Vec::new();
+    let mut written = Vec::new();
     for (name, data) in &files {
         if name.eq_ignore_ascii_case(EXE_IN_ZIP) || name.eq_ignore_ascii_case(PDFIUM) {
             continue;
@@ -560,11 +559,49 @@ pub fn install(files: Vec<(String, Vec<u8>)>, exe: &Path) -> Result<Vec<String>,
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
             .and_then(|_| std::fs::write(&path, data));
-        if let Err(e) = res {
-            warnings.push(format!("{}: {e}", path.display()));
+        match res {
+            Ok(()) => written.push(name.replace('/', "\\")),
+            Err(e) => warnings.push(format!("{}: {e}", path.display())),
         }
     }
+    if let Err(e) = record_files(dir, &written) {
+        warnings.push(format!("{}: {e}", dir.join(UPDATE_FILES).display()));
+    }
     Ok(warnings)
+}
+
+/// A file can be created in the program folder (e.g. not under Program Files).
+fn check_writable(dir: &Path) -> Result<(), String> {
+    let probe = dir.join(".mmpdfedit-update-probe");
+    std::fs::write(&probe, b"")
+        .map_err(|e| t!("update.err.no_write", dir = dir.display(), error = e))?;
+    let _ = std::fs::remove_file(&probe);
+    Ok(())
+}
+
+/// The list of the files updates have written into an installed copy, which the uninstaller
+/// removes too (`installer\mmpdfedit.iss` reads it): setup knows only the files it installed, and
+/// the user's own files in the folder must stay.
+const UPDATE_FILES: &str = "update-files.txt";
+
+/// Adds `names` (relative to `dir`) to [`UPDATE_FILES`]; only next to an uninstaller of Inno Setup.
+fn record_files(dir: &Path, names: &[String]) -> std::io::Result<()> {
+    let installed = std::fs::read_dir(dir)?.filter_map(Result::ok).any(|e| {
+        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+        name.starts_with("unins") && name.ends_with(".dat")
+    });
+    if !installed {
+        return Ok(());
+    }
+    let path = dir.join(UPDATE_FILES);
+    let old = std::fs::read_to_string(&path).unwrap_or_default();
+    let all: std::collections::BTreeSet<&str> = old
+        .lines()
+        .chain(names.iter().map(String::as_str))
+        .filter(|l| !l.is_empty())
+        .collect();
+    let text: String = all.iter().map(|l| format!("{l}\r\n")).collect();
+    std::fs::write(path, text)
 }
 
 /// The files an earlier update renamed out of the way, next to `exe`.

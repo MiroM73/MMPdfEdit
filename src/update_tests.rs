@@ -298,6 +298,46 @@ fn install_replaces_the_program_the_library_and_the_files() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// An installed copy keeps the list of what updates wrote, for the uninstaller; a zip copy does not.
+#[test]
+fn an_installed_copy_records_the_written_files() {
+    let (dir, exe, files) = installation("zip");
+    install(files, &exe).unwrap();
+    assert!(!dir.join(UPDATE_FILES).exists());
+    std::fs::remove_dir_all(&dir).unwrap();
+
+    let (dir, exe, mut files) = installation("setup");
+    std::fs::write(dir.join("unins000.dat"), b"").unwrap();
+    install(files.clone(), &exe).unwrap();
+    files.push(("MMPdfEdit/lang/de.lang".to_owned(), b"de".to_vec()));
+    install(files, &exe).unwrap();
+    let list = std::fs::read_to_string(dir.join(UPDATE_FILES)).unwrap();
+    let list: Vec<&str> = list.lines().collect();
+    assert_eq!(
+        list,
+        [
+            "LICENSE",
+            "lang\\de.lang",
+            "lang\\en.lang",
+            "licenses\\third\\x.txt"
+        ]
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A folder that cannot be written is told before anything is downloaded.
+#[test]
+fn a_folder_without_write_access_is_refused_before_the_download() {
+    let release = parse_release(&release_json("v9.0.0", "")).unwrap();
+    let missing = std::env::temp_dir()
+        .join(format!("mmpdfedit-no-folder-{}", std::process::id()))
+        .join("mmpdfedit.exe");
+    let progress = Progress::default();
+    let err = download_and_install(&release, &missing, &progress).unwrap_err();
+    assert_eq!(err, check_writable(missing.parent().unwrap()).unwrap_err());
+    assert_eq!(progress.received.load(Ordering::Relaxed), 0);
+}
+
 /// The library cannot be moved: the program, already swapped, is put back.
 #[test]
 #[cfg(windows)]

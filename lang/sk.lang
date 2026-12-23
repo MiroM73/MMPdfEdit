@@ -354,6 +354,7 @@ update.skip = Preskočiť túto verziu
 update.later = Neskôr
 update.downloading = Sťahuje sa a inštaluje verzia {version}…
 update.cancel = Zrušiť
+update.err.no_write = do priečinka programu {dir} sa nedá zapisovať ({error}); nič sa nezmenilo
 update.install_failed = Aktualizácia zlyhala: {error}
 update.install_failed_hint = Ak sa do priečinka programu nedá zapisovať (napr. Program Files), stiahni novú verziu zo stránky vydania a nahraď súbory sám.
 update.restart_failed = nová verzia je nainštalovaná, ale nepodarilo sa ju spustiť ({error}) – spusti MM PdfEdit znova
