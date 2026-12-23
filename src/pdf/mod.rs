@@ -108,6 +108,8 @@ impl fmt::Debug for PrintOpened {
 
 #[cfg(test)]
 pub mod mock;
+#[cfg(test)]
+pub(crate) use remote::tests::faulty_service;
 
 use std::fmt;
 use std::path::Path;

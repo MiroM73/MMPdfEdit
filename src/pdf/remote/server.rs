@@ -8,6 +8,8 @@
 use std::fs::File;
 use std::io::Write;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+#[cfg(debug_assertions)]
+use std::path::Path;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 
@@ -162,7 +164,10 @@ impl Server {
                 doc,
                 path,
                 password,
-            } => e.open(doc, &path, password.as_deref()).map(Reply::Opened),
+            } => {
+                fault_open(&path);
+                e.open(doc, &path, password.as_deref()).map(Reply::Opened)
+            }
             Call::Load {
                 doc,
                 origin,
@@ -200,7 +205,10 @@ impl Server {
                 e.render(&spec).map(Reply::Bitmap)
             }
             Call::Outline(doc) => e.outline(doc).map(Reply::Outline),
-            Call::PageText { doc, page, styled } => e.page_text(doc, page, styled).map(Reply::Text),
+            Call::PageText { doc, page, styled } => {
+                fault_text(page);
+                e.page_text(doc, page, styled).map(Reply::Text)
+            }
             Call::PagePictures(doc, page) => e.page_pictures(doc, page).map(Reply::Pictures),
             Call::PageRules(doc, page) => e.page_rules(doc, page).map(Reply::Rules),
             Call::PageSnapPoints(doc, page) => e.page_snap_points(doc, page).map(Reply::SnapPoints),
@@ -265,7 +273,9 @@ fn no_error_boxes() {
 }
 
 /// The name of the variable that makes a debug build fail on purpose: `crash@2` ends the helper
-/// that draws page 2 (1-based) as an access violation would, `hang@2` never answers.
+/// that draws page 2 (1-based) as an access violation would, `hang@2` never answers. For work
+/// that draws nothing (Find in a folder, #206): `hang-open@name` never answers the opening of a
+/// file whose name contains `name`, `hang-text@2` never answers the text of page 2.
 #[cfg(any(test, debug_assertions))]
 pub(super) const FAULT: &str = "MMPDFEDIT_ENGINE_FAULT";
 
@@ -282,9 +292,7 @@ fn fault(spec: &RenderSpec) {
     }
     match what {
         "crash" => std::process::abort(),
-        "hang" => loop {
-            std::thread::sleep(std::time::Duration::from_secs(1));
-        },
+        "hang" => never(),
         "panic" => panic!("a panic on purpose"),
         _ => {}
     }
@@ -292,3 +300,35 @@ fn fault(spec: &RenderSpec) {
 
 #[cfg(not(debug_assertions))]
 fn fault(_spec: &RenderSpec) {}
+
+#[cfg(debug_assertions)]
+fn fault_open(path: &Path) {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    if let Ok(wanted) = std::env::var(FAULT)
+        && wanted
+            .strip_prefix("hang-open@")
+            .is_some_and(|part| !part.is_empty() && name.contains(part))
+    {
+        never();
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn fault_open(_path: &std::path::Path) {}
+
+#[cfg(debug_assertions)]
+fn fault_text(page: usize) {
+    if std::env::var(FAULT).is_ok_and(|wanted| wanted == format!("hang-text@{}", page + 1)) {
+        never();
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn fault_text(_page: usize) {}
+
+#[cfg(debug_assertions)]
+fn never() -> ! {
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}

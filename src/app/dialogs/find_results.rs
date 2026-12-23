@@ -30,6 +30,8 @@ enum Clicked {
     Tab(usize, (usize, usize)),
     /// A hit in a file of the folder search: file, page, index.
     File(usize, usize, usize),
+    /// *Skip this file* of the folder search: the document of the file.
+    Skip(DocId),
 }
 
 impl App {
@@ -110,8 +112,12 @@ impl App {
             let this = &*self;
             window.show(ctx, native, &spec, &mut state, |ui| {
                 ui.label(summary);
+                let skip = this.folder_slow_line(ui);
                 ui.separator();
                 clicked = this.results_list(ui, &rows);
+                if let Some(doc) = skip {
+                    clicked = Some(Clicked::Skip(doc));
+                }
             });
         }
         self.find_results = window;
@@ -122,6 +128,11 @@ impl App {
         match clicked {
             Some(Clicked::Tab(tab, at)) => self.show_result(tab, at),
             Some(Clicked::File(file, page, i)) => self.open_folder_hit(file, page, i),
+            Some(Clicked::Skip(doc)) => {
+                self.skip_folder_file(doc);
+                // No answer may follow (the last file): show the new state.
+                ctx.request_repaint();
+            }
             None => {}
         }
     }

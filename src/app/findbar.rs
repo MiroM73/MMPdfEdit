@@ -100,6 +100,11 @@ impl App {
         });
         if folder {
             self.folder_row(ui);
+            // Also here: the results window may be closed during a search.
+            if let Some(doc) = self.folder_slow_line(ui) {
+                self.skip_folder_file(doc);
+                ui.ctx().request_repaint();
+            }
         }
         if close {
             self.close_find();

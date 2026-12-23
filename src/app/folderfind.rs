@@ -10,11 +10,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
 
 use crate::app::document::lexical_key;
 use crate::app::search::FindState;
 use crate::app::*;
 use crate::folderscan::{self, Scan};
+use crate::pdf::service::{PdfService, SLOW};
 use crate::pdf::text::{Hit, Matcher, PageFound, Snippet};
 use crate::pdf::{DocId, DocInfo};
 
@@ -125,7 +127,146 @@ fn skip_reason(e: &PdfError) -> String {
         PdfError::NotPdf => t!("results.reason_not_pdf"),
         PdfError::Password => t!("results.reason_password"),
         PdfError::Unreachable => t!("results.reason_unreachable"),
+        PdfError::Stopped => t!("results.reason_no_answer"),
         other => t!("results.reason_other", error = other),
+    }
+}
+
+/// When to look at a busy engine again: when its call becomes slow, then every second (the
+/// seconds shown).
+fn look_again(busy: Duration) -> Duration {
+    match SLOW.checked_sub(busy) {
+        Some(left) if !left.is_zero() => left,
+        _ => Duration::from_secs(1),
+    }
+}
+
+/// The file by file part of the search. It takes the service and not the `App`, so that the
+/// tests can run it.
+impl FolderFind {
+    fn next_file(&mut self, pdf: &mut PdfService) {
+        let Some(path) = self.todo.pop_front() else {
+            self.current = None;
+            self.phase = Phase::Done;
+            return;
+        };
+        // Opened without a password: a protected file is skipped, never asked about.
+        let doc = pdf.open(path.clone(), None);
+        self.current = Some(Current {
+            doc,
+            path,
+            find: FindState::default(),
+            pages: 0,
+            chars: 0,
+        });
+    }
+
+    /// The answer to opening a file of the search; true when it was one.
+    fn opened(
+        &mut self,
+        doc: DocId,
+        result: &Result<DocInfo, PdfError>,
+        next_search: &mut u64,
+        pdf: &mut PdfService,
+    ) -> bool {
+        if self.current.as_ref().map(|c| c.doc) != Some(doc) {
+            return false;
+        }
+        match result {
+            Ok(info) if !info.pages.is_empty() => {
+                *next_search += 1;
+                let kept = self.hits();
+                if let Some(cur) = self.current.as_mut()
+                    && let Some(matcher) = self.matcher.clone()
+                {
+                    cur.pages = info.pages.len();
+                    cur.find = FindState::new(*next_search, matcher, 0, kept);
+                    cur.find.fill_window(doc, cur.pages, pdf);
+                }
+            }
+            Ok(_) => self.finish_file(None, pdf),
+            Err(e) => self.finish_file(Some(skip_reason(e)), pdf),
+        }
+        true
+    }
+
+    /// The answer of a page job of the search; true when it belonged to the search.
+    fn found(
+        &mut self,
+        doc: DocId,
+        page: usize,
+        search: u64,
+        chars: usize,
+        result: &Result<PageFound, PdfError>,
+        pdf: &mut PdfService,
+    ) -> bool {
+        let Some(cur) = self.current.as_mut() else {
+            return false;
+        };
+        if cur.doc != doc {
+            return false;
+        }
+        if cur.find.search != search {
+            return true; // an answer of a search that was stopped
+        }
+        // The engine was ended under the job: the rest of the file cannot be trusted to answer.
+        if let Err(e @ PdfError::Stopped) = result {
+            let reason = skip_reason(e);
+            self.finish_file(Some(reason), pdf);
+            return true;
+        }
+        cur.chars += chars;
+        let found = result.as_ref().ok().cloned().unwrap_or_default();
+        cur.find.answer(doc, cur.pages, page, found, pdf);
+        if !cur.find.running {
+            self.finish_file(None, pdf);
+        }
+        true
+    }
+
+    /// The current file is done (or skipped with a reason): close it, keep its hits, go on.
+    /// A skipped file is listed with its reason only, so its hits are dropped (they would be
+    /// counted and never shown).
+    fn finish_file(&mut self, skipped: Option<String>, pdf: &mut PdfService) {
+        let Some(mut cur) = self.current.take() else {
+            return;
+        };
+        cur.find.cancel();
+        // Also for a file that is still being opened or did not open. A call the engine hangs
+        // on is ended by this (`Watch::close`).
+        pdf.close(cur.doc);
+        self.searched += 1;
+        if skipped.is_some() {
+            cur.find.hits.clear();
+            cur.find.snippets.clear();
+        } else {
+            self.cut_pages += cur.find.cut_pages;
+            if cur.find.limited {
+                self.limited = true;
+                self.todo.clear();
+            }
+        }
+        if skipped.is_some() || cur.find.total() > 0 {
+            self.results.push(FileResult {
+                path: cur.path,
+                hits: cur.find.hits,
+                snippets: cur.find.snippets,
+                skipped,
+            });
+        } else if cur.chars == 0 {
+            self.no_text += 1;
+        }
+        self.next_file(pdf);
+    }
+
+    /// *Skip this file*: gives up the file of `doc` without waiting for an answer of the engine
+    /// (its late answers belong to nobody). False when the search has gone on meanwhile.
+    fn skip(&mut self, doc: DocId, pdf: &mut PdfService) -> bool {
+        if self.current.as_ref().map(|c| c.doc) != Some(doc) {
+            return false;
+        }
+        self.finish_file(Some(skip_reason(&PdfError::Stopped)), pdf);
+        true
     }
 }
 
@@ -201,25 +342,7 @@ impl App {
         f.unreadable = scan.unreadable;
         f.todo = scan.files.into();
         f.phase = Phase::Searching;
-        self.folder_next_file();
-    }
-
-    fn folder_next_file(&mut self) {
-        let f = &mut self.folder_find;
-        let Some(path) = f.todo.pop_front() else {
-            f.current = None;
-            f.phase = Phase::Done;
-            return;
-        };
-        // Opened without a password: a protected file is skipped, never asked about.
-        let doc = self.pdf.open(path.clone(), None);
-        f.current = Some(Current {
-            doc,
-            path,
-            find: FindState::default(),
-            pages: 0,
-            chars: 0,
-        });
+        f.next_file(&mut self.pdf);
     }
 
     /// The answer to opening a file of the search; true when it was one.
@@ -228,27 +351,8 @@ impl App {
         doc: DocId,
         result: &Result<DocInfo, PdfError>,
     ) -> bool {
-        if self.folder_find.current.as_ref().map(|c| c.doc) != Some(doc) {
-            return false;
-        }
-        match result {
-            Ok(info) if !info.pages.is_empty() => {
-                self.next_search += 1;
-                let id = self.next_search;
-                let f = &mut self.folder_find;
-                let kept = f.hits();
-                if let Some(cur) = f.current.as_mut()
-                    && let Some(matcher) = f.matcher.clone()
-                {
-                    cur.pages = info.pages.len();
-                    cur.find = FindState::new(id, matcher, 0, kept);
-                    cur.find.fill_window(doc, cur.pages, &self.pdf);
-                }
-            }
-            Ok(_) => self.folder_finish_file(None),
-            Err(e) => self.folder_finish_file(Some(skip_reason(e))),
-        }
-        true
+        self.folder_find
+            .opened(doc, result, &mut self.next_search, &mut self.pdf)
     }
 
     /// The answer of a page job of the search; true when it belonged to the search.
@@ -260,48 +364,44 @@ impl App {
         chars: usize,
         result: &Result<PageFound, PdfError>,
     ) -> bool {
-        let Some(cur) = self.folder_find.current.as_mut() else {
-            return false;
-        };
-        if cur.doc != doc {
-            return false;
-        }
-        if cur.find.search != search {
-            return true; // an answer of a search that was stopped
-        }
-        cur.chars += chars;
-        let found = result.as_ref().ok().cloned().unwrap_or_default();
-        cur.find.answer(doc, cur.pages, page, found, &self.pdf);
-        if !cur.find.running {
-            self.folder_finish_file(None);
-        }
-        true
+        self.folder_find
+            .found(doc, page, search, chars, result, &mut self.pdf)
     }
 
-    /// The current file is done (or skipped with a reason): close it, keep its hits, go on.
-    fn folder_finish_file(&mut self, skipped: Option<String>) {
-        let f = &mut self.folder_find;
-        let Some(cur) = f.current.take() else { return };
-        if skipped.is_none() {
-            self.pdf.close(cur.doc);
+    pub(in crate::app) fn skip_folder_file(&mut self, doc: DocId) {
+        self.folder_find.skip(doc, &mut self.pdf);
+    }
+
+    /// The line about a file the engine has not answered on for long (#206), with the button that
+    /// gives the file up; returns its document when the button was clicked. Also asks for the
+    /// frames that show the line and count its seconds.
+    pub(in crate::app) fn folder_slow_line(&self, ui: &mut egui::Ui) -> Option<DocId> {
+        let cur = self.folder_find.current.as_ref()?;
+        let busy = self.pdf.waiting(cur.doc)?;
+        ui.ctx().request_repaint_after(look_again(busy));
+        if busy < SLOW {
+            return None;
         }
-        f.searched += 1;
-        f.cut_pages += cur.find.cut_pages;
-        if cur.find.limited {
-            f.limited = true;
-            f.todo.clear();
-        }
-        if skipped.is_some() || cur.find.total() > 0 {
-            f.results.push(FileResult {
-                path: cur.path,
-                hits: cur.find.hits,
-                snippets: cur.find.snippets,
-                skipped,
+        let mut skip = None;
+        egui::Frame::new()
+            .fill(ui.visuals().faint_bg_color)
+            .inner_margin(6.0)
+            .show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    let name = self.folder_find.relative(&cur.path).display().to_string();
+                    let text = t!(
+                        "results.not_answering",
+                        path = name,
+                        seconds = busy.as_secs()
+                    );
+                    ui.colored_label(ui.visuals().warn_fg_color, text)
+                        .on_hover_text(cur.path.display().to_string());
+                    if ui.button(t!("results.skip_file")).clicked() {
+                        skip = Some(cur.doc);
+                    }
+                });
             });
-        } else if cur.chars == 0 {
-            f.no_text += 1;
-        }
-        self.folder_next_file();
+        skip
     }
 
     /// One line for the find bar and the results window.
@@ -386,3 +486,7 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "folderfind_tests.rs"]
+mod tests;

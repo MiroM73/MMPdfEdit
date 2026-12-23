@@ -577,4 +577,4 @@ impl RawEngine for RemoteEngine {
 
 #[cfg(test)]
 #[path = "tests.rs"]
-mod tests;
+pub(super) mod tests;

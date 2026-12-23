@@ -26,6 +26,20 @@ fn helper() {
     }
 }
 
+/// A service whose helpers fail as `fault` says (see `server::FAULT`), for tests of the program;
+/// `None` without PDFium.
+pub(crate) fn faulty_service(fault: &'static str) -> Option<PdfService> {
+    super::super::pdfium::library_path()?;
+    Some(PdfService::start_lanes(
+        move |watch| {
+            FAULT.set(Some(fault.to_owned()));
+            RemoteEngine::start(watch).map(Backend::new)
+        },
+        || {},
+        None,
+    ))
+}
+
 /// Three pages of 200 x 100 points: red, green, blue.
 fn three_pages() -> Vec<u8> {
     let mut pdf = String::from("%PDF-1.4\n");
