@@ -37,9 +37,10 @@ The files, dependencies and traps of every issue are in its section *Checked aga
 | F | #190 Sign: open questions | #204 Export to Word: tables | #205 Edit Form: follow-ups | done (v0.16.4) |
 | G | #188 `/Lock` and FieldMDP | #209 Quick Launch | #206 Find in a folder: skip a file | done (v0.16.5) |
 | H | #186 Sign: encrypted documents | #208 Sanitize: moves and clip paths | #55 Find: regular expressions | done (v0.16.6) |
-| I | #173 A + B: signed version, comparison | #173 C: signed attributes | #128 installer | open |
-| J | #173 D: time stamps | #78 Acrobat formats and calculations | – | open |
+| I | #173 A + B: signed version, comparison | #173 C: signed attributes | #128 installer (and #212) | done (v0.16.7) |
+| J | #173 D: time stamps | #78 Acrobat formats and calculations | #210 test that hangs, then #213 test helper | open |
 | K | #130 several windows, step by step | – | – | open |
+| L | #214 publish in winget (and Scoop) | – | – | open, when all other batches are done (owner, 2026-12-24) |
 
 - Workers run on Sonnet; #188, #186, #173 and #130 on Opus. These and #208 get an independent review.
 - After each batch: merge, tests, a check in the running program, push and a release.
@@ -54,7 +55,7 @@ The files, dependencies and traps of every issue are in its section *Checked aga
 | 3 | #64 | Reduce the memory an edited document takes | read the base from the file (`FILE_SHARE_DELETE`), no second copy in `IncrementalDocument` | yes | done (2026-12-22) |
 | 4 | #55 | Find: quadratic regular expressions, long pages searched in part | word-boundary rule inside the matcher (`regex-automata`) | yes | done (2026-12-23) |
 | 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | done (2026-12-22) |
-| 6 | #128 | Installer and winget / Scoop manifests | Inno Setup, per user without administrator rights, so the updater (#42) keeps working (owner, 2026-12-23) | decided | open |
+| 6 | #128 | Installer and winget / Scoop manifests | Inno Setup, per user without administrator rights, so the updater (#42) keeps working (owner, 2026-12-23) | decided | done (2026-12-24) |
 | 7 | #129 | Linux build: release archive with `libpdfium.so` | Linux job in the release workflow; unsupported commands disabled with a hint | yes – is it worth it now | postponed by the owner (2026-12-20) |
 
 ## Phase 14 – Several windows
@@ -72,11 +73,11 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 
 | Issue | What | Status |
 |-------|------|--------|
-| #173 | Signatures: open the signed version, better comparison of revisions, time stamps (checking and adding) | open |
-| #210 | Test `an_abort_overtakes_the_end_of_a_job` hangs now and then | open |
-| #213 | Tests: the helper `saved()` writes a cross-reference stream, not a plain table | open |
+| #173 | Signatures: time stamps (checking and adding); the signed version, the comparison and the signed attributes are done | open (part D) |
+| #210 | Test `an_abort_overtakes_the_end_of_a_job` hangs now and then | open (batch J) |
+| #213 | Tests: the helper `saved()` writes a cross-reference stream, not a plain table | open (batch J) |
 | #211 | Forms: fields with a font of the file are drawn with the typewriter font | open |
-| #212 | Signatures: a second allowed change after a save is reported as not allowed | open |
+| #212 | Signatures: a second allowed change after a save is reported as not allowed | done (2026-12-24) |
 | #78 | Forms: common Acrobat formats and calculate scripts without a script engine (an interpreter of the few standard scripts; needs a plan first) | open |
 
 ## Later / ideas

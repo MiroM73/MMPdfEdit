@@ -803,6 +803,22 @@ Taken from RusTrace (`update.rs`, `http.rs`) with the window of MM PortLens (`ap
   installs the archive of `scripts\package.ps1` into a temporary folder,
   `cargo test fetch_latest_release -- --ignored --nocapture` asks GitHub.
 
+## Setup (issue #128)
+
+- `installer/mmpdfedit.iss` (Inno Setup 6, per user, `%LOCALAPPDATA%\Programs\MM PdfEdit`) packs the stage folder of
+  `scripts/package.ps1`. The `AppId` never changes; it is also in `installed::APP_ID` and `scripts/manifests.ps1` (a test compares them).
+- Every process, the PDFium helpers too, holds the mutex `MMPdfEdit.Running` (`installed::hold_running_mutex`); setup and
+  uninstaller ask to close the program and wait, a silent run stops without changes. Nothing is ended by force.
+- File association: the setup runs `--register-files --lang <code>`, the uninstaller `--unregister-files`. Both are handled before
+  settings and window; the second removes only a registration that starts this very exe. The keys are in `fileassoc.rs` alone.
+- `installed::sync_version` (release build, not portable, background thread) writes the version into the *Installed apps* entry
+  whose `InstallLocation` is the folder of the exe, because the updater replaces the files without the setup.
+- `update::install` lists the files it wrote in `update-files.txt` next to an Inno uninstaller, which removes them; the user's own
+  files stay. `download_and_install` checks write access before the download.
+- Verified on Windows 11 (2026-12-23): install, a portable folder refused, install and uninstall while the program runs, the version
+  entry, uninstall with leftovers of an update, the registration of another copy untouched. Not tried: an update from inside an installed
+  copy, a clean VM.
+
 ## Typewriter (issue #12)
 
 The plan and the write path are in `docs/issues/11-typewriter.md`, the user's view in `docs/typewriter.md`.
@@ -2123,6 +2139,18 @@ For the user, with the entries of the file: `docs/measure.md`.
 - **Cryptography** (`sigverify_win.rs`, crypt32 declared by hand, guards for every handle): detached CMS
   (`adbe.pkcs7.detached`, `ETSI.CAdES.detached`) over the two ranges, `adbe.pkcs7.sha1` (SHA-1 of the ranges = the content of the
   message); exactly one signer. MD2 / MD4 / MD5 prove nothing = cannot be verified; SHA-1 = `Qualified`.
+- **Signed attributes** (`sigattrs.rs`, pure, on the strict DER reader `der.rs`; #173): read only after crypt32 found the
+  signature right. The content type of the message must be id-data, and `contentType` and `messageDigest` must be there exactly once
+  (crypt32 accepts a doubled digest). `signingCertificateV2` / `signingCertificate` must name the certificate the signature was
+  verified with **by its hash**, because the signer identifier is not signed: another or unreadable hash = *invalid*, an unknown
+  algorithm = *cannot be verified*. A right hash with a wrong issuer / serial number or something unreadable after it, or no
+  attribute with `ETSI.CAdES.detached`: at best `Qualified`. All certificates that fit the identifier are tried (at most 8,
+  crypt32 is asked once per public key) and the one the attributes name is taken.
+- **Content inside a detached message is refused:** crypt32 hashes it *before* the bytes of the file, so a signature over a long
+  text would be right for a file that is only its end.
+- **Limits against hostile files:** 256 attributes (the time of crypt32 grows with their square) and 8 digest algorithms (the whole
+  file is hashed once for each); more = *cannot be verified*, counted before the slow call.
+- `crypt32.rs` holds the declarations and guards shared by `sigverify_win.rs` and `sign_win.rs`.
 - **Certificate** (`judge_chain`, pure): `CertGetCertificateChain` with the cache-only flags, so opening the window never
   contacts the network; a missing revocation answer is a remark. An unknown status bit = not trusted. An expired
   certificate is looked at again at the time the signer claims, which excuses **only** the time: all other errors
@@ -2130,6 +2158,37 @@ For the user, with the entries of the file: `docs/measure.md`.
   extended key usage must fit (`signs_documents`): a web server certificate does not sign documents.
 - **Samples:** `tests/signatures/`, made by `scripts/make_signature_samples.py` with throw-away keys. Trust is tested with a chain
   engine that has an exclusive root in memory; no certificate is ever installed.
+
+### What came after a signature (issues #173, #212)
+
+- `signature_diff::compare` holds the signed revision against the whole file, object by object. `roles.rs` walks each once from the
+  trailer and gives every object a role per kind of place it is named from; behind a container with two roles everything has both.
+  A changed or new object is excused only as its **one** role in both revisions, anything else is `Other`.
+- `between.rs`: a new object nothing leads to (#212: the first save's appearance after a second one) is ignored only when the revision
+  that wrote it used it and all changes up to there are allowed; otherwise it is `Other`.
+- Places that only name an object (destinations, `/P`, `/CO` …) are listed in `Walk::entry` with the reason. A new place that should be allowed
+  goes there; never exempt a key in a role whose dictionaries go by free names (resources, `/Dests`).
+- `usage.rs` counts references and finds looks with one owner; `form.rs`, `annotations.rs`, `document.rs` and `rules.rs` judge each kind.
+  The DocMDP level and the locks come from the signed revision, the tighter level counts.
+- When everything is allowed, `readers.rs` checks that PDFium reads the same file, otherwise the answer is *not examined*. `strict.rs` is a
+  whitelist lexer independent of lopdf: every byte after the signed part, all objects the table names and the signed objects that were
+  replaced must be plain. `table.rs` works out the cross-reference table as PDFium (chromium/8193) makes it and compares it with
+  lopdf's; whatever makes PDFium rebuild it ends there. **Check both files when PDFium is updated.**
+- Bounds that end in *not examined*: 16 MB of field names (inherited ones count each time), 100,000 fields, 10 million table entries,
+  1 million objects over the revisions read. The field tree is built once per document (`DocumentLocks::tree`). A widget only a page
+  lists, below a field that does not name it, makes every lock unclear.
+- Known limit: visible overlays (a new signature or comment over the page) are listed, not judged. `Valid` does not depend on the comparison.
+
+### The signed version (issue #173)
+
+- `signedversion.rs` cuts the covered bytes out of the checked file (same stamp and length) into
+  `%TEMP%/MMPdfEdit/signed/<pid>-<time>/signed.pdf` (Unix: `MMPdfEdit-<uid>`, 0700) next to a locked `in-use` file. It does nothing when the root
+  or its parent is a link. `remove_unused` takes only unlocked folders with such a name and deletes only these two files.
+- `app/signed_tab.rs` opens it: `DocTab::signed` is set, `read_from` is the temporary file, `path` is only a name for copies, and `lexical`
+  (`signed:<digest>:<original>`) can equal no path. Session, places, recent files and the restart of the updater leave such tabs out.
+- Read-only: `DocEdit::make_read_only`, `PdfService::open_read_only` (no edit session, so the worker refuses changes),
+  `Action::changes_document` (exhaustive; `Command::is_enabled` and `run_action`), and `Derive::changes_document` for copies.
+- All *save as* dialogs go through `App::save_target` (`save_target_as` completes the extension before the check), which refuses the original of an open signed version; Split gets `kept_files`.
 
 ## Signing a document (issue #110)
 
