@@ -26,16 +26,25 @@ commit with `Closes #N` (or `Refs #N` for a part of it). Pushing and releases: `
 - Every issue also follows the procedure at the top of this file.
 
 ## Order of the next work
-Agreed with the owner on 2026-12-22. Batches run with parallel workers (`docs/parallel-agents.md`), the rest one issue
-at a time; collisions in the code are checked before each batch.
+Agreed with the owner on 2026-12-23. The batches A–E of the order of 2026-12-22 are done (`docs/history.md`).
 
-1. Batch A: #199, #198, #202 (done)
-2. Batch B: #122 (in steps, after a plan), #195, #136 – finishes phase 12 (done)
-3. One at a time: #64, #27 (done)
-4. Batch C: #200, #127, #143 (done)
-5. Batch D: #135 (after #200, both change XFDF), #203, #201 (done)
-6. Batch E: #184, #197, #144, #207 (done)
-7. One at a time: signatures #190 → #188 → #186 → #173, then #55, #128, #130
+Batches run with at most three parallel workers (`docs/parallel-agents.md`). The signature issues change the same files,
+so they go one after another, one in each batch; the other workers take issues that do not touch those files.
+The files, dependencies and traps of every issue are in its section *Checked against the code*.
+
+| Batch | Worker 1 | Worker 2 | Worker 3 | Status |
+|-------|----------|----------|----------|--------|
+| F | #190 Sign: open questions | #204 Export to Word: tables | #205 Edit Form: follow-ups | open |
+| G | #188 `/Lock` and FieldMDP | #209 Quick Launch | #206 Find in a folder: skip a file | open |
+| H | #186 Sign: encrypted documents | #208 Sanitize: moves and clip paths | #55 Find: regular expressions | open |
+| I | #173 A + B: signed version, comparison | #173 C: signed attributes | #128 installer | open |
+| J | #173 D: time stamps | #78 Acrobat formats and calculations | – | open |
+| K | #130 several windows, step by step | – | – | open |
+
+- Workers run on Sonnet; #188, #186, #173 and #130 on Opus. These and #208 get an independent review.
+- After each batch: merge, tests, a check in the running program, push and a release.
+- #130 touches most of `src/app/`, so nothing else runs next to it.
+- Not planned: #22, #129 (postponed), #82 (needs a scanner with a feeder).
 
 ## Phase 13 – Reliability, distribution, maintenance
 | Order | Issue | What | Approach | Advisor | Status |
@@ -45,7 +54,7 @@ at a time; collisions in the code are checked before each batch.
 | 3 | #64 | Reduce the memory an edited document takes | read the base from the file (`FILE_SHARE_DELETE`), no second copy in `IncrementalDocument` | yes | done (2026-12-22) |
 | 4 | #55 | Find: quadratic regular expressions, long pages searched in part | word-boundary rule inside the matcher (`regex-automata`) | yes | open |
 | 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | done (2026-12-22) |
-| 6 | #128 | Installer and winget / Scoop manifests | per-user installer that keeps the updater (#42) working | yes – installer technology | open |
+| 6 | #128 | Installer and winget / Scoop manifests | Inno Setup, per user without administrator rights, so the updater (#42) keeps working (owner, 2026-12-23) | decided | open |
 | 7 | #129 | Linux build: release archive with `libpdfium.so` | Linux job in the release workflow; unsupported commands disabled with a hint | yes – is it worth it now | postponed by the owner (2026-12-20) |
 
 ## Phase 14 – Several windows
@@ -72,6 +81,7 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 | #205 | Edit Form: small follow-ups | open |
 | #206 | Find in a folder: skip a file the PDF engine hangs on | open |
 | #209 | Quick Launch: search box for commands in the quick access toolbar | open |
+| #78 | Forms: common Acrobat formats and calculate scripts without a script engine (an interpreter of the few standard scripts; needs a plan first) | open |
 
 ## Later / ideas
 Issues put aside:
@@ -80,7 +90,6 @@ Issues put aside:
 |-------|------|----------|---------|--------|
 | #22 | Optional Tesseract OCR engine (from phase 11) | second `OcrEngine`; matters for Linux and more languages | yes | postponed by the owner (2026-12-20) |
 | #82 | Scan: document feeder (ADF) and duplex (from phase 11) | needs a scanner with a feeder to check | no | later → open when a scanner is available |
-| #78 | Common Acrobat formats and calculate scripts without a script engine (from phase 12) | interpreter of the few standard scripts | yes | put aside by the owner (2026-12-22) |
 
 Ideas without an issue yet:
 
@@ -90,4 +99,4 @@ Ideas without an issue yet:
 
 ## To discuss with the advisor (before the first code of each)
 1. **#130 + #114 (tab detach, split view, new window):** one process with several OS windows (`DocView` with several viewports, shared edit session) – the architecture for both at once.
-2. **#128 / #129 (installer, Linux):** technology and whether Linux is worth the upkeep now.
+2. **#129 (Linux):** whether Linux is worth the upkeep now.
