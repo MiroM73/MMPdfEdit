@@ -171,10 +171,12 @@ fn regular_expressions_map_back_to_the_page() {
 
 #[test]
 fn matches_of_nothing_are_not_hits() {
-    for pattern in ["^", "$", "x*", r"\b", "|a", r"\s+"] {
+    for pattern in ["^", "$", "x*", r"\b", "|z", r"\s+"] {
         assert!(matched("abc def", pattern, regex()).is_empty(), "{pattern}");
     }
     assert_eq!(matched("baaab a", "a*", regex()), ["aaa", "a"]);
+    // Nothing is not a hit, so the next alternative at the same place counts (#55).
+    assert_eq!(matched("abc def", "|a", regex()), ["a"]);
 }
 
 #[test]
@@ -397,4 +399,37 @@ fn the_direction_counts_the_turn_of_the_page() {
     assert_eq!(TextDir::from_angle(270.0, 90), Right);
     assert_eq!(TextDir::from_angle(355.0, 90), Down);
     assert_eq!(TextDir::from_angle(45.0, 0), Right);
+}
+
+/// #55: *Whole words* tries the other lengths and alternatives at the same start.
+#[test]
+fn whole_words_try_every_length_at_a_start() {
+    let whole = SearchOptions {
+        whole_words: true,
+        ..regex()
+    };
+    assert_eq!(matched("a category", "cat|category", whole), ["category"]);
+    assert_eq!(matched("a category", "category|cat", whole), ["category"]);
+    assert_eq!(matched("abc ab a", "a|ab|abc", whole), ["abc", "ab", "a"]);
+    assert_eq!(matched("one two", r"\w+?", whole), ["one", "two"]);
+    assert_eq!(
+        matched("čajník čaj", "čaj|čajník", whole),
+        ["čajník", "čaj"]
+    );
+    // A preferred match of nothing or of spaces does not hide a real one.
+    assert_eq!(matched("a foo", "x*|foo", regex()), ["foo"]);
+    assert_eq!(matched("a  b", " *?|b", regex()), ["b"]);
+    assert!(matched("a b c", " +| *", whole).is_empty());
+    assert_eq!(matched("a _ _b", "_|_b", whole), ["_", "_b"]);
+    assert_eq!(matched("12a 12 123", "12|123", whole), ["12", "123"]);
+    // Look-arounds of the pattern see the whole page.
+    assert_eq!(matched("cats cat", "^cat|cat$", whole), ["cat"]);
+    assert_eq!(matched("cats cat", r"\bcat\b|^c\w", whole), ["cat"]);
+    assert_eq!(matched("cat_ cat", r"cat\b|cat_", whole), ["cat_", "cat"]);
+    // Next to a hyphen at a line end a word goes on.
+    assert!(matched("con\u{2}cat", "con|cat|con-", whole).is_empty());
+    assert_eq!(
+        matched("con\u{2}cat", "con|con-cat", whole),
+        ["con\u{2}cat"]
+    );
 }

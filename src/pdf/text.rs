@@ -6,6 +6,8 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
+use super::regex_scan::Scanner;
+
 /// A rectangle in points, `x0 <= x1`, `y0 <= y1`, y down.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextRect {
@@ -129,8 +131,11 @@ pub const MAX_PAGE_CHARS: usize = 200_000;
 /// A search keeps at most this many hits, over all its pages and documents (`.` would otherwise
 /// give one for every character).
 pub const MAX_HITS: usize = 10_000;
-/// The longest a regular expression may work on one page. Restarting inside the text can make a
-/// pattern quadratic in the length of the page, and the worker must stay free for the view.
+/// The longest a regular expression may work on one page, so that the worker stays free for the
+/// view. The rules of a hit are inside the matching ([`Scanner`]), but finding **all** matches can
+/// still be quadratic in the length of the page, as in every engine: when each hit is decided only
+/// after a look to the end of the page, because a preferred alternative stays open (`[a-z].*Q|x`
+/// on a page with many `x` and no `Q`). Such a page is cut here.
 const REGEX_PAGE_TIME: Duration = Duration::from_millis(200);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -308,7 +313,7 @@ fn match_at(hay: &[(char, usize)], from: usize, needle: &[char]) -> Option<usize
 }
 
 /// A hit may not touch these when only whole words are searched.
-fn in_word(hay: &[(char, usize)], at: usize) -> bool {
+pub(super) fn in_word(hay: &[(char, usize)], at: usize) -> bool {
     hay.get(at)
         .is_some_and(|(c, _)| c.is_alphanumeric() || *c == LINE_HYPHEN)
 }
@@ -336,7 +341,7 @@ pub struct Matcher {
 enum Pattern {
     /// The characters to find, whitespace collapsed and folded like the page.
     Plain(Vec<char>),
-    Regex(regex::Regex),
+    Regex(Scanner),
 }
 
 impl Matcher {
@@ -344,10 +349,7 @@ impl Matcher {
     pub fn new(query: &str, options: SearchOptions) -> Result<Self, regex::Error> {
         let pattern = if options.regex {
             // The pattern is taken as typed; the case option is a flag of the engine.
-            let regex = regex::RegexBuilder::new(query)
-                .case_insensitive(!options.match_case)
-                .build()?;
-            Pattern::Regex(regex)
+            Pattern::Regex(Scanner::new(query, !options.match_case)?)
         } else {
             let mut needle: Vec<char> = Vec::new();
             for c in query.trim().chars() {
@@ -391,10 +393,10 @@ impl Matcher {
                 let hay = haystack(text, |c| if match_case { c } else { fold(c) });
                 (plain_hits(&hay, needle, self.options.whole_words), false)
             }
-            Pattern::Regex(regex) => {
+            Pattern::Regex(scanner) => {
                 let deadline = Instant::now() + self.page_time;
                 let hay = haystack(text, |c| c);
-                regex_hits(&hay, regex, self.options.whole_words, deadline)
+                regex_hits(&hay, scanner, self.options.whole_words, deadline)
             }
         }
     }
@@ -446,15 +448,15 @@ fn plain_hits(hay: &[(char, usize)], needle: &[char], whole_words: bool) -> Vec<
 /// it (`well-known`).
 fn regex_hits(
     hay: &[(char, usize)],
-    regex: &regex::Regex,
+    scanner: &Scanner,
     whole_words: bool,
     deadline: Instant,
 ) -> (Vec<Hit>, bool) {
     let mut cut = false;
     let mut ranges = |hay: &[(char, usize)]| {
-        let (found, stopped) = regex_ranges(hay, regex, whole_words, deadline);
-        cut |= stopped;
-        found
+        let ranges = scanner.ranges(hay, whole_words, deadline);
+        cut |= ranges.cut;
+        ranges.found
     };
     if !hay.iter().any(|(c, _)| *c == LINE_HYPHEN) {
         let hits = ranges(hay)
@@ -489,47 +491,6 @@ fn regex_hits(
         keep
     });
     (hits, cut)
-}
-
-/// The matches of `regex` as ranges of `hay`. Matches of nothing or of spaces only are not hits.
-/// Stops at `deadline`, keeping what was found; the flag says that it did.
-fn regex_ranges(
-    hay: &[(char, usize)],
-    regex: &regex::Regex,
-    whole_words: bool,
-    deadline: Instant,
-) -> (Vec<(usize, usize)>, bool) {
-    let mut text = String::with_capacity(hay.len());
-    // The byte where every element of `hay` starts (letters such as `č` take more than one).
-    let mut starts = Vec::with_capacity(hay.len());
-    for &(c, _) in hay {
-        starts.push(text.len());
-        text.push(if c == LINE_HYPHEN { '-' } else { c });
-    }
-    let element = |byte: usize| starts.partition_point(|&s| s < byte);
-    let mut out = Vec::new();
-    let mut at = 0;
-    while let Some(m) = regex.find_at(&text, at) {
-        let (from, to) = (element(m.start()), element(m.end()));
-        let rejected = hay[from..to].iter().all(|(c, _)| *c == ' ')
-            || (whole_words && inside_word(hay, from, to));
-        if rejected {
-            // Go on one character after the start of the rejected match; for whole words at
-            // the next place a word can start (a match right after a letter is never a hit).
-            let next = (from + 1..hay.len()).find(|&i| !whole_words || !in_word(hay, i - 1));
-            let Some(next) = next else {
-                break;
-            };
-            at = starts[next];
-        } else {
-            out.push((from, to));
-            at = m.end();
-        }
-        if Instant::now() >= deadline {
-            return (out, true);
-        }
-    }
-    (out, false)
 }
 
 /// A plain or regular expression search of one page (tests).

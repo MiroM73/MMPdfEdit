@@ -40,6 +40,7 @@ mod picture_render;
 mod pictures;
 pub(crate) mod protocol;
 pub mod redactmark;
+mod regex_scan;
 pub mod remote;
 mod router;
 pub mod service;

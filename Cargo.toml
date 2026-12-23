@@ -29,6 +29,9 @@ crc32fast = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Regular expressions in Find (#49).
 regex = "1"
+# The NFA of a pattern for the matcher of Find that knows the rules of a hit (#55). `regex` uses the
+# crate already; only features it switches on anyway.
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "nfa-thompson", "unicode", "unicode-word-boundary"] }
 # Text annotations (#12): PDF objects and the incremental update, font metrics, font subsets.
 # No default features: no parallel loading, no clock, no variable fonts.
 raw-window-handle = "0.6"

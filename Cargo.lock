@@ -2251,6 +2251,7 @@ dependencies = [
  "postcard",
  "raw-window-handle",
  "regex",
+ "regex-automata",
  "rfd",
  "roxmltree 0.21.3",
  "serde",
