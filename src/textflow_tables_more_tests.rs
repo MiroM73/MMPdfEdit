@@ -402,6 +402,37 @@ fn paragraphs_side_by_side_are_no_table_of_wrapped_cells() {
 }
 
 #[test]
+fn the_columns_of_an_index_are_no_table() {
+    // Entries level with each other; sub-entries and long entries go on in the next line.
+    let columns = [
+        [
+            "bus drivers, 493",
+            "caching",
+            "files, 513",
+            "clusters, 387–388",
+        ],
+        [
+            "class drivers, 494",
+            "clients, memory",
+            "limits, 447",
+            "clock",
+        ],
+        ["heaps, 335, 340", "I/O", "overview, 537", "threads, 539"],
+    ];
+    let mut s = Sheet::default();
+    for (c, entries) in columns.iter().enumerate() {
+        for r in 0..12 {
+            // One entry of a group is indented, as a sub-entry.
+            let x = 30.0 + 130.0 * c as f32 + if r % 4 == 2 { 6.0 } else { 0.0 };
+            // A blank line between the groups.
+            let y = 100.0 + 12.0 * r as f32 + 8.0 * (r / 4) as f32;
+            s.put(entries[r % 4], x, y, false);
+        }
+    }
+    assert!(s.flow().tables.is_empty(), "{:?}", s.flow().blocks);
+}
+
+#[test]
 fn a_list_with_wrapped_items_and_a_wrapped_contents_page_are_no_tables() {
     let mut list = Sheet::default();
     let mut contents = Sheet::default();

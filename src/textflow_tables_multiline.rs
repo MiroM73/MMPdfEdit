@@ -124,6 +124,28 @@ pub(crate) fn rows_are_data(body: &Body, prose: usize) -> bool {
     true
 }
 
+/// Ends like an entry of an index: words, a comma and a page (`paging, 12`, `heaps, 335–337`).
+fn is_index_entry(text: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit());
+    text.trim()
+        .trim_end_matches(',')
+        .rsplit_once(',')
+        .is_some_and(|(words, page)| {
+            words.chars().any(char::is_alphabetic) && page.trim().split(['-', '–']).all(digits)
+        })
+}
+
+/// Columns of an index at the end of a book: in two of them at least a quarter of the lines name a
+/// page (the others are headings and entries that go on in the next line).
+fn is_index(body: &Body) -> bool {
+    let named = (0..body.columns.len()).filter(|&c| {
+        let col = body.column(c);
+        let entries = col.iter().filter(|l| is_index_entry(&l.text)).count();
+        entries >= 2 && 4 * entries >= col.len()
+    });
+    named.count() >= 2
+}
+
 /// The distances of the centres of rows that follow each other.
 fn pitches(rows: &[Row]) -> Vec<f32> {
     rows.windows(2)
@@ -324,6 +346,7 @@ fn table_of(
         if is_prose(&key)
             || lengths.get(lengths.len() / 2).copied().unwrap_or(0) > MAX_KEY_CHARS
             || !rows_are_data(&body, n.saturating_sub(2).max(1))
+            || is_index(&body)
             || !lines_up(&body, size)
         {
             continue;
