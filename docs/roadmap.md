@@ -34,7 +34,7 @@ The files, dependencies and traps of every issue are in its section *Checked aga
 
 | Batch | Worker 1 | Worker 2 | Worker 3 | Status |
 |-------|----------|----------|----------|--------|
-| F | #190 Sign: open questions | #204 Export to Word: tables | #205 Edit Form: follow-ups | open |
+| F | #190 Sign: open questions | #204 Export to Word: tables | #205 Edit Form: follow-ups | done (v0.16.4) |
 | G | #188 `/Lock` and FieldMDP | #209 Quick Launch | #206 Find in a folder: skip a file | open |
 | H | #186 Sign: encrypted documents | #208 Sanitize: moves and clip paths | #55 Find: regular expressions | open |
 | I | #173 A + B: signed version, comparison | #173 C: signed attributes | #128 installer | open |
@@ -75,12 +75,11 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 | #173 | Signatures: open the signed version, better comparison of revisions, time stamps (checking and adding) | open |
 | #186 | Sign: encrypted documents | open |
 | #188 | Sign: proper support of `/Lock` and FieldMDP | open |
-| #190 | Sign: questions left open by the review | open |
 | #208 | Sanitize: moves by `cm` and visible clip paths around removed content | open |
-| #204 | Export to Word: tables not recognised yet, tables over a page break | open |
-| #205 | Edit Form: small follow-ups | open |
 | #206 | Find in a folder: skip a file the PDF engine hangs on | open |
 | #209 | Quick Launch: search box for commands in the quick access toolbar | open |
+| #210 | Test `an_abort_overtakes_the_end_of_a_job` hangs now and then | open |
+| #211 | Forms: fields with a font of the file are drawn with the typewriter font | open |
 | #78 | Forms: common Acrobat formats and calculate scripts without a script engine (an interpreter of the few standard scripts; needs a plan first) | open |
 
 ## Later / ideas

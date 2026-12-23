@@ -163,7 +163,8 @@ group **Edit Form** with a tool for each kind: **Text Field, Check Box, Radio Bu
   - **Copies are empty:** the value goes back to the default value, a check box or radio button is not checked, and
     what cannot be copied is left out (the action of a script on a button, a picture on a button, a value the program
     cannot show). A **font of the file** is kept when the copy stays in the document it was copied from (and the form
-    lists that font in its resources); otherwise it becomes Helvetica. If the engine refuses a copy, its
+    lists that font in its resources); otherwise it becomes Helvetica. The program itself draws such a field with the font
+    of the typewriter, as when it is filled (#211). If the engine refuses a copy, its
     message is shown.
 - **Tab order.** Tab goes through the fields of a page in the order the file gives them: the order of the widgets in the
   page's `/Annots`, when the page says `/Tabs /W` (or `/A`); a page without that, or with `/Tabs /S`, goes from top to

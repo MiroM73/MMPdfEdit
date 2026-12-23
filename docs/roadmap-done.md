@@ -216,6 +216,9 @@ Found by the owner while reading (2026-12-19), done before the rest of phase 9. 
 | #184 | Sanitize: hidden layers and hidden text | done (v0.16.3) |
 | #197 | Fill many copies of a form from the rows of a CSV file | done (v0.16.3) |
 | #207 | Insert / Replace Pages: the content of a hidden layer becomes visible | done (v0.16.3) |
+| #190 | Sign: questions left open by the review | done (v0.16.4) |
+| #204 | Export to Word: more kinds of tables, tables over a page break | done (v0.16.4) |
+| #205 | Edit Form: small follow-ups | done (v0.16.4) |
 
 ## Questions discussed before the code (finished issues)
 1. **#87 follow-up – Rename of an edited document:** now refused for unsaved changes because the recovery copy holds the old path; is it worth updating the recovery header instead?

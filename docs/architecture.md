@@ -1530,6 +1530,13 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
     `editing/field_props.rs` (properties → one group of changes, pure), `tools/form_design.rs`, `app/form_design.rs`,
     `app/dialogs/field_props.rs`. A change without a font name waits until the installed fonts are listed (`outbox_fonts`).
     `DocView::is_form` counts fields made here.
+  - **Arrow keys** (#205): `Gesture::Nudge` (`form_design/nudge.rs`), read and consumed in `form_design_frame` before the
+    viewport scrolls, shown and committed like a drag: one step when the keys are let go. `finish_form_nudge` makes a move
+    that is still shown before anything else happens (`finish_typing`, `run_action`, a selection, a press, copy, paste,
+    delete, another tab, a lost focus). The typewriter ends the typing in **every frame**, so it calls `end_typing`, which
+    leaves the move alone.
+  - **Copies** (#205): `FieldClip` knows the `DocId` it was taken from; inside that document a copy keeps a font of the file.
+    `check_design` turns `FormFont::Other` of a new field into Helvetica when `/AcroForm /DR /Font` lacks the name.
 
 ## Scanning (issue #17)
 
@@ -2150,6 +2157,14 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
   signatures the file already had, none may become damaged or get changes its rules do not allow.
 - Verified with PDF-XChange Editor (2026-12-21): an RSA and then an ECDSA signature, both *VALID*, visible on a page
   turned by 90°. Not tried: a real smart card, Adobe Acrobat.
+- Verified with PDF-XChange Editor (2026-12-23, #190): a second signature in a **new** field of a document certified with DocMDP
+  `/P 2` (the certification stays intact, the change counts as allowed); a new and an existing field in a form with
+  `/NeedAppearances true` (our look is kept; a text field without an appearance is drawn by the viewer, so signing leaves the
+  flag as the file has it); a page with an indirect `/Annots`.
+- **Unseen fields** (#190): `EmptyField::unseen` (`NoPage`, `Hidden`, `NoSize`) only drives a warning in the window; the bytes
+  written are the same. `SigEntry` / `SigReport` carry `field_id`, so *Sign…* in the Signatures window opens the Sign window
+  by object, not by name (`SignDialog::wanted`, resolved by `take_wanted` when the fields of the current revision are read).
+  The form part of the window is in `dialogs/sign_form.rs`.
 - Tests: `pdf/edit_sign_tests.rs` with a fake signer (a DER sequence holding the SHA-256 of the two ranges), every result
   read back with `signature::scan`.
 
@@ -2277,9 +2292,18 @@ For the user `docs/convert-to-word.md`.
 - **Tables** (#195): `Request::PageRules` → `pdf/pdfium_rules.rs` gives the straight rules of a page (also in form XObjects; none for
   a drawing of more than 20 000). `textflow_tables.rs` joins them, makes a grid of every connected set (missing inner rules =
   merged cells, a cell that is no rectangle = no table); lines are cut at the vertical rules while they are read.
-  `textflow_tables_aligned.rs` finds tables without rules and is conservative: three rows of short one-line cells in line, no
+  `textflow_tables_aligned.rs` finds tables without rules (one line per cell) and is conservative: three rows of short one-line cells in line, no
   sentences, lists or contents. The lines of a table leave the page before `reading_order`; the table is placed like a
   picture (`Kind::Table(i)` into `Flow::tables`). Writers in `textflow_write_tables.rs`.
+- **More tables** (#204): `textflow_tables_page.rs` runs the detectors for one text direction in the order of trust: grids,
+  `_hrules` (two or more horizontal rules of one extent, at least 100 pt, with a header between the first two or above the first;
+  at most one column of running text unless rules part every row), `_multiline` (rows told by a larger gap or by the first
+  column; two columns need the gaps and a bold header), `_aligned`. Turned text is searched in its own frame with the rules
+  turned (`RawTable::turned`) and placed like turned paragraphs; a grid that holds upright letters is no turned table.
+  `textflow_tables_join.rs` (`FlowTables`): `finish()` appends the table that begins a page to the one that ended the page before
+  when the columns and borders are the same; a repeated header goes, another header keeps them apart, a row split by the
+  break stays two rows. Two tables without a header and with the same columns are joined too. `_multiline` leaves the
+  columns of an index alone (`is_index`: entries that end with a comma and a page in two columns).
 - CLI: `Target::Word(WordFormat)`, `cliconvert::write_word`.
 - Tests: synthetic pages (columns row by row, heading over columns, indent, short last line, lists, hyphen, boxes without a
   space), the writers (the DOCX is read back with `update::unzip`), and `pdf/edit_textflow_tests.rs` – a real two-column
