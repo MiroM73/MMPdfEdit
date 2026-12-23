@@ -52,7 +52,7 @@ The box after the buttons of the quick access toolbar searches the commands. **C
 
 - The list opens from 2 characters. Every word typed has to be in the tab, the name, the shortcut or the
   description of a command; case and diacritics do not matter (*tlacit* finds *Tlačiť*). Hits in the name come
-  first.
+  first, a name that starts with everything typed before all others.
 - Every row has the icon, the name, the shortcut and a short description; the text found is highlighted.
 - **Up / Down**, **Page Up / Page Down** select, **Enter** or a click runs the command. A disabled command is
   greyed and does nothing; its tooltip says why.

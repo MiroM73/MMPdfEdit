@@ -177,7 +177,8 @@ HDC printing and page handles).
   crashes takes nothing along. The box of a driver appears in the helper (`AllowSetForegroundWindow`).
 - **No orphans:** the helper has a thread that only reads calls; when the pipe closes (the program ended in any way)
   it ends the process, also while PDFium hangs.
-- **Trying it:** in debug builds `MMPDFEDIT_ENGINE_FAULT=crash@2` / `hang@2` / `panic@2` fails when page 2 is drawn;
+- **Trying it:** in debug builds `MMPDFEDIT_ENGINE_FAULT=crash@2` / `hang@2` / `panic@2` fails when page 2 is drawn,
+  `hang-open@name` never answers the opening of a file with `name` in its name, `hang-text@2` the text of page 2 (#206);
   `MMPDFEDIT_ENGINE=inprocess` (any build) runs PDFium in the program with one worker, as before #27.
 - **Tests** (`remote/tests.rs`): real processes; the helper is the test program running the ignored test `helper`.
 
@@ -381,6 +382,15 @@ HDC printing and page handles).
 - **Quick access toolbar** (`app/quickaccess.rs`): a row of small icon buttons above the tab names from
   `Config::quick_access` (command ids, default open / save / undo / print), enabled like their ribbon buttons; the
   context menu of every ribbon button adds / removes it, the one of a toolbar button removes it.
+- **Quick Launch** (#209, `app/quicklaunch.rs`, search in `quicksearch.rs`): the box after those buttons, also when there are
+  none. `QuickLaunch` needs only its own state and the `CommandState`; the chosen command goes back like a click on a
+  toolbar button. `keys` runs in the frame **before** everything else that reads keys and takes Esc, Enter and the arrows
+  while the box has the focus. The texts are folded once (`Folded`: lower case without diacritics, with the original byte
+  range of every folded byte for the highlight) and again only when the language (`i18n::generation`) or the shortcuts
+  change. Order: a name that starts with all that was typed, then the places of all words together, then the order of the
+  ribbon. Descriptions are the keys `desc.<command id>`; tests ask for one per command in both languages and for no key left over.
+  The list is an `egui::Area`, as high as its rows or as the whole rows that fit.
+- **Shown shortcuts:** `shortcuts::shown` (not `ctx.format_shortcut`) writes `Ctrl+.`; `shortcuts::format` is the form in the settings.
 - **Minimised ribbon**: `Config::ribbon_collapsed` (double click on a tab, the arrow at the right, View → *Minimise the
   Ribbon*, Ctrl+F1). A click on a tab of a minimised ribbon sets `App::ribbon_popup`: `ribbon_content` of that tab is
   drawn in an `egui::Area` (`Order::Middle`) over the document; Esc, a click outside it (not on the tab row or a menu
@@ -572,6 +582,11 @@ HDC printing and page handles).
   the clicked hit (no other first-hit jump meanwhile). The folder search needs no open document: Ctrl+F is always
   enabled and the bar is shown without a document. The skip reasons are translated when they are recorded
   (`skip_reason`).
+  **A file the engine hangs on** (#206): after `SLOW` (10 s) `folder_slow_line` shows its name, the seconds and *Skip this
+  file* in the results window and in the find bar. The file by file part lives in `FolderFind` and takes the `PdfService`, so
+  the tests run it. A skip does not wait for an answer: it cancels the page jobs and closes the document, which ends the
+  call (`Watch::close`; `stop` would do nothing when the engine has just gone on to another job); late answers belong to no
+  file. Hits of a skipped file are dropped. The line asks for its own frames with `request_repaint_after`.
 - **The results list** has lines of exactly one height (`show_rows` requires it and adds the spacing itself): hit rows
   are `Button::selectable` with a minimum size, every other row is a label in a fixed-height cell (`fixed`). With
   thousands of hits the list scrolls to the very end without drift (checked with 7200 hits). Counts are written
@@ -1464,6 +1479,7 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
 - **Combo box button** (`app/forms.rs`, #75): the arrow PDFium draws lies under the egui overlay, so `layer` paints its own
   drop-down button (`arrow_rect` / `paint_arrow`) over the right end of every combo box; on an editable one it is a
   second click area (above the field's) that opens `choices_menu`.
+- **Tab back to the same field:** `value_now` begins the typing with what was just typed; the list of the frame has the old value.
 - **Keyboard on buttons** (#75): check boxes and radio buttons are focusable click areas (egui: Space / Enter on the focused widget is a click); `tab_order` includes them, a focused button takes Tab with a focus lock filter and passes it on through `tabbed`, the next stop being an editor (`begin_field`) or a button (`request_focus`). `layer` notes the pass in `button_focus_id()` so the viewer does not scroll the page on that Space.
 - **Scripts notice** (#76): `form::has_scripts` (pure; only for a file that has an `/AcroForm`) looks for `/Names /JavaScript`, a catalog `/AA`, a non-empty `/AcroForm /CO`, any dictionary with `/S /JavaScript` and any widget with `/AA`. `list_file` stores the result in `Listing::scripts`; `comments_listed` sets `DocView::scripts` (kept, also when the session's list replaces the file's) and says it once with `info`; `status_messages` draws the persistent marker.
 - **XFA notice** (#79): `LocalEngine::open` asks `FPDF_GetFormType` (`PdfFormType::XfaFull` / `XfaForeground`; PDFium decides from `/AcroForm /XFA` alone, also in a build without XFA) and returns `DocInfo::xfa` → `DocView::xfa`. The status bar shows *⚠ XFA form* while the document is shown and the info line says it once when the document is opened. Detection needs no listing of the file (an XFA fallback page often has no fields). Rendering the XFA layout is not planned.
@@ -2122,7 +2138,7 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
   (signature dictionary, field + widget, `/AcroForm` `/Fields` `/SigFlags 3`, optional DocMDP) and returns the file with
   placeholders; `seal(prepared, &dyn Signer)` sets `/ByteRange`, asks the signer for the CMS of the two ranges and puts it
   in the gap. Refused: encrypted (the writer would encrypt `/Contents`), damaged, certified with `/P 1`, a certification
-  that is not the first signature, a field that has a value, `/SV` or `/Lock`; a CMS larger than the reservation
+  that is not the first signature, a field that has a value or `/SV`, a field an earlier signature locks (#188, below); a CMS larger than the reservation
   is `TooSmall`, never cut.
 - **Placeholders:** `/ByteRange [0 1000000001 1000000002 1000000003]` and `/Contents` as a hex string of zeros; both are looked
   for in the appended update only (each exactly once) and overwritten at the same width (`{:<10}`), so nothing moves after
@@ -2153,7 +2169,7 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
 - From the independent review (forgeries are tests in `pdf/edit_sign_tests.rs`): the page is found by the lopdf list
   **and** a walk by `/Kids` as PDFium does it, a difference refuses; the page gets an `/Annots` array of its own (an
   indirect one may be shared); an empty field has no value of its own **or inherited**, no kids and is not read-only;
-  a signed field with `/Lock` or a FieldMDP reference refuses any further signature; the check also compares with the
+  locks of earlier signatures are honoured (#188, below); the check also compares with the
   signatures the file already had, none may become damaged or get changes its rules do not allow.
 - Verified with PDF-XChange Editor (2026-12-21): an RSA and then an ECDSA signature, both *VALID*, visible on a page
   turned by 90°. Not tried: a real smart card, Adobe Acrobat.
@@ -2167,6 +2183,30 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
   The form part of the window is in `dialogs/sign_form.rs`.
 - Tests: `pdf/edit_sign_tests.rs` with a fake signer (a DER sequence holding the SHA-256 of the two ranges), every result
   read back with `signature::scan`.
+
+### Fields locked by a signature (issue #188)
+
+- **One source:** `pdf/field_lock.rs` has the rules (`FieldLock`: All / Include / Exclude / Unclear; `Restriction`: all locks of one
+  signature and `/P` of `/Lock`), `field_lock/document.rs` reads them for a whole document (`DocumentLocks`, `Blocked`). The signer,
+  the verifier and the edit session all ask there. A restriction is the union of the `/Lock` of the signed field and every
+  FieldMDP reference of its signature. A named field stands for itself and all below it, in Include and in Exclude.
+- **Fail closed:** what is not understood is `Unclear` and locks everything: a bad `/Action` or `/Fields`, a name that does not
+  decode for certain or has a dot of its own, `/Parent` against `/Kids`, a FieldMDP reference no signature leads to (unless the
+  trailer does not reach it: a leftover of a removed signature), a tree not read to its end when there is any sign of a lock,
+  and more work than the caps allow (100 rules per signature, 2 million names, 5 million rule-against-field checks).
+- **Parents:** `covered_nodes` passes a lock up to the nodes above, because `/V` is inherited.
+- **Signer:** a covered field is refused, a new field under All / Exclude / Unclear too, everything after a level 1 (`/Lock /P 1` or a
+  DocMDP reference of any signature, also without `/Perms`). A field with a `/Lock` of its own gets the FieldMDP reference (`/Data` = the
+  catalog); `/P` stays in the `/Lock` only. Removing an empty field still refuses any `/Lock`.
+- **Verifier:** `compare(prefix, full, &Restriction)` takes the lock from the **signed revision**; `ChangeKind::LockedField` is never
+  allowed. *Claimed* (reached from a known change) and *classified* (looked at itself) are separate, so a new field cannot
+  hide behind `/DSS`. `signature_diff/rules.rs`: a new time stamp beside a lock must be complete and unseen; `/NeedAppearances
+  true` and a new `/DR` / `/DA` count against a lock; the order of `/Annots`; objects the signed part already refers to. The
+  list may still miss something (a visible signature or comment laid over a locked field, #173); `Valid` is not affected.
+- **Editor:** `scan()` sets `FieldDesign::locked`, the field is view-only and says why (`app/lock_text.rs`); `EditSession::apply` refuses it
+  with `FormLock::Field(Blocked)`.
+- Reviewed twice by an independent agent. Tests: `field_lock_tests.rs`, `edit_lock_tests.rs`, `edit_lock_forgery_tests.rs`, attacks 40–45
+  (`make_signature_samples.py --locks`). Not tried: a file signed this way in Adobe Acrobat or PDF-XChange.
 
 ### Removing an empty signature field (issue #187)
 

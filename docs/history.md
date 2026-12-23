@@ -377,6 +377,11 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-23: **Export to Word: more tables** (#204): over a page break, with horizontal rules only, with cells of several lines, turned text. Compared on four real books with v0.16.3: no text lost but the repeated headers; it showed 13 index pages taken for tables, fixed.
 - 2026-12-23: **Edit Form follow-ups** (#205): arrow keys move fields, Duplicate Field is a command, Paste at the click, copies keep a font of the file. The check in the program found that a held key made a step per repeat, fixed.
 - 2026-12-23: **release v0.16.4**: #190, #204, #205.
+- 2026-12-23: **Batch G: #188, #206, #209** (Opus worker for #188, Sonnet for the others). New issue #212 (a second allowed change after a save is reported as not allowed).
+- 2026-12-23: **Fields locked by a signature** (#188): several people sign one form, each locks its own fields; locked fields cannot be filled or signed and say why; the check reports a later change of them. The independent review found a quadratic opening (27 s for 877 KB), a locked field doubled behind `/DSS` and a false refusal of forms without locks, all fixed; a second review passed.
+- 2026-12-23: **Find in a folder: skip a hanging file** (#206).
+- 2026-12-23: **Quick Launch** (#209): Ctrl+., search box for commands with a description of every command in English and Slovak. The check in the program changed the order of the hits for several words.
+- 2026-12-23: Forms: Tab back to the same field lost the typed text, fixed.
 
 ## Open ideas
 
