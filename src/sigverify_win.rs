@@ -1,5 +1,4 @@
-//! Verification of a CMS signature with the Windows CryptoAPI (#109): `crypt32` declared by hand
-//! (as the rest of the project does with Win32), every handle held by a guard that releases it.
+//! Verification of a CMS signature with the Windows CryptoAPI (#109, declared in `crypt32`).
 //!
 //! How a signature is checked:
 //! 1. `CryptMsgOpenToDecode` / `CryptMsgUpdate` read the blob. For a detached signature
@@ -11,7 +10,11 @@
 //!    its key identifier works as well; `CryptVerifyDetachedMessageSignature` was not used because
 //!    it knows only issuer and serial number.
 //! 3. `CMSG_CTRL_VERIFY_SIGNATURE_EX` checks the signature (and the digest of the content).
-//! 4. `CertGetCertificateChain` builds the chain from the message's store. **The network is not
+//! 4. The signed attributes, now known to be the signer's, are read (`sigattrs`, #173): the content
+//!    type and the digest must be there once, and the signing certificate attribute must name
+//!    the certificate of step 3. (The identifier of the signer is not signed, so without
+//!    this check the certificate could be exchanged for another one with the same key.)
+//! 5. `CertGetCertificateChain` builds the chain from the message's store. **The network is not
 //!    used:** the revocation check is the cache-only one, URL retrieval is cache-only, and the
 //!    automatic update of the root list is off, so opening a document never contacts a server.
 //!
@@ -21,36 +24,12 @@
 use std::ffi::{CStr, c_void};
 use std::ptr::{null, null_mut};
 
+use crate::crypt32::*;
+use crate::sigattrs::{self, Attr, Binding, Certificate};
 use crate::sigverify::{
     CertInfo as ShownCert, Crypto, CryptoInput, Integrity, Note, Trust, digest_is_broken,
     digest_name, judge_chain, signs_documents,
 };
-
-pub(crate) const ENCODING: u32 = 0x0001_0001; // X509_ASN_ENCODING | PKCS_7_ASN_ENCODING
-pub(crate) const CMSG_DETACHED_FLAG: u32 = 0x4;
-pub(crate) const CMSG_SIGNED: u32 = 2;
-const CMSG_TYPE_PARAM: u32 = 1;
-pub(crate) const CMSG_CONTENT_PARAM: u32 = 2;
-const CMSG_SIGNER_COUNT_PARAM: u32 = 5;
-const CMSG_SIGNER_INFO_PARAM: u32 = 6;
-const CMSG_SIGNER_CERT_ID_PARAM: u32 = 38;
-const CMSG_CTRL_VERIFY_SIGNATURE_EX: u32 = 19;
-const CMSG_VERIFY_SIGNER_CERT: u32 = 2;
-const CERT_STORE_PROV_MSG: usize = 1;
-const CERT_FIND_CERT_ID: u32 = 16 << 16;
-const CERT_NAME_SIMPLE_DISPLAY_TYPE: u32 = 4;
-const CERT_NAME_ISSUER_FLAG: u32 = 1;
-const X509_CHOICE_OF_TIME: usize = 30;
-/// `CERT_CHAIN_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT | CERT_CHAIN_REVOCATION_CHECK_CACHE_ONLY |
-/// CERT_CHAIN_CACHE_ONLY_URL_RETRIEVAL | CERT_CHAIN_DISABLE_AUTH_ROOT_AUTO_UPDATE`.
-const CHAIN_FLAGS: u32 = 0x4000_0000 | 0x8000_0000 | 0x4 | 0x100;
-const SIGNING_TIME_OID: &[u8] = b"1.2.840.113549.1.9.5";
-const PROV_RSA_AES: u32 = 24;
-const CRYPT_VERIFYCONTEXT: u32 = 0xF000_0000;
-const CALG_SHA1: u32 = 0x8004;
-const HP_HASHVAL: u32 = 2;
-/// Content goes to the message in pieces of this size.
-pub(crate) const PIECE: usize = 16 << 20;
 
 // System error codes that mean something here.
 const CRYPT_E_HASH_VALUE: u32 = 0x8009_1007;
@@ -61,360 +40,14 @@ const CRYPT_E_UNKNOWN_ALGO: u32 = 0x8009_1002;
 const NTE_PROV_TYPE_NOT_DEF: u32 = 0x8009_0017;
 const CRYPT_E_NOT_FOUND: u32 = 0x8009_2004;
 const CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG: u32 = 0x2;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct Blob {
-    pub(crate) cb: u32,
-    pub(crate) pb: *mut u8,
-}
-
-#[repr(C)]
-pub(crate) struct AlgId {
-    pub(crate) oid: *mut u8,
-    pub(crate) parameters: Blob,
-}
-
-#[repr(C)]
-pub(crate) struct Attribute {
-    pub(crate) oid: *mut u8,
-    pub(crate) count: u32,
-    pub(crate) values: *mut Blob,
-}
-
-#[repr(C)]
-struct Attributes {
-    count: u32,
-    items: *mut Attribute,
-}
-
-/// `CMSG_SIGNER_INFO`.
-#[repr(C)]
-struct SignerInfo {
-    version: u32,
-    issuer: Blob,
-    serial: Blob,
-    hash_algorithm: AlgId,
-    hash_encryption_algorithm: AlgId,
-    encrypted_hash: Blob,
-    auth_attrs: Attributes,
-    unauth_attrs: Attributes,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Filetime {
-    pub(crate) low: u32,
-    pub(crate) high: u32,
-}
-
-/// The start of `CERT_INFO`, as far as it is read.
-#[repr(C)]
-pub(crate) struct CertInfo {
-    pub(crate) version: u32,
-    pub(crate) serial: Blob,
-    pub(crate) signature_algorithm: AlgId,
-    pub(crate) issuer: Blob,
-    pub(crate) not_before: Filetime,
-    pub(crate) not_after: Filetime,
-    pub(crate) subject: Blob,
-    pub(crate) public_key_algorithm: AlgId,
-}
-
-#[repr(C)]
-pub(crate) struct CertContext {
-    pub(crate) encoding: u32,
-    pub(crate) encoded: *mut u8,
-    pub(crate) encoded_len: u32,
-    pub(crate) info: *mut CertInfo,
-    pub(crate) store: *mut c_void,
-}
-
-#[repr(C)]
-pub(crate) struct TrustStatus {
-    pub(crate) error: u32,
-    pub(crate) info: u32,
-}
-
-/// The start of `CERT_CHAIN_CONTEXT`.
-#[repr(C)]
-pub(crate) struct ChainContext {
-    size: u32,
-    trust: TrustStatus,
-    pub(crate) count: u32,
-    pub(crate) chains: *const *const SimpleChain,
-}
-
-/// The start of `CERT_SIMPLE_CHAIN`.
-#[repr(C)]
-pub(crate) struct SimpleChain {
-    size: u32,
-    trust: TrustStatus,
-    pub(crate) count: u32,
-    pub(crate) elements: *const *const ChainElement,
-}
-
-/// The start of `CERT_CHAIN_ELEMENT`.
-#[repr(C)]
-pub(crate) struct ChainElement {
-    size: u32,
-    pub(crate) cert: *const CertContext,
-    pub(crate) trust: TrustStatus,
-}
-
-#[repr(C)]
-struct VerifyPara {
-    size: u32,
-    prov: usize,
-    signer_index: u32,
-    signer_type: u32,
-    signer: *const c_void,
-}
-
-/// `CTL_USAGE` / `CERT_ENHKEY_USAGE`.
-#[repr(C)]
-struct EnhKeyUsage {
-    count: u32,
-    oids: *mut *mut u8,
-}
-
-/// `CERT_USAGE_MATCH`.
-#[repr(C)]
-struct UsageMatch {
-    kind: u32,
-    usage: EnhKeyUsage,
-}
-
-/// `CERT_CHAIN_PARA` without the optional fields; `RequestedUsage` stays empty (any use: the
-/// extended key usage of the signer's certificate is checked by [`enhanced_usages`]).
-#[repr(C)]
-struct ChainPara {
-    size: u32,
-    requested: UsageMatch,
-}
-
-// The nested structures have their own alignment: a flat one would be too short.
-#[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<ChainPara>() == 32);
-
-#[link(name = "crypt32")]
-unsafe extern "system" {
-    fn CryptMsgOpenToDecode(
-        encoding: u32,
-        flags: u32,
-        msg_type: u32,
-        prov: usize,
-        recipient: *mut c_void,
-        stream: *mut c_void,
-    ) -> *mut c_void;
-    fn CryptMsgUpdate(msg: *mut c_void, data: *const u8, len: u32, is_final: i32) -> i32;
-    fn CryptMsgGetParam(
-        msg: *mut c_void,
-        param: u32,
-        index: u32,
-        data: *mut c_void,
-        len: *mut u32,
-    ) -> i32;
-    fn CryptMsgControl(msg: *mut c_void, flags: u32, control: u32, para: *const c_void) -> i32;
-    fn CryptMsgClose(msg: *mut c_void) -> i32;
-    fn CertOpenStore(
-        provider: *const c_void,
-        encoding: u32,
-        prov: usize,
-        flags: u32,
-        para: *const c_void,
-    ) -> *mut c_void;
-    fn CertCloseStore(store: *mut c_void, flags: u32) -> i32;
-    fn CertFindCertificateInStore(
-        store: *mut c_void,
-        encoding: u32,
-        flags: u32,
-        find_type: u32,
-        para: *const c_void,
-        previous: *const CertContext,
-    ) -> *const CertContext;
-    fn CertFreeCertificateContext(cert: *const CertContext) -> i32;
-    fn CertGetNameStringW(
-        cert: *const CertContext,
-        kind: u32,
-        flags: u32,
-        para: *const c_void,
-        name: *mut u16,
-        len: u32,
-    ) -> u32;
-    fn CertGetCertificateChain(
-        engine: *mut c_void,
-        cert: *const CertContext,
-        time: *const Filetime,
-        additional: *mut c_void,
-        para: *const ChainPara,
-        flags: u32,
-        reserved: *const c_void,
-        chain: *mut *const ChainContext,
-    ) -> i32;
-    fn CertFreeCertificateChain(chain: *const ChainContext);
-    fn CryptDecodeObject(
-        encoding: u32,
-        kind: *const c_void,
-        encoded: *const u8,
-        len: u32,
-        flags: u32,
-        out: *mut c_void,
-        out_len: *mut u32,
-    ) -> i32;
-    fn CertGetEnhancedKeyUsage(
-        cert: *const CertContext,
-        flags: u32,
-        usage: *mut c_void,
-        len: *mut u32,
-    ) -> i32;
-    fn CertGetIntendedKeyUsage(
-        encoding: u32,
-        info: *const CertInfo,
-        usage: *mut u8,
-        len: u32,
-    ) -> i32;
-}
-
-#[link(name = "advapi32")]
-unsafe extern "system" {
-    fn CryptAcquireContextW(
-        prov: *mut usize,
-        container: *const u16,
-        provider: *const u16,
-        prov_type: u32,
-        flags: u32,
-    ) -> i32;
-    fn CryptCreateHash(prov: usize, alg: u32, key: usize, flags: u32, hash: *mut usize) -> i32;
-    fn CryptHashData(hash: usize, data: *const u8, len: u32, flags: u32) -> i32;
-    fn CryptGetHashParam(hash: usize, param: u32, data: *mut u8, len: *mut u32, flags: u32) -> i32;
-    fn CryptDestroyHash(hash: usize) -> i32;
-    fn CryptReleaseContext(prov: usize, flags: u32) -> i32;
-}
-
-/// The last error of this thread, right after a failed call.
-pub(crate) fn last_error() -> u32 {
-    std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32
-}
-
-pub(crate) struct Msg(pub(crate) *mut c_void);
-
-impl Drop for Msg {
-    fn drop(&mut self) {
-        // SAFETY: the handle came from CryptMsgOpenToDecode and is closed once.
-        unsafe { CryptMsgClose(self.0) };
-    }
-}
-
-pub(crate) struct Store(pub(crate) *mut c_void);
-
-impl Drop for Store {
-    fn drop(&mut self) {
-        // SAFETY: the handle came from CertOpenStore and is closed once.
-        unsafe { CertCloseStore(self.0, 0) };
-    }
-}
-
-pub(crate) struct Cert(pub(crate) *const CertContext);
-
-impl Cert {
-    pub(crate) fn info(&self) -> &CertInfo {
-        // SAFETY: a certificate context handed out by the system has a CERT_INFO that lives as
-        // long as the context, which this guard keeps.
-        unsafe { &*(*self.0).info }
-    }
-}
-
-impl Drop for Cert {
-    fn drop(&mut self) {
-        // SAFETY: the context came from CertFindCertificateInStore and is freed once.
-        unsafe { CertFreeCertificateContext(self.0) };
-    }
-}
-
-pub(crate) struct Chain(pub(crate) *const ChainContext);
-
-impl Drop for Chain {
-    fn drop(&mut self) {
-        // SAFETY: the chain came from CertGetCertificateChain and is freed once.
-        unsafe { CertFreeCertificateChain(self.0) };
-    }
-}
-
-/// A buffer the system filled, aligned for the structures it holds.
-pub(crate) struct Buf {
-    words: Vec<u64>,
-    len: usize,
-}
-
-impl Buf {
-    fn ptr<T>(&self) -> *const T {
-        self.words.as_ptr().cast()
-    }
-
-    pub(crate) fn bytes(&self) -> &[u8] {
-        // SAFETY: `words` holds at least `len` initialised bytes.
-        unsafe { std::slice::from_raw_parts(self.words.as_ptr().cast(), self.len) }
-    }
-}
-
-pub(crate) fn get_param(msg: &Msg, param: u32, index: u32) -> Result<Buf, u32> {
-    let mut len = 0u32;
-    // SAFETY: asks for the size only (a null buffer); `len` is a valid out pointer.
-    let ok = unsafe { CryptMsgGetParam(msg.0, param, index, null_mut(), &mut len) };
-    if ok == 0 {
-        return Err(last_error());
-    }
-    let mut words = vec![0u64; (len as usize).div_ceil(8).max(1)];
-    // SAFETY: the buffer holds `len` bytes and is aligned to 8.
-    let ok = unsafe { CryptMsgGetParam(msg.0, param, index, words.as_mut_ptr().cast(), &mut len) };
-    if ok == 0 {
-        return Err(last_error());
-    }
-    Ok(Buf {
-        words,
-        len: len as usize,
-    })
-}
-
-pub(crate) fn update(msg: &Msg, data: &[u8], is_final: bool) -> Result<(), u32> {
-    // SAFETY: `data` is valid for `len` bytes (a piece is below 4 GiB).
-    let ok = unsafe { CryptMsgUpdate(msg.0, data.as_ptr(), data.len() as u32, is_final as i32) };
-    if ok == 0 { Err(last_error()) } else { Ok(()) }
-}
-
-/// The content in pieces; the last piece carries the "final" flag.
-pub(crate) fn pieces<'a>(ranges: &[&'a [u8]]) -> Vec<&'a [u8]> {
-    let mut out: Vec<&[u8]> = Vec::new();
-    for range in ranges {
-        out.extend(range.chunks(PIECE));
-    }
-    out
-}
-
-pub(crate) fn cstr(ptr: *const u8) -> String {
-    if ptr.is_null() {
-        return String::new();
-    }
-    // SAFETY: the system hands out NUL-terminated object identifiers.
-    unsafe { CStr::from_ptr(ptr.cast()) }
-        .to_string_lossy()
-        .into_owned()
-}
-
-pub(crate) fn filetime_unix(t: Filetime) -> i64 {
-    let ticks = (u64::from(t.high) << 32 | u64::from(t.low)) as i64;
-    ticks / 10_000_000 - 11_644_473_600
-}
-
-fn unix_filetime(unix: i64) -> Option<Filetime> {
-    let ticks = unix.checked_add(11_644_473_600)?.checked_mul(10_000_000)?;
-    let ticks = u64::try_from(ticks).ok()?;
-    Some(Filetime {
-        low: ticks as u32,
-        high: (ticks >> 32) as u32,
-    })
-}
+/// More attributes (or values of them) than this are not looked at: real signatures have about ten,
+/// and the time the system takes grows with their square (100,000 of them: a minute and a half).
+const MAX_ATTRIBUTES: usize = 256;
+/// More digest algorithms than this are not looked at (one signer has one): the whole file is hashed
+/// for each.
+const MAX_ALGORITHMS: usize = 8;
+/// More certificates than this with the identifier of the signer are not tried.
+const MAX_SIGNER_CERTS: usize = 8;
 
 pub(crate) fn name_of(cert: &Cert, flags: u32) -> String {
     // SAFETY: the first call asks for the length, the second fills a buffer of that size.
@@ -598,36 +231,160 @@ fn signing_time(info: &SignerInfo) -> Option<i64> {
     None
 }
 
-/// SHA-1 of the pieces, with the system's own provider (no hash crate is a dependency).
-fn sha1(parts: &[&[u8]]) -> Option<[u8; 20]> {
-    let mut prov = 0usize;
-    // SAFETY: a verify-only context, released by the end of the function.
-    let ok = unsafe {
-        CryptAcquireContextW(&mut prov, null(), null(), PROV_RSA_AES, CRYPT_VERIFYCONTEXT)
-    };
-    if ok == 0 {
-        return None;
-    }
-    let mut hash = 0usize;
-    let mut result = None;
-    // SAFETY: handles are valid between creation and the release below; the digest buffer has the
-    // 20 bytes SHA-1 needs.
-    unsafe {
-        if CryptCreateHash(prov, CALG_SHA1, 0, 0, &mut hash) != 0 {
-            let fed = parts
-                .iter()
-                .flat_map(|p| p.chunks(PIECE))
-                .all(|c| CryptHashData(hash, c.as_ptr(), c.len() as u32, 0) != 0);
-            let mut out = [0u8; 20];
-            let mut len = 20u32;
-            if fed && CryptGetHashParam(hash, HP_HASHVAL, out.as_mut_ptr(), &mut len, 0) != 0 {
-                result = (len == 20).then_some(out);
-            }
-            CryptDestroyHash(hash);
+/// Whether the signer has more attributes, signed or not, or more values in them than
+/// [`MAX_ATTRIBUTES`].
+fn too_many_attributes(info: &SignerInfo) -> bool {
+    let mut total = 0usize;
+    for attrs in [&info.auth_attrs, &info.unauth_attrs] {
+        total = total.saturating_add(attrs.count as usize);
+        if total > MAX_ATTRIBUTES {
+            return true;
         }
-        CryptReleaseContext(prov, 0);
+        if attrs.count == 0 || attrs.items.is_null() {
+            continue;
+        }
+        // SAFETY: the system gives `count` attributes, which live as long as the signer info.
+        let items = unsafe { std::slice::from_raw_parts(attrs.items, attrs.count as usize) };
+        for item in items {
+            total = total.saturating_add((item.count as usize).saturating_sub(1));
+        }
     }
-    result
+    total > MAX_ATTRIBUTES
+}
+
+/// The signed attributes of the signer.
+fn signed_attributes(info: &SignerInfo) -> Vec<Attr<'_>> {
+    let attrs = &info.auth_attrs;
+    if attrs.count == 0 || attrs.items.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: the system gives `count` attributes, which live as long as the signer info.
+    let items = unsafe { std::slice::from_raw_parts(attrs.items, attrs.count as usize) };
+    items
+        .iter()
+        .map(|item| Attr {
+            oid: cstr(item.oid),
+            values: if item.count == 0 || item.values.is_null() {
+                Vec::new()
+            } else {
+                // SAFETY: `count` blobs beside the attribute.
+                unsafe { std::slice::from_raw_parts(item.values, item.count as usize) }
+                    .iter()
+                    .map(|blob| {
+                        if blob.pb.is_null() {
+                            return &[][..];
+                        }
+                        // SAFETY: the blob points to `cb` bytes beside the attribute.
+                        unsafe { std::slice::from_raw_parts(blob.pb, blob.cb as usize) }
+                    })
+                    .collect()
+            },
+        })
+        .collect()
+}
+
+/// The certificates of the message with the identifier of the signer (`id` holds a `CERT_ID`).
+/// There can be several: the same issuer and serial number, or one key in two certificates.
+fn signer_certificates(store: &Store, id: &Buf) -> Vec<Cert> {
+    let mut out = Vec::new();
+    let mut previous: *const CertContext = null();
+    loop {
+        // SAFETY: `id` holds a CERT_ID, which is what this find type takes; the system frees
+        // `previous` and hands out the next context or null.
+        previous = unsafe {
+            CertFindCertificateInStore(store.0, ENCODING, 0, CERT_FIND_CERT_ID, id.ptr(), previous)
+        };
+        if previous.is_null() {
+            return out;
+        }
+        if out.len() == MAX_SIGNER_CERTS {
+            drop(Cert(previous));
+            return out;
+        }
+        // SAFETY: a valid context; the reference of our own is released by its guard.
+        out.push(Cert(unsafe { CertDuplicateCertificateContext(previous) }));
+    }
+}
+
+fn open_message(flags: u32) -> Result<Msg, u32> {
+    // SAFETY: opens a message for decoding; no stream, no provider.
+    let handle = unsafe { CryptMsgOpenToDecode(ENCODING, flags, 0, 0, null_mut(), null_mut()) };
+    if handle.is_null() {
+        Err(last_error())
+    } else {
+        Ok(Msg(handle))
+    }
+}
+
+/// Whether a detached message is one: nothing is inside (ISO 32000-2, 12.8.3.3.1). The system does
+/// not mind, it hashes what is inside **and then** the content it is given. A signature over a long
+/// text would so be right for a file that is only the end of it, the rest being put inside.
+fn holds_no_content(der: &[u8]) -> bool {
+    let Ok(msg) = open_message(0) else {
+        return false;
+    };
+    if update(&msg, der, true).is_err() {
+        return false;
+    }
+    let content = get_param(&msg, CMSG_CONTENT_PARAM, 0);
+    content.is_ok_and(|c| c.bytes().is_empty())
+}
+
+/// Checks the signature of the only signer with the key of `cert`, and the digest of the content.
+fn check_signature(msg: &Msg, cert: &Cert) -> Result<(), u32> {
+    let para = VerifyPara {
+        size: size_of::<VerifyPara>() as u32,
+        prov: 0,
+        signer_index: 0,
+        signer_type: CMSG_VERIFY_SIGNER_CERT,
+        signer: cert.0.cast(),
+    };
+    // SAFETY: `para` is valid for the call and `cert` outlives it.
+    let ok = unsafe {
+        CryptMsgControl(
+            msg.0,
+            0,
+            CMSG_CTRL_VERIFY_SIGNATURE_EX,
+            (&para as *const VerifyPara).cast(),
+        )
+    };
+    if ok == 0 { Err(last_error()) } else { Ok(()) }
+}
+
+/// The certificate the signature is right with, and what the signed attributes say of it. When it
+/// is right with several (one key in two certificates), the one the attributes name is taken.
+/// None fits: the first one with its error. `check` is asked once per public key: the same key
+/// gives the same answer, and it is the slow part.
+fn verified_with(
+    certs: Vec<Cert>,
+    attrs: &[Attr],
+    mut check: impl FnMut(&Cert) -> Result<(), u32>,
+) -> Option<(Cert, Result<Binding, u32>)> {
+    let mut best: Option<(Cert, Result<Binding, u32>)> = None;
+    let mut asked: Vec<(Vec<u8>, Result<(), u32>)> = Vec::new();
+    for cert in certs {
+        // (A certificate that cannot be read here stands for itself.)
+        let key = sigattrs::public_key(cert.der()).unwrap_or(cert.der());
+        let known = asked.iter().find(|(k, _)| k == key).map(|(_, a)| *a);
+        let right = known.unwrap_or_else(|| {
+            let answer = check(&cert);
+            asked.push((key.to_vec(), answer));
+            answer
+        });
+        let answer = right.map(|()| {
+            let der = cert.der();
+            let sha1 = sha1(&[der]);
+            sigattrs::signing_certificate(attrs, &Certificate { der, sha1 })
+        });
+        let another = answer == Ok(Binding::Another);
+        if answer.is_ok() && !another {
+            return Some((cert, answer));
+        }
+        if best.is_none() || (another && matches!(best, Some((_, Err(_))))) {
+            best = Some((cert, answer));
+        }
+    }
+    best
 }
 
 fn broken(note: Note) -> Crypto {
@@ -663,27 +420,24 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
     let ranges: [&[u8]; 2] = [&input.bytes[..c.gap_start], &input.bytes[c.gap_end..c.end]];
     let der = &input.located.der;
     // 1. The message.
-    // SAFETY: opens a message for decoding; no stream, no provider.
-    let handle = unsafe {
-        CryptMsgOpenToDecode(
-            ENCODING,
-            if input.sha1_message {
-                0
-            } else {
-                CMSG_DETACHED_FLAG
-            },
-            0,
-            0,
-            null_mut(),
-            null_mut(),
-        )
-    };
-    if handle.is_null() {
-        return Crypto::cannot(system_note("CryptMsgOpenToDecode", last_error()));
+    match sigattrs::digest_algorithms(der, MAX_ALGORITHMS) {
+        None => return broken(Note::CmsUnreadable),
+        Some(count) if count > MAX_ALGORITHMS => return Crypto::cannot(Note::TooLarge),
+        Some(_) => {}
     }
-    let msg = Msg(handle);
+    let msg = match open_message(if input.sha1_message {
+        0
+    } else {
+        CMSG_DETACHED_FLAG
+    }) {
+        Ok(msg) => msg,
+        Err(code) => return Crypto::cannot(system_note("CryptMsgOpenToDecode", code)),
+    };
     if update(&msg, der, true).is_err() {
         return broken(Note::CmsUnreadable);
+    }
+    if !input.sha1_message && !holds_no_content(der) {
+        return broken(Note::ContentInside);
     }
     let content_hash = if input.sha1_message {
         Some(sha1(&ranges))
@@ -727,18 +481,22 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
     };
     // SAFETY: the buffer holds a CMSG_SIGNER_INFO (aligned), whose pointers point into itself.
     let signer_info = unsafe { &*signer.ptr::<SignerInfo>() };
+    if too_many_attributes(signer_info) {
+        return Crypto::cannot(Note::TooLarge);
+    }
     let digest_oid = cstr(signer_info.hash_algorithm.oid);
-    let (digest, mut weak) = digest_name(&digest_oid);
+    let (digest, weak) = digest_name(&digest_oid);
     let mut notes = Vec::new();
+    // At best "intact, with reservations".
+    let mut reserved = weak || input.sha1_message;
     if weak {
         notes.push(Note::WeakDigest(digest));
     } else if input.sha1_message {
         // Whatever the message itself uses, the file is bound to it by SHA-1 only.
-        weak = true;
         notes.push(Note::WeakDigest("SHA-1".into()));
     }
     let claimed = signing_time(signer_info).or(input.claimed_time);
-    let has_attrs = signer_info.auth_attrs.count > 0;
+    let attrs = signed_attributes(signer_info);
     // 3. The signer's certificate, from the message's own store.
     // SAFETY: a store view of the open message; closed by its guard before the message.
     let store = unsafe {
@@ -757,42 +515,22 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
     let Ok(id) = get_param(&msg, CMSG_SIGNER_CERT_ID_PARAM, 0) else {
         return broken(Note::NoSignerCertificate);
     };
-    // SAFETY: `id` holds a CERT_ID, which is what this find type takes.
-    let found = unsafe {
-        CertFindCertificateInStore(store.0, ENCODING, 0, CERT_FIND_CERT_ID, id.ptr(), null())
-    };
-    if found.is_null() {
-        return Crypto::cannot(Note::NoSignerCertificate);
-    }
-    let cert = Cert(found);
-    let signer_cert = shown(&cert);
     // 4. The signature (and the digest of the content).
-    let para = VerifyPara {
-        size: size_of::<VerifyPara>() as u32,
-        prov: 0,
-        signer_index: 0,
-        signer_type: CMSG_VERIFY_SIGNER_CERT,
-        signer: cert.0.cast(),
+    let certs = signer_certificates(&store, &id);
+    let Some((cert, answer)) = verified_with(certs, &attrs, |cert| check_signature(&msg, cert))
+    else {
+        return Crypto::cannot(Note::NoSignerCertificate);
     };
-    // SAFETY: `para` is valid for the call and `cert` outlives it.
-    let ok = unsafe {
-        CryptMsgControl(
-            msg.0,
-            0,
-            CMSG_CTRL_VERIFY_SIGNATURE_EX,
-            (&para as *const VerifyPara).cast(),
-        )
-    };
+    let signer_cert = shown(&cert);
     let mut integrity = Integrity::Intact;
-    if ok == 0 {
-        let code = last_error();
+    if let Err(code) = answer {
         match code {
             CRYPT_E_HASH_VALUE => {
                 integrity = Integrity::DigestMismatch;
                 notes.push(Note::DigestMismatch);
             }
             // Without signed attributes the signature is over the content itself.
-            NTE_BAD_SIGNATURE if !has_attrs => {
+            NTE_BAD_SIGNATURE if attrs.is_empty() => {
                 integrity = Integrity::DigestMismatch;
                 notes.push(Note::DigestMismatch);
             }
@@ -824,6 +562,55 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
             }
         }
     }
+    // 5. The signed attributes: from here on they are the signer's.
+    if let (Integrity::Intact, Ok(binding)) = (integrity, answer) {
+        let content_type = get_param(&msg, CMSG_INNER_CONTENT_TYPE_PARAM, 0)
+            .ok()
+            .and_then(|b| {
+                Some(
+                    CStr::from_bytes_until_nul(b.bytes())
+                        .ok()?
+                        .to_str()
+                        .ok()?
+                        .to_owned(),
+                )
+            })
+            .unwrap_or_default();
+        if let Some(note) = sigattrs::message_fault(&attrs, &content_type) {
+            integrity = Integrity::Broken;
+            notes.push(note);
+        }
+        match binding {
+            Binding::Named(faults) => {
+                if faults.issuer_serial {
+                    reserved = true;
+                    notes.push(Note::IssuerSerial);
+                }
+                if faults.rest {
+                    reserved = true;
+                    notes.push(Note::SigningCertificateRest);
+                }
+            }
+            Binding::Another => {
+                integrity = Integrity::Broken;
+                notes.push(Note::AnotherCertificate);
+            }
+            // It could be an exchanged one.
+            Binding::UnknownHash(name) => {
+                if integrity == Integrity::Intact {
+                    integrity = Integrity::Cannot;
+                }
+                notes.push(Note::SigningCertificateNotChecked(name));
+            }
+            // PAdES demands the attribute (ETSI EN 319 142-1, 6.3). For `adbe.*` ISO 32000 does
+            // not, and many ordinary files are without it: nothing is said there.
+            Binding::Missing if input.sub_filter == "ETSI.CAdES.detached" => {
+                reserved = true;
+                notes.push(Note::NoSigningCertificate);
+            }
+            Binding::Missing => {}
+        }
+    }
     if integrity == Integrity::Intact && digest_is_broken(&digest_oid) {
         // Anybody can make another file with the same digest.
         integrity = Integrity::Cannot;
@@ -837,7 +624,7 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
             notes,
         };
     }
-    // 5. The chain.
+    // 6. The chain.
     let mut verdict = match chain_status(engine, &cert, &store, None) {
         Err(code) => {
             notes.push(system_note("CertGetCertificateChain", code));
@@ -866,7 +653,7 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
             verdict.trust = Trust::NotTrusted;
         }
     }
-    if weak && verdict.trust == Trust::Trusted {
+    if reserved && verdict.trust == Trust::Trusted {
         verdict.trust = Trust::Qualified;
     }
     notes.extend(verdict.notes);
@@ -882,3 +669,7 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
 #[cfg(test)]
 #[path = "sigverify_win_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "sigverify_attr_tests.rs"]
+mod attr_tests;

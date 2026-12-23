@@ -616,13 +616,18 @@ mod samples {
     fn two_signatures_that_lock_their_own_fields_are_both_intact() {
         let _root = TrustedRoot::new(&sample("attacks/lock.der"));
         let one = verify_bytes(&sample("signed_locked_one.pdf"), None).unwrap();
-        assert_eq!(one.signatures[0].state, State::Valid);
+        // The samples were made without the signing certificate attribute PAdES demands (#173).
+        let intact = |s: &SigReport| {
+            assert_eq!(s.state, State::Qualified);
+            assert!(s.notes.contains(&Note::NoSigningCertificate));
+        };
+        intact(&one.signatures[0]);
         assert_eq!(one.signatures[1].state, State::NotSigned);
         let two = verify_bytes(&sample("signed_locked_two.pdf"), None).unwrap();
         let (first, second) = (&two.signatures[0], &two.signatures[1]);
         assert_eq!(first.state, State::Extended);
         assert_eq!(first.later, Later::Allowed, "{:?}", first.changes);
-        assert_eq!(second.state, State::Valid);
+        intact(second);
         assert!(first.lock.covers("group.sum") && !first.lock.covers("note"));
         assert!(second.lock.covers("note") && !second.lock.covers("total"));
     }

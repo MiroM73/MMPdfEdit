@@ -11,14 +11,15 @@ use std::ptr::{null, null_mut};
 
 use sha2::{Digest, Sha256};
 
+use crate::crypt32::{
+    AlgId, Attribute, Blob, CMSG_CONTENT_PARAM, CMSG_DETACHED_FLAG, CMSG_SIGNED, Cert, CertContext,
+    CertDuplicateCertificateContext, CertInfo, ENCODING, Msg, Store, cstr, filetime_unix,
+    get_param, last_error, pieces, update,
+};
 use crate::pdf::edit::sign::{SignError, Signer};
 use crate::signing::CertEntry;
 use crate::sigverify::{Trust, judge_chain};
-use crate::sigverify_win::{
-    AlgId, Attribute, Blob, CMSG_CONTENT_PARAM, CMSG_DETACHED_FLAG, CMSG_SIGNED, Cert, CertContext,
-    CertInfo, ENCODING, Msg, Store, build_chain, chain_status, cstr, filetime_unix, fit_to_sign,
-    get_param, last_error, name_of, pieces, update,
-};
+use crate::sigverify_win::{build_chain, chain_status, fit_to_sign, name_of};
 
 /// `szOID_NIST_sha256`.
 const SHA256_OID: &[u8] = b"2.16.840.1.101.3.4.2.1\0";
@@ -96,7 +97,6 @@ unsafe extern "system" {
         store: *mut c_void,
         previous: *const CertContext,
     ) -> *const CertContext;
-    fn CertDuplicateCertificateContext(cert: *const CertContext) -> *const CertContext;
     fn CertGetCertificateContextProperty(
         cert: *const CertContext,
         id: u32,
@@ -313,7 +313,7 @@ fn chain_of(cert: &Cert, store: &Store) -> Vec<Vec<u8>> {
 
 /// The DER of `SigningCertificateV2` for one certificate: `SEQUENCE { SEQUENCE { SEQUENCE {
 /// OCTET STRING sha256(cert) } } }` (the hash algorithm is SHA-256, the default, and omitted).
-fn signing_certificate_v2(cert_der: &[u8]) -> Vec<u8> {
+pub(crate) fn signing_certificate_v2(cert_der: &[u8]) -> Vec<u8> {
     let mut out = vec![0x30, 0x26, 0x30, 0x24, 0x30, 0x22, 0x04, 0x20];
     out.extend_from_slice(&Sha256::digest(cert_der));
     out

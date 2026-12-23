@@ -24,7 +24,10 @@ mod compare_visual_tiles;
 mod config;
 mod console;
 mod cropbox;
+#[cfg(windows)]
+mod crypt32;
 mod cursors;
+mod der;
 mod diag;
 mod editing;
 mod elevation;
@@ -77,6 +80,7 @@ mod session;
 mod settings_file;
 mod shellfile;
 mod shortcuts;
+mod sigattrs;
 #[cfg(windows)]
 mod sign_win;
 mod signing;

@@ -496,6 +496,17 @@ fn note_text(note: &Note) -> String {
         Note::CmsUnreadable => t!("signatures.note.cms_unreadable"),
         Note::NoSignerCertificate => t!("signatures.note.no_signer_cert"),
         Note::MoreThanOneSigner => t!("signatures.note.multiple_signers"),
+        Note::ContentInside => t!("signatures.note.content_inside"),
+        Note::ContentType => t!("signatures.note.content_type"),
+        Note::DigestAttribute => t!("signatures.note.digest_attribute"),
+        Note::AnotherCertificate => t!("signatures.note.another_certificate"),
+        Note::TooLarge => t!("signatures.note.too_large"),
+        Note::IssuerSerial => t!("signatures.note.issuer_serial"),
+        Note::SigningCertificateRest => t!("signatures.note.signing_certificate_rest"),
+        Note::NoSigningCertificate => t!("signatures.note.no_signing_certificate"),
+        Note::SigningCertificateNotChecked(name) => {
+            t!("signatures.note.signing_certificate_hash", name = name)
+        }
         Note::AlgorithmNotSupported => t!("signatures.note.algorithm"),
         Note::DigestMismatch => t!("signatures.note.digest_mismatch"),
         Note::ContentDigestMismatch => t!("signatures.note.content_digest_mismatch"),

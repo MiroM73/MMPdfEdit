@@ -10,7 +10,7 @@ a signature: nothing is verified when a file is opened.
 | Result | Meaning |
 |--------|---------|
 | **Valid** | intact, covers the **whole file**, and Windows trusts the certificate of the signer |
-| **Intact, with reservations** | the same, but the certificate has expired since (the signing time is only claimed by the signer) or the signature uses SHA-1 |
+| **Intact, with reservations** | the same, but the certificate has expired since (the signing time is only claimed by the signer), the signature uses SHA-1, or it does not say for certain which certificate it was made with (below) |
 | **Intact, but the file was extended later** | the signed part is intact, something was added after it. The signature does not cover the addition, which can change what the pages show. The window lists what it found; the list may be incomplete |
 | **Unknown signer** | intact, but Windows does not trust the certificate (self-signed, unknown issuer, not meant for signing documents) |
 | **Modified after signing** | the signed bytes were changed |
@@ -20,6 +20,17 @@ a signature: nothing is verified when a file is opened.
 - With two signatures the first one is always *extended later*: the second one was added after it.
 - The check reads the file **on disk** (unsaved changes are not part of it) and **never uses the network**. Whether a
   certificate was revoked is known only when Windows has the information already; otherwise the remarks say so.
+- **Which certificate the signature was made with** (issue #173): a signature names its certificate in a place that is not
+  signed, so the certificate could be exchanged for another one with the same key. Signatures therefore state it once
+  more in their signed part (*signing certificate*). When that states another certificate, the signature is
+  *Invalid*. When the hash of the certificate is right and only its issuer or serial number is given wrongly, or what
+  follows it cannot be read, the result is at best *Intact, with reservations*. When it uses a hash the program does not
+  know, the signature *cannot be verified*. When it is missing in a PAdES signature (`ETSI.CAdES.detached`, where it is
+  mandatory), the result is at best *Intact, with reservations*. Older kinds (`adbe.*`) need not have it, and nothing is
+  said then. A signature whose signed part lacks the type of the content or the digest, or has one of them
+  twice, is *Invalid*, and so is one with content of its own inside.
+- A signature with more than 256 attributes (real ones have about ten) or 8 digest algorithms (real ones have one) is
+  not checked: it could block the check for minutes.
 - *Copy Report* copies the result as text.
 - An empty field (*Not signed*) has a **Sign…** button (Windows only, issue #190): it opens *Sign Document* with that
   field chosen. A field that cannot be signed is said so there. The button is off when the checked file is no longer

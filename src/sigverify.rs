@@ -149,6 +149,19 @@ pub enum Note {
     CmsUnreadable,
     NoSignerCertificate,
     MoreThanOneSigner,
+    /// A detached message with content of its own.
+    ContentInside,
+    /// The content type is not id-data, or the signed attribute that names it is missing,
+    /// doubled or different.
+    ContentType,
+    /// The signed attribute with the digest is missing or doubled.
+    DigestAttribute,
+    /// The signing certificate attribute names another certificate or cannot be read.
+    AnotherCertificate,
+    /// The certificate is named by a hash this program does not know (its algorithm).
+    SigningCertificateNotChecked(String),
+    /// More attributes or algorithms than any real signature has.
+    TooLarge,
     AlgorithmNotSupported,
     /// The digest differs from the signed one.
     DigestMismatch,
@@ -167,6 +180,13 @@ pub enum Note {
     NotValidAtSigning,
     // Remarks (do not change the state).
     WeakDigest(String),
+    /// The signature does not say which certificate it was made with, which its format demands.
+    NoSigningCertificate,
+    /// The certificate is the named one by its hash, but the issuer or the serial number beside it
+    /// is wrong or oddly written.
+    IssuerSerial,
+    /// What follows the certificate of the signer in the signing certificate attribute cannot be read.
+    SigningCertificateRest,
     RevocationNotChecked,
     /// The certificate has expired since; checked at the time the signer claims.
     ExpiredSince,
@@ -216,6 +236,8 @@ pub struct CryptoInput<'a> {
     pub located: &'a Located,
     /// `adbe.pkcs7.sha1`: the message is attached and holds the SHA-1 of the ranges.
     pub sha1_message: bool,
+    /// `/SubFilter`: it decides which signed attributes have to be there.
+    pub sub_filter: &'a str,
     /// The time of `/M`, the claim used when the message has none.
     pub claimed_time: Option<i64>,
 }
@@ -422,6 +444,7 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
                     bytes: ctx.bytes,
                     located,
                     sha1_message: entry.sub_filter == "adbe.pkcs7.sha1",
+                    sub_filter: &entry.sub_filter,
                     claimed_time: report.signing_time,
                 });
                 facts.integrity = answer.integrity;

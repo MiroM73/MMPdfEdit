@@ -23,6 +23,16 @@ unsafe extern "system" {
         flags: u32,
     ) -> i32;
     fn NCryptFinalizeKey(key: usize, flags: u32) -> i32;
+    fn NCryptSignHash(
+        key: usize,
+        padding: *const c_void,
+        hash: *const u8,
+        hash_len: u32,
+        signature: *mut u8,
+        signature_len: u32,
+        written: *mut u32,
+        flags: u32,
+    ) -> i32;
 }
 
 #[link(name = "crypt32")]
@@ -141,6 +151,40 @@ impl WinSigner {
     /// The DER of the certificate.
     pub(crate) fn certificate(&self) -> Vec<u8> {
         der_of(self.cert.0)
+    }
+
+    /// Signs a SHA-256 digest: PKCS #1 for RSA, `r` and `s` one after the other for ECDSA.
+    pub(crate) fn sign_digest(&self, digest: &[u8; 32], kind: Kind) -> Vec<u8> {
+        #[repr(C)]
+        struct Pkcs1 {
+            algorithm: *const u16,
+        }
+        let algorithm = wide("SHA256");
+        let pkcs1 = Pkcs1 {
+            algorithm: algorithm.as_ptr(),
+        };
+        let (padding, flags) = match kind {
+            Kind::Rsa => ((&pkcs1 as *const Pkcs1).cast(), 2),
+            Kind::Ecdsa => (null(), 0),
+        };
+        let mut out = vec![0u8; 1024];
+        let mut len = 0u32;
+        // SAFETY: the key lives as long as `self`, all buffers are valid for the call.
+        let status = unsafe {
+            NCryptSignHash(
+                self.key.handle,
+                padding,
+                digest.as_ptr(),
+                32,
+                out.as_mut_ptr(),
+                out.len() as u32,
+                &mut len,
+                flags,
+            )
+        };
+        assert_eq!(status, 0, "0x{status:08X}");
+        out.truncate(len as usize);
+        out
     }
 }
 
