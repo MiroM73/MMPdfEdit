@@ -18,6 +18,7 @@ pub mod edit;
 mod edit_parse;
 pub(crate) mod engine;
 pub(crate) mod field_design;
+pub mod field_lock;
 pub mod field_order;
 pub mod fileinfo;
 pub(crate) mod form;

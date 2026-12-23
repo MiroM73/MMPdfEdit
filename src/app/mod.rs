@@ -26,6 +26,7 @@ mod forms;
 mod fullscreen;
 mod link_urls;
 mod links;
+mod lock_text;
 mod loupe;
 mod markup;
 mod native_window;

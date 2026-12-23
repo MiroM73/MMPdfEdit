@@ -151,7 +151,8 @@ impl EditSession {
         let doc = &self.doc;
         // (Read once for the session, and only when a field is designed.)
         let bytes = self.base.read_all(0).map_err(|_| FormLock::Damaged)?;
-        if sigfield::signed(doc, &bytes) {
+        let locked = |e: &Entry| field_before(e).is_some_and(|f| f.design.locked.is_some());
+        if sigfield::signed(doc, &bytes) || self.entries.values().any(locked) {
             return Err(FormLock::Signed);
         }
         if form::acro_form(doc).is_some_and(|a| a.has(b"XFA")) {

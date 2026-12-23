@@ -72,6 +72,15 @@ pub(super) fn place_ui(
         {
             *request = Some(Request::RemoveField);
         }
+        // What signing this field does to the others (#188).
+        if let Some(chosen) = field
+            .and_then(|i| found.fields.get(i))
+            .filter(|f| f.locked.is_none())
+            && !chosen.lock.is_empty()
+        {
+            let text = format!("{}\n{}", t!("sign.field_locks"), lock_text(&chosen.lock));
+            ui.add(egui::Label::new(text).wrap());
+        }
     }
     ui.radio_value(&mut settings.visible, false, t!("sign.invisible"));
     ui.radio_value(&mut settings.visible, true, t!("sign.visible"));

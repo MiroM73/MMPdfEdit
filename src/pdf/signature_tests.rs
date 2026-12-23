@@ -610,7 +610,7 @@ pub(crate) fn changes_after(data: &[u8]) -> Changes {
     let l = located(data);
     let prefix = load(&data[..l.covered.end], None).unwrap();
     let full = load(data, None).unwrap();
-    compare(&prefix.doc, &full.doc)
+    compare(&prefix.doc, &full.doc, &Restriction::default())
 }
 
 pub(crate) fn revise(base: &[u8], f: impl FnOnce(&mut Builder)) -> Vec<u8> {
@@ -752,7 +752,7 @@ fn a_removed_object_is_other() {
     let mut shrunk = full.doc.clone();
     shrunk.objects.remove(&(5, 0));
     let prefix = load(&data[..l.covered.end], None).unwrap();
-    let c = compare(&prefix.doc, &shrunk);
+    let c = compare(&prefix.doc, &shrunk, &Restriction::default());
     assert_eq!(kinds(&c), [ChangeKind::Other]);
     data.clear();
 }
@@ -821,7 +821,7 @@ fn signing_an_empty_signature_field_is_a_signature() {
     let prefix = load(&unsigned, None).unwrap();
     let full = load(&data, None).unwrap();
     assert_eq!(
-        kinds(&compare(&prefix.doc, &full.doc)),
+        kinds(&compare(&prefix.doc, &full.doc, &Restriction::default())),
         [ChangeKind::Signature]
     );
 }
@@ -893,6 +893,7 @@ fn what_each_docmdp_level_allows() {
         (Comment, true, false, false, true),
         (Metadata, true, false, true, true),
         (Other, false, false, false, false),
+        (LockedField, false, false, false, false),
     ];
     for (kind, none, p1, p2, p3) in table {
         assert_eq!(allowed(kind, None), none, "{kind:?} without DocMDP");

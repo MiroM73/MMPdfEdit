@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
+use super::field_lock::{Restriction, covered_nodes};
 use super::signature::{FieldNode, annotation_pages, dict, field_tree};
 
 /// The kinds of change one revision brings.
@@ -28,6 +29,9 @@ pub enum ChangeKind {
     Comment,
     /// The modification date or the producer of the document information.
     Metadata,
+    /// A field the signature locks (`/Lock`, FieldMDP; #188) was filled in or signed, or a signature
+    /// field with a locked name was added.
+    LockedField,
     /// Anything else, or anything not understood: page content, resources, the page tree, the
     /// catalog, a new form field ...
     Other,
@@ -38,7 +42,7 @@ pub enum ChangeKind {
 pub struct Changes {
     /// How many objects (roots of a change) of each kind.
     pub counts: BTreeMap<ChangeKind, usize>,
-    /// What the `Other` changes were, for the report (the first few).
+    /// What the `Other` changes were and which locked fields changed, for the report (the first few).
     pub others: Vec<String>,
 }
 
@@ -58,7 +62,9 @@ impl Changes {
 
     fn bump(&mut self, kind: ChangeKind, detail: impl FnOnce() -> String) {
         *self.counts.entry(kind).or_insert(0) += 1;
-        if kind == ChangeKind::Other && self.others.len() < MAX_DETAILS {
+        if matches!(kind, ChangeKind::Other | ChangeKind::LockedField)
+            && self.others.len() < MAX_DETAILS
+        {
             self.others.push(detail());
         }
     }
@@ -70,7 +76,7 @@ const MAX_DETAILS: usize = 12;
 /// DocMDP) intact.
 pub fn allowed(kind: ChangeKind, docmdp: Option<u8>) -> bool {
     match kind {
-        ChangeKind::Other => false,
+        ChangeKind::Other | ChangeKind::LockedField => false,
         ChangeKind::Dss | ChangeKind::TimeStamp => true,
         ChangeKind::Signature | ChangeKind::FormFill | ChangeKind::Metadata => {
             !matches!(docmdp, Some(1))
@@ -110,6 +116,9 @@ struct Compare<'a> {
     claimed: HashSet<ObjectId>,
     p_nodes: HashMap<ObjectId, FieldNode>,
     f_nodes: HashMap<ObjectId, FieldNode>,
+    lock: &'a Restriction,
+    /// The nodes of the field tree (of either revision) that `lock` covers.
+    locked: HashSet<ObjectId>,
     p_annots: HashSet<ObjectId>,
     f_annots: HashSet<ObjectId>,
     pages: HashSet<ObjectId>,
@@ -118,13 +127,19 @@ struct Compare<'a> {
     fields_arrays: HashSet<ObjectId>,
 }
 
-/// Compares the signed revision `prefix` with the whole file `full`.
-pub fn compare(prefix: &Document, full: &Document) -> Changes {
-    let p_nodes = field_tree(prefix)
+/// Compares the signed revision `prefix` with the whole file `full`. `lock`: what the signature locks,
+/// read from the signed revision (a later one may say something looser).
+pub fn compare(prefix: &Document, full: &Document, lock: &Restriction) -> Changes {
+    let (p_tree, f_tree) = (field_tree(prefix), field_tree(full));
+    let mut locked = covered_nodes(prefix, &p_tree, lock);
+    locked.extend(covered_nodes(full, &f_tree, lock));
+    let p_nodes = p_tree
+        .nodes
         .into_iter()
         .map(|n| (n.id, n))
         .collect::<HashMap<_, _>>();
-    let f_nodes = field_tree(full)
+    let f_nodes = f_tree
+        .nodes
         .into_iter()
         .map(|n| (n.id, n))
         .collect::<HashMap<_, _>>();
@@ -132,6 +147,8 @@ pub fn compare(prefix: &Document, full: &Document) -> Changes {
         p: prefix,
         f: full,
         out: Changes::default(),
+        lock,
+        locked,
         claimed: HashSet::new(),
         p_annots: annotation_ids(prefix),
         f_annots: annotation_ids(full),
@@ -533,6 +550,14 @@ impl Compare<'_> {
         };
         let kind = if let Some(node) = self.f_nodes.get(&id) {
             if node.signature_field {
+                if self.locked.contains(&id) && !self.is_free_time_stamp(node) {
+                    let name = node.name.clone();
+                    self.out.bump(ChangeKind::LockedField, || {
+                        format!("a signature field with the locked name {name} was added")
+                    });
+                    self.claim(&object);
+                    return;
+                }
                 if self.is_time_stamp(node) {
                     ChangeKind::TimeStamp
                 } else {
@@ -580,6 +605,17 @@ impl Compare<'_> {
         })
     }
 
+    /// A document time stamp in a new field is allowed whatever is locked, as long as the field is
+    /// nothing else: no fields below it, a name no field had and no `Include` lists.
+    fn is_free_time_stamp(&self, node: &FieldNode) -> bool {
+        let real = node.value.as_ref().and_then(|v| dict(self.f, v));
+        real.is_some_and(
+            |d| matches!(d.get(b"SubFilter"), Ok(Object::Name(n)) if n == b"ETSI.RFC3161"),
+        ) && !node.has_field_kids
+            && !self.lock.names(&node.name)
+            && !self.p_nodes.values().any(|n| n.name == node.name)
+    }
+
     fn field_changed(&mut self, id: ObjectId, old: &Object, new: &Object) {
         let (Object::Dictionary(old), Object::Dictionary(new_dict)) = (old, new) else {
             self.out
@@ -603,6 +639,10 @@ impl Compare<'_> {
         } else if !only_field_keys {
             self.out.bump(ChangeKind::Other, || {
                 format!("the field {name} changed ({})", keys.join(", "))
+            });
+        } else if self.locked.contains(&id) {
+            self.out.bump(ChangeKind::LockedField, || {
+                format!("the locked field {name} was changed ({})", keys.join(", "))
             });
         } else if node.signature_field {
             let kind = if self.is_time_stamp(&node) {

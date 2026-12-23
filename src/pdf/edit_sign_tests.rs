@@ -11,18 +11,19 @@ use super::sign::*;
 use super::sign_look::Look;
 use super::tests::{document, encrypted, modern, saved};
 use super::*;
+use crate::pdf::field_lock::Blocked;
 use crate::pdf::picture::EncodedImage;
 use crate::pdf::signature::{self, Content, SigEntry};
 use crate::pdf::text::TextRect;
 
-struct Fake {
+pub(super) struct Fake {
     reserve: usize,
     /// How many bytes it returns; 34 (a digest in a sequence) when `None`.
     size: Option<usize>,
 }
 
 impl Fake {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             reserve: 512,
             size: None,
@@ -57,7 +58,7 @@ impl Signer for Fake {
     }
 }
 
-fn spec(target: Target) -> SignSpec {
+pub(super) fn spec(target: Target) -> SignSpec {
     SignSpec {
         target,
         name: "Ing. Ján Čťľňôžšď".into(),
@@ -70,7 +71,7 @@ fn spec(target: Target) -> SignSpec {
     }
 }
 
-fn visible() -> Target {
+pub(super) fn visible() -> Target {
     Target::New {
         page: 0,
         rect: Some(TextRect {
@@ -82,12 +83,12 @@ fn visible() -> Target {
     }
 }
 
-fn sign(bytes: &[u8], spec: &SignSpec) -> Result<Vec<u8>, SignError> {
+pub(super) fn sign(bytes: &[u8], spec: &SignSpec) -> Result<Vec<u8>, SignError> {
     let signer = Fake::new();
     seal(prepare(bytes, spec, signer.reserve())?, &signer)
 }
 
-fn entries(bytes: &[u8]) -> Vec<SigEntry> {
+pub(super) fn entries(bytes: &[u8]) -> Vec<SigEntry> {
     signature::scan(bytes, None).unwrap().entries
 }
 
@@ -114,7 +115,7 @@ fn first_page(doc: &Document) -> ObjectId {
 }
 
 /// A one page file with the form entries built by `build` before it is written.
-fn with(build: impl FnOnce(&mut Document, ObjectId, ObjectId)) -> Vec<u8> {
+pub(super) fn with(build: impl FnOnce(&mut Document, ObjectId, ObjectId)) -> Vec<u8> {
     let mut doc = document(1, 0);
     let page = first_page(&doc);
     let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
@@ -715,7 +716,10 @@ fn a_field_that_inherits_a_value_or_is_locked_is_not_signed() {
             .unwrap()
             .set("AcroForm", dictionary! { "Fields" => fields });
     });
-    assert_eq!(sign(&locked, &spec(visible())), Err(SignError::Locked));
+    assert_eq!(
+        sign(&locked, &spec(visible())),
+        Err(SignError::Locked(Blocked::NewField { by: "first".into() }))
+    );
 }
 
 /// A form with the field `p` and its kid widget `k`, or a signed field locking by FieldMDP.
@@ -762,7 +766,10 @@ fn a_field_mdp_of_an_earlier_signature_is_refused() {
             .unwrap()
             .set("AcroForm", dictionary! { "Fields" => fields });
     });
-    assert_eq!(sign(&base, &spec(visible())), Err(SignError::Locked));
+    assert_eq!(
+        sign(&base, &spec(visible())),
+        Err(SignError::Locked(Blocked::NewField { by: "first".into() }))
+    );
 }
 
 #[test]

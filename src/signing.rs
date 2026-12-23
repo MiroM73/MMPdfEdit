@@ -327,6 +327,36 @@ mod tests {
         signed(&once, &request(true), &second, "Second".into()).unwrap();
     }
 
+    /// Two people sign one form, each with a field that locks a part of it (#188): the first
+    /// signature passes the check of the second, and the locked signature field is refused.
+    #[test]
+    fn two_people_sign_a_form_with_locks() {
+        use crate::pdf::edit::sign::places;
+        let form = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/signatures/signed_locked_one.pdf"),
+        )
+        .unwrap();
+        let signer = test_signer("Second", Kind::Ecdsa);
+        let mut request = request(true);
+        request.place = Target::Field(places(&form).unwrap().fields[0].id);
+        let (out, _) = signed(&form, &request, &signer, "Second".into()).unwrap();
+        let report = sigverify::verify_bytes(&out, None).unwrap();
+        assert_eq!(report.signatures[0].later, Later::Allowed);
+        assert!(report.signatures[1].covers_whole_file);
+        assert!(report.signatures[1].lock.covers("note"));
+        // A result in which a locked field changed is not written.
+        let forged = std::fs::read(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/signatures/attacks/40_locked_field_filled.pdf"),
+        )
+        .unwrap();
+        let refused = check(&form, &forged).unwrap_err();
+        assert!(
+            matches!(&refused, Failure::Check(why) if why.contains("First")),
+            "{refused:?}"
+        );
+    }
+
     /// Nothing the program does afterwards writes into a signed file: a session of it has nothing
     /// to save.
     #[test]

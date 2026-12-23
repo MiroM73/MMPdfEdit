@@ -26,6 +26,24 @@ a signature: nothing is verified when a file is opened.
   the open one.
 - Open parts of the check are in #173.
 
+## Signatures that lock form fields
+
+A signature can close form fields for good (issue #188): the `/Lock` of its field and the *FieldMDP* reference of the
+signature say which. That is how a form is signed by several people one after the other: each signature locks the part
+its signer filled in, the rest stays open for the next one.
+
+- The *Signatures* window (and *Copy Report*) has a line **Locks** for such a signature: all form fields, these fields
+  (with everything below them), or all except these; also the rule for the whole document that a PDF 2.0 file can add
+  (no changes / filling and signing / also comments), which holds from that signature on.
+- When a locked field was filled in or signed **after** the signature, or a signature field with a locked name was added,
+  the list of later changes says *changes of form fields this signature locks* with the names of the fields: such a change
+  is never allowed. What is locked is read from the signed part of the file, so a lock that was loosened later does not
+  count. A document time stamp in a new field stays allowed.
+- **Filling in** a locked field is refused ([forms](forms.md)), **signing** one too; both say which signature locks it.
+- Whatever cannot be worked out counts as **all fields locked**: a rule that is not complete or not known, a field name
+  that cannot be decoded for certain, a form whose fields cannot all be read, a lock that belongs to no signature of
+  the form. *All except* a group of fields does not open the fields inside the group: the standard does not say so.
+
 ## Removing an empty signature field
 
 A signature field that was added by mistake and never signed can be taken out (issue #187): in *Protect → Sign
@@ -33,7 +51,7 @@ Document…* choose it in the list of the place of the signature and press **Rem
 document like any other: *Undo* brings the field back, *Save* writes it, and the window reads the fields again.
 
 - Only a plain, empty field is offered (the message that it was removed appears once the change is done): an indirect object with `/FT /Sig`, without a value (own or inherited),
-  without `/Kids`, `/SV` or `/Lock`, not read-only, listed once by one page and once by the form. Anything else stays.
+  without `/Kids`, `/SV` or `/Lock` (such a field can be signed, but not removed), not read-only, listed once by one page and once by the form. Anything else stays.
 - **Signed fields are never touched.** A document with any signature, time stamp or certification (`/Perms`) offers
   nothing: taking a field out after signing is a change no signature allows.
 - The field goes out of the page (`/Annots`), of `/AcroForm /Fields` or the `/Kids` of its parent (a parent that is left
@@ -65,8 +83,14 @@ store (*Personal*). A smart card or token works too: Windows asks for its PIN, t
   trusted time stamps are not added.
 - The document has to be saved first, and the file on disk has to be the one that is open.
 - Encrypted documents, damaged files, documents certified with *no changes allowed* and signature fields that
-  prescribe their own rules (`/SV`, `/Lock`) or are read-only are refused. So are documents where an earlier signature
-  locks fields, files whose pages programs would count differently, and a signature that would break an earlier one.
+  prescribe how they are to be signed (`/SV`) or are read-only are refused. So are files whose pages programs would count
+  differently, and a signature that would break an earlier one.
+- **Fields an earlier signature locks** (above) stay in the list of the window; when one is chosen the window says which
+  signature locks it and *Sign…* is off. A **new** signature field cannot be added when an earlier signature locks
+  all fields or all except some; it can when only named fields are locked. After a signature that allows no further
+  changes nothing can be signed.
+- **A signature field with a lock of its own** can be signed: the window lists what your signature will lock, and the
+  signature carries the same rule. A lock that is not understood, or that stands above the field, is refused.
 - Before signing a field that shows nowhere (hidden, on no page, or of no size) with *Visible on the page* chosen, the
   window warns; the field can be signed all the same.
 - The form's `/NeedAppearances` flag is left as the file has it: removing it could blank other fields.

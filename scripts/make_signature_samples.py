@@ -7,6 +7,10 @@ tests/signatures/signer.der, so the trusted-chain test can put it into an in-mem
 Nothing here touches a certificate store of the system, and no key of a real identity is used.
 
 Usage: python scripts/make_signature_samples.py [output folder]
+       python scripts/make_signature_samples.py --locks [output folder]
+
+`--locks` makes only the samples of a signature that locks form fields (#188), with a key of their own
+(tests/signatures/attacks/lock.der), and leaves all other files as they are.
 """
 
 import hashlib
@@ -15,7 +19,9 @@ import subprocess
 import sys
 import tempfile
 
-OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.join("tests", "signatures")
+LOCKS = "--locks" in sys.argv[1:]
+FOLDERS = [a for a in sys.argv[1:] if a != "--locks"]
+OUT = FOLDERS[0] if FOLDERS else os.path.join("tests", "signatures")
 SLOT = 8192  # bytes reserved for the CMS blob (hex: twice as many characters)
 WIDTH = 10
 
@@ -102,12 +108,12 @@ def base_pdf(sub_filter="adbe.pkcs7.detached", reason="Sample"):
     return pdf
 
 
-def sig_dict(sub_filter, reason):
+def sig_dict(sub_filter, reason, extra=""):
     return (
         "<</Type/Sig/Filter/Adobe.PPKLite/SubFilter/%s"
         "/ByteRange[0 %s %s %s]/Contents<%s>"
         "/Name(MM PdfEdit test signer)/Reason(%s)/Location(Bratislava)"
-        "/M(D:20261218120000+01'00')>>"
+        "/M(D:20261218120000+01'00')%s>>"
         % (
             sub_filter,
             " " * WIDTH,
@@ -115,6 +121,7 @@ def sig_dict(sub_filter, reason):
             " " * WIDTH,
             "0" * (SLOT * 2),
             reason,
+            extra,
         )
     )
 
@@ -231,8 +238,129 @@ def encrypted_pdf():
     return pdf.data
 
 
+# --- a signature that locks form fields (#188) ---------------------------------------------------
+
+LOCK = "/Action/Include/Fields[(total)(group.sum)]"
+
+
+def text_field(name, value, look, rect, parent=""):
+    return (
+        "<</Type/Annot/Subtype/Widget/FT/Tx/T(%s)%s%s/DA(/F1 12 Tf 0 g)/Rect[%s]/P 3 0 R/F 4"
+        "/AP<</N %d 0 R>>>>" % (name, "/V(%s)" % value if value else "", parent, rect, look)
+    )
+
+
+def look_of(pdf, num, text):
+    pdf.stream(
+        num,
+        "/Type/XObject/Subtype/Form/BBox[0 0 200 20]/Resources<</Font<</F1 5 0 R>>>>",
+        b"/Tx BMC BT /F1 12 Tf 2 5 Td (" + text.encode("latin-1") + b") Tj ET EMC",
+    )
+
+
+def signature_field(name, value, lock, rect):
+    return "<</Type/Annot/Subtype/Widget/FT/Sig/T(%s)%s%s/Rect[%s]/P 3 0 R/F 132>>" % (
+        name,
+        "/V %d 0 R" % value if value else "",
+        "/Lock<</Type/SigFieldLock%s>>" % lock if lock else "",
+        rect,
+    )
+
+
+GROUP = "<</FT/Tx/T(group)%s/Kids[10 0 R]>>"
+FIRST = "72 600 272 650"
+
+
+def lock_reference(lock):
+    return (
+        "/Reference[<</Type/SigRef/TransformMethod/FieldMDP/Data 1 0 R/DigestMethod/SHA256"
+        "/TransformParams<</Type/TransformParams%s/V/1.2>>>>]" % lock
+    )
+
+
+def locked_pdf():
+    """`First` signs and locks `total` and `group.sum` (its value is inherited from `group`);
+    `note` and the signature field `Second` stay free."""
+    pdf = Pdf()
+    pdf.obj(1, "<</Type/Catalog/Pages 2 0 R/AcroForm 6 0 R>>")
+    pdf.obj(2, "<</Type/Pages/Kids[3 0 R]/Count 1>>")
+    pdf.obj(
+        3,
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R"
+        "/Resources<</Font<</F1 5 0 R>>>>/Annots[7 0 R 9 0 R 10 0 R 12 0 R 13 0 R]>>",
+    )
+    pdf.stream(4, "", b"BT /F1 24 Tf 72 740 Td (Form with locked fields) Tj ET")
+    pdf.obj(5, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>")
+    pdf.obj(6, "<</Fields[7 0 R 9 0 R 11 0 R 12 0 R 13 0 R]/SigFlags 3"
+               "/DR<</Font<</F1 5 0 R>>>>/DA(/F1 12 Tf 0 g)>>")
+    pdf.obj(7, signature_field("First", 8, LOCK, FIRST))
+    pdf.obj(8, sig_dict("ETSI.CAdES.detached", "Locks", lock_reference(LOCK)))
+    pdf.obj(9, text_field("total", "100", 14, "72 500 272 520"))
+    pdf.obj(10, text_field("sum", "", 15, "72 460 272 480", "/Parent 11 0 R"))
+    pdf.obj(11, GROUP % "/V(200)")
+    pdf.obj(12, text_field("note", "", 16, "72 420 272 440"))
+    pdf.obj(13, signature_field("Second", 0, "/Action/Include/Fields[(note)]", "300 600 500 650"))
+    look_of(pdf, 14, "100")
+    look_of(pdf, 15, "200")
+    look_of(pdf, 16, "")
+    pdf.finish(1, 17)
+    return pdf.data
+
+
+def locks(write, sign):
+    """The samples of #188: a form two people sign, and the forgeries after the first signature."""
+    one = fill(locked_pdf(), sign)
+    write("signed_locked_one.pdf", one)
+
+    def later(name, change, size=17):
+        pdf = Pdf()
+        pdf.data = one
+        pdf.last_xref = int(one[one.rindex(b"startxref") :].split()[1])
+        change(pdf)
+        pdf.finish(1, size)
+        if name:
+            write(name, pdf.data)
+        return pdf.data
+
+    # Another appearance object: the locked field is changed and nothing else.
+    def filled(pdf):
+        pdf.obj(9, text_field("total", "9999", 17, "72 500 272 520"))
+        look_of(pdf, 17, "9999")
+
+    def through_parent(pdf):
+        pdf.obj(11, GROUP % "/V(9999)")
+
+    def loosened(pdf):
+        filled(pdf)
+        pdf.obj(7, signature_field("First", 8, "/Action/Include/Fields[(nothing)]", FIRST))
+
+    def removed(pdf):
+        filled(pdf)
+        pdf.obj(7, signature_field("First", 8, "", FIRST))
+
+    def renamed(pdf):
+        pdf.obj(9, text_field("other", "9999", 17, "72 500 272 520"))
+        look_of(pdf, 17, "9999")
+
+    later("attacks/40_locked_field_filled.pdf", filled, 18)
+    later("attacks/41_locked_value_through_parent.pdf", through_parent)
+    later("attacks/42_lock_loosened.pdf", loosened, 18)
+    later("attacks/43_lock_removed.pdf", removed, 18)
+    later("attacks/44_field_renamed_out_of_lock.pdf", renamed, 18)
+
+    # The second person fills in what is free and signs it.
+    def second(pdf):
+        pdf.obj(12, text_field("note", "agreed", 17, "72 420 272 440"))
+        look_of(pdf, 17, "agreed")
+        rule = "/Action/Include/Fields[(note)]"
+        pdf.obj(13, signature_field("Second", 18, rule, "300 600 500 650"))
+        pdf.obj(18, sig_dict("ETSI.CAdES.detached", "Second", lock_reference(rule)))
+
+    write("signed_locked_two.pdf", fill(later("", second, 19), sign, start=len(one)))
+
+
 def main():
-    os.makedirs(OUT, exist_ok=True)
+    os.makedirs(os.path.join(OUT, "attacks"), exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="mmpdfedit-sig-")
     key, cert = os.path.join(tmp, "key.pem"), os.path.join(tmp, "cert.pem")
     run(
@@ -241,7 +369,8 @@ def main():
         "-subj", "/CN=MM PdfEdit Test Signer/O=MM PdfEdit tests (not a real identity)",
         "-addext", "keyUsage=digitalSignature,nonRepudiation",
     )
-    run("openssl", "x509", "-in", cert, "-outform", "DER", "-out", os.path.join(OUT, "signer.der"))
+    der = os.path.join("attacks", "lock.der") if LOCKS else "signer.der"
+    run("openssl", "x509", "-in", cert, "-outform", "DER", "-out", os.path.join(OUT, der))
 
     def cms(md, detached=True):
         def sign(data):
@@ -261,6 +390,11 @@ def main():
     def write(name, data):
         with open(os.path.join(OUT, name), "wb") as f:
             f.write(data)
+
+    if LOCKS:
+        locks(write, cms("sha256"))
+        print("samples of locked fields written to", OUT)
+        return
 
     # 1. One detached SHA-256 signature, self-signed.
     one = fill(base_pdf().data, cms("sha256"))

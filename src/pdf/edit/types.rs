@@ -101,7 +101,7 @@ pub enum EditError {
     FieldName(String),
 }
 
-/// Why the fields of a document cannot be created, changed or deleted (#122).
+/// Why the fields of a document cannot be created, changed or deleted (#122), or filled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FormLock {
     /// A signature or a certification, which such a change would break.
@@ -110,6 +110,8 @@ pub enum FormLock {
     Xfa,
     /// The tree of the fields is not understood.
     Damaged,
+    /// A signature locks the field: it cannot be filled either (#188).
+    Field,
 }
 
 impl fmt::Display for EditError {
@@ -159,6 +161,7 @@ impl fmt::Display for EditError {
             Self::FormLocked(FormLock::Signed) => f.write_str("the document is signed"),
             Self::FormLocked(FormLock::Xfa) => f.write_str("the document has an XFA form"),
             Self::FormLocked(FormLock::Damaged) => f.write_str("the form is damaged"),
+            Self::FormLocked(FormLock::Field) => f.write_str("a signature locks the field"),
             Self::FieldName(name) => write!(f, "the field name \"{name}\" cannot be used"),
         }
     }

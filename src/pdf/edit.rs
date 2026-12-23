@@ -117,6 +117,7 @@ pub use sanitize::survey;
 pub use sanitize::{Found, Item, Items, sanitize, survey_until};
 use scan::{Scanner, scan};
 pub use security::{NewSecurity, Security, SecurityChange};
+pub(in crate::pdf) use sigfield::has_signature;
 pub use split::{
     Part, PlanError, SplitBy, Splitter, clean_stem, every, part_names, ranges, unique_pdf_names,
 };
@@ -574,6 +575,12 @@ impl EditSession {
             };
             self.check_design(entry, key, field)?;
         }
+        // A field that a signature locks keeps its value (#188), whoever asks.
+        if after != original
+            && matches!(&original, Some(Annot::Field(was)) if was.design.locked.is_some())
+        {
+            return Err(EditError::FormLocked(FormLock::Field));
+        }
         // An undo comes back with the place of a shown page; the field is the one of the file.
         if let (Some(Annot::EmptySignature(now)), Some(Annot::EmptySignature(was))) =
             (after.as_ref(), original.as_ref())
@@ -946,6 +953,10 @@ mod hidden_leak_tests;
 #[cfg(test)]
 #[path = "edit_sign_tests.rs"]
 mod sign_tests;
+
+#[cfg(test)]
+#[path = "edit_lock_tests.rs"]
+mod lock_tests;
 
 #[cfg(test)]
 #[path = "edit_sigfield_tests.rs"]

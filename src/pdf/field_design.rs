@@ -8,6 +8,7 @@ use lopdf::{Dictionary, Document, Object, dictionary};
 
 use crate::pdf::annot::{Access, Field, FieldKind};
 use crate::pdf::edit_parse::{self as parse, get, number};
+use crate::pdf::field_lock::Blocked;
 use crate::pdf::form;
 
 /// The font family other programs draw the value with: the name of the font in `/DA`.
@@ -81,6 +82,9 @@ pub struct FieldDesign {
     pub action: ButtonAction,
     /// The value in the file is of a kind the program cannot show (a stream): it is not filled.
     pub foreign_value: bool,
+    /// A signature of the file locks the field (#188): it is not filled. Set by the scan of a
+    /// document, never written.
+    pub locked: Option<Blocked>,
 }
 
 impl Default for FieldDesign {
@@ -98,6 +102,7 @@ impl Default for FieldDesign {
             caption: String::new(),
             action: ButtonAction::None,
             foreign_value: false,
+            locked: None,
         }
     }
 }
@@ -121,6 +126,7 @@ impl Field {
     pub fn access(&self) -> Access {
         if self.design.read_only
             || self.design.foreign_value
+            || self.design.locked.is_some()
             || matches!(self.kind, FieldKind::Button)
         {
             Access::View
@@ -231,6 +237,7 @@ pub fn read(doc: &Document, dict: &Dictionary, chain: &[&Dictionary], flags: i64
             .unwrap_or_default(),
         action: action(doc, dict),
         foreign_value: false,
+        locked: None,
     }
 }
 

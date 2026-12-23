@@ -97,6 +97,8 @@ fn the_wanted_field_is_chosen_once_or_reported_missing() {
         name: format!("f{number}"),
         page: Some(0),
         unseen: None,
+        locked: None,
+        lock: Default::default(),
     };
     let fields = [listed(4), listed(7)];
     let mut wanted = Some((7, 0));

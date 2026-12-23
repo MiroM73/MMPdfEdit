@@ -9,11 +9,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use lopdf::ObjectId;
 
+use crate::app::lock_text::{blocked_text, lock_text};
 use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::*;
 use crate::config::SignSettings;
 use crate::editing::Phase as Session;
-use crate::pdf::edit::sign::{EmptyField, SignError, Target, empty_fields};
+use crate::pdf::edit::sign::{EmptyField, Places, SignError, Target, places};
+use crate::pdf::field_lock::Blocked;
 use crate::pdf::protocol::CancelToken;
 use crate::pdf::signature::{self, Content};
 use crate::signing::{self, CertEntry, Done, Failure};
@@ -27,8 +29,20 @@ use form::{certificate_list, place_ui, texts_ui};
 struct Found {
     certs: Vec<CertEntry>,
     fields: Vec<EmptyField>,
+    /// Why an earlier signature does not let a new field be added (#188).
+    new_locked: Option<Blocked>,
     /// The document has a signature already (no certification then).
     signed: bool,
+}
+
+impl Found {
+    /// Why the chosen place (`None`: a new signature) cannot be signed.
+    fn locked(&self, field: Option<usize>) -> Option<&Blocked> {
+        match field {
+            Some(i) => self.fields.get(i)?.locked.as_ref(),
+            None => self.new_locked.as_ref(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -170,7 +184,7 @@ fn failure_text(failure: &Failure) -> String {
             SignError::FieldSigned => t!("sign.err.field_signed"),
             SignError::FieldConstraints => t!("sign.err.field_constraints"),
             SignError::TooSmall { .. } => t!("sign.err.too_small"),
-            SignError::Locked => t!("sign.err.locked"),
+            SignError::Locked(why) => t!("sign.err.locked", why = blocked_text(why)),
             SignError::PageTree => t!("sign.err.page_tree"),
             SignError::Cancelled => String::new(),
             SignError::TooLarge => t!("sign.err.too_large"),
@@ -535,7 +549,7 @@ fn start_reading(
                     return Err(t!("sign.err.encrypted"));
                 }
                 let bytes = snapshot.bytes().map_err(|e| e.to_string())?;
-                let fields = empty_fields(&bytes).map_err(fail)?;
+                let Places { fields, new_locked } = places(&bytes).map_err(fail)?;
                 let loaded = signature::load(&bytes, None);
                 let signed = loaded.is_ok_and(|l| {
                     let s = signature::scan_document(&l.doc, &bytes, l.damaged);
@@ -545,6 +559,7 @@ fn start_reading(
                 Ok(Found {
                     certs,
                     fields,
+                    new_locked,
                     signed,
                 })
             };
@@ -599,12 +614,17 @@ fn sign_ui(
             });
         });
     dlg.field = field;
+    let locked = found.locked(field);
     ui.separator();
     if subject.unsaved {
         ui.colored_label(ui.visuals().warn_fg_color, t!("sign.unsaved"));
     }
     if let Some(e) = &dlg.error {
         ui.colored_label(ui.visuals().error_fg_color, e);
+    }
+    if let Some(why) = locked {
+        let why = egui::RichText::new(blocked_text(why)).color(ui.visuals().error_fg_color);
+        ui.add(egui::Label::new(why).wrap());
     }
     let chosen = found
         .certs
@@ -620,7 +640,7 @@ fn sign_ui(
             }
             return;
         }
-        let ready = chosen && placed && !subject.unsaved;
+        let ready = chosen && placed && locked.is_none() && !subject.unsaved;
         if ui
             .add_enabled(ready, egui::Button::new(t!("sign.sign")))
             .clicked()

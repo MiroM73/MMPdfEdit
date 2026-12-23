@@ -444,6 +444,24 @@ pub(in crate::app) fn layer(
                 }
                 continue;
             }
+            if look.enabled
+                && let Some(blocked) = &field.design.locked
+            {
+                // Locked by a signature (#188): the reason as a tip, and in the status line on a click.
+                let id = field_id(ui, doc.id, look.slot, key);
+                let response = ui.interact(screen, id, egui::Sense::CLICK);
+                if response.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::NotAllowed);
+                }
+                let text = || crate::app::lock_text::blocked_text(blocked);
+                if look.focused && response.clicked() {
+                    doc.locked_field = Some(blocked.clone());
+                }
+                response.on_hover_ui(|ui| {
+                    ui.label(text());
+                });
+                continue;
+            }
             if !look.enabled || access != Access::Full {
                 continue;
             }

@@ -23,6 +23,7 @@ pub(in crate::app) fn message(error: &EditError) -> String {
         EditError::FormLocked(FormLock::Signed) => t!("edit.error.form_signed"),
         EditError::FormLocked(FormLock::Xfa) => t!("edit.error.form_xfa"),
         EditError::FormLocked(FormLock::Damaged) => t!("edit.error.form_damaged"),
+        EditError::FormLocked(FormLock::Field) => t!("edit.error.form_locked"),
         EditError::FieldName(name) => t!("edit.error.field_name", name = name),
         other => t!("edit.error.other", error = other),
     }

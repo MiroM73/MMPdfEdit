@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use lopdf::ObjectId;
 
+use crate::app::lock_text::lock_text;
 use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::*;
 use crate::pdf::edit::Stamp;
@@ -368,6 +369,7 @@ fn kind_text(kind: ChangeKind, count: usize) -> String {
         ChangeKind::FormFill => "signatures.kind.form",
         ChangeKind::Comment => "signatures.kind.comment",
         ChangeKind::Metadata => "signatures.kind.metadata",
+        ChangeKind::LockedField => "signatures.kind.locked",
         ChangeKind::Other => "signatures.kind.other",
     };
     t!(key, count = count)
@@ -439,15 +441,19 @@ fn lines(sig: &SigReport) -> Vec<(String, String)> {
         };
         let which = if sig.certifying {
             t!("signatures.certifying")
+        } else if sig.lock.p == Some(level) {
+            t!("signatures.restricted_lock")
         } else {
             t!("signatures.restricted")
         };
         add(&t!("signatures.docmdp"), format!("{which}: {}", t!(key)));
     }
+    add(&t!("signatures.locks"), lock_text(&sig.lock));
     if !matches!(sig.later, Later::Nothing | Later::NotExamined) {
+        let locked = sig.changes.counts.contains_key(&ChangeKind::LockedField);
         let verdict = t!(match sig.later {
             Later::Allowed => "signatures.later.found",
-            Later::NotAllowed if sig.docmdp.is_some() => "signatures.later.not_allowed",
+            Later::NotAllowed if sig.docmdp.is_some() || locked => "signatures.later.not_allowed",
             Later::NotAllowed => "signatures.later.found",
             _ => "signatures.later.nothing_found",
         });

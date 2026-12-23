@@ -15,6 +15,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::pdf::edit::{Stamp, file_stamp};
+use crate::pdf::field_lock::{DocumentLocks, Restriction};
 use crate::pdf::signature::{
     self, Content, Located, ScanError, SigEntry, Structure, Unsupported, pdf_date_to_unix,
 };
@@ -244,6 +245,8 @@ pub struct SigReport {
     pub date: Option<String>,
     pub docmdp: Option<u8>,
     pub certifying: bool,
+    /// What the signature locks (#188), as the signed revision says it when it can be read.
+    pub lock: Restriction,
     pub state: State,
     /// Reasons of a bad state first, then remarks.
     pub notes: Vec<Note>,
@@ -342,7 +345,8 @@ fn tighter(a: Option<u8>, b: Option<u8>) -> Option<u8> {
 }
 
 fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
-    let docmdp = tighter(entry.docmdp, ctx.doc_mdp);
+    // `/P` of the lock holds after this signature only, not for the others.
+    let docmdp = tighter(tighter(entry.docmdp, ctx.doc_mdp), entry.lock.p);
     let mut report = SigReport {
         field: entry.field.clone(),
         field_id: entry.field_id,
@@ -354,6 +358,7 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
         date: entry.date.clone(),
         docmdp,
         certifying: entry.certifying,
+        lock: entry.lock.clone(),
         state: State::NotSigned,
         notes: Vec::new(),
         signer: None,
@@ -391,7 +396,7 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
         Content::Cms(located) => {
             report.covers_whole_file = located.covers_whole_file;
             report.bytes_after = located.bytes_after;
-            let (later, changes, notes) = later_changes(entry, located, docmdp, ctx);
+            let (later, changes, notes) = later_changes(entry, located, &mut report, ctx);
             facts.later = later;
             report.changes = changes;
             if notes.contains(&Note::Structure(Structure::NotInSignedRevision)) {
@@ -420,11 +425,12 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
     report
 }
 
-/// What came after the signed range of `entry`.
+/// What came after the signed range of `entry`. The rules of the signature (its lock, `/P`) are read
+/// from the signed revision and put into `report`: the later part could say something looser.
 fn later_changes(
     entry: &SigEntry,
     located: &Located,
-    docmdp: Option<u8>,
+    report: &mut SigReport,
     ctx: &mut Context,
 ) -> (Later, Changes, Vec<Note>) {
     let none = Changes::default();
@@ -470,7 +476,15 @@ fn later_changes(
             vec![Note::Structure(Structure::NotInSignedRevision)],
         );
     }
-    let changes = signature_diff::compare(&revision.doc, ctx.full);
+    // A signature that no field of the signed revision holds: what it locks is not known.
+    let lock = entry
+        .dict_id
+        .and_then(|id| DocumentLocks::read(&revision.doc).of_signature(id))
+        .unwrap_or_else(Restriction::unclear);
+    let docmdp = tighter(report.docmdp, lock.p);
+    let changes = signature_diff::compare(&revision.doc, ctx.full, &lock);
+    report.lock = lock;
+    report.docmdp = docmdp;
     let later = if changes.is_empty() {
         Later::NoChangeFound
     } else if changes.all_allowed(docmdp) {

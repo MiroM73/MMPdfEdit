@@ -7,8 +7,9 @@
 //! hashes through the signer and puts the CMS into the gap. The update ends the file: nothing is
 //! written after it, so the second range reaches the last byte.
 //!
-//! Fail closed: an encrypted, damaged or certified file, a field with `/SV` or `/Lock` and a CMS
-//! that does not fit are errors; nothing is cut or guessed.
+//! Fail closed: an encrypted, damaged or certified file, a field with `/SV`, a field an earlier
+//! signature locks (#188, `field_lock.rs`) and a CMS that does not fit are errors; nothing is cut or
+//! guessed.
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::time::SystemTime;
@@ -21,6 +22,7 @@ use super::types::read_document;
 use super::write::{pdf_date, utf16};
 use crate::pdf::annot::Rotation;
 use crate::pdf::edit_parse::{page_geometry, rectangle};
+use crate::pdf::field_lock::{self, Blocked, DocumentLocks, FieldLock, Restriction};
 use crate::pdf::signature::{Content, scan_document};
 use crate::pdf::text::TextRect;
 
@@ -50,10 +52,11 @@ pub enum SignError {
     NoSuchField,
     /// The field has a value already.
     FieldSigned,
-    /// The field has seed values (`/SV`) or locks other fields (`/Lock`), which would have to be honoured.
+    /// The field has seed values (`/SV`), which would have to be honoured, a `/Lock` that is not
+    /// understood or that a node above it has, or it is read-only.
     FieldConstraints,
-    /// An earlier signature locks fields (`/Lock`, FieldMDP): what it forbids is not worked out.
-    Locked,
+    /// An earlier signature forbids it (`/Lock`, FieldMDP).
+    Locked(Blocked),
     /// Programs disagree on what the pages of the file are, so a signature could land elsewhere.
     PageTree,
     /// The CMS does not fit the space that was reserved.
@@ -122,6 +125,10 @@ pub struct EmptyField {
     pub page: Option<usize>,
     /// Why a signature in this field would not be seen; it can be signed all the same.
     pub unseen: Option<Unseen>,
+    /// An earlier signature locks it: it cannot be signed.
+    pub locked: Option<Blocked>,
+    /// What its own `/Lock` locks once it is signed.
+    pub lock: Restriction,
 }
 
 /// Why nothing of a signature field shows (#190).
@@ -211,7 +218,8 @@ pub(super) fn fields(doc: &lopdf::Document) -> Vec<(Option<ObjectId>, String)> {
             if !name.is_empty() {
                 name.push('.');
             }
-            name.push_str(&String::from_utf8_lossy(t));
+            // Decoded as `signature::field_tree` does it.
+            name.push_str(&super::label_text(t));
             out.push((object.as_reference().ok(), name.clone()));
         }
         if let Ok(Object::Array(kids)) =
@@ -255,12 +263,12 @@ fn array_of(doc: &lopdf::Document, object: &Object) -> Option<(Option<ObjectId>,
     }
 }
 
-/// A unique `/T` for a new field.
-fn free_name(doc: &lopdf::Document) -> String {
+/// A unique `/T` for a new field, one that no signature locks.
+fn free_name(doc: &lopdf::Document, locks: &DocumentLocks) -> String {
     let taken: HashSet<String> = fields(doc).into_iter().map(|f| f.1).collect();
     (1..)
         .map(|n| format!("Signature{n}"))
-        .find(|n| !taken.contains(n))
+        .find(|n| !taken.contains(n) && locks.allows_name(n))
         .unwrap_or_default()
 }
 
@@ -284,9 +292,14 @@ pub(super) fn field_type(doc: &lopdf::Document, dict: &Dictionary) -> Option<Vec
     None
 }
 
-/// Checks that an existing field may be signed: an empty signature field without constraints.
-/// (Removing an empty field (#187) asks for exactly this.)
-pub(super) fn check_field(doc: &lopdf::Document, id: ObjectId) -> Result<Dictionary, SignError> {
+/// Checks that an existing field may be signed: an empty signature field whose only rule is a `/Lock`
+/// of its own that is understood. Removing an empty field (#187) takes none with a `/Lock`
+/// (`own_lock` false).
+fn check_field(
+    doc: &lopdf::Document,
+    id: ObjectId,
+    own_lock: bool,
+) -> Result<Dictionary, SignError> {
     let dict = doc.get_dictionary(id).map_err(|_| SignError::NoSuchField)?;
     let kind = field_type(doc, dict);
     if kind.as_deref() != Some(b"Sig")
@@ -296,12 +309,12 @@ pub(super) fn check_field(doc: &lopdf::Document, id: ObjectId) -> Result<Diction
     }
     let mut flags = None;
     let mut at = Some(dict);
-    for _ in 0..16 {
+    for depth in 0..16 {
         let Some(d) = at else { break };
         if d.get(b"V").is_ok_and(|v| !v.is_null()) {
             return Err(SignError::FieldSigned);
         }
-        if d.has(b"SV") || d.has(b"Lock") {
+        if d.has(b"SV") || (d.has(b"Lock") && !(own_lock && depth == 0)) {
             return Err(SignError::FieldConstraints);
         }
         flags = flags.or_else(|| d.get(b"Ff").and_then(Object::as_i64).ok());
@@ -310,6 +323,12 @@ pub(super) fn check_field(doc: &lopdf::Document, id: ObjectId) -> Result<Diction
             .ok()
             .and_then(|p| p.as_reference().ok())
             .and_then(|p| doc.get_dictionary(p).ok());
+    }
+    if field_lock::own_lock(doc, dict)
+        .locks
+        .contains(&FieldLock::Unclear)
+    {
+        return Err(SignError::FieldConstraints);
     }
     if dict.has(b"Kids") || flags.unwrap_or(0) & 1 != 0 {
         return Err(SignError::FieldConstraints);
@@ -366,52 +385,53 @@ fn pages_by_kids(doc: &lopdf::Document) -> Option<Vec<ObjectId>> {
     Some(out)
 }
 
-/// Whether a signed field locks fields, itself or by a FieldMDP reference of its signature.
-fn locks_fields(doc: &lopdf::Document) -> bool {
-    let is_field_mdp = |reference: &Object| {
-        doc.dereference(reference).is_ok_and(|(_, r)| {
-            r.as_dict()
-                .and_then(|r| r.get(b"TransformMethod"))
-                .and_then(Object::as_name)
-                .is_ok_and(|n| n == b"FieldMDP")
-        })
-    };
-    fields(doc).into_iter().any(|(id, _)| {
-        let Some(field) = id.and_then(|id| doc.get_dictionary(id).ok()) else {
-            return false;
-        };
-        let Ok((_, Object::Dictionary(value))) = field.get(b"V").and_then(|v| doc.dereference(v))
-        else {
-            return false;
-        };
-        field.has(b"Lock")
-            || value
-                .get(b"Reference")
-                .and_then(|r| doc.dereference(r))
-                .is_ok_and(|(_, r)| r.as_array().is_ok_and(|a| a.iter().any(is_field_mdp)))
+/// The empty signature fields of a document that may be signed (see [`prepare`]).
+#[cfg(test)]
+pub fn empty_fields(bytes: &[u8]) -> Result<Vec<EmptyField>, SignError> {
+    Ok(places(bytes)?.fields)
+}
+
+/// Where a document can be signed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Places {
+    /// The empty fields, also those an earlier signature locks (they say so).
+    pub fields: Vec<EmptyField>,
+    /// Why no new field can be added.
+    pub new_locked: Option<Blocked>,
+}
+
+pub fn places(bytes: &[u8]) -> Result<Places, SignError> {
+    let (doc, _) = read_document(bytes, None)?;
+    let locks = DocumentLocks::read(&doc);
+    let mut fields = empty_fields_in(&doc, true);
+    for field in &mut fields {
+        let dict = doc.get_dictionary(field.id).or_else(refuse)?;
+        field.locked = locks.field(Some(field.id), dict);
+        field.lock = field_lock::own_lock(&doc, dict);
+    }
+    Ok(Places {
+        fields,
+        new_locked: locks.new_field(),
     })
 }
 
-/// The empty signature fields of a document that may be signed (see [`prepare`]).
-pub fn empty_fields(bytes: &[u8]) -> Result<Vec<EmptyField>, SignError> {
-    let (doc, _) = read_document(bytes, None)?;
-    Ok(empty_fields_in(&doc))
-}
-
-/// The same for a document that is read already.
-pub(super) fn empty_fields_in(doc: &lopdf::Document) -> Vec<EmptyField> {
+/// The empty signature fields of a document that is read already; `own_lock`: also those with a
+/// `/Lock` (see [`check_field`]).
+pub(super) fn empty_fields_in(doc: &lopdf::Document, own_lock: bool) -> Vec<EmptyField> {
     let pages = annotation_pages(doc);
     fields(doc)
         .into_iter()
         .filter_map(|(id, name)| {
             let id = id?;
-            let dict = check_field(doc, id).ok()?;
+            let dict = check_field(doc, id, own_lock).ok()?;
             let page = pages.get(&id).copied();
             Some(EmptyField {
                 id,
                 name,
                 page,
                 unseen: unseen(doc, &dict, page),
+                locked: None,
+                lock: Restriction::default(),
             })
         })
         .collect()
@@ -434,9 +454,21 @@ pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared
     if scan.doc_mdp == Some(1) {
         return Err(SignError::Certified);
     }
-    if locks_fields(&doc) {
-        return Err(SignError::Locked);
-    }
+    // What the earlier signatures forbid (#188).
+    let locks = DocumentLocks::read(&doc);
+    let existing = match &spec.target {
+        Target::New { .. } => match locks.new_field() {
+            Some(blocked) => return Err(SignError::Locked(blocked)),
+            None => None,
+        },
+        Target::Field(id) => {
+            let field = check_field(&doc, *id, true)?;
+            match locks.field(Some(*id), &field) {
+                Some(blocked) => return Err(SignError::Locked(blocked)),
+                None => Some(field),
+            }
+        }
+    };
     if spec.certify.is_some()
         && (scan.doc_mdp.is_some() || scan.entries.iter().any(|e| e.content != Content::Unsigned))
     {
@@ -478,17 +510,24 @@ pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared
             sig.set(key, text(value));
         }
     }
+    let mut references = Vec::new();
     if let Some(p) = spec.certify {
         let params = dictionary! { "Type" => "TransformParams", "P" => i64::from(p), "V" => "1.2" };
-        sig.set(
-            "Reference",
-            vec![Object::Dictionary(dictionary! {
-                "Type" => "SigRef",
-                "TransformMethod" => "DocMDP",
-                "TransformParams" => params,
-                "DigestMethod" => "SHA256",
-            })],
-        );
+        references.push(Object::Dictionary(dictionary! {
+            "Type" => "SigRef",
+            "TransformMethod" => "DocMDP",
+            "TransformParams" => params,
+            "DigestMethod" => "SHA256",
+        }));
+    }
+    // What the field locks is said by the signature too. (`/P` of the lock stays in the field only.)
+    if let Some(field) = &existing {
+        let reference = field_lock::reference(&doc, field, root_id)
+            .map_err(|()| SignError::FieldConstraints)?;
+        references.extend(reference.map(Object::Dictionary));
+    }
+    if !references.is_empty() {
+        sig.set("Reference", references);
     }
     update.set_object(sig_id, sig);
 
@@ -511,7 +550,7 @@ pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared
                 "Type" => "Annot",
                 "Subtype" => "Widget",
                 "FT" => "Sig",
-                "T" => text(&free_name(&doc)),
+                "T" => text(&free_name(&doc, &locks)),
                 "Rect" => user.iter().map(|&v| Object::from(v)).collect::<Vec<_>>(),
                 "F" => 132,
                 "P" => page_id,
@@ -537,7 +576,7 @@ pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared
             update.set_object(page_id, page_dict);
         }
         Target::Field(id) => {
-            let mut field = check_field(&doc, *id)?;
+            let mut field = existing.ok_or(SignError::NoSuchField)?;
             field.set("V", sig_id);
             let rect = field.get(b"Rect").ok().and_then(|r| rectangle(&doc, r));
             if let (Some(r), Some(look)) = (rect, &spec.look) {

@@ -8,6 +8,7 @@ use lopdf::{Document, Object, ObjectId};
 use super::{AnnotKey, EditError, Entry, Meta, Page, Slot};
 use crate::pdf::annot::{Access, Annot, EmptySignature, PageGeometry};
 use crate::pdf::edit_parse as parse;
+use crate::pdf::field_lock::DocumentLocks;
 use crate::pdf::form;
 
 /// How many replies to replies are followed; more is a damaged file (or a cycle).
@@ -263,7 +264,34 @@ pub(super) fn scan(
         .collect();
     scanner.number_links(doc, &slot_of, pages.len());
     scanner.number_signatures(super::sigfield::find(doc, &pages, bytes));
-    Ok((pages, scanner.finish()))
+    let mut entries = scanner.finish();
+    lock_fields(doc, &mut entries);
+    Ok((pages, entries))
+}
+
+/// Marks the fields that the signatures of the file lock (#188): they can only be looked at. A
+/// document without a form field is not searched.
+fn lock_fields(doc: &Document, entries: &mut BTreeMap<AnnotKey, Entry>) {
+    if !entries
+        .values()
+        .any(|e| matches!(e.original, Some(Annot::Field(_))))
+    {
+        return;
+    }
+    let locks = DocumentLocks::read(doc);
+    for entry in entries.values_mut() {
+        let Some(slot) = &entry.slot else {
+            continue;
+        };
+        let Some(Annot::Field(field)) = &mut entry.original else {
+            continue;
+        };
+        if let Some(blocked) = locks.field(slot.id, &slot.dict) {
+            std::sync::Arc::make_mut(&mut field.design).locked = Some(blocked);
+            entry.access = field.access();
+            entry.current.clone_from(&entry.original);
+        }
+    }
 }
 
 /// Whether the page tabs through its widgets in the order of `/Annots` (`/Tabs /W` or `/A`, #122).

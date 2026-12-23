@@ -11,6 +11,7 @@ use std::collections::{HashMap, HashSet};
 use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId};
 
 use super::edit::label_text;
+use super::field_lock::{DocumentLocks, Restriction};
 
 /// How deep the field tree is followed and how many fields are visited (a damaged file can hold
 /// a cycle or millions of kids).
@@ -114,6 +115,8 @@ pub struct SigEntry {
     pub docmdp: Option<u8>,
     /// The signature is the certification the catalog names in `/Perms /DocMDP`.
     pub certifying: bool,
+    /// The fields the signature locks, and `/P` of its `/Lock` (#188), as the whole file says it.
+    pub lock: Restriction,
     pub content: Content,
 }
 
@@ -206,30 +209,71 @@ pub(super) struct FieldNode {
     pub signature_field: bool,
     /// The signature value (own or inherited), a reference or a direct dictionary.
     pub value: Option<Object>,
+    /// The node that has the value (itself or one above it).
+    pub value_holder: Option<ObjectId>,
     pub has_field_kids: bool,
 }
 
-/// All nodes of the field tree of `doc`, parents before kids.
-pub(super) fn field_tree(doc: &Document) -> Vec<FieldNode> {
-    let mut nodes = Vec::new();
-    let Some(form) = doc
-        .catalog()
-        .ok()
-        .and_then(|c| value(doc, c, b"AcroForm"))
-        .and_then(|o| dict(doc, o))
-    else {
-        return nodes;
+/// The field tree of a document.
+pub(super) struct FieldTree {
+    /// Parents before kids.
+    pub nodes: Vec<FieldNode>,
+    /// Everything of the tree is in `nodes`: no bound was hit, no node is written directly into an
+    /// array or is something else than a dictionary.
+    pub complete: bool,
+    /// A node is listed twice (or is its own parent): it is in `nodes` once, but its name and what
+    /// it inherits are open.
+    pub doubled: bool,
+}
+
+/// Reads the field tree of `doc`.
+pub(super) fn field_tree(doc: &Document) -> FieldTree {
+    let mut tree = FieldTree {
+        nodes: Vec::new(),
+        complete: true,
+        doubled: false,
     };
-    let Some(Object::Array(top)) = value(doc, form, b"Fields") else {
-        return nodes;
+    let Ok(catalog) = doc.catalog() else {
+        tree.complete = false;
+        return tree;
     };
+    let Some(form) = value(doc, catalog, b"AcroForm") else {
+        // (A reference that leads nowhere is an unreadable form.)
+        tree.complete = !catalog.get(b"AcroForm").is_ok_and(|o| !o.is_null());
+        return tree;
+    };
+    let Object::Dictionary(form) = form else {
+        tree.complete = false;
+        return tree;
+    };
+    let top = kids_of(doc, form, b"Fields", &mut tree.complete);
     let mut seen = HashSet::new();
-    for item in top {
-        if let Ok(id) = item.as_reference() {
-            visit(doc, id, None, "", None, None, 0, &mut seen, &mut nodes);
+    for id in top {
+        visit(doc, id, None, "", None, None, 0, &mut seen, &mut tree);
+    }
+    tree
+}
+
+/// The nodes an array of the tree names. An entry that is null or names no object is nothing;
+/// anything else that is no reference is a part that is not read.
+fn kids_of(doc: &Document, d: &Dictionary, key: &[u8], complete: &mut bool) -> Vec<ObjectId> {
+    let items = match value(doc, d, key) {
+        Some(Object::Array(items)) => items,
+        None if !d.get(key).is_ok_and(|o| !o.is_null()) => return Vec::new(),
+        _ => {
+            *complete = false;
+            return Vec::new();
+        }
+    };
+    let mut ids = Vec::new();
+    for item in items {
+        match item {
+            Object::Reference(id) => ids.push(*id),
+            Object::Null => {}
+            _ => *complete = false,
         }
     }
-    nodes
+    ids
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -239,15 +283,22 @@ fn visit(
     parent: Option<ObjectId>,
     parent_name: &str,
     inherited_ft: Option<bool>,
-    inherited_value: Option<&Object>,
+    inherited_value: Option<(&Object, ObjectId)>,
     depth: usize,
     seen: &mut HashSet<ObjectId>,
-    nodes: &mut Vec<FieldNode>,
+    tree: &mut FieldTree,
 ) {
-    if depth > MAX_DEPTH || nodes.len() >= MAX_NODES || !seen.insert(id) {
+    if !seen.insert(id) {
+        tree.doubled = true;
+        return;
+    }
+    if depth > MAX_DEPTH || tree.nodes.len() >= MAX_NODES {
+        tree.complete = false;
         return;
     }
     let Ok(d) = doc.get_dictionary(id) else {
+        let nothing = doc.objects.get(&id).is_none_or(Object::is_null);
+        tree.complete &= nothing;
         return;
     };
     let own_name = value(doc, d, b"T").and_then(text_of);
@@ -262,22 +313,20 @@ fn visit(
         None => inherited_ft,
     };
     let own_value = d.get(b"V").ok().filter(|o| !o.is_null());
-    let value_here = own_value.or(inherited_value);
-    let kids: Vec<ObjectId> = match value(doc, d, b"Kids") {
-        Some(Object::Array(kids)) => kids.iter().filter_map(|k| k.as_reference().ok()).collect(),
-        _ => Vec::new(),
-    };
+    let value_here = own_value.map(|v| (v, id)).or(inherited_value);
+    let kids = kids_of(doc, d, b"Kids", &mut tree.complete);
     let has_field_kids = kids.iter().any(|k| {
         doc.get_dictionary(*k)
             .is_ok_and(|kd| value(doc, kd, b"T").is_some())
     });
-    nodes.push(FieldNode {
+    tree.nodes.push(FieldNode {
         id,
         is_field,
         parent,
         name: name.clone(),
         signature_field: ft == Some(true),
-        value: value_here.cloned(),
+        value: value_here.map(|(v, _)| v.clone()),
+        value_holder: value_here.map(|(_, id)| id),
         has_field_kids,
     });
     for kid in kids {
@@ -290,7 +339,7 @@ fn visit(
             value_here,
             depth + 1,
             seen,
-            nodes,
+            tree,
         );
     }
 }
@@ -376,6 +425,7 @@ fn entry_of(
         date: None,
         docmdp: None,
         certifying: false,
+        lock: Restriction::default(),
         content: Content::Invalid(Structure::NoDictionary),
     };
     let Some(sig) = dict(doc, sig_object) else {
@@ -436,9 +486,10 @@ fn contents_agree(contents: &[u8], der: &[u8]) -> bool {
 pub fn scan_document(doc: &Document, bytes: &[u8], damaged: bool) -> Scan {
     let encrypted = doc.encryption_state.is_some();
     let pages = annotation_pages(doc);
-    let nodes = field_tree(doc);
+    let locks = DocumentLocks::read(doc);
+    let nodes = locks.nodes();
     let mut entries: Vec<SigEntry> = Vec::new();
-    for node in &nodes {
+    for node in nodes {
         if !node.is_field || !node.signature_field || node.has_field_kids {
             continue;
         }
@@ -464,6 +515,7 @@ pub fn scan_document(doc: &Document, bytes: &[u8], damaged: bool) -> Scan {
                 date: None,
                 docmdp: None,
                 certifying: false,
+                lock: Restriction::default(),
                 content: Content::Unsigned,
             },
             Some(v) => entry_of(
@@ -477,6 +529,7 @@ pub fn scan_document(doc: &Document, bytes: &[u8], damaged: bool) -> Scan {
             ),
         };
         entry.field_id = Some(node.id);
+        entry.lock = locks.of_node(node).unwrap_or_default();
         entries.push(entry);
     }
     // The certification named by the catalog; it may have no field at all.
@@ -503,7 +556,13 @@ pub fn scan_document(doc: &Document, bytes: &[u8], damaged: bool) -> Scan {
                     None,
                     Origin::Perms,
                 ));
-                entries.len() - 1
+                let last = entries.len() - 1;
+                entries[last].lock = match id {
+                    Some(id) => locks.of_signature(id),
+                    None => locks.of_catalog(),
+                }
+                .unwrap_or_default();
+                last
             }
         };
         entries[index].certifying = true;

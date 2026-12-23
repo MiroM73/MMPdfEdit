@@ -129,6 +129,7 @@ fn emptied(field: &Field, same_document: bool) -> Field {
     let mut copy = field.clone();
     let mut design = (*copy.design).clone();
     design.foreign_value = false;
+    design.locked = None;
     if design.action == ButtonAction::Kept {
         design.action = ButtonAction::None;
     }

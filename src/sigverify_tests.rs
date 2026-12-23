@@ -580,7 +580,6 @@ mod samples {
     /// state but "extended" may come out, also when a certification allows no change (P1).
     #[test]
     fn forgeries_after_signing_are_never_valid() {
-        let _root = TrustedRoot::new(&sample("attacks/root.der"));
         let mut seen = 0;
         for entry in std::fs::read_dir(
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/signatures/attacks"),
@@ -589,17 +588,43 @@ mod samples {
         {
             let path = entry.unwrap().path();
             let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            if !name.starts_with('1') && !name.starts_with('2') {
+            // 1x and 2x of the first review, 4x a signature that locks fields (#188).
+            if !name.starts_with(['1', '2', '4']) || !name.ends_with(".pdf") {
                 continue;
             }
+            let locks = name.starts_with('4');
+            let root = if locks { "lock.der" } else { "root.der" };
+            let _root = TrustedRoot::new(&sample(&format!("attacks/{root}")));
             for s in verify_file(&path, None).unwrap().signatures {
                 if s.state != State::NotSigned {
                     assert_eq!(s.state, State::Extended, "{name}: {:?}", s.notes);
+                    // These are seen by the comparison too.
+                    assert!(
+                        !locks || s.later == Later::NotAllowed,
+                        "{name}: {:?}",
+                        s.changes
+                    );
                 }
             }
             seen += 1;
         }
-        assert_eq!(seen, 10);
+        assert_eq!(seen, 15);
+    }
+
+    /// The good case next to them (#188): two people sign one form, each locks a part of it.
+    #[test]
+    fn two_signatures_that_lock_their_own_fields_are_both_intact() {
+        let _root = TrustedRoot::new(&sample("attacks/lock.der"));
+        let one = verify_bytes(&sample("signed_locked_one.pdf"), None).unwrap();
+        assert_eq!(one.signatures[0].state, State::Valid);
+        assert_eq!(one.signatures[1].state, State::NotSigned);
+        let two = verify_bytes(&sample("signed_locked_two.pdf"), None).unwrap();
+        let (first, second) = (&two.signatures[0], &two.signatures[1]);
+        assert_eq!(first.state, State::Extended);
+        assert_eq!(first.later, Later::Allowed, "{:?}", first.changes);
+        assert_eq!(second.state, State::Valid);
+        assert!(first.lock.covers("group.sum") && !first.lock.covers("note"));
+        assert!(second.lock.covers("note") && !second.lock.covers("total"));
     }
 
     #[test]

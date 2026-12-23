@@ -19,17 +19,14 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 use super::sign::{catalog, empty_fields_in, field_type};
 use super::{EditError, EditSession, Page};
 use crate::pdf::annot::Annot;
+use crate::pdf::field_lock::any_in_document;
 use crate::pdf::signature::{Content, scan_document};
 use crate::pdf::text::TextRect;
 
-/// How far the field tree (and a nested value) is followed.
+/// How far the field tree is followed.
 const MAX_DEPTH: usize = 32;
 /// How many references of the field tree are counted.
 const MAX_REFERENCES: usize = 200_000;
-/// How many nested values are looked at for a signature in the whole document.
-const MAX_NODES: usize = 50_000_000;
-/// How far a nested value goes.
-const MAX_NESTING: usize = 64;
 
 /// An empty signature field that may be taken out.
 pub(super) struct Found {
@@ -42,56 +39,37 @@ pub(super) struct Found {
     pub rect: TextRect,
 }
 
-/// Whether a value (or anything nested in it directly) is a signature: a `/ByteRange`, or a
-/// `/Type` that is `/Sig` or `/DocTimeStamp` (the type may be an indirect name). A bound that is
-/// hit counts as a signature.
-fn mentions_signature(doc: &Document, object: &Object, depth: usize, budget: &mut usize) -> bool {
-    if *budget == 0 || depth > MAX_NESTING {
-        return true;
-    }
-    *budget -= 1;
-    let dict = match object {
-        Object::Dictionary(d) => d,
-        Object::Stream(s) => &s.dict,
-        Object::Array(items) => {
-            return items
-                .iter()
-                .any(|o| mentions_signature(doc, o, depth + 1, budget));
-        }
-        _ => return false,
-    };
-    if dict.has(b"ByteRange") {
-        return true;
-    }
-    if let Ok(kind) = dict.get(b"Type")
-        && let Ok((_, Object::Name(name))) = doc.dereference(kind)
-        && matches!(name.as_slice(), b"Sig" | b"DocTimeStamp")
-    {
-        return true;
-    }
-    dict.iter()
-        .any(|(_, value)| mentions_signature(doc, value, depth + 1, budget))
+/// Whether a dictionary is a signature: a `/ByteRange`, or a `/Type` that is `/Sig` or
+/// `/DocTimeStamp` (the type may be an indirect name).
+fn is_signature(doc: &Document, dict: &Dictionary) -> bool {
+    dict.has(b"ByteRange")
+        || dict.get(b"Type").is_ok_and(|kind| {
+            matches!(doc.dereference(kind), Ok((_, Object::Name(name)))
+                if matches!(name.as_slice(), b"Sig" | b"DocTimeStamp"))
+        })
 }
 
 /// Whether the document has a signature, a time stamp or a certification, or might have. The
 /// objects are searched, and so is what the signature reader of `signature.rs` sees in the same
 /// file, so the two cannot disagree. When in doubt: `true`.
 pub(super) fn signed(doc: &Document, bytes: &[u8]) -> bool {
+    if has_signature(doc) {
+        return true;
+    }
+    let scan = scan_document(doc, bytes, false);
+    scan.doc_mdp.is_some() || scan.entries.iter().any(|e| e.content != Content::Unsigned)
+}
+
+/// The search through the objects: a signature dictionary anywhere (nested ones too), or a
+/// signature field with a value.
+pub(in crate::pdf) fn has_signature(doc: &Document) -> bool {
     if catalog(doc).is_none_or(|c| c.has(b"Perms")) {
         return true;
     }
-    let mut budget = MAX_NODES;
-    let in_trailer = doc
-        .trailer
-        .iter()
-        .any(|(_, v)| mentions_signature(doc, v, 0, &mut budget));
-    if in_trailer {
+    if any_in_document(doc, &mut |d| is_signature(doc, d)) {
         return true;
     }
-    let found = doc.objects.values().any(|object| {
-        if mentions_signature(doc, object, 0, &mut budget) {
-            return true;
-        }
+    doc.objects.values().any(|object| {
         let dict = match object {
             Object::Dictionary(d) => d,
             Object::Stream(s) => &s.dict,
@@ -102,12 +80,7 @@ pub(super) fn signed(doc: &Document, bytes: &[u8]) -> bool {
         (is_widget || dict.has(b"FT"))
             && field_type(doc, dict).as_deref() == Some(b"Sig")
             && has_value(doc, dict)
-    });
-    if found {
-        return true;
-    }
-    let scan = scan_document(doc, bytes, false);
-    scan.doc_mdp.is_some() || scan.entries.iter().any(|e| e.content != Content::Unsigned)
+    })
 }
 
 /// A non-null `/V` on the field or on a parent of it.
@@ -199,7 +172,7 @@ pub(super) fn holders(doc: &Document) -> Option<HashMap<ObjectId, (usize, Holder
 /// pages share lists it twice) and once by the field tree, in the place its `/Parent` says.
 /// Anything else is left alone.
 pub(super) fn find(doc: &Document, pages: &[Page], bytes: &[u8]) -> Vec<Found> {
-    let candidates = empty_fields_in(doc);
+    let candidates = empty_fields_in(doc, false);
     if candidates.is_empty() || acro_form(doc).is_some_and(|a| a.has(b"XFA")) {
         return Vec::new();
     }

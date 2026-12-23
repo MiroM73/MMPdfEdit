@@ -142,6 +142,14 @@ impl App {
         }
     }
 
+    /// A field that a signature locks was clicked: the status line says why it stays as it is (#188).
+    fn locked_field_pressed(&mut self) {
+        let blocked = self.doc_mut().and_then(|doc| doc.locked_field.take());
+        if let Some(blocked) = blocked {
+            self.info(crate::app::lock_text::blocked_text(&blocked));
+        }
+    }
+
     /// A push button of the active document was clicked: a web address goes through the checked path
     /// of the web links, Reset Form resets (when filling is allowed); the rest does nothing.
     fn push_button_pressed(&mut self) {
@@ -177,6 +185,7 @@ impl App {
             }
         }
         self.push_button_pressed();
+        self.locked_field_pressed();
         // A text field of a window keeps its keys (Backspace, Enter ...).
         if !is_form_tool(&self.cfg.tool) || self.printing_active() || ctx.text_edit_focused() {
             if let Some(doc) = self.doc_mut() {

@@ -20,6 +20,11 @@ for themselves):
   each click on a choice selects it or lets it go (checked rows are the selection). Every combo box shows a **drop-down button** on its right end; on an *editable* combo box (which takes typing) the
   button opens the choices, a click elsewhere in the field types (the right-click menu has the choices too).
 
+**Fields that a signature locks** (#188, [signatures](signatures.md)) can only be looked at, like read-only ones: the
+pointer shows it, a tip says which signature locks the field, and a click says the same in the status bar. Reset Form and
+Clear Field leave them, Import and `--convert fillform` count them as skipped. When it cannot be worked out what a
+signature locks, all fields are locked.
+
 Everything is undoable (Ctrl+Z / Ctrl+Y) until saved, and saved with Ctrl+S like comments. The fields work on a
 document that is not prepared for editing: the first change reads the file (a message in the status bar), the click
 waits for it.
@@ -44,7 +49,7 @@ The **Form** tab has the commands (enabled when the document has form fields).
   as **one step** of the history (one Ctrl+Z takes it all back). A CSV file uses the first row of values; with more rows
   the status bar says that only the first was used (many copies from many rows: `--convert fillform`, below). The status bar
   tells how many fields were filled and how many skipped. **Skipped** are: names the form does not have, read-only
-  fields, password fields, a text longer than the field's length limit, a value that is not among the choices of a
+  fields, fields a signature locks, password fields, a text longer than the field's length limit, a value that is not among the choices of a
   combo or list box (an *editable* combo box takes any text), and a check box / radio button state that does not exist
   (a check box also takes `Yes` / `No`, `true` / `false`, `1` / `0`). A check box or radio button is named by its
   export value (`/Opt`, what files of other programs carry) or by the name of its on-state (what older files of this
