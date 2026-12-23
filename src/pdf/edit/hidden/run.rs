@@ -1,9 +1,10 @@
 //! One content stream written again without what is hidden (#184).
 //!
 //! In a hidden span everything that paints goes, and what changes the graphics state stays, because
-//! readers apply that even when the layer is off. A clip path keeps its path and is ended with `n`.
-//! Fonts, patterns and graphics states that only hidden content was painted with are not chosen any
-//! more, so nothing names them.
+//! readers apply that even when the layer is off – as far as something visible is painted with it:
+//! matrices and clip paths (`paths.rs`), the place and the settings of text (`moves.rs`). Fonts,
+//! patterns and graphics states that only hidden content was painted with are not chosen any more, so
+//! nothing names them.
 //!
 //! What stays keeps its bytes. A stream in which nothing is hidden is not changed at all.
 
@@ -16,8 +17,10 @@ use lopdf::{Object, ObjectId, Stream};
 
 use super::Reason;
 use super::layers::Sight;
-use super::marks::Mark;
+use super::marks::{Loss, Mark};
+use super::moves::{Line, Setting, TextObject};
 use super::needs::Needs;
+use super::paths::{Frame, Path};
 use super::text::TextState;
 use super::walk::{Drawn, Dropped, Visit, Walked, Walker, mask_group};
 use crate::pdf::edit::redact::drawn::look_up;
@@ -28,6 +31,13 @@ use crate::pdf::edit_parse::{get, number, resolve};
 
 const MAX_STATES: usize = 4096;
 
+/// What a graphics state can set. Other entries do nothing, and there may be any number of them.
+const STATE_KEYS: [&[u8]; 27] = [
+    b"LW", b"LC", b"LJ", b"ML", b"D", b"RI", b"OP", b"op", b"OPM", b"Font", b"BG", b"BG2", b"UCR",
+    b"UCR2", b"TR", b"TR2", b"HT", b"HTO", b"FL", b"SM", b"SA", b"BM", b"SMask", b"CA", b"ca",
+    b"AIS", b"TK",
+];
+
 /// What a stream turned out to be.
 #[derive(Default)]
 pub struct Done {
@@ -36,7 +46,12 @@ pub struct Done {
     pub kept: Vec<ObjectId>,
     pub dropped: HashSet<Dropped>,
     pub visits: Vec<Visit>,
-    pub causes: BTreeSet<ObjectId>,
+    /// Streams and fonts that something visible is painted with, and those of them that are in a
+    /// mark that may tell what they show.
+    pub draws: HashSet<ObjectId>,
+    pub told: HashSet<ObjectId>,
+    /// Something was taken out of the content itself.
+    pub less: bool,
     /// The numbers of the marked content that lost something.
     pub lost: Vec<i64>,
     pub runs: usize,
@@ -58,6 +73,14 @@ impl Use {
             self.visible.set(true);
         }
     }
+
+    pub fn is(&self, hidden: bool) -> bool {
+        if hidden {
+            self.hidden.get()
+        } else {
+            self.visible.get()
+        }
+    }
 }
 
 /// A font, a pattern or a graphics state that was chosen.
@@ -72,6 +95,20 @@ pub struct Choice {
     /// Of a graphics state: its soft mask and its font.
     mask: Option<Use>,
     pub font: Option<Use>,
+    /// The streams it paints with: a pattern, the drawing of a soft mask.
+    streams: Drawing,
+    /// The font, when its glyphs are streams.
+    pub glyphs: Drawing,
+}
+
+/// Streams that are painted with once something visible is painted with a choice.
+#[derive(Default)]
+pub struct Drawing {
+    ids: Vec<ObjectId>,
+    /// One of them lost something.
+    less: bool,
+    drawn: Cell<bool>,
+    told: Cell<bool>,
 }
 
 #[derive(Clone)]
@@ -79,8 +116,10 @@ pub struct State {
     fill: Option<Rc<Choice>>,
     stroke: Option<Rc<Choice>>,
     /// The graphics states in effect, by what each of them sets.
-    set: Rc<Vec<(Vec<u8>, Rc<Choice>)>>,
+    set: Rc<Vec<(&'static [u8], Rc<Choice>)>>,
     mask: Option<Rc<Choice>>,
+    /// The matrix or clip path that was set last.
+    pub frame: Option<usize>,
     pub text: TextState,
 }
 
@@ -95,11 +134,23 @@ pub struct Run<'w, 'a> {
     pub in_text: bool,
     /// The advance of removed text that is not written yet; `None`: it is not known.
     pub pending: Option<f64>,
-    /// The operators of the path that is not painted yet.
-    path: Vec<Range<usize>>,
-    path_hidden: bool,
-    clips: bool,
+    pub path: Path,
+    pub frames: Vec<Frame>,
+    /// Goes up with everything a matrix counts for besides what is painted: a state that comes
+    /// back, a soft mask, a clip path, the end of a hidden span.
+    pub steps: usize,
+    pub settings: Vec<Setting>,
+    /// `TD` operators that go: their place, the setting and the leading.
+    pub leadings: Vec<(Range<usize>, usize, f64)>,
+    pub line: Line,
+    pub object: TextObject,
     pub marks: Vec<Mark>,
+    /// The innermost mark that is in the output.
+    pub around: Option<usize>,
+    /// How many marks in the output may tell what is in them.
+    pub telling: usize,
+    /// The fonts whose glyphs were followed, and how they were shown.
+    pub shown: HashSet<(ObjectId, Option<u8>, bool)>,
     /// How many hidden spans are open.
     pub depth: usize,
     choices: Vec<Rc<Choice>>,
@@ -171,15 +222,23 @@ impl<'w, 'a> Run<'w, 'a> {
                 stroke: None,
                 set: Rc::default(),
                 mask: None,
+                frame: None,
                 text: TextState::start(&visit, form.is_some()),
             },
             states: Vec::new(),
             in_text: false,
             pending: Some(0.0),
-            path: Vec::new(),
-            path_hidden: false,
-            clips: false,
+            path: Path::default(),
+            frames: Vec::new(),
+            steps: 0,
+            settings: Vec::new(),
+            leadings: Vec::new(),
+            line: Line::default(),
+            object: TextObject::default(),
             marks: Vec::new(),
+            around: None,
+            telling: 0,
+            shown: HashSet::new(),
             depth: 0,
             choices: Vec::new(),
             patches: Vec::new(),
@@ -206,10 +265,16 @@ impl<'w, 'a> Run<'w, 'a> {
         while let Some(mark) = self.marks.pop() {
             self.close(mark);
         }
-        if self.path_hidden {
-            self.drop_path();
+        let path = std::mem::take(&mut self.path);
+        if path.hidden {
+            self.drop_path(path);
         }
+        self.finish_line(false);
         self.settle();
+        if self.changed {
+            self.settle_frames();
+            self.settle_settings();
+        }
         let refused = self.by_layer && self.odd_marks || self.changed && self.trouble;
         if refused {
             self.done.refusals.insert(Reason::Unusual);
@@ -237,6 +302,14 @@ impl<'w, 'a> Run<'w, 'a> {
     /// The choices nothing visible is painted with go; what the others name stays.
     fn settle(&mut self) {
         for choice in std::mem::take(&mut self.choices) {
+            for drawing in [&choice.streams, &choice.glyphs] {
+                if drawing.drawn.get() {
+                    self.done.draws.extend(&drawing.ids);
+                }
+                if drawing.told.get() {
+                    self.done.told.extend(&drawing.ids);
+                }
+            }
             let hidden = choice.used.hidden.get() || choice.in_hidden;
             let ids = choice.values.iter().filter_map(|o| o.as_reference().ok());
             if self.changed && hidden && !choice.used.visible.get() {
@@ -302,8 +375,35 @@ impl<'w, 'a> Run<'w, 'a> {
     /// Something was removed here: the marked content around it must not tell what it was.
     pub fn lose(&mut self) {
         self.changed = true;
-        if let Some(mark) = self.marks.iter_mut().rev().find(|mark| mark.written) {
-            mark.lost = true;
+        self.done.less = true;
+        if let Some(mark) = self.around {
+            self.marks[mark].lost = Loss::Here;
+        }
+    }
+
+    /// Something visible is drawn with a stream or a font, maybe with one that lost something.
+    fn draws(&mut self, id: ObjectId) {
+        self.done.draws.insert(id);
+        if self.telling > 0 {
+            self.done.told.insert(id);
+        }
+        if self.w.less.contains(&id) {
+            self.lose_inside();
+        }
+    }
+
+    fn lose_inside(&mut self) {
+        if let Some(mark) = self.around {
+            let lost = &mut self.marks[mark].lost;
+            *lost = (*lost).max(Loss::Inside);
+        }
+    }
+
+    pub fn drawing(&self, ids: Vec<ObjectId>) -> Drawing {
+        Drawing {
+            less: ids.iter().any(|id| self.w.less.contains(id)),
+            ids,
+            ..Drawing::default()
         }
     }
 
@@ -319,6 +419,8 @@ impl<'w, 'a> Run<'w, 'a> {
             used: Use::default(),
             mask: None,
             font: None,
+            streams: Drawing::default(),
+            glyphs: Drawing::default(),
         }
     }
 
@@ -329,21 +431,39 @@ impl<'w, 'a> Run<'w, 'a> {
     }
 
     /// Something is painted with what is chosen now.
-    pub fn paint(&self, hidden: bool, with: Needs) {
+    pub fn paint(&mut self, hidden: bool, with: Needs) {
+        self.note_frames(hidden);
         let state = &self.state;
         for (_, choice) in state.set.iter() {
             choice.used.note(hidden);
         }
-        if let Some(mask) = state.mask.as_ref().and_then(|choice| choice.mask.as_ref()) {
+        let mask = state.mask.as_ref();
+        if let Some(mask) = mask.and_then(|choice| choice.mask.as_ref()) {
             mask.note(hidden);
         }
         let fill = state.fill.as_ref().filter(|_| with.fill);
         let stroke = state.stroke.as_ref().filter(|_| with.stroke);
-        for choice in fill.into_iter().chain(stroke) {
+        let colours = fill.into_iter().chain(stroke);
+        for choice in colours.clone() {
             choice.used.note(hidden);
         }
+        let mut less = false;
         if with.font {
             state.text.note_font(hidden);
+        }
+        if !hidden {
+            let font = state.text.choice().filter(|_| with.font);
+            let streams = colours.chain(mask).map(|choice| &choice.streams);
+            for drawing in streams.chain(font.map(|choice| &choice.glyphs)) {
+                if !drawing.ids.is_empty() {
+                    drawing.drawn.set(true);
+                    drawing.told.set(drawing.told.get() || self.telling > 0);
+                    less |= drawing.less;
+                }
+            }
+        }
+        if less {
+            self.lose_inside();
         }
     }
 
@@ -351,12 +471,14 @@ impl<'w, 'a> Run<'w, 'a> {
         if self.path_operator(op) || self.text_operator(op)? || self.mark_operator(op)? {
             return Ok(());
         }
+        self.steps += usize::from(matches!(&op.name[..], b"q" | b"Q" | b"gs"));
         match &op.name[..] {
             b"q" => {
                 if self.states.len() >= MAX_STATES {
                     return Err(Reason::Limit);
                 }
                 self.states.push((self.state.clone(), self.pending));
+                self.state_in_text();
                 self.keep(op);
             }
             b"Q" => {
@@ -368,6 +490,7 @@ impl<'w, 'a> Run<'w, 'a> {
                         self.pending = None;
                     }
                 }
+                self.state_in_text();
                 self.keep(op);
             }
             b"g" | b"rg" | b"k" | b"sc" | b"cs" => {
@@ -382,7 +505,10 @@ impl<'w, 'a> Run<'w, 'a> {
                 let choice = match op.operands.last() {
                     Some(Value::Name(name)) => {
                         let look = self.w.look_up(&self.visit, "Pattern", name);
-                        let choice = self.choose(op, "Pattern", look.values);
+                        let ids = look.values.iter().filter_map(|o| o.as_reference().ok());
+                        let streams = self.drawing(ids.collect());
+                        let mut choice = self.choose(op, "Pattern", look.values);
+                        choice.streams = streams;
                         Some(self.chosen(choice))
                     }
                     _ => {
@@ -397,8 +523,10 @@ impl<'w, 'a> Run<'w, 'a> {
                 }
             }
             b"gs" => self.graphics_state(op)?,
-            b"cm" | b"w" | b"J" | b"j" | b"M" | b"d" | b"ri" | b"i" | b"BX" | b"EX" | b"d0"
-            | b"d1" => self.keep(op),
+            b"cm" => self.matrix(op),
+            b"w" | b"J" | b"j" | b"M" | b"d" | b"ri" | b"i" | b"BX" | b"EX" | b"d0" | b"d1" => {
+                self.keep(op)
+            }
             b"sh" => {
                 let name = op.name_operand().ok_or(Reason::Unusual)?;
                 let hidden = self.hidden();
@@ -428,58 +556,6 @@ impl<'w, 'a> Run<'w, 'a> {
         Ok(())
     }
 
-    /// `true`: `op` was an operator for paths.
-    fn path_operator(&mut self, op: &Op) -> bool {
-        let (fill, stroke) = match &op.name[..] {
-            b"m" | b"l" | b"c" | b"v" | b"y" | b"h" | b"re" | b"W" | b"W*" => {
-                let at = self.out.len();
-                self.keep(op);
-                self.path.push(at..self.out.len());
-                self.path_hidden |= self.hidden();
-                self.clips |= op.name[0] == b'W';
-                return true;
-            }
-            b"n" => (false, false),
-            b"f" | b"F" | b"f*" => (true, false),
-            b"S" | b"s" => (false, true),
-            b"B" | b"B*" | b"b" | b"b*" => (true, true),
-            _ => return false,
-        };
-        let paints = fill || stroke;
-        let hidden = self.hidden();
-        if paints {
-            let with = Needs {
-                fill,
-                stroke,
-                font: false,
-            };
-            self.paint(hidden, with);
-        }
-        if !hidden {
-            self.keep(op);
-        } else if self.clips {
-            // The path stays for what it cuts.
-            self.trouble |= !op.operands.is_empty();
-            self.write("n\n");
-            if paints {
-                self.lose();
-            }
-        } else {
-            self.drop_path();
-            self.lose();
-        }
-        self.path.clear();
-        (self.path_hidden, self.clips) = (false, false);
-        true
-    }
-
-    fn drop_path(&mut self) {
-        self.changed = true;
-        let path = std::mem::take(&mut self.path);
-        self.patches
-            .extend(path.into_iter().map(|at| (at, Vec::new())));
-    }
-
     fn graphics_state(&mut self, op: &Op) -> Walked {
         let doc = self.w.doc;
         let name = op.name_operand().ok_or(Reason::Unusual)?;
@@ -490,11 +566,11 @@ impl<'w, 'a> Run<'w, 'a> {
             .filter_map(|o| resolve(doc, o)?.as_dict().ok())
             .collect();
         let mut choice = self.choose(op, "ExtGState", values.clone());
-        let mut keys: Vec<Vec<u8>> = Vec::new();
+        let mut keys: Vec<&'static [u8]> = Vec::new();
         let mut mask = None;
         let mut font = None;
         for dict in dicts {
-            keys.extend(dict.iter().map(|(key, _)| key.clone()));
+            keys.extend(STATE_KEYS.iter().filter(|key| dict.has(key)));
             if let Some(value) = get(doc, dict, b"SMask") {
                 mask = Some(mask.unwrap_or(false) || value.as_dict().is_ok());
             }
@@ -509,16 +585,21 @@ impl<'w, 'a> Run<'w, 'a> {
         }
         choice.mask = (mask == Some(true)).then(Use::default);
         choice.font = font.is_some().then(Use::default);
+        let groups = values.iter().filter_map(|value| mask_group(doc, value));
+        choice.streams = self.drawing(groups.collect());
+        if let Some(Some((font, _))) = &font {
+            choice.glyphs = self.glyph_drawing(std::slice::from_ref(font));
+        }
         let choice = self.chosen(choice);
         let set = Rc::make_mut(&mut self.state.set);
-        keys.retain(|key| key != b"Type");
         // Of several nobody knows which one a program takes, so none ends what was before.
         if look.own {
             set.retain(|(key, _)| !keys.contains(key));
         }
         if keys.is_empty() {
-            keys.push(Vec::new());
+            keys.push(b"");
         }
+        self.w.work(set.len() + keys.len());
         set.extend(keys.into_iter().map(|key| (key, Rc::clone(&choice))));
         match mask {
             Some(true) => self.state.mask = Some(Rc::clone(&choice)),
@@ -542,6 +623,7 @@ impl<'w, 'a> Run<'w, 'a> {
         let look = self.w.look_up(&self.visit, "XObject", name);
         if self.hidden() {
             self.paint(true, Needs::ALL);
+            self.note_settings(true, true);
             let ids = look.values.iter().filter_map(|o| o.as_reference().ok());
             for id in ids {
                 self.dropped("XObject", id);
@@ -557,8 +639,8 @@ impl<'w, 'a> Run<'w, 'a> {
             match self.w.sight_of(&stream.dict) {
                 Sight::Shown => {}
                 Sight::Hidden if look.own => {
-                    if let (Ok(value), Some(layers)) = (stream.dict.get(b"OC"), self.w.layers) {
-                        layers.causes(doc, value, &mut self.done.causes);
+                    if let Ok(value) = stream.dict.get(b"OC") {
+                        self.w.blame(value);
                     }
                     self.paint(true, Needs::ALL);
                     self.dropped("XObject", id);
@@ -585,6 +667,9 @@ impl<'w, 'a> Run<'w, 'a> {
                     ..self.visit
                 };
                 self.done.visits.push(visit);
+                self.draws(id);
+                // It may show text with the settings from here.
+                self.note_settings(false, true);
                 let state = &self.state;
                 let chosen = state.fill.is_some() || state.stroke.is_some();
                 if chosen || state.text.has_choice() {

@@ -7,11 +7,13 @@ use std::rc::Rc;
 use lopdf::Object;
 
 use super::Reason;
+use super::moves::{How, KINDS, LEADING, MODE, RISE, SPACING, STRETCH, WORD};
 use super::needs::Needs;
-use super::run::{Choice, Run};
+use super::run::{Choice, Drawing, Run};
 use super::walk::{Drawn, Visit, Walked};
 use crate::pdf::edit::redact::fonts::Font;
 use crate::pdf::edit::redact::lexer::{Op, Value, number};
+use crate::pdf::edit_parse::resolve;
 
 /// The largest offset that is written: readers keep numbers as 32 bit.
 const MAX_OFFSET: f64 = 1e9;
@@ -22,7 +24,7 @@ pub struct TextState {
     font: Option<Rc<Font>>,
     drawn: Drawn,
     /// The font as the resources have it.
-    values: Vec<Object>,
+    values: Rc<[Object]>,
     choice: Option<Rc<Choice>>,
     /// The font was set by a graphics state (`gs`).
     by_state: bool,
@@ -32,6 +34,10 @@ pub struct TextState {
     /// `Tz` / 100.
     stretch: Option<f64>,
     pub mode: Option<u8>,
+    /// `TL`; `None` also for the one from outside of a form.
+    pub leading: Option<f64>,
+    /// The operators that set the parts (`moves.rs`).
+    pub sets: [Option<usize>; KINDS],
 }
 
 impl TextState {
@@ -41,7 +47,7 @@ impl TextState {
             font: None,
             // A form may go on with a font from outside.
             drawn: if in_form { Drawn::Maybe } else { Drawn::No },
-            values: Vec::new(),
+            values: Rc::default(),
             choice: None,
             by_state: false,
             size: None,
@@ -49,6 +55,8 @@ impl TextState {
             word_spacing: usual(0.0),
             stretch: usual(1.0),
             mode: visit.mode,
+            leading: (!in_form).then_some(0.0),
+            sets: [None; KINDS],
         }
     }
 
@@ -59,6 +67,10 @@ impl TextState {
 
     pub fn has_choice(&self) -> bool {
         self.choice.is_some()
+    }
+
+    pub fn choice(&self) -> Option<&Rc<Choice>> {
+        self.choice.as_ref()
     }
 
     pub fn note_font(&self, hidden: bool) {
@@ -124,51 +136,63 @@ impl Run<'_, '_> {
     /// `true`: `op` was an operator for text.
     pub fn text_operator(&mut self, op: &Op) -> Walked<bool> {
         match &op.name[..] {
-            b"BT" => {
-                self.in_text = true;
-                self.pending = Some(0.0);
-            }
-            b"ET" => {
-                self.in_text = false;
-                self.pending = Some(0.0);
-            }
-            b"Tf" => {
-                self.choose_font(op);
-                return Ok(true);
-            }
-            b"Tc" | b"Tw" | b"Tz" | b"Tr" => {
+            b"BT" => self.begin_text(op),
+            b"ET" => self.end_text(op),
+            b"Tf" => self.choose_font(op),
+            b"Tc" | b"Tw" | b"Tz" | b"Tr" | b"TL" | b"Ts" => {
                 let value = op.numbers().map(|[value]| value);
                 self.trouble |= value.is_none();
                 let text = &mut self.state.text;
-                match op.name[1] {
-                    b'c' => text.spacing = value,
-                    b'w' => text.word_spacing = value,
-                    b'z' => text.stretch = value.map(|v| v / 100.0),
+                let kind = match op.name[1] {
+                    b'c' => {
+                        text.spacing = value;
+                        SPACING
+                    }
+                    b'w' => {
+                        text.word_spacing = value;
+                        WORD
+                    }
+                    b'z' => {
+                        text.stretch = value.map(|v| v / 100.0);
+                        STRETCH
+                    }
+                    b'L' => {
+                        text.leading = value;
+                        LEADING
+                    }
+                    b's' => RISE,
                     _ => {
                         let mode = value.filter(|v| (0.0..=7.0).contains(v) && v.fract() == 0.0);
                         text.mode = mode.map(|v| v as u8);
                         self.trouble |= mode.is_none();
+                        MODE
                     }
-                }
+                };
+                self.set_text(op, kind);
             }
-            b"TL" | b"Ts" => {}
-            // The new place depends on the start of the line, not on the text before.
-            b"Td" | b"TD" => self.moved(op.numbers::<2>().is_some()),
-            b"Tm" => self.moved(op.numbers::<6>().is_some()),
-            b"T*" => self.pending = Some(0.0),
+            b"Td" | b"TD" | b"Tm" | b"T*" => self.other_line(op),
             b"Tj" | b"TJ" | b"'" | b"\"" => {
                 self.show(op);
-                return Ok(true);
             }
             _ => return Ok(false),
         }
-        self.keep(op);
         Ok(true)
     }
 
-    fn moved(&mut self, certain: bool) {
-        self.trouble |= !certain;
-        self.pending = if certain { Some(0.0) } else { None };
+    /// The new place depends on the start of the line, not on the text before.
+    fn other_line(&mut self, op: &Op) {
+        let by = op.numbers::<2>().map(|[x, y]| How::By(x, y));
+        let (how, by_leading) = match &op.name[..] {
+            b"Tm" => (op.numbers::<6>().map_or(How::Unknown, How::To), false),
+            b"T*" => self.next_line(),
+            _ => (by.unwrap_or(How::Unknown), false),
+        };
+        let sets = op.numbers::<2>().filter(|_| op.name == b"TD");
+        let sets = sets.map(|[_, y]| -y);
+        let at = self.out.len();
+        self.keep(op);
+        let hidden = self.hidden();
+        self.moved_and_set(at..self.out.len(), how, by_leading, sets, hidden);
     }
 
     fn choose_font(&mut self, op: &Op) {
@@ -189,25 +213,30 @@ impl Run<'_, '_> {
             _ => Drawn::Maybe,
         };
         let font = fonts.into_iter().next().filter(|_| look.own);
-        let choice = self.choose(op, "Font", look.values.clone());
+        let glyphs = match drawn {
+            Drawn::No => Drawing::default(),
+            _ => self.glyph_drawing(&look.values),
+        };
+        let mut choice = self.choose(op, "Font", look.values.clone());
+        choice.glyphs = glyphs;
         let choice = self.chosen(choice);
         let state = &mut self.state.text;
         state.font = font.map(|(font, _)| font);
         state.drawn = drawn;
-        state.values = look.values;
+        state.values = look.values.into();
         state.choice = Some(choice);
         state.by_state = false;
         state.size = Some(*size);
     }
 
     fn show(&mut self, op: &Op) {
-        // What stays of an operator that does more than showing.
-        let mut rest = String::new();
+        // What an operator does besides showing.
+        let (mut starts_line, mut sets) = (false, None);
         let items: &[Value] = match (&op.name[..], &op.operands[..]) {
             (b"Tj", items @ [Value::Text(_)]) => items,
             (b"TJ", [Value::List(items)]) => items,
             (b"'", items @ [Value::Text(_)]) => {
-                rest.push_str("T*\n");
+                starts_line = true;
                 items
             }
             (
@@ -218,9 +247,7 @@ impl Run<'_, '_> {
                     text @ Value::Text(_),
                 ],
             ) => {
-                rest = format!("{} Tw\n{} Tc\nT*\n", plain(*word), plain(*spacing));
-                self.state.text.word_spacing = Some(*word);
-                self.state.text.spacing = Some(*spacing);
+                (starts_line, sets) = (true, Some((*word, *spacing)));
                 std::slice::from_ref(text)
             }
             _ => return self.odd_show(op),
@@ -229,17 +256,15 @@ impl Run<'_, '_> {
         if !items.iter().all(fine) {
             return self.odd_show(op);
         }
-        if !rest.is_empty() {
-            self.pending = Some(0.0);
-        }
         let has_text = items
             .iter()
             .any(|item| matches!(item, Value::Text(text) if !text.is_empty()));
         let state = &self.state.text;
         let invisible = match (state.drawn, state.mode) {
-            (Drawn::Yes, _) => false,
             (Drawn::No, Some(3)) => true,
             (_, Some(mode)) if mode != 3 => false,
+            // Glyphs that are drawings (Type 3) are painted in every mode by the specification,
+            // and PDFium and others paint nothing in this one.
             _ => {
                 if self.w.text && has_text && !self.hidden() {
                     self.done.refusals.insert(Reason::Unusual);
@@ -247,14 +272,15 @@ impl Run<'_, '_> {
                 false
             }
         };
-        if self.hidden() {
-            // Text that cuts what comes after it: without it more would be seen.
-            if has_text && state.mode.is_none_or(|mode| mode >= 4) {
-                self.done.refusals.insert(Reason::ClipText);
-            }
-        } else if !(invisible && self.w.text) {
-            self.show_visible(op, has_text);
+        let cuts = has_text && state.mode.is_none_or(|mode| mode >= 4);
+        if !self.hidden() && !(invisible && self.w.text) {
+            self.show_visible(op, has_text, starts_line, sets);
             return;
+        }
+        self.set_and_start(starts_line, sets);
+        if self.hidden() && cuts {
+            // Without it more would be seen of what comes after it.
+            self.cut_by_text();
         }
 
         let advance = self.state.text.advance(items);
@@ -263,13 +289,34 @@ impl Run<'_, '_> {
         self.pending = self.pending.zip(advance).map(|(a, b)| a + b);
         let hidden = self.state.text.needs();
         self.paint(true, hidden);
+        self.note_settings(true, false);
+        self.note_removed();
         self.done.runs += usize::from(has_text && invisible && self.w.text);
         if has_text {
             self.lose();
         } else {
             self.changed = true;
         }
-        self.write(&rest);
+    }
+
+    /// What `'` and `"` do before they show a text that goes: written like operators of their own,
+    /// so that they stay only when something needs them.
+    fn set_and_start(&mut self, starts_line: bool, sets: Option<(f64, f64)>) {
+        if let Some((word, spacing)) = sets {
+            let text = &mut self.state.text;
+            (text.word_spacing, text.spacing) = (Some(word), Some(spacing));
+            for (kind, value, name) in [(WORD, word, "Tw"), (SPACING, spacing, "Tc")] {
+                let at = self.out.len();
+                self.write(&format!("{} {name}\n", plain(value)));
+                self.setting(at..self.out.len(), kind, true);
+            }
+        }
+        if starts_line {
+            let how = self.next_line();
+            let at = self.out.len();
+            self.write("T*\n");
+            self.moved(at..self.out.len(), how, true);
+        }
     }
 
     /// Text with operands that do not belong there.
@@ -278,8 +325,13 @@ impl Run<'_, '_> {
         self.pending = None;
         let hidden = self.hidden();
         let needs = Needs::ALL;
+        if !hidden {
+            self.finish_line(true);
+        }
         self.paint(hidden, needs);
+        self.note_settings(hidden, true);
         if hidden {
+            self.note_removed();
             self.lose();
         } else {
             if self.w.text && self.state.text.mode != Some(0) {
@@ -289,7 +341,29 @@ impl Run<'_, '_> {
         }
     }
 
-    fn show_visible(&mut self, op: &Op, has_text: bool) {
+    fn show_visible(
+        &mut self,
+        op: &Op,
+        has_text: bool,
+        starts_line: bool,
+        sets: Option<(f64, f64)>,
+    ) {
+        self.finish_line(true);
+        if starts_line {
+            self.pending = Some(0.0);
+        }
+        if let Some((word, spacing)) = sets {
+            // They are in the operator itself.
+            let text = &mut self.state.text;
+            (text.word_spacing, text.spacing) = (Some(word), Some(spacing));
+            for kind in [WORD, SPACING] {
+                let at = self.out.len();
+                self.setting(at..at, kind, false);
+            }
+        }
+        // A glyph that is a drawing goes on with all of the state.
+        let all = starts_line || self.state.text.drawn != Drawn::No;
+        self.note_settings(false, all);
         let state = &self.state.text;
         match self.pending {
             Some(moved) if moved.abs() < 1e-9 => {}
@@ -321,8 +395,8 @@ impl Run<'_, '_> {
                 plain: state.is_plain(),
                 ..self.visit
             };
-            for font in state.values.clone() {
-                self.glyphs(&font, like);
+            for font in state.values.clone().iter() {
+                self.glyphs(font, like);
             }
         }
         let needs = self.state.text.needs();
@@ -332,7 +406,21 @@ impl Run<'_, '_> {
 
     /// The glyphs of a font are drawings with a content of their own.
     fn glyphs(&mut self, font: &Object, like: Visit) {
-        self.w.glyphs(font, like);
+        // A font may have many of them, and there may be many texts.
+        let new = |id| self.shown.insert((id, like.mode, like.plain));
+        if font.as_reference().map_or(true, new) {
+            self.w.glyphs(font, like);
+        }
+    }
+
+    pub fn glyph_drawing(&mut self, fonts: &[Object]) -> Drawing {
+        let doc = self.w.doc;
+        let drawn = |font: &&Object| {
+            let dict = resolve(doc, font).and_then(|o| o.as_dict().ok());
+            dict.is_some_and(|dict| dict.has(b"CharProcs"))
+        };
+        let ids = fonts.iter().filter(drawn);
+        self.drawing(ids.filter_map(|o| o.as_reference().ok()).collect())
     }
 }
 

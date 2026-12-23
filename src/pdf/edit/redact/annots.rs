@@ -119,7 +119,11 @@ impl Fields {
         Fields { above }
     }
 
-    fn parent<'a>(&self, doc: &'a Document, id: ObjectId) -> Option<(ObjectId, &'a Dictionary)> {
+    pub fn parent<'a>(
+        &self,
+        doc: &'a Document,
+        id: ObjectId,
+    ) -> Option<(ObjectId, &'a Dictionary)> {
         let own = doc.get_dictionary(id).ok();
         let own = own.and_then(|dict| reference(dict, b"Parent"));
         let own = own.and_then(|id| Some((id, doc.get_dictionary(id).ok()?)));

@@ -11,8 +11,10 @@
 //! 2. `walk.rs` follows everything that is drawn on the pages and by the annotations; `run.rs` (with
 //!    `marks.rs`, `text.rs`, `needs.rs`) writes a stream again without what is hidden. A stream is
 //!    changed **in its place**, for all who draw it, so it has to come out the same for each of them.
-//! 3. The annotations of hidden layers go (`annots.rs`), and the texts in the structure tree
-//!    (`redact/structure.rs`).
+//! 3. The annotations of hidden layers go (`annots.rs`), and what repeats something removed
+//!    (`losses.rs`): the texts in the structure tree (`redact/structure.rs`), the small pictures of the
+//!    pages. A form that lost something counts as a loss where it is drawn. When a text stands there,
+//!    everything is walked a second time, now with the forms known.
 //! 4. `reach.rs` collects what is still used. A name in the resources that nothing visible draws does
 //!    not count: resources are shared, and what was removed would stay in the file. All else goes.
 //! 5. `groups.rs` takes the layers without content out of the list. A layer that stays keeps its state.
@@ -20,8 +22,11 @@
 mod annots;
 mod groups;
 mod layers;
+mod losses;
 mod marks;
+mod moves;
 mod needs;
+mod paths;
 mod reach;
 mod run;
 mod text;
@@ -38,6 +43,7 @@ use super::redact::lexer::{is_regular, is_space};
 use super::redact::prepare::prepare;
 use super::redact::structure::{self, Losses, Lost};
 use crate::pdf::edit_parse::{get, resolve};
+use crate::pdf::protocol::CancelToken;
 use layers::{Layers, Sight};
 use reach::Reach;
 use walk::Walker;
@@ -46,6 +52,8 @@ use walk::Walker;
 const MAX_STREAM: usize = 256 << 20;
 const MAX_CONTENT: usize = 1 << 30;
 const MAX_DEPTH: usize = 64;
+/// The most other versions of pictures.
+const MAX_ALTERNATES: usize = 10_000_000;
 
 /// Why something hidden cannot be removed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -58,8 +66,8 @@ pub enum Reason {
     Layer,
     /// Visible text goes on after hidden text whose length is not certain.
     Position,
-    /// Hidden text that cuts what is drawn after it.
-    ClipText,
+    /// Hidden text or a hidden drawing that cuts what is drawn after it.
+    Clip,
     /// A form that is drawn in two ways, and would have to be changed for one of them only.
     Differs,
     /// The document is too large to be looked through.
@@ -114,9 +122,12 @@ pub fn may_have_layers(doc: &Document) -> bool {
 
 /// Whether any content may set render mode 3. Without the operator there is no invisible text, and
 /// nothing has to be read strictly.
-pub fn may_have_hidden_text(doc: &Document) -> bool {
+pub fn may_have_hidden_text(doc: &Document, cancel: &CancelToken) -> bool {
     let mut left = MAX_CONTENT;
     for object in doc.objects.values() {
+        if cancel.is_cancelled() {
+            return true;
+        }
         let Object::Stream(stream) = object else {
             continue;
         };
@@ -143,45 +154,90 @@ pub fn may_have_hidden_text(doc: &Document) -> bool {
 
 /// Whether there is a `Tr` in the content that is not certainly for another mode.
 fn sets_mode_3(content: &[u8]) -> bool {
-    let operators = content.windows(2).enumerate().filter(|(at, w)| {
-        let before = at.checked_sub(1).map(|at| content[at]);
-        let after = content.get(at + 2).copied();
-        *w == b"Tr" && ![before, after].into_iter().flatten().any(is_regular)
-    });
-    for (at, _) in operators {
-        let mut left = &content[..at];
-        let mut word = || {
-            let end = left
-                .iter()
-                .rposition(|b| !is_space(*b))
-                .map_or(0, |i| i + 1);
-            let start = left[..end].iter().rposition(|b| !is_regular(*b));
-            let word = &left[start.map_or(0, |i| i + 1)..end];
-            left = &left[..end - word.len()];
-            word
-        };
-        let (mode, operator) = (word(), word());
-        let certain = matches!(mode, [b'0' | b'1' | b'2' | b'4'..=b'7'])
-            // Another number before it may be the one that counts, and a comment may hide it.
-            && matches!(operator, [.., b'A'..=b'Z' | b'a'..=b'z' | b'*' | b'\'' | b'"'])
-            && !content[..at]
-                .iter()
-                .rev()
-                .take_while(|b| !matches!(**b, b'\n' | b'\r'))
-                .any(|b| *b == b'%')
-            && !content[left.len()..at].contains(&b'%');
-        if !certain {
-            return true;
+    // The two words before, each with its start; an empty one stands for anything else.
+    let (mut operator, mut mode) = ((0, &content[..0]), (0, &content[..0]));
+    let mut line = 0;
+    let mut comment = None;
+    let mut at = 0;
+    while let Some(&byte) = content.get(at) {
+        let start = at;
+        at += 1;
+        if !is_regular(byte) {
+            match byte {
+                b'\n' | b'\r' => line = at,
+                b'%' => comment = Some(start),
+                _ => {}
+            }
+            if !is_space(byte) {
+                (operator, mode) = (mode, (start, &content[..0]));
+            }
+            continue;
         }
+        let more = content[at..].iter().take_while(|b| is_regular(**b)).count();
+        at += more;
+        let word = &content[start..at];
+        if word == b"Tr" {
+            let certain = matches!(mode.1, [b'0' | b'1' | b'2' | b'4'..=b'7'])
+                // Another number before it may be the one that counts, and a comment may hide it.
+                && matches!(operator.1, [.., b'A'..=b'Z' | b'a'..=b'z' | b'*' | b'\'' | b'"'])
+                && comment.is_none_or(|comment| comment < line.min(operator.0));
+            if !certain {
+                return true;
+            }
+        }
+        (operator, mode) = (mode, (start, word));
     }
     false
 }
 
+/// One walk through all that is drawn.
+struct Round<'a> {
+    walker: Walker<'a>,
+    gone: annots::Gone,
+    /// The appearances that are empty afterwards.
+    blank: HashSet<ObjectId>,
+    skip: HashSet<ObjectId>,
+}
+
+impl<'a> Round<'a> {
+    fn new(mut walker: Walker<'a>, order: &[ObjectId], outside: &HashSet<ObjectId>) -> Self {
+        let doc = walker.doc;
+        let gone = annots::find(&mut walker, order);
+        let mut blank = HashSet::new();
+        let mut read = HashSet::new();
+        for &page in order.iter().filter(|page| read.insert(**page)) {
+            walker.page(page);
+            for (id, annot) in annots::of_page(doc, page) {
+                if id.is_none_or(|id| !gone.ids.contains(&id)) {
+                    walker.appearance(annot, page, &mut blank);
+                }
+            }
+        }
+        let mut skip: HashSet<ObjectId> = outside.union(&gone.ids).copied().collect();
+        rest(&mut walker, &mut skip, &mut read);
+        Round {
+            walker,
+            gone,
+            blank,
+            skip,
+        }
+    }
+
+    fn is_blocked(&self) -> bool {
+        !self.walker.results.blocked.reasons.is_empty()
+    }
+}
+
 /// The document without the content of layers that are off (`layers`) and without text in render
-/// mode 3 (`text`).
-pub fn strip(doc: &Document, layers: bool, text: bool) -> Result<Stripped, Blocked> {
+/// mode 3 (`text`). When `cancel` is set the result is worth nothing.
+pub fn strip(
+    doc: &Document,
+    layers: bool,
+    text: bool,
+    cancel: &CancelToken,
+) -> Result<Stripped, Blocked> {
     let layers = layers && may_have_layers(doc);
-    let text = text && may_have_hidden_text(doc);
+    let text = text && may_have_hidden_text(doc, cancel);
     if !layers && !text {
         return Ok(Stripped::default());
     }
@@ -197,26 +253,48 @@ pub fn strip(doc: &Document, layers: bool, text: bool) -> Result<Stripped, Block
     }
 
     let outside = dead_objects(&doc, &order);
-    let mut walker = Walker::new(&doc, &order, list.as_ref(), text);
-    walker.results.causes = causes;
-    let gone = annots::find(&mut walker, &order);
-    let mut blank = HashSet::new();
-    let mut read = HashSet::new();
-    for &page in order.iter().filter(|page| read.insert(**page)) {
-        walker.page(page);
-        for (id, annot) in annots::of_page(&doc, page) {
-            if id.is_none_or(|id| !gone.ids.contains(&id)) {
-                walker.appearance(annot, page, &mut blank);
-            }
+    let walker = || Walker::new(&doc, &order, list.as_ref(), text, cancel);
+    let mut round = Round::new(walker(), &order, &outside);
+    let mut less = losses::spread(&round.walker.results);
+    if !round.is_blocked() && !less.is_disjoint(&round.walker.results.told) {
+        let mut again = walker();
+        again.less = less;
+        round = Round::new(again, &order, &outside);
+        less = losses::spread(&round.walker.results);
+    }
+    for (stream, page) in std::mem::take(&mut round.walker.results.unread) {
+        // What it says around the drawing that lost something cannot be found.
+        if less.contains(&stream) {
+            round.walker.refuse(Reason::Unreadable, Some(page));
         }
     }
-    let mut skip: HashSet<ObjectId> = outside.union(&gone.ids).copied().collect();
-    rest(&mut walker, &mut skip, &mut read);
+    let Round {
+        mut walker,
+        gone,
+        blank,
+        mut skip,
+    } = round;
+    let is_less = |id: ObjectId| less.contains(&id) || blank.contains(&id);
+    let mut described = losses::annotations(&mut walker, &order, &gone, is_less);
     let dropped = walker.all_dropped();
-    let results = walker.results;
+    let mut results = walker.results;
     if !results.blocked.reasons.is_empty() {
         return Err(results.blocked);
     }
+    results.causes.extend(causes);
+    let mut other_look: HashSet<ObjectId> = results
+        .looks
+        .iter()
+        .copied()
+        .filter(|(_, stream)| is_less(*stream))
+        .map(|(page, _)| page)
+        .collect();
+    other_look.extend(order.iter().filter(|page| {
+        less.contains(page)
+            || annots::of_page(&doc, **page)
+                .iter()
+                .any(|(id, _)| id.is_some_and(|id| gone.ids.contains(&id)))
+    }));
 
     let names = names_in_use(&doc, list.as_ref(), &results.kept, &dropped);
     let used = |_: &'static str, id: ObjectId| names.contains(&id);
@@ -264,9 +342,12 @@ pub fn strip(doc: &Document, layers: bool, text: bool) -> Result<Stripped, Block
     }
     write_contents(&mut doc, results.pages, results.streams, &blank);
     annots::remove(&mut doc, &order, &gone);
+    losses::thumbnails(&mut doc, &order, |page| other_look.contains(&page));
+    // An item of the structure may stand for a whole form or annotation.
+    described.extend(gone.ids.iter().chain(&less));
     let losses = Losses {
         pages: &lost,
-        annotations: &gone.ids,
+        annotations: &described,
         objects: &whole,
         rewritten: &HashMap::new(),
     };
@@ -301,24 +382,38 @@ pub fn strip(doc: &Document, layers: bool, text: bool) -> Result<Stripped, Block
 
 /// Whether anything in the document may be hidden by a layer.
 fn matters(doc: &Document, list: &Layers) -> bool {
-    fn look(doc: &Document, list: &Layers, object: &Object, depth: usize) -> bool {
+    fn look(
+        doc: &Document,
+        list: &Layers,
+        seen: &mut HashSet<ObjectId>,
+        object: &Object,
+        depth: usize,
+    ) -> bool {
         let dict = match object {
             Object::Array(items) => {
-                return items.iter().any(|o| look(doc, list, o, depth + 1));
+                return items.iter().any(|o| look(doc, list, seen, o, depth + 1));
             }
             Object::Dictionary(dict) => dict,
             Object::Stream(stream) => &stream.dict,
             _ => return false,
         };
         let hides = |value: &Object| list.sight(doc, value) != Sight::Shown;
+        // Many resources may share one list of names.
+        let shared = dict.get(b"Properties").and_then(Object::as_reference);
+        let new = shared.map_or(true, |id| seen.insert(id));
+        let names = get(doc, dict, b"Properties").filter(|_| new);
         depth > MAX_DEPTH
             || dict.get(b"OC").is_ok_and(hides)
-            || get(doc, dict, b"Properties")
+            || names
                 .and_then(|o| o.as_dict().ok())
                 .is_some_and(|names| names.iter().any(|(_, value)| hides(value)))
-            || dict.iter().any(|(_, o)| look(doc, list, o, depth + 1))
+            || dict
+                .iter()
+                .any(|(_, o)| look(doc, list, seen, o, depth + 1))
     }
-    list.hidden_groups().next().is_some() || doc.objects.values().any(|o| look(doc, list, o, 0))
+    let mut seen = HashSet::new();
+    list.hidden_groups().next().is_some()
+        || (doc.objects.values()).any(|o| look(doc, list, &mut seen, o, 0))
 }
 
 /// Other versions of a picture (`/Alternates`) may belong to a layer each.
@@ -328,6 +423,7 @@ fn alternates(
     causes: &mut BTreeSet<ObjectId>,
 ) -> Result<(), Blocked> {
     let mut changes = Vec::new();
+    let mut left = MAX_ALTERNATES;
     for (&id, object) in &doc.objects {
         let Object::Stream(stream) = object else {
             continue;
@@ -336,6 +432,7 @@ fn alternates(
             continue;
         };
         let mut kept = Vec::new();
+        left = (left.checked_sub(all.len())).ok_or_else(|| Blocked::because(Reason::Limit))?;
         for item in all {
             let layer = resolve(doc, item).and_then(|o| o.as_dict().ok()?.get(b"OC").ok());
             match layer.map_or(Sight::Shown, |layer| list.sight(doc, layer)) {
@@ -370,14 +467,18 @@ fn rest(walker: &mut Walker, skip: &mut HashSet<ObjectId>, read: &mut HashSet<Ob
             list: true,
         };
         let mut found = false;
-        for id in reach.all() {
+        let all = reach.all();
+        walker.work(all.len());
+        let masks = losses::masks(doc, all.iter());
+        for id in all {
             match doc.objects.get(&id) {
                 Some(Object::Stream(stream)) if !walker.results.streams.contains_key(&id) => {
                     let dict = &stream.dict;
                     let name = get(doc, dict, b"Subtype").and_then(|o| o.as_name().ok());
                     let object = matches!(name, Some(b"Form" | b"Image"));
-                    // One that is drawn is known already.
-                    if object && !kept.contains(&id) && walker.sight_of(dict) == Sight::Hidden {
+                    // One that is drawn is known already, and programs do not ask the layer of a mask.
+                    let known = kept.contains(&id) || masks.contains(&id);
+                    if object && !known && walker.sight_of(dict) == Sight::Hidden {
                         if let Ok(value) = dict.get(b"OC") {
                             walker.blame(value);
                         }
@@ -399,6 +500,7 @@ fn rest(walker: &mut Walker, skip: &mut HashSet<ObjectId>, read: &mut HashSet<Ob
                             && !walker.results.streams.contains_key(&glyph)
                             && doc.get_object(glyph).is_ok_and(|o| o.as_stream().is_ok())
                         {
+                            walker.results.draws.insert((id, glyph));
                             walker.start(glyph, id);
                             found = true;
                         }
@@ -429,7 +531,14 @@ fn names_in_use(
         if object.as_dict().is_ok() && !dropped.contains(&id) {
             let shown = |list: &Layers| list.sight(doc, &Object::Reference(id)) == Sight::Shown;
             let listed = list.is_some_and(|list| list.is_group(id));
-            if (listed || is_membership(doc, id)) && list.is_none_or(shown) {
+            // A rule that nothing uses would keep the name of a layer that is off.
+            let names_hidden = |list: &Layers| {
+                let mut hidden = BTreeSet::new();
+                list.causes(doc, &Object::Reference(id), &mut hidden);
+                hidden.into_iter().any(|group| group != id)
+            };
+            let empty = !listed && list.is_some_and(names_hidden);
+            if (listed || is_membership(doc, id)) && !empty && list.is_none_or(shown) {
                 names.insert(id);
             }
         }

@@ -84,7 +84,7 @@ fn difference(a: &[Vec<u8>], b: &[Vec<u8>]) -> usize {
 
 #[test]
 fn random_spans_change_no_pixel() {
-    const PARTS: [&str; 24] = [
+    const PARTS: [&str; 34] = [
         "q",
         "Q",
         "q 1 0 0 1 9 5 cm",
@@ -109,11 +109,26 @@ fn random_spans_change_no_pixel() {
         "/OC /On BDC 300 30 60 60 re f EMC",
         "BT 3 Tr /F1 9 Tf 9 9 Td (unseen) Tj ET 0 Tr",
         "BT /F1 16 Tf 20 TL 60 700 Td (aa) Tj 3 1 (bb cc) \" (dd) Tj ET",
+        // Every letter with a move of its own.
+        "BT /F1 15 Tf 70 420.5 Td (l) Tj 9.03 0 Td (e) Tj 8.97 0 Td (t) Tj 9.1 0.4 Td (t) Tj 0 -17 TD
+         (e) Tj T* (r) Tj 9 0 Td (s) Tj ET",
+        "BT /F1 15 Tf 1 0 0.1 1 90 610 Tm (m) Tj 1 0 0.1 1 99.3 610 Tm (a) Tj 9.2 0 Td (t) Tj T* (r) Tj
+         3 Tr 5 5 Td (i) Tj 0 Tr 9 0 Td (x) Tj ET",
+        "q 1 0 0 1 320 520 cm BT /F1 15 Tf (g) Tj ET 1 0 0 1 9.4 0 cm BT /F1 15 Tf (l) Tj ET Q",
+        // Clip paths that end, ones that do not, and text that cuts.
+        "q 90 90 m 400 120 l 250 500 l h W n 0.8 0.9 0.3 rg 0 0 600 800 re f Q",
+        "30 40 m 560 40 l 560 760 l 30 760 l W n",
+        "q BT /F1 90 Tf 100 300 Td 7 Tr (Cut) Tj ET 0.2 0.2 0.9 rg 0 0 600 800 re f Q",
+        // Marks that say what is in them.
+        "/Span <</MCID 1 /ActualText (Logo)>> BDC /Logo Do EMC",
+        "/Figure <</MCID 2 /ActualText (SECRETWORD)>> BDC /Mixed Do EMC",
+        "BT 5 Ts 90 Tz /F1 13 Tf 300 200 Td (up) Tj 0 Ts (down) Tj 100 Tz ET",
+        "7 w 1 J 0.2 0.7 0.7 RG 40 600 m 500 640 l S",
     ];
     let one = [1.0, 0.0, 0.0, 1.0, 40.0, 40.0];
     let mut dice = Dice(184);
     let (mut same, mut refused) = (0, 0);
-    for round in 0..60 {
+    for round in 0..120 {
         let content: String = (0..14)
             .map(|_| PARTS[dice.roll(PARTS.len())])
             .collect::<Vec<_>>()
@@ -132,6 +147,9 @@ fn random_spans_change_no_pixel() {
         );
         let logo = form(&one, Some(own.clone()), &String::from_utf8(logo).unwrap());
         let logo = l.b.doc.add_object(logo);
+        let mixed =
+            "0.6 0.1 0.6 rg 200 0 50 50 re f /OC /MMOff BDC BT /F1 9 Tf (SECRETWORD) Tj ET EMC";
+        let mixed = l.b.doc.add_object(form(&one, Some(own.clone()), mixed));
         let tiles = l.b.doc.add_object(Stream::new(
             dictionary! { "Type" => "Pattern", "PatternType" => 1, "PaintType" => 1, "TilingType" => 1,
             "BBox" => vec![0.into(), 0.into(), 20.into(), 20.into()], "XStep" => 20, "YStep" => 20,
@@ -142,7 +160,7 @@ fn random_spans_change_no_pixel() {
             &String::from_utf8(content.clone()).unwrap(),
             dictionary! {
                 "Properties" => properties,
-                "XObject" => dictionary! { "Logo" => logo },
+                "XObject" => dictionary! { "Logo" => logo, "Mixed" => mixed },
                 "Pattern" => dictionary! { "Tiles" => tiles },
                 "ExtGState" => dictionary! {
                     "Half" => dictionary! { "ca" => Object::Real(0.5) },
@@ -169,6 +187,7 @@ fn random_spans_change_no_pixel() {
             }
         }
     }
+    println!("{same} written, {refused} refused");
     assert!(same > 60, "{same} written, {refused} refused");
 }
 

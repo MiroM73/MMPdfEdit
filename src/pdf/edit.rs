@@ -112,7 +112,9 @@ pub use redact::{
 pub use redact_marks::{
     Marks, Place, content_only, has_marks, has_properties, marks_of, texts_of, without_properties,
 };
-pub use sanitize::{Found, Item, Items, sanitize, survey};
+#[cfg(test)]
+pub use sanitize::survey;
+pub use sanitize::{Found, Item, Items, sanitize, survey_until};
 use scan::{Scanner, scan};
 pub use security::{NewSecurity, Security, SecurityChange};
 pub use split::{
@@ -936,6 +938,10 @@ mod hidden_around_tests;
 #[cfg(test)]
 #[path = "edit_hidden_fuzz_tests.rs"]
 mod hidden_fuzz_tests;
+
+#[cfg(test)]
+#[path = "edit_hidden_leak_tests.rs"]
+mod hidden_leak_tests;
 
 #[cfg(test)]
 #[path = "edit_sign_tests.rs"]

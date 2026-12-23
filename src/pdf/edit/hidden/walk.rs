@@ -17,6 +17,7 @@ use crate::pdf::edit::redact::decode::decoded;
 use crate::pdf::edit::redact::drawn::{self, Found, Scan, resources_of};
 use crate::pdf::edit::redact::fonts::Font;
 use crate::pdf::edit_parse::{get, resolve};
+use crate::pdf::protocol::CancelToken;
 
 /// The most content of one stream, and of the whole document with every way a stream is drawn.
 const MAX_STREAM: usize = 256 << 20;
@@ -57,7 +58,8 @@ pub struct Visit {
 /// What is known of a font for telling whether its text is seen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Drawn {
-    /// Its glyphs are drawings (Type 3), which are painted in every render mode.
+    /// Its glyphs are drawings (Type 3). Whether they are seen in render mode 3 is not the same in
+    /// all programs.
     Yes,
     No,
     Maybe,
@@ -93,6 +95,16 @@ pub struct Results {
     pub marks: HashMap<ObjectId, HashSet<(Option<ObjectId>, i64)>>,
     /// The layers whose content was removed.
     pub causes: BTreeSet<ObjectId>,
+    /// Which streams and fonts are drawn by which stream, page or font, with something visible.
+    pub draws: HashSet<(ObjectId, ObjectId)>,
+    /// The pages with the streams that draw the annotations on them.
+    pub looks: Vec<(ObjectId, ObjectId)>,
+    /// What is drawn in a mark that may tell what it shows.
+    pub told: HashSet<ObjectId>,
+    /// The streams and pages something was taken out of.
+    pub less: HashSet<ObjectId>,
+    /// Those that could not be read, with their page. Nothing hidden is named by them.
+    pub unread: Vec<(ObjectId, ObjectId)>,
     /// How many times hidden text was shown.
     pub runs: usize,
     pub blocked: Blocked,
@@ -104,6 +116,12 @@ pub struct Walker<'a> {
     pub layers: Option<&'a Layers>,
     /// Text in render mode 3 is removed.
     pub text: bool,
+    /// The streams and fonts that lose something, themselves or by what they draw: known from a
+    /// first round.
+    pub less: HashSet<ObjectId>,
+    cancel: &'a CancelToken,
+    /// The values `/OC` that were looked at for [`Results::causes`].
+    blamed: HashSet<ObjectId>,
     pub results: Results,
     numbers: HashMap<ObjectId, Vec<usize>>,
     waiting: Vec<Visit>,
@@ -125,6 +143,7 @@ impl<'a> Walker<'a> {
         order: &'a [ObjectId],
         layers: Option<&'a Layers>,
         text: bool,
+        cancel: &'a CancelToken,
     ) -> Self {
         let mut numbers: HashMap<ObjectId, Vec<usize>> = HashMap::new();
         for (number, &id) in order.iter().enumerate() {
@@ -134,6 +153,9 @@ impl<'a> Walker<'a> {
             doc,
             layers,
             text,
+            less: HashSet::new(),
+            cancel,
+            blamed: HashSet::new(),
             results: Results::default(),
             numbers,
             waiting: Vec::new(),
@@ -158,11 +180,20 @@ impl<'a> Walker<'a> {
     /// One operator more was read.
     pub fn step(&mut self) -> Walked {
         self.ops_left = self.ops_left.checked_sub(1).ok_or(Reason::Limit)?;
+        if self.ops_left & 0xFFFF == 0 && self.cancel.is_cancelled() {
+            return Err(Reason::Limit);
+        }
         Ok(())
     }
 
+    /// Work that one operator makes besides its own; the next [`Walker::step`] sees when it was too
+    /// much.
+    pub fn work(&mut self, amount: usize) {
+        self.ops_left = self.ops_left.saturating_sub(amount);
+    }
+
     pub fn decoded(&mut self, stream: &Stream) -> Walked<Vec<u8>> {
-        if self.content_left == 0 {
+        if self.content_left == 0 || self.cancel.is_cancelled() {
             return Err(Reason::Limit);
         }
         let limit = MAX_STREAM.min(self.content_left);
@@ -180,8 +211,10 @@ impl<'a> Walker<'a> {
         }
     }
 
+    /// What hides something with this `/OC`.
     pub fn blame(&mut self, value: &Object) {
-        if let Some(layers) = self.layers {
+        let known = value.as_reference().is_ok_and(|id| !self.blamed.insert(id));
+        if let Some(layers) = self.layers.filter(|_| !known) {
             layers.causes(self.doc, value, &mut self.results.causes);
         }
     }
@@ -226,7 +259,10 @@ impl<'a> Walker<'a> {
         page: ObjectId,
         blank: &mut HashSet<ObjectId>,
     ) {
-        for stream in drawn_by(self.doc, annot) {
+        let streams = drawn_by(self.doc, annot);
+        self.work(streams.len());
+        for stream in streams {
+            self.results.looks.push((page, stream));
             let Ok(dict) = self.doc.get_object(stream).and_then(Object::as_stream) else {
                 continue;
             };
@@ -284,6 +320,10 @@ impl<'a> Walker<'a> {
     }
 
     fn finish(&mut self) {
+        if self.ops_left == 0 {
+            self.waiting.clear();
+            self.refuse(Reason::Limit, None);
+        }
         while let Some(visit) = self.waiting.pop() {
             if self.seen.len() > MAX_VISITS {
                 self.waiting.clear();
@@ -336,6 +376,7 @@ impl<'a> Walker<'a> {
                     && !self.names_hidden(visit.holder)
                     && !self.names_hidden(visit.page);
                 if harmless {
+                    self.results.unread.push((visit.stream, visit.page));
                     self.uses_everything(visit);
                 } else {
                     self.refuse(reason, Some(visit.page));
@@ -346,7 +387,14 @@ impl<'a> Walker<'a> {
         let results = &mut self.results;
         results.kept.extend(done.kept);
         results.dropped.extend(done.dropped);
-        results.causes.extend(done.causes);
+        let drawer = visit.stream;
+        results
+            .draws
+            .extend(done.draws.into_iter().map(|id| (drawer, id)));
+        results.told.extend(done.told);
+        if done.less {
+            results.less.insert(drawer);
+        }
         if first {
             results.runs += done.runs;
         }
@@ -372,6 +420,7 @@ impl<'a> Walker<'a> {
                         continue;
                     };
                     self.results.kept.insert(id);
+                    self.results.draws.insert((visit.stream, id));
                     let next = Visit {
                         stream: id,
                         holder,
@@ -384,6 +433,7 @@ impl<'a> Walker<'a> {
                         "ExtGState" => {
                             let group = mask_group(self.doc, value);
                             if let Some(stream) = group {
+                                self.results.draws.insert((visit.stream, stream));
                                 self.visit(Visit { stream, ..next });
                             }
                         }
@@ -397,7 +447,12 @@ impl<'a> Walker<'a> {
 
     /// The glyphs of a font that are drawings, drawn as `like` says.
     pub fn glyphs(&mut self, font: &Object, like: Visit) {
-        for (stream, holder) in drawn::glyphs(self.doc, font, like.holder) {
+        let glyphs = drawn::glyphs(self.doc, font, like.holder);
+        self.work(glyphs.len());
+        for (stream, holder) in glyphs {
+            if let Ok(font) = font.as_reference() {
+                self.results.draws.insert((font, stream));
+            }
             self.visit(Visit {
                 stream,
                 holder,
@@ -423,6 +478,9 @@ impl<'a> Walker<'a> {
                     stream.is_some_and(|s| self.sight_of(&s.dict) != Sight::Shown)
                 })
         });
+        let count =
+            entries(doc, holder, "Properties").len() + entries(doc, holder, "XObject").len();
+        self.work(count);
         self.naming.insert(holder, found);
         found
     }
@@ -447,6 +505,7 @@ impl<'a> Walker<'a> {
         let all = self.of_pages.get_or_insert_with(|| {
             let mut all = Names::new();
             let mut seen = HashSet::new();
+            let mut known = HashSet::new();
             for &page in order {
                 let Some(resources) = resources_of(doc, page) else {
                     continue;
@@ -458,11 +517,10 @@ impl<'a> Walker<'a> {
                     let names = get(doc, resources, kind.as_bytes());
                     let names = names.and_then(|o| o.as_dict().ok());
                     for (name, value) in names.into_iter().flatten() {
-                        if let Ok(id) = value.as_reference() {
-                            let list = all.entry((kind, name.clone())).or_default();
-                            if !list.contains(&id) {
-                                list.push(id);
-                            }
+                        if let Ok(id) = value.as_reference()
+                            && known.insert((kind, name, id))
+                        {
+                            all.entry((kind, name.clone())).or_default().push(id);
                         }
                     }
                 }
@@ -470,10 +528,9 @@ impl<'a> Walker<'a> {
             all
         });
         let list = all.get(&(kind, name.to_vec()));
-        Look {
-            own: false,
-            values: list.into_iter().flatten().map(|&id| id.into()).collect(),
-        }
+        let values: Vec<Object> = list.into_iter().flatten().map(|&id| id.into()).collect();
+        self.work(values.len());
+        Look { own: false, values }
     }
 
     pub fn font(&mut self, value: &Object) -> (Rc<Font>, Drawn) {

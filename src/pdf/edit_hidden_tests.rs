@@ -541,34 +541,55 @@ fn a_picture_or_form_of_a_hidden_layer_goes_everywhere() {
     );
 }
 
-/// The appearance of an annotation belongs to the layer, the annotation does not. Without any
-/// appearance some programs would draw one. (PDFium shows it, so nothing is compared here.)
+/// An annotation of which nothing is shown goes. Where another state of it is shown, the hidden one is
+/// empty afterwards: without it some programs would draw one. (PDFium asks no layers here, so nothing
+/// is compared.)
 #[test]
-fn an_appearance_of_a_hidden_layer_is_empty_afterwards() {
+fn an_appearance_of_a_hidden_layer_is_never_left() {
     let one = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
     let mut l = Layered::new();
     let mut hidden = form(&one, Some(l.resources()), "BT /F1 20 Tf (SECRET) Tj ET");
     hidden.dict.set("OC", l.off);
     let hidden = l.b.doc.add_object(hidden);
+    let shown = form(&one, Some(l.resources()), "BT /F1 20 Tf (ON) Tj ET");
+    let shown = l.b.doc.add_object(shown);
     let page = l.page(
         &format!("{BODY}/A Do"),
         dictionary! { "XObject" => dictionary! { "A" => hidden } },
     );
-    let stamp = dictionary! { "Type" => "Annot", "Subtype" => "Stamp", "F" => 4,
-    "Rect" => numbers(&[100.0, 100.0, 200.0, 200.0]), "Contents" => literal("ANNOTATION"),
-    "AP" => dictionary! { "N" => hidden } };
-    l.b.set(page, "Annots", vec![Object::from(stamp)]);
+    let rect = || numbers(&[100.0, 100.0, 200.0, 200.0]);
+    let stamp = dictionary! { "Type" => "Annot", "Subtype" => "Stamp", "F" => 4, "Rect" => rect(),
+    "Contents" => literal("REPEATED"), "AP" => dictionary! { "N" => hidden } };
+    let states = |name: &str, other: ObjectId| {
+        dictionary! { "Type" => "Annot", "Subtype" => "Widget", "FT" => "Btn", "F" => 4,
+        "Rect" => rect(), "AS" => "On", "T" => literal(name),
+        "AP" => dictionary! { "N" => dictionary! { "On" => other, "Off" => hidden } } }
+    };
+    let fields = [("BOTH", hidden), ("SINGLE", shown)]
+        .map(|(name, other)| l.b.doc.add_object(states(name, other)));
+    let stamp = l.b.doc.add_object(stamp);
+    l.b.set(page, "Annots", refs(&[stamp, fields[0], fields[1]]));
+    let catalog = l.b.catalog;
+    l.b.set(
+        catalog,
+        "AcroForm",
+        dictionary! { "Fields" => refs(&fields) },
+    );
     let new = cleaned(&l.bytes(), LAYERS);
-    assert!(!reveals(&new, b"SECRET"));
-    assert!(reveals(&new, b"ANNOTATION"));
+    for text in ["SECRET", "REPEATED", "BOTH"] {
+        assert!(!reveals(&new, text.as_bytes()), "{text}");
+    }
+    assert!(reveals(&new, b"SINGLE"));
     let doc = Document::load_mem(&new).unwrap();
     let looks = doc.objects.values().filter_map(|o| o.as_dict().ok());
     let look = looks.filter_map(|d| d.get(b"AP").ok()?.as_dict().ok()?.get(b"N").ok());
     let [look] = look.collect::<Vec<_>>()[..] else {
-        panic!("the appearance is there")
+        panic!("one annotation is left")
     };
+    let look = look.as_dict().unwrap().get(b"Off").unwrap();
     let look = doc.get_object(look.as_reference().unwrap()).unwrap();
-    assert!(look.as_stream().unwrap().dict.has(b"BBox"));
+    let look = look.as_stream().unwrap();
+    assert!(look.dict.has(b"BBox") && !look.dict.has(b"OC"));
 }
 
 /// A form drawn on two pages, on one of them in a hidden span.

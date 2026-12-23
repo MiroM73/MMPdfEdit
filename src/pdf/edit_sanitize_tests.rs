@@ -237,10 +237,13 @@ fn each_item_removes_its_own_and_nothing_else() {
             items.set(item, true);
             let cleaned = copy(&file, items);
             for other in Item::ALL {
+                // The small picture of a page shows what was hidden, or may do so.
+                let with_it = other == Item::Thumbnails
+                    && matches!(item, Item::HiddenLayers | Item::HiddenText);
                 for secret in secrets(other) {
                     assert_eq!(
                         there(&cleaned, secret),
-                        other != item,
+                        other != item && !with_it,
                         "{kind}: {secret} after {item:?}"
                     );
                 }

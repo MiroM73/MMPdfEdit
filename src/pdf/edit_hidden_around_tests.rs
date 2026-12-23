@@ -8,7 +8,7 @@ use super::redact_tests::{literal, numbers};
 use super::*;
 
 #[test]
-fn annotations_of_a_hidden_layer_go_with_popup_and_field() {
+fn annotations_of_a_hidden_layer_go_with_popup_replies_and_field() {
     let mut l = Layered::new();
     let page = l.page(BODY, dictionary! {});
     let rect = || numbers(&[10.0, 10.0, 90.0, 40.0]);
@@ -25,7 +25,11 @@ fn annotations_of_a_hidden_layer_go_with_popup_and_field() {
     );
     let reply = doc.add_object(
         dictionary! { "Type" => "Annot", "Subtype" => "Text", "F" => 2,
-        "Rect" => rect(), "Contents" => literal("REPLY"), "IRT" => note },
+        "Rect" => rect(), "Contents" => literal("SECRET-REPLY"), "IRT" => note },
+    );
+    let second = doc.add_object(
+        dictionary! { "Type" => "Annot", "Subtype" => "Text", "F" => 2,
+        "Rect" => rect(), "Contents" => literal("SECRET-SECOND"), "IRT" => reply },
     );
     let link = doc.add_object(
         dictionary! { "Type" => "Annot", "Subtype" => "Link", "OC" => off,
@@ -66,7 +70,9 @@ fn annotations_of_a_hidden_layer_go_with_popup_and_field() {
     l.b.set(
         page,
         "Annots",
-        refs(&[note, popup, reply, link, seen, single, below, gone, left]),
+        refs(&[
+            note, popup, second, reply, link, seen, single, below, gone, left,
+        ]),
     );
     let new = check(
         l.b.finish(),
@@ -77,13 +83,15 @@ fn annotations_of_a_hidden_layer_go_with_popup_and_field() {
             "SECRET-LINK",
             "SECRET-VALUE",
             "SECRET-FIELD",
+            "SECRET-REPLY",
+            "SECRET-SECOND",
         ],
-        &["REPLY", "SEEN-LINK", "SHARED-FIELD", "BODY"],
+        &["SEEN-LINK", "SHARED-FIELD", "BODY"],
     );
     let doc = Document::load_mem(&new).unwrap();
     let page = doc.get_dictionary(doc.get_pages()[&1]).unwrap();
     let (_, annots) = doc.dereference(page.get(b"Annots").unwrap()).unwrap();
-    assert_eq!(annots.as_array().unwrap().len(), 3);
+    assert_eq!(annots.as_array().unwrap().len(), 2);
     assert!(!doc.objects.values().any(|o| matches!(o,
         Object::Dictionary(d) if d.has(b"IRT"))));
 }
@@ -175,13 +183,16 @@ fn the_list_of_layers_keeps_the_others_as_they_were() {
     );
     let action = dictionary! { "S" => "SetOCGState",
     "State" => vec!["Toggle".into(), off.into(), on.into()] };
-    l.b.set(catalog, "OpenAction", action);
     let mut properties = l.properties();
     properties.set("Either", either);
-    l.page(
+    let page = l.page(
         &format!("{BODY}{HIDDEN}{SHOWN}/OC /Either BDC BT /F1 9 Tf (EITHER) Tj ET EMC"),
         dictionary! { "Properties" => properties },
     );
+    let link = dictionary! { "Type" => "Annot", "Subtype" => "Link", "A" => action,
+    "Rect" => numbers(&[10.0, 10.0, 90.0, 40.0]) };
+    let link = l.b.doc.add_object(link);
+    l.b.set(page, "Annots", refs(&[link]));
     let new = check(
         l.b.finish(),
         LAYERS,
@@ -216,6 +227,8 @@ fn the_list_of_layers_keeps_the_others_as_they_were() {
             1
         );
     }
-    let text = format!("{:?}", doc.catalog().unwrap().get(b"OpenAction").unwrap());
+    let mut dicts = doc.objects.values().filter_map(|o| o.as_dict().ok());
+    let action = dicts.find_map(|d| d.get(b"A").ok()).unwrap();
+    let text = format!("{action:?}");
     assert!(!text.contains("null") && !text.contains("Null"), "{text}");
 }

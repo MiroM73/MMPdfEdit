@@ -4,6 +4,7 @@
 //! What readers decide in different ways is [`Sight::Unsure`], never a guess: the removal is refused
 //! when content depends on it.
 
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
@@ -13,6 +14,11 @@ use crate::pdf::edit_parse::{get, resolve};
 /// How deep an expression of visibility (`/VE`) may be, and how many parts one may have.
 const MAX_DEPTH: usize = 32;
 const MAX_PARTS: usize = 10_000;
+/// How many parts are looked at for the whole document. A rule written into another object is worked
+/// out at every place; one that is an object of its own only once.
+const MAX_WORK: usize = 50_000_000;
+/// The most actions that run by themselves when the document or a page is opened.
+const MAX_ACTIONS: usize = 1_000_000;
 
 /// Whether content is seen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,7 +42,8 @@ impl From<Option<bool>> for Sight {
 struct Group {
     /// On or off by the configuration; `None`: not certain.
     on: Option<bool>,
-    /// It is made for another purpose than viewing: its content is always shown.
+    /// It is made for another purpose than viewing: by the specification its content is always
+    /// shown. Not every program knows that.
     aside: bool,
 }
 
@@ -47,6 +54,9 @@ pub struct Layers {
     off: HashSet<ObjectId>,
     /// What is in no list is off, or nobody knows.
     base_on: bool,
+    /// The memberships that were worked out.
+    known: RefCell<HashMap<ObjectId, Sight>>,
+    work: Cell<usize>,
 }
 
 /// The groups in a list of the configuration. `None`: it is there and is no list.
@@ -98,7 +108,8 @@ impl Layers {
         // A configuration for another purpose decides nothing about viewing.
         let certain = config.is_some_and(|c| is_for_view(doc, c));
         let usage = config.map(|c| automatic(doc, c)).unwrap_or_default();
-        let groups = ids
+        let pdfium = Pdfium::read(doc, all);
+        let mut groups: HashMap<ObjectId, Group> = ids
             .iter()
             .map(|&id| {
                 let dict = doc.get_dictionary(id).ok();
@@ -119,7 +130,7 @@ impl Layers {
                 }
                 // PDFium, which draws the pages here and in some browsers, goes another way. What it
                 // hides must not be told to be nothing, and what it shows must not go unseen.
-                if dict.is_some_and(|d| as_pdfium(doc, all, id, d) != on) {
+                if dict.is_some_and(|d| pdfium.state(doc, id, d) != on) {
                     on = None;
                 }
                 let aside = dict.is_some_and(|d| !is_for_view(doc, d));
@@ -132,11 +143,35 @@ impl Layers {
                 )
             })
             .collect();
+        let mut off = lists.map(|(_, off)| off).unwrap_or_default();
+        // An action that runs by itself: it depends on the program whether it does.
+        match switched(doc, config, &groups) {
+            Some(ids) => {
+                for id in ids {
+                    match groups.get_mut(&id) {
+                        Some(group) => group.on = None,
+                        None => {
+                            off.insert(id);
+                        }
+                    }
+                }
+            }
+            None => groups.values_mut().for_each(|group| group.on = None),
+        }
         Some(Layers {
             groups,
-            off: lists.map(|(_, off)| off).unwrap_or_default(),
+            off,
             base_on: certain && base == Some(true),
+            known: RefCell::default(),
+            work: Cell::new(MAX_WORK),
         })
+    }
+
+    /// `false`: too much was looked at already.
+    fn take(&self, parts: usize) -> bool {
+        let left = self.work.get().checked_sub(parts);
+        self.work.set(left.unwrap_or(0));
+        left.is_some()
     }
 
     pub fn is_group(&self, id: ObjectId) -> bool {
@@ -159,15 +194,21 @@ impl Layers {
             Some(_) => return Sight::Unsure,
         };
         if let Some(group) = id.and_then(|id| self.groups.get(&id)) {
-            return if group.aside {
-                Sight::Shown
-            } else {
-                group.on.into()
+            return match group.on {
+                Some(false) if group.aside => Sight::Unsure,
+                on => on.into(),
             };
         }
         let kind = get(doc, dict, b"Type").and_then(|o| o.as_name().ok());
         if kind == Some(b"OCMD") {
-            return self.membership(doc, dict).into();
+            if let Some(known) = id.and_then(|id| self.known.borrow().get(&id).copied()) {
+                return known;
+            }
+            let sight = self.membership(doc, dict).into();
+            if let Some(id) = id {
+                self.known.borrow_mut().insert(id, sight);
+            }
+            return sight;
         }
         let odd = dict.has(b"OCGs") || dict.has(b"VE");
         // A group the document does not list has no state, so it is shown – unless a list says
@@ -210,6 +251,7 @@ impl Layers {
         };
         let states: Vec<Option<bool>> = match get(doc, dict, b"OCGs") {
             None => return Some(true),
+            Some(Object::Array(list)) if !self.take(list.len()) => return None,
             Some(Object::Array(list)) => list
                 .iter()
                 // Groups that are not there do not count.
@@ -245,7 +287,7 @@ impl Layers {
         depth: usize,
         left: &mut usize,
     ) -> Option<bool> {
-        if depth > MAX_DEPTH {
+        if depth > MAX_DEPTH || !self.take(list.len()) {
             return None;
         }
         let (operator, operands) = list.split_first()?;
@@ -279,13 +321,19 @@ impl Layers {
         if let Some(Object::Dictionary(dict)) = resolve(doc, value) {
             for key in [&b"OCGs"[..], b"VE"] {
                 if let Ok(value) = dict.get(key) {
-                    named(doc, value, 0, &mut { MAX_PARTS }, &mut found);
+                    let mut left = MAX_PARTS.min(self.work.get());
+                    let before = left;
+                    named(doc, value, 0, &mut left, &mut found);
+                    self.take(before - left);
                 }
             }
         }
-        let hidden: HashSet<ObjectId> = self.hidden_groups().collect();
-        into.extend(found.intersection(&hidden));
-        if found.is_disjoint(&hidden) {
+        found.retain(|id| {
+            let group = self.groups.get(id);
+            group.is_some_and(|group| !group.aside && group.on == Some(false))
+        });
+        into.extend(&found);
+        if found.is_empty() {
             into.insert(id.unwrap_or((0, 0)));
         }
     }
@@ -353,23 +401,123 @@ fn automatic(doc: &Document, config: &Dictionary) -> Option<HashSet<ObjectId>> {
 
 /// The state of a group as PDFium has it: the viewing state of the group itself counts without
 /// `/AS`, and a configuration of `/Configs` made for viewing before the default one.
-fn as_pdfium(doc: &Document, all: &Dictionary, id: ObjectId, group: &Dictionary) -> Option<bool> {
-    if let Some(state) = view_state(doc, group) {
-        return state;
+struct Pdfium {
+    /// The groups that are off and on; `None`: a list cannot be read.
+    lists: Option<(HashSet<ObjectId>, HashSet<ObjectId>)>,
+    base_on: bool,
+}
+
+impl Pdfium {
+    fn read(doc: &Document, all: &Dictionary) -> Self {
+        let configs = get(doc, all, b"Configs").and_then(|o| o.as_array().ok());
+        let configs = configs.into_iter().flatten();
+        let mut configs = configs.filter_map(|o| resolve(doc, o)?.as_dict().ok());
+        let config = configs.find(|c| c.has(b"Intent") && is_for_view(doc, c));
+        let config = config.or_else(|| get(doc, all, b"D")?.as_dict().ok());
+        let base = config.and_then(|config| get(doc, config, b"BaseState")?.as_name().ok());
+        Pdfium {
+            lists: config.and_then(|c| Some((listed(doc, c, b"OFF")?, listed(doc, c, b"ON")?))),
+            base_on: base != Some(b"OFF"),
+        }
     }
-    let configs = get(doc, all, b"Configs").and_then(|o| o.as_array().ok());
-    let configs = configs.into_iter().flatten();
-    let mut configs = configs.filter_map(|o| resolve(doc, o)?.as_dict().ok());
-    let config = configs.find(|c| c.has(b"Intent") && is_for_view(doc, c));
-    let config = config.or_else(|| get(doc, all, b"D")?.as_dict().ok())?;
-    if listed(doc, config, b"OFF")?.contains(&id) {
-        return Some(false);
+
+    fn state(&self, doc: &Document, id: ObjectId, group: &Dictionary) -> Option<bool> {
+        if let Some(state) = view_state(doc, group) {
+            return state;
+        }
+        let (off, on) = self.lists.as_ref()?;
+        Some(!off.contains(&id) && (on.contains(&id) || self.base_on))
     }
-    if listed(doc, config, b"ON")?.contains(&id) {
-        return Some(true);
+}
+
+/// The actions that run when the document, a page or what is on it is opened.
+fn opening_actions(doc: &Document) -> Vec<&Object> {
+    let mut found = Vec::new();
+    found.extend(doc.catalog().ok().and_then(|c| c.get(b"OpenAction").ok()));
+    fn of<'a>(
+        doc: &'a Document,
+        dict: &'a Dictionary,
+        keys: &'static [&[u8]],
+    ) -> impl Iterator<Item = &'a Object> {
+        let extra = get(doc, dict, b"AA").and_then(|o| o.as_dict().ok());
+        keys.iter().filter_map(move |key| extra?.get(key).ok())
     }
-    let base = get(doc, config, b"BaseState").and_then(|o| o.as_name().ok());
-    Some(base != Some(b"OFF"))
+    for page in doc.get_pages().into_values() {
+        let Ok(page) = doc.get_dictionary(page) else {
+            continue;
+        };
+        found.extend(of(doc, page, &[b"O"]));
+        let annots = get(doc, page, b"Annots").and_then(|o| o.as_array().ok());
+        for annot in annots.into_iter().flatten() {
+            if let Some(Object::Dictionary(annot)) = resolve(doc, annot) {
+                found.extend(of(doc, annot, &[b"PO", b"PV"]));
+            }
+        }
+    }
+    found
+}
+
+/// The groups that get another state than the one of the configuration by an action that runs by
+/// itself. `None`: there are too many actions.
+fn switched(
+    doc: &Document,
+    config: Option<&Dictionary>,
+    groups: &HashMap<ObjectId, Group>,
+) -> Option<HashSet<ObjectId>> {
+    // Without an entry a group is on.
+    let state = |id: &ObjectId| groups.get(id).map_or(Some(true), |group| group.on);
+    let mut waiting = opening_actions(doc);
+    let mut found = HashSet::new();
+    // Switching one on switches the others of its set off.
+    let mut on = HashSet::new();
+    let mut seen = HashSet::new();
+    let mut left = MAX_ACTIONS;
+    while let Some(action) = waiting.pop() {
+        left = left.checked_sub(1)?;
+        if action.as_reference().is_ok_and(|id| !seen.insert(id)) {
+            continue;
+        }
+        let Some(Object::Dictionary(action)) = resolve(doc, action) else {
+            continue;
+        };
+        match get(doc, action, b"Next") {
+            Some(Object::Array(list)) => waiting.extend(list),
+            Some(_) => waiting.extend(action.get(b"Next").ok()),
+            None => {}
+        }
+        if get(doc, action, b"S").and_then(|o| o.as_name().ok()) != Some(b"SetOCGState") {
+            continue;
+        }
+        let list = get(doc, action, b"State").and_then(|o| o.as_array().ok());
+        let mut how = None;
+        for item in list.into_iter().flatten() {
+            left = left.checked_sub(1)?;
+            let group = matches!(resolve(doc, item), Some(Object::Dictionary(_)));
+            if let Some(id) = item.as_reference().ok().filter(|_| group) {
+                let (now, new) = (state(&id), how);
+                if new.is_none() || now != new {
+                    found.insert(id);
+                    on.extend((new != Some(false)).then_some(id));
+                }
+            } else {
+                how = match resolve(doc, item).and_then(|o| o.as_name().ok()) {
+                    Some(b"ON") => Some(true),
+                    Some(b"OFF") => Some(false),
+                    _ => None,
+                };
+            }
+        }
+    }
+    let sets = config.and_then(|c| get(doc, c, b"RBGroups")?.as_array().ok());
+    for set in sets.into_iter().flatten() {
+        let set = resolve(doc, set).and_then(|o| o.as_array().ok());
+        let set = set.map(|list| references(list)).unwrap_or_default();
+        left = left.checked_sub(set.len())?;
+        if !set.is_disjoint(&on) {
+            found.extend(set.into_iter().filter(|id| state(id) != Some(false)));
+        }
+    }
+    Some(found)
 }
 
 /// `/Usage /View /ViewState` of a group; the inner `None`: it is no state.

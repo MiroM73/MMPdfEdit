@@ -1,7 +1,8 @@
-//! Annotations that belong to a hidden layer (#184): they go with their popup, and a widget goes with its
-//! field when the field has no other one.
+//! Annotations that belong to a hidden layer (#184), themselves or by all they look like: they go with
+//! their popup and the replies to them, and a widget goes with its field when the field has no other
+//! one.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
@@ -34,47 +35,81 @@ fn is(doc: &Document, dict: &Dictionary, kind: &[u8]) -> bool {
     get(doc, dict, b"Subtype").and_then(|o| o.as_name().ok()) == Some(kind)
 }
 
+/// The layers of the normal appearance of an annotation, when nothing of it is shown: one stream,
+/// or one for every state.
+fn hidden_look<'a>(walker: &Walker<'a>, annot: &'a Dictionary) -> Option<Vec<&'a Object>> {
+    let doc = walker.doc;
+    let looks = get(doc, annot, b"AP")?.as_dict().ok()?;
+    let streams: Vec<&Dictionary> = match get(doc, looks, b"N")? {
+        Object::Stream(stream) => vec![&stream.dict],
+        Object::Dictionary(states) => {
+            let streams = states.iter().filter_map(|(_, o)| resolve(doc, o));
+            let streams = streams.filter_map(|o| o.as_stream().ok());
+            streams.map(|stream| &stream.dict).collect()
+        }
+        _ => return None,
+    };
+    let hidden = |dict: &&Dictionary| walker.sight_of(dict) == Sight::Hidden;
+    let all = !streams.is_empty() && streams.iter().all(hidden);
+    let layers = streams.into_iter().filter_map(|dict| dict.get(b"OC").ok());
+    all.then(|| layers.collect())
+}
+
 pub fn find(walker: &mut Walker, pages: &[ObjectId]) -> Gone {
     let doc = walker.doc;
     let mut gone = Gone::default();
     for &page in pages {
         for (id, annot) in of_page(doc, page) {
-            match walker.sight_of(annot) {
-                Sight::Shown => {}
-                Sight::Unsure => walker.refuse(Reason::Layer, Some(page)),
-                Sight::Hidden => {
-                    if let Ok(value) = annot.get(b"OC") {
-                        walker.blame(value);
-                    }
-                    gone.ids.extend(id);
-                    if is(doc, annot, b"Widget") {
-                        gone.widgets.extend(id);
-                    }
+            let layers = match walker.sight_of(annot) {
+                Sight::Shown => hidden_look(walker, annot),
+                Sight::Unsure => {
+                    walker.refuse(Reason::Layer, Some(page));
+                    None
                 }
+                Sight::Hidden => Some(annot.get(b"OC").into_iter().collect()),
+            };
+            let Some(layers) = layers else {
+                continue;
+            };
+            walker.work(layers.len());
+            layers.into_iter().for_each(|value| walker.blame(value));
+            gone.ids.extend(id);
+            if is(doc, annot, b"Widget") {
+                gone.widgets.extend(id);
             }
         }
     }
     if gone.ids.is_empty() {
         return gone;
     }
-    let mut popups: Vec<ObjectId> = Vec::new();
-    for id in &gone.ids {
-        let popup = doc.get_dictionary(*id).and_then(|d| d.get(b"Popup"));
-        popups.extend(popup.and_then(Object::as_reference));
-    }
-    for (id, object) in &doc.objects {
-        if let Ok(dict) = object.as_dict()
-            && is(doc, dict, b"Popup")
-            && let Ok(parent) = dict.get(b"Parent").and_then(Object::as_reference)
-            && gone.ids.contains(&parent)
+    // What belongs to an annotation: its popup, and the replies to it with theirs.
+    let mut belongs: HashMap<ObjectId, Vec<ObjectId>> = HashMap::new();
+    for (&id, object) in &doc.objects {
+        let Ok(dict) = object.as_dict() else {
+            continue;
+        };
+        let parent = dict.get(b"Parent").ok().filter(|_| is(doc, dict, b"Popup"));
+        for to in [dict.get(b"IRT").ok(), parent].into_iter().flatten() {
+            if let Ok(to) = to.as_reference() {
+                belongs.entry(to).or_default().push(id);
+            }
+        }
+        // What is named as a popup may be anything.
+        let popup = dict.get(b"Popup").and_then(Object::as_reference);
+        if let Ok(popup) = popup
+            && doc
+                .get_dictionary(popup)
+                .is_ok_and(|d| is(doc, d, b"Popup"))
         {
-            popups.push(*id);
+            belongs.entry(id).or_default().push(popup);
         }
     }
-    // What is named as a popup may be anything.
-    let popups = popups.into_iter();
-    let popups = popups.filter(|id| doc.get_dictionary(*id).is_ok_and(|d| is(doc, d, b"Popup")));
-    gone.ids.extend(popups);
+    let mut waiting: Vec<ObjectId> = gone.ids.drain().collect();
+    while let Some(id) = waiting.pop() {
+        if gone.ids.insert(id) {
+            waiting.extend(belongs.remove(&id).unwrap_or_default());
+        }
+    }
     if !gone.widgets.is_empty() {
         let tree = Fields::read(doc);
         empty_parents(doc, &tree, &gone.widgets, &mut gone.ids);

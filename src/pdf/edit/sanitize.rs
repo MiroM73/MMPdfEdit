@@ -20,6 +20,7 @@ use super::hidden::{self, Blocked, Reason};
 use super::security::{Security, authorise};
 use super::{EditError, read_document};
 use crate::pdf::edit_parse::{get, resolve};
+use crate::pdf::protocol::CancelToken;
 
 /// How deep nested objects and chains of actions are followed (a damaged file may be a circle).
 const MAX_DEPTH: usize = 64;
@@ -147,13 +148,26 @@ impl Found {
 }
 
 /// What `bytes` holds of everything [`sanitize`] can remove.
+#[cfg(test)]
 pub fn survey(bytes: &[u8], password: Option<&str>) -> Result<Found, EditError> {
+    survey_until(bytes, password, &CancelToken::default())
+}
+
+/// [`survey`] that ends early, with an error, when `cancel` is set.
+pub fn survey_until(
+    bytes: &[u8],
+    password: Option<&str>,
+    cancel: &CancelToken,
+) -> Result<Found, EditError> {
     let (mut doc, damaged) = read_document(bytes, password)?;
     if damaged {
         return Err(EditError::Damaged);
     }
-    let layers = hidden::strip(&doc, true, false).map(|done| done.layers);
-    let text = hidden::strip(&doc, false, true).map(|done| done.runs);
+    let layers = hidden::strip(&doc, true, false, cancel).map(|done| done.layers);
+    let text = hidden::strip(&doc, false, true, cancel).map(|done| done.runs);
+    if cancel.is_cancelled() {
+        return Err(EditError::Unreadable("it was stopped".into()));
+    }
     let mut found = strip(&mut doc, Items::all());
     match layers {
         Ok(count) => found.add(Item::HiddenLayers, count),
@@ -185,11 +199,19 @@ pub fn sanitize(
         items.contains(Item::HiddenLayers),
         items.contains(Item::HiddenText),
     );
-    let without = hidden::strip(&doc, layers, text).map_err(EditError::Hidden)?;
-    if let Some(new) = without.doc {
-        doc = new;
-    }
+    let never = CancelToken::default();
+    let clear = |doc: &mut Document| {
+        let without = hidden::strip(doc, layers, text, &never).map_err(EditError::Hidden)?;
+        if let Some(new) = without.doc {
+            *doc = new;
+        }
+        Ok(())
+    };
+    // Before the other items: the actions of the document count for what is shown.
+    clear(&mut doc)?;
     strip(&mut doc, items);
+    // They may have taken the last thing away that named a hidden layer.
+    clear(&mut doc)?;
     let bytes = write_document(doc, None, security, false)?;
     if layers || text {
         let password = match security {
@@ -208,7 +230,8 @@ pub fn sanitize(
 /// Reads a written file again: something hidden that is still in it makes it no result.
 fn check(bytes: &[u8], password: Option<&str>, layers: bool, text: bool) -> Result<(), EditError> {
     let (doc, _) = read_document(bytes, password)?;
-    let left = hidden::strip(&doc, layers, text).map_err(EditError::Hidden)?;
+    let left =
+        hidden::strip(&doc, layers, text, &CancelToken::default()).map_err(EditError::Hidden)?;
     if left.layers > 0 || left.runs > 0 {
         return Err(EditError::Hidden(Blocked::because(Reason::Left)));
     }

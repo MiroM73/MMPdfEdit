@@ -12,7 +12,7 @@ use crate::editing::Phase as Session;
 use crate::pdf::edit::{self, Blocked, Found, HiddenReason, Item, Items, Security};
 use crate::pdf::protocol::CancelToken;
 
-/// The thread that reads the document; dropping it stops the wait for the worker.
+/// The thread that reads the document; dropping it stops the wait for the worker and the reading.
 struct Reading {
     result: Receiver<Result<Found, String>>,
     cancel: CancelToken,
@@ -76,7 +76,7 @@ pub(in crate::app) fn blocked_text(blocked: &Blocked) -> String {
             HiddenReason::Unusual => t!("sanitize.blocked.unusual"),
             HiddenReason::Layer => t!("sanitize.blocked.layer"),
             HiddenReason::Position => t!("sanitize.blocked.position"),
-            HiddenReason::ClipText => t!("sanitize.blocked.clip"),
+            HiddenReason::Clip => t!("sanitize.blocked.clip"),
             HiddenReason::Differs => t!("sanitize.blocked.differs"),
             HiddenReason::Limit => t!("sanitize.blocked.limit"),
             HiddenReason::Left => t!("sanitize.blocked.left"),
@@ -226,7 +226,7 @@ fn start_survey(
                 let snapshot = engine.snapshot(id, &token).map_err(|e| e.to_string())?;
                 let bytes = snapshot.bytes().map_err(|e| e.to_string())?;
                 let password = snapshot.password.as_ref().map(|s| s.0.as_str());
-                edit::survey(&bytes, password).map_err(|e| e.to_string())
+                edit::survey_until(&bytes, password, &token).map_err(|e| e.to_string())
             };
             let _ = tx.send(made());
             repaint.request_repaint();

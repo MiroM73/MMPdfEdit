@@ -177,12 +177,18 @@ fn which_groups_are_off_on_the_screen() {
         (dictionary! {}, ids[0].into())
     });
     assert_eq!(viewing, refused(HiddenReason::Layer));
-    // A group that is not for viewing is not switched off by a configuration for viewing.
-    let intent = state(|doc, ids| {
-        set(doc, ids[0], "Intent", "Design");
-        (dictionary! { "OFF" => refs(&ids[..1]) }, ids[0].into())
-    });
-    assert_eq!(intent, Stays);
+    // A group that is not for viewing is not switched off by a configuration for viewing. Some
+    // programs hide it all the same.
+    let intent = |off: bool| {
+        state(|doc, ids| {
+            set(doc, ids[0], "Intent", "Design");
+            let named = usize::from(!off);
+            let config = dictionary! { "OFF" => refs(&ids[named..=named]) };
+            (config, ids[0].into())
+        })
+    };
+    assert_eq!(intent(true), refused(HiddenReason::Layer));
+    assert_eq!(intent(false), Stays);
 }
 
 #[test]
@@ -312,7 +318,7 @@ fn unreadable_content_next_to_a_layer_is_refused() {
 
 #[test]
 fn what_programs_read_differently_is_refused() {
-    use HiddenReason::{ClipText, Layer, Position, Unusual};
+    use HiddenReason::{Clip, Layer, Position, Unusual};
     let unsure = |l: &mut Layered| {
         let odd = dictionary! { "Type" => "OCMD", "VE" => vec!["Xor".into()] };
         let odd = l.b.doc.add_object(odd);
@@ -332,7 +338,10 @@ fn what_programs_read_differently_is_refused() {
             Unusual,
         ),
         // Text that cuts.
-        ("BT /F1 9 Tf /OC /Off BDC 7 Tr (SECRET) Tj EMC ET", ClipText),
+        (
+            "BT /F1 9 Tf /OC /Off BDC 7 Tr (SECRET) Tj EMC ET 0 0 9 9 re f",
+            Clip,
+        ),
         // Text after text of unknown length.
         (
             "BT /F2 9 Tf /OC /Off BDC (SECRET) Tj EMC (after) Tj ET",
@@ -485,25 +494,32 @@ fn invisible_text_goes_and_the_rest_stays_in_place() {
     );
 }
 
-/// The glyphs of a Type 3 font are painted in every mode.
+/// The glyphs of a Type 3 font are painted in every mode by the specification. PDFium and others paint
+/// none of them in mode 3.
 #[test]
-fn text_of_drawn_glyphs_is_not_invisible() {
-    let mut b = Builder::new();
-    let glyph = b
-        .doc
-        .add_object(stream(dictionary! {}, "600 0 d0 0 0 400 400 re f"));
-    let font = dictionary! {
-        "Type" => "Font", "Subtype" => "Type3", "FontBBox" => numbers(&[0.0, 0.0, 600.0, 600.0]),
-        "FontMatrix" => numbers(&[0.001, 0.0, 0.0, 0.001, 0.0, 0.0]), "FirstChar" => 65,
-        "LastChar" => 65, "Widths" => vec![600.into()], "CharProcs" => dictionary! { "a" => glyph },
-        "Encoding" => dictionary! { "Differences" => vec![65.into(), "a".into()] },
+fn invisible_text_of_drawn_glyphs_is_refused() {
+    let file = |mode: u8| {
+        let mut b = Builder::new();
+        let glyph = stream(dictionary! {}, "600 0 d0 0 0 400 400 re f");
+        let glyph = b.doc.add_object(glyph);
+        let font = dictionary! {
+            "Type" => "Font", "Subtype" => "Type3", "FontBBox" => numbers(&[0.0, 0.0, 600.0, 600.0]),
+            "FontMatrix" => numbers(&[0.001, 0.0, 0.0, 0.001, 0.0, 0.0]), "FirstChar" => 65,
+            "LastChar" => 65, "Widths" => vec![600.into()], "CharProcs" => dictionary! { "a" => glyph },
+            "Encoding" => dictionary! { "Differences" => vec![65.into(), "a".into()] },
+        };
+        b.page(
+            format!("BT /F3 40 Tf {mode} Tr (AAAA) Tj 3 Tr /F1 9 Tf (SECRET) Tj ET"),
+            dictionary! { "Font" => dictionary! { "F1" => courier(), "F3" => font } },
+        );
+        b.bytes()
     };
-    b.page(
-        "BT /F3 9 Tf 3 Tr (AAAA) Tj /F1 9 Tf (SECRET) Tj ET BT /F1 9 Tf 0 Tr (BODY) Tj ET",
-        dictionary! { "Font" => dictionary! { "F1" => courier(), "F3" => font } },
-    );
-    let new = cleaned(&b.bytes(), TEXT);
-    assert!(reveals(&new, b"AAAA") && !reveals(&new, b"SECRET"));
+    assert_eq!(outcome(&file(3), TEXT), refused(HiddenReason::Unusual));
+    let seen = file(1);
+    assert_eq!(outcome(&seen, TEXT), Outcome::Goes);
+    let new = cleaned(&seen, TEXT);
+    assert!(reveals(&new, b"AAAA"));
+    same_look(&seen, &new);
 }
 
 /// A form starts with the render mode of the place where it is drawn.

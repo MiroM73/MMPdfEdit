@@ -12,19 +12,51 @@ use super::walk::Walked;
 use crate::pdf::edit::redact::lexer::{Op, Value, write_name};
 use crate::pdf::edit_parse::{get, resolve};
 
+/// What the content of a mark lost.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Loss {
+    #[default]
+    Nothing,
+    /// A form, a pattern or a glyph that is drawn in it lost something.
+    Inside,
+    /// Something of the content itself went.
+    Here,
+}
+
 /// An open `BMC` / `BDC`.
 pub struct Mark {
     /// What is in it is not shown.
     hides: bool,
     /// It is in the output, and there.
-    pub written: bool,
+    written: bool,
     at: Range<usize>,
     /// What stands there when its content loses something; `None`: it says nothing of it.
     without: Option<Vec<u8>>,
     mcid: Option<i64>,
     /// Its entries in the properties of the resources.
     named: Vec<ObjectId>,
-    pub lost: bool,
+    pub lost: Loss,
+    /// Its properties have a text.
+    tells: bool,
+    /// The mark in the output around it.
+    outer: Option<usize>,
+}
+
+impl Mark {
+    /// Whether it matters that something in it was lost.
+    fn is_told(&self) -> bool {
+        self.written && (self.tells || self.mcid.is_some())
+    }
+}
+
+/// Whether an entry of the properties may say something.
+fn tells(value: &Object) -> bool {
+    match value {
+        Object::Array(list) => list.iter().any(tells),
+        Object::Name(_) | Object::Integer(_) | Object::Real(_) => false,
+        Object::Boolean(_) | Object::Null => false,
+        _ => true,
+    }
 }
 
 impl Run<'_, '_> {
@@ -39,6 +71,7 @@ impl Run<'_, '_> {
                         let written = mark.written;
                         if mark.hides {
                             self.depth -= 1;
+                            self.steps += 1;
                         }
                         self.close(mark);
                         if written {
@@ -85,13 +118,16 @@ impl Run<'_, '_> {
             without: Some(Vec::new()),
             mcid: None,
             named: Vec::new(),
-            lost: false,
+            lost: Loss::Nothing,
+            tells: false,
+            outer: self.around,
         };
         match properties {
             None => mark.without = None,
             Some(Value::Dict(items)) => {
                 let value = items.iter().find(|(key, _)| key == b"MCID");
                 mark.mcid = value.and_then(|(_, v)| v.number()).map(|v| v as i64);
+                mark.tells = items.iter().any(|(_, v)| v.has_text());
                 // A layer has to be named.
                 self.odd_marks |= layer;
             }
@@ -107,10 +143,12 @@ impl Run<'_, '_> {
                     };
                     mark.mcid = get(doc, dict, b"MCID").and_then(|o| o.as_i64().ok());
                     let kind = get(doc, dict, b"Type").and_then(|o| o.as_name().ok());
-                    let tells = [&b"ActualText"[..], b"Alt", b"E"];
-                    if matches!(kind, Some(b"OCG" | b"OCMD")) && !tells.iter().any(|k| dict.has(k))
+                    let texts = [&b"ActualText"[..], b"Alt", b"E"];
+                    if matches!(kind, Some(b"OCG" | b"OCMD")) && !texts.iter().any(|k| dict.has(k))
                     {
                         mark.without = None;
+                    } else {
+                        mark.tells |= dict.iter().any(|(_, value)| tells(value));
                     }
                 }
                 if let Some(layers) = self.w.layers.filter(|_| layer) {
@@ -119,7 +157,7 @@ impl Run<'_, '_> {
                             Sight::Shown => {}
                             Sight::Hidden if look.own => {
                                 mark.hides = true;
-                                layers.causes(doc, value, &mut self.done.causes);
+                                self.w.blame(value);
                             }
                             // In a hidden span it is hidden whatever it says.
                             _ if self.hidden() => {}
@@ -147,6 +185,8 @@ impl Run<'_, '_> {
             let at = self.out.len();
             self.keep(op);
             mark.at = at..self.out.len();
+            self.around = Some(self.marks.len());
+            self.telling += usize::from(mark.is_told());
         } else {
             self.changed = true;
             self.by_layer = true;
@@ -155,6 +195,8 @@ impl Run<'_, '_> {
             }
             if let Some(mcid) = mark.mcid {
                 self.done.lost.push(mcid);
+            }
+            if mark.mcid.is_some() || mark.tells {
                 self.lose();
             }
         }
@@ -167,12 +209,17 @@ impl Run<'_, '_> {
         if !mark.written {
             return;
         }
-        if !mark.lost {
+        self.telling -= usize::from(mark.is_told());
+        self.around = mark.outer;
+        if mark.lost == Loss::Nothing {
             self.done.kept.extend(mark.named);
             return;
         }
-        match mark.without {
+        // Without a text it does not say what is in what is drawn there.
+        let says = mark.lost == Loss::Here || mark.tells;
+        match mark.without.filter(|_| says) {
             Some(without) => {
+                self.changed = true;
                 self.patches.push((mark.at, without));
                 for id in mark.named {
                     self.dropped("Properties", id);
@@ -182,8 +229,9 @@ impl Run<'_, '_> {
         }
         self.done.lost.extend(mark.mcid);
         // The marks around it lost the same.
-        if let Some(outer) = self.marks.iter_mut().rev().find(|mark| mark.written) {
-            outer.lost = true;
+        if let Some(outer) = self.around {
+            let lost = &mut self.marks[outer].lost;
+            *lost = (*lost).max(mark.lost);
         }
     }
 }
