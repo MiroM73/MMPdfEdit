@@ -233,6 +233,8 @@ fn crypto(_: &CryptoInput) -> Crypto {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigReport {
     pub field: String,
+    /// The object of the field, when there is one.
+    pub field_id: Option<lopdf::ObjectId>,
     pub page: Option<usize>,
     pub sub_filter: String,
     pub name: Option<String>,
@@ -343,6 +345,7 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
     let docmdp = tighter(entry.docmdp, ctx.doc_mdp);
     let mut report = SigReport {
         field: entry.field.clone(),
+        field_id: entry.field_id,
         page: entry.page,
         sub_filter: entry.sub_filter.clone(),
         name: entry.name.clone(),

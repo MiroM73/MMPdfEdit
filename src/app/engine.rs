@@ -246,7 +246,7 @@ impl App {
             Action::ExportWord => self.open_word_dialog(),
             Action::EnterOwnerPassword => self.open_unlock_dialog(),
             Action::Signatures => self.open_signatures_dialog(),
-            Action::SignDocument => self.open_sign_dialog(),
+            Action::SignDocument => self.open_sign_dialog(None),
             Action::RedactArea => self.redact_tool(),
             Action::RedactText => self.redact_selection(ctx),
             Action::RedactSearch => self.open_redact_search(),

@@ -120,6 +120,46 @@ pub struct EmptyField {
     /// Qualified name (`parent.child`).
     pub name: String,
     pub page: Option<usize>,
+    /// Why a signature in this field would not be seen; it can be signed all the same.
+    pub unseen: Option<Unseen>,
+}
+
+/// Why nothing of a signature field shows (#190).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unseen {
+    /// No page lists the widget in its `/Annots`.
+    NoPage,
+    /// The widget's `/F` has Hidden or NoView.
+    Hidden,
+    /// `/Rect` is missing or has no width or height, so no look is made.
+    NoSize,
+}
+
+/// What keeps the widget `dict`, listed on `page`, from being seen. The Print flag is no reason.
+pub(super) fn unseen(
+    doc: &lopdf::Document,
+    dict: &Dictionary,
+    page: Option<usize>,
+) -> Option<Unseen> {
+    const HIDDEN: i64 = 2;
+    const NO_VIEW: i64 = 32;
+    if page.is_none() {
+        return Some(Unseen::NoPage);
+    }
+    let flags = dict
+        .get(b"F")
+        .and_then(|f| doc.dereference(f))
+        .and_then(|(_, f)| f.as_i64())
+        .unwrap_or(0);
+    if flags & (HIDDEN | NO_VIEW) != 0 {
+        return Some(Unseen::Hidden);
+    }
+    let sized = dict
+        .get(b"Rect")
+        .ok()
+        .and_then(|r| rectangle(doc, r))
+        .is_some_and(|r| (r.x1 - r.x0).abs() > 0.0 && (r.y1 - r.y0).abs() > 0.0);
+    (!sized).then_some(Unseen::NoSize)
 }
 
 /// The file with the placeholders, and where they are.
@@ -365,11 +405,13 @@ pub(super) fn empty_fields_in(doc: &lopdf::Document) -> Vec<EmptyField> {
         .into_iter()
         .filter_map(|(id, name)| {
             let id = id?;
-            check_field(doc, id).ok()?;
+            let dict = check_field(doc, id).ok()?;
+            let page = pages.get(&id).copied();
             Some(EmptyField {
                 id,
                 name,
-                page: pages.get(&id).copied(),
+                page,
+                unseen: unseen(doc, &dict, page),
             })
         })
         .collect()
@@ -533,6 +575,9 @@ pub fn prepare(bytes: &[u8], spec: &SignSpec, reserve: usize) -> Result<Prepared
         .and_then(|f| f.as_i64())
         .unwrap_or(0);
     form.1.set("SigFlags", flags | 3);
+    // `/NeedAppearances` is left as the file has it (#190): without it other fields that have no
+    // appearance of their own could turn blank, and it would be one more change after the
+    // earlier signatures.
     if let Some(field) = new_field {
         match form.1.get(b"Fields").ok() {
             None => form.1.set("Fields", vec![Object::Reference(field)]),

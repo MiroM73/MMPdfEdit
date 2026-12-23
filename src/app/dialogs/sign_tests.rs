@@ -89,3 +89,24 @@ fn a_failed_write_is_reported_as_it_may_leave_a_file() {
     assert_eq!(left.poll(), vec![Outcome::WriteFailed("stranded".into())]);
     assert!(left.is_empty());
 }
+
+#[test]
+fn the_wanted_field_is_chosen_once_or_reported_missing() {
+    let listed = |number| EmptyField {
+        id: (number, 0),
+        name: format!("f{number}"),
+        page: Some(0),
+        unseen: None,
+    };
+    let fields = [listed(4), listed(7)];
+    let mut wanted = Some((7, 0));
+    assert_eq!(take_wanted(&fields, &mut wanted), Some(Ok(1)));
+    assert_eq!(wanted, None);
+    assert_eq!(take_wanted(&fields, &mut wanted), None);
+    // Not offered (signed, locked, removed), or another generation of the number.
+    for id in [(9, 0), (7, 1)] {
+        let mut wanted = Some(id);
+        assert_eq!(take_wanted(&fields, &mut wanted), Some(Err(())));
+        assert_eq!(wanted, None);
+    }
+}

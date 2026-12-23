@@ -1414,6 +1414,8 @@ signatures.note.revocation = Odvolanie sa nekontrolovalo (bez siete nie sú k di
 signatures.note.expired_since = Platnosť certifikátu medzitým skončila; v čase podpisu, ktorý podpisovateľ tvrdí, platil, čo sa však nedá dokázať.
 signatures.note.damaged = Štruktúra súboru bola poškodená a znovu zostavená; iné programy ho môžu vidieť inak.
 signatures.note.not_examined = Zmeny po podpise sa nepodarilo preskúmať: {why}
+signatures.sign = Podpísať…
+signatures.sign.unavailable = Teraz sa nedá podpisovať: dokument nemá vlastný súbor alebo skontrolovaný súbor nie je ten, ktorý je otvorený v programe (skontroluj znova).
 
 protect.owner_password = Zadať heslo vlastníka…
 unlock.title = Zadať heslo vlastníka
@@ -1650,6 +1652,10 @@ sign.err.write = Podpísaný súbor sa nepodarilo zapísať: {error}
 sign.err.other = Podpisovanie zlyhalo: {error}
 sign.err.locked = Skorší podpis dokumentu zamyká polia; ďalšie podpisovanie takého dokumentu zatiaľ nie je podporované.
 sign.err.page_tree = Štruktúra strán súboru je nezvyčajná: podpis by sa mohol ocitnúť na inej strane. Najprv uložte opravenú kópiu.
+sign.unseen.no_page = Toto pole nie je na žiadnej strane: podpis v dokumente nikde neuvidíte.
+sign.unseen.hidden = Toto pole je skryté: podpis na strane neuvidíte.
+sign.unseen.no_size = Toto pole má nulový rozmer: podpis na strane neuvidíte.
+sign.wanted_gone = Toto pole sa nedá podpísať (nie je prázdne, predpisuje pravidlá podpisu, je len na čítanie, bolo odstránené alebo je neobvyklé). Namiesto neho je zvolený nový podpis.
 
 # Optimise (#120)
 convert.optimise = Optimalizovať…

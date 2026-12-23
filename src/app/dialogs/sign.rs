@@ -7,6 +7,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use lopdf::ObjectId;
+
 use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::*;
 use crate::config::SignSettings;
@@ -16,6 +18,10 @@ use crate::pdf::protocol::CancelToken;
 use crate::pdf::signature::{self, Content};
 use crate::signing::{self, CertEntry, Done, Failure};
 use crate::sigverify::State;
+
+#[path = "sign_form.rs"]
+mod form;
+use form::{certificate_list, place_ui, texts_ui};
 
 /// What the thread that fills the window finds out.
 struct Found {
@@ -99,6 +105,8 @@ pub(in crate::app) struct SignDialog {
     job: Job,
     /// The chosen empty field; `None` = a new signature.
     field: Option<usize>,
+    /// The field to choose once the fields are read (#190).
+    wanted: Option<ObjectId>,
     /// Why the last attempt failed.
     error: Option<String>,
 }
@@ -143,6 +151,13 @@ fn day(unix: i64) -> String {
         .unwrap_or_default()
 }
 
+/// The field that was asked for, once the fields are known: its place in the list, or an error
+/// when it is not offered. It is asked for once.
+fn take_wanted(fields: &[EmptyField], wanted: &mut Option<ObjectId>) -> Option<Result<usize, ()>> {
+    let id = wanted.take()?;
+    Some(fields.iter().position(|f| f.id == id).ok_or(()))
+}
+
 /// The sentence of a failure; empty when the user cancelled.
 fn failure_text(failure: &Failure) -> String {
     match failure {
@@ -172,8 +187,8 @@ fn failure_text(failure: &Failure) -> String {
 }
 
 impl App {
-    /// Protect → Sign Document…
-    pub(in crate::app) fn open_sign_dialog(&mut self) {
+    /// Protect → Sign Document…; `wanted`: the empty field to start with.
+    pub(in crate::app) fn open_sign_dialog(&mut self, wanted: Option<ObjectId>) {
         self.finish_typing();
         // The window is open for this document with a job running: nothing to start over.
         if self.sign_win.is_open()
@@ -191,6 +206,7 @@ impl App {
             &mut self.sign_dlg,
             SignDialog {
                 doc,
+                wanted,
                 ..SignDialog::default()
             },
         );
@@ -381,7 +397,17 @@ impl App {
         }
         if let Phase::Reading(rx) = &dlg.phase {
             match rx.try_recv() {
-                Ok(Ok(found)) => dlg.phase = Phase::Ready(found),
+                Ok(Ok(found)) => {
+                    // Fields of an older revision are read again in the next frame.
+                    if revision == dlg.revision {
+                        match take_wanted(&found.fields, &mut dlg.wanted) {
+                            Some(Ok(at)) => dlg.field = Some(at),
+                            Some(Err(())) => dlg.error = Some(t!("sign.wanted_gone")),
+                            None => {}
+                        }
+                    }
+                    dlg.phase = Phase::Ready(found);
+                }
                 Ok(Err(e)) => dlg.phase = Phase::Failed(e),
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
                 Err(TryRecvError::Disconnected) => {
@@ -629,162 +655,6 @@ fn done_ui(ui: &mut egui::Ui, done: &Done, request: &mut Option<Request>) {
         }
         if ui.button(t!("insert.close")).clicked() {
             *request = Some(Request::Close);
-        }
-    });
-}
-
-fn certificate_list(ui: &mut egui::Ui, certs: &[CertEntry], settings: &mut SignSettings, now: i64) {
-    ui.strong(t!("sign.certificate"));
-    if certs.is_empty() {
-        ui.add(egui::Label::new(t!("sign.no_certificate")).wrap());
-    }
-    for cert in certs {
-        let id = signing::hex(&cert.thumbprint);
-        let mut label = t!(
-            "sign.cert",
-            subject = &cert.subject,
-            issuer = &cert.issuer,
-            date = day(cert.not_after)
-        );
-        if cert.smart_card {
-            label.push_str(&t!("sign.smart_card"));
-        }
-        ui.add_enabled_ui(cert.usable(now), |ui| {
-            ui.radio_value(&mut settings.thumbprint, id.clone(), label);
-        });
-        if !cert.usable(now) {
-            let why = if cert.fits {
-                t!("sign.cert.expired")
-            } else {
-                t!("sign.cert.unfit")
-            };
-            ui.weak(why);
-        } else if !cert.trusted && settings.thumbprint == id {
-            ui.colored_label(ui.visuals().warn_fg_color, t!("sign.cert.untrusted"));
-        }
-    }
-}
-
-fn place_ui(
-    ui: &mut egui::Ui,
-    subject: &Subject,
-    found: &Found,
-    settings: &mut SignSettings,
-    field: &mut Option<usize>,
-    request: &mut Option<Request>,
-) {
-    ui.strong(t!("sign.place"));
-    if !found.fields.is_empty() {
-        let name = |i: Option<usize>| match i.and_then(|i| found.fields.get(i)) {
-            Some(f) => t!("sign.field", name = &f.name),
-            None => t!("sign.new_signature"),
-        };
-        egui::ComboBox::from_id_salt("sign_field")
-            .selected_text(name(*field))
-            .show_ui(ui, |ui| {
-                ui.selectable_value(field, None, name(None));
-                for i in 0..found.fields.len() {
-                    ui.selectable_value(field, Some(i), name(Some(i)));
-                }
-            });
-        if field.is_some()
-            && ui
-                .add_enabled(subject.removable, egui::Button::new(t!("sign.remove")))
-                .on_hover_text(t!("sign.remove.hint"))
-                .on_disabled_hover_text(t!("sign.remove.unavailable"))
-                .clicked()
-        {
-            *request = Some(Request::RemoveField);
-        }
-    }
-    ui.radio_value(&mut settings.visible, false, t!("sign.invisible"));
-    ui.radio_value(&mut settings.visible, true, t!("sign.visible"));
-    if settings.visible && field.is_none() {
-        ui.horizontal(|ui| {
-            if ui.button(t!("sign.draw")).clicked() {
-                *request = Some(Request::Draw);
-            }
-            match subject.area {
-                Some((page, w, h)) => ui.label(t!(
-                    "sign.area",
-                    page = page + 1,
-                    width = format!("{w:.0}"),
-                    height = format!("{h:.0}")
-                )),
-                None if subject.drawing => ui.label(t!("sign.draw_hint")),
-                None => ui.label(t!("sign.no_area")),
-            };
-        });
-    }
-}
-
-/// Reason, location, contact, the picture, the preview and the certification.
-fn texts_ui(
-    ui: &mut egui::Ui,
-    found: &Found,
-    settings: &mut SignSettings,
-    request: &mut Option<Request>,
-) {
-    egui::Grid::new("sign_texts").num_columns(2).show(ui, |ui| {
-        for (label, value) in [
-            (t!("sign.reason"), &mut settings.reason),
-            (t!("sign.location"), &mut settings.location),
-            (t!("sign.contact"), &mut settings.contact),
-        ] {
-            ui.label(label);
-            ui.add(egui::TextEdit::singleline(value).desired_width(300.0));
-            ui.end_row();
-        }
-    });
-    if settings.visible {
-        ui.horizontal(|ui| {
-            ui.label(t!("sign.picture"));
-            if ui.button(t!("sign.browse")).clicked() {
-                *request = Some(Request::Browse);
-            }
-            if !settings.picture.is_empty() && ui.button(t!("sign.picture_clear")).clicked() {
-                settings.picture.clear();
-            }
-        });
-        if !settings.picture.is_empty() {
-            ui.add(egui::Label::new(&settings.picture).truncate());
-        }
-        preview(ui, &found.certs, settings);
-    }
-    ui.separator();
-    ui.add_enabled_ui(!found.signed, |ui| {
-        ui.label(t!("sign.certify"));
-        for (level, label) in [
-            (0, t!("sign.certify.none")),
-            (1, t!("sign.certify.no_changes")),
-            (2, t!("sign.certify.forms")),
-            (3, t!("sign.certify.comments")),
-        ] {
-            ui.radio_value(&mut settings.certify, level, label);
-        }
-    });
-    if found.signed {
-        ui.weak(t!("sign.certify.signed"));
-    }
-}
-
-/// The lines as they will be drawn, in a frame.
-fn preview(ui: &mut egui::Ui, certs: &[CertEntry], settings: &SignSettings) {
-    let Some(cert) = certs
-        .iter()
-        .find(|c| signing::hex(&c.thumbprint) == settings.thumbprint)
-    else {
-        return;
-    };
-    ui.weak(t!("sign.preview"));
-    egui::Frame::group(ui.style()).show(ui, |ui| {
-        for line in signing::lines(
-            &cert.subject,
-            SystemTime::now(),
-            &settings.reason,
-            &settings.location,
-        ) {
-            ui.label(line);
         }
     });
 }

@@ -26,7 +26,7 @@ pub(super) fn has_signatures(s: &CommandState) -> bool {
 }
 
 /// Signing uses the certificates of Windows (#110).
-pub(super) fn can_sign(s: &CommandState) -> bool {
+pub fn can_sign(s: &CommandState) -> bool {
     s.has_file && s.has_document && cfg!(windows)
 }
 

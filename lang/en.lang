@@ -1414,6 +1414,8 @@ signatures.note.revocation = Revocation was not checked (no information availabl
 signatures.note.expired_since = The certificate has expired since; it was valid at the signing time the signer claims, which cannot be proved.
 signatures.note.damaged = The structure of the file was damaged and rebuilt; other programs may see it differently.
 signatures.note.not_examined = The changes after signing could not be examined: {why}
+signatures.sign = Sign…
+signatures.sign.unavailable = Signing is not possible now: the document has no file of its own, or the checked file is not the one open in the program (check again).
 
 protect.owner_password = Enter Owner Password…
 unlock.title = Enter Owner Password
@@ -1650,6 +1652,10 @@ sign.err.write = The signed file could not be written: {error}
 sign.err.other = Signing failed: {error}
 sign.err.locked = An earlier signature of this document locks fields; signing it again is not supported yet.
 sign.err.page_tree = The page structure of this file is unusual: the signature could end up on another page. Save a repaired copy first.
+sign.unseen.no_page = This field is on no page: the signature will not be seen anywhere in the document.
+sign.unseen.hidden = This field is hidden: the signature will not be seen on the page.
+sign.unseen.no_size = This field has no size: the signature will not be seen on the page.
+sign.wanted_gone = That field cannot be signed (it is not empty, it sets rules for its signature, it is read-only, it was removed or it is built in an unusual way). A new signature is chosen instead.
 
 # Optimise (#120)
 convert.optimise = Optimise…

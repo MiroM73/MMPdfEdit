@@ -764,3 +764,51 @@ fn a_field_mdp_of_an_earlier_signature_is_refused() {
     });
     assert_eq!(sign(&base, &spec(visible())), Err(SignError::Locked));
 }
+
+#[test]
+fn what_keeps_a_field_from_being_seen() {
+    let mut doc = document(1, 0);
+    let widget = |f: Object, rect: Vec<Object>| dictionary! { "F" => f, "Rect" => rect };
+    let rect = |x1: i64, y1: i64| vec![10.into(), 10.into(), x1.into(), y1.into()];
+    let hidden = doc.add_object(Object::Integer(2));
+    let plain = |f: i64| widget(f.into(), rect(110, 50));
+    assert_eq!(unseen(&doc, &plain(4), Some(0)), None);
+    // The Print flag alone is no reason, neither is its absence.
+    assert_eq!(unseen(&doc, &plain(0), Some(0)), None);
+    assert_eq!(unseen(&doc, &plain(4), None), Some(Unseen::NoPage));
+    for f in [2, 32, 2 | 4] {
+        assert_eq!(
+            unseen(&doc, &plain(f), Some(0)),
+            Some(Unseen::Hidden),
+            "{f}"
+        );
+    }
+    let indirect = widget(hidden.into(), rect(110, 50));
+    assert_eq!(unseen(&doc, &indirect, Some(0)), Some(Unseen::Hidden));
+    for r in [rect(10, 50), rect(110, 10), vec![0.into()]] {
+        let found = unseen(&doc, &widget(4.into(), r), Some(0));
+        assert_eq!(found, Some(Unseen::NoSize));
+    }
+    let bare = dictionary! { "F" => 4 };
+    assert_eq!(unseen(&doc, &bare, Some(0)), Some(Unseen::NoSize));
+    // Corners in any order have a size.
+    let turned = widget(4.into(), vec![110.into(), 50.into(), 10.into(), 10.into()]);
+    assert_eq!(unseen(&doc, &turned, Some(0)), None);
+}
+
+#[test]
+fn an_unseen_field_is_listed_as_such_and_still_signed() {
+    let base = with(|doc, root, _| {
+        let lost = field(doc, "lost", "Sig");
+        let fields: Vec<Object> = vec![lost.into()];
+        doc.get_dictionary_mut(root)
+            .unwrap()
+            .set("AcroForm", dictionary! { "Fields" => fields });
+    });
+    let found = empty_fields(&base).unwrap();
+    assert_eq!(found[0].unseen, Some(Unseen::NoPage));
+    // The check of the file names the same object.
+    assert_eq!(entries(&base)[0].field_id, Some(found[0].id));
+    let out = sign(&base, &spec(Target::Field(found[0].id))).unwrap();
+    assert_signed_over(&out, &entries(&out)[0]);
+}

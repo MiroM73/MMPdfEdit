@@ -479,7 +479,7 @@ mod review;
 mod select_find;
 
 use predicates::*;
-pub use predicates::{copy_file_why, disabled_reason};
+pub use predicates::{can_sign, copy_file_why, disabled_reason};
 
 const fn key(modifiers: Modifiers, key: Key) -> Option<KeyboardShortcut> {
     Some(KeyboardShortcut::new(modifiers, key))

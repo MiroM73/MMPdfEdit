@@ -98,6 +98,8 @@ pub struct SigEntry {
     pub field: String,
     /// 0-based page of the widget, when known.
     pub page: Option<usize>,
+    /// The object of the field; `None` for a signature only named by `/Perms`.
+    pub field_id: Option<ObjectId>,
     pub origin: Origin,
     /// The object of the signature dictionary, when it is an indirect object.
     pub dict_id: Option<ObjectId>,
@@ -363,6 +365,7 @@ fn entry_of(
     let mut entry = SigEntry {
         field,
         page,
+        field_id: None,
         origin,
         dict_id,
         filter: String::new(),
@@ -446,10 +449,11 @@ pub fn scan_document(doc: &Document, bytes: &[u8], damaged: bool) -> Scan {
                 .filter(|k| k.parent == Some(node.id))
                 .find_map(|k| pages.get(&k.id).copied())
         });
-        let entry = match &node.value {
+        let mut entry = match &node.value {
             None => SigEntry {
                 field: node.name.clone(),
                 page,
+                field_id: None,
                 origin: Origin::Field,
                 dict_id: None,
                 filter: String::new(),
@@ -472,6 +476,7 @@ pub fn scan_document(doc: &Document, bytes: &[u8], damaged: bool) -> Scan {
                 Origin::Field,
             ),
         };
+        entry.field_id = Some(node.id);
         entries.push(entry);
     }
     // The certification named by the catalog; it may have no field at all.

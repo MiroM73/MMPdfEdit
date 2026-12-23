@@ -21,6 +21,9 @@ a signature: nothing is verified when a file is opened.
 - The check reads the file **on disk** (unsaved changes are not part of it) and **never uses the network**. Whether a
   certificate was revoked is known only when Windows has the information already; otherwise the remarks say so.
 - *Copy Report* copies the result as text.
+- An empty field (*Not signed*) has a **Sign…** button (Windows only, issue #190): it opens *Sign Document* with that
+  field chosen. A field that cannot be signed is said so there. The button is off when the checked file is no longer
+  the open one.
 - Open parts of the check are in #173.
 
 ## Removing an empty signature field
@@ -64,6 +67,10 @@ store (*Personal*). A smart card or token works too: Windows asks for its PIN, t
 - Encrypted documents, damaged files, documents certified with *no changes allowed* and signature fields that
   prescribe their own rules (`/SV`, `/Lock`) or are read-only are refused. So are documents where an earlier signature
   locks fields, files whose pages programs would count differently, and a signature that would break an earlier one.
+- Before signing a field that shows nowhere (hidden, on no page, or of no size) with *Visible on the page* chosen, the
+  window warns; the field can be signed all the same.
+- The form's `/NeedAppearances` flag is left as the file has it: removing it could blank other fields.
+- Signing with a real smart card and the look of the result in Adobe Acrobat have not been tried.
 - A second signature leaves the first one intact (it is then shown as *extended later*).
 - *Cancel* (or closing the window, switching to another tab, choosing the command again) asks the signing to stop. A
   signing that is past its last check finishes anyway; the program then says in the status line that the signed file was

@@ -7,6 +7,8 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
 
+use lopdf::ObjectId;
+
 use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::*;
 use crate::pdf::edit::Stamp;
@@ -34,6 +36,8 @@ enum Request {
     Again,
     Copy(String),
     Close,
+    /// Sign this empty field (#190): the Sign Document window with it chosen.
+    Sign(ObjectId),
 }
 
 /// What the window knows of the document it shows.
@@ -90,10 +94,12 @@ impl App {
         let mut state = std::mem::take(&mut self.cfg.signatures_window);
         let before = state.clone();
         let running = self.signatures_dlg.job.is_some();
+        // The same condition as that of the command.
+        let can_sign = crate::commands::can_sign(&self.command_state());
         let outcome = self.signatures_dlg.outcome.take();
         let mut request = None;
         window.show(ctx, native, &spec, &mut state, |ui| {
-            request = signatures_ui(ui, &subject, outcome.as_ref(), running);
+            request = signatures_ui(ui, &subject, outcome.as_ref(), running, can_sign);
         });
         self.signatures_dlg.outcome = outcome;
         self.signatures_win = window;
@@ -105,6 +111,7 @@ impl App {
             Some(Request::Again) => self.signatures_dlg.start = true,
             Some(Request::Copy(text)) => ctx.copy_text(text),
             Some(Request::Close) => self.signatures_win.close(),
+            Some(Request::Sign(field)) => self.open_sign_dialog(Some(field)),
             None => {}
         }
     }
@@ -185,6 +192,7 @@ fn signatures_ui(
     subject: &Subject,
     outcome: Option<&Outcome>,
     running: bool,
+    can_sign: bool,
 ) -> Option<Request> {
     let mut request = None;
     ui.label(t!("signatures.file", name = &subject.name));
@@ -192,11 +200,10 @@ fn signatures_ui(
     if subject.unsaved {
         ui.colored_label(ui.visuals().warn_fg_color, t!("signatures.unsaved"));
     }
-    if let Some(Outcome::Ready(report)) = outcome
-        && report.stamp.is_some()
-        && subject.stamp.is_some()
-        && report.stamp != subject.stamp
-    {
+    // The object numbers of another file may mean something else.
+    let stale = matches!(outcome, Some(Outcome::Ready(report))
+        if report.stamp.is_some() && subject.stamp.is_some() && report.stamp != subject.stamp);
+    if stale {
         ui.colored_label(ui.visuals().warn_fg_color, t!("signatures.file_changed"));
     }
     ui.add_space(4.0);
@@ -218,6 +225,7 @@ fn signatures_ui(
         }
     });
     ui.separator();
+    let sign_enabled = can_sign && !running && !stale;
     let height = (ui.available_height() - 34.0).max(60.0);
     egui::ScrollArea::vertical()
         .max_height(height)
@@ -240,7 +248,9 @@ fn signatures_ui(
                     ui.label(t!("signatures.count", count = report.signatures.len()));
                 }
                 for (i, sig) in report.signatures.iter().enumerate() {
-                    signature_block(ui, i, sig);
+                    if let Some(field) = signature_block(ui, i, sig, sign_enabled) {
+                        request = Some(Request::Sign(field));
+                    }
                     ui.add_space(6.0);
                 }
             }
@@ -270,7 +280,14 @@ fn state_look(state: State, ui: &egui::Ui) -> (&'static str, &'static str, egui:
     }
 }
 
-fn signature_block(ui: &mut egui::Ui, index: usize, sig: &SigReport) {
+/// One signature; returns the empty field the user wants to sign.
+fn signature_block(
+    ui: &mut egui::Ui,
+    index: usize,
+    sig: &SigReport,
+    sign_enabled: bool,
+) -> Option<ObjectId> {
+    let mut sign = None;
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let (symbol, key, color) = state_look(sig.state, ui);
@@ -304,7 +321,19 @@ fn signature_block(ui: &mut egui::Ui, index: usize, sig: &SigReport) {
                     ui.end_row();
                 }
             });
+        // Signing uses the certificates of Windows: no button elsewhere.
+        if cfg!(windows)
+            && sig.state == State::NotSigned
+            && let Some(field) = sig.field_id
+            && ui
+                .add_enabled(sign_enabled, egui::Button::new(t!("signatures.sign")))
+                .on_disabled_hover_text(t!("signatures.sign.unavailable"))
+                .clicked()
+        {
+            sign = Some(field);
+        }
     });
+    sign
 }
 
 fn state_hint(state: State) -> &'static str {
