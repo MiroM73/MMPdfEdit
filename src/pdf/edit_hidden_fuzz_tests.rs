@@ -298,6 +298,8 @@ fn real_pages_with_random_spans_look_the_same() {
                 let pages: Vec<usize> = (0..a.len())
                     // One move instead of many is rounded in another way: the edge of a letter may
                     // be a little lighter or darker.
+                    // A letter whose place is exactly at half a pixel can even go to the next pixel
+                    // (seen once in 201 pages, moved by 0.0002 pt): check such a page by its numbers.
                     .filter(|&i| a[i].iter().zip(&b[i]).any(|(a, b)| a.abs_diff(*b) > 64))
                     .collect();
                 bad += pages.len();

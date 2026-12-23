@@ -2,9 +2,10 @@
 //! (#184). A clip path may be the outline of a hidden text, and a matrix the place of a hidden letter.
 //!
 //! All of it is decided at the end of the stream (`settle_frames`). A matrix or clip path is
-//! *affected* when it was set in a hidden span, when hidden content was painted under it, when a
-//! hidden matrix was multiplied into it, or when the one around it is affected and nothing visible was
-//! painted with that one before. Others keep their bytes. Of the affected ones:
+//! *affected* when it was set in a hidden span, when hidden content was painted under it, or before it
+//! under the one around it, when a hidden matrix was multiplied into it, or when the one around it is
+//! affected and nothing visible was painted with that one before. Others keep their bytes. Of the
+//! affected ones:
 //!
 //! - those under which nothing visible is painted go;
 //! - a matrix that nothing is painted with directly, and under which only one more matrix leads to
@@ -15,7 +16,6 @@ use std::cell::Cell;
 use std::ops::Range;
 
 use super::Reason;
-use super::moves::exact;
 use super::needs::Needs;
 use super::run::{Run, Use};
 use crate::pdf::edit::redact::lexer::Op;
@@ -223,13 +223,17 @@ impl Run<'_, '_> {
 
     fn enter(&mut self, what: What, in_hidden: bool) {
         let outer = self.state.frame;
+        let around = outer.map(|outer| &self.frames[outer]);
+        // After hidden content it may be a step from there, whatever was painted before.
+        let after_hidden = around.is_some_and(|around| around.used.is(true));
+        let after_visible = around.is_some_and(|around| around.direct.get());
         self.frames.push(Frame {
             outer,
             what,
-            affected: in_hidden,
+            affected: in_hidden || after_hidden,
             used: Use::default(),
             direct: Cell::new(false),
-            after_visible: outer.is_some_and(|outer| self.frames[outer].direct.get()),
+            after_visible,
             pinned: false,
         });
         self.state.frame = Some(self.frames.len() - 1);
@@ -267,19 +271,19 @@ impl Run<'_, '_> {
         }
         for at in 0..frames.len() {
             let frame = &frames[at];
-            let visible = frame.used.is(false);
+            let (visible, pinned) = (frame.used.is(false), frame.pinned);
             let around = frame.outer.filter(|_| !frame.after_visible);
             let affected = frame.affected
                 || frame.used.is(true)
                 || around.is_some_and(|outer| frames[outer].affected);
             frames[at].affected = affected;
             let (count, only) = inside[at];
-            let joins = affected && count == 1 && !frames[at].direct.get() && !frames[at].pinned;
+            let joins = affected && count == 1 && !frames[at].direct.get() && !pinned;
             if joins && self.join(&mut frames, at, only) {
                 continue;
             }
             match &mut frames[at].what {
-                What::Matrix { at, .. } if affected && !visible => {
+                What::Matrix { at, .. } if affected && !visible && !pinned => {
                     self.patches.push((at.clone(), Vec::new()));
                 }
                 What::Matrix {
@@ -287,7 +291,9 @@ impl Run<'_, '_> {
                     numbers: Some(numbers),
                     joined: true,
                 } => {
-                    let line = format!("{} cm\n", numbers.map(exact).join(" "));
+                    // The shortest text that is read as the same 32 bit number.
+                    let line =
+                        format!("{} cm\n", numbers.map(|v| (v as f32).to_string()).join(" "));
                     self.patches.push((at.clone(), line.into_bytes()));
                 }
                 What::Clip { path, .. } if affected && !visible => {
@@ -323,10 +329,16 @@ impl Run<'_, '_> {
         else {
             return false;
         };
-        // Row vectors: the inner one is applied first.
-        let row = |x: f64, y: f64| [x * m[0] + y * m[2], x * m[1] + y * m[3]];
-        let ([a, b], [c, d], [e, f]) = (row(n[0], n[1]), row(n[2], n[3]), row(n[4], n[5]));
-        let product = [a, b, c, d, e + m[4], f + m[5]];
+        // Row vectors: the inner one is applied first. In 32 bit, as readers do it, or the edge of a
+        // rectangle that is moved to whole pixels could go to the next one.
+        let (m, n32) = (m.map(|v| v as f32), n.map(|v| v as f32));
+        let row = |x: f32, y: f32| [x * m[0] + y * m[2], x * m[1] + y * m[3]];
+        let ([a, b], [c, d], [e, f]) = (
+            row(n32[0], n32[1]),
+            row(n32[2], n32[3]),
+            row(n32[4], n32[5]),
+        );
+        let product = [a, b, c, d, e + m[4], f + m[5]].map(f64::from);
         if !product.iter().all(|v| v.abs() <= MAX_PRODUCT) {
             return false;
         }

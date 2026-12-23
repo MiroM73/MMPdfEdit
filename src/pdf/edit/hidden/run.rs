@@ -442,6 +442,12 @@ impl<'w, 'a> Run<'w, 'a> {
     /// Something is painted with what is chosen now.
     pub fn paint(&mut self, hidden: bool, with: Needs) {
         self.note_frames(hidden);
+        self.paint_nothing(hidden, with);
+    }
+
+    /// An operator that stays and paints with what is chosen now, but shows nothing (an empty text): no
+    /// matrix and no clip path counts for it.
+    pub fn paint_nothing(&mut self, hidden: bool, with: Needs) {
         self.w.work(self.state.set.len());
         let state = &self.state;
         for (_, choice) in state.set.iter() {

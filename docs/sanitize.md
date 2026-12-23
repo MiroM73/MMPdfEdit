@@ -66,8 +66,9 @@ What stays:
 - The author of a comment and the name and tooltip of a field, when only a part of its appearance was hidden.
 - Moves of the whole drawing (operator `cm`) between two visible things, as one total: it can tell how much room the hidden content took.
   Single steps remain where they cannot be joined: something visible is drawn between them, or a clip path or a soft mask that visible
-  content needs is set between them. The one step after a single hidden letter can remain too, when visible content was drawn before that
-  letter with the same matrix.
+  content needs is set between them. Steps between drawings that are used as a whole (forms) also remain when all of their own content
+  was hidden. The last digits of a total can carry tiny rounding differences, never a step. In rare cases such a difference
+  (far below a thousandth of a point) draws a letter one screen pixel beside its old place.
 - The outline of a cut (clip path) that something visible is drawn under, also when it was made around hidden content – for instance
   boxes around words that are not ended before visible content follows; of a cut that is painted as well; and of a cut around a drawing
   that is used as a whole (a form) whose own content was all hidden.

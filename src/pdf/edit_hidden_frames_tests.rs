@@ -35,6 +35,16 @@ fn matrices(content: &str) -> Vec<&str> {
         .collect()
 }
 
+/// [`matrices`] with 4 digits: products are made in 32 bit, as readers do it.
+fn rounded(content: &str) -> Vec<String> {
+    let short = |n: &str| {
+        let n: f64 = n.parse().unwrap();
+        ((n * 1e4).round() / 1e4).to_string()
+    };
+    let line = |line: &str| line.split(' ').map(short).collect::<Vec<_>>().join(" ");
+    matrices(content).into_iter().map(line).collect()
+}
+
 /// A letter in a hidden span of its own.
 fn hidden(letter: char) -> String {
     format!("/OC /Off BDC BT /F1 12 Tf ({letter}) Tj ET EMC")
@@ -61,7 +71,7 @@ fn single_steps_between_hidden_letters_become_one() {
             ),
             items,
         );
-        assert_eq!(matrices(&left), ["1 0 0 1 74.594 650"], "{left}");
+        assert_eq!(rounded(&left), ["1 0 0 1 74.594 650"], "{left}");
     }
 }
 
@@ -90,7 +100,7 @@ fn chains_with_scales_states_and_graphics_states_become_one() {
         ),
         LAYERS,
     );
-    assert_eq!(matrices(&left), ["1 0 0 1 65.994 650"], "{left}");
+    assert_eq!(rounded(&left), ["1 0 0 1 65.994 650"], "{left}");
     let gs = dictionary! { "ExtGState" => dictionary! { "G" => dictionary! { "LW" => 2 } } };
     let left = copy_with(
         &format!(
@@ -100,7 +110,7 @@ fn chains_with_scales_states_and_graphics_states_become_one() {
         gs,
         LAYERS,
     );
-    assert_eq!(matrices(&left), ["1 0 0 1 74.594 650"], "{left}");
+    assert_eq!(rounded(&left), ["1 0 0 1 74.594 650"], "{left}");
 }
 
 /// Nothing is painted after the last step.
@@ -333,5 +343,58 @@ fn many_small_steps_do_not_shift_what_is_seen() {
     let s = hidden('S');
     let steps = format!("1.0001 0 0 1.0001 0.3333333 0.0123456 cm {s} ").repeat(1500);
     let left = copy(&format!("q 1 0 0 1 20 300 cm {steps} {SEEN} Q"), LAYERS);
+    assert_eq!(matrices(&left).len(), 1, "{left}");
+}
+
+/// The step after a single hidden letter goes also when visible content was painted before that
+/// letter with the same matrix.
+#[test]
+fn steps_after_visible_content_and_a_hidden_letter_become_one() {
+    let s = hidden('S');
+    let left = copy(
+        &format!(
+            "q 1 0 0 1 60 300 cm 12 0 0 12 0 0 cm 0 0 1 1 re f {s} .5 0 0 .5 0 0 cm
+             1 0 0 1 8.004 0 cm 2 0 0 2 0 0 cm 0 0 1 1 re f Q"
+        ),
+        LAYERS,
+    );
+    assert_eq!(matrices(&left).len(), 2, "{left}");
+    assert!(!left.contains("8.004"), "{left}");
+}
+
+/// A text without letters shows nothing, so it does not keep the steps around it.
+#[test]
+fn empty_texts_do_not_keep_the_steps() {
+    let (s, e) = (hidden('S'), hidden('E'));
+    let left = copy(
+        &format!(
+            "q 1 0 0 1 60 300 cm {s} BT /F1 12 Tf () Tj ET 1 0 0 1 8.004 0 cm {e} BT () Tj ET
+             1 0 0 1 7.99 0 cm {SEEN} Q"
+        ),
+        LAYERS,
+    );
+    assert_eq!(rounded(&left), ["1 0 0 1 75.994 300"], "{left}");
+}
+
+/// Readers do not agree on a matrix that is set while a path is made: it stays.
+#[test]
+fn a_matrix_inside_a_path_stays() {
+    let s = hidden('S');
+    let left = copy(
+        &format!("q 1 0 0 1 60 300 cm {s} 0 0 m q 1 0 0 1 0 50 cm 90 0 l Q 90 90 l f Q"),
+        LAYERS,
+    );
+    assert!(left.contains("1 0 0 1 0 50 cm"), "{left}");
+}
+
+/// PDFium moves the edges of rectangles to whole pixels: a product that is rounded in another way
+/// than its own would move some of them to the next one (the scale is the one of Chrome).
+#[test]
+fn rectangles_keep_their_pixels_when_matrices_are_joined() {
+    let s = hidden('S');
+    let left = copy(
+        &format!("q .23999999 0 0 -.23999999 0 792 cm {s} 1 0 0 1 446 450 cm 0 0 200 38 re f Q"),
+        LAYERS,
+    );
     assert_eq!(matrices(&left).len(), 1, "{left}");
 }

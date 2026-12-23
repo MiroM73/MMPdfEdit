@@ -402,7 +402,11 @@ impl Run<'_, '_> {
             }
         }
         let needs = self.state.text.needs();
-        self.paint(false, needs);
+        if has_text {
+            self.paint(false, needs);
+        } else {
+            self.paint_nothing(false, needs);
+        }
         self.keep(op);
     }
 
