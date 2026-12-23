@@ -387,6 +387,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-23: **Find: regular expressions in one pass** (#55): the rules of a hit are inside the matching; `cat|category` as whole words finds both.
 - 2026-12-23: **Sign: encrypted documents** (#186): RC4, AES-128, AES-256; the permissions of the document decide; checked in PDF-XChange Editor.
 - 2026-12-23: **Sanitize: moves and clip paths around removed content** (#208): single steps between hidden letters become one, clip paths of hidden content go.
+- 2026-12-23: **release v0.16.6**: #55, #186, #208. The local tests of the release script hung on #210, so it ran with `-SkipTests`.
 
 ## Open ideas
 
