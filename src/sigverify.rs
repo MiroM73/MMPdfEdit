@@ -11,15 +11,17 @@
 // answer "cannot be verified here" and the rest is tested but not constructed.
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use std::collections::HashMap;
+use std::cell::OnceCell;
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::pdf::edit::{Stamp, file_stamp};
 use crate::pdf::field_lock::{DocumentLocks, Restriction};
 use crate::pdf::signature::{
-    self, Content, Located, ScanError, SigEntry, Structure, Unsupported, pdf_date_to_unix,
+    self, Content, FieldTree, Located, ScanError, SigEntry, Structure, Unsupported,
+    pdf_date_to_unix,
 };
-use crate::pdf::signature_diff::{self, Changes};
+use crate::pdf::signature_diff::{self, Between, Changes, Plain, Rules, Side, Table, Usage};
 
 /// The state of one signature, from the best to the worst case of what is known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,6 +272,10 @@ pub struct SigReport {
     /// What the signature locks (#188), as the signed revision says it when it can be read.
     pub lock: Restriction,
     pub state: State,
+    /// What the cryptography says of the signature itself.
+    pub integrity: Integrity,
+    /// Where the signed bytes end; `None` when the signature was not located in the file.
+    pub signed_end: Option<usize>,
     /// Reasons of a bad state first, then remarks.
     pub notes: Vec<Note>,
     pub signer: Option<CertInfo>,
@@ -318,8 +324,17 @@ pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, Veri
         ScanError::WrongPassword => VerifyError::WrongPassword,
         ScanError::Unreadable(e) => VerifyError::Unreadable(e),
     })?;
-    let scan = signature::scan_document(&loaded.doc, bytes, loaded.damaged);
-    let mut revisions: HashMap<usize, Result<Revision, Unread>> = HashMap::new();
+    let (scan, tree) = signature::scan_with_tree(&loaded.doc, bytes, loaded.damaged);
+    let mut whole = Whole {
+        doc: &loaded.doc,
+        tree,
+        usage: OnceCell::new(),
+        table: OnceCell::new(),
+        between: Between::default(),
+        revision: None,
+        read: 0,
+        examined: 0,
+    };
     let signatures = scan
         .entries
         .iter()
@@ -329,10 +344,9 @@ pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, Veri
                 too_many: index >= MAX_VERIFIED,
                 bytes,
                 password,
-                full: &loaded.doc,
                 damaged: scan.damaged,
                 doc_mdp: scan.doc_mdp,
-                revisions: &mut revisions,
+                whole: &mut whole,
             };
             report_of(entry, &mut ctx)
         })
@@ -347,11 +361,17 @@ pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, Veri
 /// More signatures than this are listed but not verified: each one hashes the whole file.
 const MAX_VERIFIED: usize = 100;
 
+/// Every signature has its own revision, and each is parsed and compared anew. After the first few
+/// that ends when they held this much together (objects, and 64 bytes count as one).
+const FREE_REVISIONS: usize = 8;
+const MAX_EXAMINED: usize = 1_000_000;
+
 /// A signed revision and what its signatures lock.
 struct Revision {
     doc: lopdf::Document,
     damaged: bool,
     locks: DocumentLocks,
+    usage: Usage,
 }
 
 /// Why a signed revision is not there.
@@ -361,15 +381,30 @@ enum Unread {
     Password,
 }
 
-struct Context<'a> {
+struct Context<'a, 'w> {
     too_many: bool,
     bytes: &'a [u8],
     password: Option<&'a str>,
-    full: &'a lopdf::Document,
     damaged: bool,
     doc_mdp: Option<u8>,
-    /// The signed revisions already parsed, by their end.
-    revisions: &'a mut HashMap<usize, Result<Revision, Unread>>,
+    whole: &'a mut Whole<'w>,
+}
+
+/// The whole file, and what is worked out for the first signature that needs it.
+struct Whole<'a> {
+    doc: &'a lopdf::Document,
+    tree: Arc<FieldTree>,
+    /// Who uses what.
+    usage: OnceCell<Usage>,
+    /// Whether all programs read its table alike.
+    table: OnceCell<Plain<Table>>,
+    /// The revisions without a signature, as far as they were needed.
+    between: Between,
+    /// The signed revision parsed last, with its end.
+    revision: Option<(usize, Result<Revision, Unread>)>,
+    /// How many revisions were parsed, and how much there was in them ([`MAX_EXAMINED`]).
+    read: usize,
+    examined: usize,
 }
 
 /// The tighter of two DocMDP levels.
@@ -396,6 +431,8 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
         certifying: entry.certifying,
         lock: entry.lock.clone(),
         state: State::NotSigned,
+        integrity: Integrity::Cannot,
+        signed_end: None,
         notes: Vec::new(),
         signer: None,
         signing_time: entry.date.as_deref().and_then(pdf_date_to_unix),
@@ -422,6 +459,7 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
             report.notes.push(Note::Unsupported(u.clone()));
         }
         Content::Cms(located) if ctx.too_many => {
+            report.signed_end = Some(located.covered.end);
             report.covers_whole_file = located.covers_whole_file;
             report.bytes_after = located.bytes_after;
             facts.later = Later::NotExamined;
@@ -430,6 +468,7 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
                 .push(Note::System("too many signatures".into()));
         }
         Content::Cms(located) => {
+            report.signed_end = Some(located.covered.end);
             report.covers_whole_file = located.covers_whole_file;
             report.bytes_after = located.bytes_after;
             let (later, changes, notes) = later_changes(entry, located, &mut report, ctx);
@@ -457,9 +496,34 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
             }
         }
     }
+    if facts.shape != Shape::Fine {
+        report.signed_end = None;
+    }
+    report.integrity = facts.integrity;
     report.later = facts.later;
     report.state = derive(facts);
     report
+}
+
+/// Parses a signed revision.
+fn read_revision(bytes: &[u8], password: Option<&str>) -> Result<Revision, Unread> {
+    let signature::Loaded { doc, damaged } =
+        signature::load(bytes, password).map_err(|e| match e {
+            ScanError::WrongPassword => Unread::Password,
+            ScanError::Unreadable(_) => Unread::Damaged,
+        })?;
+    // (Without a password an encrypted file is read as one without objects.)
+    if doc.is_encrypted() {
+        return Err(Unread::Password);
+    }
+    let locks = DocumentLocks::read(&doc);
+    let usage = Usage::new(&doc, locks.tree());
+    Ok(Revision {
+        doc,
+        damaged,
+        locks,
+        usage,
+    })
 }
 
 /// What came after the signed range of `entry`. The rules of the signature (its lock, `/P`) are read
@@ -491,26 +555,27 @@ fn later_changes(
     let end = located.covered.end;
     let password = ctx.password;
     let bytes = ctx.bytes;
-    let revision = ctx.revisions.entry(end).or_insert_with(|| {
-        let prefix = &bytes[..end];
-        let signature::Loaded { doc, damaged } =
-            signature::load(prefix, password).map_err(|e| match e {
-                ScanError::WrongPassword => Unread::Password,
-                ScanError::Unreadable(_) => Unread::Damaged,
-            })?;
-        // (Without a password an encrypted file is read as one without objects.)
-        if doc.is_encrypted() {
-            return Err(Unread::Password);
+    let whole = &mut *ctx.whole;
+    if whole.tree.cut {
+        return not_examined("the form has too many fields or too long names".into());
+    }
+    if whole.revision.as_ref().is_none_or(|(at, _)| *at != end) {
+        if whole.read >= FREE_REVISIONS && whole.examined >= MAX_EXAMINED {
+            return not_examined("the file has too many signed revisions".into());
         }
-        let locks = DocumentLocks::read(&doc);
-        Ok(Revision {
-            doc,
-            damaged,
-            locks,
-        })
-    });
+        // (The old one goes first: two at a time are not needed.)
+        whole.revision = None;
+        let revision = read_revision(&bytes[..end], password);
+        let objects = revision.as_ref().map_or(0, |r| r.doc.objects.len());
+        whole.read += 1;
+        whole.examined += objects + end / 64;
+        whole.revision = Some((end, revision));
+    }
+    let Some((_, revision)) = &whole.revision else {
+        return not_examined("the signed revision cannot be read".into());
+    };
     let revision = match revision {
-        Ok(revision) => &*revision,
+        Ok(revision) => revision,
         Err(Unread::Damaged) => {
             return not_examined("the signed revision cannot be read".into());
         }
@@ -530,11 +595,11 @@ fn later_changes(
     // The signature dictionary must be part of the signed revision, unchanged.
     let in_revision = entry.dict_id.is_some_and(|id| {
         let before = revision.doc.objects.get(&id);
-        before.is_some() && before == ctx.full.objects.get(&id)
+        before.is_some() && before == whole.doc.objects.get(&id)
     });
     if !in_revision {
         // With another key every text of the file reads differently, those of the signature too.
-        let (later, changes) = if signature_diff::same_encryption(&revision.doc, ctx.full) {
+        let (later, changes) = if signature_diff::same_encryption(&revision.doc, whole.doc) {
             (Later::NotExamined, none)
         } else {
             (Later::NotAllowed, signature_diff::other_encryption())
@@ -550,10 +615,50 @@ fn later_changes(
         .dict_id
         .and_then(|id| revision.locks.of_signature(id))
         .unwrap_or_else(Restriction::unclear);
-    let docmdp = tighter(report.docmdp, lock.p);
-    let changes = signature_diff::compare(&revision.doc, ctx.full, &lock);
-    report.lock = lock;
+    // The level the signed revision has: the later part may have made it looser.
+    let level = entry
+        .dict_id
+        .and_then(|id| signature::level_in(&revision.doc, id));
+    let docmdp = tighter(tighter(report.docmdp, level), lock.p);
+    let signed = Side {
+        doc: &revision.doc,
+        usage: &revision.usage,
+    };
+    let full = Side {
+        doc: whole.doc,
+        usage: whole
+            .usage
+            .get_or_init(|| Usage::new(whole.doc, whole.tree.clone())),
+    };
+    let mut changes = signature_diff::compare(signed, full, &lock);
     report.docmdp = docmdp;
+    // Changes that are not allowed are certain. That there are none of them is only when the pages
+    // are drawn from the same file that was compared.
+    if changes.all_allowed(docmdp) {
+        let table = whole
+            .table
+            .get_or_init(|| signature_diff::plain_file(bytes, whole.doc));
+        let rules = Rules {
+            lock: &lock,
+            docmdp,
+        };
+        let unexplained = table.as_ref().map_err(|why| *why).and_then(|table| {
+            let update = signature_diff::read_alike(bytes, end, signed, full, table)?;
+            let sides = (signed, full);
+            whole
+                .between
+                .unexplained((bytes, password), sides, rules, &update, table)
+        });
+        match unexplained {
+            Ok(orphans) => changes.unexplained(&orphans),
+            Err(why) => {
+                report.lock = lock;
+                let notes = vec![Note::NotExamined(why.into())];
+                return (Later::NotExamined, changes, notes);
+            }
+        }
+    }
+    report.lock = lock;
     let later = if changes.is_empty() {
         Later::NoChangeFound
     } else if changes.all_allowed(docmdp) {

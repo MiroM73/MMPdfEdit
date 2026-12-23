@@ -116,7 +116,7 @@ fn page_menu(ui: &mut egui::Ui, state: &crate::commands::CommandState) -> Option
         if let Some(s) = crate::shortcuts::of(c) {
             button = button.shortcut_text(crate::shortcuts::shown(ui.ctx(), &s));
         }
-        if ui.add_enabled((c.enabled)(state), button).clicked() {
+        if ui.add_enabled(c.is_enabled(state), button).clicked() {
             ui.close();
             return Some(ToolAction::Command(action));
         }

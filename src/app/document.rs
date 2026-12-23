@@ -146,6 +146,8 @@ pub(in crate::app) struct DocTab {
     pub relocating: bool,
     /// The tab comes from the last session (it opens where it was, #175).
     pub from_session: bool,
+    /// The tab shows a signed version (#173): read-only, and in no list that outlives it.
+    pub signed: Option<signed_tab::SignedVersion>,
 }
 
 /// The state of the password form of a tab.
@@ -180,6 +182,7 @@ impl DocTab {
             restored: None,
             relocating: false,
             from_session: false,
+            signed: None,
         }
     }
 
@@ -208,6 +211,9 @@ impl DocTab {
     }
 
     pub fn name(&self) -> String {
+        if let Some(signed) = &self.signed {
+            return t!("signed.tab", name = file_name(&signed.original));
+        }
         file_name(&self.path)
     }
 

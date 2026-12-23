@@ -83,6 +83,7 @@ mod shortcuts;
 mod sigattrs;
 #[cfg(windows)]
 mod sign_win;
+mod signedversion;
 mod signing;
 mod sigverify;
 #[cfg(windows)]

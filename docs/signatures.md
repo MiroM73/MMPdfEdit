@@ -35,7 +35,64 @@ a signature: nothing is verified when a file is opened.
 - An empty field (*Not signed*) has a **Sign…** button (Windows only, issue #190): it opens *Sign Document* with that
   field chosen. A field that cannot be signed is said so there. The button is off when the checked file is no longer
   the open one.
+- **Open Signed Version** shows what a signature covers (below).
 - Open parts of the check are in #173.
+
+## The signed version
+
+When something was added after a signature, its block has the button **Open Signed Version** (issue #173). It opens the
+document as it was when it was signed, in a tab of its own named *contract.pdf – signed version*.
+
+- The button is there only when the signature fits the bytes it covers. When it could not be verified (SHA-1 digests in
+  old formats, a system without the Windows functions), the button is there too, and its tooltip and the tab say so.
+  There is none for *Modified after signing*, for a damaged signature, and for one that covers the whole file.
+- The bytes are read from the file again. When the file was changed after the check, nothing is opened and the status
+  line says so: verify again.
+- The tab is **read-only for good**: comments, forms, pages, redaction, signing, *Save* and *Undo* are off, also after
+  the owner password was entered. A bar above the page says what the tab shows. Searching, copying, printing, comparing
+  with the whole document and exporting work as the permissions of the document allow. *Save As* makes an ordinary file
+  of it; no copy, export or part of a split can replace the document it was taken from while the tab is open.
+- The tab is not in the recent files, the restored session, the remembered places or crash recovery. Its file is a
+  temporary one in a private folder, removed when the tab is closed (after a crash, at the next start).
+- The button shows a tab that is open already instead of opening the same version again. A signed version can hold
+  earlier signatures: the window works for its tab too and opens their versions.
+
+## What was added after signing
+
+The program compares the signed version with the whole file, object by object, and lists the changes by kind: a further
+signature or time stamp, validation data, filled fields, comments, document information and metadata, and *other
+changes*. *Other changes* are never allowed after a signature.
+
+- Filling in a form, saving, filling it in again and saving once more is still only filling in (issue #212); the same
+  holds for a comment that is changed or deleted later. What an earlier save left behind in the file, and nothing in
+  the document leads to any more, does not count.
+- The document information counts as *metadata* when only what programs write on saving has changed (the program and
+  the date of the change), and so does the XMP metadata. Another title, author or date of creation is an *other change*.
+  A certification that allows no changes does not allow metadata either.
+- A part of the file is excused only when it is that one thing and nothing else: validation data that is also a picture of
+  the page, or a comment that is also the script of a button, is an *other change*. That a link, a button or the reading
+  order of an accessible document names a comment, a field or a page does not count.
+- A new signature field with an action (a script, a link, a file to open) is an *other change*, like a new comment
+  with one. So is another order of the fields or of what is on a page.
+- What the signature allows is read from the signed part of the file as well; the tighter answer counts.
+- The file behind a comment with an attachment can be exchanged; that counts as a changed comment, so open and check an
+  attachment on its own.
+- An object nothing in the document uses does not count when an earlier save explains it (the look of a field before it
+  was filled in once more). One that no save ever used is an *other change*.
+- Sometimes the program says that the changes **could not be examined**, with the reason. That is neither good nor bad
+  news about the signature itself: it means that another program might show something else in this file than what was
+  compared, so the list proves nothing. It appears when
+  - the part added after signing is not written exactly as the standard says (something between the objects, a wrong
+    length, a number or a name written in a strange way), or its list of objects does not fit the objects,
+  - the same holds for the list of objects in the signed part, or for any object of the file that is in use,
+  - an object cannot be read at all, or something that was deleted is still used,
+  - the file is made to be slow: too many form fields, too long names, too many saves; from the ninth signature on also
+    a very large file.
+
+  Programs that write ordinary files do not run into this; a harmless file of an unusual program can. Then compare
+  the page with the signed version (above), or ask the sender for the file as it was when it was signed.
+- The list does not judge how the page looks: a new comment or a visible signature can cover the text. Compare the page
+  with the signed version.
 
 ## Signatures that lock form fields
 

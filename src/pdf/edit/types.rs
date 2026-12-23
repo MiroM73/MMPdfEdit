@@ -84,6 +84,8 @@ pub enum EditError {
     Hidden(super::hidden::Blocked),
     /// A mark for redaction on this page (0-based) has no area (#108).
     EmptyMark(usize),
+    /// The document is a signed version, which is only looked at (#173).
+    SignedVersion,
     /// A print job is using the document.
     #[cfg_attr(not(windows), allow(dead_code))] // printing is Windows only
     Printing,
@@ -131,6 +133,7 @@ impl fmt::Display for EditError {
             Self::Forbidden => f.write_str("the document does not allow annotations"),
             Self::PagesForbidden => f.write_str("the document does not allow changing its pages"),
             Self::Changed => f.write_str("the file was changed on disk"),
+            Self::SignedVersion => f.write_str("the document is a signed version"),
             Self::Unchanged => f.write_str("there is nothing to change"),
             Self::Mismatch => f.write_str("the page cannot be edited safely"),
             Self::NeedsPicture(pages) => {

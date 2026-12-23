@@ -494,7 +494,7 @@ fn bar_button(ui: &mut egui::Ui, state: &CommandState, action: Action) -> bool {
     let Some(c) = commands::COMMANDS.iter().find(|c| c.action == action) else {
         return false;
     };
-    let enabled = (c.enabled)(state);
+    let enabled = c.is_enabled(state);
     let tint = if enabled {
         ui.visuals().text_color()
     } else {

@@ -198,6 +198,8 @@ pub struct DocEdit {
     pub phase: Phase,
     /// Why the file could not be prepared for editing.
     pub failure: Option<EditError>,
+    /// A signed version (#173): nothing changes it, whatever is asked for.
+    read_only: bool,
     notes: BTreeMap<AnnotKey, Note>,
     /// What may be done with the annotations that do not allow everything (kept while one is
     /// deleted, for undo).
@@ -301,6 +303,7 @@ impl Default for DocEdit {
         Self {
             phase: Phase::Off,
             failure: None,
+            read_only: false,
             notes: BTreeMap::new(),
             restricted: HashMap::new(),
             active: Active::Idle,
@@ -484,8 +487,32 @@ impl DocEdit {
             .is_some_and(|n| n.access == Access::Full)
     }
 
+    /// The document is a signed version (#173): there is never a session for it, and nothing lifts
+    /// this again.
+    pub fn make_read_only(&mut self) {
+        self.read_only = true;
+        self.failure = Some(EditError::SignedVersion);
+        self.pages_allowed = false;
+    }
+
+    pub fn read_only(&self) -> bool {
+        self.read_only
+    }
+
+    /// The permissions of the document changed (the owner password was entered, #172).
+    pub fn rights_changed(&mut self, may_assemble: bool) {
+        self.pages_allowed = may_assemble && !self.read_only;
+        if self.phase == Phase::Off && !self.read_only {
+            self.failure = None;
+        }
+    }
+
     /// The session is there.
     pub fn ready(&mut self, info: EditInfo) {
+        if self.read_only {
+            self.phase = Phase::Off;
+            return;
+        }
         let waiting = self.erasing.take();
         self.phase = Phase::Ready;
         self.stamp = info.stamp;
@@ -636,6 +663,9 @@ impl DocEdit {
 
     /// Queues a request that changes annotations and remembers the values it asks for.
     fn push_apply(&mut self, changes: Vec<Change>, waiting: Waiting) {
+        if self.read_only {
+            return;
+        }
         // The pages are about to change: what is asked now names pages as they were.
         if self.pages_pending() && !matches!(waiting, Waiting::Undo(_) | Waiting::Redo(_)) {
             return;

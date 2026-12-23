@@ -3,6 +3,23 @@
 
 use super::*;
 
+/// The index of the active tab among those the session remembers, which has no signed versions
+/// (#173); for one of these the tab of its original.
+pub(in crate::app) fn remembered_active(tabs: &[DocTab], active: usize) -> usize {
+    let kept = |t: &&DocTab| t.signed.is_none();
+    if let Some(signed) = tabs.get(active).and_then(|t| t.signed.as_ref())
+        && let Some(original) = tabs
+            .iter()
+            .filter(kept)
+            .position(|t| t.matches(&signed.original_key))
+    {
+        return original;
+    }
+    let before = tabs.iter().take(active).filter(kept).count();
+    let all = tabs.iter().filter(kept).count();
+    before.min(all.saturating_sub(1))
+}
+
 impl App {
     /// The drop-down list of the Recent Files button of the ribbon: a filter field (like the one of
     /// the sorted tab list) above the entries; matches the file name or the path.
@@ -88,6 +105,7 @@ impl App {
             tabs: self
                 .tabs
                 .iter()
+                .filter(|t| t.signed.is_none())
                 .map(|t| {
                     let (zoom_mode, zoom_percent) = t.zoom().to_config();
                     SessionEntry {
@@ -102,7 +120,7 @@ impl App {
                     }
                 })
                 .collect(),
-            active: self.active,
+            active: remembered_active(&self.tabs, self.active),
             running,
         }
     }

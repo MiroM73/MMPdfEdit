@@ -51,6 +51,9 @@ pub struct PdfService {
     /// File and password of every document that is open or being opened: a session for editing
     /// reads the file again ([`prepare_edit`](Self::prepare_edit)). In memory only.
     sources: RefCell<HashMap<DocId, (PathBuf, Option<String>)>>,
+    /// Signed versions (#173): the worker never gets an edit session of them, and without one it
+    /// refuses every change.
+    read_only: RefCell<HashSet<DocId>>,
     /// The passwords of the unlock jobs that are not answered yet (#172).
     unlocking: RefCell<HashMap<DocId, edit::Secret>>,
     /// The page layout of each document, shared with the worker (see [`Layouts`]).
@@ -164,6 +167,7 @@ impl PdfService {
             open_check: None,
             checking: Arc::default(),
             sources: RefCell::default(),
+            read_only: RefCell::default(),
             unlocking: RefCell::default(),
             layouts,
             open_print,
@@ -244,6 +248,13 @@ impl PdfService {
                 CancelToken::default(),
             );
         }
+        doc
+    }
+
+    /// Opens a document that is never changed (#173). The answer is that of [`open`](Self::open).
+    pub fn open_read_only(&mut self, path: PathBuf, password: Option<String>) -> DocId {
+        let doc = self.open(path, password);
+        self.read_only.borrow_mut().insert(doc);
         doc
     }
 
@@ -522,6 +533,7 @@ impl PdfService {
     /// Closes a document; one whose open still waits for its check is just never opened.
     pub fn close(&self, doc: DocId) {
         self.sources.borrow_mut().remove(&doc);
+        self.read_only.borrow_mut().remove(&doc);
         self.unlocking.borrow_mut().remove(&doc);
         let mut pending = lock(&self.checking);
         if pending.remove(&doc) {
@@ -554,6 +566,9 @@ impl PdfService {
             let request = Request::EditLoaded { doc, result };
             self.send(request, Priority::High, CancelToken::default());
         };
+        if self.read_only.borrow().contains(&doc) {
+            return failed(EditError::SignedVersion);
+        }
         let Some((path, password)) = self.sources.borrow().get(&doc).cloned() else {
             return failed(EditError::NoSuchTarget);
         };

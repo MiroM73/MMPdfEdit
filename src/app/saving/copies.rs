@@ -115,7 +115,7 @@ pub(super) fn start_cleaning(
 }
 
 /// Splits on a thread of its own. It asks before signatures are lost and before files are
-/// replaced; a file open in a tab (`open`, their `lexical_key`s) is never replaced.
+/// replaced; a file open in a tab or the original of a signed version (`open`, their keys) never is.
 pub(super) fn start_splitting(
     ctx: &egui::Context,
     snapshot: Snapshot,
@@ -142,7 +142,11 @@ pub(super) fn start_splitting(
                 drop(bytes);
                 let targets = splitmerge::targets(&splitter, &run.spec)
                     .map_err(|e| refuse(splitmerge::plan_message(&e)))?;
-                if targets.iter().any(|t| open.contains(&lexical_key(&t.path))) {
+                let kept = |path: &Path| {
+                    open.contains(&lexical_key(path))
+                        || (path.exists() && open.contains(&path_key(path)))
+                };
+                if targets.iter().any(|t| kept(&t.path)) {
                     return Err(refuse(t!("save.error.open")));
                 }
                 let signatures = splitter.signatures();
@@ -166,6 +170,18 @@ pub(super) fn start_splitting(
         ctx.request_repaint();
     }
     (rx, answer)
+}
+
+impl Derive {
+    /// The copy is another document, not pages or comments of the one that is open.
+    fn changes_document(&self) -> bool {
+        let changed = match self.output {
+            CopyOutput::Pdf { flatten } => flatten != Flatten::NOTHING,
+            CopyOutput::Sanitized(_) | CopyOutput::Optimised(_) => true,
+            CopyOutput::FormData | CopyOutput::Xfdf | CopyOutput::Summary => false,
+        };
+        changed || !matches!(self.security, Security::Keep) || !self.layers.is_empty()
+    }
 }
 
 impl App {
@@ -439,7 +455,7 @@ impl App {
             CopyOutput::Summary => "txt",
         };
         dialog = dialog.set_file_name(format!("{}.{extension}", t!(name, name = stem)));
-        let Some(target) = crate::modal::save_file(dialog) else {
+        let Some(target) = self.save_target(dialog) else {
             return false;
         };
         // Not over a document that is open (its own file included).
@@ -477,6 +493,10 @@ impl App {
     }
 
     fn queue_copy(&mut self, id: DocId, target: PathBuf, derive: Derive) {
+        // A window opened for another document may still be there (#173).
+        if derive.changes_document() && self.refuse_read_only() {
+            return;
+        }
         if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
             doc.edit.finish_all();
         }

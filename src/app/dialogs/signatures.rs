@@ -15,6 +15,7 @@ use crate::app::*;
 use crate::pdf::edit::Stamp;
 use crate::pdf::signature::{Structure, Unsupported};
 use crate::pdf::signature_diff::ChangeKind;
+use crate::signedversion::{self, Offer};
 use crate::sigverify::{self, Later, Note, Report, SigReport, State, VerifyError};
 
 /// What the window shows for a document.
@@ -39,6 +40,8 @@ enum Request {
     Close,
     /// Sign this empty field (#190): the Sign Document window with it chosen.
     Sign(ObjectId),
+    /// Show what this signature (its place in the report) covers (#173).
+    Signed(usize),
 }
 
 /// What the window knows of the document it shows.
@@ -96,11 +99,12 @@ impl App {
         let before = state.clone();
         let running = self.signatures_dlg.job.is_some();
         // The same condition as that of the command.
-        let can_sign = crate::commands::can_sign(&self.command_state());
+        let can_sign = crate::commands::can_sign(&self.command_state()) && !self.read_only_active();
+        let cutting = self.cutting_signed();
         let outcome = self.signatures_dlg.outcome.take();
         let mut request = None;
         window.show(ctx, native, &spec, &mut state, |ui| {
-            request = signatures_ui(ui, &subject, outcome.as_ref(), running, can_sign);
+            request = signatures_ui(ui, &subject, outcome.as_ref(), running, can_sign, cutting);
         });
         self.signatures_dlg.outcome = outcome;
         self.signatures_win = window;
@@ -113,8 +117,34 @@ impl App {
             Some(Request::Copy(text)) => ctx.copy_text(text),
             Some(Request::Close) => self.signatures_win.close(),
             Some(Request::Sign(field)) => self.open_sign_dialog(Some(field)),
+            Some(Request::Signed(index)) => self.request_signed_version(ctx, &subject, index),
             None => {}
         }
+    }
+
+    /// Opens what the signature `index` of the report covers (#173).
+    fn request_signed_version(&mut self, ctx: &egui::Context, subject: &Subject, index: usize) {
+        let Some(Outcome::Ready(report)) = &self.signatures_dlg.outcome else {
+            return;
+        };
+        let Some(sig) = report.signatures.get(index) else {
+            return;
+        };
+        let (end, verified) = match signedversion::offer(sig) {
+            Offer::Verified(end) => (end, true),
+            Offer::Unverified(end) => (end, false),
+            Offer::No => return,
+        };
+        let wanted = signed_tab::Wanted {
+            source: subject.path.clone(),
+            password: subject.password.clone(),
+            stamp: report.stamp,
+            length: report.file_len,
+            end,
+            field: sig.field.clone(),
+            verified,
+        };
+        self.open_signed_version(ctx, wanted);
     }
 
     fn signatures_subject(&self) -> Option<Subject> {
@@ -123,7 +153,7 @@ impl App {
         let (path, password) = self.pdf.source_of(doc.id)?;
         Some(Subject {
             id: doc.id,
-            name: crate::app::document::file_name(&path),
+            name: tab.name(),
             path,
             password,
             fields: doc.signature_fields,
@@ -194,6 +224,7 @@ fn signatures_ui(
     outcome: Option<&Outcome>,
     running: bool,
     can_sign: bool,
+    cutting: bool,
 ) -> Option<Request> {
     let mut request = None;
     ui.label(t!("signatures.file", name = &subject.name));
@@ -249,9 +280,8 @@ fn signatures_ui(
                     ui.label(t!("signatures.count", count = report.signatures.len()));
                 }
                 for (i, sig) in report.signatures.iter().enumerate() {
-                    if let Some(field) = signature_block(ui, i, sig, sign_enabled) {
-                        request = Some(Request::Sign(field));
-                    }
+                    let asked = signature_block(ui, i, sig, sign_enabled, !stale && !cutting);
+                    request = asked.or(request.take());
                     ui.add_space(6.0);
                 }
             }
@@ -281,14 +311,15 @@ fn state_look(state: State, ui: &egui::Ui) -> (&'static str, &'static str, egui:
     }
 }
 
-/// One signature; returns the empty field the user wants to sign.
+/// One signature; returns what the user wants: to sign the empty field, to see what was signed.
 fn signature_block(
     ui: &mut egui::Ui,
     index: usize,
     sig: &SigReport,
     sign_enabled: bool,
-) -> Option<ObjectId> {
-    let mut sign = None;
+    open_enabled: bool,
+) -> Option<Request> {
+    let mut request = None;
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let (symbol, key, color) = state_look(sig.state, ui);
@@ -331,10 +362,25 @@ fn signature_block(
                 .on_disabled_hover_text(t!("signatures.sign.unavailable"))
                 .clicked()
         {
-            sign = Some(field);
+            request = Some(Request::Sign(field));
+        }
+        let hint = match signedversion::offer(sig) {
+            Offer::No => return,
+            Offer::Verified(_) => t!("signed.open.hint"),
+            Offer::Unverified(_) => {
+                format!("{}\n{}", t!("signed.open.hint"), t!("signed.unverified"))
+            }
+        };
+        if ui
+            .add_enabled(open_enabled, egui::Button::new(t!("signed.open")))
+            .on_hover_text(hint)
+            .on_disabled_hover_text(t!("signed.open.unavailable"))
+            .clicked()
+        {
+            request = Some(Request::Signed(index));
         }
     });
-    sign
+    request
 }
 
 fn state_hint(state: State) -> &'static str {

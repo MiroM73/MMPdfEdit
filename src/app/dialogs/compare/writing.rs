@@ -7,20 +7,23 @@ use crate::app::saving::MarkedCopy;
 impl App {
     /// *Save report…*: HTML or text, as the name of the file says.
     pub(super) fn save_compare_report(&mut self) {
-        let Phase::Done(done) = &self.compare_dlg.phase else {
+        if !matches!(self.compare_dlg.phase, Phase::Done(_)) {
             return;
-        };
+        }
         let dialog = rfd::FileDialog::new()
             .set_title(t!("compare.save_report"))
             .set_file_name("comparison.html")
             .add_filter(t!("compare.filter.html"), &["html"])
             .add_filter(t!("compare.filter.text"), &["txt"]);
-        let Some(path) = crate::modal::save_file(dialog) else {
+        let Some(path) = self.save_target(dialog) else {
             return;
         };
         let text = path
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("txt"));
+        let Phase::Done(done) = &self.compare_dlg.phase else {
+            return;
+        };
         let [older, newer] = &done.names;
         let content = if text {
             report::text_report(&done.cmp, older, newer)

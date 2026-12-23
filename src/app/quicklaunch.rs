@@ -364,7 +364,7 @@ impl QuickLaunch {
             .then(|| self.hits.get(self.selected))
             .flatten()
             .map(|hit| index.commands[hit.index])
-            .filter(|c| (c.enabled)(state));
+            .filter(|c| c.is_enabled(state));
         let scroll = std::mem::take(&mut self.scroll);
         let selected = self.selected;
         let hits = &self.hits;
@@ -413,7 +413,7 @@ impl QuickLaunch {
                                         egui::style::ScrollAnimation::none(),
                                     );
                                 }
-                                if response.clicked() && (c.enabled)(state) {
+                                if response.clicked() && c.is_enabled(state) {
                                     chosen = Some(c);
                                 }
                             }
@@ -488,7 +488,7 @@ impl RowText {
         let visuals = ui.visuals();
         let body = egui::TextStyle::Body.resolve(ui.style());
         let small = egui::FontId::new(body.size * 0.9, body.family.clone());
-        let (strong, weak) = if (c.enabled)(state) {
+        let (strong, weak) = if c.is_enabled(state) {
             (visuals.text_color(), visuals.weak_text_color())
         } else {
             let grey = visuals.weak_text_color().gamma_multiply(0.6);
@@ -530,7 +530,7 @@ impl RowText {
         state: &commands::CommandState,
     ) -> egui::Response {
         let z = uizoom::factor(ui.ctx());
-        let enabled = (c.enabled)(state);
+        let enabled = c.is_enabled(state);
         let (rect, response) = ui.allocate_exact_size(
             egui::vec2(ui.available_width(), self.height),
             egui::Sense::click(),

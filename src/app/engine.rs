@@ -14,6 +14,7 @@ impl App {
     pub(in crate::app) fn command_state(&self) -> CommandState {
         let [can_cut, can_copy, can_paste, can_delete] = self.clipboard_state();
         CommandState {
+            read_only: self.read_only_active(),
             has_document: self.doc().is_some(),
             has_file: self.has_shareable_file(),
             view: self.view_mode(),
@@ -86,6 +87,10 @@ impl App {
 
     /// Executes what a command stands for.
     pub(in crate::app) fn run_action(&mut self, ctx: &egui::Context, action: Action) {
+        // Wherever it was asked for: a signed version is not changed (#173).
+        if action.changes_document() && self.refuse_read_only() {
+            return;
+        }
         // A command works on the fields where the arrow keys show them.
         if let Some(doc) = self.doc_mut() {
             doc.edit.finish_form_nudge();
@@ -350,7 +355,7 @@ pub(in crate::app) fn shortcut_actions(
         if typing && waits {
             continue;
         }
-        if (c.enabled)(state) && ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
+        if c.is_enabled(state) && ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {
             pressed.push(c.action);
         }
     }

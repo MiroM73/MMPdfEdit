@@ -18,11 +18,10 @@ impl crate::app::document::DocView {
         self.rights = rights;
         self.print_denied = !rights.may_print;
         self.copy_denied = !rights.may_copy;
-        self.edit.pages_allowed = rights.may_assemble;
+        self.edit.rights_changed(rights.may_assemble);
         // A session that was refused for the permissions starts again at the next change; the
         // comments listed as read-only are listed again.
         if self.edit.phase == Phase::Off {
-            self.edit.failure = None;
             self.pane.comments = crate::panes::CommentList::Unknown;
         }
     }

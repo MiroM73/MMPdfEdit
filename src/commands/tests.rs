@@ -706,3 +706,34 @@ fn edit_form_commands() {
     assert!(!by_id("form.text").checked.is_some_and(|f| f(&on)));
     assert!(!by_id("form.edit").checked.is_some_and(|f| f(&doc)));
 }
+
+/// A signed version (#173): what changes or saves the document is off and says why, the rest works.
+#[test]
+fn a_read_only_document_keeps_the_commands_that_do_not_change_it() {
+    let writable = CommandState {
+        has_document: true,
+        has_file: true,
+        can_save: true,
+        can_undo: true,
+        can_paste: true,
+        can_delete: true,
+        pages_allowed: true,
+        has_form: true,
+        has_selection: true,
+        ..CommandState::default()
+    };
+    let state = CommandState {
+        read_only: true,
+        ..writable
+    };
+    for c in COMMANDS {
+        let (was, is) = (c.is_enabled(&writable), c.is_enabled(&state));
+        assert_eq!(is, was && !c.action.changes_document(), "{}", c.id);
+        if was && !is {
+            assert_eq!(disabled_reason(c, &state), Some("signed.read_only"));
+        }
+    }
+    let on = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap();
+    assert!(on("file.save").is_enabled(&writable) && !on("file.save").is_enabled(&state));
+    assert!(on("file.save_as").is_enabled(&state));
+}

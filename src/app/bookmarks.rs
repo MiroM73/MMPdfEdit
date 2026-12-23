@@ -285,7 +285,7 @@ impl App {
         if let Some(dir) = self.tabs.get(self.active).and_then(|t| t.path.parent()) {
             dialog = dialog.set_directory(dir);
         }
-        let Some(path) = crate::modal::save_file(dialog) else {
+        let Some(path) = self.save_target(dialog) else {
             return;
         };
         match std::fs::write(&path, text) {

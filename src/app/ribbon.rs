@@ -294,7 +294,7 @@ fn small_cell_rect(origin: egui::Pos2, n: usize, z: f32) -> egui::Rect {
 /// The button for screen readers: a toggle button only when the command is a state (a tool, a view
 /// mode), a plain button otherwise.
 fn button_info(c: &Command, state: &commands::CommandState) -> egui::WidgetInfo {
-    let enabled = (c.enabled)(state);
+    let enabled = c.is_enabled(state);
     let label = t!(c.label);
     match c.checked {
         Some(checked) => {
@@ -315,7 +315,7 @@ fn button_look(
     state: &commands::CommandState,
     tip: String,
 ) -> (egui::Response, egui::Color32) {
-    let enabled = (c.enabled)(state);
+    let enabled = c.is_enabled(state);
     let checked = c.checked.is_some_and(|f| f(state));
     // The button is drawn by hand, so egui does not know it is a button: tell it (screen readers).
     response.widget_info(|| button_info(c, state));
@@ -368,7 +368,7 @@ fn small_button(
             egui::Rect::from_center_size(rect.center(), egui::vec2(icon, icon)),
         );
     }
-    ((c.enabled)(state) && response.clicked(), response)
+    (c.is_enabled(state) && response.clicked(), response)
 }
 
 /// One large button (icon above the label): whether it was clicked, and its response.
@@ -377,7 +377,7 @@ fn large_button(
     c: &Command,
     state: &commands::CommandState,
 ) -> (bool, egui::Response) {
-    let enabled = (c.enabled)(state);
+    let enabled = c.is_enabled(state);
     let label = t!(c.label);
     // The label first: its width decides the width of the button (#142).
     let z = uizoom::factor(ui.ctx());

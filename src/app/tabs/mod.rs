@@ -16,6 +16,8 @@ fn text_matches(text: &str, filter: &str) -> bool {
 mod remember;
 mod strip;
 
+#[cfg(test)]
+pub(in crate::app) use remember::remembered_active;
 pub(in crate::app) use strip::TabDrag;
 
 /// What a tab shows as its name (tab menu → Tab Title Style, #92).
@@ -83,12 +85,25 @@ pub(in crate::app) fn tabs_to_close(set: CloseSet, count: usize, clicked: usize)
 impl App {
     /// The name the tab `index` shows in the strip and in the sorted list.
     pub(in crate::app) fn tab_label_of(&self, index: usize) -> String {
+        let label = self.plain_label_of(index);
+        if self.tabs.get(index).is_some_and(|t| t.signed.is_some()) {
+            return t!("signed.tab", name = label);
+        }
+        label
+    }
+
+    /// `tab_label_of` without the words that mark a signed version (#173).
+    fn plain_label_of(&self, index: usize) -> String {
         let style = TitleStyle::from_id(&self.cfg.tab_title);
         let Some(tab) = self.tabs.get(index) else {
             return String::new();
         };
         let title = tab.doc.as_ref().map_or("", |d| d.title.as_str());
-        tab_label(style, &tab.name(), title)
+        let file = match &tab.signed {
+            Some(signed) => document::file_name(&signed.original),
+            None => tab.name(),
+        };
+        tab_label(style, &file, title)
     }
 
     /// Shows the tab `index`; the tab left frees its textures.

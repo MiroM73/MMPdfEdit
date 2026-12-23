@@ -87,7 +87,7 @@ impl App {
         }
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
         dialog = dialog.set_file_name(format!("{}.pdf", t!("compare.marked_name", name = stem)));
-        let Some(target) = crate::modal::save_file(dialog) else {
+        let Some(target) = self.save_target(dialog) else {
             return false;
         };
         // Not over a document that is open, or a file that is being written.

@@ -48,7 +48,7 @@ pub(super) fn settings_file_ui(ui: &mut egui::Ui) -> Option<SettingsAction> {
 
 impl App {
     pub(in crate::app) fn export_settings(&mut self, include_recent: bool) {
-        let Some(path) = crate::modal::save_file(
+        let Some(path) = self.save_target(
             rfd::FileDialog::new()
                 .set_title(t!("settings.export_title"))
                 .set_file_name(sf::FILE_NAME)

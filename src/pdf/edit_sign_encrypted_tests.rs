@@ -390,6 +390,22 @@ fn every_kind_of_signature_in_every_encryption() {
     }
 }
 
+/// The second signature is no reason to doubt the first one (#173).
+#[track_caller]
+fn assert_later_allowed(twice: &[u8], password: Option<&str>) {
+    use crate::sigverify::{Later, verify_bytes};
+    let report = verify_bytes(twice, password).unwrap();
+    let all: Vec<_> = report
+        .signatures
+        .iter()
+        .filter(|s| s.signed_end.is_some())
+        .collect();
+    let mut later: Vec<Later> = all.iter().map(|s| s.later).collect();
+    later.sort_by_key(|l| *l != Later::Allowed);
+    let notes: Vec<_> = all.iter().map(|s| &s.notes).collect();
+    assert_eq!(later, [Later::Allowed, Later::Nothing], "{notes:?}");
+}
+
 #[test]
 fn a_second_signature_after_the_first_one() {
     for cipher in CIPHERS {
@@ -410,6 +426,7 @@ fn a_second_signature_after_the_first_one() {
             for entry in signed {
                 assert_signed_over(&twice, entry);
             }
+            assert_later_allowed(&twice, password);
             // Nothing is left to save in a session of the result.
             let mut session = EditSession::load(twice, password).unwrap();
             assert!(session.tail().unwrap().bytes.is_empty());
@@ -424,9 +441,12 @@ fn a_file_with_encrypted_object_streams() {
         let base = packed(cipher, "heslo", |_| true);
         assert!(!holds(&base, b"/Catalog"), "the catalog is packed");
         let before = drawn(&base, password, 0).map(|s| s.drawn);
+        let second = spec(invisible());
         for spec in [with_look(visible()), spec(existing(&base, password))] {
             let out = sign(&base, password, &spec).unwrap();
             check(&base, &out, password, &spec);
+            let twice = sign(&out, password, &second).unwrap();
+            assert_later_allowed(&twice, password);
             if let Some(seen) = drawn(&out, password, 0) {
                 assert_eq!(seen.pages, 1);
                 assert_eq!(Some(seen.drawn) != before, spec.look.is_some());

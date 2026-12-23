@@ -162,7 +162,11 @@ impl App {
         let files: Vec<PathBuf> = if self.owns_session {
             Vec::new()
         } else {
-            self.tabs.iter().map(|t| t.path.clone()).collect()
+            self.tabs
+                .iter()
+                .filter(|t| t.signed.is_none())
+                .map(|t| t.path.clone())
+                .collect()
         };
         update::restart(exe, &files).map_err(|e| t!("update.restart_failed", error = e))
     }

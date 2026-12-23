@@ -253,7 +253,7 @@ impl App {
         if let Some(dir) = original.parent() {
             dialog = dialog.set_directory(dir);
         }
-        let Some(path) = crate::modal::save_file(dialog) else {
+        let Some(path) = self.save_target(dialog) else {
             return;
         };
         if self.is_tab_file(self.active, &path) {

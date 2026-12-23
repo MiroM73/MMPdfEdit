@@ -60,7 +60,7 @@ impl App {
     /// The permissions of the document forbid changing what is on its pages.
     pub(in crate::app) fn redact_denied(&self) -> bool {
         self.doc()
-            .is_some_and(|d| !(d.rights.may_modify && d.rights.may_annotate))
+            .is_some_and(|d| d.edit.read_only() || !(d.rights.may_modify && d.rights.may_annotate))
     }
 
     /// Protect → Mark Area.

@@ -18,6 +18,7 @@ pub(in crate::app) fn message(error: &EditError) -> String {
         EditError::Encrypted | EditError::WrongPassword => t!("edit.error.encrypted"),
         EditError::Mismatch => t!("edit.error.mismatch"),
         EditError::Printing => t!("edit.error.printing"),
+        EditError::SignedVersion => t!("signed.read_only"),
         EditError::PagesForbidden => t!("edit.error.pages_forbidden"),
         EditError::Unchanged => t!("edit.error.unchanged"),
         EditError::FormLocked(FormLock::Signed) => t!("edit.error.form_signed"),
@@ -352,7 +353,14 @@ impl App {
             doc.pane.comments = CommentList::Unknown;
         } else {
             doc.pane.comments = match result {
-                Ok(listing) => CommentList::Loaded(listing),
+                Ok(mut listing) => {
+                    if doc.edit.read_only() {
+                        // Offered, every change would be refused (#173).
+                        let annots = listing.annots.iter_mut();
+                        annots.for_each(|a| a.access = crate::pdf::annot::Access::View);
+                    }
+                    CommentList::Loaded(listing)
+                }
                 Err(error) => CommentList::Failed(error),
             };
         }

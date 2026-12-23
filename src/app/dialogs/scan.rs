@@ -457,13 +457,10 @@ impl App {
         } else if let Some(dir) = dirs::document_dir() {
             dialog = dialog.set_directory(dir);
         }
-        let Some(mut path) = crate::modal::save_file(dialog) else {
+        let Some(path) = self.save_target_as(dialog, Some("pdf")) else {
             // The pages stay: nothing was lost.
             return;
         };
-        if path.extension().is_none() {
-            path.set_extension("pdf");
-        }
         // Not over a document that is open.
         if self.open_elsewhere(&path) {
             self.scan_dlg.error = Some(t!("save.error.open"));

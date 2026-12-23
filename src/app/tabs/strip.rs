@@ -156,10 +156,8 @@ impl App {
                                     ui.add_space(w);
                                 }
                             }
-                            let mut name = self.tab_label_of(i);
-                            if name.chars().count() > 28 {
-                                name = name.chars().take(27).collect::<String>() + "…";
-                            }
+                            let mut name = self.plain_label_of(i);
+                            name = signed_tab::short_label(&name, tab.signed.is_some(), 28);
                             if tab.error.is_some() {
                                 name = format!("⚠ {name}");
                             }
@@ -179,7 +177,7 @@ impl App {
                                     ui.add(label)
                                 })
                                 .inner
-                                .on_hover_text(tab.path.to_string_lossy().as_ref());
+                                .on_hover_text(tab.shown_path().to_string_lossy().as_ref());
                             if held && let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
                                 let ghost = egui::Rect::from_center_size(
                                     egui::pos2(pos.x, r.rect.center().y),

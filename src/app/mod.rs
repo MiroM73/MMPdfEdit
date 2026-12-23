@@ -48,6 +48,7 @@ mod selection;
 mod shapebar;
 mod share;
 mod sidepane;
+mod signed_tab;
 mod snapshot;
 mod stamps;
 mod statusbar;
@@ -261,6 +262,8 @@ pub struct App {
     saving: saving::SaveState,
     /// The Share tab: what its threads report (#118).
     share: share::ShareState,
+    /// A signed version on its way to its tab (#173).
+    cutting: Option<signed_tab::Cutting>,
     /// Replace Pages on its way (#103); Duplicate Pages is a page operation of its own (#143).
     page_copy: page_copy::PageCopyState,
     replace_win: native_window::ToolWindow,
@@ -439,6 +442,7 @@ impl App {
             typing: Default::default(),
             saving: Default::default(),
             share: share::ShareState::new(&cc.egui_ctx),
+            cutting: None,
             recovery: Default::default(),
             recovery_win: native_window::ToolWindow::new("recovery"),
             unsaved_win: native_window::ToolWindow::new("unsaved"),
@@ -521,6 +525,7 @@ impl App {
         app.open_files_at(startup.files, startup.page.map(|p| p.saturating_sub(1)));
         app.recovery_start(&cc.egui_ctx);
         app.clean_mail_folders();
+        app.clean_signed_versions();
         let session = app.current_session(true);
         app.write_session(session);
         if !startup.after_update {
@@ -734,6 +739,7 @@ impl eframe::App for App {
         self.insert_window(&ctx);
         self.split_window(&ctx);
         self.signatures_window(&ctx);
+        self.signed_version_frame();
         self.sign_window(&ctx);
         self.merge_window(&ctx);
         self.replace_window(&ctx);
@@ -783,6 +789,7 @@ impl eframe::App for App {
         self.save_session_at_exit();
         self.places_at_exit();
         self.recovery_exit();
+        self.signed_versions_exit();
         crate::diag::info("exit", "clean exit");
     }
 }

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use lopdf::Object;
 
 use super::*;
-use crate::pdf::signature_diff::{ChangeKind, Changes, allowed, compare};
+use crate::pdf::signature_diff::{self, ChangeKind, Changes, Side, Usage, allowed};
 
 /// Bytes reserved for the blob (the hex string has twice as many characters).
 const SLOT: usize = 600;
@@ -184,7 +184,7 @@ pub(crate) fn base(opts: &Opts) -> Vec<u8> {
     b.obj(3, &page("7 0 R 9 0 R"));
     b.obj(
         4,
-        "<</Length 30>>\nstream\nBT /F1 24 Tf 72 700 Td ET\nendstream",
+        "<</Length 25>>\nstream\nBT /F1 24 Tf 72 700 Td ET\nendstream",
     );
     b.obj(5, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>");
     b.obj(6, "<</Fields[7 0 R 9 0 R]/SigFlags 3>>");
@@ -603,6 +603,20 @@ fn pdf_dates_are_read() {
     assert_eq!(pdf_date_to_unix("nonsense"), None);
 }
 
+/// The comparison with everything it needs worked out here.
+fn compare(prefix: &Document, full: &Document, lock: &Restriction) -> Changes {
+    let (p, f) = (Usage::of(prefix), Usage::of(full));
+    let signed = Side {
+        doc: prefix,
+        usage: &p,
+    };
+    let full = Side {
+        doc: full,
+        usage: &f,
+    };
+    signature_diff::compare(signed, full, lock)
+}
+
 // --- what changed after signing ------------------------------------------------------------------
 
 /// The changes between the revision of the first signature and the whole file.
@@ -705,7 +719,7 @@ fn changed_page_content_is_other() {
     let data = revise(&signed(), |b| {
         b.obj(
             4,
-            "<</Length 40>>\nstream\nBT /F1 24 Tf 72 700 Td (Fake) Tj ET\nendstream",
+            "<</Length 35>>\nstream\nBT /F1 24 Tf 72 700 Td (Fake) Tj ET\nendstream",
         );
         b.finish(1, 11, Some(10));
     });
@@ -733,13 +747,17 @@ fn a_changed_page_or_catalog_is_other() {
     assert_eq!(kinds(&changes_after(&catalog)), [ChangeKind::Other]);
 }
 
+/// A second save leaves such objects behind (#212). The trailer counts as pointing to it.
 #[test]
-fn a_new_object_that_nothing_points_to_is_other() {
-    let data = revise(&signed(), |b| {
-        b.obj(11, "<</Hidden true>>");
-        b.finish(1, 12, Some(10));
-    });
-    assert_eq!(kinds(&changes_after(&data)), [ChangeKind::Other]);
+fn a_new_object_that_nothing_points_to_is_no_change() {
+    let hidden = |info: u32| {
+        revise(&signed(), |b| {
+            b.obj(11, "<</Hidden true>>");
+            b.finish(1, 12, Some(info));
+        })
+    };
+    assert!(changes_after(&hidden(10)).is_empty());
+    assert_eq!(kinds(&changes_after(&hidden(11))), [ChangeKind::Other]);
 }
 
 #[test]
@@ -913,7 +931,7 @@ fn a_changed_object_cannot_hide_as_a_cross_reference_stream() {
     let data = revise(&signed(), |b| {
         b.obj(
             4,
-            "<</Type/XRef/Length 20>>\nstream\nBT (Fake) Tj ET\nendstream",
+            "<</Type/XRef/Length 15>>\nstream\nBT (Fake) Tj ET\nendstream",
         );
         b.finish(1, 11, Some(10));
     });

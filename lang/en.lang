@@ -1433,6 +1433,21 @@ signatures.note.not_examined = The changes after signing could not be examined: 
 signatures.sign = Sign…
 signatures.sign.unavailable = Signing is not possible now: the document has no file of its own, or the checked file is not the one open in the program (check again).
 
+signed.open = Open Signed Version
+signed.open.hint = Opens the document as it was when it was signed, without what was added later, in a read-only tab.
+signed.open.unavailable = Not possible now: the version is being opened, or the checked file is not the one open in the program (check again).
+signed.unverified = The signature could not be verified, so it is not certain that this is what was signed.
+signed.changed = The file was changed after it was checked, so its signed version was not opened. Check the signatures again.
+signed.error = The signed version could not be opened: {error}
+signed.tab = {name} – signed version
+signed.file_name = {name} - signed version
+signed.bar = Read-only: the signed version of {file}. What was added to the file after signing is not shown.
+signed.bar.field = Read-only: the version of {file} signed in the field “{field}”. What was added to the file after signing is not shown.
+signed.bar.hint = {path}\nSave As makes a copy that can be edited.
+signed.read_only = A signed version is read-only. Save As makes a copy that can be edited.
+signed.no_file = A signed version has no file of its own: save it with Save As first.
+signed.over_original = That is the whole document the signed version was taken from. Choose another name.
+
 protect.owner_password = Enter Owner Password…
 unlock.title = Enter Owner Password
 unlock.none = This document has no restrictions.

@@ -297,7 +297,7 @@ impl App {
         if let Some(dir) = first.path.parent() {
             dialog = dialog.set_directory(dir);
         }
-        let Some(target) = crate::modal::save_file(dialog) else {
+        let Some(target) = self.save_target(dialog) else {
             return;
         };
         let inputs = dlg.inputs();

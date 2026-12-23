@@ -519,7 +519,7 @@ mod samples {
             [crate::pdf::signature_diff::ChangeKind::Comment]
         );
         let changed = extended(selfsigned(), |b| {
-            b.obj(4, "<</Length 20>>\nstream\nBT (Fake) Tj ET\nendstream");
+            b.obj(4, "<</Length 15>>\nstream\nBT (Fake) Tj ET\nendstream");
             b.finish(1, 9, None);
         });
         let s = only(&changed);
@@ -549,7 +549,7 @@ mod samples {
         let s = only(&comment(selfsigned()));
         assert_eq!(s.state, State::Extended, "{:?}", s.notes);
         let changed = extended(selfsigned(), |b| {
-            b.obj(4, "<</Length 20>>\nstream\nBT (Fake) Tj ET\nendstream");
+            b.obj(4, "<</Length 15>>\nstream\nBT (Fake) Tj ET\nendstream");
             b.finish(1, 9, None);
         });
         assert_eq!(only(&changed).state, State::Extended);
@@ -686,7 +686,7 @@ fn docmdp_decides_what_later_changes_mean() {
     };
     let page_change = |data: &[u8]| {
         revise(data, |b| {
-            b.obj(4, "<</Length 20>>\nstream\nBT (Fake) Tj ET\nendstream");
+            b.obj(4, "<</Length 15>>\nstream\nBT (Fake) Tj ET\nendstream");
             b.finish(1, 11, Some(10));
         })
     };

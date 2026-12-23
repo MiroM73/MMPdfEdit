@@ -273,7 +273,7 @@ impl App {
         let Some((doc, file)) = self.attached_file(key) else {
             return;
         };
-        let Some(path) = crate::modal::save_file(
+        let Some(path) = self.save_target(
             rfd::FileDialog::new()
                 .set_title(t!("attach.save_title"))
                 .set_file_name(safe_name(file.name())),

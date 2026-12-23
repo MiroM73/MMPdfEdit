@@ -3,6 +3,7 @@
 //! fields is bounded: a file with thousands of signatures must not stop the program.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
@@ -27,7 +28,7 @@ enum Place {
 }
 
 fn place(node: &FieldNode) -> Option<Place> {
-    let (value, holder) = (node.value.as_ref()?, node.value_holder);
+    let (value, holder) = (node.value.as_deref()?, node.value_holder);
     Some(match value.as_reference() {
         Ok(id) => Place::Object(id),
         Err(_) => Place::Inside(holder),
@@ -67,7 +68,7 @@ pub enum Blocked {
 
 /// The locks of a whole document.
 pub struct DocumentLocks {
-    tree: FieldTree,
+    tree: Arc<FieldTree>,
     /// Where each node is in the tree.
     index: HashMap<ObjectId, usize>,
     signatures: Vec<Signature>,
@@ -100,21 +101,91 @@ fn above<'a>(doc: &'a Document, d: &'a Dictionary) -> Option<Vec<(ObjectId, &'a 
     None
 }
 
-/// The full name of a field node, only when there is no doubt about it: every part decodes, has no
-/// dot of its own, and the way up by `/Parent` says the same as the way down by `/Kids`.
-fn certain_name(doc: &Document, node: &FieldNode) -> Option<String> {
-    let own = doc.get_dictionary(node.id).ok()?;
-    let mut parts = Vec::new();
-    for d in std::iter::once(own).chain(above(doc, own)?.into_iter().map(|(_, d)| d)) {
-        match entry(doc, d, b"T") {
-            None => {}
-            Some(Ok(t)) => parts.push(certain_text(t).filter(|t| !t.contains('.'))?),
-            Some(Err(())) => return None,
+/// The full name of every field node, only when there is no doubt about it: every part decodes, has
+/// no dot of its own, and the way up by `/Parent` says the same as the way down by `/Kids`. Each is
+/// made from the name of the node above, which comes first in the tree.
+fn certain_names(doc: &Document, tree: &FieldTree) -> Vec<Option<Arc<str>>> {
+    // Also the empty ones, of nodes without `/T` at the top.
+    let mut known: HashMap<ObjectId, Arc<str>> = HashMap::new();
+    let mut names = Vec::with_capacity(tree.nodes.len());
+    for node in &tree.nodes {
+        let sure = is_certain(doc, node, &known);
+        if sure {
+            known.insert(node.id, node.name.clone());
         }
+        names.push((sure && !node.name.is_empty()).then(|| node.name.clone()));
     }
-    parts.reverse();
-    let name = parts.join(".");
-    (!name.is_empty() && name == node.name).then_some(name)
+    names
+}
+
+/// The step of [`certain_names`]; `known`: the certain names above.
+fn is_certain(doc: &Document, node: &FieldNode, known: &HashMap<ObjectId, Arc<str>>) -> bool {
+    let Ok(own) = doc.get_dictionary(node.id) else {
+        return false;
+    };
+    let parent = own.get(b"Parent").ok().filter(|p| !p.is_null());
+    let above: &str = match node.parent {
+        None if parent.is_none() => "",
+        None => return false,
+        Some(up) => match (known.get(&up), parent) {
+            (Some(name), Some(p)) if p.as_reference().ok() == Some(up) => name,
+            // Without the way up the name is the same only when nothing is above.
+            (Some(name), None) if name.is_empty() => "",
+            _ => return false,
+        },
+    };
+    match entry(doc, own, b"T") {
+        None => *node.name == *above,
+        Some(Ok(t)) => {
+            let part = certain_text(t).filter(|t| !t.contains('.'));
+            let rest = node.name.strip_prefix(above);
+            let rest = rest.and_then(|r| {
+                if above.is_empty() {
+                    Some(r)
+                } else {
+                    r.strip_prefix('.')
+                }
+            });
+            part.is_some() && part.as_deref() == rest
+        }
+        Some(Err(())) => false,
+    }
+}
+
+/// Whether a page shows a widget whose `/Parent` is a field that does not name it in `/Kids`. The
+/// readers draw the value of the field there, but the widget has no name of its own in the tree.
+fn has_stray_widget(doc: &Document, tree: &FieldTree) -> bool {
+    let nodes: HashSet<ObjectId> = tree.nodes.iter().map(|n| n.id).collect();
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+    let mut strays = |annot: &Object| {
+        if let Ok(id) = annot.as_reference()
+            && (nodes.contains(&id) || !seen.insert(id))
+        {
+            return false;
+        }
+        let Some(widget) = dict(doc, annot).filter(|d| d.has(b"Parent")) else {
+            return false;
+        };
+        let is_widget =
+            !matches!(entry(doc, widget, b"Subtype"), Some(Ok(Object::Name(n))) if n != b"Widget");
+        is_widget
+            && above(doc, widget).is_none_or(|chain| chain.iter().any(|(id, _)| nodes.contains(id)))
+    };
+    let mut lists = HashSet::new();
+    doc.page_iter().any(|page| {
+        let Ok(page) = doc.get_dictionary(page) else {
+            return false;
+        };
+        // A list many pages share says nothing new after the first of them.
+        let shared = page.get(b"Annots").and_then(Object::as_reference).ok();
+        if shared.is_some_and(|id| !lists.insert(id)) {
+            return false;
+        }
+        match entry(doc, page, b"Annots") {
+            Some(Ok(Object::Array(annots))) => annots.iter().any(&mut strays),
+            _ => false,
+        }
+    })
 }
 
 /// Works out the locked nodes of a field tree: those a rule names, those whose name is not certain,
@@ -123,7 +194,7 @@ struct Cover<'a> {
     doc: &'a Document,
     tree: &'a FieldTree,
     /// The certain name of every node of the tree.
-    names: Vec<Option<String>>,
+    names: Vec<Option<Arc<str>>>,
     parents: HashMap<ObjectId, Option<ObjectId>>,
     /// The locked nodes and who locks them. What is above a node in here is in here too.
     covered: HashMap<ObjectId, usize>,
@@ -137,7 +208,7 @@ impl<'a> Cover<'a> {
         Self {
             doc,
             tree,
-            names: tree.nodes.iter().map(|n| certain_name(doc, n)).collect(),
+            names: certain_names(doc, tree),
             parents: tree.nodes.iter().map(|n| (n.id, n.parent)).collect(),
             covered: HashMap::new(),
             applied: HashSet::new(),
@@ -155,7 +226,8 @@ impl<'a> Cover<'a> {
                 if self.covered.contains_key(&node.id) {
                     continue;
                 }
-                self.work += 1;
+                // (Holding a rule against a long name takes longer.)
+                self.work += 1 + node.name.len() / 64;
                 if self.work > MAX_WORK {
                     return false;
                 }
@@ -190,7 +262,8 @@ pub(in crate::pdf) fn covered_nodes(
         return HashSet::new();
     }
     let mut cover = Cover::new(doc, tree);
-    if cover.add(restriction, 0) && tree.complete && !tree.doubled {
+    let certain = tree.complete && !tree.doubled && !has_stray_widget(doc, tree);
+    if cover.add(restriction, 0) && certain {
         cover.covered.into_keys().collect()
     } else {
         tree.nodes.iter().map(|n| n.id).collect()
@@ -201,7 +274,7 @@ impl DocumentLocks {
     /// Reads what every signature of the document locks: signed fields (with a value of their own
     /// or an inherited one, good or bad, time stamps too) and the certification of the catalog.
     pub fn read(doc: &Document) -> Self {
-        let tree = field_tree(doc);
+        let tree = Arc::new(field_tree(doc));
         let mut signatures: Vec<Signature> = Vec::new();
         let mut places: HashMap<Place, usize> = HashMap::new();
         let mut reached = HashSet::new();
@@ -242,7 +315,7 @@ impl DocumentLocks {
                     None => restriction.add(FieldLock::Unclear),
                 }
                 signatures.push(Signature {
-                    field: node.name.clone(),
+                    field: node.name.to_string(),
                     restriction,
                     docmdp,
                 });
@@ -337,6 +410,7 @@ impl DocumentLocks {
                 unclear = unclear || !cover.add(&signature.restriction, index);
             }
             covered = cover.covered;
+            unclear = unclear || has_stray_widget(doc, &tree);
             #[cfg(test)]
             {
                 work = cover.work;
@@ -358,6 +432,11 @@ impl DocumentLocks {
     /// The field tree the locks were read with.
     pub(in crate::pdf) fn nodes(&self) -> &[FieldNode] {
         &self.tree.nodes
+    }
+
+    /// The same tree for others who ask about the document.
+    pub fn tree(&self) -> Arc<FieldTree> {
+        self.tree.clone()
     }
 
     /// What the signature in the object `id` restricts. When something of the document is not
@@ -433,7 +512,7 @@ impl DocumentLocks {
             self.covered.get(&parent)
         })?;
         Some(Blocked::Field {
-            field: node.name.clone(),
+            field: node.name.to_string(),
             by: self.signatures[*by].field.clone(),
         })
     }

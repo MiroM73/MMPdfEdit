@@ -7,6 +7,7 @@
 //! problem, not repaired.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId};
 
@@ -17,6 +18,9 @@ use super::field_lock::{DocumentLocks, Restriction};
 /// a cycle or millions of kids).
 const MAX_DEPTH: usize = 32;
 const MAX_NODES: usize = 100_000;
+/// The bytes of all full names of the fields of one document together: a long name is part of the
+/// name of every field below it.
+const MAX_NAMES: usize = 16 << 20;
 /// The largest number of pages whose `/Annots` are read to find the page of a signature field.
 const MAX_PAGES: usize = 100_000;
 
@@ -201,27 +205,30 @@ fn text_of(object: &Object) -> Option<String> {
 
 /// A node of the field tree.
 #[derive(Clone, Debug)]
-pub(super) struct FieldNode {
+pub struct FieldNode {
     pub id: ObjectId,
     /// The node has a name of its own (a field, not just a widget of its parent).
     pub is_field: bool,
     pub parent: Option<ObjectId>,
-    pub name: String,
+    /// The full name, shared with the widgets of the field.
+    pub name: Arc<str>,
     pub signature_field: bool,
     /// The signature value (own or inherited), a reference or a direct dictionary.
-    pub value: Option<Object>,
+    pub value: Option<Arc<Object>>,
     /// The node that has the value (itself or one above it).
     pub value_holder: Option<ObjectId>,
     pub has_field_kids: bool,
 }
 
 /// The field tree of a document.
-pub(super) struct FieldTree {
+pub struct FieldTree {
     /// Parents before kids.
     pub nodes: Vec<FieldNode>,
     /// Everything of the tree is in `nodes`: no bound was hit, no node is written directly into an
     /// array or is something else than a dictionary.
     pub complete: bool,
+    /// A bound was hit ([`MAX_NODES`], [`MAX_NAMES`], the depth): the file is made to be slow.
+    pub cut: bool,
     /// A node is listed twice (or is its own parent): it is in `nodes` once, but its name and what
     /// it inherits are open.
     pub doubled: bool,
@@ -232,8 +239,10 @@ pub(super) fn field_tree(doc: &Document) -> FieldTree {
     let mut tree = FieldTree {
         nodes: Vec::new(),
         complete: true,
+        cut: false,
         doubled: false,
     };
+    let mut names = 0;
     let Ok(catalog) = doc.catalog() else {
         tree.complete = false;
         return tree;
@@ -250,7 +259,14 @@ pub(super) fn field_tree(doc: &Document) -> FieldTree {
     let top = kids_of(doc, form, b"Fields", &mut tree.complete);
     let mut seen = HashSet::new();
     for id in top {
-        visit(doc, id, None, "", None, None, 0, &mut seen, &mut tree);
+        let above = Above {
+            parent: None,
+            name: Arc::from(""),
+            signature: None,
+            value: None,
+            depth: 0,
+        };
+        visit(doc, id, &above, &mut names, &mut seen, &mut tree);
     }
     tree
 }
@@ -277,15 +293,21 @@ fn kids_of(doc: &Document, d: &Dictionary, key: &[u8], complete: &mut bool) -> V
     ids
 }
 
-#[allow(clippy::too_many_arguments)]
+/// What a node inherits.
+struct Above {
+    parent: Option<ObjectId>,
+    name: Arc<str>,
+    signature: Option<bool>,
+    value: Option<(Arc<Object>, ObjectId)>,
+    depth: usize,
+}
+
+/// Reads a node and what is below it; `names` counts the bytes of the names made so far.
 fn visit(
     doc: &Document,
     id: ObjectId,
-    parent: Option<ObjectId>,
-    parent_name: &str,
-    inherited_ft: Option<bool>,
-    inherited_value: Option<(&Object, ObjectId)>,
-    depth: usize,
+    above: &Above,
+    names: &mut usize,
     seen: &mut HashSet<ObjectId>,
     tree: &mut FieldTree,
 ) {
@@ -293,8 +315,9 @@ fn visit(
         tree.doubled = true;
         return;
     }
-    if depth > MAX_DEPTH || tree.nodes.len() >= MAX_NODES {
+    if above.depth > MAX_DEPTH || tree.nodes.len() >= MAX_NODES || *names > MAX_NAMES {
         tree.complete = false;
+        tree.cut = true;
         return;
     }
     let Ok(d) = doc.get_dictionary(id) else {
@@ -303,18 +326,31 @@ fn visit(
         return;
     };
     let own_name = value(doc, d, b"T").and_then(text_of);
-    let is_field = own_name.is_some() || parent.is_none();
-    let name = match (&own_name, parent_name.is_empty()) {
-        (Some(n), true) => n.clone(),
-        (Some(n), false) => format!("{parent_name}.{n}"),
-        (None, _) => parent_name.to_owned(),
+    let is_field = own_name.is_some() || above.parent.is_none();
+    let name: Arc<str> = match (own_name, above.name.is_empty()) {
+        (None, _) => {
+            // One string, but everything that goes over the names goes over it again.
+            *names += above.name.len();
+            above.name.clone()
+        }
+        (Some(n), at_top) => {
+            let n = if at_top {
+                n
+            } else {
+                format!("{}.{n}", above.name)
+            };
+            *names += n.len();
+            n.into()
+        }
     };
-    let ft = match value(doc, d, b"FT").and_then(name_of) {
+    let signature = match value(doc, d, b"FT").and_then(name_of) {
         Some(ft) => Some(ft == "Sig"),
-        None => inherited_ft,
+        None => above.signature,
     };
     let own_value = d.get(b"V").ok().filter(|o| !o.is_null());
-    let value_here = own_value.map(|v| (v, id)).or(inherited_value);
+    let value_here = own_value
+        .map(|v| (Arc::new(v.clone()), id))
+        .or_else(|| above.value.clone());
     let kids = kids_of(doc, d, b"Kids", &mut tree.complete);
     let has_field_kids = kids.iter().any(|k| {
         doc.get_dictionary(*k)
@@ -323,31 +359,29 @@ fn visit(
     tree.nodes.push(FieldNode {
         id,
         is_field,
-        parent,
+        parent: above.parent,
         name: name.clone(),
-        signature_field: ft == Some(true),
-        value: value_here.map(|(v, _)| v.clone()),
-        value_holder: value_here.map(|(_, id)| id),
+        signature_field: signature == Some(true),
+        value: value_here.as_ref().map(|(v, _)| v.clone()),
+        value_holder: value_here.as_ref().map(|(_, id)| *id),
         has_field_kids,
     });
+    let here = Above {
+        parent: Some(id),
+        name,
+        signature,
+        value: value_here,
+        depth: above.depth + 1,
+    };
     for kid in kids {
-        visit(
-            doc,
-            kid,
-            Some(id),
-            &name,
-            ft,
-            value_here,
-            depth + 1,
-            seen,
-            tree,
-        );
+        visit(doc, kid, &here, names, seen, tree);
     }
 }
 
 /// The 0-based page of every annotation object listed in a `/Annots` array.
 pub(super) fn annotation_pages(doc: &Document) -> HashMap<ObjectId, usize> {
     let mut map = HashMap::new();
+    let mut lists = HashSet::new();
     for (index, (_, page)) in doc.get_pages().into_iter().enumerate() {
         if index >= MAX_PAGES {
             break;
@@ -355,6 +389,11 @@ pub(super) fn annotation_pages(doc: &Document) -> HashMap<ObjectId, usize> {
         let Ok(d) = doc.get_dictionary(page) else {
             continue;
         };
+        // A list many pages share says nothing new after the first of them.
+        let shared = d.get(b"Annots").and_then(Object::as_reference).ok();
+        if shared.is_some_and(|id| !lists.insert(id)) {
+            continue;
+        }
         if let Some(Object::Array(annots)) = value(doc, d, b"Annots") {
             for annot in annots {
                 if let Ok(id) = annot.as_reference() {
@@ -480,25 +519,33 @@ fn contents_agree(contents: &[u8], der: &[u8]) -> bool {
 
 /// Reads one file: every signature field, and the certification of the catalog.
 pub fn scan_document(doc: &Document, bytes: &[u8], damaged: bool) -> Scan {
+    scan_with_tree(doc, bytes, damaged).0
+}
+
+/// [`scan_document`], with the field tree for what else is asked about the document.
+pub fn scan_with_tree(doc: &Document, bytes: &[u8], damaged: bool) -> (Scan, Arc<FieldTree>) {
     let encrypted = doc.encryption_state.is_some();
     let pages = annotation_pages(doc);
     let locks = DocumentLocks::read(doc);
     let nodes = locks.nodes();
+    // The first page of a widget below each node.
+    let mut page_below: HashMap<ObjectId, usize> = HashMap::new();
+    for node in nodes {
+        if let (Some(parent), Some(page)) = (node.parent, pages.get(&node.id)) {
+            page_below.entry(parent).or_insert(*page);
+        }
+    }
     let mut entries: Vec<SigEntry> = Vec::new();
     for node in nodes {
         if !node.is_field || !node.signature_field || node.has_field_kids {
             continue;
         }
         // The page of the widget: the field itself or one of its widget kids.
-        let page = pages.get(&node.id).copied().or_else(|| {
-            nodes
-                .iter()
-                .filter(|k| k.parent == Some(node.id))
-                .find_map(|k| pages.get(&k.id).copied())
-        });
+        let page = pages.get(&node.id).or_else(|| page_below.get(&node.id));
+        let page = page.copied();
         let mut entry = match &node.value {
             None => SigEntry {
-                field: node.name.clone(),
+                field: node.name.to_string(),
                 page,
                 field_id: None,
                 origin: Origin::Field,
@@ -519,7 +566,7 @@ pub fn scan_document(doc: &Document, bytes: &[u8], damaged: bool) -> Scan {
                 bytes,
                 encrypted,
                 v,
-                node.name.clone(),
+                node.name.to_string(),
                 page,
                 Origin::Field,
             ),
@@ -565,13 +612,29 @@ pub fn scan_document(doc: &Document, bytes: &[u8], damaged: bool) -> Scan {
         // A certification without a reference of its own restricts as the default says.
         doc_mdp = Some(entries[index].docmdp.unwrap_or(2));
     }
-    Scan {
+    let scan = Scan {
         file_len: bytes.len(),
         encrypted,
         damaged,
         entries,
         doc_mdp,
-    }
+    };
+    (scan, locks.tree())
+}
+
+/// The DocMDP level the revision `doc` has for the signature in the object `id`: what the signature
+/// itself says, and the certification the catalog names.
+pub fn level_in(doc: &Document, id: ObjectId) -> Option<u8> {
+    let own = doc.get_dictionary(id).ok().and_then(|d| docmdp_of(doc, d));
+    let certified = doc
+        .catalog()
+        .ok()
+        .and_then(|c| value(doc, c, b"Perms"))
+        .and_then(|o| dict(doc, o))
+        .and_then(|p| p.get(b"DocMDP").ok())
+        .and_then(|o| dict(doc, o))
+        .map(|d| docmdp_of(doc, d).unwrap_or(2));
+    own.into_iter().chain(certified).min()
 }
 
 /// Why [`locate`] failed.

@@ -62,6 +62,9 @@ impl App {
         if tab.relocating || self.saving.busy(doc.id) {
             return Some(t!("save.busy"));
         }
+        if tab.signed.is_some() {
+            return Some(t!("signed.no_file"));
+        }
         if doc.edit.unsaved() || tab.read_from.is_some() {
             return Some(t!("tabmenu.save_first"));
         }
@@ -96,6 +99,13 @@ impl App {
                     }
                 },
             );
+        let signed = tab.is_some_and(|t| t.signed.is_some());
+        let no_file = signed.then(|| t!("signed.no_file"));
+        let copy_why = no_file.clone().or(copy_why);
+        let folder_why = match has_doc {
+            true => no_file.clone(),
+            false => not_open.clone(),
+        };
         let trash_why = windows_only.or_else(|| blocked.clone());
         let item =
             |ui: &mut egui::Ui, cmd: TabCmd, key: &str, why: &Option<String>| -> Option<TabCmd> {
@@ -148,13 +158,13 @@ impl App {
             }
         });
         pick(style);
-        pick(item(ui, TabCmd::CopyName, "tabmenu.copy_name", &None));
+        pick(item(ui, TabCmd::CopyName, "tabmenu.copy_name", &no_file));
         pick(item(ui, TabCmd::CopyFile, "tabmenu.copy_file", &copy_why));
         pick(item(
             ui,
             TabCmd::OpenFolder,
             "tabmenu.open_folder",
-            &(if has_doc { None } else { not_open.clone() }),
+            &folder_why,
         ));
         ui.separator();
         pick(item(ui, TabCmd::MoveToTrash, "tabmenu.trash", &trash_why));
@@ -176,6 +186,15 @@ impl App {
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
+        // The menu does not offer these for a signed version: it has no file of its own (#173).
+        if tab.signed.is_some()
+            && matches!(
+                cmd,
+                TabCmd::CopyFile | TabCmd::CopyName | TabCmd::OpenFolder
+            )
+        {
+            return;
+        }
         let path = tab.path.clone();
         match cmd {
             TabCmd::Close => self.request_close_tab(index),
@@ -232,7 +251,7 @@ impl App {
                     dialog = dialog.set_directory(dir);
                 }
                 dialog = dialog.set_file_name(tab.name());
-                if let Some(target) = crate::modal::save_file(dialog) {
+                if let Some(target) = self.save_target(dialog) {
                     self.start_relocate(index, target);
                 }
             }

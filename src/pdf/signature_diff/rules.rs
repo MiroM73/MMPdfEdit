@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use lopdf::{Dictionary, Object, ObjectId};
 
 use super::super::signature::{FieldNode, dict, value};
+use super::annotations::acts;
 use super::{ChangeKind, Compare, references};
 
 /// Annotation flags: hidden, not shown on the screen, shown after all when the mouse is over it.
@@ -44,7 +45,7 @@ impl Compare<'_> {
     /// nothing else: a signature is in it, nothing of it is seen, no fields are below it, and it has
     /// a name no field had and no `Include` lists.
     pub(super) fn is_free_time_stamp(&self, id: ObjectId, node: &FieldNode) -> bool {
-        let real = node.value.as_ref().and_then(|v| dict(self.f, v));
+        let real = node.value.as_deref().and_then(|v| dict(self.f, v));
         real.is_some_and(|d| {
             matches!(d.get(b"SubFilter"), Ok(Object::Name(n)) if n == b"ETSI.RFC3161")
                 && matches!(value(self.f, d, b"Contents"), Some(Object::String(s, _)) if !s.is_empty())
@@ -55,7 +56,7 @@ impl Compare<'_> {
             .is_ok_and(|d| self.is_unseen(d))
             && !node.has_field_kids
             && !self.lock.names(&node.name)
-            && !self.p_nodes.values().any(|n| n.name == node.name)
+            && !self.p_names.contains(&*node.name)
     }
 
     /// Whether a widget draws nothing: a rectangle without a size (an appearance is scaled into it, so
@@ -94,8 +95,20 @@ impl Compare<'_> {
     }
 
     /// The new and changed nodes of the field tree that no list named: a locked one, or a new field
-    /// that is no signature, must not get in as part of something else.
+    /// that is no signature, must not get in as part of something else. Neither must a signature field (or
+    /// a widget of it) with an action, or an existing object that became part of a new field.
     pub(super) fn rest_of_the_tree(&mut self) {
+        let usage = self.fu;
+        for node in &usage.tree.nodes {
+            if self.p_nodes.contains_key(&node.id) {
+                continue;
+            }
+            if self.p.objects.contains_key(&node.id) {
+                self.other(|| format!("an existing object became the field {}", node.name));
+            } else if self.f.get_dictionary(node.id).is_ok_and(acts) {
+                self.other(|| format!("a new field with an action ({})", node.name));
+            }
+        }
         let mut rest: Vec<ObjectId> = self
             .f_nodes
             .values()
@@ -136,7 +149,13 @@ impl Compare<'_> {
         let mut awaited = HashSet::new();
         let mut found = Vec::new();
         let trailer = self.p.trailer.iter().map(|(_, value)| value);
-        for object in self.p.objects.values().chain(trailer) {
+        // What neither revision leads to does not wait for anything.
+        let used = self
+            .p
+            .objects
+            .iter()
+            .filter(|(id, _)| self.pu.reached.contains(id) || self.fu.reached.contains(id));
+        for object in used.map(|(_, object)| object).chain(trailer) {
             references(object, &mut found);
             awaited.extend(found.drain(..).map(|id| id.0).filter(|n| new.contains(n)));
         }

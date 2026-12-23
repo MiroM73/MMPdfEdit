@@ -219,6 +219,14 @@ fn start_writing(
     rx
 }
 
+/// The name the dialog gave, with `extension` when it has none.
+fn completed(mut target: PathBuf, extension: Option<&str>) -> PathBuf {
+    if let Some(extension) = extension.filter(|_| target.extension().is_none()) {
+        target.set_extension(extension);
+    }
+    target
+}
+
 impl App {
     pub(in crate::app) fn tab_of(&self, id: DocId) -> Option<usize> {
         self.tabs
@@ -241,6 +249,9 @@ impl App {
         let Some(index) = self.tab_of(id) else {
             return;
         };
+        if self.tabs[index].signed.is_some() {
+            return;
+        }
         let target = self.tabs[index].path.clone();
         let Some(doc) = self.tabs[index].doc.as_mut() else {
             return;
@@ -281,8 +292,14 @@ impl App {
             dialog = dialog.set_directory(dir);
         }
         let stem = source.file_stem().unwrap_or_default().to_string_lossy();
-        dialog = dialog.set_file_name(format!("{}.pdf", t!("dialog.copy_name", name = stem)));
-        let Some(target) = crate::modal::save_file(dialog) else {
+        // The path of a signed version is a name for a copy already (#173).
+        let name = if tab.signed.is_some() {
+            stem.into_owned()
+        } else {
+            t!("dialog.copy_name", name = stem)
+        };
+        dialog = dialog.set_file_name(format!("{name}.pdf"));
+        let Some(target) = self.save_target(dialog) else {
             return;
         };
         if self.open_elsewhere(&target) {
@@ -314,6 +331,41 @@ impl App {
         };
         // `path` comes from the file dialog, which has just read its folder.
         tab.matches(&lexical_key(path)) || (path.exists() && tab.matches(&path_key(path)))
+    }
+
+    /// Asks where to write a file: every "save as" dialog of the program is shown here. `None`:
+    /// cancelled, or it would have replaced the file a signed version was cut from (#173), which
+    /// is told. (The tab of that file itself may save it.)
+    pub(in crate::app) fn save_target(&mut self, dialog: rfd::FileDialog) -> Option<PathBuf> {
+        self.save_target_as(dialog, None)
+    }
+
+    /// [`Self::save_target`]; a name without an extension gets `extension`, before it is checked.
+    pub(in crate::app) fn save_target_as(
+        &mut self,
+        dialog: rfd::FileDialog,
+        extension: Option<&str>,
+    ) -> Option<PathBuf> {
+        let target = completed(crate::modal::save_file(dialog)?, extension);
+        let original = self
+            .tabs
+            .iter()
+            .any(|t| signed_tab::is_original(t, &target));
+        if original && !self.is_tab_file(self.active, &target) {
+            self.info(t!("signed.over_original"));
+            return None;
+        }
+        Some(target)
+    }
+
+    /// The keys of the files that are never written over: those of the tabs and the originals of
+    /// signed versions. For a thread that works out its targets itself.
+    fn kept_files(&self) -> Vec<String> {
+        let own = self.tabs.iter().filter(|t| t.signed.is_none());
+        let own = own.flat_map(|t| t.canonical.iter().chain([&t.lexical]).cloned());
+        let signed = self.tabs.iter().filter_map(|t| t.signed.as_ref());
+        own.chain(signed.flat_map(signed_tab::SignedVersion::original_keys))
+            .collect()
     }
 
     /// Another tab shows `path`, or another document is being saved there.
@@ -393,6 +445,7 @@ impl App {
             .is_some_and(|d| d.summary.is_some())
             .then(|| (self.typing.list().to_vec(), self.cfg.type_font.clone()));
         let engine = self.pdf.engine();
+        let open = self.kept_files();
         let job = &mut self.saving.jobs[at];
         if let Some(derive) = &job.derive {
             if let (Some(run), Some(font)) = (&derive.summary, summary_font) {
@@ -412,7 +465,6 @@ impl App {
                 return;
             }
             if let Some(run) = &derive.split {
-                let open = self.tabs.iter().map(|t| t.lexical.clone()).collect();
                 let (rx, answer) = start_splitting(ctx, snapshot, run.clone(), open);
                 job.stage = Stage::Cleaning(rx, answer);
                 return;
@@ -474,6 +526,10 @@ impl App {
         let Some(index) = self.tab_of(job.doc) else {
             return;
         };
+        // A signed version stays what it is; the copy is a file like any other (#173).
+        if self.tabs[index].signed.is_some() {
+            return;
+        }
         let tab = &mut self.tabs[index];
         if let (Stage::Writing(_, Some(boxes)), Some(doc)) = (job.stage, tab.doc.as_mut()) {
             doc.edit.mark_saved(*boxes, stamp);
@@ -509,5 +565,24 @@ impl App {
         self.cfg_dirty = true;
         self.session_structure_changed = true;
         self.scroll_to_active_tab = true;
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_completed_before_it_is_checked() {
+        let of = |name: &str, extension| completed(PathBuf::from(name), extension);
+        assert_eq!(
+            of("a/contract", Some("pdf")),
+            PathBuf::from("a/contract.pdf")
+        );
+        assert_eq!(
+            of("a/contract.PDF", Some("pdf")),
+            PathBuf::from("a/contract.PDF")
+        );
+        assert_eq!(of("a/contract", None), PathBuf::from("a/contract"));
     }
 }

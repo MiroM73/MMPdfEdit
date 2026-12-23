@@ -177,7 +177,7 @@ impl App {
         if let Some(dir) = tab.path.parent() {
             dialog = dialog.set_directory(dir);
         }
-        let Some(path) = crate::modal::save_file(dialog) else {
+        let Some(path) = self.save_target(dialog) else {
             return;
         };
         self.word_dlg.error = None;

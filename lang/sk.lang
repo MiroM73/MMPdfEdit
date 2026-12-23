@@ -1433,6 +1433,21 @@ signatures.note.not_examined = Zmeny po podpise sa nepodarilo preskúmať: {why}
 signatures.sign = Podpísať…
 signatures.sign.unavailable = Teraz sa nedá podpisovať: dokument nemá vlastný súbor alebo skontrolovaný súbor nie je ten, ktorý je otvorený v programe (skontroluj znova).
 
+signed.open = Otvoriť podpísanú verziu
+signed.open.hint = Otvorí dokument taký, aký bol pri podpise, bez toho, čo pribudlo neskôr, v karte iba na čítanie.
+signed.open.unavailable = Teraz to nejde: verzia sa práve otvára alebo skontrolovaný súbor nie je ten, ktorý je otvorený v programe (skontroluj znova).
+signed.unverified = Podpis sa nepodarilo overiť, takže nie je isté, že práve toto bolo podpísané.
+signed.changed = Súbor sa po kontrole zmenil, preto sa jeho podpísaná verzia neotvorila. Skontroluj podpisy znova.
+signed.error = Podpísanú verziu sa nepodarilo otvoriť: {error}
+signed.tab = {name} – podpísaná verzia
+signed.file_name = {name} - podpísaná verzia
+signed.bar = Iba na čítanie: podpísaná verzia súboru {file}. Čo do súboru pribudlo po podpise, sa nezobrazuje.
+signed.bar.field = Iba na čítanie: verzia súboru {file} podpísaná v poli „{field}“. Čo do súboru pribudlo po podpise, sa nezobrazuje.
+signed.bar.hint = {path}\nUložiť ako vytvorí kópiu, ktorá sa dá upravovať.
+signed.read_only = Podpísaná verzia je iba na čítanie. Uložiť ako vytvorí kópiu, ktorá sa dá upravovať.
+signed.no_file = Podpísaná verzia nemá vlastný súbor: najprv ju ulož cez Uložiť ako.
+signed.over_original = To je celý dokument, z ktorého je podpísaná verzia. Zvoľ iný názov.
+
 protect.owner_password = Zadať heslo vlastníka…
 unlock.title = Zadať heslo vlastníka
 unlock.none = Tento dokument nemá žiadne obmedzenia.

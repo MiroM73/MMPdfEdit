@@ -217,7 +217,7 @@ impl App {
                         if let Some(s) = crate::shortcuts::of(c) {
                             entry = entry.shortcut_text(crate::shortcuts::shown(ui.ctx(), &s));
                         }
-                        if ui.add_enabled((c.enabled)(&state), entry).clicked() {
+                        if ui.add_enabled(c.is_enabled(&state), entry).clicked() {
                             chosen = Some(c.action);
                             ui.close();
                         }

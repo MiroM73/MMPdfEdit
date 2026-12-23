@@ -646,3 +646,32 @@ fn importing_a_stamp_and_a_file_is_one_undoable_step() {
     run(&mut edit, &mut session);
     assert_eq!(session.annotations().len(), 2);
 }
+
+/// A signed version (#173): no way in, whatever is asked for, and nothing lifts it.
+#[test]
+fn a_read_only_document_takes_no_change() {
+    let mut edit = DocEdit::default();
+    edit.make_read_only();
+    let info = EditInfo {
+        pages_allowed: true,
+        ..EditInfo::default()
+    };
+    edit.ready(info);
+    assert!(edit.phase == Phase::Off && !edit.pages_allowed);
+    edit.rights_changed(true);
+    assert_eq!(edit.failure, Some(EditError::SignedVersion));
+    assert!(!edit.pages_allowed && edit.read_only());
+    edit.change(None, None);
+    edit.request_pages(PageOp::Rotate {
+        pages: vec![0],
+        quarters: 1,
+    });
+    edit.queue(0, 10.0, 10.0);
+    edit.undo();
+    assert!(!edit.has_outbox() && !edit.unsaved() && edit.has_queued());
+    // An ordinary document gets its rights back (#172).
+    let mut edit = DocEdit::default();
+    edit.fail(EditError::Forbidden);
+    edit.rights_changed(true);
+    assert!(edit.failure.is_none() && edit.pages_allowed);
+}

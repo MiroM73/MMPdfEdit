@@ -454,7 +454,7 @@ impl App {
                     "{}.txt",
                     stem.file_stem().unwrap_or_default().to_string_lossy()
                 ));
-                let Some(path) = crate::modal::save_file(dialog) else {
+                let Some(path) = self.save_target(dialog) else {
                     self.info(t!("ocr.cancelled"));
                     return;
                 };

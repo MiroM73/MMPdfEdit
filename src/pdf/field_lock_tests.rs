@@ -675,3 +675,55 @@ fn a_rule_of_endless_length_is_not_understood() {
     }
     assert!(blocked(&f.locks(), a).is_some());
 }
+
+#[test]
+fn a_long_name_many_widgets_share_does_not_take_long() {
+    let mut f = Form::new();
+    let long = f.node(s(&"a".repeat(300_000)), None);
+    let widget = dictionary! { "Parent" => long };
+    let kids: Vec<Object> = (0..10_000)
+        .map(|_| f.doc.add_object(widget.clone()).into())
+        .collect();
+    f.set(long, "Kids", kids);
+    let sig = f.signed("S", Dictionary::new());
+    f.set(sig, "Lock", lock("Include", vec![s("z")]));
+    let start = std::time::Instant::now();
+    assert_eq!(blocked(&f.locks(), long), Some(Blocked::Unclear));
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+}
+
+/// The readers draw the value of `/Parent` in such a widget, the tree does not know it.
+#[test]
+fn a_widget_its_field_does_not_name_makes_a_lock_unclear() {
+    let with = |rule: Option<&str>, widget: Dictionary, direct: bool| {
+        let mut f = Form::new();
+        let up = f.node(s("up"), None);
+        let sig = f.signed("S", Dictionary::new());
+        if let Some(name) = rule {
+            f.set(sig, "Lock", lock("Include", vec![s(name)]));
+        }
+        let mut widget = widget;
+        widget.set("Parent", up);
+        let entry = if direct {
+            Object::Dictionary(widget)
+        } else {
+            f.doc.add_object(widget).into()
+        };
+        let page = dictionary! { "Type" => "Page", "Annots" => vec![entry] };
+        let page = f.doc.add_object(page);
+        let pages = dictionary! { "Type" => "Pages", "Count" => 1, "Kids" => vec![page.into()] };
+        let pages = f.doc.add_object(pages);
+        let mut doc = f.done();
+        doc.catalog_mut().unwrap().set("Pages", pages);
+        blocked(&DocumentLocks::read(&doc), up)
+    };
+    let widget = || dictionary! { "Subtype" => "Widget", "T" => s("name") };
+    for direct in [false, true] {
+        let unclear = Some(Blocked::Unclear);
+        assert_eq!(with(Some("up.name"), widget(), direct), unclear);
+        assert_eq!(with(Some("z"), widget(), direct), unclear);
+        assert_eq!(with(None, widget(), direct), None);
+        let popup = dictionary! { "Subtype" => "Popup" };
+        assert_eq!(with(Some("z"), popup, direct), None);
+    }
+}

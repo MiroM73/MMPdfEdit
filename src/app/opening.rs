@@ -77,7 +77,11 @@ impl App {
         };
         tab.error = None;
         let path = tab.read_from.as_ref().unwrap_or(&tab.path).clone();
-        tab.opening = Some(self.pdf.open(path, password));
+        tab.opening = Some(if tab.signed.is_some() {
+            self.pdf.open_read_only(path, password)
+        } else {
+            self.pdf.open(path, password)
+        });
     }
 
     /// File → Open: the file dialog (several files at once), then `open_file` for each.
@@ -256,7 +260,9 @@ impl App {
             return;
         };
         self.tabs[index].opening = None;
-        if matches!(result, Ok(_) | Err(PdfError::Password)) {
+        // A signed version is no other name of a file (#173).
+        let own_file = self.tabs[index].signed.is_none();
+        if own_file && matches!(result, Ok(_) | Err(PdfError::Password)) {
             // The worker has just read the file, so its drive or share answers: now the file
             // system may be asked for the canonical name on this thread (#57).
             let canonical = path_key(&self.tabs[index].path);
@@ -275,7 +281,11 @@ impl App {
             Err(_) => Default::default(),
         };
         let tab = &mut self.tabs[index];
-        let name = file_name(&path);
+        let name = if own_file {
+            file_name(&path)
+        } else {
+            tab.name()
+        };
         let error = match result {
             Ok(info) => {
                 let cache = self.cfg.tile_cache_mb as usize * 1024 * 1024;
@@ -293,6 +303,9 @@ impl App {
                 doc.rights = info.rights;
                 doc.pane.labels = info.labels;
                 doc.edit.restored = tab.restored.is_some();
+                if tab.signed.is_some() {
+                    doc.edit.make_read_only();
+                }
                 if tab.page > 0 {
                     doc.view.goto = Some(tab.page.min(doc.pages.len().saturating_sub(1)));
                     // Where a document opens is no move of the reader (#175).

@@ -116,11 +116,15 @@ pub fn copy_file_why(
 /// the quick access toolbar (#160). Keyed by the action where the reason is special; the rest
 /// get "open a document" when a document is all they miss.
 pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
-    if (c.enabled)(s) {
+    if c.is_enabled(s) {
         return None;
+    }
+    if s.read_only && c.action.changes_document() {
+        return Some("signed.read_only");
     }
     let windows = cfg!(windows);
     match c.action {
+        Action::ShareCopyFile if s.has_document && s.read_only => Some("signed.no_file"),
         Action::ShareCopyFile => copy_file_why(
             crate::shellfile::SUPPORTED,
             s.has_document,
@@ -134,6 +138,8 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
         | Action::ShareShowInFolder => {
             if !s.has_document {
                 Some("command.no_document")
+            } else if s.read_only {
+                Some("signed.no_file")
             } else if !s.has_file {
                 Some("share.no_file")
             } else {
@@ -208,7 +214,8 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
                 has_document: true,
                 ..*s
             };
-            (c.enabled)(&with_document).then_some("command.no_document")
+            c.is_enabled(&with_document)
+                .then_some("command.no_document")
         }
         _ => None,
     }

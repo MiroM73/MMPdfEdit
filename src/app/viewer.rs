@@ -122,6 +122,9 @@ impl App {
 
     pub(in crate::app) fn central_panel(&mut self, ui: &mut egui::Ui) {
         self.slow_engine_bar(ui);
+        if self.full_screen.is_none() {
+            self.signed_version_bar(ui);
+        }
         if self.doc().is_none() {
             self.no_document_view(ui);
             return;

@@ -433,13 +433,10 @@ impl App {
         } else if let Some(dir) = dirs::document_dir() {
             dialog = dialog.set_directory(dir);
         }
-        let Some(mut target) = crate::modal::save_file(dialog) else {
+        let Some(target) = self.save_target_as(dialog, Some("pdf")) else {
             // The list stays: nothing was lost.
             return;
         };
-        if target.extension().is_none() {
-            target.set_extension("pdf");
-        }
         let key = lexical_key(&target);
         // Not over a document that is open, nor over one of the pictures.
         if self.open_elsewhere(&target)

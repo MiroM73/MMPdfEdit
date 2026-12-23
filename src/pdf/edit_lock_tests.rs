@@ -652,5 +652,8 @@ fn the_buttons_of_a_locked_group_are_locked_together() {
     assert!(buttons.iter().all(|l| l.access == Access::View));
 }
 
+#[path = "edit_lock_again_tests.rs"]
+mod again_tests;
+
 #[path = "edit_lock_forgery_tests.rs"]
 mod forgeries;

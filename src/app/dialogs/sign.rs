@@ -271,6 +271,9 @@ fn failure_text(failure: &Failure) -> String {
 impl App {
     /// Protect → Sign Document…; `wanted`: the empty field to start with.
     pub(in crate::app) fn open_sign_dialog(&mut self, wanted: Option<ObjectId>) {
+        if self.refuse_read_only() {
+            return;
+        }
         self.finish_typing();
         // The window is open for this document with a job running: nothing to start over.
         if self.sign_win.is_open()
@@ -505,6 +508,9 @@ impl App {
 
     /// Asks for the file and starts the thread.
     fn start_signing(&mut self, ctx: &egui::Context) {
+        if self.refuse_read_only() {
+            return;
+        }
         let Some(tab) = self.tabs.get(self.active) else {
             return;
         };
@@ -545,7 +551,7 @@ impl App {
         if let Some(dir) = source.parent() {
             dialog = dialog.set_directory(dir);
         }
-        let Some(target) = crate::modal::save_file(dialog) else {
+        let Some(target) = self.save_target(dialog) else {
             return;
         };
         // Not over a document that is open (its own file included).

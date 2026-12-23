@@ -343,6 +343,46 @@ fn the_worker_prepares_and_edits() {
     assert!(!result.unwrap().tail.is_empty());
 }
 
+/// A signed version (#173): there is no session, so the worker refuses every change, also after the
+/// file was "written" somewhere else.
+#[test]
+fn a_document_opened_read_only_is_never_changed() {
+    let _engine = lock_engine();
+    if backend().is_none() {
+        return;
+    }
+    let temp = Temp::new("read-only");
+    let mut service = PdfService::start(PdfiumBackend::load, || {});
+    let doc = service.open_read_only(temp.0.clone(), None);
+    service.prepare_edit(doc);
+    service.edit(doc, add("one"));
+    service.snapshot(doc);
+    let end = Instant::now() + Duration::from_secs(10);
+    let (mut refused, mut edited) = (false, false);
+    loop {
+        assert!(Instant::now() < end, "no answer");
+        match service.poll() {
+            Some(Response::EditReady { result, .. }) => {
+                assert_eq!(result.unwrap_err(), EditError::SignedVersion);
+                refused = true;
+            }
+            Some(Response::Edited { result, .. }) => {
+                assert!(result.is_err());
+                edited = true;
+            }
+            Some(Response::Snapshot { result, .. }) => {
+                // The file as it is.
+                let snapshot = result.unwrap();
+                assert!(snapshot.tail.is_empty() && snapshot.file.is_some());
+                break;
+            }
+            Some(_) => {}
+            None => std::thread::sleep(Duration::from_millis(5)),
+        }
+    }
+    assert!(refused && edited);
+}
+
 #[test]
 fn a_read_goes_on_from_the_base_into_the_update() {
     let mut both = Composite::new(Arc::new(b"abc".to_vec().into()), Arc::new(b"defg".to_vec()));

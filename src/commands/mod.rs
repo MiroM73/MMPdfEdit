@@ -272,6 +272,8 @@ pub enum Action {
 /// What the enabled / checked predicates may look at. Extended as features need it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CommandState {
+    /// The active document is a signed version (#173): no command that changes it runs.
+    pub read_only: bool,
     /// A document is open in the active tab.
     pub has_document: bool,
     /// ... and its file is there to be sent or opened (not a copy recovered after a crash, #118).
@@ -477,6 +479,7 @@ mod file;
 mod form;
 mod organize_share;
 mod predicates;
+mod readonly;
 mod review;
 mod select_find;
 

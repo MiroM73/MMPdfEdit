@@ -60,7 +60,8 @@ impl App {
 
     /// What is to be remembered of a tab; `None` while its document is not open.
     fn entry_of(tab: &DocTab) -> Option<Entry> {
-        let doc = tab.doc.as_ref()?;
+        // A signed version is not remembered (#173).
+        let doc = tab.doc.as_ref().filter(|_| tab.signed.is_none())?;
         if doc.pages.is_empty() {
             return None;
         }

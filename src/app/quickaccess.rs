@@ -90,7 +90,7 @@ impl App {
             ui.set_min_height(BUTTON * z);
             ui.spacing_mut().item_spacing.x = 2.0 * z;
             for c in list {
-                let enabled = (c.enabled)(state);
+                let enabled = c.is_enabled(state);
                 let (rect, response) = ui
                     .allocate_exact_size(egui::vec2(BUTTON * z, BUTTON * z), egui::Sense::click());
                 let tip = tooltip(ui.ctx(), c, state);
