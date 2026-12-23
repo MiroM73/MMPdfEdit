@@ -149,6 +149,29 @@ fn font_name(da: &str) -> Option<&str> {
     tokens.get(at.checked_sub(2)?)?.strip_prefix('/')
 }
 
+/// Whether the resources of the form (`/AcroForm /DR /Font`) have the font a `/DA` calls `name`.
+pub(crate) fn form_has_font(doc: &Document, name: &str) -> bool {
+    // A name in a content stream may write bytes as `#xx`.
+    let mut parts = name.split('#');
+    let mut plain = parts.next().unwrap_or_default().as_bytes().to_vec();
+    for part in parts {
+        match part.get(..2).and_then(|h| u8::from_str_radix(h, 16).ok()) {
+            Some(byte) => {
+                plain.push(byte);
+                plain.extend_from_slice(&part.as_bytes()[2..]);
+            }
+            None => {
+                plain.push(b'#');
+                plain.extend_from_slice(part.as_bytes());
+            }
+        }
+    }
+    form::acro_form(doc)
+        .and_then(|acro| get(doc, acro, b"DR")?.as_dict().ok())
+        .and_then(|dr| get(doc, dr, b"Font")?.as_dict().ok())
+        .is_some_and(|fonts| get(doc, fonts, &plain).is_some_and(|f| f.as_dict().is_ok()))
+}
+
 fn default_appearance(
     doc: &Document,
     chain: &[&Dictionary],

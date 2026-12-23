@@ -128,7 +128,7 @@ pub enum Action {
     FormArrange(crate::editing::Arrange),
     /// The Tab Order tool of Edit Form (#122).
     FormOrderTool,
-    /// Duplicate the selected fields (the menu of a field, Ctrl+D, #122).
+    /// Duplicate the selected fields (the ribbon, the menu of a field, #122).
     FormDuplicate,
     /// Rectangle, Oval, Line or Arrow (#97).
     ShapeTool(ShapeKind),

@@ -116,6 +116,24 @@ enum Gesture {
         size: Point,
         start: Box<Field>,
     },
+    /// The arrow keys move the selected fields; made when the keys are let go.
+    Nudge {
+        page: usize,
+        /// How far they are moved by now, already kept on the page.
+        by: Point,
+        size: Point,
+        start: Vec<(AnnotKey, Field)>,
+    },
+}
+
+/// `rect` moved by `(dx, dy)`.
+fn shifted(rect: TextRect, dx: f32, dy: f32) -> TextRect {
+    TextRect {
+        x0: rect.x0 + dx,
+        y0: rect.y0 + dy,
+        x1: rect.x1 + dx,
+        y1: rect.y1 + dy,
+    }
 }
 
 /// What the overlay shows of the gesture: rectangles on a page, drawn live.
@@ -143,6 +161,8 @@ pub(super) struct FormDesign {
     select_new: bool,
     /// The font of Preferences, for the fields drawn here.
     font: String,
+    /// Escape dropped a move by the arrow keys: the keys still held do nothing.
+    nudge_stopped: bool,
 }
 
 impl FormDesign {
@@ -150,6 +170,7 @@ impl FormDesign {
         self.selection.clear();
         self.primary = None;
         self.gesture = None;
+        self.nudge_stopped = false;
         self.order_next = 0;
         self.handed.clear();
         self.select_new = false;
@@ -306,6 +327,7 @@ impl DocEdit {
     }
 
     pub fn form_select(&mut self, keys: impl IntoIterator<Item = AnnotKey>) {
+        self.finish_form_nudge();
         self.form.selection = keys.into_iter().collect();
         self.form.primary = None;
     }
@@ -358,6 +380,7 @@ impl DocEdit {
         y: f32,
         size: PageSize,
     ) {
+        self.finish_form_nudge();
         self.form.gesture = None;
         if self.phase != Phase::Ready {
             return;
@@ -382,6 +405,7 @@ impl DocEdit {
         reach: f32,
         ctrl: bool,
     ) {
+        self.finish_form_nudge();
         self.form.gesture = None;
         if self.phase != Phase::Ready {
             return;
@@ -519,18 +543,20 @@ impl DocEdit {
                 if dx.abs() < SLIP && dy.abs() < SLIP {
                     return None;
                 }
-                let rects = start
-                    .iter()
-                    .map(|(_, f)| TextRect {
-                        x0: f.rect.x0 + dx,
-                        y0: f.rect.y0 + dy,
-                        x1: f.rect.x1 + dx,
-                        y1: f.rect.y1 + dy,
-                    })
-                    .collect();
+                let rects = start.iter().map(|(_, f)| shifted(f.rect, dx, dy));
                 Some(FormGesture {
                     page: *page,
-                    rects,
+                    rects: rects.collect(),
+                    band: false,
+                })
+            }
+            Gesture::Nudge {
+                page, by, start, ..
+            } => {
+                let rects = start.iter().map(|(_, f)| shifted(f.rect, by.0, by.1));
+                Some(FormGesture {
+                    page: *page,
+                    rects: rects.collect(),
                     band: false,
                 })
             }
@@ -618,19 +644,14 @@ impl DocEdit {
                     }
                     return false;
                 }
-                let changes = start
-                    .into_iter()
-                    .map(|(key, mut field)| {
-                        field.rect = TextRect {
-                            x0: field.rect.x0 + dx,
-                            y0: field.rect.y0 + dy,
-                            x1: field.rect.x1 + dx,
-                            y1: field.rect.y1 + dy,
-                        };
-                        self.design_change(key, field)
-                    })
-                    .collect();
-                self.apply_form_changes(changes);
+                self.move_fields(start, dx, dy);
+                false
+            }
+            Gesture::Nudge { by, start, .. } => {
+                // Moved there and back: nothing to do.
+                if by.0.abs() >= SLIP || by.1.abs() >= SLIP {
+                    self.move_fields(start, by.0, by.1);
+                }
                 false
             }
             Gesture::Resize {
@@ -653,6 +674,18 @@ impl DocEdit {
         }
     }
 
+    /// The fields of `start` moved by `(dx, dy)`, as one step.
+    fn move_fields(&mut self, start: Vec<(AnnotKey, Field)>, dx: f32, dy: f32) {
+        let changes = start
+            .into_iter()
+            .map(|(key, mut field)| {
+                field.rect = shifted(field.rect, dx, dy);
+                self.design_change(key, field)
+            })
+            .collect();
+        self.apply_form_changes(changes);
+    }
+
     /// A press that is only a click: the field pressed alone stays selected when several were.
     pub fn form_click(&mut self) {
         self.form_release();
@@ -660,11 +693,14 @@ impl DocEdit {
 
     /// Escape, or a gesture that cannot go on: nothing is drawn or moved. `true`: there was one.
     pub fn cancel_form_gesture(&mut self) -> bool {
-        self.form.gesture.take().is_some()
+        let gesture = self.form.gesture.take();
+        self.form.nudge_stopped |= matches!(gesture, Some(Gesture::Nudge { .. }));
+        gesture.is_some()
     }
 
     /// A double click: the field there is the selection (the window opens for it).
     pub fn form_double(&mut self, page: usize, x: f32, y: f32) -> bool {
+        self.finish_form_nudge();
         self.form.gesture = None;
         let Some(hit) = self.form_hit(page, x, y) else {
             return false;
@@ -678,6 +714,7 @@ impl DocEdit {
 
     /// Lets the selection go.
     pub fn form_clear(&mut self) {
+        self.finish_form_nudge();
         self.form.selection.clear();
         self.form.primary = None;
         self.form.gesture = None;
@@ -707,6 +744,7 @@ impl DocEdit {
 
     /// Deletes the selected fields as one step. `true`: something was asked for.
     pub fn delete_form_selection(&mut self) -> bool {
+        self.finish_form_nudge();
         if self.phase != Phase::Ready {
             return false;
         }
@@ -729,6 +767,7 @@ impl DocEdit {
 mod arrange;
 mod copies;
 mod new_field;
+mod nudge;
 mod tab_order;
 pub use arrange::Arrange;
 pub use copies::FieldClip;

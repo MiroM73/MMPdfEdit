@@ -1892,6 +1892,7 @@ field.err.address = The web address is empty, has characters outside ASCII, or i
 field.err.number = The size or the width of the border is out of range.
 field.err.default = The default value must be one of the choices.
 group.form_arrange = Arrange
+form.duplicate = Duplicate Field
 form.order = Tab Order
 form.align_left = Align Left
 form.align_right = Align Right

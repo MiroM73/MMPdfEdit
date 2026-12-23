@@ -3,6 +3,9 @@
 //! automatic names, radio buttons that join a group, what may be filled after an answer, and a form
 //! made this way written, read again and drawn by PDFium.
 
+use lopdf::dictionary;
+
+use super::design_tests::foreign;
 use super::formdata_tests::editing;
 use super::tests::{document, font, look, saved, session, whole};
 use super::*;
@@ -421,4 +424,85 @@ fn a_form_made_with_the_tools_is_written_read_again_and_drawn() {
 /// the typewriter font.
 fn known(name: &str) -> Option<String> {
     (name != font().name()).then(|| font().name().to_owned())
+}
+
+/// A file of another program whose fields use `/F7`, with that font in the form's resources.
+fn with_own_font() -> Vec<u8> {
+    let mut doc = lopdf::Document::load_mem(&foreign()).unwrap();
+    let font = doc.add_object(lopdf::dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier",
+    });
+    let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    let catalog = doc.get_dictionary_mut(root).unwrap();
+    let form = catalog.get_mut(b"AcroForm").unwrap().as_dict_mut().unwrap();
+    let fonts = lopdf::dictionary! { "F7" => font };
+    form.set("DR", lopdf::dictionary! { "Font" => fonts });
+    saved(doc)
+}
+
+/// Copies `person.name` of `base` as asked and saves: the font of the copy as read again, the
+/// bytes.
+fn copy_of_named(base: &[u8], how: fn(&mut DocEdit)) -> (FormFont, Vec<u8>) {
+    let mut s = session(base, None);
+    let mut edit = editing(&s);
+    edit.set_form_font(font().name());
+    let original = named(&edit, "person.name")[0].0;
+    edit.form_select([original]);
+    how(&mut edit);
+    for result in cycle(&mut edit, &mut s) {
+        result.unwrap();
+    }
+    let shown = named(&edit, "name2")[0].1.design.font.clone();
+    let bytes = whole(&mut s);
+    let read = editing(&session(&bytes, None));
+    let written = named(&read, "name2")[0].1.design.font.clone();
+    assert_eq!(shown, written);
+    // Whatever the `/DA` of the copy names is in the form's resources.
+    let doc = lopdf::Document::load_mem(&bytes).unwrap();
+    assert!(crate::pdf::field_design::form_has_font(
+        &doc,
+        written.resource()
+    ));
+    (written, bytes)
+}
+
+#[test]
+fn a_copy_keeps_a_font_of_the_file_only_where_the_file_has_it() {
+    let duplicate = |e: &mut DocEdit| {
+        assert!(e.duplicate_form_fields(PAGE));
+    };
+    let cut_and_paste = |e: &mut DocEdit| {
+        let clip = e.cut_form_fields().unwrap();
+        assert!(e.paste_form_fields(&clip, 0, PAGE, Some((200.0, 40.0)), true));
+    };
+    let paste_elsewhere = |e: &mut DocEdit| {
+        let clip = e.copy_form_fields().unwrap();
+        assert!(e.paste_form_fields(&clip, 0, PAGE, None, false));
+    };
+    let base = with_own_font();
+    let own = FormFont::Other("F7".into());
+    let (font, bytes) = copy_of_named(&base, duplicate);
+    assert_eq!(font, own);
+    if let (Some(before), Some(after)) = (look(&base, None, 0), look(&bytes, None, 0)) {
+        assert_eq!(after.annots, before.annots + 1);
+        assert!(after.drawn != before.drawn);
+    }
+    assert_eq!(copy_of_named(&base, paste_elsewhere).0, FormFont::Helvetica);
+    // A cut field is no `person.name` any more, its copy is named from it all the same.
+    let mut s = session(&base, None);
+    let mut edit = editing(&s);
+    edit.set_form_font(super::tests::font().name());
+    let original = named(&edit, "person.name")[0].0;
+    edit.form_select([original]);
+    cut_and_paste(&mut edit);
+    for result in cycle(&mut edit, &mut s) {
+        result.unwrap();
+    }
+    assert!(
+        edit.form_all()
+            .iter()
+            .any(|(_, f)| f.design.font == own && f.name.starts_with("name")),
+    );
+    // The font is named by the field but the form's resources do not have it: a fallback.
+    assert_eq!(copy_of_named(&foreign(), duplicate).0, FormFont::Helvetica);
 }

@@ -86,6 +86,10 @@ impl App {
 
     /// Executes what a command stands for.
     pub(in crate::app) fn run_action(&mut self, ctx: &egui::Context, action: Action) {
+        // A command works on the fields where the arrow keys show them.
+        if let Some(doc) = self.doc_mut() {
+            doc.edit.finish_form_nudge();
+        }
         match action {
             Action::Open => self.open_dialog(),
             Action::Print => {
@@ -310,7 +314,10 @@ impl App {
             let Some((shortcut, scope)) = effective.get(c) else {
                 continue;
             };
-            if typing && scope == commands::ShortcutScope::Viewer {
+            // Duplicating fields is no key of a text field, but it waits until the typing is over.
+            let waits =
+                scope == commands::ShortcutScope::Viewer || c.action == Action::FormDuplicate;
+            if typing && waits {
                 continue;
             }
             if (c.enabled)(&state) && ctx.input_mut(|i| i.consume_shortcut(&shortcut)) {

@@ -95,7 +95,7 @@ impl App {
                     if crate::tools::form_design::is_form_tool(&self.cfg.tool)
                         && self.clip.fields().is_some() =>
                 {
-                    self.form_paste();
+                    self.form_paste(None);
                 }
                 egui::Event::Paste(text) => {
                     if self.clip.comment().is_some_and(|c| c.text == text) {
@@ -109,7 +109,7 @@ impl App {
                     if crate::tools::form_design::is_form_tool(&self.cfg.tool)
                         && self.clip.fields().is_some() =>
                 {
-                    self.form_paste();
+                    self.form_paste(None);
                 }
                 // Inside the main window the Create PDF window gets a pasted picture.
                 egui::Event::PasteImage(image)
@@ -252,12 +252,12 @@ impl App {
         }
     }
 
-    /// Paste from the ribbon or a menu: the copied comment, at `at` or in the middle of the view.
+    /// Paste from the ribbon or a menu: the copied comment or fields, at `at` when the menu says where.
     pub(in crate::app) fn paste_clip(&mut self, at: Option<PagePos>) {
         if self.printing_active() {
             return;
         }
-        if crate::tools::form_design::is_form_tool(&self.cfg.tool) && self.form_paste() {
+        if crate::tools::form_design::is_form_tool(&self.cfg.tool) && self.form_paste(at) {
             return;
         }
         let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {

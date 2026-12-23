@@ -234,6 +234,7 @@ impl DocEdit {
     /// Arranges the selected fields of the primary one's page as one step. `size`: that page.
     /// `true`: something was changed.
     pub fn arrange_form(&mut self, op: Arrange, size: PageSize) -> bool {
+        self.finish_form_nudge();
         let (Some(primary), Some(page)) = (self.form_primary(), self.form_primary_page()) else {
             return false;
         };

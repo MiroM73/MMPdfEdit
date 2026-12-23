@@ -1892,6 +1892,7 @@ field.err.address = Webová adresa je prázdna, má znaky mimo ASCII alebo nie j
 field.err.number = Veľkosť alebo hrúbka okraja je mimo rozsahu.
 field.err.default = Predvolená hodnota musí byť jednou z položiek.
 group.form_arrange = Zarovnanie
+form.duplicate = Duplikovať pole
 form.order = Poradie tabulátora
 form.align_left = Zarovnať vľavo
 form.align_right = Zarovnať vpravo

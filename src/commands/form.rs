@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::editing::{Arrange, NewField};
+use eframe::egui::{Key, Modifiers};
 
 pub(super) const FORM: &[Command] = &[
     cmd(
@@ -92,6 +93,17 @@ pub(super) const FORM: &[Command] = &[
         has_form_selection,
         None,
         Action::FieldProperties,
+    ),
+    cmd(
+        "form.duplicate",
+        "form.duplicate",
+        "duplicate_pages",
+        Tab::Form,
+        "group.form_design",
+        key(Modifiers::COMMAND, Key::D),
+        can_duplicate_field,
+        None,
+        Action::FormDuplicate,
     ),
     cmd(
         "form.order",

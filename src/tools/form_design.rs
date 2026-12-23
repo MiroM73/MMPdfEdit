@@ -305,8 +305,8 @@ impl Tool for FormEditTool {
 /// menu numbers a page by rows or columns or starts again.
 #[derive(Default)]
 pub struct FormOrderTool {
-    /// The page the menu was opened on.
-    menu_page: Option<usize>,
+    /// Where the menu was opened.
+    menu_at: Option<PagePos>,
 }
 
 impl Tool for FormOrderTool {
@@ -337,16 +337,20 @@ impl Tool for FormOrderTool {
     }
 
     fn has_menu(&self, _ctx: &ToolContext) -> bool {
-        self.menu_page.is_some()
+        self.menu_at.is_some()
     }
 
     fn menu_at(&mut self, at: PagePos, _ctx: &ToolContext) -> bool {
-        self.menu_page = Some(at.page);
+        self.menu_at = Some(at);
         true
     }
 
+    fn paste_place(&self) -> Option<PagePos> {
+        self.menu_at
+    }
+
     fn menu(&mut self, ui: &mut egui::Ui, ctx: &mut ToolContext) -> Option<ToolAction> {
-        let page = self.menu_page?;
+        let page = self.menu_at?.page;
         if ui.button(t!("field.order_rows")).clicked() {
             ctx.edit.form_order_by(page, Sweep::Rows);
             ui.close();

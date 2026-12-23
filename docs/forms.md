@@ -101,8 +101,12 @@ group **Edit Form** with a tool for each kind: **Text Field, Check Box, Radio Bu
   the page** (kept on the page as one block), eight **handles** resize it when exactly one is selected. **Delete** or
   **Backspace** (also *Delete* in the Home tab and the menu) deletes the selected fields, **Escape** lets go of the
   selection (or drops the gesture being made), **Enter** or a **double click** opens the properties, the right-click
-  menu has *Properties…* and *Delete*. Every finished gesture is **one step** of Undo / Redo; the arrow keys keep
-  scrolling the pages.
+  menu has *Properties…* and *Delete*. Every finished gesture is **one step** of Undo / Redo.
+- **Arrow keys** move the selected fields (those on the page of the primary one, see below) by **1 point**, with
+  **Shift** by **10**; two arrows move diagonally, a turned view (*Rotate View*) keeps the directions of the screen. The
+  block stops at the edge of the page. The fields move on the screen while a key is held and the whole movement is
+  **one Undo step** when it is let go; **Escape** during it drops it. With nothing selected the arrows scroll the pages
+  as usual.
 - **Field Properties** (a window of its own, it follows the selection while it is open). *General*: name (for a field of
   another program only its last part; a dot is not allowed, the name must be unused), tooltip, read-only, required.
   *Look*: font (Helvetica, Times, Courier; a font of the file stays as it is), size (or *Auto*), text colour,
@@ -139,9 +143,13 @@ group **Edit Form** with a tool for each kind: **Text Field, Check Box, Radio Bu
     Horizontally / Vertically** (three or more fields: equal gaps between them, the outer two stay where they are;
     fields that overlap are spread by equal distances of their centres instead).
   - **Copy, Cut, Paste, Duplicate.** Ctrl+C / Ctrl+X / Ctrl+V (also the Home tab and the menu) work on the selected
-    fields while a form tool is on; **Duplicate** is in the right-click menu of a field and **Ctrl+D**. The copied fields
+    fields while a form tool is on; **Duplicate** is in the group *Edit Form* of the Form tab, in the right-click menu of
+    a field and **Ctrl+D** (a command like any other: the shortcut can be changed in *Keyboard Shortcuts*). The copied fields
     are kept by the program, not on the system clipboard, so they can be pasted into **another open document** and
-    page; the comment clipboard and the field clipboard never mix (what was copied last is pasted). **Paste** goes to the
+    page; the comment clipboard and the field clipboard never mix (what was copied last is pasted). **Paste** of the
+    right-click menu of a page (also of the Tab Order tool) puts the fields where the menu was opened: the middle of the
+    block of fields is at the click, the block is kept on the page and the fields keep their places in it. **Paste** by
+    Ctrl+V or the ribbon goes to the
     page in view at the place the fields were copied from, 10 points further (down and right, or up and left at the
     edge) while an equal field (same place, same kind) is there; **Duplicate** puts the copy 10 points away. The new
     fields are selected; one Undo step.
@@ -153,8 +161,9 @@ group **Edit Form** with a tool for each kind: **Text Field, Check Box, Radio Bu
     adds the copy to its own group with the next free export value; otherwise the copies of the buttons of one group
     form a **new group** with a new name (their export values stay).
   - **Copies are empty:** the value goes back to the default value, a check box or radio button is not checked, and
-    what cannot be copied is left out (the action of a script on a button, a font that only the source file has – it
-    becomes Helvetica –, a picture on a button, a value the program cannot show). If the engine refuses a copy, its
+    what cannot be copied is left out (the action of a script on a button, a picture on a button, a value the program
+    cannot show). A **font of the file** is kept when the copy stays in the document it was copied from (and the form
+    lists that font in its resources); otherwise it becomes Helvetica. If the engine refuses a copy, its
     message is shown.
 - **Tab order.** Tab goes through the fields of a page in the order the file gives them: the order of the widgets in the
   page's `/Annots`, when the page says `/Tabs /W` (or `/A`); a page without that, or with `/Tabs /S`, goes from top to

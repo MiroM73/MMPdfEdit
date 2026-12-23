@@ -8,6 +8,7 @@
 //! list it exactly once.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use lopdf::{Dictionary, Document, Object, ObjectId, dictionary};
 
@@ -325,6 +326,17 @@ impl EditSession {
         }
         if entry.is_none() {
             after.group = NEW_GROUP | key;
+            // A font of the file (a copy of a field) must be in the form's resources, or the `/DA`
+            // would name nothing. A check box or radio button is always drawn with ZapfDingbats.
+            if let FormFont::Other(name) = &after.design.font
+                && !matches!(
+                    after.kind,
+                    FieldKind::Check { .. } | FieldKind::Radio { .. }
+                )
+                && !field_design::form_has_font(doc, name)
+            {
+                Arc::make_mut(&mut after.design).font = FormFont::Helvetica;
+            }
             if matches!(after.kind, FieldKind::Radio { .. })
                 && let Some((sibling, field)) = self.live().find(|(_, f)| f.name == after.name)
                 && matches!(field.kind, FieldKind::Radio { .. })

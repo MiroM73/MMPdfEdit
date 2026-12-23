@@ -1,10 +1,11 @@
 //! Edit Form (#122) in the application: the commands that switch to its tools, the keys of the
-//! selected fields (Delete, Escape, Enter) and the font new fields are drawn with. What the
+//! selected fields (Delete, Escape, Enter, arrows) and the font new fields are drawn with. What the
 //! pointer does is in `tools/form_design.rs`, the state in `editing/form_design.rs`, the window of
 //! the properties in `dialogs/field_props.rs`.
 
 use crate::app::*;
 use crate::editing::{Arrange, NewField};
+use crate::tools::PagePos;
 use crate::tools::form_design::{EDIT_TOOL, ORDER_TOOL, is_form_tool};
 
 impl App {
@@ -69,11 +70,15 @@ impl App {
 
     /// Copy of the selected fields, kept by the program (not on the system clipboard).
     pub(in crate::app) fn form_copy(&mut self) {
-        let Some(clip) = self.doc().and_then(|d| d.edit.copy_form_fields()) else {
+        let Some(doc) = self.doc_mut() else {
+            return;
+        };
+        let id = doc.id;
+        let Some(clip) = doc.edit.copy_form_fields() else {
             return;
         };
         // What was copied last is what is pasted.
-        self.clip = clipboard::Kept::Fields(clip);
+        self.clip = clipboard::Kept::Fields(clip.taken_from(id));
     }
 
     /// Cut: copy, then delete the selected fields (one step).
@@ -82,15 +87,19 @@ impl App {
             return;
         }
         // Deletes what was kept, not every selected field (those of another page stay).
-        let Some(clip) = self.doc_mut().and_then(|d| d.edit.cut_form_fields()) else {
+        let Some(doc) = self.doc_mut() else {
             return;
         };
-        self.clip = clipboard::Kept::Fields(clip);
+        let id = doc.id;
+        let Some(clip) = doc.edit.cut_form_fields() else {
+            return;
+        };
+        self.clip = clipboard::Kept::Fields(clip.taken_from(id));
     }
 
-    /// Paste on the page in view, at the place the fields were (10 points further where an equal
-    /// field is). `true`: there were fields to paste.
-    pub(in crate::app) fn form_paste(&mut self) -> bool {
+    /// Paste. With `at` (the menu) there; without, on the page in view at the place the fields
+    /// were (10 points further where an equal field is). `true`: there were fields to paste.
+    pub(in crate::app) fn form_paste(&mut self, at: Option<PagePos>) -> bool {
         if !self.form_design_free() {
             return self.clip.fields().is_some();
         }
@@ -107,9 +116,11 @@ impl App {
             self.info(t!("field.not_ready"));
             return true;
         }
-        let page = doc.view.current;
+        let page = at.map_or(doc.view.current, |at| at.page);
         if let Some(&size) = doc.pages.get(page) {
-            doc.edit.paste_form_fields(&clip, page, size);
+            let same = clip.is_from(doc.id);
+            doc.edit
+                .paste_form_fields(&clip, page, size, at.map(|at| (at.x, at.y)), same);
         }
         true
     }
@@ -155,24 +166,30 @@ impl App {
     /// and the keys of the selected fields work while a form tool is the tool.
     pub(in crate::app) fn form_design_frame(&mut self, ctx: &egui::Context) {
         let font = self.cfg.type_font.clone();
-        for doc in self.tabs.iter_mut().filter_map(|t| t.doc.as_mut()) {
+        for (index, tab) in self.tabs.iter_mut().enumerate() {
+            let Some(doc) = tab.doc.as_mut() else {
+                continue;
+            };
             doc.edit.set_form_font(&font);
+            // Fields moved by the arrow keys when the tab was left.
+            if index != self.active {
+                doc.edit.finish_form_nudge();
+            }
         }
         self.push_button_pressed();
         // A text field of a window keeps its keys (Backspace, Enter ...).
         if !is_form_tool(&self.cfg.tool) || self.printing_active() || ctx.text_edit_focused() {
+            if let Some(doc) = self.doc_mut() {
+                doc.edit.finish_form_nudge();
+            }
             return;
         }
         let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
             return;
         };
         let (busy, selected) = (doc.edit.form_busy(), !doc.edit.form_selection().is_empty());
-        let (delete, escape, enter, duplicate) = ctx.input_mut(|i| {
+        let (delete, escape, enter) = ctx.input_mut(|i| {
             let none = egui::Modifiers::NONE;
-            let duplicate = selected
-                && !i.modifiers.shift
-                && !i.modifiers.alt
-                && i.consume_key(egui::Modifiers::COMMAND, egui::Key::D);
             let delete = selected
                 && (i.consume_key(none, egui::Key::Delete)
                     | i.consume_key(none, egui::Key::Backspace));
@@ -180,7 +197,6 @@ impl App {
                 delete,
                 busy && i.consume_key(none, egui::Key::Escape),
                 selected && i.consume_key(none, egui::Key::Enter),
-                duplicate,
             )
         });
         if delete {
@@ -190,9 +206,109 @@ impl App {
                 doc.edit.form_clear();
             }
         } else if enter {
+            doc.edit.finish_form_nudge();
             self.open_field_window();
-        } else if duplicate {
-            self.form_duplicate();
         }
+        self.form_arrow_keys(ctx);
+    }
+
+    /// The arrow keys move the selected fields (1 point, 10 with Shift); they are taken here,
+    /// before the view would scroll by them.
+    fn form_arrow_keys(&mut self, ctx: &egui::Context) {
+        let elsewhere = self.presenting() || self.shortcuts_dlg.capturing();
+        let turn = self.view_turn();
+        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+            return;
+        };
+        // A pointer at work, a key of a command or a window left (no release arrives then) end it.
+        let free = !elsewhere
+            && !doc.edit.form_selection().is_empty()
+            && ctx.input(|i| {
+                let pointer = &i.pointer;
+                i.focused
+                    && !(pointer.any_down() || pointer.any_pressed() || pointer.any_released())
+                    && !(i.modifiers.command || i.modifiers.ctrl || i.modifiers.alt)
+            });
+        if !free {
+            doc.edit.finish_form_nudge();
+            return;
+        }
+        let (step, held) = ctx.input_mut(|i| {
+            let step = take_arrows(&mut i.events);
+            (
+                step,
+                ARROWS.iter().any(|(key, _)| i.keys_down.contains(key)),
+            )
+        });
+        // The arrows point on the screen, the view may be turned.
+        let step = turn.unrotate_vec(step);
+        doc.edit.form_nudge((step.x, step.y), held, &doc.pages);
+    }
+}
+
+/// The arrow keys with the way they move on the screen.
+const ARROWS: [(egui::Key, egui::Vec2); 4] = [
+    (egui::Key::ArrowLeft, egui::vec2(-1.0, 0.0)),
+    (egui::Key::ArrowRight, egui::vec2(1.0, 0.0)),
+    (egui::Key::ArrowUp, egui::vec2(0.0, -1.0)),
+    (egui::Key::ArrowDown, egui::vec2(0.0, 1.0)),
+];
+
+/// Takes the presses (and repeats) of the arrow keys out of `events` and returns how far they move:
+/// 1 point each, 10 with Shift. With Ctrl or Alt they stay (they are commands).
+fn take_arrows(events: &mut Vec<egui::Event>) -> egui::Vec2 {
+    let mut moved = egui::Vec2::ZERO;
+    events.retain(|event| {
+        let egui::Event::Key {
+            key,
+            pressed: true,
+            modifiers: m,
+            ..
+        } = event
+        else {
+            return true;
+        };
+        let Some((_, way)) = ARROWS.iter().find(|(arrow, _)| arrow == key) else {
+            return true;
+        };
+        if m.alt || m.ctrl || m.command {
+            return true;
+        }
+        moved += *way * if m.shift { 10.0 } else { 1.0 };
+        false
+    });
+    moved
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_arrows_are_taken_from_the_events_and_add_up() {
+        let press = |key, modifiers, pressed| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers,
+        };
+        let none = egui::Modifiers::NONE;
+        let shift = egui::Modifiers::SHIFT;
+        let kept = [
+            press(egui::Key::ArrowLeft, egui::Modifiers::ALT, true),
+            press(egui::Key::ArrowUp, egui::Modifiers::COMMAND, true),
+            press(egui::Key::ArrowDown, none, false),
+            press(egui::Key::A, none, true),
+        ];
+        let mut events = vec![
+            press(egui::Key::ArrowRight, none, true),
+            press(egui::Key::ArrowDown, shift, true),
+            press(egui::Key::ArrowRight, none, true),
+        ];
+        events.extend(kept.iter().cloned());
+        // Two arrows move diagonally.
+        assert_eq!(take_arrows(&mut events), egui::vec2(2.0, 10.0));
+        assert_eq!(events, kept);
     }
 }

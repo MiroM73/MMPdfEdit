@@ -164,6 +164,7 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
         | Action::FormTool(_)
         | Action::FormOrderTool
         | Action::FieldProperties
+        | Action::FormDuplicate
         | Action::FormArrange(_)
             if !s.has_document =>
         {
@@ -173,12 +174,13 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
         | Action::FormTool(_)
         | Action::FormOrderTool
         | Action::FieldProperties
+        | Action::FormDuplicate
         | Action::FormArrange(_)
             if s.design_denied =>
         {
             Some("field.err.denied")
         }
-        Action::FieldProperties => Some("field.none_selected"),
+        Action::FieldProperties | Action::FormDuplicate => Some("field.none_selected"),
         Action::FormArrange(op) if op.needs() > 2 => Some("field.arrange_need3"),
         Action::FormArrange(_) => Some("field.arrange_need2"),
         Action::Scan if !windows => Some("tabmenu.windows_only"),
@@ -355,6 +357,11 @@ pub(super) fn is_form_button(s: &CommandState) -> bool {
 /// Field Properties needs a field to be selected.
 pub(super) fn has_form_selection(s: &CommandState) -> bool {
     can_design_form(s) && s.form_selected
+}
+
+/// Duplicate: selected fields, and a form tool is the tool (Ctrl+D is free otherwise).
+pub(super) fn can_duplicate_field(s: &CommandState) -> bool {
+    has_form_selection(s) && s.form_tool.is_some()
 }
 
 /// Align and size: two or more selected fields on one page.

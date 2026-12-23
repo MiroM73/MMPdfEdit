@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::editing::clipboard::kept_on_page;
+use crate::pdf::DocId;
 use crate::pdf::field_design::ButtonAction;
 
 /// How far (points) a duplicate, or a paste on top of an equal field, lies from the original.
@@ -14,6 +15,20 @@ pub const COPY_SHIFT: f32 = 10.0;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FieldClip {
     fields: Vec<Field>,
+    /// The document they were copied from: there its fonts are.
+    from: Option<DocId>,
+}
+
+impl FieldClip {
+    /// Says which document the fields were copied from.
+    pub fn taken_from(mut self, doc: DocId) -> Self {
+        self.from = Some(doc);
+        self
+    }
+
+    pub fn is_from(&self, doc: DocId) -> bool {
+        self.from == Some(doc)
+    }
 }
 
 /// Whether `name` is used by `other`: the same, or the name of a field inside it or of the node
@@ -108,8 +123,9 @@ pub fn copy_shift(
 }
 
 /// What a copy of a field starts with: empty (its default value), not on, without what cannot be
-/// written again (the action of a script, a font of the file, a value we cannot show).
-fn emptied(field: &Field) -> Field {
+/// written again (the action of a script, a value we cannot show). `same_document`: the copy stays
+/// where the fonts of the original are; elsewhere a font of the file becomes Helvetica.
+fn emptied(field: &Field, same_document: bool) -> Field {
     let mut copy = field.clone();
     let mut design = (*copy.design).clone();
     design.foreign_value = false;
@@ -117,7 +133,7 @@ fn emptied(field: &Field) -> Field {
         design.action = ButtonAction::None;
     }
     // The font of another file may be missing from this one.
-    if matches!(design.font, FormFont::Other(_)) {
+    if !same_document && matches!(design.font, FormFont::Other(_)) {
         design.font = FormFont::Helvetica;
     }
     copy.design = Arc::new(design);
@@ -171,19 +187,21 @@ impl DocEdit {
             .collect()
     }
 
-    fn fields_to_copy(&self) -> Vec<Field> {
+    fn fields_to_copy(&mut self) -> Vec<Field> {
+        self.finish_form_nudge();
         self.keyed_to_copy().into_iter().map(|(_, f)| f).collect()
     }
 
     /// Keeps the selected fields (those of the page of the primary one).
-    pub fn copy_form_fields(&self) -> Option<FieldClip> {
+    pub fn copy_form_fields(&mut self) -> Option<FieldClip> {
         let fields = self.fields_to_copy();
-        (!fields.is_empty()).then_some(FieldClip { fields })
+        (!fields.is_empty()).then_some(FieldClip { fields, from: None })
     }
 
     /// Cut: keeps the fields that Copy would keep and deletes exactly those, as one step (a
     /// selected field of another page stays).
     pub fn cut_form_fields(&mut self) -> Option<FieldClip> {
+        self.finish_form_nudge();
         if self.phase != Phase::Ready {
             return None;
         }
@@ -201,6 +219,7 @@ impl DocEdit {
         self.apply_form_changes(changes);
         Some(FieldClip {
             fields: keyed.into_iter().map(|(_, f)| f).collect(),
+            from: None,
         })
     }
 
@@ -223,13 +242,15 @@ impl DocEdit {
 
     /// Adds copies of `fields` to `page`, moved by `shift`, with names of their own, as one step.
     /// `alone`: a single radio button joins its own group (with the next free on-state), else the
-    /// copies of one group are a new group with a new name. `true`: asked for.
+    /// copies of one group are a new group with a new name. `same_document`: see [`emptied`].
+    /// `true`: asked for.
     fn add_copies(
         &mut self,
         fields: &[Field],
         page: usize,
         shift: (f32, f32),
         alone: bool,
+        same_document: bool,
     ) -> bool {
         if self.phase != Phase::Ready || fields.is_empty() {
             return false;
@@ -245,7 +266,7 @@ impl DocEdit {
         let mut tab = self.next_tab(page);
         let mut copies: Vec<Field> = Vec::new();
         for source in fields {
-            let mut copy = emptied(source);
+            let mut copy = emptied(source, same_document);
             copy.page = page;
             copy.rect.x0 += shift.0;
             copy.rect.x1 += shift.0;
@@ -288,22 +309,42 @@ impl DocEdit {
         true
     }
 
-    /// Pastes `clip` on `page` (of `size`) at the place it was copied from; where an equal field
-    /// is, 10 points further, kept on the page. Also in another document.
-    pub fn paste_form_fields(&mut self, clip: &FieldClip, page: usize, size: PageSize) -> bool {
-        let existing = self.form_all();
-        let existing: Vec<&Field> = existing
-            .iter()
-            .filter(|(_, f)| f.page == page)
-            .map(|(_, f)| f)
-            .collect();
-        // The fields count on the page they come from.
-        let mut here: Vec<Field> = clip.fields.clone();
-        for f in &mut here {
-            f.page = page;
-        }
-        let shift = copy_shift(&here, &existing, (size.width, size.height), false);
-        self.add_copies(&clip.fields, page, shift, false)
+    /// Pastes `clip` on `page` (of `size`). With `at` the middle of the block of fields is there, as
+    /// far as the page allows; without, at the place it was copied from, and where an equal field
+    /// is, 10 points further. Also in another document (`same_document`: `false`).
+    pub fn paste_form_fields(
+        &mut self,
+        clip: &FieldClip,
+        page: usize,
+        size: PageSize,
+        at: Option<Point>,
+        same_document: bool,
+    ) -> bool {
+        self.finish_form_nudge();
+        let shift = if let Some(at) = at {
+            let Some(block) = bounds_of(&clip.fields) else {
+                return false;
+            };
+            let wanted = (
+                at.0 - (block.x0 + block.x1) / 2.0,
+                at.1 - (block.y0 + block.y1) / 2.0,
+            );
+            kept_on_page(block, wanted, size)
+        } else {
+            let existing = self.form_all();
+            let existing: Vec<&Field> = existing
+                .iter()
+                .filter(|(_, f)| f.page == page)
+                .map(|(_, f)| f)
+                .collect();
+            // The fields count on the page they come from.
+            let mut here: Vec<Field> = clip.fields.clone();
+            for f in &mut here {
+                f.page = page;
+            }
+            copy_shift(&here, &existing, (size.width, size.height), false)
+        };
+        self.add_copies(&clip.fields, page, shift, false, same_document)
     }
 
     /// Duplicates the selected fields: copies 10 points away, on the same page.
@@ -313,6 +354,6 @@ impl DocEdit {
             return false;
         };
         let shift = copy_shift(&fields, &[], (size.width, size.height), true);
-        self.add_copies(&fields, page, shift, true)
+        self.add_copies(&fields, page, shift, true, true)
     }
 }

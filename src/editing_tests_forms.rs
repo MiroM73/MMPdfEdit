@@ -185,7 +185,7 @@ fn a_paste_goes_where_the_field_was_and_moves_while_the_place_is_taken() {
     );
     let clip = edit.copy_form_fields().unwrap();
     for (name, at) in [("Text2", 30.0), ("Text3", 40.0)] {
-        assert!(edit.paste_form_fields(&clip, 0, PAGE));
+        assert!(edit.paste_form_fields(&clip, 0, PAGE, None, false));
         run(&mut edit, &mut session);
         let copy = named(&edit, name).remove(0).1;
         assert_eq!((copy.rect.x0, copy.rect.y0), (at, at), "{name}");
@@ -267,7 +267,7 @@ fn a_single_radio_button_joins_its_group_and_a_group_copied_whole_is_a_new_one()
     // The whole group pasted: a group of its own that keeps the states.
     edit.form_select([first, second]);
     let clip = edit.copy_form_fields().unwrap();
-    assert!(edit.paste_form_fields(&clip, 0, PAGE));
+    assert!(edit.paste_form_fields(&clip, 0, PAGE, None, false));
     run(&mut edit, &mut session);
     let copies = named(&edit, "Group2");
     assert_eq!(copies.len(), 2);
@@ -277,7 +277,7 @@ fn a_single_radio_button_joins_its_group_and_a_group_copied_whole_is_a_new_one()
     // One radio button pasted (not duplicated) is a group by itself.
     edit.form_select([first]);
     let one = edit.copy_form_fields().unwrap();
-    assert!(edit.paste_form_fields(&one, 0, PAGE));
+    assert!(edit.paste_form_fields(&one, 0, PAGE, None, false));
     run(&mut edit, &mut session);
     assert_eq!(named(&edit, "Group3").len(), 1);
 }
@@ -295,7 +295,7 @@ fn fields_are_pasted_into_another_document_and_page() {
     let clip = edit.copy_form_fields().unwrap();
     let (mut other, mut other_session) = ready_of_two();
     other.set_form_font(font().name());
-    assert!(other.paste_form_fields(&clip, 1, PAGE));
+    assert!(other.paste_form_fields(&clip, 1, PAGE, None, false));
     run(&mut other, &mut other_session);
     let copies = fields(&other);
     assert_eq!(copies.len(), 1);
@@ -404,7 +404,7 @@ fn a_cut_deletes_what_it_kept_and_nothing_else() {
     let left: Vec<AnnotKey> = fields(&edit).iter().map(|(k, _)| *k).collect();
     assert_eq!(left, vec![other]);
     // What was kept is both fields of page 0: pasted they are two again.
-    assert!(edit.paste_form_fields(&clip, 0, PAGE));
+    assert!(edit.paste_form_fields(&clip, 0, PAGE, None, false));
     run(&mut edit, &mut session);
     assert_eq!(fields(&edit).len(), 3);
     edit.undo();
@@ -416,4 +416,185 @@ fn a_cut_deletes_what_it_kept_and_nothing_else() {
     // Nothing selected: nothing cut.
     edit.form_clear();
     assert!(edit.cut_form_fields().is_none());
+}
+
+const PAGES: [PageSize; 2] = [PAGE, PAGE];
+
+/// One field at 20, 20 to 120, 40, selected.
+fn one_text() -> (DocEdit, EditSession, AnnotKey) {
+    let (mut edit, mut session) = ready();
+    let a = draw(
+        &mut edit,
+        &mut session,
+        NewField::Text,
+        [20.0, 20.0, 120.0, 40.0],
+    );
+    (edit, session, a)
+}
+
+fn corner(edit: &DocEdit, key: AnnotKey) -> (f32, f32) {
+    let r = field(edit, key).rect;
+    (r.x0, r.y0)
+}
+
+#[test]
+fn a_held_arrow_is_shown_live_and_is_one_step_when_let_go() {
+    let (mut edit, mut session, a) = one_text();
+    for _ in 0..3 {
+        edit.form_nudge((1.0, 0.0), true, &PAGES);
+    }
+    // Held without a repeat in the frame: nothing happens.
+    edit.form_nudge((0.0, 0.0), true, &PAGES);
+    assert!(!edit.has_outbox());
+    assert_eq!(edit.form_gesture().unwrap().rects[0].x0, 23.0);
+    edit.form_nudge((0.0, 10.0), true, &PAGES);
+    edit.form_nudge((0.0, 0.0), false, &PAGES);
+    assert!(edit.form_gesture().is_none());
+    run(&mut edit, &mut session);
+    assert_eq!(corner(&edit, a), (23.0, 30.0));
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(corner(&edit, a), (20.0, 20.0), "one step");
+    // A tap within one frame is a step of its own.
+    edit.form_select([a]);
+    edit.form_nudge((-1.0, 0.0), false, &PAGES);
+    run(&mut edit, &mut session);
+    assert_eq!(corner(&edit, a), (19.0, 20.0));
+}
+
+#[test]
+fn the_arrows_stop_at_the_edge_and_there_and_back_is_no_step() {
+    let (mut edit, mut session, a) = one_text();
+    edit.form_nudge((-500.0, 500.0), true, &PAGES);
+    let r = edit.form_gesture().unwrap().rects[0];
+    assert_eq!((r.x0, r.y1), (0.0, 200.0));
+    // Back from the edge at once, nothing was stored up beyond it.
+    edit.form_nudge((1.0, 0.0), true, &PAGES);
+    assert_eq!(edit.form_gesture().unwrap().rects[0].x0, 1.0);
+    edit.form_nudge((0.0, 0.0), false, &PAGES);
+    run(&mut edit, &mut session);
+    assert_eq!(corner(&edit, a), (1.0, 180.0));
+    edit.form_nudge((5.0, 0.0), true, &PAGES);
+    edit.form_nudge((-5.0, 0.0), false, &PAGES);
+    assert!(!edit.has_outbox());
+}
+
+#[test]
+fn the_arrows_move_the_fields_on_the_page_of_the_primary_one() {
+    let (mut edit, mut session) = ready_of_two();
+    let a = draw(
+        &mut edit,
+        &mut session,
+        NewField::Text,
+        [10.0, 10.0, 60.0, 30.0],
+    );
+    let other = draw_on(
+        &mut edit,
+        &mut session,
+        1,
+        NewField::Text,
+        [10.0, 100.0, 60.0, 120.0],
+    );
+    edit.form_select([a, other]);
+    edit.form_nudge((10.0, 0.0), false, &PAGES);
+    run(&mut edit, &mut session);
+    assert_eq!(corner(&edit, a), (20.0, 10.0));
+    assert_eq!(corner(&edit, other), (10.0, 100.0));
+}
+
+#[test]
+fn a_move_still_shown_is_made_before_anything_else() {
+    let (mut edit, mut session, a) = one_text();
+    // Duplicate: the copy is of the field where it is shown.
+    edit.form_nudge((5.0, 0.0), true, &PAGES);
+    assert!(edit.duplicate_form_fields(PAGE));
+    run(&mut edit, &mut session);
+    assert_eq!(corner(&edit, a), (25.0, 20.0));
+    assert_eq!(named(&edit, "Text2")[0].1.rect.x0, 35.0);
+    // Selecting another field, letting the selection go, another change, typing to finish.
+    let finishers: [fn(&mut DocEdit); 4] = [
+        |e| e.form_select([]),
+        DocEdit::form_clear,
+        DocEdit::finish_all,
+        |e| {
+            e.copy_form_fields();
+        },
+    ];
+    let mut x = 25.0;
+    for finish in finishers {
+        edit.form_select([a]);
+        edit.form_nudge((1.0, 0.0), true, &PAGES);
+        finish(&mut edit);
+        run(&mut edit, &mut session);
+        x += 1.0;
+        assert_eq!(corner(&edit, a).0, x);
+    }
+    // Delete: the move and the deletion are two steps.
+    edit.form_select([a]);
+    edit.form_nudge((1.0, 0.0), true, &PAGES);
+    edit.delete_form_selection();
+    run(&mut edit, &mut session);
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(corner(&edit, a).0, x + 1.0);
+    // Undo while the key is held makes the move; the next one takes it back.
+    edit.form_select([a]);
+    edit.form_nudge((1.0, 0.0), true, &PAGES);
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(corner(&edit, a).0, x + 2.0);
+    edit.undo();
+    run(&mut edit, &mut session);
+    assert_eq!(corner(&edit, a).0, x + 1.0);
+}
+
+#[test]
+fn escape_drops_the_move_and_the_key_still_held_does_nothing() {
+    let (mut edit, mut session, a) = one_text();
+    edit.form_nudge((5.0, 0.0), true, &PAGES);
+    assert!(edit.cancel_form_gesture());
+    edit.form_nudge((1.0, 0.0), true, &PAGES);
+    assert!(edit.form_gesture().is_none());
+    edit.form_nudge((0.0, 0.0), false, &PAGES);
+    assert!(!edit.has_outbox());
+    // Pressed again it works.
+    edit.form_nudge((1.0, 0.0), false, &PAGES);
+    run(&mut edit, &mut session);
+    assert_eq!(corner(&edit, a).0, 21.0);
+}
+
+#[test]
+fn a_paste_from_the_menu_puts_the_block_at_the_click_on_that_page() {
+    let (mut edit, mut session) = ready_of_two();
+    let a = draw(
+        &mut edit,
+        &mut session,
+        NewField::Text,
+        [10.0, 10.0, 60.0, 30.0],
+    );
+    let b = draw(
+        &mut edit,
+        &mut session,
+        NewField::Text,
+        [70.0, 40.0, 110.0, 50.0],
+    );
+    edit.form_select([a, b]);
+    let clip = edit.copy_form_fields().unwrap();
+    assert!(edit.paste_form_fields(&clip, 1, PAGE, Some((150.0, 100.0)), true));
+    run(&mut edit, &mut session);
+    let at = |edit: &DocEdit, name: &str| {
+        let f = named(edit, name).remove(0).1;
+        (f.page, f.rect.x0, f.rect.y0)
+    };
+    // The block is 100 by 40; the copies keep their places in it.
+    assert_eq!(at(&edit, "Text3"), (1, 100.0, 80.0));
+    assert_eq!(at(&edit, "Text4"), (1, 160.0, 110.0));
+    // In a corner of a smaller page the block is kept on it.
+    let small = PageSize {
+        width: 200.0,
+        height: 100.0,
+    };
+    assert!(edit.paste_form_fields(&clip, 1, small, Some((199.0, 99.0)), true));
+    run(&mut edit, &mut session);
+    assert_eq!(at(&edit, "Text5"), (1, 100.0, 60.0));
 }

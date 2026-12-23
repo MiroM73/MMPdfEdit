@@ -360,6 +360,11 @@ pub trait Tool {
     /// A right click at `at` opened no menu.
     fn menu_missed(&mut self, _at: PagePos, _ctx: &mut ToolContext) {}
 
+    /// Where the open menu of the tool would paste: it then offers Paste when something can be.
+    fn paste_place(&self) -> Option<PagePos> {
+        None
+    }
+
     /// The entries of that menu. Returns what was chosen, if the application has to do it.
     fn menu(&mut self, _ui: &mut egui::Ui, _ctx: &mut ToolContext) -> Option<ToolAction> {
         None

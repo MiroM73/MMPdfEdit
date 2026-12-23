@@ -289,7 +289,19 @@ pub(in crate::app) fn tool_layer(
     let mut action = link_click.map(ToolAction::FollowLink).or(ctx.action.take());
     match ui.data(|d| d.get_temp::<Menu>(flag)).unwrap_or(Menu::None) {
         Menu::Tool if tool.has_menu(&ctx) => {
-            response.context_menu(|ui| action = tool.menu(ui, &mut ctx));
+            response.context_menu(|ui| {
+                action = tool.menu(ui, &mut ctx);
+                // Copied fields can be pasted from the menu of the Tab Order tool too.
+                if let Some(at) = tool.paste_place()
+                    && settings.commands.can_paste
+                {
+                    ui.separator();
+                    if ui.button(t!("menu.paste")).clicked() {
+                        action = Some(ToolAction::PasteAt(at));
+                        ui.close();
+                    }
+                }
+            });
         }
         Menu::Page => {
             let at = ui.data(|d| d.get_temp::<PagePos>(flag));

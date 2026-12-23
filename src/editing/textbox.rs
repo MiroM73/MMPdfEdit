@@ -413,6 +413,9 @@ impl DocEdit {
     /// Ends typing: one change with the whole result. An empty new box is dropped, an emptied one
     /// is deleted.
     pub fn finish_typing(&mut self) {
+        // Fields being moved by the arrow keys are settled here too: whatever finishes the typing
+        // (undo, save, closing, another change) sees them where they are shown.
+        self.finish_form_nudge();
         if !matches!(self.active, Active::Typing(_)) {
             return;
         }
