@@ -383,7 +383,7 @@ impl App {
             drawing: self.cfg.tool == "sign",
             removable: self
                 .chosen_field()
-                .is_some_and(|f| doc.edit.can_remove_signature_field(f.id))
+                .is_some_and(|f| f.lock.is_empty() && doc.edit.can_remove_signature_field(f.id))
                 && !self.printing_active(),
         }
     }

@@ -94,6 +94,7 @@ fn a_time_stamp_beside_a_lock_is_real_and_unseen() {
     const NOWHERE: &str = "/Rect[0 0 0 0]";
     for widget in [
         NOWHERE,
+        "/Rect[0 0 0 0]/F 132/AP<</N 21 0 R>>",
         "/Rect[72 500 272 520]/F 2",
         "/Rect[72 500 272 520]/F 36",
     ] {
@@ -109,7 +110,9 @@ fn a_time_stamp_beside_a_lock_is_real_and_unseen() {
         "/Rect[72 500 272 520]/F 4/AP<</N 21 0 R>>",
         "/Rect[72 500 272 520]",
         "/Rect[72 500 272 520]/F 288",
-        "/Rect[0 0 0 0]/AP<</N 21 0 R>>",
+        "/Rect[72 500 272 520]/F 2/AP<</N 21 0 R>>",
+        "/Rect[72 500 72 520]/AP<</N 21 0 R>>",
+        "/AP<</N 21 0 R>>",
         "/Rect[0 0 0]",
     ] {
         refused_with(&stamp(REAL, widget), ChangeKind::LockedField);

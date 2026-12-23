@@ -330,3 +330,28 @@ fn the_editor_takes_the_keyboard_focus_again_after_the_view_was_passive() {
     rig.frame(Vec::new(), true);
     assert!(rig.ctx.memory(|m| m.focused().is_some()));
 }
+
+/// Tab in the only field that takes typing (the others may be locked by a signature) comes back to
+/// it: the text just typed is still there.
+#[test]
+fn tab_back_to_the_same_field_keeps_what_was_typed() {
+    let mut rig = Rig::new();
+    if let CommentList::Loaded(list) = &mut rig.doc.pane.comments {
+        list.annots.retain(|a| a.key == 1);
+    }
+    rig.doc.edit.begin_field(1, String::new(), "", None);
+    rig.frame(Vec::new(), true);
+    rig.frame(vec![egui::Event::Text("new".into())], true);
+    let tab = egui::Event::Key {
+        key: egui::Key::Tab,
+        physical_key: Some(egui::Key::Tab),
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.frame(vec![tab], true);
+    rig.frame(Vec::new(), true);
+    assert!(rig.doc.edit.has_queued(), "Tab sent the text");
+    let draft = rig.doc.edit.field_draft().map(|d| d.text.clone());
+    assert_eq!(draft.as_deref(), Some("new"));
+}

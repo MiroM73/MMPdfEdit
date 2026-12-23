@@ -58,22 +58,12 @@ impl Compare<'_> {
             && !self.p_nodes.values().any(|n| n.name == node.name)
     }
 
-    /// Whether a widget draws nothing: no appearance, and hidden or without a size.
+    /// Whether a widget draws nothing: a rectangle without a size (an appearance is scaled into it, so
+    /// the empty one some programs write for an invisible field does no harm), or no appearance and hidden.
     fn is_unseen(&self, widget: &Dictionary) -> bool {
-        if value(self.f, widget, b"AP").is_some() {
-            return false;
-        }
-        let flags = match value(self.f, widget, b"F") {
-            None => 0,
-            Some(Object::Integer(flags)) => *flags,
-            Some(_) => return false,
-        };
-        if flags & HIDDEN != 0 || flags & (NO_VIEW | TOGGLE_NO_VIEW) == NO_VIEW {
-            return true;
-        }
-        match value(self.f, widget, b"Rect") {
+        let sizeless = match value(self.f, widget, b"Rect") {
             // Not a widget (its kids are looked at themselves).
-            None => !widget.has(b"Rect"),
+            None => !widget.has(b"Rect") && !widget.has(b"AP"),
             Some(Object::Array(rect)) => {
                 let n: Vec<f32> = rect
                     .iter()
@@ -82,7 +72,16 @@ impl Compare<'_> {
                 rect.len() == 4 && n.len() == 4 && n[0] == n[2] && n[1] == n[3]
             }
             Some(_) => false,
+        };
+        if sizeless {
+            return true;
         }
+        let flags = match value(self.f, widget, b"F") {
+            Some(Object::Integer(flags)) => *flags,
+            _ => return false,
+        };
+        value(self.f, widget, b"AP").is_none()
+            && (flags & HIDDEN != 0 || flags & (NO_VIEW | TOGGLE_NO_VIEW) == NO_VIEW)
     }
 
     /// Whether the form with a lock now asks for all its fields to be drawn again.

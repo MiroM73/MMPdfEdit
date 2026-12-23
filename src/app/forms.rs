@@ -411,6 +411,8 @@ pub(in crate::app) fn layer(
     }
     let order = tab_order(&fields);
     let mut tabbed: Option<(AnnotKey, isize)> = None;
+    // The field (its group) whose typing ended in this frame, and its text: `fields` has the old one.
+    let mut typed: Option<(u64, String)> = None;
     for page in pages {
         for (key, field, access) in fields.iter().filter(|(_, f, _)| f.page == page.page) {
             let (key, access) = (*key, *access);
@@ -493,6 +495,7 @@ pub(in crate::app) fn layer(
                         if matches!(result, Typed::Cancelled) {
                             doc.edit.cancel_field();
                         } else {
+                            typed = Some((field.group, text.clone()));
                             doc.edit.finish_field();
                         }
                         if let Typed::Tab(step) = result {
@@ -561,7 +564,8 @@ pub(in crate::app) fn layer(
                 }
                 FieldKind::Text { .. } | FieldKind::Combo { editable: true, .. } => {
                     if response.clicked() {
-                        doc.edit.begin_field(key, field.value.clone(), &font, stamp);
+                        let value = value_now(doc, &fields, field, typed.as_ref());
+                        doc.edit.begin_field(key, value, &font, stamp);
                     }
                 }
                 FieldKind::Combo { .. } | FieldKind::List { .. } => {
@@ -619,14 +623,35 @@ pub(in crate::app) fn layer(
             doc.edit.finish_field();
             ui.memory_mut(|m| m.request_focus(id));
         } else {
+            let value = value_now(doc, &fields, field, typed.as_ref());
             doc.edit.begin_field(
                 next,
-                field.value.clone(),
+                value,
                 &crate::editing::form_font_name(&field.design.font, &look.font),
                 stamp,
             );
         }
         ui.ctx().request_repaint();
+    }
+}
+
+/// The text the typing into `field` begins with. What was just typed into the same field (Tab came back
+/// to it, or another of its widgets follows) is not in `fields` yet: beginning with the old value would
+/// write that one back at the end and lose the new one.
+fn value_now(
+    doc: &mut DocView,
+    fields: &Fields,
+    field: &Field,
+    typed: Option<&(u64, String)>,
+) -> String {
+    let going = doc.edit.field_draft().filter(|d| {
+        let mut same = fields.iter().filter(|(_, f, _)| f.group == field.group);
+        same.any(|(key, ..)| *key == d.key)
+    });
+    match (going, typed) {
+        (Some(draft), _) => draft.text.clone(),
+        (None, Some((group, text))) if *group == field.group => text.clone(),
+        _ => field.value.clone(),
     }
 }
 
