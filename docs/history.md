@@ -371,6 +371,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-23: **Fill many copies of a form from a CSV file** (#197): `--convert fillform` with a name template, `--flatten` and a report of the fields that were not filled.
 - 2026-12-23: **Tool windows for screen readers** (#144): separate windows expose their controls to UI Automation (Windows); checked by pressing buttons in Number Pages and Preferences from outside.
 - 2026-12-23: **Insert / Replace Pages carry layers** (#207): a hidden layer stays hidden; checked by comparing PDFium pictures in the tests, not by hand.
+- 2026-12-23: **release v0.16.3**: #144, #184, #197, #207.
 
 ## Open ideas
 
