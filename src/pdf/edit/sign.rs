@@ -27,8 +27,9 @@ use super::sign_source::{check_decrypted, lock_objects};
 use super::write::{pdf_date, utf16};
 use crate::pdf::annot::Rotation;
 use crate::pdf::edit_parse::{page_geometry, rectangle};
-use crate::pdf::field_lock::{self, Blocked, DocumentLocks, FieldLock, Restriction};
+use crate::pdf::field_lock::{self, Blocked, DocumentLocks, Restriction};
 use crate::pdf::signature::{Content, scan_document};
+use crate::pdf::signature_diff::Source;
 use crate::pdf::text::TextRect;
 use crate::timestamp::StampError;
 
@@ -313,11 +314,8 @@ pub(super) fn field_type(doc: &lopdf::Document, dict: &Dictionary) -> Option<Vec
 /// Checks that an existing field may be signed: an empty signature field whose only rule is a `/Lock`
 /// of its own that is understood. Removing an empty field (#187) takes none with a `/Lock`
 /// (`own_lock` false).
-fn check_field(
-    doc: &lopdf::Document,
-    id: ObjectId,
-    own_lock: bool,
-) -> Result<Dictionary, SignError> {
+fn check_field(source: &Source, id: ObjectId, own_lock: bool) -> Result<Dictionary, SignError> {
+    let doc = source.doc;
     let dict = doc.get_dictionary(id).map_err(|_| SignError::NoSuchField)?;
     let kind = field_type(doc, dict);
     if kind.as_deref() != Some(b"Sig")
@@ -342,10 +340,7 @@ fn check_field(
             .and_then(|p| p.as_reference().ok())
             .and_then(|p| doc.get_dictionary(p).ok());
     }
-    if field_lock::own_lock(doc, dict)
-        .locks
-        .contains(&FieldLock::Unclear)
-    {
+    if !field_lock::own_lock_is_clear(source, id, dict) {
         return Err(SignError::FieldConstraints);
     }
     if dict.has(b"Kids") || flags.unwrap_or(0) & 1 != 0 {
@@ -422,8 +417,9 @@ pub struct Places {
 
 pub fn places(bytes: &[u8], password: Option<&str>) -> Result<Places, SignError> {
     let (doc, _, rights) = sign_rights::open(bytes, password)?;
-    let locks = DocumentLocks::read(&doc);
-    let mut fields = empty_fields_in(&doc, true);
+    let source = Source::new(&doc, bytes);
+    let locks = DocumentLocks::read_from(&source);
+    let mut fields = empty_fields_in(&source, true);
     for field in &mut fields {
         let dict = doc.get_dictionary(field.id).or_else(refuse)?;
         field.locked = locks.field(Some(field.id), dict);
@@ -436,15 +432,16 @@ pub fn places(bytes: &[u8], password: Option<&str>) -> Result<Places, SignError>
     })
 }
 
-/// The empty signature fields of a document that is read already; `own_lock`: also those with a
+/// The empty signature fields of a document that was read already; `own_lock`: also those with a
 /// `/Lock` (see [`check_field`]).
-pub(super) fn empty_fields_in(doc: &lopdf::Document, own_lock: bool) -> Vec<EmptyField> {
+pub(super) fn empty_fields_in(source: &Source, own_lock: bool) -> Vec<EmptyField> {
+    let doc = source.doc;
     let pages = annotation_pages(doc);
     fields(doc)
         .into_iter()
         .filter_map(|(id, name)| {
             let id = id?;
-            let dict = check_field(doc, id, own_lock).ok()?;
+            let dict = check_field(source, id, own_lock).ok()?;
             let page = pages.get(&id).copied();
             Some(EmptyField {
                 id,
@@ -482,14 +479,15 @@ pub fn prepare(
         return Err(SignError::Certified);
     }
     // What the earlier signatures forbid (#188).
-    let locks = DocumentLocks::read(&doc);
+    let source = Source::new(&doc, bytes);
+    let locks = DocumentLocks::read_from(&source);
     let existing = match &spec.target {
         Target::New { .. } => match locks.new_field() {
             Some(blocked) => return Err(SignError::Locked(blocked)),
             None => None,
         },
         Target::Field(id) => {
-            let field = check_field(&doc, *id, true)?;
+            let field = check_field(&source, *id, true)?;
             match locks.field(Some(*id), &field) {
                 Some(blocked) => return Err(SignError::Locked(blocked)),
                 None => Some(field),

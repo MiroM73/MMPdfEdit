@@ -238,17 +238,17 @@ fn only_so_many_gaps_are_looked_at() {
 
 /// Object streams lopdf unpacks from `packed`, `count` of them.
 fn odd_streams(count: u32, filter: &str, packed: &[u8]) -> Vec<u8> {
-    odd_streams_after(signed(), count, filter, packed)
+    odd_streams_after(signed(), filter, &vec![packed; count as usize])
 }
 
-fn odd_streams_after(mut data: Vec<u8>, count: u32, filter: &str, packed: &[u8]) -> Vec<u8> {
+fn odd_streams_after(mut data: Vec<u8>, filter: &str, streams: &[&[u8]]) -> Vec<u8> {
     let prev = last_start(&data);
     let mut rows: Vec<(u32, [u8; 6])> = Vec::new();
     let row = |kind: u8, a: u32| {
         let a = a.to_be_bytes();
         [kind, a[0], a[1], a[2], a[3], 0]
     };
-    for n in 0..count {
+    for (n, packed) in (0..).zip(streams) {
         let (member, container) = (200 + n, 1000 + n);
         rows.push((container, row(1, data.len() as u32)));
         rows.push((member, row(2, container)));
@@ -257,7 +257,7 @@ fn odd_streams_after(mut data: Vec<u8>, count: u32, filter: &str, packed: &[u8])
             packed.len()
         );
         data.extend(format!("{container} 0 obj\n<<{head}>>\nstream\n").bytes());
-        data.extend(packed);
+        data.extend(*packed);
         data.extend(b"\nendstream\nendobj\n");
     }
     let at = data.len();
@@ -327,7 +327,7 @@ fn a_revision_that_cannot_be_read_is_not_free() {
     let price = |filter: &str| {
         let e = Encrypted::new("secret");
         let base = later(&signed(), &[(12, &e.handler)]);
-        let data = odd_streams_after(base, 1, filter, &zip(b"200 0 1"));
+        let data = odd_streams_after(base, filter, &[&zip(b"200 0 1")]);
         let end = "/Root 1 0 R/Info 10 0 R/Prev";
         let locked = e.trailer.clone() + "/Prev";
         let data = replaced(&data, end, locked.as_bytes());
@@ -429,6 +429,63 @@ fn an_empty_purse_says_so() {
     let r = with_limit(50, || report(&data));
     assert_eq!(r.later, Later::NotExamined);
     assert!(r.notes.contains(&Note::TooMuchWork), "{:?}", r.notes);
+}
+
+/// A signed revision with object streams nobody knows the price of, all but the last of them with this
+/// content. The last one is larger than lopdf unpacks. Later nothing uses them, so the file itself opens at
+/// once.
+fn unreadable_revision(count: usize, content: &str) -> Vec<u8> {
+    let many = zip(format!("200 0 {content}").as_bytes());
+    let mut streams = vec![&many[..]; count];
+    let large = zip(&vec![b' '; 257 << 20]);
+    streams.push(&large);
+    let data = odd_streams_after(signed(), "/FlateDecode/Filter/FlateDecode", &streams);
+    let data = signed_often(data, 1, 6000);
+    let numbers = (0..=count as u32).flat_map(|n| [200 + n, 1000 + n]);
+    let gone: Vec<(u32, &str)> = numbers.map(|n| (n, "null")).collect();
+    revise(&data, |b| {
+        for (number, body) in &gone {
+            b.obj(*number, body);
+        }
+        b.finish(1, 6000, Some(10));
+    })
+}
+
+/// Measures revisions that cannot be read (run with `--release --ignored --nocapture`).
+#[test]
+#[ignore = "a measurement"]
+fn time_of_unreadable_revisions() {
+    let blanks = format!("1{}", " ".repeat(250_000_000));
+    let zeros = |count: usize| format!("[{}]", "0 ".repeat(count));
+    for (name, data) in [
+        ("1 x blanks", unreadable_revision(1, &blanks)),
+        ("8 x blanks", unreadable_revision(8, &blanks)),
+        ("40 x blanks", unreadable_revision(40, &blanks)),
+        (
+            "1 x 25000000 zeros",
+            unreadable_revision(1, &zeros(25_000_000)),
+        ),
+        (
+            "1 x 40000000 zeros",
+            unreadable_revision(1, &zeros(40_000_000)),
+        ),
+        (
+            "20 x 2000000 zeros",
+            unreadable_revision(20, &zeros(2_000_000)),
+        ),
+    ] {
+        let start = Instant::now();
+        let whole = load(&data, None).is_ok();
+        let opened = start.elapsed();
+        let start = Instant::now();
+        let checked = verify_bytes(&data, None).unwrap().signatures;
+        let states: Vec<Later> = checked.iter().map(|s| s.later).collect();
+        println!(
+            "{name}, {} bytes: opened {whole} in {opened:?}, checked in {:?}, {states:?}",
+            data.len(),
+            start.elapsed(),
+        );
+    }
 }
 
 /// Measures the slow files (run with `--release --ignored --nocapture`).

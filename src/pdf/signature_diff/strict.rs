@@ -24,7 +24,11 @@ pub(super) enum Value {
     Name(Vec<u8>),
     Array(Vec<Value>),
     Dictionary(Entries),
-    /// A real number, a string, `true`, `false`, `null`.
+    /// A string, and whether a CR is written as it is in there.
+    Text {
+        raw_cr: bool,
+    },
+    /// A real number, `true`, `false`, `null`.
     Simple,
 }
 
@@ -410,7 +414,9 @@ impl<'a> Lexer<'a> {
                     if self.met_cr && self.raw_cr == RawCr::InId && !in_id {
                         return Err(NOT_PLAIN);
                     }
-                    Value::Simple
+                    Value::Text {
+                        raw_cr: self.met_cr,
+                    }
                 }
                 Token::Word(b"true" | b"false" | b"null") => Value::Simple,
                 Token::Word(word) => {

@@ -21,6 +21,7 @@ use super::{EditError, EditSession, Page};
 use crate::pdf::annot::Annot;
 use crate::pdf::field_lock::any_in_document;
 use crate::pdf::signature::{Content, scan_document};
+use crate::pdf::signature_diff::Source;
 use crate::pdf::text::TextRect;
 
 /// How far the field tree is followed.
@@ -172,7 +173,7 @@ pub(super) fn holders(doc: &Document) -> Option<HashMap<ObjectId, (usize, Holder
 /// pages share lists it twice) and once by the field tree, in the place its `/Parent` says.
 /// Anything else is left alone.
 pub(super) fn find(doc: &Document, pages: &[Page], bytes: &[u8]) -> Vec<Found> {
-    let candidates = empty_fields_in(doc, false);
+    let candidates = empty_fields_in(&Source::new(doc, bytes), false);
     if candidates.is_empty() || acro_form(doc).is_some_and(|a| a.has(b"XFA")) {
         return Vec::new();
     }

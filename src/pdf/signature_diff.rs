@@ -22,15 +22,18 @@ mod held;
 mod readers;
 mod roles;
 mod rules;
+mod source;
 mod strict;
 mod structure;
 mod table;
 mod usage;
+mod value;
 mod work;
 
 pub use between::{Between, Rules};
 pub use encryption::{other_encryption, same_encryption};
 pub use readers::{plain_file, read_alike};
+pub use source::{Names, Source};
 pub use strict::Plain;
 pub use table::Table;
 pub use usage::Usage;
@@ -538,3 +541,9 @@ mod review2_tests;
 
 #[cfg(test)]
 mod review3_tests;
+
+#[cfg(test)]
+mod spelling_tests;
+
+#[cfg(test)]
+mod names_tests;

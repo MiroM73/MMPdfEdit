@@ -11,6 +11,7 @@ use crate::pdf::edit_parse as parse;
 use crate::pdf::field_lock::DocumentLocks;
 use crate::pdf::form;
 use crate::pdf::form_sources::Sources;
+use crate::pdf::signature_diff::Source;
 
 /// How many replies to replies are followed; more is a damaged file (or a cycle).
 const MAX_REPLY_DEPTH: usize = 64;
@@ -227,7 +228,7 @@ impl Scanner {
     }
 }
 
-/// The pages of `doc` and the annotations that get a key.
+/// The pages of `doc`, which was read from `bytes`, and the annotations that get a key.
 pub(super) fn scan(
     doc: &Document,
     bytes: &[u8],
@@ -266,21 +267,21 @@ pub(super) fn scan(
     scanner.number_links(doc, &slot_of, pages.len());
     scanner.number_signatures(super::sigfield::find(doc, &pages, bytes));
     let mut entries = scanner.finish();
-    lock_fields(doc, &mut entries);
+    lock_fields(&Source::new(doc, bytes), &mut entries);
     order_fields(doc, &mut entries);
     Ok((pages, entries))
 }
 
 /// Marks the fields that the signatures of the file lock (#188): they can only be looked at. A
 /// document without a form field is not searched.
-fn lock_fields(doc: &Document, entries: &mut BTreeMap<AnnotKey, Entry>) {
+fn lock_fields(source: &Source, entries: &mut BTreeMap<AnnotKey, Entry>) {
     if !entries
         .values()
         .any(|e| matches!(e.original, Some(Annot::Field(_))))
     {
         return;
     }
-    let locks = DocumentLocks::read(doc);
+    let locks = DocumentLocks::read_from(source);
     for entry in entries.values_mut() {
         let Some(slot) = &entry.slot else {
             continue;

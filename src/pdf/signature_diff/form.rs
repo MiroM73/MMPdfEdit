@@ -4,7 +4,8 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::super::signature::{FieldNode, dict, value};
 use super::roles::Role;
-use super::{ChangeKind, Compare, differing_keys, list_changes, rules};
+use super::value::Values;
+use super::{ChangeKind, Compare, MAX_LISTED, differing_keys, list_changes, rules};
 
 const FIELD_KEYS: [&str; 6] = ["V", "AP", "AS", "I", "M", "RV"];
 
@@ -323,7 +324,8 @@ impl<'a> Compare<'a> {
         kept(self.p) && kept(self.f)
     }
 
-    /// Whether the field (or the one a widget belongs to) has another value now.
+    /// Whether the field (or the one a widget belongs to) has another value now, one a person reads
+    /// differently (#230). Too much to compare is a no.
     fn is_filled(&mut self, id: ObjectId) -> bool {
         let (p, f) = (self.p, self.f);
         let nodes = self.p_nodes.get(&id).zip(self.f_nodes.get(&id));
@@ -336,7 +338,23 @@ impl<'a> Compare<'a> {
         let (before, after) = (value(p, before), value(f, after));
         let place = |o: Option<&Object>| o.map_or(0, |o| std::ptr::from_ref(o) as usize);
         let key = (place(before), place(after));
-        *self.filled.entry(key).or_insert_with(|| before != after)
+        if let Some(known) = self.filled.get(&key) {
+            return *known;
+        }
+        let filled = before != after
+            && before.zip(after).is_none_or(|(before, after)| {
+                let mut values = Values {
+                    before: p,
+                    after: f,
+                    left: MAX_LISTED.saturating_sub(self.listed),
+                };
+                let differ = values.differ(before, after);
+                // (Paid with the entries of lists.)
+                self.listed = self.listed.max(MAX_LISTED - values.left);
+                differ
+            });
+        self.filled.insert(key, filled);
+        filled
     }
 
     /// What a changed stream is that was a look and is written over: that of a comment, or that of a

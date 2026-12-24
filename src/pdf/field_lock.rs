@@ -16,10 +16,13 @@ use std::sync::Arc;
 use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat, dictionary};
 
 pub use document::{Blocked, DocumentLocks};
-pub(super) use document::{covered_nodes, covering_work, names_are_certain, names_read_from};
+pub(super) use document::{
+    covered_nodes, covering_work, lock_read_from, names_are_certain, names_read_from,
+};
 
 use super::edit::label_text;
 use super::signature::{dict, docmdp_level};
+use super::signature_diff::{Names, Source};
 
 /// How many nested values are looked at in the whole document, and how deep. A bound that is hit
 /// counts as found.
@@ -165,6 +168,12 @@ impl Restriction {
 
     pub fn covers(&self, name: &str) -> bool {
         self.locks.iter().any(|l| l.covers(name))
+    }
+
+    /// Whether a rule goes by the names of fields.
+    fn has_names(&self) -> bool {
+        let named = |l: &FieldLock| matches!(l, FieldLock::Include(_) | FieldLock::Exclude(_));
+        self.locks.iter().any(named)
     }
 
     /// Whether one of the names an Include lists (or a name above it) is `name`.
@@ -341,6 +350,14 @@ pub(super) fn own_lock(doc: &Document, field: &Dictionary) -> Restriction {
     let mut restriction = Restriction::default();
     restriction.add_lock(doc, field, &mut Budget(Budget::DOCUMENT));
     restriction
+}
+
+/// Whether the `/Lock` of the empty signature field `id` is understood, names and all: they are copied into
+/// the signature.
+pub(super) fn own_lock_is_clear(source: &Source, id: ObjectId, field: &Dictionary) -> bool {
+    let lock = own_lock(source.doc, field);
+    !lock.locks.contains(&FieldLock::Unclear)
+        && (!lock.has_names() || source.is_certain(&lock_read_from(source.doc, id), Names::OfLocks))
 }
 
 /// The FieldMDP reference a signature in `field` has to carry: the same rule as its `/Lock`, the

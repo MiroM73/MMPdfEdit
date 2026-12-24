@@ -184,12 +184,12 @@ impl Encrypted {
         text.as_str().unwrap().to_vec()
     }
 
-    fn hex(&self, object: u32, text: &[u8]) -> String {
+    pub(super) fn hex(&self, object: u32, text: &[u8]) -> String {
         hex(&self.cipher(object, text))
     }
 
     /// Written with octal numbers; `raw` stands for a CR.
-    fn octal(&self, object: u32, text: &[u8], raw: &str) -> String {
+    pub(super) fn octal(&self, object: u32, text: &[u8], raw: &str) -> String {
         let text = self.cipher(object, text).into_iter().map(|b| match b {
             b'\r' => raw.to_owned(),
             b => format!("\\{b:03o}"),
@@ -198,7 +198,7 @@ impl Encrypted {
     }
 
     /// A name with a letter that is a CR when it is encrypted for the object, and another letter as LF.
-    fn name_with_cr(&self, object: u32) -> Vec<u8> {
+    pub(super) fn name_with_cr(&self, object: u32) -> Vec<u8> {
         let key = self.cipher(object, &[0; 200]);
         let letter = |b: u8| (b ^ b'\r').is_ascii_alphabetic() && (b ^ b'\n').is_ascii_alphabetic();
         let at = key.iter().position(|b| letter(*b)).unwrap();
@@ -207,7 +207,7 @@ impl Encrypted {
         name
     }
 
-    fn signed(&self, objects: &[(u32, &str)]) -> Vec<u8> {
+    pub(super) fn signed(&self, objects: &[(u32, &str)]) -> Vec<u8> {
         let mut objects = objects.to_vec();
         objects.push((12, &self.handler));
         let base = cr(prepared(&objects));
@@ -217,7 +217,7 @@ impl Encrypted {
         base
     }
 
-    fn later(&self, base: &[u8], objects: &[(u32, &str)]) -> Vec<u8> {
+    pub(super) fn later(&self, base: &[u8], objects: &[(u32, &str)]) -> Vec<u8> {
         replaced(
             &later(base, objects),
             "/Root 1 0 R",
@@ -225,13 +225,13 @@ impl Encrypted {
         )
     }
 
-    fn field(&self, name: &str, value: &[u8]) -> String {
+    pub(super) fn field(&self, name: &str, value: &[u8]) -> String {
         let value = self.hex(9, value);
         field(&format!("/V{value}")).replace("/T(name)", &format!("/T{name}"))
     }
 
     /// The signature field with a lock.
-    fn lock(&self, rule: &str) -> String {
+    pub(super) fn lock(&self, rule: &str) -> String {
         format!(
             "<</Type/Annot/Subtype/Widget/FT/Sig/T{}/V 8 0 R/Rect[72 600 272 650]/P 3 0 R/F 132\
              /Lock<</Type/SigFieldLock/Action/Include{rule}>>>>",

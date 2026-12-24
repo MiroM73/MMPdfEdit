@@ -104,6 +104,10 @@ impl Work {
 
     /// Reads a revision and pays for it. The outer error: it is too much, or proves nothing. With the
     /// document comes the number of its [`values`].
+    ///
+    /// Object streams with a price nobody knows are unpacked before it is paid. A lower
+    /// `max_decompressed_size` would not help (#230): it holds for each stream, and twenty of 4 MB take as
+    /// long as one of 80 MB in a file of the same size.
     pub fn load(
         &mut self,
         bytes: &[u8],

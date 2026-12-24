@@ -8,6 +8,7 @@ use std::sync::Arc;
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::super::signature::{FieldNode, FieldTree, dict, field_tree};
+use super::super::signature_diff::{Names, Source};
 use super::super::{edit, form};
 use super::{
     Budget, FieldLock, Restriction, Transform, any_dictionary, any_in_document, certain_text,
@@ -359,6 +360,18 @@ pub(in crate::pdf) fn names_read_from(doc: &Document, tree: &FieldTree) -> HashS
     trail.numbers
 }
 
+/// The numbers of the objects the names in the `/Lock` of the field `id` are read from.
+pub(in crate::pdf) fn lock_read_from(doc: &Document, id: ObjectId) -> HashSet<u32> {
+    let mut trail = Trail::default();
+    trail.numbers.insert(id.0);
+    if let Ok(field) = doc.get_dictionary(id)
+        && let Some(lock) = trail.dict(doc, field, "Lock")
+    {
+        trail.names(doc, lock);
+    }
+    trail.numbers
+}
+
 /// How much work [`covered_nodes`] is, about: every rule is held against every name.
 pub(in crate::pdf) fn covering_work(tree: &FieldTree, restriction: &Restriction) -> usize {
     let names = tree.nodes.iter().map(|n| 1 + n.name.len() / 64);
@@ -385,6 +398,18 @@ pub(in crate::pdf) fn covered_nodes(
 }
 
 impl DocumentLocks {
+    /// [`Self::read`] for those who change the document: when a lock goes by names, these have to be
+    /// written in the file as they were read (#230).
+    pub fn read_from(source: &Source) -> Self {
+        let mut locks = Self::read(source.doc);
+        let named = locks.signatures.iter().any(|s| s.restriction.has_names());
+        if named && !locks.unclear {
+            let numbers = names_read_from(source.doc, &locks.tree);
+            locks.unclear = !source.is_certain(&numbers, Names::All);
+        }
+        locks
+    }
+
     /// Reads what every signature of the document locks: signed fields (with a value of their own
     /// or an inherited one, good or bad, time stamps too) and the certification of the catalog.
     pub fn read(doc: &Document) -> Self {
