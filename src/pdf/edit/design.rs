@@ -336,7 +336,9 @@ impl EditSession {
                 )
                 && !field_design::form_has_font(doc, name)
             {
-                Arc::make_mut(&mut after.design).font = FormFont::Helvetica;
+                let design = Arc::make_mut(&mut after.design);
+                design.font = FormFont::Helvetica;
+                design.base_font = None;
             }
             if matches!(after.kind, FieldKind::Radio { .. })
                 && let Some((sibling, field)) = self.live().find(|(_, f)| f.name == after.name)

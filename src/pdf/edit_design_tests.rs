@@ -192,6 +192,7 @@ fn every_kind_of_field_is_created_in_a_file_without_a_form() {
         if let Some(mark) = mark {
             design.caption = mark.into();
             design.font = FormFont::Other("ZaDb".into());
+            design.base_font = Some("ZapfDingbats".into());
         }
         assert_eq!(*got.design, design, "{}", want.name);
         assert_eq!(got.value, want.value);

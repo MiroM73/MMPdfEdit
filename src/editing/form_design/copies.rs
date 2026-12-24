@@ -138,6 +138,7 @@ fn emptied(field: &Field, same_document: bool) -> Field {
     // The font of another file may be missing from this one.
     if !same_document && matches!(design.font, FormFont::Other(_)) {
         design.font = FormFont::Helvetica;
+        design.base_font = None;
     }
     copy.design = Arc::new(design);
     copy.group = 0;
@@ -298,7 +299,7 @@ impl DocEdit {
                 copy.name = name;
             }
             if copy.draws_text() {
-                copy.font = self.form_font(&copy.design.font);
+                copy.font = self.form_font(&copy.design);
             }
             copy.tab = tab;
             tab = tab.map(|n| n + 1);

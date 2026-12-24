@@ -468,7 +468,7 @@ pub(in crate::app) fn layer(
                 continue;
             }
             // The font the value is drawn with: that of the family of the field (#122).
-            let font = crate::editing::form_font_name(&field.design.font, &look.font);
+            let font = crate::editing::form_font_name(&field.design, &look.font);
             let id = field_id(ui, doc.id, look.slot, key);
             let drafted = doc.edit.field_draft().is_some_and(|d| d.key == key);
             if drafted && page.turned() {
@@ -627,7 +627,7 @@ pub(in crate::app) fn layer(
             doc.edit.begin_field(
                 next,
                 value,
-                &crate::editing::form_font_name(&field.design.font, &look.font),
+                &crate::editing::form_font_name(&field.design, &look.font),
                 stamp,
             );
         }

@@ -96,7 +96,7 @@ impl DocEdit {
         }
         let groups = super::form_fill::groups_of(self.all_fields());
         super::form_calc::with_calculations(&groups, changes, &|field| {
-            self.form_font(&field.design.font)
+            self.form_font(&field.design)
         })
     }
 

@@ -71,6 +71,9 @@ pub struct FieldDesign {
     /// `/Q`: 0 left, 1 centred, 2 right.
     pub align: u8,
     pub font: FormFont,
+    /// `/BaseFont` of the font behind [`FormFont::Other`] in the form's resources (#211): which
+    /// installed font draws the value. From the file, so any text; `None` without one.
+    pub base_font: Option<String>,
     /// 0 = fits the field.
     pub size: f32,
     pub color: [u8; 3],
@@ -98,6 +101,7 @@ impl Default for FieldDesign {
             read_only: false,
             align: 0,
             font: FormFont::Helvetica,
+            base_font: None,
             size: 0.0,
             color: [0, 0, 0],
             background: None,
@@ -117,6 +121,7 @@ impl FieldDesign {
     fn same_picture(&self, other: &Self) -> bool {
         self.align == other.align
             && self.font == other.font
+            && self.base_font == other.base_font
             && self.size == other.size
             && self.color == other.color
             && self.background == other.background
@@ -182,6 +187,11 @@ fn font_name(da: &str) -> Option<&str> {
 
 /// Whether the resources of the form (`/AcroForm /DR /Font`) have the font a `/DA` calls `name`.
 pub(crate) fn form_has_font(doc: &Document, name: &str) -> bool {
+    form_font_resource(doc, name).is_some()
+}
+
+/// The dictionary of the font a `/DA` calls `name`, from the resources of the form.
+fn form_font_resource<'a>(doc: &'a Document, name: &str) -> Option<&'a Dictionary> {
     // A name in a content stream may write bytes as `#xx`.
     let mut parts = name.split('#');
     let mut plain = parts.next().unwrap_or_default().as_bytes().to_vec();
@@ -200,7 +210,18 @@ pub(crate) fn form_has_font(doc: &Document, name: &str) -> bool {
     form::acro_form(doc)
         .and_then(|acro| get(doc, acro, b"DR")?.as_dict().ok())
         .and_then(|dr| get(doc, dr, b"Font")?.as_dict().ok())
-        .is_some_and(|fonts| get(doc, fonts, &plain).is_some_and(|f| f.as_dict().is_ok()))
+        .and_then(|fonts| get(doc, fonts, &plain)?.as_dict().ok())
+}
+
+/// The longest `/BaseFont` that is kept (names of PDF are at most 127 bytes).
+const MAX_BASE_FONT: usize = 127;
+
+/// `/BaseFont` of the font a `/DA` calls `name`.
+fn base_font(doc: &Document, name: &str) -> Option<String> {
+    let font = form_font_resource(doc, name)?;
+    let base = get(doc, font, b"BaseFont")?.as_name().ok()?;
+    (!base.is_empty() && base.len() <= MAX_BASE_FONT)
+        .then(|| String::from_utf8_lossy(base).into_owned())
 }
 
 fn default_appearance(
@@ -245,13 +266,19 @@ pub fn read(doc: &Document, dict: &Dictionary, chain: &[&Dictionary], flags: i64
         .and_then(|o| o.as_dict().ok())
         .and_then(|bs| get(doc, bs, b"W"))
         .and_then(|o| number(doc, o));
+    let font = font_name(&da).map(FormFont::named).unwrap_or_default();
+    let base_font = match &font {
+        FormFont::Other(name) => base_font(doc, name),
+        _ => None,
+    };
     FieldDesign {
         tooltip: form::inherited(doc, chain, b"TU")
             .and_then(|o| lopdf::decode_text_string(o).ok())
             .unwrap_or_default(),
         read_only: flags & form::READ_ONLY != 0,
         align: look.align,
-        font: font_name(&da).map(FormFont::named).unwrap_or_default(),
+        font,
+        base_font,
         size: look.size,
         color: look.color,
         background: look.background,

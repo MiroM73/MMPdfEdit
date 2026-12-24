@@ -24,6 +24,7 @@ mod fields;
 mod form_calc;
 mod form_design;
 mod form_fill;
+mod form_font;
 mod history;
 mod links;
 mod measure;
@@ -38,12 +39,13 @@ pub use comments::{
 };
 use comments::{Moving, Queued};
 pub use field_props::{
-    ActionProps, ChoiceRow, KindProps, MarkStyle, Props, PropsError, form_font_name, props_changes,
+    ActionProps, ChoiceRow, KindProps, MarkStyle, Props, PropsError, props_changes,
 };
 pub use fields::{FieldDraft, FieldOp};
 pub use form_calc::with_calculations;
 pub use form_design::{Arrange, FieldClip, NewField, handles_of};
 pub use form_fill::{Expected, FormFill, FormReport, groups_of, plan_fill};
+pub use form_font::{cover_missing_letters, form_font_name};
 pub use snap::SNAP_REACH;
 pub use textbox::{Active, Handle, Restyle, Style};
 

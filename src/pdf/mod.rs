@@ -22,7 +22,7 @@ pub mod field_lock;
 pub mod field_order;
 pub mod fileinfo;
 pub(crate) mod form;
-mod form_ap;
+pub(crate) mod form_ap;
 pub mod form_format;
 pub mod form_script;
 pub mod form_sources;

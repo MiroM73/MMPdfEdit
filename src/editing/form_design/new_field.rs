@@ -115,7 +115,7 @@ impl DocEdit {
             tab: self.next_tab(page),
         };
         if field.draws_text() {
-            field.font = self.form_font(&field.design.font);
+            field.font = self.form_font(&field.design);
         }
         field
     }

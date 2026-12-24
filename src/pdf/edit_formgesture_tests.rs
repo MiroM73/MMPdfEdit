@@ -9,7 +9,9 @@ use super::design_tests::foreign;
 use super::formdata_tests::editing;
 use super::tests::{document, font, look, saved, session, whole};
 use super::*;
-use crate::editing::{DocEdit, NewField, Out, Phase, Props};
+use crate::editing::{
+    DocEdit, FieldOp, NewField, Out, Phase, Props, form_font_name, props_changes,
+};
 use crate::pdf::PageSize;
 use crate::pdf::annot::{Annot, Field, FieldKind};
 use crate::pdf::field_design::FormFont;
@@ -428,9 +430,13 @@ fn known(name: &str) -> Option<String> {
 
 /// A file of another program whose fields use `/F7`, with that font in the form's resources.
 fn with_own_font() -> Vec<u8> {
+    with_base_font("Courier")
+}
+
+fn with_base_font(base: &str) -> Vec<u8> {
     let mut doc = lopdf::Document::load_mem(&foreign()).unwrap();
     let font = doc.add_object(lopdf::dictionary! {
-        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Courier",
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => base,
     });
     let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
     let catalog = doc.get_dictionary_mut(root).unwrap();
@@ -505,4 +511,70 @@ fn a_copy_keeps_a_font_of_the_file_only_where_the_file_has_it() {
     );
     // The font is named by the field but the form's resources do not have it: a fallback.
     assert_eq!(copy_of_named(&foreign(), duplicate).0, FormFont::Helvetica);
+}
+
+/// The fonts the changes `edit` asks for are sent with.
+fn sent_fonts(edit: &mut DocEdit) -> Vec<String> {
+    let mut fonts = Vec::new();
+    for out in edit.take_outbox(|_| None) {
+        let Out::Apply { changes } = out else {
+            panic!("not a group of changes: {out:?}");
+        };
+        let named = changes.iter().filter_map(|c| c.after.as_ref()?.font());
+        fonts.extend(named.map(str::to_owned));
+    }
+    fonts
+}
+
+#[test]
+fn filling_copying_and_reset_use_the_font_behind_the_name() {
+    let base = with_base_font("ABCDEF+Times-Bold");
+    let s = session(&base, None);
+    let open = || {
+        let mut edit = editing(&s);
+        edit.set_form_font("Usual");
+        let (key, field) = named(&edit, "person.name").remove(0);
+        (edit, key, field)
+    };
+    let bold = "Times New Roman Bold";
+    let (mut edit, key, field) = open();
+    assert_eq!(field.design.font, FormFont::Other("F7".into()));
+    assert_eq!(field.design.base_font.as_deref(), Some("ABCDEF+Times-Bold"));
+    // Typed into, as the viewer does it.
+    let font = form_font_name(&field.design, "Usual");
+    let value = "typed".to_owned();
+    edit.request_field(FieldOp::Set { key, value, font }, None);
+    assert_eq!(sent_fonts(&mut edit), [bold]);
+    // Copied.
+    let (mut edit, key, _) = open();
+    edit.form_select([key]);
+    assert!(edit.duplicate_form_fields(PAGE));
+    assert_eq!(sent_fonts(&mut edit), [bold]);
+    // Reset, which is given the typewriter font only.
+    let (mut edit, key, _) = open();
+    let value = "typed".to_owned();
+    let font = "Usual".to_owned();
+    edit.request_field(FieldOp::Set { key, value, font }, None);
+    let _ = sent_fonts(&mut edit);
+    edit.reset_form("Usual");
+    assert!(sent_fonts(&mut edit).iter().any(|f| f == bold));
+    // Another family picked in the properties: the old base font is gone.
+    let (edit, key, _) = open();
+    let all = named(&edit, "person.name");
+    let before = Props::of(&all[0].1);
+    let mut now = before.clone();
+    now.font = FormFont::Helvetica;
+    let changes = props_changes(&before, &now, &all[..1], &all, "Usual").unwrap();
+    let Some(Annot::Field(changed)) = &changes[0].after else {
+        panic!("not a field");
+    };
+    assert_eq!(changes[0].key, Some(key));
+    assert_eq!(changed.design.base_font, None);
+    assert_eq!(changed.font, "Usual");
+    // Pasted into another document: Helvetica, without the base font.
+    let (mut edit, key, _) = open();
+    edit.form_select([key]);
+    let clip = edit.copy_form_fields().unwrap();
+    assert!(edit.paste_form_fields(&clip, 0, PAGE, None, false));
+    assert_eq!(sent_fonts(&mut edit), ["Usual"]);
 }

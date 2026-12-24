@@ -435,16 +435,6 @@ fn look_numbers_and_the_font_of_a_redrawn_field() {
     let all = vec![(1, f)];
     let ok = apply(&all, |p| p.auto_size = true).unwrap();
     assert_eq!(after(&ok, 0).design.size, 0.0);
-    // The usual font for the other families.
-    assert_eq!(form_font_name(&FormFont::Helvetica, "Ubuntu"), "Ubuntu");
-    assert_eq!(
-        form_font_name(&FormFont::Times, "Ubuntu"),
-        "Times New Roman"
-    );
-    assert_eq!(
-        form_font_name(&FormFont::Other("Ab".into()), "Ubuntu"),
-        "Ubuntu"
-    );
 }
 
 #[test]

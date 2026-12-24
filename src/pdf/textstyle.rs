@@ -54,7 +54,7 @@ pub fn push_style(runs: &mut Vec<StyleRun>, index: usize, style: CharStyle) {
 }
 
 /// The name of a font without the prefix of a subset (`ABCDEF+Arial`).
-fn without_subset(name: &str) -> &str {
+pub(crate) fn without_subset(name: &str) -> &str {
     match name.split_once('+') {
         Some((prefix, rest))
             if prefix.len() == 6 && prefix.bytes().all(|b| b.is_ascii_uppercase()) =>

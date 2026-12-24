@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use super::field_props::form_font_name;
+use super::form_font::form_font_name;
 use super::{DocEdit, Phase};
 use crate::pdf::PageSize;
 use crate::pdf::annot::{Annot, Field, FieldKind};
@@ -286,9 +286,9 @@ impl DocEdit {
         }
     }
 
-    /// The font a field of this family is drawn with (see [`form_font_name`]).
-    pub fn form_font(&self, family: &FormFont) -> String {
-        form_font_name(family, &self.form.font)
+    /// The font a field of this design is drawn with (see [`form_font_name`]).
+    pub fn form_font(&self, design: &FieldDesign) -> String {
+        form_font_name(design, &self.form.font)
     }
 
     /// Every field of the document with the value last asked for, whatever may be done with it.
@@ -725,7 +725,7 @@ impl DocEdit {
     /// the picture can be drawn again, also for an empty value.
     fn design_change(&self, key: AnnotKey, mut field: Field) -> Change {
         if field.draws_text() && field.font.is_empty() {
-            field.font = self.form_font(&field.design.font);
+            field.font = self.form_font(&field.design);
         }
         Change {
             key: Some(key),

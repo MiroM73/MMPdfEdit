@@ -8,6 +8,7 @@
 
 use std::sync::Arc;
 
+use super::form_font::form_font_name;
 use crate::pdf::annot::{Annot, Choice, Field, FieldKind};
 use crate::pdf::edit::{AnnotKey, Change};
 use crate::pdf::field_design::{ButtonAction, FieldDesign, FormFont};
@@ -17,18 +18,6 @@ use crate::pdf::links::{UriKind, uri_kind};
 const MAX_NAME: usize = 200;
 /// The size shown when a font size is switched from *auto* to a number.
 pub const DEFAULT_SIZE: f32 = 12.0;
-
-/// The font a field's value is drawn with: `Times New Roman` and `Courier New` for those families
-/// (the program that sends the change falls back to the typewriter font when they are not
-/// installed), the typewriter font for the rest. The one place that decides it, for a new field and
-/// for filling it later.
-pub fn form_font_name(font: &FormFont, typewriter: &str) -> String {
-    match font {
-        FormFont::Times => "Times New Roman".to_owned(),
-        FormFont::Courier => "Courier New".to_owned(),
-        FormFont::Helvetica | FormFont::Other(_) => typewriter.to_owned(),
-    }
-}
 
 /// The mark of a check box or radio button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -464,6 +453,10 @@ fn designed(props: &Props, old: &FieldDesign) -> FieldDesign {
     design.read_only = props.read_only;
     design.align = props.align;
     design.font = props.font.clone();
+    if design.font != old.font {
+        // Another font was picked: the one behind the old name says nothing about it.
+        design.base_font = None;
+    }
     design.size = if props.auto_size { 0.0 } else { props.size };
     design.color = props.color;
     design.background = props.background;
@@ -762,7 +755,7 @@ fn change(key: AnnotKey, old: &Field, mut new: Field, typewriter: &str) -> Optio
         return None;
     }
     if new.draws_text() {
-        new.font = form_font_name(&new.design.font, typewriter);
+        new.font = form_font_name(&new.design, typewriter);
     }
     Some(Change {
         key: Some(key),

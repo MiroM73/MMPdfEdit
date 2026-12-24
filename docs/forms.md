@@ -13,7 +13,8 @@ for themselves):
   **Shift+Tab** go to the next / previous field (by page, top to bottom, left to right): a field that takes typing opens its editor, a check box or radio button gets a focus frame and **Space** (or Enter) toggles it. A
   multi-line field takes Enter as a new line and is accepted by a click elsewhere or Tab. A password field shows
   dots, a field with a length limit stops at it. Any characters work, also `č ť ľ ň`: the value is drawn with the
-  font of the Typewriter style bar (Comment → Typewriter; not the field's own font), embedded in the file.
+  font of the field where the program can (see *Which font draws a value* below), else with the font of the
+  Typewriter style bar (Comment → Typewriter); the font is embedded in the file.
 - **Check box / radio button:** click. Radio buttons of one field turn each other off; one that the file marks
   *no toggle to off* stays on.
 - **Combo box / list box:** click opens its choices. A list box that allows **several choices** keeps the menu open:
@@ -57,7 +58,7 @@ The **Form** tab has the commands (enabled when the document has form fields).
   program carry); when both exist the export value wins. A check box or radio group is **set** to the
   state of the file (not toggled). A text being typed into a field is accepted first. Import also works on a document that is not
   prepared for editing yet (the file is read first), and needs the permission to fill in forms. The text is drawn with
-  the font of the Typewriter style, like a typed value. Names with a dot in a partial name (`/T`) are ambiguous in the
+  the font a typed value gets (see *Which font draws a value*). Names with a dot in a partial name (`/T`) are ambiguous in the
   file formats: `a.b` is read as field `b` of group `a`. Fields with only hidden widgets cannot be filled.
 - **One copy per row (command line, #197):** `mmpdfedit form.pdf --convert fillform --form-data people.csv --output copies`
   fills the form once for every row of the CSV file (header row = field names) and writes `copies\form - 1.pdf`,
@@ -65,7 +66,7 @@ The **Form** tab has the commands (enabled when the document has form fields).
   same values are skipped); the names come from `--fill-name "{Surname} {n}"` (`{n}`, `{file}`, any column), `--flatten`
   draws the fields into the pages. Files that exist are never replaced (the run stops before it writes anything). The
   report names, per row, the fields that were skipped. The values are drawn with the first usual installed font, not with
-  the font chosen in Preferences. See [command-line.md](command-line.md).
+  the font chosen in Preferences and not with the font of each field. See [command-line.md](command-line.md).
 - **Reset form** sets every field that can be changed to its default value (`/DV` of the field, also inherited), or
   empty / off / nothing selected when it has none; password fields are cleared; read-only fields stay. One step of the history.
 - **Clear field** is in the **right-click menu** of a field: empties it, turns a check box or radio group off, selects nothing.
@@ -130,8 +131,18 @@ group **Edit Form** with a tool for each kind: **Text Field, Check Box, Radio Bu
   follows the choices by their export value. A new default value also fills the field when it was empty.
   With several fields selected only what they have in common is shown (look, required, read-only) and only what was
   changed is applied.
-- **Filling** a field made here works like any other (text drawn with the font of the Typewriter style, Times and
-  Courier as *Times New Roman* and *Courier New* when installed). A read-only field and a push button are not filled.
+- **Which font draws a value** (filling, copying, calculating, resetting, importing data and changing properties all
+  use the same rule; only installed fonts are used, never a font embedded in the document):
+  - Times and Courier fields: *Times New Roman* and *Courier New*.
+  - Helvetica fields (`/Helv`, also the fields made here by default): the font of the Typewriter style.
+  - A **font of the file** (another name in `/DA`): the program looks at the `/BaseFont` of that font in the form's
+    resources. The standard fonts Helvetica, Times and Courier (also Arial, Times New Roman and Courier New) become
+    *Arial*, *Times New Roman* and *Courier New* with their bold and italic; another font is used when one of the same
+    name is installed (the prefix of an embedded subset, `ABCDEF+`, does not count). Otherwise, and for symbol fonts,
+    the font of the Typewriter style is used.
+  - When the chosen font is not installed, or has no letter for a character of the value that the Typewriter font has,
+    the Typewriter font is used.
+- **Filling** a field made here works like any other. A read-only field and a push button are not filled.
   A **push button** clicked with the Hand or Select Text tool opens its web page (through the same checks and the
   same question as a link, *Preferences → Web links*) or resets the form; a tooltip shows when the pointer rests on it.
 - **When it is refused.** Nothing is created or changed in a document that is **signed or certified** (the signature
@@ -169,8 +180,8 @@ group **Edit Form** with a tool for each kind: **Text Field, Check Box, Radio Bu
   - **Copies are empty:** the value goes back to the default value, a check box or radio button is not checked, and
     what cannot be copied is left out (the action of a script on a button, a picture on a button, a value the program
     cannot show). A **font of the file** is kept when the copy stays in the document it was copied from (and the form
-    lists that font in its resources); otherwise it becomes Helvetica. The program itself draws such a field with the font
-    of the typewriter, as when it is filled (#211). If the engine refuses a copy, its
+    lists that font in its resources); otherwise it becomes Helvetica. The program draws such a field as when it is
+    filled (see *Which font draws a value*). If the engine refuses a copy, its
     message is shown.
 - **Tab order.** Tab goes through the fields of a page in the order the file gives them: the order of the widgets in the
   page's `/Annots`, when the page says `/Tabs /W` (or `/A`); a page without that, or with `/Tabs /S`, goes from top to

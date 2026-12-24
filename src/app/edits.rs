@@ -3,7 +3,7 @@
 
 use crate::app::typewriter::Fonts;
 use crate::app::*;
-use crate::editing::{Out, Phase, Style};
+use crate::editing::{Out, Phase, Style, cover_missing_letters};
 use crate::fonts::{self, FontEntry, Loaded};
 use crate::panes::CommentList;
 use crate::pdf::appearance::Font;
@@ -162,9 +162,13 @@ impl App {
             if !doc.edit.has_outbox() {
                 continue;
             }
-            let wanted = doc
+            let mut wanted = doc
                 .edit
                 .outbox_fonts(|name| replace(self.typing.list(), name));
+            // A field whose own font lacks a letter is drawn with the usual one (#211).
+            if !wanted.is_empty() {
+                wanted.extend(fallback.clone());
+            }
             let mut waits = unread && !wanted.is_empty();
             read |= waits;
             for name in &wanted {
@@ -187,7 +191,15 @@ impl App {
         }
         for (doc, out) in requests {
             let op = match out {
-                Out::Apply { changes } => {
+                Out::Apply { mut changes } => {
+                    if let Some(usual) = &fallback {
+                        cover_missing_letters(&mut changes, usual, |name| {
+                            match self.typing.font(ctx, name) {
+                                Loaded::Ready(font) => Some(font),
+                                _ => None,
+                            }
+                        });
+                    }
                     let mut fonts: Vec<Font> = Vec::new();
                     let names = changes.iter().filter_map(|c| c.after.as_ref()?.font());
                     for name in names.filter(|n| !n.is_empty()) {

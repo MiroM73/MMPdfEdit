@@ -7,7 +7,8 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::{DocEdit, Phase, Queued, with_calculations};
+use super::form_font::own_fonts;
+use super::{DocEdit, Phase, Queued, form_font_name, with_calculations};
 use crate::pdf::annot::{Access, Annot, Choice, Field, FieldKind};
 use crate::pdf::edit::{AnnotKey, Change, field_value_fits};
 use crate::pdf::form::OFF;
@@ -324,8 +325,12 @@ impl DocEdit {
             return;
         }
         let groups = self.groups();
-        let plan = plan_fill(&groups, &fill.data, &fill.font);
-        let changes = with_calculations(&groups, plan.changes, &|_| fill.font.clone());
+        let mut plan = plan_fill(&groups, &fill.data, &fill.font);
+        // Each field in its own font, as when it is typed into (#211).
+        own_fonts(&mut plan.changes, &fill.font);
+        let changes = with_calculations(&groups, plan.changes, &|field| {
+            form_font_name(&field.design, &fill.font)
+        });
         if !changes.is_empty() {
             self.change_group(changes);
         }
@@ -368,7 +373,10 @@ impl DocEdit {
                 changes.extend(more);
             }
         }
-        let changes = with_calculations(&groups, changes, &|_| font.to_owned());
+        own_fonts(&mut changes, font);
+        let changes = with_calculations(&groups, changes, &|field| {
+            form_font_name(&field.design, font)
+        });
         if !changes.is_empty() {
             self.change_group(changes);
         }
