@@ -180,7 +180,8 @@ HDC printing and page handles).
 - **Trying it:** in debug builds `MMPDFEDIT_ENGINE_FAULT=crash@2` / `hang@2` / `panic@2` fails when page 2 is drawn,
   `hang-open@name` never answers the opening of a file with `name` in its name, `hang-text@2` the text of page 2 (#206);
   `MMPDFEDIT_ENGINE=inprocess` (any build) runs PDFium in the program with one worker, as before #27.
-- **Tests** (`remote/tests.rs`): real processes; the helper is the test program running the ignored test `helper`.
+- **Tests** (`remote/tests.rs`): real processes; the helper is the test program running the ignored test `helper`. Every wait goes through
+  `wait_for`, `answer` or `start_call` / `result_of`, which fail with the name of the wait after 30 s (#228).
 
 ## Document view (issue #3)
 
@@ -785,6 +786,12 @@ Taken from RusTrace (`update.rs`, `http.rs`) with the window of MM PortLens (`ap
   `Config::update_when` = `start` (default) / `daily` / `never` (Preferences -> General, and in the window),
   `update_last_check`, `update_skipped`. The check at start is silent: the window opens only for a newer
   version that was not skipped, and the status bar shows a button with it. Help -> Check for Updates asks now.
+- **Requests** (`http::imp::send`, #229): WinHTTP in asynchronous mode for the updates and the time stamps, because only there a handle
+  may be closed while the server is waited for. The calling thread starts each operation and waits on a condition variable; the callback
+  `notify` only notes the result. About every 100 ms the wait asks `going`; its error closes the handle and is returned (`http::get` has
+  no such question yet: Cancel acts with the next block, #232). `Shared` holds all WinHTTP may touch after that (headers, body, read
+  buffer); WinHTTP has its own reference, given with the handle and taken back in `HANDLE_CLOSING`, the last callback. Handles are
+  used and closed only by the calling thread, and no lock is held during a WinHTTP call.
 - **Install:** the release needs `MMPdfEdit-v<version>-windows-x64.zip` and its `.zip.sha256`. Download with
   progress (cancellable, at most 200 MB), SHA-256 compared, unpacked by the built-in reader (CRC checked, no
   absolute paths or `..`). The running exe and the loaded `pdfium.dll` cannot be overwritten, only renamed,
@@ -2318,10 +2325,9 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
 - `signing::with_stamp` wraps the signer in `stamping_win::Stamping`, itself a `Signer`: it checks the address (before the PIN), signs, asks
   the server and accepts the token when nonce, imprint and SHA-256 fit and `timestamp_win::check` finds it right (a server Windows does
   not trust is accepted and reported). Every failure is `SignError::TimeStamp` and nothing is written; it is never left out silently.
-- `Stamping::ask` does the retries and looks at Cancel and the limit of 60 s before each attempt. Each attempt (`http::post_time_stamp`,
-  the only use of plain http; no redirect, cookies or log-on) runs on a detached thread that owns only the address and the request,
-  because a synchronous WinHTTP call cannot be interrupted while it waits (closing its handle from another thread is a race, says
-  Microsoft). A thread nobody waits for ends with the next piece of the answer or a time limit; a hostile server can hold it (#229).
+- `Stamping::ask` does the retries and looks at Cancel and the limit of 60 s before, between and during the attempts. An attempt is
+  `http::post_time_stamp`, the only use of plain http; no redirect, cookies or log-on. When it is given up, its connection is closed at
+  once, whatever the server does (#229, see *Requests* under Updates).
 - The token is added with `CMSG_CTRL_ADD_SIGNER_UNAUTH_ATTR`; `timestamp::message_parts` asserts that everything else is byte for byte the
   same. 16 KB more are reserved.
 - `sign.time_stamp` and `sign.time_stamp_url` never travel in a settings file: a foreign one could name a server.

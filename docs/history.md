@@ -408,6 +408,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
   Three rounds of independent review found a hole older than this work: a line end written as CR in a signed text could hide a changed page or comment, or a locked field that was filled in. Closed for everything that is compared, with the attacks kept as tests; the work of a check has one bound now (small hostile files took minutes).
 - 2026-12-24: **release v0.16.9**: batch M (#211, #215). New issue #230 (leftovers of the reviews). CI failed on a lint of the new Rust 1.101 in a file this release did not touch; corrected after the release.
 - 2026-12-24: **Status bar: lost signatures** (part of #230, decided by the owner): after a document was opened the file is searched in the background, and the status bar warns when it holds signatures the document does not list. Nothing is verified. Not released yet.
+- 2026-12-24: Batch N (parallel agents, one Opus and one Sonnet): #229, #228; new issue #232 (Cancel of a stalled update download).
+- 2026-12-24: **Time stamps: a cancelled request ends at once** (#229), also with a server that never lets go: WinHTTP runs in asynchronous mode, for the updates as well. The independent review found no fault. Checked with DigiCert, and in the running program with the update to v0.16.9 (cancelled, then installed); a proxy script that hangs was not tried.
+- 2026-12-24: Tests: every wait on a helper process has a limit and a name (#228).
 
 ## Open ideas
 

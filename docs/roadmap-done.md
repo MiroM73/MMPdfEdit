@@ -231,6 +231,8 @@ Found by the owner while reading (2026-12-19), done before the rest of phase 9. 
 | #213 | Tests: the helper `saved()` writes a cross-reference stream, not a plain table | done (v0.16.8) |
 | #211 | Forms: fields with a font of the file are drawn with the typewriter font | done (v0.16.9) |
 | #215 | Signatures: false alarms of the strict comparison, an encrypted file whose signatures disappear | done (v0.16.9) |
+| #228 | Tests: waits without a time limit in `src/pdf/remote/tests.rs` | done (v0.16.10) |
+| #229 | Time stamps: an abandoned request to a hostile server keeps running (asynchronous WinHTTP) | done (v0.16.10) |
 
 ## Questions discussed before the code (finished issues)
 1. **#87 follow-up – Rename of an edited document:** now refused for unsaved changes because the recovery copy holds the old path; is it worth updating the recovery header instead?
