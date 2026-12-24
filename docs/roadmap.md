@@ -63,23 +63,25 @@ for parts that exist on Windows only. Not in a batch yet; the order below is a p
 
 | Order | Issue | What | Approach | Advisor | Needs | Status |
 |-------|-------|------|----------|---------|-------|--------|
-| 1 | #216 | macOS: build, tests and CI | PDFium for every system pinned by hash; CI job on macOS; the tests with PDFium also on Linux | yes – processors, who tests | first, everything on macOS needs it | open |
+| 1 | #216 | macOS: build, tests and CI | PDFium for every system pinned by hash; CI job on macOS; the tests with PDFium also on Linux | yes – PDFium builds | first, everything on macOS needs it | open |
 | 2 | #129 | Linux: release archive with `libpdfium.so` | Linux job in the release workflow; what is missing is disabled with a hint | no | after the PDFium part of #216 | open |
 | 3 | #217 | Network access and the check for updates | one HTTPS client behind `http.rs`, proxy and certificates of the system | yes – which library | – | open |
 | 4 | #222 | Behaviour with the system: signing out, screen, motion, memory, reports | system calls behind the existing modules | yes – base of an edited file | – | open |
 | 5 | #221 | Work with files: clipboard, trash, default app, Open With, e-mail | freedesktop.org / D-Bus / portal; `NSWorkspace`, `NSPasteboard` | no | – | open |
-| 6 | #220 | macOS: keyboard, menu bar, opening files from the Finder | menu from the command registry; open event of the system | yes – what winit offers | #216 | open |
-| 7 | #218 | Linux: packages and updating | AppImage first, then `.deb` / Flatpak | yes – formats | #129, #217 | open |
-| 8 | #219 | macOS: application bundle, signing and updating | `.app` in a `.dmg`, Developer ID, notarisation | yes – paid Apple account | #216, #217 | open |
-| 9 | #223 | Printing | CUPS on both systems, a PDF of the chosen sheets | yes – how much without a driver window | – | open |
-| 10 | #22 | OCR: Tesseract engine | second `OcrEngine`, a process of its own; on macOS compare with the Vision framework | yes – distribution | – | open |
-| 11 | #224 | Checking signatures | CMS and certificate chains without crypt32, the same rules | **yes – security**, independent review | – | open |
-| 12 | #225 | Signing documents | Keychain; `.p12` files and PKCS#11 on Linux | **yes – security**, independent review | #224 | open |
-| 13 | #226 | Scanning | SANE and ImageCaptureCore, or eSCL for both | yes – which way | a scanner to test | open |
-| 14 | #227 | Tool windows for screen readers | accesskit for further windows (AT-SPI, NSAccessibility) | no | – | open |
+| 6 | #218 | Linux: packages and updating | AppImage first, then `.deb` / Flatpak | yes – formats | #129, #217 | open |
+| 7 | #223 | Printing | CUPS on both systems, a PDF of the chosen sheets | yes – how much without a driver window | – | open |
+| 8 | #22 | OCR: Tesseract engine | second `OcrEngine`, a process of its own; on macOS compare with the Vision framework | yes – distribution | – | open |
+| 9 | #224 | Checking signatures | CMS and certificate chains without crypt32, the same rules | **yes – security**, independent review | – | open |
+| 10 | #225 | Signing documents | Keychain; `.p12` files and PKCS#11 on Linux | **yes – security**, independent review | #224 | open |
+| 11 | #226 | Scanning | SANE and ImageCaptureCore, or eSCL for both | yes – which way | a scanner to test | open |
+| 12 | #227 | Tool windows for screen readers | accesskit for further windows (AT-SPI, NSAccessibility) | no | – | open |
+| 13 | #220 | macOS: keyboard, menu bar, opening files from the Finder | menu from the command registry; open event of the system | yes – what winit offers | #216 | open |
+| 14 | #219 | macOS: application bundle, signing and updating | `.app` in a `.dmg`, ad-hoc signature, no notarisation | no | #216, #217 | open |
 
-- To decide by the owner: a Mac for checking the running program (CI only builds and tests), Intel Macs or Apple silicon only,
-  the paid Apple Developer membership (#219), which Linux desktops are supported.
+- Decided by the owner (2026-12-24): no Mac is at hand, Apple silicon only, no paid Apple membership (the user allows the program by hand
+  at the first start).
+- Proposed by Claude: Linux first; macOS is built and tested in CI only and offered as a preview until somebody has tried it.
+  Linux systems (x86-64): Ubuntu LTS is the main one, Linux Mint and Fedora are checked too, Debian and KDE without a promise.
 - Windows only by their nature, so not here: #128 (setup) and #214 (winget).
 
 ## Small follow-ups (outside the phases)
