@@ -39,10 +39,13 @@ The files, dependencies and traps of every issue are in its section *Checked aga
 | H | #186 Sign: encrypted documents | #208 Sanitize: moves and clip paths | #55 Find: regular expressions | done (v0.16.6) |
 | I | #173 A + B: signed version, comparison | #173 C: signed attributes | #128 installer (and #212) | done (v0.16.7) |
 | J | #173 D: time stamps | #78 Acrobat formats and calculations | #210 test that hangs, then #213 test helper | done (v0.16.8) |
+| M | #215 false alarms of the strict comparison | #211 forms: font of the file | – | open |
+| N | #229 asynchronous request for a time stamp | #228 tests: waits without a limit | – | open |
 | K | #130 several windows, step by step | – | – | open |
 | L | #214 publish in winget (and Scoop) | – | – | open, when all other batches are done (owner, 2026-12-24) |
 
-- Workers run on Sonnet; #188, #186, #173 and #130 on Opus. These and #208 get an independent review.
+- The batches run in the order of the table: M and N (added 2026-12-24) before K, because #130 needs an empty list, and L last. K and L keep their letters.
+- Workers run on Sonnet; #188, #186, #173, #215, #229 and #130 on Opus. These and #208 get an independent review.
 - After each batch: merge, tests, a check in the running program, push and a release.
 - #130 touches most of `src/app/`, so nothing else runs next to it.
 - Phase 15 (Linux and macOS) has no batches yet. Not planned: #82 (needs a scanner with a feeder).
@@ -90,10 +93,10 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 
 | Issue | What | Status |
 |-------|------|--------|
-| #211 | Forms: fields with a font of the file are drawn with the typewriter font | open |
-| #215 | Signatures: false alarms of the strict comparison, an encrypted file whose signatures disappear | open |
-| #229 | Time stamps: an abandoned request to a hostile server keeps running (asynchronous WinHTTP) | open |
-| #228 | Tests: waits without a time limit in `src/pdf/remote/tests.rs` | open |
+| #211 | Forms: fields with a font of the file are drawn with the typewriter font | open (batch M) |
+| #215 | Signatures: false alarms of the strict comparison, an encrypted file whose signatures disappear | open (batch M) |
+| #229 | Time stamps: an abandoned request to a hostile server keeps running (asynchronous WinHTTP) | open (batch N) |
+| #228 | Tests: waits without a time limit in `src/pdf/remote/tests.rs` | open (batch N) |
 
 ## Later / ideas
 Issues put aside:
