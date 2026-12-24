@@ -119,8 +119,9 @@ impl Stamping<'_> {
 }
 
 /// One request on a thread of its own, because WinHTTP cannot be asked to stop while it waits for a
-/// server. When `going` ends, the thread is left alone: it has only the address and the request, sends
-/// nothing more, and ends with the next bytes of the server or by the time limits of the request.
+/// server (closing its handle from here is a race, says Microsoft). When `going` ends, the thread is left
+/// alone: it has only the address and the request and sends nothing more. It ends with the next piece
+/// of the answer or by a time limit; a hostile server that never completes a piece can hold it (#229).
 fn attempt(
     url: &str,
     request: &[u8],

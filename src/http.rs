@@ -514,6 +514,10 @@ mod imp {
             if call.body.is_some() {
                 only_the_request(request.0)?;
             }
+            // (Finding the proxy may have taken a while.)
+            if !progress(0, None) {
+                return Err(HttpError::Other("cancelled".into()));
+            }
             check(
                 WinHttpSendRequest(
                     request.0,

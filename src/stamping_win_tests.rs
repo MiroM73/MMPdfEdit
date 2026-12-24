@@ -388,6 +388,15 @@ fn a_cancelled_signing_ends_before_and_after_the_request() {
     });
 }
 
+/// A request that is not wanted any more when it is about to be sent does not reach the server.
+#[test]
+fn an_unwanted_request_is_not_sent() {
+    let http = serve(Server::new, good);
+    let failed = http::post_time_stamp(&http.url, b"x", || false).unwrap_err();
+    assert_eq!(failed, HttpError::Other("cancelled".into()));
+    assert!(http.heads.try_recv().is_err(), "the server was asked");
+}
+
 /// The connection ends before the answer does.
 #[test]
 fn a_broken_connection_is_an_error() {
