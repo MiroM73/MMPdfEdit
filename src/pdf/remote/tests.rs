@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::time::Instant;
 
 use super::*;
 use crate::pdf::backend::Backend;
@@ -458,6 +459,7 @@ fn a_closing_document_starts_nothing() {
 #[test]
 fn an_abort_overtakes_the_end_of_a_job() {
     use crate::pdf::mock::MockBackend;
+    const LIMIT: Duration = Duration::from_secs(10);
     let (open_gate, gate) = std::sync::mpsc::channel();
     let (entered, is_in) = std::sync::mpsc::channel();
     let first = MockBackend {
@@ -472,7 +474,6 @@ fn an_abort_overtakes_the_end_of_a_job() {
         || {},
         None,
     );
-    let doc = service.open("a.pdf".into(), None);
     let settings = PrintSettings {
         printer: "mock".into(),
         devmode: Vec::new(),
@@ -482,16 +483,36 @@ fn an_abort_overtakes_the_end_of_a_job() {
         job_name: String::new(),
         output: None,
     };
+    // Every wait has a limit: a fault fails the test and says where, instead of hanging the run.
+    let answer = |service: &PdfService, which: &str, wanted: fn(&Response) -> bool| {
+        let deadline = Instant::now() + LIMIT;
+        while !service.poll().is_some_and(|r| wanted(&r)) {
+            assert!(Instant::now() < deadline, "no {which} within {LIMIT:?}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    // Only the lane that will get the document exists until the open, and it says `Ready` once it
+    // has its engine: the gate is in that one, not in the lane started in reserve (#210).
+    answer(&service, "Ready", |r| matches!(r, Response::Ready { .. }));
+    let doc = service.open("a.pdf".into(), None);
     service.print_start(3, doc, settings);
-    while !matches!(service.recv().unwrap(), Response::PrintStarted { .. }) {}
+    answer(&service, "PrintStarted", |r| {
+        matches!(r, Response::PrintStarted { .. })
+    });
     let _token = service.render(spec(doc, 0), Priority::High);
-    is_in.recv().unwrap();
+    is_in
+        .recv_timeout(LIMIT)
+        .expect("the render did not enter the gate of the mock");
     service.print_end(3);
     service.print_abort(3);
     open_gate.send(()).unwrap();
-    while !matches!(service.recv().unwrap(), Response::PrintFinished { .. }) {}
+    answer(&service, "PrintFinished", |r| {
+        matches!(r, Response::PrintFinished { .. })
+    });
     service.release(doc);
-    while !matches!(service.recv().unwrap(), Response::Released { .. }) {}
+    answer(&service, "Released", |r| {
+        matches!(r, Response::Released { .. })
+    });
     assert_eq!(*prints.lock().unwrap(), ["start", "abort"]);
 }
 
