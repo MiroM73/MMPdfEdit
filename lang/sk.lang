@@ -1319,6 +1319,8 @@ create_pdf.err.build = PDF sa nepodarilo vytvoriť: {error}
 
 status.signed_short = Podpísané
 status.signed = Dokument obsahuje digitálne podpisy. Kliknutím ich skontroluješ (Ochrana → Podpisy…). Pri otvorení súboru sa nič neoveruje.
+status.lost_short = ⚠ Stratené podpisy
+status.lost = V súbore sú podpisy alebo časové pečiatky, ktoré dokument už neuvádza ({count}). Mohol ich zámerne odstrániť program, alebo niekto dokument po podpise zmenil. Kliknutím zistíš viac (Ochrana → Podpisy…).
 protect.signatures = Podpisy…
 signatures.none = Dokument nemá žiadne digitálne podpisy.
 signatures.lost = ⚠ V súbore sú podpisy alebo časové pečiatky, ktoré dokument už neuvádza ({count}). Mohol ich zámerne odstrániť program, alebo niekto dokument po podpise zmenil. Neboli skontrolované.

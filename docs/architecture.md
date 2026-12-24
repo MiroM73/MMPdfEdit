@@ -2132,6 +2132,10 @@ For the user, with the entries of the file: `docs/measure.md`.
 - **Opening** only counts them (PDFium, asked only for documents with a form because it visits every object):
   `DocInfo::signature_fields` are all signature fields (the command and the window), `DocInfo::signatures` those with a
   `/Contents` (#199). For the latter the status bar shows *Signed*, without a tick: nothing is verified yet.
+- **Lost signatures after opening** (#230): `app/lost_signatures.rs` starts `siglost::in_file` on a thread of its own for every document that
+  was opened. It reads the file in pieces of 1 MB and looks for `/ByteRange`; only a file with that word is read into memory, and only
+  one with a signed gap (`signature_raw.rs`) is parsed. The status bar warns when `DocView::lost_signatures` is not 0. When the parser
+  cannot read the file, it warns only if PDFium lists no signature either (`Lost::told`).
 - **The check** (`dialogs/signatures.rs` → `sigverify::verify_file`) runs on a thread of its own on the file on disk, with the
   password from `PdfService::source_of`; not a job of the PDF worker.
 - **Parsing** (`pdf/signature.rs`, pure): signature fields (inherited `/FT`, depth and cycle bounds) and `/Perms`. `/ByteRange`

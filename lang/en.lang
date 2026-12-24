@@ -1319,6 +1319,8 @@ create_pdf.err.build = The PDF could not be made: {error}
 
 status.signed_short = Signed
 status.signed = This document contains digital signatures. Click to check them (Protect → Signatures…). Nothing is verified when a file is opened.
+status.lost_short = ⚠ Signatures lost
+status.lost = The file holds signatures or time stamps that the document does not list any more ({count}). A program may have removed them on purpose, or somebody changed the document after it was signed. Click for more (Protect → Signatures…).
 protect.signatures = Signatures…
 signatures.none = This document has no digital signatures.
 signatures.lost = ⚠ The file holds signatures or time stamps that the document does not list any more ({count}). A program may have removed them on purpose, or somebody changed the document after it was signed. They were not checked.

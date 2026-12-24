@@ -157,7 +157,11 @@ impl App {
                 Response::Snapshot { doc, result } => self.snapshot_received(ctx, doc, result),
                 Response::Opened { doc, path, result } => {
                     if !self.folder_opened(doc, &result) {
+                        let opened = result.is_ok();
                         self.document_opened(doc, path, result);
+                        if opened {
+                            self.look_for_lost_signatures(ctx, doc);
+                        }
                         self.apply_pending_hit();
                     }
                 }

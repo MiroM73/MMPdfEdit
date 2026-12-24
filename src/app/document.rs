@@ -71,6 +71,8 @@ pub(in crate::app) struct DocView {
     pub xfa: bool,
     /// How many signature fields hold a signature (#109, #199): the status bar says "Signed" for these.
     pub signatures: usize,
+    /// Signatures the file holds and the document does not list any more (#230), once that was looked for.
+    pub lost_signatures: usize,
     /// The permissions of the file forbid printing / copying (#81).
     pub print_denied: bool,
     pub copy_denied: bool,
@@ -372,6 +374,7 @@ impl DocView {
             scripts: false,
             xfa: false,
             signatures: 0,
+            lost_signatures: 0,
             print_denied: false,
             copy_denied: false,
             rights: crate::pdf::Rights::ALL,

@@ -7,6 +7,10 @@ with at least one signature that holds a value shows *Signed* in the status bar 
 click opens the same window, which also lists empty fields as *Not signed*. *Signed* only says that there is
 a signature: nothing is verified when a file is opened.
 
+When the file holds signatures the document does not list any more, the status bar warns with *⚠ Signatures lost* shortly after
+the document was opened (issue #230); the tip says how many, and a click opens the window. What that means is told below. This is
+only a search for the signed parts, not a check.
+
 | Result | Meaning |
 |--------|---------|
 | **Valid** | intact, covers the **whole file**, and Windows trusts the certificate of the signer |

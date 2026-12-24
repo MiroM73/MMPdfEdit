@@ -84,6 +84,7 @@ mod shellfile;
 mod shortcuts;
 mod sigattrs;
 mod sigchain;
+mod siglost;
 #[cfg(windows)]
 mod sign_win;
 mod signedversion;

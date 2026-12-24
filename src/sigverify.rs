@@ -12,7 +12,6 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::cell::OnceCell;
-use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -410,8 +409,7 @@ pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, Veri
         revision: None,
         work: Work::default(),
     };
-    let listed: HashSet<_> = scan.entries.iter().filter_map(|e| e.gap).collect();
-    let lost = gaps.iter().filter(|gap| !listed.contains(gap)).count();
+    let lost = crate::siglost::count(&gaps, &scan.entries);
     let signatures = scan
         .entries
         .iter()

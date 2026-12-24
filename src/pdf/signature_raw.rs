@@ -9,7 +9,7 @@ use lopdf::Object;
 
 use super::signature::{Locate, locate};
 
-const KEY: &[u8] = b"/ByteRange";
+pub const KEY: &[u8] = b"/ByteRange";
 /// More gaps than this are not looked at (each one takes up to twice `AROUND` bytes), the first ones of
 /// the file count.
 const MAX_GAPS: usize = 1000;

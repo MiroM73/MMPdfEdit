@@ -80,6 +80,23 @@ impl App {
             }
             ui.separator();
         }
+        // Signatures the document has lost (#230).
+        let lost = self.doc().map_or(0, |d| d.lost_signatures);
+        if lost > 0 {
+            let text = egui::RichText::new(t!("status.lost_short"));
+            let warning = ui
+                .add(
+                    egui::Label::new(text.color(ui.visuals().warn_fg_color))
+                        .truncate()
+                        .sense(egui::Sense::click()),
+                )
+                .on_hover_text(t!("status.lost", count = lost))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if warning.clicked() {
+                self.open_signatures_dialog();
+            }
+            ui.separator();
+        }
         let message = self.status_info.as_ref().map(|(s, _)| s.as_str());
         let warning = self.elevated.then(|| t!("warn.elevated"));
         // A message and the warning that do not fit side by side: the warning becomes an icon.

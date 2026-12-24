@@ -27,6 +27,7 @@ mod fullscreen;
 mod link_urls;
 mod links;
 mod lock_text;
+mod lost_signatures;
 mod loupe;
 mod markup;
 mod native_window;
@@ -264,6 +265,8 @@ pub struct App {
     share: share::ShareState,
     /// A signed version on its way to its tab (#173).
     cutting: Option<signed_tab::Cutting>,
+    /// The searches for signatures documents do not list any more (#230).
+    lost_signatures: lost_signatures::LostSignatures,
     /// Replace Pages on its way (#103); Duplicate Pages is a page operation of its own (#143).
     page_copy: page_copy::PageCopyState,
     replace_win: native_window::ToolWindow,
@@ -443,6 +446,7 @@ impl App {
             saving: Default::default(),
             share: share::ShareState::new(&cc.egui_ctx),
             cutting: None,
+            lost_signatures: Default::default(),
             recovery: Default::default(),
             recovery_win: native_window::ToolWindow::new("recovery"),
             unsaved_win: native_window::ToolWindow::new("unsaved"),
@@ -740,6 +744,7 @@ impl eframe::App for App {
         self.split_window(&ctx);
         self.signatures_window(&ctx);
         self.signed_version_frame();
+        self.lost_signatures_frame();
         self.sign_window(&ctx);
         self.merge_window(&ctx);
         self.replace_window(&ctx);

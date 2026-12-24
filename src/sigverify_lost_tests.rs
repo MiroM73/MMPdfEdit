@@ -1,7 +1,10 @@
 //! Signatures whose bytes are in a file that does not list them any more (#215).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::*;
 use crate::pdf::signature::tests::{Builder, Opts, base};
+use crate::siglost::Lost;
 
 /// Appends a revision with this trailer (its `/Prev` and `/Size` are added) to a file with a
 /// classic table.
@@ -28,15 +31,29 @@ fn encrypted_sample() -> Vec<u8> {
     std::fs::read(path).unwrap()
 }
 
+fn found_on_opening(data: &[u8]) -> Option<Lost> {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = format!("mmpdfedit-lost-{}-{number}.pdf", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    std::fs::write(&path, data).unwrap();
+    let found = crate::siglost::in_file(&path, None);
+    std::fs::remove_file(&path).unwrap();
+    found
+}
+
 /// How many signatures the check lists, and how many it says are only in the bytes.
 fn listed_and_lost(data: &[u8]) -> (usize, usize) {
-    match verify_bytes(data, None) {
-        Ok(report) => (report.signatures.len(), report.lost),
+    let (listed, lost) = match verify_bytes(data, None) {
+        Ok(report) => (report.signatures.len(), Lost::Count(report.lost)),
         Err(VerifyError::WrongPassword { held } | VerifyError::Unreadable { held, .. }) => {
-            (0, held)
+            (0, Lost::Unknown(held))
         }
         Err(e) => panic!("{e:?}"),
-    }
+    };
+    // The search after opening (#230) says the same.
+    assert_eq!(found_on_opening(data), Some(lost));
+    (listed, lost.told(listed))
 }
 
 #[test]
