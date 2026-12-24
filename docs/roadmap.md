@@ -41,11 +41,12 @@ The files, dependencies and traps of every issue are in its section *Checked aga
 | J | #173 D: time stamps | #78 Acrobat formats and calculations | #210 test that hangs, then #213 test helper | done (v0.16.8) |
 | M | #215 false alarms of the strict comparison | #211 forms: font of the file | – | done (v0.16.9) |
 | N | #229 asynchronous request for a time stamp | #228 tests: waits without a limit | – | done (v0.16.10) |
+| O | #230 signatures: leftovers of the reviews | #232 updates: Cancel of a stalled download | – | open |
 | K | #130 several windows, step by step | – | – | open |
 | L | #214 publish in winget (and Scoop) | – | – | open, when all other batches are done (owner, 2026-12-24) |
 
-- The batches run in the order of the table: M and N (added 2026-12-24) before K, because #130 needs an empty list, and L last. K and L keep their letters.
-- Workers run on Sonnet; #188, #186, #173, #215, #229 and #130 on Opus. These and #208 get an independent review.
+- The batches run in the order of the table: M, N and O (added 2026-12-24) before K, because #130 needs an empty list, and L last. K and L keep their letters.
+- Workers run on Sonnet; #188, #186, #173, #215, #229, #230 and #130 on Opus. These and #208 get an independent review.
 - After each batch: merge, tests, a check in the running program, push and a release.
 - #130 touches most of `src/app/`, so nothing else runs next to it.
 - Phase 15 (Linux and macOS) has no batches yet. Not planned: #82 (needs a scanner with a feeder).
@@ -93,8 +94,8 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 
 | Issue | What | Status |
 |-------|------|--------|
-| #230 | Signatures: leftovers of the reviews of #215 (lock names in encrypted files, spellings of a value, worst case) | open, not in a batch yet |
-| #232 | Updates: Cancel waits up to 30 s when the download stalls; an offline test of a GET | open, not in a batch yet |
+| #230 | Signatures: leftovers of the reviews of #215 (lock names in encrypted files, spellings of a value, worst case) | open (batch O) |
+| #232 | Updates: Cancel waits up to 30 s when the download stalls; an offline test of a GET | open (batch O) |
 
 ## Later / ideas
 Issues put aside:
