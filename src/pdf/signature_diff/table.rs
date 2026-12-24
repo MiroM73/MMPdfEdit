@@ -22,7 +22,7 @@ const MAX_CONTENT: usize = lopdf::DEFAULT_MAX_DECOMPRESSED_SIZE;
 
 /// The entries of all sections together; sections that lie in one another could hold more than the
 /// file has bytes.
-const MAX_ENTRIES: usize = 10_000_000;
+const MAX_ENTRIES: usize = 4_000_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Entry {
@@ -218,7 +218,7 @@ fn stream(lexer: &mut Lexer) -> Plain<Section> {
         next = pair[0] + pair[1];
         total += pair[1];
     }
-    if total == 0 {
+    if total == 0 || total > MAX_ENTRIES {
         return Err(ODD);
     }
     let data = unpacked(dictionary, data, Some((width, total)))?;
@@ -253,6 +253,14 @@ fn stream(lexer: &mut Lexer) -> Plain<Section> {
     Ok(section)
 }
 
+/// `/FlateDecode` or `[/FlateDecode]`.
+fn is_flate(filter: &Value) -> bool {
+    match filter {
+        Value::Array(items) => matches!(&items[..], [one] if one.is_name(b"FlateDecode")),
+        one => one.is_name(b"FlateDecode"),
+    }
+}
+
 /// The content of a cross-reference stream (`rows`: the width and the number of its entries) or of an
 /// object stream: not packed, or by Flate, with the usual predictors.
 pub(super) fn unpacked(
@@ -261,25 +269,25 @@ pub(super) fn unpacked(
     rows: Option<(usize, usize)>,
 ) -> Plain<Vec<u8>> {
     const PACKED: &str = "a stream of the structure is packed in an unusual way";
-    let filter = match dictionary.get(b"Filter") {
-        Some(Value::Array(items)) if items.len() <= 1 => items.first(),
-        Some(Value::Array(_)) => return Err(PACKED),
-        other => other,
-    };
-    let parms = match dictionary.get(b"DecodeParms") {
-        Some(Value::Array(items)) if items.len() <= 1 => items.first(),
-        Some(Value::Array(_)) => return Err(PACKED),
-        other => other,
-    };
     if dictionary.get(b"F").is_some() || dictionary.get(b"DP").is_some() {
         return Err(PACKED);
     }
-    let Some(filter) = filter else {
-        return Ok(data.to_vec());
+    // Both as they are or both as a list of one. PDFium leaves the parameters out when one is a list
+    // and the other is not, and follows a reference; lopdf does it the other way round.
+    let parms = match (dictionary.get(b"Filter"), dictionary.get(b"DecodeParms")) {
+        (None, None) => return Ok(data.to_vec()),
+        (Some(filter), None) if is_flate(filter) => None,
+        (Some(filter @ Value::Name(_)), Some(parms @ Value::Dictionary(_))) if is_flate(filter) => {
+            Some(parms)
+        }
+        (Some(filter @ Value::Array(_)), Some(Value::Array(parms))) if is_flate(filter) => {
+            match &parms[..] {
+                [parms @ Value::Dictionary(_)] => Some(parms),
+                _ => return Err(PACKED),
+            }
+        }
+        _ => return Err(PACKED),
     };
-    if !filter.is_name(b"FlateDecode") {
-        return Err(PACKED);
-    }
     let parm = |key: &[u8], usual: usize| match parms.and_then(|p| p.get(key)) {
         None => Ok(usual),
         Some(value) => value.whole().ok_or(PACKED),

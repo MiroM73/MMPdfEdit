@@ -2174,7 +2174,7 @@ For the user, with the entries of the file: `docs/measure.md`.
   whitelist lexer independent of lopdf: every byte after the signed part, all objects the table names and the signed objects that were
   replaced must be plain. `table.rs` works out the cross-reference table as PDFium (chromium/8193) makes it and compares it with
   lopdf's; whatever makes PDFium rebuild it ends there. **Check both files when PDFium is updated.**
-- Bounds that end in *not examined*: 16 MB of field names (inherited ones count each time), 100,000 fields, 10 million table entries,
+- Bounds that end in *not examined*: 16 MB of field names (inherited ones count each time), 100,000 fields, 4 million table entries,
   1 million objects over the revisions read. The field tree is built once per document (`DocumentLocks::tree`). A widget only a page
   lists, below a field that does not name it, makes every lock unclear.
 - Known limit: visible overlays (a new signature or comment over the page) are listed, not judged. `Valid` does not depend on the comparison.

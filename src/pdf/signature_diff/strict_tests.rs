@@ -340,6 +340,101 @@ fn a_cross_reference_stream_is_read_as_it_is_written() {
     text("/Info 10 0 R", "/XRefStm 100");
 }
 
+/// PDFium and lopdf disagree about parameters that are a list while the filter is not, or the other
+/// way round, and about references (fourth review of #173): rows with or without a predictor.
+#[test]
+fn a_filter_and_its_parameters_have_one_shape() {
+    use std::io::Write;
+    let zip = |data: &[u8]| {
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+        z.write_all(data).unwrap();
+        z.finish().unwrap()
+    };
+    let base = packed_base(&[(30, "<</Predictor 12/Columns 7>>")], &[]);
+    let tail = String::from_utf8_lossy(&base[base.len() - 40..]).into_owned();
+    let prev = tail.split_whitespace().rev().nth(1).unwrap().to_owned();
+    let update = |predicted: bool, how: &str| {
+        let mut data = base.clone();
+        let place = data.len() as u32;
+        data.extend(format!("9 0 obj\n{}\nendobj\n", field("/V(new)")).bytes());
+        let start = data.len() as u32;
+        let mut rows = Vec::new();
+        for at in [place, start] {
+            // (The type of the row filter: none.)
+            rows.extend(predicted.then_some(0));
+            rows.push(1);
+            rows.extend(at.to_be_bytes());
+            rows.extend([0, 0]);
+        }
+        let rows = zip(&rows);
+        let head = format!(
+            "91 0 obj\n<</Type/XRef/W[1 4 2]/Index[9 1 91 1]/Size 100/Root 1 0 R/Info 10 0 R\
+             /Prev {prev}{how}/Length {}>>\nstream\n",
+            rows.len()
+        );
+        data.extend(head.bytes());
+        data.extend(rows);
+        data.extend(format!("\nendstream\nendobj\nstartxref\n{start}\n%%EOF\n").bytes());
+        data
+    };
+    let parms = "<</Predictor 12/Columns 7>>";
+    for (predicted, plain) in [
+        (false, "/Filter/FlateDecode".to_owned()),
+        (false, "/Filter[/FlateDecode]".to_owned()),
+        (true, format!("/Filter/FlateDecode/DecodeParms{parms}")),
+        (true, format!("/Filter[/FlateDecode]/DecodeParms[{parms}]")),
+    ] {
+        allowed_as(&update(predicted, &plain), &[FormFill]);
+    }
+    for odd in [
+        format!("/Filter[/FlateDecode]/DecodeParms{parms}"),
+        format!("/Filter/FlateDecode/DecodeParms[{parms}]"),
+    ] {
+        assert_eq!(
+            report(&update(true, &odd)).later,
+            Later::NotExamined,
+            "{odd}"
+        );
+    }
+
+    // The same function unpacks the object streams.
+    let unpacked = |how: &str| {
+        let text = format!("<<{how}>>");
+        let dictionary = Lexer::new(text.as_bytes(), 0, false).value().unwrap();
+        super::table::unpacked(&dictionary, &zip(b"abc"), None)
+    };
+    for plain in [
+        "/Filter/FlateDecode",
+        "/Filter[/FlateDecode]",
+        "/Filter/FlateDecode/DecodeParms<<>>",
+        "/Filter[/FlateDecode]/DecodeParms[<</Predictor 1>>]",
+    ] {
+        assert_eq!(unpacked(plain).as_deref(), Ok(&b"abc"[..]), "{plain}");
+    }
+    for odd in [
+        "/Filter/FlateDecode/DecodeParms 30 0 R",
+        "/Filter[/FlateDecode]/DecodeParms[30 0 R]",
+        "/Filter[/FlateDecode]/DecodeParms 30 0 R",
+        "/Filter/FlateDecode/DecodeParms<</Predictor 30 0 R>>",
+        "/Filter/FlateDecode/DecodeParms<</Predictor 12/Columns 7>>",
+        "/Filter/FlateDecode/DecodeParms null",
+        "/Filter[/FlateDecode]/DecodeParms[null]",
+        "/Filter[/FlateDecode]/DecodeParms[]",
+        "/Filter[/FlateDecode]/DecodeParms[<<>><<>>]",
+        "/Filter[/FlateDecode/FlateDecode]",
+        "/Filter[[/FlateDecode]]",
+        "/Filter[]",
+        "/Filter null",
+        "/Filter 30 0 R",
+        "/Filter/Fl",
+        "/DecodeParms<<>>",
+        "/Filter/FlateDecode/DP<<>>",
+        "/Filter/FlateDecode/F(a)",
+    ] {
+        assert!(unpacked(odd).is_err(), "{odd}");
+    }
+}
+
 // --- the bytes between the objects ----------------------------------------------------------------
 
 /// The base with a second page object that is not named, and an update that fills the field in.
