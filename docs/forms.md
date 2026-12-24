@@ -221,8 +221,11 @@ does itself what they ask for. A script counts only when it is **exactly one suc
   read-only is still calculated; one that is not can be typed over, until a source changes again.
 - **When a field is not calculated** it keeps its value, and so does every field that depends on it: it is not a text
   field, one of its format, keystroke, validate or calculate scripts is not recognised, it is not in the calculation
-  order, a signature locks it, the permissions forbid filling, a source name finds no field, or the result does not
-  fit (the length limit).
+  order, a signature locks it, the permissions forbid filling, a source name finds no field, a source (or a field of a
+  named group) is one the program does not list (hidden, without a widget, on no page, unreadable) or whose value it
+  cannot read, or the result does not fit (the length limit). Push buttons and signature fields of a group have no
+  value and do not stop it. `--convert fillform` calculates nothing when no font is installed (a copy that fills only
+  check boxes is still made).
 - **The file.** The scripts and the calculation order are never changed, so Acrobat goes on running them. A new field
   or a copy of a field made here has none.
 - **The notice.** The status bar shows **⚠ Scripts are not run** only when the form has something the program does not

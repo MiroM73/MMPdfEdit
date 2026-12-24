@@ -466,3 +466,155 @@ fn write_the_sample_form() {
     std::fs::write(&path, saved(doc)).unwrap();
     println!("{}", path.display());
 }
+
+/// What the field below the node `sum` next to `sum.a` is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Other {
+    Shown,
+    Hidden,
+    NoWidget,
+    NoPage,
+    NoKind,
+    Foreign,
+    Button,
+    Signature,
+}
+
+/// `sum.a`, `sum.b` as `other` says, a check box, `total` = SUM of `names` and `grand` of `total`.
+fn tree(other: Other, names: &str) -> Vec<u8> {
+    let mut doc = document(1, 0);
+    let mut shown: Vec<Object> = Vec::new();
+    let boxed = |y: i64| -> Vec<Object> { vec![100.into(), y.into(), 200.into(), (y + 20).into()] };
+    let sum = doc.new_object_id();
+    let a = doc.add_object(dictionary! {
+        "Subtype" => "Widget", "Parent" => sum, "FT" => "Tx",
+        "T" => Object::string_literal("a"), "Rect" => boxed(150),
+    });
+    shown.push(a.into());
+    let mut b = dictionary! {
+        "Subtype" => "Widget", "Parent" => sum, "FT" => "Tx",
+        "T" => Object::string_literal("b"), "Rect" => boxed(125),
+    };
+    match other {
+        Other::Hidden => b.set("F", 2),
+        Other::NoWidget => {
+            b.remove(b"Subtype");
+            b.remove(b"Rect");
+        }
+        Other::NoKind => {
+            b.remove(b"FT");
+        }
+        Other::Foreign => {
+            let stream = doc.add_object(Stream::new(Dictionary::new(), b"7".to_vec()));
+            b.set("V", stream);
+        }
+        Other::Button => {
+            b.set("FT", "Btn");
+            b.set("Ff", 1 << 16);
+        }
+        Other::Signature => {
+            b.set("FT", "Sig");
+            b.set("F", 2);
+        }
+        Other::Shown | Other::NoPage => {}
+    }
+    let b = doc.add_object(b);
+    if !matches!(other, Other::NoWidget | Other::NoPage) {
+        shown.push(b.into());
+    }
+    doc.objects.insert(
+        sum,
+        dictionary! {
+            "T" => Object::string_literal("sum"), "Kids" => vec![a.into(), b.into()],
+        }
+        .into(),
+    );
+    let total = |doc: &mut Document, name: &str, names: &str, y: i64| {
+        let script = format!("AFSimple_Calculate(\"SUM\", [{names}])");
+        doc.add_object(dictionary! {
+            "Subtype" => "Widget", "FT" => "Tx", "T" => Object::string_literal(name),
+            "Rect" => boxed(y), "AA" => dictionary! { "C" => js(&script) },
+        })
+    };
+    let total_id = total(&mut doc, "total", names, 90);
+    let grand = total(&mut doc, "grand", "\"total\"", 65);
+    let on = doc.add_object(Stream::new(Dictionary::new(), Vec::new()));
+    let check = doc.add_object(dictionary! {
+        "Subtype" => "Widget", "FT" => "Btn", "T" => Object::string_literal("tick"),
+        "AS" => "Off", "Rect" => boxed(40),
+        "AP" => dictionary! { "N" => dictionary! { "5" => on, "Off" => on } },
+    });
+    shown.extend([total_id.into(), grand.into(), check.into()]);
+    let page = doc.get_pages()[&1];
+    doc.get_object_mut(page)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("Annots", shown);
+    let acro = doc.add_object(dictionary! {
+        "Fields" => vec![sum.into(), total_id.into(), grand.into(), check.into()],
+        "CO" => vec![total_id.into(), grand.into()],
+    });
+    let catalog = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    doc.get_object_mut(catalog)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap()
+        .set("AcroForm", acro);
+    saved(doc)
+}
+
+/// The values of `total` and `grand` after 3 is typed into `sum.a`, and whether the notice shows.
+fn typed(base: &[u8]) -> (String, String, bool) {
+    let mut s = session(base, None);
+    let mut edit = ready(&s);
+    type_into(&mut edit, &mut s, "sum.a", "3");
+    assert_eq!(values(&edit, "sum.a"), ["3"]);
+    let (doc, _) = read_document(base, None).unwrap();
+    let of = |name: &str| named(&s, name)[0].1.value.clone();
+    (
+        of("total"),
+        of("grand"),
+        crate::pdf::form::has_scripts(&doc),
+    )
+}
+
+#[test]
+fn a_total_that_would_leave_a_field_out_is_not_calculated_and_is_told_of() {
+    let done = ("3".to_owned(), "3".to_owned(), false);
+    let stays = (String::new(), String::new(), true);
+    for other in [Other::Shown, Other::Button, Other::Signature] {
+        assert_eq!(typed(&tree(other, "\"sum\"")), done, "{other:?}");
+    }
+    for other in [
+        Other::Hidden,
+        Other::NoWidget,
+        Other::NoPage,
+        Other::NoKind,
+        Other::Foreign,
+    ] {
+        assert_eq!(typed(&tree(other, "\"sum\"")), stays, "{other:?}");
+    }
+    // By its own name: a field that is not listed, and one that is not there.
+    assert_eq!(typed(&tree(Other::Hidden, "\"sum.a\", \"sum.b\"")), stays);
+    assert_eq!(typed(&tree(Other::Shown, "\"sum.a\", \"nothing\"")), stays);
+    // What does not read the hidden field is calculated.
+    assert_eq!(typed(&tree(Other::Hidden, "\"sum.a\"")), done);
+}
+
+#[test]
+fn without_a_font_a_filled_copy_keeps_its_totals() {
+    let base = tree(Other::Shown, "\"tick\"");
+    let tick = data(&[("tick", "5")]);
+    let copy = crate::fillform::fill_copy(&base, &tick, None, false).expect("a copy");
+    let s = EditSession::load(copy.bytes, None).unwrap();
+    assert!(named(&s, "tick")[0].1.checked);
+    assert_eq!(named(&s, "total")[0].1.value, "");
+    // A text fails without a font, as before.
+    let text = data(&[("sum.a", "1")]);
+    assert!(crate::fillform::fill_copy(&base, &text, None, false).is_err());
+    let font = font();
+    let copy = crate::fillform::fill_copy(&base, &tick, Some(&font), false).expect("a copy");
+    let s = EditSession::load(copy.bytes, None).unwrap();
+    assert_eq!(named(&s, "total")[0].1.value, "5");
+}

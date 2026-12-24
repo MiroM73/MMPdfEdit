@@ -153,7 +153,10 @@ impl Field {
             && !self.design.foreign_value
             && self.design.locked.is_none()
             && self.design.scripts.as_ref().is_some_and(|s| {
-                !s.any_unknown() && s.order.is_some() && s.calculate.known().is_some()
+                !s.any_unknown()
+                    && !s.unread_sources
+                    && s.order.is_some()
+                    && s.calculate.known().is_some()
             })
     }
 

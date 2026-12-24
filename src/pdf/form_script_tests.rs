@@ -215,6 +215,23 @@ fn form() -> Form {
         "CO" => vec![total.into()],
     });
     let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "AcroForm" => acro });
+    let pages = doc.new_object_id();
+    let page = doc.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages, "Annots" => vec![a.into(), total.into()],
+    });
+    doc.objects.insert(
+        pages,
+        dictionary! { "Type" => "Pages", "Count" => 1, "Kids" => vec![page.into()] }.into(),
+    );
+    set(&mut doc, catalog, "Pages", pages);
+    for id in [a, total] {
+        set(
+            &mut doc,
+            id,
+            "Rect",
+            vec![0.into(), 0.into(), 10.into(), 10.into()] as Vec<Object>,
+        );
+    }
     doc.trailer.set("Root", catalog);
     Form {
         doc,

@@ -14,6 +14,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat};
 use crate::pdf::edit_parse::{self as parse, get};
 use crate::pdf::form;
 use crate::pdf::form_format::date_format_is_known;
+use crate::pdf::form_sources::Sources;
 
 /// The longest script that is read.
 const MAX_SCRIPT: usize = 64 * 1024;
@@ -93,6 +94,8 @@ pub struct FieldScripts {
     pub validate_unknown: bool,
     /// The place of the field in the calculation order `/AcroForm /CO`.
     pub order: Option<u32>,
+    /// The calculation reads something the program cannot read (`form_sources`): it is not run.
+    pub unread_sources: bool,
 }
 
 impl FieldScripts {
@@ -422,6 +425,7 @@ pub fn read(
             .iter()
             .any(|d| actions(doc, d).is_some_and(|a| a.has(b"V"))),
         order: None,
+        unread_sources: false,
     };
     (scripts != FieldScripts::default()).then(|| Arc::new(scripts))
 }
@@ -466,6 +470,8 @@ struct Explained {
 
 /// Looks at the widgets the program knows: `false` when one has a script it does not run.
 fn explain(doc: &Document, order: &HashMap<ObjectId, u32>, out: &mut Explained) -> bool {
+    // Read only when a field is calculated.
+    let mut sources = None;
     for (&id, object) in &doc.objects {
         let Ok(dict) = object.as_dict() else {
             continue;
@@ -515,9 +521,10 @@ fn explain(doc: &Document, order: &HashMap<ObjectId, u32>, out: &mut Explained) 
         if scripts.any_unknown() {
             return false;
         }
-        if scripts.calculate.known().is_some() {
+        if let Some(calculation) = scripts.calculate.known() {
             let field = node_id.unwrap_or(id);
-            if !text || !order.contains_key(&field) {
+            let sources = sources.get_or_insert_with(|| Sources::read(doc));
+            if !text || !order.contains_key(&field) || !sources.complete(calculation) {
                 return false;
             }
             out.calculated.insert(field);

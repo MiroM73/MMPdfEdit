@@ -211,13 +211,13 @@ pub(crate) fn names(template: &str, source: &Source, file: &str) -> Result<Vec<S
 }
 
 /// What one copy came to.
-struct Copy {
-    bytes: Vec<u8>,
+pub(crate) struct Copy {
+    pub(crate) bytes: Vec<u8>,
     skipped: Vec<String>,
 }
 
 /// The form of `original` filled with the record `data`; `flatten` draws the fields into the pages.
-fn fill_copy(
+pub(crate) fn fill_copy(
     original: &[u8],
     data: &FormData,
     font: Option<&Font>,
@@ -237,7 +237,12 @@ fn fill_copy(
     let groups = groups_of(widgets);
     let font_name = font.map_or("", |f| f.name());
     let plan = plan_fill(&groups, data, font_name);
-    let changes: Vec<Change> = with_calculations(&groups, plan.changes, &|_| font_name.to_owned());
+    // Without a font a text cannot be drawn: the totals stay, so that a copy that fills no text
+    // is still made.
+    let changes: Vec<Change> = match font {
+        Some(_) => with_calculations(&groups, plan.changes, &|_| font_name.to_owned()),
+        None => plan.changes,
+    };
     session
         .apply_group(&changes)
         .map_err(|e| splitmerge::pdf_message(&e))?;

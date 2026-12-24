@@ -21,7 +21,7 @@ fn calculation(group: &Group) -> Result<Option<(&Calculation, u32)>, ()> {
         let Some(scripts) = &field.design.scripts else {
             continue;
         };
-        if scripts.calculate.is_unknown() {
+        if scripts.calculate.is_unknown() || scripts.unread_sources {
             return Err(());
         }
         let Some(calculation) = scripts.calculate.known() else {
@@ -175,6 +175,10 @@ pub fn with_calculations(
     let mut blocked: HashSet<usize> = HashSet::new();
     let mut targets: Vec<(u32, usize, &Calculation, Vec<usize>)> = Vec::new();
     for (at, group) in groups.iter().enumerate() {
+        // A value the program cannot read is no 0.
+        if group.iter().any(|w| w.1.design.foreign_value) {
+            blocked.insert(at);
+        }
         match calculation(group) {
             Ok(None) => {}
             Err(()) => {

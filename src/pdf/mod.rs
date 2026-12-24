@@ -25,6 +25,7 @@ pub(crate) mod form;
 mod form_ap;
 pub mod form_format;
 pub mod form_script;
+pub mod form_sources;
 pub mod formdata;
 pub(crate) mod formdata_csv;
 mod formdata_fdf;

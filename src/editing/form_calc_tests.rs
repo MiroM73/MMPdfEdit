@@ -292,6 +292,20 @@ fn a_source_with_an_unknown_format_does_not_block() {
 }
 
 #[test]
+fn a_source_whose_value_cannot_be_read_blocks_the_total_and_what_reads_it() {
+    let mut b = input(2, "b", "");
+    Arc::make_mut(&mut b[0].1.design).foreign_value = true;
+    let groups = [
+        input(1, "a", "1"),
+        b,
+        total(3, "t", CalcOp::Sum, &["a", "b"], 0),
+        total(4, "grand", CalcOp::Sum, &["t"], 1),
+        total(5, "other", CalcOp::Sum, &["a"], 2),
+    ];
+    assert_eq!(run(&groups, 1, "3"), got(&[(5, "3")]));
+}
+
+#[test]
 fn a_total_the_changes_already_name_gets_one_change() {
     let groups = [input(1, "a", "1"), total(2, "t", CalcOp::Sum, &["a"], 0)];
     let mut changes = set(&groups, 1, "3");

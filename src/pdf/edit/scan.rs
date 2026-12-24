@@ -10,6 +10,7 @@ use crate::pdf::annot::{Access, Annot, EmptySignature, PageGeometry};
 use crate::pdf::edit_parse as parse;
 use crate::pdf::field_lock::DocumentLocks;
 use crate::pdf::form;
+use crate::pdf::form_sources::Sources;
 
 /// How many replies to replies are followed; more is a damaged file (or a cycle).
 const MAX_REPLY_DEPTH: usize = 64;
@@ -299,6 +300,7 @@ fn lock_fields(doc: &Document, entries: &mut BTreeMap<AnnotKey, Entry>) {
 fn order_fields(doc: &Document, entries: &mut BTreeMap<AnnotKey, Entry>) {
     // Read once for the document, and only when a field has a script.
     let mut order = None;
+    let mut sources = None;
     for entry in entries.values_mut() {
         let Some(slot) = &entry.slot else {
             continue;
@@ -316,7 +318,12 @@ fn order_fields(doc: &Document, entries: &mut BTreeMap<AnnotKey, Entry>) {
         };
         let design = std::sync::Arc::make_mut(&mut field.design);
         if let Some(scripts) = &mut design.scripts {
-            std::sync::Arc::make_mut(scripts).order = Some(at);
+            let scripts = std::sync::Arc::make_mut(scripts);
+            scripts.order = Some(at);
+            if let Some(calculation) = scripts.calculate.known() {
+                let sources = sources.get_or_insert_with(|| Sources::read(doc));
+                scripts.unread_sources = !sources.complete(calculation);
+            }
         }
         entry.current.clone_from(&entry.original);
     }
