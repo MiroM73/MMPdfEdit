@@ -395,3 +395,50 @@ fn fetch_latest_release() {
         None => println!("no release published yet"),
     }
 }
+
+/// Cancel clicked when the download is already complete: nothing is installed. (The `file:` URLs
+/// of a debug build, which have no Cancel of their own.)
+#[test]
+#[cfg(debug_assertions)]
+fn a_cancel_before_the_installation_installs_nothing() {
+    let (dir, exe, _) = installation("cancelled");
+    let zip = make_zip(
+        &[
+            ("MMPdfEdit/mmpdfedit.exe", b"new program"),
+            ("MMPdfEdit/pdfium.dll", b"new library"),
+        ],
+        true,
+    );
+    let name = "MMPdfEdit-v9.0.0-windows-x64.zip";
+    let file = |file: &str, content: &[u8]| {
+        let path = dir.join(file);
+        std::fs::write(&path, content).unwrap();
+        Some(Asset {
+            name: file.to_owned(),
+            url: format!("file:{}", path.display()),
+        })
+    };
+    let release = Release {
+        version: "9.0.0".into(),
+        date: String::new(),
+        notes: String::new(),
+        page: String::new(),
+        sha256: file(
+            &format!("{name}.sha256"),
+            format!("{}  {name}\n", sha256_hex(&zip)).as_bytes(),
+        ),
+        zip: file(name, &zip),
+    };
+    let before = std::fs::read(&exe).unwrap();
+    let progress = Progress::default();
+    progress.cancel.store(true, Ordering::Relaxed);
+    let result = download_and_install(&release, &exe, &progress);
+    assert_eq!(result, Err("cancelled".to_owned()));
+    assert_eq!(std::fs::read(&exe).unwrap(), before);
+    assert!(!with_suffix(&exe, ".new").exists());
+    // Without the Cancel the same release is installed.
+    progress.cancel.store(false, Ordering::Relaxed);
+    download_and_install(&release, &exe, &progress).unwrap();
+    assert_eq!(std::fs::read(&exe).unwrap(), b"new program");
+    let _ = std::fs::remove_dir_all(&dir);
+}

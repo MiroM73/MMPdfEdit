@@ -11,12 +11,15 @@
 use std::time::Duration;
 
 /// Downloads `url` (https only). `progress(received, total)` is called after every block;
-/// returning `false` cancels the download.
+/// returning `false` cancels the download. `going` is asked while the server is waited for (about
+/// every 100 ms) and after every block; `false` = not wanted any more, so a stalled download ends
+/// at once too.
 #[cfg(windows)]
 pub fn get(
     url: &str,
     accept: &str,
-    mut progress: impl FnMut(u64, Option<u64>) -> bool,
+    going: impl Fn() -> bool,
+    progress: impl FnMut(u64, Option<u64>) -> bool,
 ) -> Result<Vec<u8>, HttpError> {
     let (host, path) =
         split_url(url).ok_or_else(|| HttpError::Other(format!("unsupported URL {url}")))?;
@@ -28,12 +31,24 @@ pub fn get(
         headers: &format!("Accept: {accept}\r\n"),
         body: None,
     };
+    fetch(&call, going, progress)
+}
+
+/// [`get`] of a prepared request (the tests use it with a plain http server of their own).
+#[cfg(windows)]
+fn fetch(
+    call: &Call,
+    going: impl Fn() -> bool,
+    mut progress: impl FnMut(u64, Option<u64>) -> bool,
+) -> Result<Vec<u8>, HttpError> {
+    let cancelled = || HttpError::Other("cancelled".into());
     imp::send(
-        &call,
-        || Ok(()),
-        |received, total| match progress(received, total) {
-            true => Ok(()),
-            false => Err(HttpError::Other("cancelled".into())),
+        call,
+        || going().then_some(()).ok_or_else(cancelled),
+        |received, total| {
+            // (`progress` first: it is told of every block, also of the last one before a cancel.)
+            let wanted = progress(received, total) && going();
+            wanted.then_some(()).ok_or_else(cancelled)
         },
     )
 }
@@ -42,6 +57,7 @@ pub fn get(
 pub fn get(
     _url: &str,
     _accept: &str,
+    _going: impl Fn() -> bool,
     _progress: impl FnMut(u64, Option<u64>) -> bool,
 ) -> Result<Vec<u8>, HttpError> {
     Err(HttpError::Other("not supported on this platform".into()))
@@ -851,6 +867,10 @@ mod imp {
     }
 }
 
+#[cfg(all(test, windows))]
+#[path = "http_tests.rs"]
+mod win_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1047,7 +1067,7 @@ mod tests {
     #[ignore]
     #[cfg(windows)]
     fn real_http_errors() {
-        let get = |url: &str| get(url, "*/*", |_, _| true);
+        let get = |url: &str| get(url, "*/*", || true, |_, _| true);
         let e = get("https://httpbin.org/status/404").unwrap_err();
         assert_eq!(
             (e.kind(), e.to_string()),

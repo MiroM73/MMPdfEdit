@@ -222,13 +222,14 @@ pub fn plain_notes(notes: &str) -> Vec<(bool, String)> {
 fn get(
     url: &str,
     accept: &str,
+    going: impl Fn() -> bool,
     progress: impl FnMut(u64, Option<u64>) -> bool,
 ) -> Result<Vec<u8>, crate::http::HttpError> {
     #[cfg(debug_assertions)]
     if let Some(path) = url.strip_prefix("file:") {
         return std::fs::read(path).map_err(|e| crate::http::HttpError::Other(e.to_string()));
     }
-    crate::http::get(url, accept, progress)
+    crate::http::get(url, accept, going, progress)
 }
 
 /// Asks GitHub for the published releases and compares them with this program (blocking - call it
@@ -242,7 +243,11 @@ pub fn fetch_updates() -> Result<Option<Updates>, CheckError> {
         .or_else(|| releases_url(env!("CARGO_PKG_REPOSITORY")))
         .ok_or("no GitHub repository")?;
     let body = crate::http::retry(
-        || get(&url, "application/vnd.github+json", |n, _| n < 16 << 20),
+        // (The check has no Cancel button.)
+        || {
+            let accept = "application/vnd.github+json";
+            get(&url, accept, || true, |n, _| n < 16 << 20)
+        },
         std::thread::sleep,
     )
     .map_err(|e| CheckError::from_http(&e))?;
@@ -419,6 +424,7 @@ pub struct Progress {
 }
 
 /// Downloads the release ZIP, checks it and installs it over the program at `exe`.
+/// `progress.cancel` ends it until the installation starts, which is not interrupted.
 /// Returns warnings about files that could not be replaced (the program itself was).
 pub fn download_and_install(
     release: &Release,
@@ -435,18 +441,25 @@ pub fn download_and_install(
         .sha256
         .as_ref()
         .ok_or("the release has no checksum file")?;
-    let sha_text = get(&sha.url, "application/octet-stream", |n, _| n < 1 << 20)?;
+    let going = || !progress.cancel.load(Ordering::Relaxed);
+    let accept = "application/octet-stream";
+    let sha_text = get(&sha.url, accept, going, |n, _| n < 1 << 20)?;
     let expected = parse_sha256_file(&String::from_utf8_lossy(&sha_text), &zip.name)
         .ok_or("the checksum file could not be read")?;
-    let data = get(&zip.url, "application/octet-stream", |n, total| {
+    let data = get(&zip.url, accept, going, |n, total| {
         progress.received.store(n, Ordering::Relaxed);
         progress.total.store(total.unwrap_or(0), Ordering::Relaxed);
-        n <= MAX_DOWNLOAD && !progress.cancel.load(Ordering::Relaxed)
+        n <= MAX_DOWNLOAD
     })?;
     if sha256_hex(&data) != expected {
         return Err(format!("{}: checksum mismatch", zip.name));
     }
-    install(unzip(&data)?, exe)
+    let files = unzip(&data)?;
+    // A Cancel clicked while the last block came must not install.
+    if !going() {
+        return Err("cancelled".into());
+    }
+    install(files, exe)
 }
 
 /// Archive files relative to the program folder: the common top folder ("MMPdfEdit/") removed.
