@@ -49,6 +49,18 @@ fn comment_annotation(d: &Dictionary) -> bool {
     subtype(d).is_some_and(|s| COMMENT_SUBTYPES.contains(&s.as_str()))
 }
 
+/// The entries of `/Annots`; `None` when it is something else than a list.
+fn listed<'a>(doc: &'a Document, page: &'a Dictionary) -> Option<&'a [Object]> {
+    let Ok(entry) = page.get(b"Annots") else {
+        return Some(&[]);
+    };
+    match doc.dereference(entry) {
+        Ok((_, Object::Array(items))) => Some(items),
+        Ok((_, Object::Null)) | Err(_) => Some(&[]),
+        _ => None,
+    }
+}
+
 impl<'a> Compare<'a> {
     /// Whether the object is a comment of the signed revision and nothing else.
     pub(super) fn was_comment(&self, id: ObjectId) -> bool {
@@ -75,27 +87,41 @@ impl<'a> Compare<'a> {
                 self.out.bump(ChangeKind::Metadata, String::new);
                 continue;
             }
+            // The tab order, which programs write with the first comment.
+            if key == "Tabs" && self.is_tab_order(new) && self.comments_differ(old, new) {
+                self.out.bump(ChangeKind::Comment, String::new);
+                continue;
+            }
             if key != "Annots" {
                 self.other(|| format!("the page {} {} changed (/{key})", id.0, id.1));
                 continue;
             }
-            let (a, b) = (old.get(b"Annots").ok(), new.get(b"Annots").ok());
-            let resolve = |doc: &'a Document, o: Option<&'a Object>| match o {
-                None => Some(&[] as &[Object]),
-                Some(o) => match doc.dereference(o) {
-                    Ok((_, Object::Array(items))) => Some(items.as_slice()),
-                    Ok((_, Object::Null)) | Err(_) => Some(&[] as &[Object]),
-                    _ => None,
-                },
-            };
-            if let Some(array) = b.and_then(|o| o.as_reference().ok()) {
+            if let Ok(array) = new.get(b"Annots").and_then(Object::as_reference) {
                 self.claim_id(array);
             }
-            match (resolve(self.p, a), resolve(self.f, b)) {
+            match (listed(self.p, old), listed(self.f, new)) {
                 (Some(before), Some(after)) => self.list_changed(before, after),
                 _ => self.other(|| "an annotation list is not an array".into()),
             }
         }
+    }
+
+    /// Rows, columns, structure, the order of the list, widgets first.
+    fn is_tab_order(&self, page: &Dictionary) -> bool {
+        const ORDERS: [&[u8]; 5] = [b"R", b"C", b"S", b"A", b"W"];
+        matches!(page.get(b"Tabs"), Ok(Object::Name(n)) if ORDERS.contains(&n.as_slice()))
+    }
+
+    /// Whether the page got a comment or lost one.
+    fn comments_differ(&mut self, old: &'a Dictionary, new: &'a Dictionary) -> bool {
+        let Some((old, new)) = listed(self.p, old).zip(listed(self.f, new)) else {
+            return false;
+        };
+        self.take(old, new)
+            && list_changes(old, new).is_some_and(|(fresh, gone)| {
+                fresh.iter().any(|id| self.is_comment(*id))
+                    || gone.iter().any(|id| self.was_comment(*id))
+            })
     }
 
     pub(super) fn annots_changed(&mut self, old: &'a Object, new: &'a Object) {

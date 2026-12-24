@@ -22,6 +22,7 @@ mod readers;
 mod roles;
 mod rules;
 mod strict;
+mod structure;
 mod table;
 mod usage;
 
@@ -153,6 +154,10 @@ struct Compare<'a> {
     filled: HashMap<(Option<ObjectId>, Option<ObjectId>), bool>,
     /// Entries of lists looked at so far.
     listed: usize,
+    /// Changed objects of the structure tree, judged together, and the new elements that are part of a
+    /// new comment.
+    structure: Vec<structure::Changed<'a>>,
+    elements: HashSet<ObjectId>,
 }
 
 /// Compares the signed revision with the whole file. `lock`: what the signature locks, read from the
@@ -176,6 +181,8 @@ pub fn compare<'a>(signed: Side<'a>, full: Side<'a>, lock: &'a Restriction) -> C
         p_names: p_tree.nodes.iter().map(|n| &*n.name).collect(),
         filled: HashMap::new(),
         listed: 0,
+        structure: Vec::new(),
+        elements: HashSet::new(),
     };
     c.encryption();
     c.run();
@@ -256,6 +263,7 @@ impl<'a> Compare<'a> {
         for (id, old, new) in changed {
             self.changed(id, old, new);
         }
+        self.structure_changed();
         self.rest_of_the_tree();
         self.awaited_objects();
         self.new_objects(added);
@@ -306,6 +314,8 @@ impl<'a> Compare<'a> {
         {
             self.out.bump(kind, String::new);
             self.claim(new);
+        } else if roles.only(Role::Struct) {
+            self.structure.push((id, old, new));
         } else {
             self.other(|| format!("object {} {} changed", id.0, id.1));
         }
@@ -347,7 +357,9 @@ impl<'a> Compare<'a> {
             // Readers go by the number, so this replaces the signed object.
             if usage::numbered(self.p, id.0).next().is_some() {
                 self.other(|| format!("the number of object {} was used again", id.0));
-            } else if self.fu.reaches(id) && !(self.claimed.contains(&id) && self.is_plain_new(id))
+            } else if self.fu.reaches(id)
+                && !self.elements.contains(&id)
+                && !(self.claimed.contains(&id) && self.is_plain_new(id))
             {
                 self.other(|| {
                     format!(
@@ -455,3 +467,6 @@ mod strict_tests;
 
 #[cfg(test)]
 mod relaxed_tests;
+
+#[cfg(test)]
+mod entry_tests;

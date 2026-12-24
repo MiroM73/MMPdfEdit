@@ -15,7 +15,7 @@ const LIST: &str = "7 0 R 9 0 R";
 
 /// PDFium draws something else than for the signed file. (Without the library nothing is said.)
 #[track_caller]
-fn shows_another_page(signed: &[u8], forged: &[u8]) {
+pub(super) fn shows_another_page(signed: &[u8], forged: &[u8]) {
     if let (Some(before), Some(after)) = (drawn(signed), drawn(forged)) {
         assert!(before != after, "the forgery shows nothing");
     }
@@ -341,4 +341,48 @@ fn white_space_may_come_before_a_table() {
     let two = later(&first, &[(3, &page(LIST))]);
     let two = replaced(&two, "\nxref\n", format!("\n{table}xref\n").as_bytes());
     stopped(&two);
+}
+
+// --- many saves -----------------------------------------------------------------------------------
+
+/// The field filled in again in `saves` saves, each with a look of its own, on top of `objects`.
+fn filled_again(base: &[u8], saves: u32) -> Vec<u8> {
+    let mut data = base.to_vec();
+    for i in 0..saves {
+        let look = 200_000 + i;
+        let value = field(&format!("/V(v{i})/AP<</N {look} 0 R>>"));
+        data = later(&data, &[(9, &value), (look, FORM)]);
+    }
+    data
+}
+
+/// Measures the check of a file that was filled in many times (run with `--release --ignored
+/// --nocapture`).
+#[test]
+#[ignore = "a measurement"]
+fn time_of_many_saves() {
+    let heavy = stream("", &"0 g ".repeat(125_000));
+    let many: Vec<(u32, String)> = (100..60_100)
+        .map(|n| (n, format!("<</A {n}/B[1 2 3]/C(text {n})>>")))
+        .collect();
+    let many: Vec<(u32, &str)> = many.iter().map(|(n, b)| (*n, b.as_str())).collect();
+    let streams: Vec<(u32, &str)> = (100..107).map(|n| (n, heavy.as_str())).collect();
+    for (name, objects) in [
+        ("small", &[][..]),
+        ("streams", &streams),
+        ("objects", &many),
+    ] {
+        let base = prepared(objects);
+        for saves in [1, 50, 200] {
+            let data = filled_again(&base, saves);
+            let start = std::time::Instant::now();
+            let r = report(&data);
+            println!(
+                "{name} {} bytes, {saves} saves: {:?} {:?}",
+                data.len(),
+                start.elapsed(),
+                r.later
+            );
+        }
+    }
 }

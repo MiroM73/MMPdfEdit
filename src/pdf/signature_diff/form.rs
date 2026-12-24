@@ -269,7 +269,9 @@ impl<'a> Compare<'a> {
             .p_nodes
             .get(&node.id)
             .is_some_and(|n| n.signature_field && n.value.is_some());
-        let only_field_keys = keys.iter().all(|k| FIELD_KEYS.contains(&k.as_str()));
+        let only_field_keys = keys.iter().all(|k| {
+            FIELD_KEYS.contains(&k.as_str()) || self.comes_with_a_value(node, k, old, new_dict)
+        });
         let name = &node.name;
         if signed_before {
             self.other(|| format!("the signed field {name} was changed"));
@@ -292,13 +294,48 @@ impl<'a> Compare<'a> {
         self.claim(new);
     }
 
+    /// Entries some programs add to a field without them when they fill it in (#215): that it is
+    /// printed (nothing else, so it cannot hide), and how its text is written, when the field has a look of
+    /// its own, which readers use, and nothing below that would take the entry over.
+    fn comes_with_a_value(
+        &mut self,
+        node: &FieldNode,
+        key: &str,
+        old: &Dictionary,
+        new: &Dictionary,
+    ) -> bool {
+        const PRINT: i64 = 1 << 2;
+        let fits = match (key, new.get(key.as_bytes())) {
+            ("F", Ok(Object::Integer(flags))) => *flags == PRINT,
+            ("DA", Ok(Object::String(..))) => !new.has(b"Kids") && !self.is_bare(node.id),
+            _ => false,
+        };
+        fits && !old.has(key.as_bytes()) && !node.signature_field && self.is_filled(node.id)
+    }
+
+    /// Whether the field (or the one a widget belongs to) has another value now.
+    fn is_filled(&mut self, id: ObjectId) -> bool {
+        let (p, f) = (self.p, self.f);
+        let nodes = self.p_nodes.get(&id).zip(self.f_nodes.get(&id));
+        let Some((&before, &after)) = nodes else {
+            return false;
+        };
+        // Many widgets may share one long value.
+        let holders = (before.value_holder, after.value_holder);
+        *self.filled.entry(holders).or_insert_with(|| {
+            let value = |doc: &'a Document, node: &'a FieldNode| {
+                doc.dereference(node.value.as_deref()?).ok().map(|(_, o)| o)
+            };
+            value(p, before) != value(f, after)
+        })
+    }
+
     /// What a changed stream is that was a look and is written over: that of a comment, or that of a
     /// field that got another value. Used by one annotation only, in both revisions the same one, and
     /// not locked. For a field without
     /// another value it could make the field show what it does not hold, and other objects of a look
     /// (its fonts, a dictionary of states) cannot be told from what a forger would change.
     pub(super) fn look_rewritten(&mut self, id: ObjectId, new: &Object) -> Option<ChangeKind> {
-        let (p, f) = (self.p, self.f);
         let owner = *self.fu.looks.get(&id)?;
         if !matches!(new, Object::Stream(_)) || self.pu.looks.get(&id) != Some(&owner) {
             return None;
@@ -310,14 +347,6 @@ impl<'a> Compare<'a> {
         if before.signature_field || after.signature_field || self.locked.contains(&after.id) {
             return None;
         }
-        // Many widgets may share one long value.
-        let holders = (before.value_holder, after.value_holder);
-        let filled = *self.filled.entry(holders).or_insert_with(|| {
-            let value = |doc: &'a Document, node: &'a FieldNode| {
-                doc.dereference(node.value.as_deref()?).ok().map(|(_, o)| o)
-            };
-            value(p, before) != value(f, after)
-        });
-        filled.then_some(ChangeKind::FormFill)
+        self.is_filled(owner).then_some(ChangeKind::FormFill)
     }
 }
