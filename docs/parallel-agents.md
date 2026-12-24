@@ -7,11 +7,11 @@ when a release is made. Agreed with the owner on 2026-12-17 after a pilot (#133 
 
 ## Roles
 
-- **Coordinator:** the main Claude Code session, model **Opus** (`claude-opus-5-5`). It picks the
+- **Coordinator:** the main Claude Code session, model **Opus** (the newest version). It picks the
   issues, writes the briefs, starts the workers, reviews and merges their work, verifies the UI,
   writes the documentation, pushes and makes the releases. It is the only one that launches the
   program, touches `%APPDATA%\MMPdfEdit` or edits `docs/history.md`, `docs/architecture.md`, `README.md`.
-- **Workers:** subagents started with the `Agent` tool, `model: sonnet` (`claude-sonnet-5-5`) and
+- **Workers:** subagents started with the `Agent` tool, `model: sonnet` (the newest version) and
   `isolation: worktree` (own git worktree and branch under `.claude/worktrees/`, ignored by git).
   Each one implements one issue, runs fmt / clippy / tests and makes one commit ending with
   `Closes #N`. No push, no GUI.
@@ -53,7 +53,7 @@ Every brief is complete on its own (the worker starts cold):
   `cargo check -q --message-format=short` while iterating, at the end `cargo fmt`,
   `cargo clippy -q --all-targets --locked -- -D warnings`, `cargo test -q`; one commit, message
   written to a file and `git commit -F`, ending with `Closes #N` and
-  `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`; no push; on a design question the
+  `Co-Authored-By: Claude Sonnet <version> <noreply@anthropic.com>` (the version that did the work); no push; on a design question the
   brief does not answer, stop and report instead of guessing.
 - Report: branch and commit, files changed, what the tests cover, results, what the coordinator
   should check in the running UI, doubts.
