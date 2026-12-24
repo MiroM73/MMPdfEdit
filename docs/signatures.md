@@ -114,6 +114,10 @@ changes*. *Other changes* are never allowed after a signature.
   order of an accessible document names a comment, a field or a page does not count.
 - A new signature field with an action (a script, a link, a file to open) is an *other change*, like a new comment
   with one. So is another order of the fields or of what is on a page.
+- Some entries come along with an allowed change and belong to it (issue #215): the tab order of a page (`/Tabs`) with a
+  comment on this page; with a new value of a field, that the field is printed, and how its text is written when it has a look of
+  its own; in a tagged document the element that lets a screen reader find a new comment. On their own, or with anything
+  else in them, they are *other changes*.
 - What the signature allows is read from the signed part of the file as well; the tighter answer counts.
 - The file behind a comment with an attachment can be exchanged; that counts as a changed comment, so open and check an
   attachment on its own.

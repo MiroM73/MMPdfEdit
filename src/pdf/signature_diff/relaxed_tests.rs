@@ -356,6 +356,23 @@ fn filled_again(base: &[u8], saves: u32) -> Vec<u8> {
     data
 }
 
+/// A form of a few MB that was saved again and again (it was "not examined" from about the 18th save on).
+#[test]
+fn many_saves_of_a_large_form_are_examined() {
+    let heavy = stream("", &"0 g ".repeat(125_000));
+    let streams: Vec<(u32, &str)> = (100..107).map(|n| (n, heavy.as_str())).collect();
+    let base = prepared(&streams);
+    let data = filled_again(&base, 40);
+    allowed_as(&data, &[FormFill]);
+    // One save of them that did something else is found.
+    let drawn = page(LIST).replace("4 0 R", "100 0 R");
+    let forged = [(3, &*drawn), (300_000, "<<>>")];
+    let odd = later(&filled_again(&base, 20), &forged);
+    let look = 300_001;
+    let value = field(&format!("/V(z)/AP<</N {look} 0 R>>"));
+    refused(&later(&odd, &[(3, &page(LIST)), (9, &value), (look, FORM)]));
+}
+
 /// Measures the check of a file that was filled in many times (run with `--release --ignored
 /// --nocapture`).
 #[test]

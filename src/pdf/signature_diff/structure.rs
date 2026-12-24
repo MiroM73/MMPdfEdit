@@ -36,7 +36,7 @@ struct ParentTree {
     last_key: i64,
 }
 
-fn dictionary<'a>(object: &'a Object) -> Option<&'a Dictionary> {
+fn dictionary(object: &Object) -> Option<&Dictionary> {
     match object {
         Object::Dictionary(d) => Some(d),
         _ => None,

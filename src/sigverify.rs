@@ -795,3 +795,7 @@ pub fn digest_name(oid: &str) -> (String, bool) {
 #[cfg(test)]
 #[path = "sigverify_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "sigverify_lost_tests.rs"]
+mod lost_tests;
