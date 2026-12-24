@@ -16,10 +16,14 @@ use std::collections::{HashMap, HashSet};
 
 use lopdf::{Document, Object, ObjectId};
 
+use super::super::field_lock::Restriction;
 use super::roles::{Role, Roles};
-use super::strict::{Body, Header, Length, Lexer, MAX_NUMBER, Plain, Value, contains, is_space};
+use super::strict::{
+    Body, Header, Length, Lexer, MAX_NUMBER, Plain, RawCr, Value, contains, is_space,
+};
 use super::table::{self, Entry, Table};
 use super::usage::numbered;
+use super::work::Work;
 use super::{Side, is_structure};
 
 const UNREAD: &str = "an object of the file could not be read";
@@ -91,7 +95,7 @@ pub fn plain_table(bytes: &[u8], doc: &Document) -> Plain<Table> {
 pub fn plain_file(bytes: &[u8], doc: &Document) -> Plain<Table> {
     let table = plain_table(bytes, doc)?;
     let wanted: Vec<u32> = table.numbers().collect();
-    plain_objects(bytes, doc, &table, &wanted)?;
+    plain_objects(bytes, doc, &table, &wanted, RawCr::Anywhere)?;
     Ok(table)
 }
 
@@ -102,15 +106,20 @@ pub fn read_alike(
     end: usize,
     signed: Side,
     full: Side,
+    lock: &Restriction,
     whole: &Table,
+    work: &mut Work,
 ) -> Plain<Update> {
+    work.before_the_update(bytes, end, whole)?;
     let before = plain_table(&bytes[..end], signed.doc)?;
-    // The rest of the signed objects is in the whole file as well.
-    let replaced: Vec<u32> = before
+    // The rest of the signed objects is in the whole file as well, byte for byte. What was compared
+    // with something else must not have a CR lopdf takes for another character.
+    let compared: Vec<u32> = before
         .numbers()
-        .filter(|n| before.get(*n) != whole.get(*n))
+        .filter(|n| before.get(*n) != whole.get(*n) || is_compared(signed, full, lock, *n))
         .collect();
-    plain_objects(&bytes[..end], signed.doc, &before, &replaced)?;
+    let prefix = &bytes[..end];
+    plain_objects(prefix, signed.doc, &before, &compared, RawCr::Nowhere)?;
     // An object the later part deletes is still there for PDFium. It must be the signed one.
     let lost = |number: u32| {
         full.usage.reaches((number, 0)) && numbered(full.doc, number).next().is_none()
@@ -147,6 +156,29 @@ pub fn read_alike(
     Ok(update)
 }
 
+/// Whether the content of a signed object counts though its place in the table is the old one:
+/// * the information or the form, when another object took its place and was held against it;
+/// * in an encrypted file with a lock that lists names, everything the names of the fields and of the
+///   lock are in. There a CR changes characters nobody can tell afterwards. (Without encryption
+///   the lock itself is unclear, `field_lock.rs`.)
+fn is_compared(signed: Side, full: Side, lock: &Restriction, number: u32) -> bool {
+    const FORM: [Role; 5] = [
+        Role::Info,
+        Role::Form,
+        Role::FieldList,
+        Role::FormResources,
+        Role::FormFonts,
+    ];
+    let (before, now) = (
+        signed.usage.roles((number, 0)),
+        full.usage.roles((number, 0)),
+    );
+    const NAMES: [Role; 3] = [Role::Field, Role::Value, Role::Catalog];
+    let named = signed.doc.encryption_state.is_some() && lock.has_names();
+    (before != now && FORM.into_iter().any(|role| before.has(role)))
+        || (named && NAMES.into_iter().any(|role| before.has(role)))
+}
+
 fn length_in(doc: &Document) -> impl Fn(u32, u16) -> Option<usize> + '_ {
     |number, _| {
         let (_, length) = numbered(doc, number).next()?;
@@ -154,8 +186,15 @@ fn length_in(doc: &Document) -> impl Fn(u32, u16) -> Option<usize> + '_ {
     }
 }
 
-/// Reads these objects of the table at their places.
-fn plain_objects(bytes: &[u8], doc: &Document, table: &Table, wanted: &[u32]) -> Plain {
+/// Reads these objects of the table at their places. `raw_cr` is for them, not for others in the same
+/// object stream.
+fn plain_objects(
+    bytes: &[u8],
+    doc: &Document,
+    table: &Table,
+    wanted: &[u32],
+    raw_cr: RawCr,
+) -> Plain {
     let length = length_in(doc);
     let mut direct = HashSet::new();
     let mut members: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
@@ -175,7 +214,7 @@ fn plain_objects(bytes: &[u8], doc: &Document, table: &Table, wanted: &[u32]) ->
     }
     let mut read = 0;
     for (number, at, generation) in direct {
-        let mut lexer = Lexer::new(bytes, at, true);
+        let mut lexer = Lexer::new(bytes, at, raw_cr);
         lexer.skip_space();
         let header = lexer.header()?;
         if (header.number, header.generation) != (number, generation) {
@@ -188,7 +227,14 @@ fn plain_objects(bytes: &[u8], doc: &Document, table: &Table, wanted: &[u32]) ->
         }
         let named = members.get(&number).map_or(&[][..], Vec::as_slice);
         if body.value.is_type(b"ObjStm") {
-            let ids = container(doc, number, &body.value, |_| true)?;
+            let numbers: HashSet<u32> = named.iter().map(|m| m.0).collect();
+            let ids = container(doc, number, &body.value, |n| {
+                if numbers.contains(&n) {
+                    raw_cr
+                } else {
+                    RawCr::Anywhere
+                }
+            })?;
             let fits = |(id, index): &(u32, u32)| ids.get(*index as usize) == Some(id);
             if !named.iter().all(fits) {
                 return Err(ODD_CONTAINER);
@@ -201,13 +247,13 @@ fn plain_objects(bytes: &[u8], doc: &Document, table: &Table, wanted: &[u32]) ->
 }
 
 /// The numbers an object stream holds, in the order of its list: PDFium goes by the place in the
-/// list, lopdf by the number. Every object starts and ends where the list says. `takes_cr`:
-/// [`Lexer::takes_cr`] for the object with a number.
+/// list, lopdf by the number. Every object starts and ends where the list says. `raw_cr`: for the
+/// object with a number.
 fn container(
     doc: &Document,
     id: u32,
     dictionary: &Value,
-    takes_cr: impl Fn(u32) -> bool,
+    raw_cr: impl Fn(u32) -> RawCr,
 ) -> Plain<Vec<u32>> {
     // (From lopdf, because it may have been encrypted.)
     let Some((_, Object::Stream(stream))) = numbered(doc, id).next() else {
@@ -218,7 +264,11 @@ fn container(
         return Err(ODD_CONTAINER);
     };
     let content = table::unpacked(dictionary, &stream.content, None)?;
-    let mut list = Lexer::new(content.get(..first).ok_or(ODD_CONTAINER)?, 0, true);
+    let mut list = Lexer::new(
+        content.get(..first).ok_or(ODD_CONTAINER)?,
+        0,
+        RawCr::Anywhere,
+    );
     let mut members: Vec<(u32, usize)> = Vec::new();
     list.skip_space();
     while list.peek().is_some() {
@@ -252,7 +302,7 @@ fn container(
         if !apart(end) && !apart(end - 1) {
             return Err(ODD_CONTAINER);
         }
-        let mut lexer = Lexer::new(&content[..end], *start, takes_cr(*number));
+        let mut lexer = Lexer::new(&content[..end], *start, raw_cr(*number));
         let value = lexer.value()?;
         lexer.skip_space();
         if lexer.at != end || matches!(value, Value::Reference(..)) {
@@ -269,12 +319,12 @@ fn read_update(bytes: &[u8], end: usize, signed: Side, full: Side, whole: &Table
     if !line_end(bytes.get(end)) && !line_end(bytes[..end].last()) {
         return Err(ODD_UPDATE);
     }
-    let table_before = table::section(bytes, signed.doc.xref_start, true)?;
+    let table_before = table::section(bytes, signed.doc.xref_start, RawCr::InId)?;
     let mut update = Update::default();
     let mut generations: HashMap<u32, u16> = HashMap::new();
-    let mut lexer = Lexer::new(bytes, end, false);
+    let mut lexer = Lexer::new(bytes, end, RawCr::Nowhere);
     loop {
-        lexer.takes_cr = false;
+        lexer.raw_cr = RawCr::Nowhere;
         lexer.skip_space();
         let at = lexer.at;
         match lexer.peek() {
@@ -319,8 +369,11 @@ fn read_update(bytes: &[u8], end: usize, signed: Side, full: Side, whole: &Table
                 let is_table = full.usage.roles((number, 0)) == Roles::default()
                     && numbered(signed.doc, number).next().is_none()
                     && whole.chain.contains(&header.offset);
-                lexer.takes_cr = takes_cr(signed, full, number)
-                    || (is_table && full.doc.encryption_state.is_none());
+                lexer.raw_cr = if is_table {
+                    in_trailer(full)
+                } else {
+                    RawCr::anywhere_if(is_silent(signed, full, number))
+                };
                 let body = object(&mut lexer, header, full.doc, whole)?;
                 let sides = (signed, full);
                 add_object(
@@ -353,7 +406,7 @@ fn read_update(bytes: &[u8], end: usize, signed: Side, full: Side, whole: &Table
 /// dictionary or stream that is a comment, a look, a signature, validation data ... and nothing
 /// else. A field has a name, which a lock may name, and the document information is compared with that
 /// of another object.
-fn takes_cr(signed: Side, full: Side, number: u32) -> bool {
+fn is_silent(signed: Side, full: Side, number: u32) -> bool {
     const SILENT: Roles = Roles::of(&[
         Role::Annot,
         Role::Look,
@@ -372,6 +425,16 @@ fn takes_cr(signed: Side, full: Side, number: u32) -> bool {
         && now.next().is_none()
 }
 
+/// The identifiers in a trailer may hold any byte. Without encryption nothing depends on them; the rest
+/// of the trailer (`/Info` may be written into it) is compared.
+fn in_trailer(full: Side) -> RawCr {
+    if full.doc.encryption_state.is_none() {
+        RawCr::InId
+    } else {
+        RawCr::Nowhere
+    }
+}
+
 /// (A classic table and a cross-reference stream may follow each other: `table.rs` goes over them as
 /// PDFium does.)
 fn add_section(
@@ -381,8 +444,7 @@ fn add_section(
     full: Side,
     update: &mut Update,
 ) -> Plain<usize> {
-    // The identifiers in the trailer may hold any byte. Without encryption nothing depends on them.
-    let section = table::section(bytes, at, full.doc.encryption_state.is_none())?;
+    let section = table::section(bytes, at, in_trailer(full))?;
     if section.hybrid.is_some() || section.root != before.root {
         return Err("a cross-reference table after the signature is not plain");
     }
@@ -431,7 +493,7 @@ fn add_object(
             return Err(NOT_NAMED);
         }
         for number in container(full.doc, header.number, &body.value, |n| {
-            takes_cr(signed, full, n)
+            RawCr::anywhere_if(is_silent(signed, full, n))
         })? {
             update.objects.insert(number, at);
         }

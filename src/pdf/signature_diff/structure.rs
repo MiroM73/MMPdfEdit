@@ -1,7 +1,8 @@
 //! A comment in a tagged document (#215): programs give it an element in the structure tree, so that
 //! a screen reader finds it. That is a part of the comment as long as the tree only grows by it: at the
 //! end of an existing element comes a new one, which holds nothing but the new comment, and at the end
-//! of the parent tree the way back. Whatever else changes in the tree (the order, a text for reading
+//! of the parent tree the way back. The comment has to be a new entry of a page's list, and what the tree
+//! grew by counts as a comment too, so it is allowed where comments are. Whatever else changes in the tree (the order, a text for reading
 //! aloud, what a kind of element means) changes what is read to somebody, and stays `Other`.
 //!
 //! All of it or nothing: one change that does not fit makes all changes of the tree `Other`.
@@ -12,7 +13,7 @@ use lopdf::{Dictionary, Object, ObjectId};
 
 use super::roles::Role;
 use super::usage::numbered;
-use super::{Compare, differing_keys, root_of};
+use super::{ChangeKind, Compare, differing_keys, root_of};
 
 /// A changed object of the tree: before and now.
 pub(super) type Changed<'a> = (ObjectId, &'a Object, &'a Object);
@@ -58,11 +59,12 @@ fn limits(d: &Dictionary) -> Option<(i64, i64)> {
     }
 }
 
-/// Counts for the `keys` how often something names them as its place in the parent tree.
+/// Counts for the `keys` how often something names them as its place in the parent tree. `None` when
+/// something names its place in another way than with a number.
 fn count_places<'a>(
     objects: impl Iterator<Item = &'a Object>,
     keys: &mut HashMap<i64, (ObjectId, usize)>,
-) {
+) -> Option<()> {
     let mut open: Vec<&Object> = objects.collect();
     while let Some(object) = open.pop() {
         let d = match object {
@@ -76,9 +78,10 @@ fn count_places<'a>(
         };
         for (key, value) in d.iter() {
             if matches!(key.as_slice(), b"StructParent" | b"StructParents") {
-                if let Object::Integer(n) = value
-                    && let Some((_, count)) = keys.get_mut(n)
-                {
+                let Object::Integer(n) = value else {
+                    return None;
+                };
+                if let Some((_, count)) = keys.get_mut(n) {
                     *count += 1;
                 }
             } else {
@@ -86,18 +89,24 @@ fn count_places<'a>(
             }
         }
     }
+    Some(())
 }
 
 impl<'a> Compare<'a> {
-    /// Judges the changed objects that are a part of the structure tree only, all together.
+    /// Judges the changed objects that are a part of the structure tree only, all together. After the
+    /// lists of the pages: they say what a new comment is.
     pub(super) fn structure_changed(&mut self) {
         let changed = std::mem::take(&mut self.structure);
         if changed.is_empty() {
             return;
         }
         match self.elements_of_comments(&changed) {
-            // (The comments are counted themselves.)
-            Some(elements) => self.elements.extend(elements),
+            Some(elements) => {
+                self.elements.extend(elements);
+                for _ in changed {
+                    self.out.bump(ChangeKind::Comment, String::new);
+                }
+            }
             None => {
                 for (id, ..) in changed {
                     self.other(|| format!("object {} {} changed", id.0, id.1));
@@ -136,6 +145,8 @@ impl<'a> Compare<'a> {
             last_key: -1,
             ..ParentTree::default()
         };
+        // Many nodes that share one list would make it a long read.
+        let mut lists = HashSet::new();
         let root = self.p.get_dictionary(root).ok()?;
         let mut open = vec![root.get(b"ParentTree").ok()?];
         while let Some(node) = open.pop() {
@@ -152,7 +163,13 @@ impl<'a> Compare<'a> {
             for (key, step) in [(&b"Kids"[..], 1), (b"Nums", 2)] {
                 let items = match node.get(key) {
                     Err(_) => continue,
-                    Ok(items) => self.p.dereference(items).ok()?.1.as_array().ok()?,
+                    Ok(items) => {
+                        let (id, items) = self.p.dereference(items).ok()?;
+                        if id.is_some_and(|id| !lists.insert(id)) {
+                            return None;
+                        }
+                        items.as_array().ok()?
+                    }
                 };
                 if step == 1 {
                     open.extend(items);
@@ -247,7 +264,7 @@ impl<'a> Compare<'a> {
             }
         }
         // Nothing but the comment has this place: not a page either that waited for an entry.
-        count_places(self.f.objects.values(), &mut places);
+        count_places(self.f.objects.values(), &mut places)?;
         places.values().all(|place| place.1 == 1).then_some(())
     }
 
@@ -280,7 +297,7 @@ impl<'a> Compare<'a> {
             && is_name(content, b"Type", b"OBJR")
             && page(content);
         let comment = content.get(b"Obj").ok()?.as_reference().ok()?;
-        if !plain || !names_one || !is_new(comment) || !self.is_comment(comment) {
+        if !plain || !names_one || !self.comments.contains(&comment) || !self.is_comment(comment) {
             return None;
         }
         let key = self.f.get_dictionary(comment).ok()?.get(b"StructParent");

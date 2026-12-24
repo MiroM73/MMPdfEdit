@@ -26,7 +26,7 @@ fn shows_the_same_page(a: &[u8], b: &[u8]) {
     assert!(drawn(a) == drawn(b), "PDFium draws another page");
 }
 
-fn replaced(data: &[u8], old: &str, new: &[u8]) -> Vec<u8> {
+pub(super) fn replaced(data: &[u8], old: &str, new: &[u8]) -> Vec<u8> {
     let at = data.windows(old.len()).rposition(|w| w == old.as_bytes());
     let at = at.unwrap_or_else(|| panic!("{old}"));
     [&data[..at], new, &data[at + old.len()..]].concat()
@@ -44,7 +44,7 @@ fn by_table(data: &[u8], objects: &[(u32, &str)]) -> Vec<u8> {
     })
 }
 
-fn packed_signed() -> Vec<u8> {
+pub(super) fn packed_signed() -> Vec<u8> {
     let black = stream("", BLACK);
     let small = stream("", "0 g 100 100 30 30 re f");
     packed_base(
@@ -54,7 +54,7 @@ fn packed_signed() -> Vec<u8> {
 }
 
 /// The same page and form in a file with classic tables only.
-fn plain_signed() -> Vec<u8> {
+pub(super) fn plain_signed() -> Vec<u8> {
     let small = stream("", "0 g 100 100 30 30 re f");
     prepared(&[(4, &small), (40, &stream("", BLACK))])
 }
@@ -299,8 +299,8 @@ fn a_locked_name_does_not_hide_behind_a_cr() {
     };
     allowed_as(&add(&new("(free)"), "null"), &[Signature]);
     refused(&add(&new("(\\376\\377\\001\\r)"), "null"));
-    not_examined(&add(&new("(\\376\\377\\001\u{1})"), "null"));
-    not_examined(&add(&new("12 0 R"), "(\\376\\377\\001\u{1})"));
+    refused(&add(&new("(\\376\\377\\001\u{1})"), "null"));
+    refused(&add(&new("12 0 R"), "(\\376\\377\\001\u{1})"));
 }
 
 // --- white space before a table --------------------------------------------------------------------

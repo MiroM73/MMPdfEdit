@@ -22,7 +22,7 @@ use crate::pdf::signature::{
     self, Content, FieldTree, Located, ScanError, SigEntry, Structure, Unsupported,
     pdf_date_to_unix,
 };
-use crate::pdf::signature_diff::{self, Between, Changes, Plain, Rules, Side, Table, Usage};
+use crate::pdf::signature_diff::{self, Between, Changes, Plain, Rules, Side, Table, Usage, Work};
 use crate::pdf::signature_raw;
 use crate::timestamp::{self, TimeStamp};
 
@@ -398,8 +398,7 @@ pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, Veri
         table: OnceCell::new(),
         between: Between::default(),
         revision: None,
-        read: 0,
-        examined: 0,
+        work: Work::default(),
     };
     let listed: HashSet<_> = scan.entries.iter().filter_map(|e| e.gap).collect();
     let lost = gaps.iter().filter(|gap| !listed.contains(gap)).count();
@@ -430,11 +429,6 @@ pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, Veri
 /// More signatures than this are listed but not verified: each one hashes the whole file.
 const MAX_VERIFIED: usize = 100;
 
-/// Every signature has its own revision, and each is parsed and compared anew. After the first few
-/// that ends when they held this much together (objects, and 64 bytes count as one).
-const FREE_REVISIONS: usize = 8;
-const MAX_EXAMINED: usize = 1_000_000;
-
 /// A signed revision and what its signatures lock.
 struct Revision {
     doc: lopdf::Document,
@@ -448,6 +442,8 @@ enum Unread {
     Damaged,
     /// The password of the file does not open it.
     Password,
+    /// Too much work, or something else that makes it useless to go on.
+    Refused(&'static str),
 }
 
 struct Context<'a, 'w> {
@@ -464,16 +460,15 @@ struct Whole<'a> {
     doc: &'a lopdf::Document,
     tree: Arc<FieldTree>,
     /// Who uses what.
-    usage: OnceCell<Usage>,
+    usage: OnceCell<Plain<Usage>>,
     /// Whether all programs read its table alike.
     table: OnceCell<Plain<Table>>,
     /// The revisions without a signature, as far as they were needed.
     between: Between,
     /// The signed revision parsed last, with its end.
     revision: Option<(usize, Result<Revision, Unread>)>,
-    /// How many revisions were parsed, and how much there was in them ([`MAX_EXAMINED`]).
-    read: usize,
-    examined: usize,
+    /// What all revisions may cost together: each is parsed and compared anew.
+    work: Work,
 }
 
 /// The tighter of two DocMDP levels.
@@ -591,7 +586,12 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
 }
 
 /// Parses a signed revision.
-fn read_revision(bytes: &[u8], password: Option<&str>) -> Result<Revision, Unread> {
+fn read_revision(
+    bytes: &[u8],
+    password: Option<&str>,
+    work: &mut Work,
+) -> Result<Revision, Unread> {
+    let paid = work.before_reading(bytes).map_err(Unread::Refused)?;
     let signature::Loaded { doc, damaged } =
         signature::load(bytes, password).map_err(|e| match e {
             ScanError::WrongPassword => Unread::Password,
@@ -601,8 +601,10 @@ fn read_revision(bytes: &[u8], password: Option<&str>) -> Result<Revision, Unrea
     if doc.is_encrypted() {
         return Err(Unread::Password);
     }
+    work.was_read(paid, bytes, &doc).map_err(Unread::Refused)?;
     let locks = DocumentLocks::read(&doc);
-    let usage = Usage::new(&doc, locks.tree());
+    work.spend(locks.work).map_err(Unread::Refused)?;
+    let usage = Usage::new(&doc, locks.tree(), work).map_err(Unread::Refused)?;
     Ok(Revision {
         doc,
         damaged,
@@ -645,15 +647,9 @@ fn later_changes(
         return not_examined("the form has too many fields or too long names".into());
     }
     if whole.revision.as_ref().is_none_or(|(at, _)| *at != end) {
-        if whole.read >= FREE_REVISIONS && whole.examined >= MAX_EXAMINED {
-            return not_examined("the file has too many signed revisions".into());
-        }
         // (The old one goes first: two at a time are not needed.)
         whole.revision = None;
-        let revision = read_revision(&bytes[..end], password);
-        let objects = revision.as_ref().map_or(0, |r| r.doc.objects.len());
-        whole.read += 1;
-        whole.examined += objects + end / 64;
+        let revision = read_revision(&bytes[..end], password, &mut whole.work);
         whole.revision = Some((end, revision));
     }
     let Some((_, revision)) = &whole.revision else {
@@ -664,6 +660,7 @@ fn later_changes(
         Err(Unread::Damaged) => {
             return not_examined("the signed revision cannot be read".into());
         }
+        Err(Unread::Refused(why)) => return not_examined((*why).into()),
         // The password opens the file, but not what was signed: the encryption was changed (#186).
         Err(Unread::Password) => {
             let why = "the signed revision has another password";
@@ -709,14 +706,26 @@ fn later_changes(
         doc: &revision.doc,
         usage: &revision.usage,
     };
-    let full = Side {
-        doc: whole.doc,
-        usage: whole
-            .usage
-            .get_or_init(|| Usage::new(whole.doc, whole.tree.clone())),
-    };
-    let mut changes = signature_diff::compare(signed, full, &lock);
+    let work = &mut whole.work;
+    let usage = whole
+        .usage
+        .get_or_init(|| Usage::new(whole.doc, whole.tree.clone(), work));
+    let compared = usage.as_ref().map_err(|why| *why).and_then(|usage| {
+        let doc = whole.doc;
+        let full = Side { doc, usage };
+        Ok((
+            full,
+            signature_diff::compare_within(signed, full, &lock, work)?,
+        ))
+    });
     report.docmdp = docmdp;
+    let (full, mut changes) = match compared {
+        Ok(compared) => compared,
+        Err(why) => {
+            report.lock = lock;
+            return not_examined(why.into());
+        }
+    };
     // Changes that are not allowed are certain. That there are none of them is only when the pages
     // are drawn from the same file that was compared.
     if changes.all_allowed(docmdp) {
@@ -728,11 +737,11 @@ fn later_changes(
             docmdp,
         };
         let unexplained = table.as_ref().map_err(|why| *why).and_then(|table| {
-            let update = signature_diff::read_alike(bytes, end, signed, full, table)?;
+            let update = signature_diff::read_alike(bytes, end, signed, full, &lock, table, work)?;
             let sides = (signed, full);
             whole
                 .between
-                .unexplained((bytes, password), sides, rules, &update, table)
+                .unexplained((bytes, password), sides, rules, (&update, table), work)
         });
         match unexplained {
             Ok(orphans) => changes.unexplained(&orphans),

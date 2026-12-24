@@ -25,6 +25,7 @@ mod strict;
 mod structure;
 mod table;
 mod usage;
+mod work;
 
 pub use between::{Between, Rules};
 pub use encryption::{other_encryption, same_encryption};
@@ -32,12 +33,13 @@ pub use readers::{plain_file, read_alike};
 pub use strict::Plain;
 pub use table::Table;
 pub use usage::Usage;
+pub use work::Work;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
-use super::field_lock::{Restriction, covered_nodes};
+use super::field_lock::{Restriction, covered_nodes, covering_work};
 use super::signature::FieldNode;
 use roles::{Role, Roles};
 
@@ -158,11 +160,36 @@ struct Compare<'a> {
     /// new comment.
     structure: Vec<structure::Changed<'a>>,
     elements: HashSet<ObjectId>,
+    /// New comments the lists of the pages name.
+    comments: HashSet<ObjectId>,
 }
 
 /// Compares the signed revision with the whole file. `lock`: what the signature locks, read from the
-/// signed revision (a later one may say something looser).
-pub fn compare<'a>(signed: Side<'a>, full: Side<'a>, lock: &'a Restriction) -> Changes {
+/// signed revision (a later one may say something looser). An error when it is too much work.
+pub fn compare_within(
+    signed: Side,
+    full: Side,
+    lock: &Restriction,
+    work: &mut Work,
+) -> Plain<Changes> {
+    let trees = [&signed.usage.tree, &full.usage.tree];
+    let locks: usize = trees.iter().map(|tree| covering_work(tree, lock)).sum();
+    // (Equal values are held against each other faster than they are read.)
+    work.spend((signed.usage.size + full.usage.size) / 4 + locks)?;
+    let (changes, listed) = compared(signed, full, lock);
+    // Many pages may share a list, but one comparison ends at `MAX_LISTED`. What it found is certain, so
+    // only the next one is refused.
+    let _ = work.spend(listed.min(MAX_LISTED));
+    Ok(changes)
+}
+
+#[cfg(test)]
+pub fn compare(signed: Side, full: Side, lock: &Restriction) -> Changes {
+    compared(signed, full, lock).0
+}
+
+/// The changes, and how many entries of lists were looked at.
+fn compared<'a>(signed: Side<'a>, full: Side<'a>, lock: &'a Restriction) -> (Changes, usize) {
     let (p_tree, f_tree) = (&signed.usage.tree, &full.usage.tree);
     let mut locked = covered_nodes(signed.doc, p_tree, lock);
     locked.extend(covered_nodes(full.doc, f_tree, lock));
@@ -183,10 +210,11 @@ pub fn compare<'a>(signed: Side<'a>, full: Side<'a>, lock: &'a Restriction) -> C
         listed: 0,
         structure: Vec::new(),
         elements: HashSet::new(),
+        comments: HashSet::new(),
     };
     c.encryption();
     c.run();
-    c.out
+    (c.out, c.listed)
 }
 
 fn is_structure(object: &Object) -> bool {
@@ -367,6 +395,9 @@ impl<'a> Compare<'a> {
                         id.0, id.1
                     )
                 });
+            } else if self.fu.roles(id).only(Role::Annot) && self.classified.insert(id) {
+                // A pop-up or an answer that no page lists: a part of a comment, whatever names it.
+                self.out.bump(ChangeKind::Comment, String::new);
             }
         }
     }
@@ -470,3 +501,9 @@ mod relaxed_tests;
 
 #[cfg(test)]
 mod entry_tests;
+
+#[cfg(test)]
+mod review_tests;
+
+#[cfg(test)]
+mod work_tests;

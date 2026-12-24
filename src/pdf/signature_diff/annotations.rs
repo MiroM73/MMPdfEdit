@@ -166,6 +166,7 @@ impl<'a> Compare<'a> {
             return;
         };
         if comment_annotation(d) && !ACTIONS.iter().any(|key| d.has(key)) {
+            self.comments.insert(id);
             self.out.bump(ChangeKind::Comment, String::new);
         } else {
             self.other(|| {

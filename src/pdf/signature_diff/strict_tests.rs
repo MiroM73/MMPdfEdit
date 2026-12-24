@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::ChangeKind::*;
-use super::strict::{Length, Lexer, MAX_NUMBER, Value};
+use super::strict::{Length, Lexer, MAX_NUMBER, RawCr, Value};
 use super::tests::*;
 use crate::pdf::signature::tests::{Opts, base, fake_cms, page, revise, sign_at, signed};
 use crate::sigverify::Later;
@@ -31,7 +31,7 @@ pub(super) fn stopped(data: &[u8]) {
 // --- the reader itself ----------------------------------------------------------------------------
 
 fn reads(text: &[u8]) -> bool {
-    let mut lexer = Lexer::new(text, 0, false);
+    let mut lexer = Lexer::new(text, 0, RawCr::Nowhere);
     lexer.value().is_ok() && {
         lexer.skip_space();
         lexer.at == text.len()
@@ -118,7 +118,7 @@ fn only_plain_values_are_read() {
 #[test]
 fn a_stream_ends_where_it_says() {
     let of = |text: &str| {
-        let mut lexer = Lexer::new(text.as_bytes(), 0, false);
+        let mut lexer = Lexer::new(text.as_bytes(), 0, RawCr::Nowhere);
         let length = |number, _| (number == 7).then_some(3);
         let body = lexer.body(Length::Of(&length)).ok()?;
         Some(text[body.data?].to_owned())
@@ -147,15 +147,19 @@ fn a_stream_ends_where_it_says() {
     }
     // One that was replaced later: up to the first end.
     let text = "<</Length 8 0 R>>\nstream\nabc\nendstream\nendobj ".as_bytes();
-    assert!(Lexer::new(text, 0, false).body(Length::Search).is_ok());
+    assert!(
+        Lexer::new(text, 0, RawCr::Nowhere)
+            .body(Length::Search)
+            .is_ok()
+    );
     // A chain of references is followed to different depths.
-    let chain = Lexer::new(b"6 0 R endobj ", 0, false).body(Length::Search);
+    let chain = Lexer::new(b"6 0 R endobj ", 0, RawCr::Nowhere).body(Length::Search);
     assert!(chain.is_err());
 }
 
 #[test]
 fn a_dictionary_is_found_by_its_own_keys() {
-    let value = Lexer::new(b"<</X<</Type/XRef>>/T#79pe/ObjStm/N 2>>", 0, false).value();
+    let value = Lexer::new(b"<</X<</Type/XRef>>/T#79pe/ObjStm/N 2>>", 0, RawCr::Nowhere).value();
     let value = value.unwrap_or(Value::Simple);
     assert!(value.is_type(b"ObjStm") && !value.is_type(b"XRef"));
     assert_eq!(value.get(b"N").and_then(Value::whole), Some(2));
@@ -411,7 +415,9 @@ fn a_filter_and_its_parameters_have_one_shape() {
     // The same function unpacks the object streams.
     let unpacked = |how: &str| {
         let text = format!("<<{how}>>");
-        let dictionary = Lexer::new(text.as_bytes(), 0, false).value().unwrap();
+        let dictionary = Lexer::new(text.as_bytes(), 0, RawCr::Nowhere)
+            .value()
+            .unwrap();
         super::table::unpacked(&dictionary, &zip(b"abc"), None)
     };
     for plain in [
@@ -651,10 +657,13 @@ fn an_entry_of_the_table_leads_to_its_object() {
         data.extend(&filled[at.unwrap() + old.len()..]);
         data
     };
-    // (A text of the trailer is compared with nothing.)
-    for text in ["/X(\\r)", "/X(\r)", "/X(\\\r)", "/ID[(\r)(\r\n)]"] {
+    // (The identifiers are compared with nothing.)
+    for text in ["/X(\\r)", "/ID[(\r)(\r\n)]"] {
         let new = format!("/Root 1 0 R{text}");
         allowed_as(&change("/Root 1 0 R", &new), &[FormFill]);
+    }
+    for text in ["/X(\r)", "/X(\\\r)", "/ID[(a)(a)]/X(\r)"] {
+        stopped(&change("/Root 1 0 R", &format!("/Root 1 0 R{text}")));
     }
     for (old, new) in [
         ("/Root 1 0 R", "/Root 1 0 R/XRefStm 20"),

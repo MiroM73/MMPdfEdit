@@ -10,8 +10,9 @@ use lopdf::Object;
 use super::signature::{Locate, locate};
 
 const KEY: &[u8] = b"/ByteRange";
-/// More gaps than this are not told apart (each one looks at up to twice `AROUND` bytes).
-const MAX_FOUND: usize = 1000;
+/// More gaps than this are not looked at (each one takes up to twice `AROUND` bytes), the first ones of
+/// the file count.
+const MAX_GAPS: usize = 1000;
 /// How far around the gap the signature dictionary is looked at.
 const AROUND: usize = 64 * 1024;
 
@@ -38,6 +39,9 @@ pub fn signed_gaps(bytes: &[u8]) -> Vec<(usize, usize)> {
         if *ends.entry(a).or_insert_with(|| hex_end(bytes, a)) != Some(b) {
             continue;
         }
+        if seen.len() >= MAX_GAPS {
+            break;
+        }
         seen.insert(a);
         let range = [0, a, b, c].map(|n| Object::Integer(n as i64)).to_vec();
         // (A blob with an indefinite length is a signature this program does not check.)
@@ -47,9 +51,6 @@ pub fn signed_gaps(bytes: &[u8]) -> Vec<(usize, usize)> {
         );
         if signed && !gives_rights(bytes, a, b) {
             found.push((a, b));
-            if found.len() >= MAX_FOUND {
-                break;
-            }
         }
     }
     found.sort_unstable();

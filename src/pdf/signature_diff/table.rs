@@ -11,7 +11,7 @@ use std::io::Read;
 use lopdf::Document;
 use lopdf::xref::XrefEntry;
 
-use super::strict::{Length, Lexer, MAX_NUMBER, Plain, Value, contains, is_space};
+use super::strict::{Length, Lexer, MAX_NUMBER, Plain, RawCr, Value, contains, is_space};
 
 const ODD: &str = "a cross-reference table is not plain";
 const DIFFERENT: &str = "programs read another cross-reference table";
@@ -73,6 +73,8 @@ pub struct Table {
     pub(super) start: usize,
     /// Where the sections are, the newest first.
     pub(super) chain: Vec<usize>,
+    /// The entries of all sections together.
+    pub(super) rows: usize,
 }
 
 /// The place `startxref` names, for the last one of the file.
@@ -85,7 +87,7 @@ fn start(bytes: &[u8]) -> Plain<usize> {
     if at == 0 || !is_space(bytes[at - 1]) {
         return Err(NO_START);
     }
-    let mut lexer = Lexer::new(bytes, at + word.len(), true);
+    let mut lexer = Lexer::new(bytes, at + word.len(), RawCr::Anywhere);
     lexer.space().map_err(|_| NO_START)?;
     let start = lexer.digits().map_err(|_| NO_START)? as usize;
     if (9..bytes.len()).contains(&start) {
@@ -95,9 +97,9 @@ fn start(bytes: &[u8]) -> Plain<usize> {
     }
 }
 
-/// The section at this place. `takes_cr`: [`Lexer::takes_cr`].
-pub(super) fn section(bytes: &[u8], at: usize, takes_cr: bool) -> Plain<Section> {
-    let mut lexer = Lexer::new(bytes, at, takes_cr);
+/// The section at this place.
+pub(super) fn section(bytes: &[u8], at: usize, raw_cr: RawCr) -> Plain<Section> {
+    let mut lexer = Lexer::new(bytes, at, raw_cr);
     lexer.skip_space();
     let at = lexer.at;
     let section = if lexer.peek() == Some(b'x') {
@@ -371,7 +373,7 @@ impl Table {
             if !seen.insert(at) || at >= bytes.len() {
                 return Err(ODD);
             }
-            let section = section(bytes, at, true)?;
+            let section = section(bytes, at, RawCr::Anywhere)?;
             next = section.prev;
             entries += section.ranges.iter().map(|r| r.1.len()).sum::<usize>();
             // (Two sections with one second table would be read again and again.)
@@ -400,14 +402,16 @@ impl Table {
         }
         for section in oldest_first {
             if let Some(at) = section.hybrid {
-                let second = self::section(bytes, at, true)?;
-                if !second.is_stream {
+                let second = self::section(bytes, at, RawCr::Anywhere)?;
+                entries += second.ranges.iter().map(|r| r.1.len()).sum::<usize>();
+                if !second.is_stream || entries > MAX_ENTRIES {
                     return Err(ODD);
                 }
                 table.add(&second);
             }
             table.add(section);
         }
+        table.rows = entries;
         Ok(table)
     }
 
@@ -471,7 +475,7 @@ impl Table {
         let Some((number, at)) = places.min() else {
             return Ok(());
         };
-        let mut lexer = Lexer::new(bytes, at, true);
+        let mut lexer = Lexer::new(bytes, at, RawCr::Anywhere);
         lexer.skip_space();
         match lexer.digits() {
             Ok(found) if found == u64::from(number) => Ok(()),

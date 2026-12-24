@@ -78,8 +78,7 @@ pub struct DocumentLocks {
     /// The nodes of the field tree that are locked, and by which signature.
     covered: HashMap<ObjectId, usize>,
     /// How often a rule was held against a field.
-    #[cfg(test)]
-    pub(super) work: usize,
+    pub work: usize,
 }
 
 /// The dictionaries above `d` by `/Parent` with their objects; `None` for a chain that does not
@@ -252,6 +251,13 @@ impl<'a> Cover<'a> {
     }
 }
 
+/// How much work [`covered_nodes`] is, about: every rule is held against every name.
+pub(in crate::pdf) fn covering_work(tree: &FieldTree, restriction: &Restriction) -> usize {
+    let names = tree.nodes.iter().map(|n| 1 + n.name.len() / 64);
+    let all = names.sum::<usize>().saturating_mul(restriction.locks.len());
+    all.min(MAX_WORK)
+}
+
 /// The nodes of `tree` that `restriction` locks; all of them when the tree is not certain.
 pub(in crate::pdf) fn covered_nodes(
     doc: &Document,
@@ -402,7 +408,6 @@ impl DocumentLocks {
                     .any(|id| doc.objects.get(id).is_some_and(&mut look));
         }
         let mut covered = HashMap::new();
-        #[cfg(test)]
         let mut work = 0;
         if signatures.iter().any(|s| !s.restriction.locks.is_empty()) {
             let mut cover = Cover::new(doc, &tree);
@@ -411,10 +416,7 @@ impl DocumentLocks {
             }
             covered = cover.covered;
             unclear = unclear || has_stray_widget(doc, &tree);
-            #[cfg(test)]
-            {
-                work = cover.work;
-            }
+            work = cover.work;
         }
         let index = tree.nodes.iter().enumerate();
         Self {
@@ -424,7 +426,6 @@ impl DocumentLocks {
             places,
             unclear,
             covered,
-            #[cfg(test)]
             work,
         }
     }

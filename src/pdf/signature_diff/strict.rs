@@ -94,19 +94,39 @@ enum Frame {
     },
 }
 
+/// Where a CR may be written as it is in a string. lopdf reads it as LF, PDFium as CR, so what is
+/// compared with something else must not have one: a changed text would seem to be the same.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RawCr {
+    Nowhere,
+    /// In the `/ID` of a trailer.
+    InId,
+    Anywhere,
+}
+
+impl RawCr {
+    pub(super) fn anywhere_if(harmless: bool) -> Self {
+        if harmless {
+            Self::Anywhere
+        } else {
+            Self::Nowhere
+        }
+    }
+}
+
 pub(super) struct Lexer<'a> {
     pub bytes: &'a [u8],
     pub at: usize,
-    /// Takes a CR written as it is in a string. lopdf reads it as LF, PDFium as CR, so what is compared
-    /// with something else must not have one: a changed text would seem to be the same.
-    pub takes_cr: bool,
+    pub raw_cr: RawCr,
+    /// The last string had one.
+    met_cr: bool,
 }
 
 pub(super) fn is_space(b: u8) -> bool {
     matches!(b, 0 | 9 | 10 | 12 | 13 | 32)
 }
 
-fn is_delimiter(b: u8) -> bool {
+pub(super) fn is_delimiter(b: u8) -> bool {
     b"()<>[]{}/%".contains(&b)
 }
 
@@ -148,11 +168,12 @@ fn number(word: &[u8]) -> Option<Value> {
 }
 
 impl<'a> Lexer<'a> {
-    pub(super) fn new(bytes: &'a [u8], at: usize, takes_cr: bool) -> Self {
+    pub(super) fn new(bytes: &'a [u8], at: usize, raw_cr: RawCr) -> Self {
         Self {
             bytes,
             at,
-            takes_cr,
+            raw_cr,
+            met_cr: false,
         }
     }
 
@@ -259,16 +280,18 @@ impl<'a> Lexer<'a> {
     /// After `(`.
     fn text(&mut self) -> Plain {
         let mut depth = 1;
+        self.met_cr = false;
         while let Some(b) = self.peek() {
             self.at += 1;
-            match b {
-                b'\\' => {
-                    if self.peek() == Some(b'\r') && !self.takes_cr {
-                        break;
-                    }
-                    self.at += 1;
+            // (After a backslash too, for the sake of simplicity.)
+            if b == b'\r' || (b == b'\\' && self.peek() == Some(b'\r')) {
+                self.met_cr = true;
+                if self.raw_cr == RawCr::Nowhere {
+                    break;
                 }
-                b'\r' if !self.takes_cr => break,
+            }
+            match b {
+                b'\\' => self.at += 1,
                 b'(' if depth == MAX_DEPTH => break,
                 b'(' => depth += 1,
                 b')' if depth == 1 => return Ok(()),
@@ -281,6 +304,7 @@ impl<'a> Lexer<'a> {
 
     /// After `<`.
     fn hex(&mut self) -> Plain {
+        self.met_cr = false;
         while let Some(b) = self.peek() {
             self.at += 1;
             match b {
@@ -378,7 +402,16 @@ impl<'a> Lexer<'a> {
                     }
                     Value::Name(name)
                 }
-                Token::Text => Value::Simple,
+                Token::Text => {
+                    let in_id = matches!(
+                        open.first(),
+                        Some(Frame::Dictionary { key: Some(key), .. }) if key == b"ID"
+                    );
+                    if self.met_cr && self.raw_cr == RawCr::InId && !in_id {
+                        return Err(NOT_PLAIN);
+                    }
+                    Value::Simple
+                }
                 Token::Word(b"true" | b"false" | b"null") => Value::Simple,
                 Token::Word(word) => {
                     let reference = if word.iter().all(u8::is_ascii_digit) {
@@ -426,7 +459,8 @@ impl<'a> Lexer<'a> {
         length > 0
     }
 
-    fn stream(&mut self, dictionary: &Value, length: Length) -> Plain<Range<usize>> {
+    /// The data of a stream, up to `endstream`.
+    pub(super) fn stream(&mut self, dictionary: &Value, length: Length) -> Plain<Range<usize>> {
         const ODD: &str = "a stream does not end where it says";
         let said = dictionary.get(b"Length").ok_or(ODD)?;
         self.expect(b"stream")?;
@@ -460,7 +494,7 @@ impl<'a> Lexer<'a> {
         let word = b"endstream";
         let mut starts = (from..self.bytes.len()).filter(|at| self.bytes[*at..].starts_with(word));
         starts.find(|at| {
-            let mut after = Lexer::new(self.bytes, at + word.len(), self.takes_cr);
+            let mut after = Lexer::new(self.bytes, at + word.len(), self.raw_cr);
             after.space().is_ok() && after.expect(b"endobj").is_ok()
         })
     }

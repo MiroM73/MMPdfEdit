@@ -4,6 +4,7 @@
 
 use super::ChangeKind::*;
 use super::tests::*;
+use super::work::tests::with_limit;
 use crate::pdf::signature::tests::{Builder, Opts, base, fake_cms, page, revise, sign_at, signed};
 use crate::sigverify::{Later, verify_bytes};
 
@@ -461,9 +462,8 @@ fn many_signatures_in_a_large_file_end() {
         });
         sign_at(&mut data, start, "Contents", &fake_cms(300));
     }
-    let start = std::time::Instant::now();
-    let signatures = verify_bytes(&data, None).unwrap().signatures;
-    assert!(start.elapsed().as_secs() < 100, "{:?}", start.elapsed());
+    let checked = with_limit(5_000_000, || verify_bytes(&data, None));
+    let signatures = checked.unwrap().signatures;
     let count = |later| signatures.iter().filter(|s| s.later == later).count();
     assert!(count(Later::Allowed) >= 8, "{}", count(Later::Allowed));
     assert!(count(Later::NotExamined) >= 10);

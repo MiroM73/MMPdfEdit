@@ -116,8 +116,10 @@ changes*. *Other changes* are never allowed after a signature.
   with one. So is another order of the fields or of what is on a page.
 - Some entries come along with an allowed change and belong to it (issue #215): the tab order of a page (`/Tabs`) with a
   comment on this page; with a new value of a field, that the field is printed, and how its text is written when it has a look of
-  its own; in a tagged document the element that lets a screen reader find a new comment. On their own, or with anything
-  else in them, they are *other changes*.
+  its own and the form does not ask for new looks (`/NeedAppearances`); in a tagged document the element that lets a screen
+  reader find a new comment a page lists. On their own, or with anything else in them, they are *other changes*.
+- A pop-up or an answer that no page lists, and the element of a comment, count as a comment too. So a new signature or
+  time stamp cannot bring them into a document that allows no comments.
 - What the signature allows is read from the signed part of the file as well; the tighter answer counts.
 - The file behind a comment with an attachment can be exchanged; that counts as a changed comment, so open and check an
   attachment on its own.
@@ -130,8 +132,12 @@ changes*. *Other changes* are never allowed after a signature.
     length, a number or a name written in a strange way), or its list of objects does not fit the objects,
   - the same holds for the list of objects in the signed part, or for any object of the file that is in use,
   - an object cannot be read at all, or something that was deleted is still used,
-  - the file is made to be slow: too many form fields, too long names, too many saves; from the ninth signature on also
-    a very large file.
+  - a text of the signed part that was written again later contains a line end of the kind *CR* as it is and not as
+    `\r` (programs read it as different characters, so nobody can tell whether the text is the same). In an encrypted
+    file any text can contain that byte by chance when the program that signed it does not write it as the standard
+    asks; there it also matters when the signature locks fields by name,
+  - the file is made to be slow: too many form fields, too long names, or signatures and saves that are too much work
+    together (every one is compared anew, and a very large file costs more).
 
   Programs that write ordinary files do not run into this; a harmless file of an unusual program can. Then compare
   the page with the signed version (above), or ask the sender for the file as it was when it was signed.
@@ -158,7 +164,7 @@ its signer filled in, the rest stays open for the next one.
 - **Filling in** a locked field is refused ([forms](forms.md)), **signing** one too; both say why. After any signature that
   allows no changes at all (DocMDP level 1, with or without the entry in the catalog) nothing can be filled in or signed.
 - Whatever cannot be worked out counts as **all fields locked**: a rule that is not complete or not known, a field name
-  that cannot be decoded for certain, a lock that belongs to no signature of the form (but not one that is only left
+  that cannot be decoded for certain (also one with a line end in it that programs read differently), a lock that belongs to no signature of the form (but not one that is only left
   over in the file, unreachable), a form whose fields cannot all be read when a lock is anywhere in the file, and a file
   with so many different rules that checking them would take too long.
 - What this does **not** promise: the comparison knows the changes described here and may miss others (issue #173). A new

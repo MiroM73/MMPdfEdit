@@ -13,7 +13,12 @@ use std::collections::{HashMap, HashSet};
 use lopdf::xref::XrefEntry;
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
+use super::strict::Plain;
 use super::usage::numbered;
+use super::work::Work;
+
+/// How often the work is written down.
+const STEPS: usize = 1000;
 
 /// The kind of place an object is named from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,10 +126,15 @@ struct Walk<'a> {
     pages: HashSet<u32>,
     roles: HashMap<u32, Roles>,
     open: Vec<(&'a Object, Role)>,
+    work: &'a mut Work,
 }
 
 /// The roles of all objects the trailer leads to, by number.
-pub(super) fn roles_of(doc: &Document, pages: &HashSet<ObjectId>) -> HashMap<u32, Roles> {
+pub(super) fn roles_of(
+    doc: &Document,
+    pages: &HashSet<ObjectId>,
+    work: &mut Work,
+) -> Plain<HashMap<u32, Roles>> {
     let root = doc.trailer.get(b"Root").and_then(Object::as_reference).ok();
     let mut walk = Walk {
         doc,
@@ -132,6 +142,7 @@ pub(super) fn roles_of(doc: &Document, pages: &HashSet<ObjectId>) -> HashMap<u32
         pages: pages.iter().map(|id| id.0).collect(),
         roles: HashMap::new(),
         open: Vec::new(),
+        work,
     };
     for (key, value) in doc.trailer.iter() {
         let role = match key.as_slice() {
@@ -158,13 +169,19 @@ pub(super) fn roles_of(doc: &Document, pages: &HashSet<ObjectId>) -> HashMap<u32
                 .extend(entries.map(|(_, value)| (value, Role::Content)));
         }
     }
-    walk.run();
-    walk.roles
+    walk.run()?;
+    Ok(walk.roles)
 }
 
 impl<'a> Walk<'a> {
-    fn run(&mut self) {
+    fn run(&mut self) -> Plain {
+        // Paid while it goes on: an object is read once for each of its roles.
+        let mut steps = 0;
         while let Some((object, role)) = self.open.pop() {
+            steps += 1;
+            if steps % STEPS == 0 {
+                self.work.spend(STEPS)?;
+            }
             match object {
                 Object::Reference(id) => self.reference(id.0, role),
                 Object::Array(items) => {
@@ -179,6 +196,7 @@ impl<'a> Walk<'a> {
                 _ => {}
             }
         }
+        self.work.spend(steps % STEPS)
     }
 
     fn reference(&mut self, number: u32, role: Role) {

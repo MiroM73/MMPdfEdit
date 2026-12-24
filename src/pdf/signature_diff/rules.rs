@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use lopdf::{Dictionary, Object, ObjectId};
+use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::super::signature::{FieldNode, dict, value};
 use super::annotations::acts;
@@ -28,6 +28,14 @@ pub(super) fn rearranged(old: &[Object], new: &[Object]) -> bool {
     let mut fresh = HashSet::new();
     !kept.eq(old.iter().filter(|id| is.contains(id)))
         || new.iter().any(|id| !was.contains(id) && !fresh.insert(id))
+}
+
+/// Whether the form asks for its fields to be drawn again.
+pub(super) fn needs_appearances(doc: &Document, form: &Dictionary) -> bool {
+    !matches!(
+        value(doc, form, b"NeedAppearances"),
+        None | Some(Object::Boolean(false))
+    )
 }
 
 impl Compare<'_> {
@@ -87,11 +95,7 @@ impl Compare<'_> {
 
     /// Whether the form with a lock now asks for all its fields to be drawn again.
     pub(super) fn draws_again(&self, form: &Dictionary) -> bool {
-        !self.lock.locks.is_empty()
-            && !matches!(
-                value(self.f, form, b"NeedAppearances"),
-                None | Some(Object::Boolean(false))
-            )
+        !self.lock.locks.is_empty() && needs_appearances(self.f, form)
     }
 
     /// The new and changed nodes of the field tree that no list named: a locked one, or a new field

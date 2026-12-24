@@ -13,10 +13,10 @@ mod document;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
-use lopdf::{Dictionary, Document, Object, ObjectId, dictionary};
+use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat, dictionary};
 
-pub(super) use document::covered_nodes;
 pub use document::{Blocked, DocumentLocks};
+pub(super) use document::{covered_nodes, covering_work};
 
 use super::edit::label_text;
 use super::signature::{dict, docmdp_level};
@@ -65,11 +65,16 @@ fn entry<'a>(doc: &'a Document, d: &'a Dictionary, key: &[u8]) -> Option<Result<
 }
 
 /// A partial or full field name as text, only when there is no doubt about it: not empty, no
-/// character that a reader might drop, replace or treat as a control code.
+/// character that a reader might drop, replace or treat as a control code. A CR written as it is in
+/// `(...)` is there an LF for lopdf and a CR for others (#215), so a name with that byte is another one
+/// for them (`\001\012` and `\001\015` are two letters in UTF-16).
 fn certain_text(object: &Object) -> Option<String> {
-    let Object::String(bytes, _) = object else {
+    let Object::String(bytes, format) = object else {
         return None;
     };
+    if *format == StringFormat::Literal && bytes.contains(&b'\n') {
+        return None;
+    }
     let text = label_text(bytes);
     let whole = if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
         rest.len() % 2 == 0
@@ -156,6 +161,12 @@ impl Restriction {
 
     pub fn is_empty(&self) -> bool {
         self.locks.is_empty() && self.p.is_none()
+    }
+
+    /// Whether a rule lists fields by name.
+    pub(super) fn has_names(&self) -> bool {
+        let lists = |l: &FieldLock| matches!(l, FieldLock::Include(_) | FieldLock::Exclude(_));
+        self.locks.iter().any(lists)
     }
 
     pub fn covers(&self, name: &str) -> bool {

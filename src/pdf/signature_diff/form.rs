@@ -296,7 +296,8 @@ impl<'a> Compare<'a> {
 
     /// Entries some programs add to a field without them when they fill it in (#215): that it is
     /// printed (nothing else, so it cannot hide), and how its text is written, when the field has a look of
-    /// its own, which readers use, and nothing below that would take the entry over.
+    /// its own, which readers use (`/NeedAppearances` would tell them not to), and nothing below that would
+    /// take the entry over.
     fn comes_with_a_value(
         &mut self,
         node: &FieldNode,
@@ -307,10 +308,19 @@ impl<'a> Compare<'a> {
         const PRINT: i64 = 1 << 2;
         let fits = match (key, new.get(key.as_bytes())) {
             ("F", Ok(Object::Integer(flags))) => *flags == PRINT,
-            ("DA", Ok(Object::String(..))) => !new.has(b"Kids") && !self.is_bare(node.id),
+            ("DA", Ok(Object::String(..))) => {
+                !new.has(b"Kids") && !self.is_bare(node.id) && self.looks_are_kept()
+            }
             _ => false,
         };
         fits && !old.has(key.as_bytes()) && !node.signature_field && self.is_filled(node.id)
+    }
+
+    /// Whether readers draw the fields with the looks they have: neither revision asks for new ones, whatever
+    /// is locked.
+    fn looks_are_kept(&self) -> bool {
+        let kept = |doc| form_of(doc).is_some_and(|form| !rules::needs_appearances(doc, form));
+        kept(self.p) && kept(self.f)
     }
 
     /// Whether the field (or the one a widget belongs to) has another value now.

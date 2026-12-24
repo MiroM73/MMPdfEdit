@@ -9,6 +9,8 @@ use lopdf::{Document, Object, ObjectId};
 
 use super::super::signature::FieldTree;
 use super::roles::{Role, Roles, roles_of};
+use super::strict::Plain;
+use super::work::{Work, values};
 
 /// What leads where in one revision.
 pub struct Usage {
@@ -24,6 +26,8 @@ pub struct Usage {
     uses: HashMap<u32, usize>,
     /// Reached objects with a reference that fits an object by its number only.
     pub(super) loose: Vec<ObjectId>,
+    /// The values in the objects.
+    pub(super) size: usize,
 }
 
 /// The objects with this number, normally one.
@@ -67,9 +71,9 @@ fn trailer(doc: &Document) -> impl Iterator<Item = &Object> {
 
 impl Usage {
     /// `tree`: the field tree of `doc`, which the locks were read with.
-    pub fn new(doc: &Document, tree: Arc<FieldTree>) -> Self {
+    pub fn new(doc: &Document, tree: Arc<FieldTree>, work: &mut Work) -> Plain<Self> {
         let pages: HashSet<ObjectId> = doc.page_iter().collect();
-        let roles = roles_of(doc, &pages);
+        let roles = roles_of(doc, &pages, work)?;
         let mut uses: HashMap<u32, usize> = HashMap::new();
         let mut loose = Vec::new();
         let reached = walk(doc, trailer(doc), &HashSet::new(), &mut |from, to| {
@@ -105,19 +109,21 @@ impl Usage {
                 }
             }
         }
-        Self {
+        Ok(Self {
             tree,
             reached,
             roles,
             looks,
             uses,
             loose,
-        }
+            size: values(doc),
+        })
     }
 
     #[cfg(test)]
     pub fn of(doc: &Document) -> Self {
-        Self::new(doc, Arc::new(super::super::signature::field_tree(doc)))
+        let tree = Arc::new(super::super::signature::field_tree(doc));
+        Self::new(doc, tree, &mut Work::default()).unwrap()
     }
 
     /// The roles of the object; none when the trailer does not lead to it.
