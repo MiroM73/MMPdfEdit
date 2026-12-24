@@ -17,6 +17,11 @@ a signature: nothing is verified when a file is opened.
 | **Invalid** | damaged, made wrongly, or the certificate was revoked |
 | **Not verified / Cannot be verified** | a kind of signature the program does not check (old formats, several signers), or a system without the Windows functions (Linux) |
 
+- **Signatures the document has lost** (issue #215): an update can make a signed document forget its signature (the form or
+  the field is gone, or an encrypted file can no longer be decrypted). The signed bytes are still in the file, so the
+  window says that the file holds signatures the document does not list any more, and how many. A program may have removed
+  them on purpose. They are not checked. The window therefore opens for every document. When a file was written anew as a
+  whole, nothing of the signature is left to find. Rights for Adobe Reader (*usage rights*) do not count.
 - With two signatures the first one is always *extended later*: the second one was added after it.
 - The check reads the file **on disk** (unsaved changes are not part of it) and **never uses the network**. Whether a
   certificate was revoked is known only when Windows has the information already; otherwise the remarks say so.

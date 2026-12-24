@@ -145,7 +145,7 @@ pub(super) const FILE: &[Command] = &[
         Tab::Protect,
         "group.security",
         None,
-        has_signatures,
+        has_document,
         None,
         Action::Signatures,
     ),

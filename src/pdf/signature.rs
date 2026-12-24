@@ -121,6 +121,8 @@ pub struct SigEntry {
     pub certifying: bool,
     /// The fields the signature locks, and `/P` of its `/Lock` (#188), as the whole file says it.
     pub lock: Restriction,
+    /// The gap `/ByteRange` names, whether it is one or not.
+    pub gap: Option<(usize, usize)>,
     pub content: Content,
 }
 
@@ -459,6 +461,7 @@ fn entry_of(
         docmdp: None,
         certifying: false,
         lock: Restriction::default(),
+        gap: None,
         content: Content::Invalid(Structure::NoDictionary),
     };
     let Some(sig) = dict(doc, sig_object) else {
@@ -475,6 +478,7 @@ fn entry_of(
     entry.location = value(doc, sig, b"Location").and_then(text_of);
     entry.date = value(doc, sig, b"M").and_then(text_of);
     entry.docmdp = docmdp_of(doc, sig);
+    entry.gap = value(doc, sig, b"ByteRange").and_then(gap_of);
     entry.content = content_of(doc, bytes, encrypted, sig, &entry.sub_filter);
     entry
 }
@@ -559,6 +563,7 @@ pub fn scan_with_tree(doc: &Document, bytes: &[u8], damaged: bool) -> (Scan, Arc
                 docmdp: None,
                 certifying: false,
                 lock: Restriction::default(),
+                gap: None,
                 content: Content::Unsigned,
             },
             Some(v) => entry_of(
@@ -635,6 +640,15 @@ pub fn level_in(doc: &Document, id: ObjectId) -> Option<u8> {
         .and_then(|o| dict(doc, o))
         .map(|d| docmdp_of(doc, d).unwrap_or(2));
     own.into_iter().chain(certified).min()
+}
+
+/// The second and the third number of a byte range.
+fn gap_of(range: &Object) -> Option<(usize, usize)> {
+    let Object::Array(items) = range else {
+        return None;
+    };
+    let number = |at: usize| usize::try_from(items.get(at)?.as_i64().ok()?).ok();
+    Some((number(1)?, number(2)?))
 }
 
 /// Why [`locate`] failed.

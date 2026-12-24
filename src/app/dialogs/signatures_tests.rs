@@ -114,3 +114,29 @@ fn a_time_stamp_shows_no_certification() {
         assert_eq!(text(&sig).contains(&t!("signatures.docmdp")), shows);
     }
 }
+
+/// Signatures the document does not list any more (#215) are said in the window, in the copied report
+/// and beside an error, and "no signatures" is not said then.
+#[test]
+fn lost_signatures_are_told() {
+    let data = base(&Opts::default());
+    let mut report = verify_bytes(&data, None).unwrap();
+    assert_eq!(summary(&report), None);
+    report.lost = 2;
+    let told = t!("signatures.lost", count = 2);
+    assert_eq!(summary(&report), Some((told.clone(), true)));
+    report.signatures.clear();
+    assert_eq!(summary(&report), Some((told.clone(), true)));
+    let copied = report_text("a.pdf", &report);
+    assert!(copied.contains(&told) && !copied.contains(&t!("signatures.none")));
+    report.lost = 0;
+    assert_eq!(summary(&report), Some((t!("signatures.none"), false)));
+    assert!(report_text("a.pdf", &report).contains(&t!("signatures.none")));
+
+    let held = t!("signatures.held", count = 1);
+    assert!(error_text(&VerifyError::WrongPassword { held: 1 }).contains(&held));
+    let why = String::from("odd");
+    assert!(error_text(&VerifyError::Unreadable { why, held: 1 }).contains(&held));
+    let none = error_text(&VerifyError::WrongPassword { held: 0 });
+    assert_eq!(none, t!("signatures.err.password"));
+}

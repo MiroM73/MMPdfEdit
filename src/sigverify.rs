@@ -12,6 +12,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::cell::OnceCell;
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -22,6 +23,7 @@ use crate::pdf::signature::{
     pdf_date_to_unix,
 };
 use crate::pdf::signature_diff::{self, Between, Changes, Plain, Rules, Side, Table, Usage};
+use crate::pdf::signature_raw;
 use crate::timestamp::{self, TimeStamp};
 
 /// The state of one signature, from the best to the worst case of what is known.
@@ -347,13 +349,22 @@ pub struct Report {
     pub file_len: usize,
     pub stamp: Stamp,
     pub signatures: Vec<SigReport>,
+    /// Signatures and time stamps whose bytes are in the file, but which the document does not list any
+    /// more (#215). A program may have taken them out on purpose. They are not verified.
+    pub lost: usize,
 }
 
+/// `held`: how many signatures and time stamps the bytes of the file hold.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VerifyError {
     Read(String),
-    WrongPassword,
-    Unreadable(String),
+    WrongPassword {
+        held: usize,
+    },
+    Unreadable {
+        why: String,
+        held: usize,
+    },
     /// The file was replaced while it was read.
     Changed,
 }
@@ -373,9 +384,11 @@ pub fn verify_file(path: &Path, password: Option<&str>) -> Result<Report, Verify
 
 /// [`verify_file`] for a file already read.
 pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, VerifyError> {
+    let gaps = signature_raw::signed_gaps(bytes);
+    let held = gaps.len();
     let loaded = signature::load(bytes, password).map_err(|e| match e {
-        ScanError::WrongPassword => VerifyError::WrongPassword,
-        ScanError::Unreadable(e) => VerifyError::Unreadable(e),
+        ScanError::WrongPassword => VerifyError::WrongPassword { held },
+        ScanError::Unreadable(why) => VerifyError::Unreadable { why, held },
     })?;
     let (scan, tree) = signature::scan_with_tree(&loaded.doc, bytes, loaded.damaged);
     let mut whole = Whole {
@@ -388,6 +401,8 @@ pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, Veri
         read: 0,
         examined: 0,
     };
+    let listed: HashSet<_> = scan.entries.iter().filter_map(|e| e.gap).collect();
+    let lost = gaps.iter().filter(|gap| !listed.contains(gap)).count();
     let signatures = scan
         .entries
         .iter()
@@ -408,6 +423,7 @@ pub fn verify_bytes(bytes: &[u8], password: Option<&str>) -> Result<Report, Veri
         file_len: bytes.len(),
         stamp: None,
         signatures,
+        lost,
     })
 }
 

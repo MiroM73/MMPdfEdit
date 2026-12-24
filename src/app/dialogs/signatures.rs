@@ -51,8 +51,6 @@ struct Subject {
     path: PathBuf,
     password: Option<String>,
     name: String,
-    /// Signature fields, signed or empty: the window checks and lists them all.
-    fields: usize,
     unsaved: bool,
     /// The file the open document was read from (or last saved to), when known.
     stamp: Stamp,
@@ -82,7 +80,8 @@ impl App {
             dlg.doc = Some(subject.id);
             dlg.job = None;
             dlg.outcome = None;
-            dlg.start = subject.fields > 0;
+            // Also when the document lists none: it may have lost them (#215).
+            dlg.start = true;
         }
         if self.signatures_dlg.start {
             self.signatures_dlg.start = false;
@@ -157,7 +156,6 @@ impl App {
             name: tab.name(),
             path,
             password,
-            fields: doc.signature_fields,
             unsaved: doc.edit.unsaved(),
             stamp: doc.edit.stamp,
         })
@@ -172,8 +170,8 @@ impl App {
             .name("signatures".into())
             .spawn(move || {
                 let check = || sigverify::verify_file(&path, password.as_deref());
-                let result = catch_unwind(AssertUnwindSafe(check))
-                    .unwrap_or_else(|_| Err(VerifyError::Unreadable("internal error".into())));
+                let result =
+                    catch_unwind(AssertUnwindSafe(check)).unwrap_or_else(|_| Err(internal_error()));
                 let _ = tx.send(result);
                 repaint.request_repaint();
             });
@@ -198,9 +196,7 @@ impl App {
                 ctx.request_repaint_after(Duration::from_millis(150));
                 return;
             }
-            Err(TryRecvError::Disconnected) => {
-                Err(VerifyError::Unreadable("internal error".into()))
-            }
+            Err(TryRecvError::Disconnected) => Err(internal_error()),
         };
         dlg.job = None;
         dlg.outcome = Some(match result {
@@ -210,12 +206,36 @@ impl App {
     }
 }
 
+fn internal_error() -> VerifyError {
+    VerifyError::Unreadable {
+        why: "internal error".into(),
+        held: 0,
+    }
+}
+
+/// What went wrong; also that the file holds signatures all the same (#215).
 fn error_text(e: &VerifyError) -> String {
-    match e {
-        VerifyError::Read(e) => t!("signatures.err.read", error = e),
-        VerifyError::WrongPassword => t!("signatures.err.password"),
-        VerifyError::Unreadable(e) => t!("signatures.err.unreadable", error = e),
-        VerifyError::Changed => t!("signatures.err.changed"),
+    let (text, held) = match e {
+        VerifyError::Read(e) => (t!("signatures.err.read", error = e), 0),
+        VerifyError::WrongPassword { held } => (t!("signatures.err.password"), *held),
+        VerifyError::Unreadable { why, held } => {
+            (t!("signatures.err.unreadable", error = why), *held)
+        }
+        VerifyError::Changed => (t!("signatures.err.changed"), 0),
+    };
+    if held == 0 {
+        return text;
+    }
+    format!("{text}\n{}", t!("signatures.held", count = held))
+}
+
+/// What is said about the document as a whole: signatures it does not list any more (#215), with `true`,
+/// or that there are none.
+fn summary(report: &Report) -> Option<(String, bool)> {
+    match (report.lost, report.signatures.len()) {
+        (0, 0) => Some((t!("signatures.none"), false)),
+        (0, _) => None,
+        (lost, _) => Some((t!("signatures.lost", count = lost), true)),
     }
 }
 
@@ -265,17 +285,19 @@ fn signatures_ui(
         .auto_shrink([false, false])
         .show(ui, |ui| match outcome {
             _ if running => {}
-            None if subject.fields == 0 => {
-                ui.label(t!("signatures.none"));
-            }
             None => {}
             Some(Outcome::Failed(e)) => {
                 ui.colored_label(ui.visuals().error_fg_color, e);
             }
-            Some(Outcome::Ready(report)) if report.signatures.is_empty() => {
-                ui.label(t!("signatures.none"));
-            }
             Some(Outcome::Ready(report)) => {
+                if let Some((text, warning)) = summary(report) {
+                    let mut text = egui::RichText::new(text);
+                    if warning {
+                        text = text.color(ui.visuals().warn_fg_color);
+                    }
+                    ui.add(egui::Label::new(text).wrap());
+                    ui.add_space(4.0);
+                }
                 // The next ones are below the visible part: say how many there are.
                 if report.signatures.len() > 1 {
                     ui.label(t!("signatures.count", count = report.signatures.len()));
@@ -660,6 +682,9 @@ fn report_text(name: &str, report: &Report) -> String {
     let mut out = format!("{}\n", t!("signatures.file", name = name));
     out.push_str(&t!("signatures.disk_only"));
     out.push('\n');
+    if let Some((text, _)) = summary(report) {
+        out.push_str(&format!("\n{text}\n"));
+    }
     for (i, sig) in report.signatures.iter().enumerate() {
         let symbol = if sig.state == State::Valid { "+" } else { "-" };
         let title = if sig.field.is_empty() {

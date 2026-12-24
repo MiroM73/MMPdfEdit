@@ -52,6 +52,7 @@ pub mod shape_ap;
 pub mod shape_measure;
 pub mod signature;
 pub mod signature_diff;
+pub mod signature_raw;
 pub mod stamp;
 pub mod stamp_ap;
 pub mod stamp_form;

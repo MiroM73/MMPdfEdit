@@ -376,8 +376,6 @@ pub struct CommandState {
     pub fill_denied: bool,
     /// Required fields are outlined (#123).
     pub highlight_required: bool,
-    /// The document has signed signature fields (#109).
-    pub has_signatures: bool,
     /// Something is forbidden by the permissions of the active document, and its owner password
     /// was not entered (#172).
     pub restricted: bool,

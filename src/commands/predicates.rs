@@ -20,11 +20,6 @@ pub(super) fn two_tabs(s: &CommandState) -> bool {
     s.has_document && s.tab_count >= 2
 }
 
-/// The Signatures window lists the signatures of a signed document (#109).
-pub(super) fn has_signatures(s: &CommandState) -> bool {
-    s.has_document && s.has_signatures
-}
-
 /// Signing uses the certificates of Windows (#110).
 pub fn can_sign(s: &CommandState) -> bool {
     s.has_file && s.has_document && cfg!(windows)
@@ -194,7 +189,6 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
         Action::EnterOwnerPassword if !s.has_document => Some("command.no_document"),
         Action::EnterOwnerPassword if !s.restricted => Some("unlock.none"),
         Action::Signatures if !s.has_document => Some("command.no_document"),
-        Action::Signatures => Some("signatures.none"),
         Action::RedactArea
         | Action::RedactText
         | Action::RedactSearch

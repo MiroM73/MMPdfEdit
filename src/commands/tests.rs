@@ -369,7 +369,7 @@ fn other_reasons_follow_the_state() {
         disabled_reason(bookmark, &CommandState::default()),
         Some("command.no_document")
     );
-    // Signatures: a document is needed, and one that has signatures.
+    // Signatures: a document is needed. One that lists none may have lost them (#215).
     let signatures = by_id("protect.signatures");
     assert_eq!(
         disabled_reason(signatures, &CommandState::default()),
@@ -379,18 +379,8 @@ fn other_reasons_follow_the_state() {
         has_document: true,
         ..CommandState::default()
     };
-    assert_eq!(
-        disabled_reason(signatures, &unsigned),
-        Some("signatures.none")
-    );
-    assert!((signatures.enabled)(&CommandState {
-        has_signatures: true,
-        ..unsigned
-    }));
-    assert!(!(signatures.enabled)(&CommandState {
-        has_signatures: true,
-        ..CommandState::default()
-    }));
+    assert!((signatures.enabled)(&unsigned));
+    assert!(!(signatures.enabled)(&CommandState::default()));
     // Enter Owner Password (#172): only for a restricted document, and it says why not.
     let owner = by_id("protect.owner_password");
     assert_eq!(
