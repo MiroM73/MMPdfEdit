@@ -1470,7 +1470,7 @@ signatures.note.stamp_outside = Certifikát servera časových pečiatok v čase
 signatures.note.stamp_as_certification = Súbor uvádza túto časovú pečiatku ako svoju certifikáciu. Časová pečiatka nič necertifikuje; uplatňujú sa len obmedzenia zmien, ktoré sú tam zapísané.
 signatures.note.damaged = Štruktúra súboru bola poškodená a znovu zostavená; iné programy ho môžu vidieť inak.
 signatures.note.not_examined = Zmeny po podpise sa nepodarilo preskúmať: {why}
-signatures.note.too_much_work = Pozor: nie všetko po podpise sa porovnalo, lebo súbor má príliš veľa alebo príliš veľké revízie. Môžu byť medzi nimi aj zmeny, ktoré nie sú dovolené. Porovnajte strany s podpísanou verziou.
+signatures.note.too_much_work = Pozor: nie všetko po podpise sa porovnalo, lebo súbor má príliš veľa alebo príliš veľké revízie. Môžu byť medzi nimi aj zmeny, ktoré nie sú dovolené. Porovnaj strany s podpísanou verziou.
 signatures.sign = Podpísať…
 signatures.sign.unavailable = Teraz sa nedá podpisovať: dokument nemá vlastný súbor alebo skontrolovaný súbor nie je ten, ktorý je otvorený v programe (skontroluj znova).
 
