@@ -145,9 +145,19 @@ fn a_file_open_for_writing_is_kept_in_memory() {
 fn the_update_does_not_depend_on_where_the_base_is() {
     let folder = Folder::new("same");
     let path = folder.0.join("doc.pdf");
-    // With and without a line break at the end.
-    for end in [&b""[..], b"\n"] {
-        let mut bytes = saved(document(2, 0));
+    // With and without a line break at the end, after a table and after a cross-reference stream.
+    for (end, table_file) in [
+        (&b""[..], true),
+        (b"\n", true),
+        (b"", false),
+        (b"\n", false),
+    ] {
+        let write = if table_file {
+            saved
+        } else {
+            super::tests::xref_stream
+        };
+        let mut bytes = write(document(2, 0));
         while bytes.last() == Some(&b'\n') {
             bytes.pop();
         }
@@ -172,9 +182,13 @@ fn the_update_does_not_depend_on_where_the_base_is() {
             .collect();
         let table = &all[digits.parse::<usize>().unwrap()..];
         let head = String::from_utf8_lossy(&table[..table.len().min(60)]);
-        // (These files have a cross-reference stream.)
-        let object = head.split_once(" 0 obj\n").expect(&head).0;
-        assert!(object.parse::<u32>().is_ok(), "{head:?}");
+        // The update has a section of the same kind as the file.
+        if table_file {
+            assert!(head.starts_with("xref\n"), "{head:?}");
+        } else {
+            let object = head.split_once(" 0 obj\n").expect(&head).0;
+            assert!(object.parse::<u32>().is_ok(), "{head:?}");
+        }
         assert_eq!(session(&all, None).page_count(), 1);
     }
 }

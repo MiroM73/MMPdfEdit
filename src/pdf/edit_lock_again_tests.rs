@@ -84,14 +84,18 @@ fn a_comment_changed_or_deleted_after_a_save_leaves_the_signature_intact() {
 /// The same in a file with cross-reference streams, whose updates have streams too.
 #[test]
 fn files_with_cross_reference_streams_are_compared_too() {
-    let base = form(&["a", "b"], &[("S", None), ("T", None)]);
-    let base = super::super::tests::modern(Document::load_mem(&base).unwrap());
-    let once = sign_field(&base, "S").unwrap();
-    let mut file = once;
-    for value in ["x", "y", "z"] {
-        file = fill(&file, "a", value).unwrap();
-        intact(&file, "S");
+    use super::super::tests::{modern, xref_stream};
+    let table = form(&["a", "b"], &[("S", None), ("T", None)]);
+    // With and without object streams.
+    for write in [xref_stream, modern] {
+        let base = write(Document::load_mem(&table).unwrap());
+        let once = sign_field(&base, "S").unwrap();
+        let mut file = once;
+        for value in ["x", "y", "z"] {
+            file = fill(&file, "a", value).unwrap();
+            intact(&file, "S");
+        }
+        let signed = sign_field(&file, "T").unwrap();
+        intact(&signed, "S");
     }
-    let signed = sign_field(&file, "T").unwrap();
-    intact(&signed, "S");
 }

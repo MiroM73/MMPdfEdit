@@ -3,6 +3,7 @@
 
 use eframe::egui::FontDefinitions;
 use lopdf::encryption::crypt_filters::{Aes128CryptFilter, Aes256CryptFilter, CryptFilter};
+use lopdf::xref::XrefType;
 use lopdf::{EncryptionState, EncryptionVersion, Permissions, SaveOptions, Stream};
 use pdfium_render::prelude::*;
 
@@ -84,12 +85,35 @@ pub(crate) fn document(pages: usize, rotate: i64) -> Document {
     doc
 }
 
+/// The file with a plain cross-reference table (`xref`, `trailer`), no streams of PDF 1.5.
 pub(crate) fn saved(mut doc: Document) -> Vec<u8> {
+    // A new `Document` of lopdf starts with a cross-reference stream (#213).
+    doc.reference_table.cross_reference_type = XrefType::CrossReferenceTable;
+    // A document that was read from a cross-reference stream has its keys in the trailer.
+    for key in [
+        &b"Type"[..],
+        b"W",
+        b"Index",
+        b"Filter",
+        b"DecodeParms",
+        b"Length",
+    ] {
+        doc.trailer.remove(key);
+    }
     let mut bytes = Vec::new();
     doc.save_to(&mut bytes).unwrap();
     bytes
 }
 
+/// The file with a cross-reference stream and every object written by itself.
+pub(super) fn xref_stream(mut doc: Document) -> Vec<u8> {
+    doc.reference_table.cross_reference_type = XrefType::CrossReferenceStream;
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+/// The file with object streams and a cross-reference stream.
 pub(super) fn modern(mut doc: Document) -> Vec<u8> {
     let mut bytes = Vec::new();
     let options = SaveOptions::builder()
@@ -273,8 +297,37 @@ fn add_and_check(base: &[u8], password: Option<&str>, page: usize) {
 }
 
 #[test]
+fn the_helpers_write_the_kind_of_file_they_say() {
+    let has =
+        |file: &[u8], wanted: &str| file.windows(wanted.len()).any(|w| w == wanted.as_bytes());
+    type Helper = fn(Document) -> Vec<u8>;
+    // (the helper, a plain table, a cross-reference stream, object streams)
+    let kinds: [(Helper, bool, bool, bool); 3] = [
+        (saved, true, false, false),
+        (xref_stream, false, true, false),
+        (modern, false, true, true),
+    ];
+    for (i, (write, table, stream, packed)) in kinds.into_iter().enumerate() {
+        let file = write(document(1, 0));
+        // Again from a document that was read: its own kind must not show through.
+        let again = write(Document::load_mem(&xref_stream(document(1, 0))).unwrap());
+        for file in [file, again] {
+            assert_eq!(has(&file, "\nxref\n"), table, "helper {i}: xref keyword");
+            assert_eq!(
+                has(&file, "\ntrailer\n"),
+                table,
+                "helper {i}: trailer keyword"
+            );
+            assert_eq!(has(&file, "/XRef"), stream, "helper {i}: /Type /XRef");
+            assert_eq!(has(&file, "/ObjStm"), packed, "helper {i}: object streams");
+        }
+    }
+}
+
+#[test]
 fn a_note_is_added_to_a_classic_file_and_to_object_streams() {
     add_and_check(&saved(document(1, 0)), None, 0);
+    add_and_check(&xref_stream(document(2, 0)), None, 1);
     add_and_check(&modern(document(2, 0)), None, 1);
 }
 

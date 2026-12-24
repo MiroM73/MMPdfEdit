@@ -390,7 +390,7 @@ fn an_element_with_content_on_a_kept_page_stays_with_its_text() {
 }
 
 /// A two-page file whose XMP packet says PDF/A `part`, in the element or the attribute form.
-fn pdfa(part: u8, attribute: bool) -> Vec<u8> {
+fn pdfa(part: u8, attribute: bool, write: fn(lopdf::Document) -> Vec<u8>) -> Vec<u8> {
     let mut doc = super::tests::document(2, 0);
     doc.version = "1.4".into();
     let id = if attribute {
@@ -403,16 +403,21 @@ fn pdfa(part: u8, attribute: bool) -> Vec<u8> {
         format!("<x:xmpmeta><rdf:RDF>{id}</rdf:RDF></x:xmpmeta>").into_bytes(),
     ));
     doc.catalog_mut().unwrap().set("Metadata", meta);
-    saved(doc)
+    write(doc)
 }
 
 /// #192: PDF/A-1 allows no cross-reference streams (and so no object streams); parts 2 and 3 do.
 #[test]
 fn a_copy_of_a_pdfa1_file_has_a_plain_cross_reference_table() {
     let has = |bytes: &[u8], what: &str| bytes.windows(what.len()).any(|w| w == what.as_bytes());
-    for attribute in [false, true] {
+    // From a plain table and from the stream kinds, which the copy has to get rid of.
+    use super::tests::{modern, xref_stream};
+    for (attribute, write) in [false, true]
+        .into_iter()
+        .flat_map(|a| [saved, xref_stream, modern].map(|write| (a, write)))
+    {
         for keep in [None, Some(&[1usize][..])] {
-            let copy = clean(&pdfa(1, attribute), None, keep).unwrap().bytes;
+            let copy = clean(&pdfa(1, attribute, write), None, keep).unwrap().bytes;
             assert!(has(&copy, "\nxref\n0 "), "{attribute} {keep:?}");
             assert!(has(&copy, "\ntrailer\n"));
             assert!(has(&copy, "/ID"));
@@ -422,7 +427,7 @@ fn a_copy_of_a_pdfa1_file_has_a_plain_cross_reference_table() {
             let second = copy.split(|&b| b == b'\n').nth(1).unwrap();
             assert!(second[0] == b'%' && second[1..5].iter().all(|&b| b > 127));
         }
-        let copy = clean(&pdfa(2, attribute), None, None).unwrap().bytes;
+        let copy = clean(&pdfa(2, attribute, write), None, None).unwrap().bytes;
         assert!(has(&copy, "/ObjStm") && has(&copy, "/XRef"));
     }
 }

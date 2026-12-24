@@ -282,10 +282,12 @@ fn inserts_do_not_reuse_numbers_and_an_undone_one_is_not_written() {
 }
 
 #[test]
-fn inserting_works_in_object_stream_and_encrypted_files() {
+fn inserting_works_in_classic_stream_and_encrypted_files() {
     let other = modern(source(true));
     let set = set_of(&other, &[0, 1]);
     for base in [
+        saved(document(2, 0)),
+        tests::xref_stream(document(2, 0)),
         modern(document(2, 0)),
         tests::encrypted(false, "user", Permissions::all()),
         tests::encrypted(true, "user", Permissions::all()),

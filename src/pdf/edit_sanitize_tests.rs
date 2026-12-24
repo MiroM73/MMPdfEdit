@@ -5,7 +5,7 @@
 use lopdf::{Dictionary, Document, Object, Stream, dictionary};
 
 use super::insert_tests::holds;
-use super::tests::{modern, saved};
+use super::tests::{modern, saved, xref_stream};
 use super::*;
 use crate::pdf::pdfium::{PdfiumBackend, lock_engine};
 
@@ -193,7 +193,11 @@ fn copy(file: &[u8], items: Items) -> Vec<u8> {
 }
 
 fn files() -> Vec<(&'static str, Vec<u8>)> {
-    vec![("plain", saved(full())), ("packed", modern(full()))]
+    vec![
+        ("plain", saved(full())),
+        ("streams", xref_stream(full())),
+        ("packed", modern(full())),
+    ]
 }
 
 #[test]
@@ -332,7 +336,7 @@ fn a_script_behind_another_action_goes_too() {
         .get_mut(b"Annots")
         .unwrap();
     annots.as_array_mut().unwrap().push(link.into());
-    for file in [saved(doc.clone()), modern(doc)] {
+    for file in [saved(doc.clone()), xref_stream(doc.clone()), modern(doc)] {
         assert!(there(&file, "JS-CHAIN"));
         let mut items = Items::default();
         items.set(Item::Scripts, true);

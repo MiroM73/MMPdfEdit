@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use super::sign::*;
 use super::sign_look::Look;
-use super::tests::{document, modern, saved};
+use super::tests::{document, modern, saved, xref_stream};
 use super::*;
 use crate::pdf::field_lock::Blocked;
 use crate::pdf::picture::EncodedImage;
@@ -133,37 +133,39 @@ pub(super) fn field(doc: &mut Document, name: &str, kind: &str) -> ObjectId {
 
 #[test]
 fn a_plain_file_is_signed_and_read_back() {
-    let base = saved(document(2, 0));
-    let out = sign(&base, &spec(visible())).unwrap();
-    assert!(out.starts_with(&base), "the file is only extended");
-    let found = entries(&out);
-    assert_eq!(found.len(), 1);
-    let e = &found[0];
-    assert_eq!((e.field.as_str(), e.page), ("Signature1", Some(0)));
-    assert_eq!(e.sub_filter, SUB_FILTER);
-    assert_eq!(e.name.as_deref(), Some("Ing. Ján Čťľňôžšď"));
-    assert_eq!(e.reason.as_deref(), Some("I agree"));
-    let Content::Cms(found) = &e.content else {
-        panic!("{:?}", e.content)
-    };
-    assert!(found.covers_whole_file, "the update ends the file");
-    assert_signed_over(&out, e);
-    // The page lists the widget and the form lists the field.
-    let doc = Document::load_mem(&out).unwrap();
-    let annots = doc
-        .get_dictionary(first_page(&doc))
-        .unwrap()
-        .get(b"Annots")
-        .unwrap();
-    assert_eq!(annots.as_array().unwrap().len(), 1);
-    let form = catalog_of(&doc)
-        .get(b"AcroForm")
-        .unwrap()
-        .as_dict()
-        .unwrap()
-        .clone();
-    assert_eq!(form.get(b"SigFlags").unwrap().as_i64().unwrap(), 3);
-    assert_eq!(form.get(b"Fields").unwrap().as_array().unwrap().len(), 1);
+    // With a plain table and with a cross-reference stream.
+    for base in [saved(document(2, 0)), xref_stream(document(2, 0))] {
+        let out = sign(&base, &spec(visible())).unwrap();
+        assert!(out.starts_with(&base), "the file is only extended");
+        let found = entries(&out);
+        assert_eq!(found.len(), 1);
+        let e = &found[0];
+        assert_eq!((e.field.as_str(), e.page), ("Signature1", Some(0)));
+        assert_eq!(e.sub_filter, SUB_FILTER);
+        assert_eq!(e.name.as_deref(), Some("Ing. Ján Čťľňôžšď"));
+        assert_eq!(e.reason.as_deref(), Some("I agree"));
+        let Content::Cms(found) = &e.content else {
+            panic!("{:?}", e.content)
+        };
+        assert!(found.covers_whole_file, "the update ends the file");
+        assert_signed_over(&out, e);
+        // The page lists the widget and the form lists the field.
+        let doc = Document::load_mem(&out).unwrap();
+        let annots = doc
+            .get_dictionary(first_page(&doc))
+            .unwrap()
+            .get(b"Annots")
+            .unwrap();
+        assert_eq!(annots.as_array().unwrap().len(), 1);
+        let form = catalog_of(&doc)
+            .get(b"AcroForm")
+            .unwrap()
+            .as_dict()
+            .unwrap()
+            .clone();
+        assert_eq!(form.get(b"SigFlags").unwrap().as_i64().unwrap(), 3);
+        assert_eq!(form.get(b"Fields").unwrap().as_array().unwrap().len(), 1);
+    }
 }
 
 #[test]
@@ -343,23 +345,25 @@ fn every_shape_of_annots_and_form_is_extended() {
 
 #[test]
 fn a_second_signature_extends_the_first_and_is_named_after_it() {
-    let base = saved(document(1, 0));
-    let once = sign(&base, &spec(visible())).unwrap();
-    let twice = sign(&once, &spec(visible())).unwrap();
-    assert!(twice.starts_with(&once));
-    let found = entries(&twice);
-    let names: Vec<_> = found.iter().map(|e| e.field.as_str()).collect();
-    assert_eq!(names, ["Signature1", "Signature2"]);
-    let (Content::Cms(a), Content::Cms(b)) = (&found[0].content, &found[1].content) else {
-        panic!()
-    };
-    assert!(
-        !a.covers_whole_file,
-        "the first one does not cover the second"
-    );
-    assert!(b.covers_whole_file);
-    assert_signed_over(&twice, &found[0]);
-    assert_signed_over(&twice, &found[1]);
+    for write in [saved, xref_stream, modern] {
+        let base = write(document(1, 0));
+        let once = sign(&base, &spec(visible())).unwrap();
+        let twice = sign(&once, &spec(visible())).unwrap();
+        assert!(twice.starts_with(&once));
+        let found = entries(&twice);
+        let names: Vec<_> = found.iter().map(|e| e.field.as_str()).collect();
+        assert_eq!(names, ["Signature1", "Signature2"]);
+        let (Content::Cms(a), Content::Cms(b)) = (&found[0].content, &found[1].content) else {
+            panic!()
+        };
+        assert!(
+            !a.covers_whole_file,
+            "the first one does not cover the second"
+        );
+        assert!(b.covers_whole_file);
+        assert_signed_over(&twice, &found[0]);
+        assert_signed_over(&twice, &found[1]);
+    }
 }
 
 #[test]

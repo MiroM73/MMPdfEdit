@@ -520,8 +520,11 @@ fn an_optimised_pdfa1_file_has_no_object_or_xref_streams() {
         xmp,
     ));
     doc.catalog_mut().unwrap().set("Metadata", meta);
-    let out = run(&saved(doc), Preset::Ebook.options());
-    let has = |what: &str| out.windows(what.len()).any(|w| w == what.as_bytes());
-    assert!(has("\nxref\n0 ") && !has("/ObjStm") && !has("/XRef"));
-    assert!(has("pdfaid:part") && has("Decode"));
+    use super::tests::{modern, xref_stream};
+    for write in [saved, xref_stream, modern] {
+        let out = run(&write(doc.clone()), Preset::Ebook.options());
+        let has = |what: &str| out.windows(what.len()).any(|w| w == what.as_bytes());
+        assert!(has("\nxref\n0 ") && !has("/ObjStm") && !has("/XRef"));
+        assert!(has("pdfaid:part") && has("Decode"));
+    }
 }

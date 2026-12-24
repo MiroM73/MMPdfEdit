@@ -5,7 +5,7 @@
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
 use super::redact_tests::{Builder, courier, form, literal, numbers, reveals, stream};
-use super::tests::{modern, saved};
+use super::tests::{modern, saved, xref_stream};
 use super::*;
 use crate::pdf::PdfBackend;
 use crate::pdf::pdfium::{PdfiumBackend, lock_engine};
@@ -152,11 +152,11 @@ pub(super) fn same_look(before: &[u8], after: &[u8]) {
     );
 }
 
-/// The secrets go, the rest stays, and the pages look the same – also with everything in object
-/// streams.
+/// The secrets go, the rest stays, and the pages look the same – in a file with a plain table, with
+/// a cross-reference stream and with everything in object streams.
 pub(super) fn check(doc: Document, items: &[Item], gone: &[&str], stays: &[&str]) -> Vec<u8> {
     let mut last = Vec::new();
-    for file in [modern(doc.clone()), saved(doc)] {
+    for file in [modern(doc.clone()), xref_stream(doc.clone()), saved(doc)] {
         for text in gone.iter().chain(stays) {
             assert!(reveals(&file, text.as_bytes()), "{text} is in the file");
         }

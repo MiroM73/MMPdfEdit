@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use lopdf::encryption::crypt_filters::{Aes128CryptFilter, Aes256CryptFilter, CryptFilter};
 use lopdf::encryption::encrypt_object;
-use lopdf::xref::{XrefEntry, XrefType};
+use lopdf::xref::XrefEntry;
 use lopdf::{
     EncryptionState, EncryptionVersion, LoadOptions, Object, Permissions, Stream, StringFormat,
     Writer, dictionary,
@@ -16,7 +16,7 @@ use lopdf::{
 use super::sign::*;
 use super::sign_rights::{Forbidden, SignRights};
 use super::sign_tests::{Fake, assert_signed_over, field, first_page, look, spec, visible};
-use super::tests::{document, look as drawn, saved};
+use super::tests::{document, look as drawn, saved, xref_stream};
 use super::*;
 use crate::pdf::signature::{self, Content, SigEntry, Structure};
 
@@ -102,14 +102,8 @@ pub(crate) fn protected(cipher: Cipher, user: &str, allowed: Permissions, modern
     write(doc, modern)
 }
 
-pub(super) fn write(mut doc: Document, modern: bool) -> Vec<u8> {
-    // (A new document of lopdf gets a cross-reference stream unless it is told otherwise.)
-    doc.reference_table.cross_reference_type = if modern {
-        XrefType::CrossReferenceStream
-    } else {
-        XrefType::CrossReferenceTable
-    };
-    let bytes = saved(doc);
+pub(super) fn write(doc: Document, modern: bool) -> Vec<u8> {
+    let bytes = if modern { xref_stream(doc) } else { saved(doc) };
     assert_eq!(has_table(&bytes), !modern);
     bytes
 }

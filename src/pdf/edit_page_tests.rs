@@ -281,24 +281,26 @@ fn an_annotation_is_editable_while_its_page_is_turned_as_it_was() {
 }
 
 #[test]
-fn pages_of_a_modern_file_are_changed_too() {
-    // The root and the pages are in object streams, the tables are streams.
-    let base = tests::modern(document(4, 0));
-    let mut s = session(&base, None);
-    s.apply_pages(&delete(&[1])).unwrap();
-    s.apply_pages(&rotate_op(&[0], 2)).unwrap();
-    let bytes = whole(&mut s);
-    let (doc, pages) = tree(&bytes);
-    assert_eq!(pages.len(), 3);
-    assert_eq!(
-        doc.get_dictionary(pages[0])
-            .unwrap()
-            .get(b"Rotate")
-            .unwrap(),
-        &Object::Integer(180)
-    );
-    if let Some(seen) = look(&bytes, None, 2) {
-        assert_eq!(seen.pages, 3);
+fn pages_of_a_classic_and_of_a_modern_file_are_changed() {
+    // A plain table, a cross-reference stream, and the root and the pages in object streams.
+    for write in [tests::saved, tests::xref_stream, tests::modern] {
+        let base = write(document(4, 0));
+        let mut s = session(&base, None);
+        s.apply_pages(&delete(&[1])).unwrap();
+        s.apply_pages(&rotate_op(&[0], 2)).unwrap();
+        let bytes = whole(&mut s);
+        let (doc, pages) = tree(&bytes);
+        assert_eq!(pages.len(), 3);
+        assert_eq!(
+            doc.get_dictionary(pages[0])
+                .unwrap()
+                .get(b"Rotate")
+                .unwrap(),
+            &Object::Integer(180)
+        );
+        if let Some(seen) = look(&bytes, None, 2) {
+            assert_eq!(seen.pages, 3);
+        }
     }
 }
 
