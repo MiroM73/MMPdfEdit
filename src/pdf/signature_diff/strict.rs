@@ -97,8 +97,9 @@ enum Frame {
 pub(super) struct Lexer<'a> {
     pub bytes: &'a [u8],
     pub at: usize,
-    /// Takes a line end in a string as it is: CR and LF are not told apart by lopdf.
-    pub signed: bool,
+    /// Takes a CR written as it is in a string. lopdf reads it as LF, PDFium as CR, so what is compared
+    /// with something else must not have one: a changed text would seem to be the same.
+    pub takes_cr: bool,
 }
 
 pub(super) fn is_space(b: u8) -> bool {
@@ -147,8 +148,12 @@ fn number(word: &[u8]) -> Option<Value> {
 }
 
 impl<'a> Lexer<'a> {
-    pub(super) fn new(bytes: &'a [u8], at: usize, signed: bool) -> Self {
-        Self { bytes, at, signed }
+    pub(super) fn new(bytes: &'a [u8], at: usize, takes_cr: bool) -> Self {
+        Self {
+            bytes,
+            at,
+            takes_cr,
+        }
     }
 
     pub(super) fn peek(&self) -> Option<u8> {
@@ -258,12 +263,12 @@ impl<'a> Lexer<'a> {
             self.at += 1;
             match b {
                 b'\\' => {
-                    if self.peek() == Some(b'\r') && !self.signed {
+                    if self.peek() == Some(b'\r') && !self.takes_cr {
                         break;
                     }
                     self.at += 1;
                 }
-                b'\r' if !self.signed => break,
+                b'\r' if !self.takes_cr => break,
                 b'(' if depth == MAX_DEPTH => break,
                 b'(' => depth += 1,
                 b')' if depth == 1 => return Ok(()),
@@ -455,7 +460,7 @@ impl<'a> Lexer<'a> {
         let word = b"endstream";
         let mut starts = (from..self.bytes.len()).filter(|at| self.bytes[*at..].starts_with(word));
         starts.find(|at| {
-            let mut after = Lexer::new(self.bytes, at + word.len(), self.signed);
+            let mut after = Lexer::new(self.bytes, at + word.len(), self.takes_cr);
             after.space().is_ok() && after.expect(b"endobj").is_ok()
         })
     }

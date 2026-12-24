@@ -16,6 +16,7 @@ use std::collections::{HashMap, HashSet};
 
 use lopdf::{Document, Object, ObjectId};
 
+use super::roles::{Role, Roles};
 use super::strict::{Body, Header, Length, Lexer, MAX_NUMBER, Plain, Value, contains, is_space};
 use super::table::{self, Entry, Table};
 use super::usage::numbered;
@@ -49,11 +50,10 @@ impl Update {
 /// The table of one file, which lopdf and PDFium must agree about, and no object of it lost (lopdf
 /// leaves out what it cannot parse, PDFium is less strict).
 pub fn plain_table(bytes: &[u8], doc: &Document) -> Plain<Table> {
-    if doc.xref_recovery.is_some() {
-        return Err("the place of the cross-reference table was corrected");
-    }
     let table = Table::read(bytes)?;
-    if table.chain.first() != Some(&doc.xref_start) {
+    // (lopdf may have "corrected" the place: over white space before `xref`, which PDFium goes over too.)
+    let places = [Some(&table.start), table.chain.first()];
+    if !places.contains(&Some(&doc.xref_start)) {
         return Err("the end of the file names two cross-reference tables");
     }
     table.agrees(doc)?;
@@ -188,7 +188,7 @@ fn plain_objects(bytes: &[u8], doc: &Document, table: &Table, wanted: &[u32]) ->
         }
         let named = members.get(&number).map_or(&[][..], Vec::as_slice);
         if body.value.is_type(b"ObjStm") {
-            let ids = container(doc, number, &body.value, true)?;
+            let ids = container(doc, number, &body.value, |_| true)?;
             let fits = |(id, index): &(u32, u32)| ids.get(*index as usize) == Some(id);
             if !named.iter().all(fits) {
                 return Err(ODD_CONTAINER);
@@ -201,9 +201,14 @@ fn plain_objects(bytes: &[u8], doc: &Document, table: &Table, wanted: &[u32]) ->
 }
 
 /// The numbers an object stream holds, in the order of its list: PDFium goes by the place in the
-/// list, lopdf by the number. Every object starts and ends where the list says. `signed`: it is in
-/// the part that was signed.
-fn container(doc: &Document, id: u32, dictionary: &Value, signed: bool) -> Plain<Vec<u32>> {
+/// list, lopdf by the number. Every object starts and ends where the list says. `takes_cr`:
+/// [`Lexer::takes_cr`] for the object with a number.
+fn container(
+    doc: &Document,
+    id: u32,
+    dictionary: &Value,
+    takes_cr: impl Fn(u32) -> bool,
+) -> Plain<Vec<u32>> {
     // (From lopdf, because it may have been encrypted.)
     let Some((_, Object::Stream(stream))) = numbered(doc, id).next() else {
         return Err(ODD_CONTAINER);
@@ -213,7 +218,7 @@ fn container(doc: &Document, id: u32, dictionary: &Value, signed: bool) -> Plain
         return Err(ODD_CONTAINER);
     };
     let content = table::unpacked(dictionary, &stream.content, None)?;
-    let mut list = Lexer::new(content.get(..first).ok_or(ODD_CONTAINER)?, 0, signed);
+    let mut list = Lexer::new(content.get(..first).ok_or(ODD_CONTAINER)?, 0, true);
     let mut members: Vec<(u32, usize)> = Vec::new();
     list.skip_space();
     while list.peek().is_some() {
@@ -231,7 +236,7 @@ fn container(doc: &Document, id: u32, dictionary: &Value, signed: bool) -> Plain
         return Err(ODD_CONTAINER);
     }
     let mut before = first;
-    for (place, (_, start)) in members.iter().enumerate() {
+    for (place, (number, start)) in members.iter().enumerate() {
         let end = members.get(place + 1).map_or(content.len(), |next| next.1);
         let gap = content.get(before..*start).ok_or(ODD_CONTAINER)?;
         // (Only before the first one.)
@@ -247,7 +252,7 @@ fn container(doc: &Document, id: u32, dictionary: &Value, signed: bool) -> Plain
         if !apart(end) && !apart(end - 1) {
             return Err(ODD_CONTAINER);
         }
-        let mut lexer = Lexer::new(&content[..end], *start, signed);
+        let mut lexer = Lexer::new(&content[..end], *start, takes_cr(*number));
         let value = lexer.value()?;
         lexer.skip_space();
         if lexer.at != end || matches!(value, Value::Reference(..)) {
@@ -269,6 +274,7 @@ fn read_update(bytes: &[u8], end: usize, signed: Side, full: Side, whole: &Table
     let mut generations: HashMap<u32, u16> = HashMap::new();
     let mut lexer = Lexer::new(bytes, end, false);
     loop {
+        lexer.takes_cr = false;
         lexer.skip_space();
         let at = lexer.at;
         match lexer.peek() {
@@ -288,7 +294,9 @@ fn read_update(bytes: &[u8], end: usize, signed: Side, full: Side, whole: &Table
                 lexer.space()?;
                 let start = lexer.digits()?;
                 lexer.space()?;
-                let named = update.sections.last().is_some_and(|s| *s as u64 == start);
+                let between = |section: &usize| bytes.get(start as usize..*section);
+                let named = update.sections.last().and_then(between);
+                let named = named.is_some_and(|gap| gap.iter().all(|b| is_space(*b)));
                 if !named || !bytes[lexer.at..].starts_with(b"%%EOF") {
                     return Err(ODD_UPDATE);
                 }
@@ -299,7 +307,7 @@ fn read_update(bytes: &[u8], end: usize, signed: Side, full: Side, whole: &Table
                 update.ends.push(lexer.at);
             }
             Some(b'x') => {
-                lexer.at = add_section(bytes, at, &table_before, &mut update)?;
+                lexer.at = add_section(bytes, at, &table_before, full, &mut update)?;
             }
             Some(b'0'..=b'9') => {
                 let header = lexer.header()?;
@@ -307,13 +315,20 @@ fn read_update(bytes: &[u8], end: usize, signed: Side, full: Side, whole: &Table
                 if last.is_some_and(|last| last != header.generation) {
                     return Err("an object after the signature has two generations");
                 }
+                let number = header.number;
+                let is_table = full.usage.roles((number, 0)) == Roles::default()
+                    && numbered(signed.doc, number).next().is_none()
+                    && whole.chain.contains(&header.offset);
+                lexer.takes_cr = takes_cr(signed, full, number)
+                    || (is_table && full.doc.encryption_state.is_none());
                 let body = object(&mut lexer, header, full.doc, whole)?;
+                let sides = (signed, full);
                 add_object(
                     bytes,
                     header,
                     &body,
                     &table_before,
-                    (full, whole),
+                    (sides, whole),
                     &mut update,
                 )?;
             }
@@ -333,18 +348,47 @@ fn read_update(bytes: &[u8], end: usize, signed: Side, full: Side, whole: &Table
     Ok(update)
 }
 
+/// Whether a CR may be written as it is in a string of this object, though lopdf reads another
+/// character: only when no text of the object is looked at or compared with anything. It is a new
+/// dictionary or stream that is a comment, a look, a signature, validation data ... and nothing
+/// else. A field has a name, which a lock may name, and the document information is compared with that
+/// of another object.
+fn takes_cr(signed: Side, full: Side, number: u32) -> bool {
+    const SILENT: Roles = Roles::of(&[
+        Role::Annot,
+        Role::Look,
+        Role::Value,
+        Role::Part,
+        Role::Dss,
+        Role::Metadata,
+    ]);
+    let mut now = numbered(full.doc, number);
+    numbered(signed.doc, number).next().is_none()
+        && full.usage.roles((number, 0)).within(SILENT)
+        && matches!(
+            now.next(),
+            Some((_, Object::Dictionary(_) | Object::Stream(_)))
+        )
+        && now.next().is_none()
+}
+
+/// (A classic table and a cross-reference stream may follow each other: `table.rs` goes over them as
+/// PDFium does.)
 fn add_section(
     bytes: &[u8],
     at: usize,
     before: &table::Section,
+    full: Side,
     update: &mut Update,
 ) -> Plain<usize> {
-    let section = table::section(bytes, at, false)?;
-    if section.is_stream != before.is_stream {
-        return Err("tables and streams of cross-references are mixed");
-    }
+    // The identifiers in the trailer may hold any byte. Without encryption nothing depends on them.
+    let section = table::section(bytes, at, full.doc.encryption_state.is_none())?;
     if section.hybrid.is_some() || section.root != before.root {
         return Err("a cross-reference table after the signature is not plain");
+    }
+    // PDFium takes it from an older trailer when the newest one has none.
+    if section.information && !full.doc.trailer.has(b"Info") {
+        return Err("the last trailer forgets the document information");
     }
     update.sections.push(at);
     Ok(section.end)
@@ -371,13 +415,13 @@ fn add_object(
     header: Header,
     body: &Body,
     before: &table::Section,
-    (full, whole): (Side, &Table),
+    ((signed, full), whole): ((Side, Side), &Table),
     update: &mut Update,
 ) -> Plain {
     let at = header.offset;
     let is_stream = body.data.is_some();
     if is_stream && body.value.is_type(b"XRef") {
-        add_section(bytes, at, before, update)?;
+        add_section(bytes, at, before, full, update)?;
     }
     if is_stream && body.value.is_type(b"ObjStm") {
         // PDFium does not take a number for an object again that was an object stream once.
@@ -386,7 +430,9 @@ fn add_object(
         if !is_new {
             return Err(NOT_NAMED);
         }
-        for number in container(full.doc, header.number, &body.value, false)? {
+        for number in container(full.doc, header.number, &body.value, |n| {
+            takes_cr(signed, full, n)
+        })? {
             update.objects.insert(number, at);
         }
     }

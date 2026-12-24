@@ -9,16 +9,16 @@ use super::tests::*;
 use crate::pdf::signature::tests::{Opts, base, fake_cms, page, revise, sign_at, signed};
 use crate::sigverify::Later;
 
-const BLACK: &str = "0 g 100 100 300 300 re f";
+pub(super) const BLACK: &str = "0 g 100 100 300 300 re f";
 
-fn stream(dict: &str, data: &str) -> String {
+pub(super) fn stream(dict: &str, data: &str) -> String {
     let length = data.len();
     format!("<<{dict}/Length {length}>>\nstream\n{data}\nendstream")
 }
 
 /// The later part must lead to `NotExamined` or to `NotAllowed`.
 #[track_caller]
-fn stopped(data: &[u8]) {
+pub(super) fn stopped(data: &[u8]) {
     let r = report(data);
     assert!(
         matches!(r.later, Later::NotExamined | Later::NotAllowed),
@@ -164,14 +164,14 @@ fn a_dictionary_is_found_by_its_own_keys() {
 // --- a file with object streams -------------------------------------------------------------------
 
 /// An object stream: its list, the objects, and which numbers the table looks for in it.
-struct Packed {
-    id: u32,
-    list: String,
-    body: String,
-    members: Vec<u32>,
+pub(super) struct Packed {
+    pub id: u32,
+    pub list: String,
+    pub body: String,
+    pub members: Vec<u32>,
 }
 
-fn packed(id: u32, objects: &[(u32, &str)]) -> Packed {
+pub(super) fn packed(id: u32, objects: &[(u32, &str)]) -> Packed {
     let (mut list, mut body) = (String::new(), String::new());
     for (number, object) in objects {
         list += &format!("{number} {} ", body.len());
@@ -188,7 +188,13 @@ fn packed(id: u32, objects: &[(u32, &str)]) -> Packed {
 }
 
 /// Objects, object streams and the cross-reference stream `xref` with both.
-fn write(data: &mut Vec<u8>, raw: &[(u32, &str)], packed: &[Packed], xref: u32, more: &str) {
+pub(super) fn write(
+    data: &mut Vec<u8>,
+    raw: &[(u32, &str)],
+    packed: &[Packed],
+    xref: u32,
+    more: &str,
+) {
     let mut entries: BTreeMap<u32, (u8, u32, u16)> = BTreeMap::new();
     for (number, body) in raw {
         entries.insert(*number, (1, data.len() as u32, 0));
@@ -223,7 +229,7 @@ fn write(data: &mut Vec<u8>, raw: &[(u32, &str)], packed: &[Packed], xref: u32, 
 }
 
 /// The base with its page (and what else is asked for) in an object stream.
-fn packed_base(objects: &[(u32, &str)], inside: &[Packed]) -> Vec<u8> {
+pub(super) fn packed_base(objects: &[(u32, &str)], inside: &[Packed]) -> Vec<u8> {
     let text = String::from_utf8_lossy(&base(&Opts::default())).into_owned();
     let mut bodies: BTreeMap<u32, String> = BTreeMap::new();
     for number in 1..11u32 {
@@ -252,7 +258,12 @@ fn packed_base(objects: &[(u32, &str)], inside: &[Packed]) -> Vec<u8> {
     data
 }
 
-fn packed_later(data: &[u8], raw: &[(u32, &str)], packed: &[Packed], xref: u32) -> Vec<u8> {
+pub(super) fn packed_later(
+    data: &[u8],
+    raw: &[(u32, &str)],
+    packed: &[Packed],
+    xref: u32,
+) -> Vec<u8> {
     let tail = String::from_utf8_lossy(&data[data.len() - 40..]).into_owned();
     let start = tail.split_whitespace().rev().nth(1).unwrap().to_owned();
     let mut data = data.to_vec();
@@ -438,7 +449,7 @@ fn a_filter_and_its_parameters_have_one_shape() {
 // --- the bytes between the objects ----------------------------------------------------------------
 
 /// The base with a second page object that is not named, and an update that fills the field in.
-fn with_hidden() -> (Vec<u8>, String) {
+pub(super) fn with_hidden() -> (Vec<u8>, String) {
     let forged = page("7 0 R 9 0 R").replace("4 0 R", "40 0 R");
     let small = stream("", "0 g 100 100 30 30 re f");
     let base = prepared(&[(4, &small), (40, &stream("", BLACK))]);
@@ -446,7 +457,7 @@ fn with_hidden() -> (Vec<u8>, String) {
 }
 
 /// Puts `junk` before the table of the last update.
-fn before_the_table(data: &[u8], junk: &str) -> Vec<u8> {
+pub(super) fn before_the_table(data: &[u8], junk: &str) -> Vec<u8> {
     let table = data.windows(6).rposition(|w| w == b"\nxref\n").unwrap() + 1;
     let tail = String::from_utf8_lossy(&data[table..]).into_owned();
     let mut data = data[..table].to_vec();
@@ -565,7 +576,7 @@ fn an_object_has_one_reading() {
 }
 
 /// What PDFium draws of the first page; `None` without the library.
-fn drawn(data: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn drawn(data: &[u8]) -> Option<Vec<u8>> {
     use crate::pdf::pdfium::{PdfiumBackend, lock_engine};
     use crate::pdf::{PdfBackend, RenderSpec, Tile};
     let _engine = lock_engine();
@@ -640,9 +651,12 @@ fn an_entry_of_the_table_leads_to_its_object() {
         data.extend(&filled[at.unwrap() + old.len()..]);
         data
     };
-    allowed_as(&change("/Root 1 0 R", "/Root 1 0 R/X(\\r)"), &[FormFill]);
+    // (A text of the trailer is compared with nothing.)
+    for text in ["/X(\\r)", "/X(\r)", "/X(\\\r)", "/ID[(\r)(\r\n)]"] {
+        let new = format!("/Root 1 0 R{text}");
+        allowed_as(&change("/Root 1 0 R", &new), &[FormFill]);
+    }
     for (old, new) in [
-        ("/Root 1 0 R", "/Root 1 0 R/X(\r)"),
         ("/Root 1 0 R", "/Root 1 0 R/XRefStm 20"),
         ("/Root 1 0 R", "/Root 1 0 R/Root 1 0 R"),
         ("/Prev ", "/Prev -"),

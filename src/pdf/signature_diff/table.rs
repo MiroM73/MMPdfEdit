@@ -33,11 +33,16 @@ pub(super) enum Entry {
 }
 
 pub(super) struct Section {
-    pub is_stream: bool,
+    /// Where it starts, after white space.
+    pub at: usize,
+    is_stream: bool,
     /// The first of two tables may be without one.
     pub root: Option<(u32, u16)>,
     /// `/XRefStm`: a second table for newer readers.
     pub hybrid: Option<usize>,
+    /// The trailer has `/Encrypt`, `/Info`.
+    encrypted: bool,
+    pub information: bool,
     prev: Option<usize>,
     size: u32,
     /// The numbers with their entries, by range.
@@ -64,6 +69,8 @@ const UNKNOWN: Known = Known {
 pub struct Table {
     known: HashMap<u32, Known>,
     last: u32,
+    /// The place `startxref` names. White space may come before the table.
+    pub(super) start: usize,
     /// Where the sections are, the newest first.
     pub(super) chain: Vec<usize>,
 }
@@ -88,15 +95,17 @@ fn start(bytes: &[u8]) -> Plain<usize> {
     }
 }
 
-/// The section at this place. `signed`: it is in the part that was signed.
-pub(super) fn section(bytes: &[u8], at: usize, signed: bool) -> Plain<Section> {
-    let mut lexer = Lexer::new(bytes, at, signed);
+/// The section at this place. `takes_cr`: [`Lexer::takes_cr`].
+pub(super) fn section(bytes: &[u8], at: usize, takes_cr: bool) -> Plain<Section> {
+    let mut lexer = Lexer::new(bytes, at, takes_cr);
     lexer.skip_space();
-    if lexer.peek() == Some(b'x') {
+    let at = lexer.at;
+    let section = if lexer.peek() == Some(b'x') {
         classic(&mut lexer)
     } else {
         stream(&mut lexer)
-    }
+    }?;
+    Ok(Section { at, ..section })
 }
 
 fn classic(lexer: &mut Lexer) -> Plain<Section> {
@@ -167,9 +176,12 @@ fn of_trailer(trailer: &Value) -> Plain<Section> {
         return Err(ODD);
     }
     Ok(Section {
+        at: 0,
         is_stream: false,
         root,
         hybrid: place(b"XRefStm")?,
+        encrypted: trailer.get(b"Encrypt").is_some(),
+        information: trailer.get(b"Info").is_some(),
         prev: place(b"Prev")?,
         size: size as u32,
         ranges: Vec::new(),
@@ -353,7 +365,8 @@ impl Table {
         let mut sections: Vec<Section> = Vec::new();
         let mut seen = HashSet::new();
         let mut entries = 0;
-        let mut next = Some(start(bytes)?);
+        table.start = start(bytes)?;
+        let mut next = Some(table.start);
         while let Some(at) = next {
             if !seen.insert(at) || at >= bytes.len() {
                 return Err(ODD);
@@ -365,11 +378,16 @@ impl Table {
             if entries > MAX_ENTRIES || section.hybrid.is_some_and(|at| !seen.insert(at)) {
                 return Err(ODD);
             }
-            table.chain.push(at);
+            table.chain.push(section.at);
             sections.push(section);
         }
         if sections[0].root.is_none() {
             return Err(ODD);
+        }
+        // PDFium adds the entries the newest trailer lacks from the older ones, lopdf does not: one of
+        // them would decrypt the file and the other would not.
+        if !sections[0].encrypted && sections.iter().any(|s| s.encrypted) {
+            return Err(DIFFERENT);
         }
         table.resize(sections[0].size);
         for section in sections.iter().filter(|s| s.is_stream) {
