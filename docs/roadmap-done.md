@@ -92,7 +92,7 @@ The core (#12, #13, #14, #15, #16, #41, #69) is done and released (v0.2.0 – v0
 | #81 | Honour the print and copy permissions of protected documents | done (v0.7.0) |
 | #83 | Scan: paper size / scan area instead of the whole glass | done (v0.8.1) |
 
-## Phase 4 – OCR and conversion (done, released in v0.7.0; the Tesseract engine #22 is in *Later / ideas* of the roadmap)
+## Phase 4 – OCR and conversion (done, released in v0.7.0; the Tesseract engine #22 is in phase 15)
 | Issue | What | Status |
 |-------|------|--------|
 | #20 | `OcrEngine` trait + Windows OCR; searchable text layer; extract text to clipboard / `.txt`; `--convert ocr` | done (v0.7.0; OCR also runs for pages that already have text; they are only skipped when writing) |
@@ -224,6 +224,7 @@ Found by the owner while reading (2026-12-19), done before the rest of phase 9. 
 | #209 | Quick Launch: search box for commands in the quick access toolbar | done (v0.16.5) |
 | #186 | Sign: encrypted documents | done (v0.16.6) |
 | #208 | Sanitize: moves by `cm` and visible clip paths around removed content | done (v0.16.6) |
+| #212 | Signatures: a second allowed change after a save is reported as not allowed | done (v0.16.7) |
 
 ## Questions discussed before the code (finished issues)
 1. **#87 follow-up – Rename of an edited document:** now refused for unsaved changes because the recovery copy holds the old path; is it worth updating the recovery header instead?
@@ -255,3 +256,13 @@ Follow-ups: #191 (Export Images DPI, done), #192 (PDF/A-1 and object streams, do
 | 2 | #122 | Create form fields and edit their properties | new AcroForm structure through the edit layer | yes – field tree, `/DR` fonts | done |
 | 3 | #124 | Compare Documents | diff of the whole text as one word sequence; visual mode → #201, comments in a copy → #202 | yes – alignment, cost | done |
 | 4 | #125 | Measure tools with a calibrated scale | `/Measure` annotations | no | done |
+
+## Phase 13 – Reliability, distribution, maintenance (done, last part released in v0.16.7; the Linux archive #129 moved to phase 15)
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| 1 | #126 | Diagnostics: log file, Help → Report a problem | small rolling log, no document content | no | done |
+| 2 | #27 | PDFium in a separate process (crash / hang affects one document) | one process per document, edit sessions stay in the program, messages over pipes | **yes – process model** | done (2026-12-22) |
+| 3 | #64 | Reduce the memory an edited document takes | read the base from the file (`FILE_SHARE_DELETE`), no second copy in `IncrementalDocument` | yes | done (2026-12-22) |
+| 4 | #55 | Find: quadratic regular expressions, long pages searched in part | word-boundary rule inside the matcher (`regex-automata`) | yes | done (2026-12-23) |
+| 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | done (2026-12-22) |
+| 6 | #128 | Installer and winget / Scoop manifests | Inno Setup, per user without administrator rights, so the updater (#42) keeps working (owner, 2026-12-23) | decided | done (2026-12-24) |

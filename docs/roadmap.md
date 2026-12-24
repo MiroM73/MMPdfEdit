@@ -45,18 +45,7 @@ The files, dependencies and traps of every issue are in its section *Checked aga
 - Workers run on Sonnet; #188, #186, #173 and #130 on Opus. These and #208 get an independent review.
 - After each batch: merge, tests, a check in the running program, push and a release.
 - #130 touches most of `src/app/`, so nothing else runs next to it.
-- Not planned: #22, #129 (postponed), #82 (needs a scanner with a feeder).
-
-## Phase 13 – Reliability, distribution, maintenance
-| Order | Issue | What | Approach | Advisor | Status |
-|-------|-------|------|----------|---------|--------|
-| 1 | #126 | Diagnostics: log file, Help → Report a problem | small rolling log, no document content | no | done |
-| 2 | #27 | PDFium in a separate process (crash / hang affects one document) | one process per document, edit sessions stay in the program, messages over pipes | **yes – process model** | done (2026-12-22) |
-| 3 | #64 | Reduce the memory an edited document takes | read the base from the file (`FILE_SHARE_DELETE`), no second copy in `IncrementalDocument` | yes | done (2026-12-22) |
-| 4 | #55 | Find: quadratic regular expressions, long pages searched in part | word-boundary rule inside the matcher (`regex-automata`) | yes | done (2026-12-23) |
-| 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | done (2026-12-22) |
-| 6 | #128 | Installer and winget / Scoop manifests | Inno Setup, per user without administrator rights, so the updater (#42) keeps working (owner, 2026-12-23) | decided | done (2026-12-24) |
-| 7 | #129 | Linux build: release archive with `libpdfium.so` | Linux job in the release workflow; unsupported commands disabled with a hint | yes – is it worth it now | postponed by the owner (2026-12-20) |
+- Phase 15 (Linux and macOS) has no batches yet. Not planned: #82 (needs a scanner with a feeder).
 
 ## Phase 14 – Several windows
 Moved here from phase 10 by the owner (2026-12-17): the program is built for one window, so this is the largest refactoring so far; it gets its own plan with the advisor first.
@@ -66,6 +55,32 @@ Moved here from phase 10 by the owner (2026-12-17): the program is built for one
 | 1 | #130 | Move a tab into its own window (detach / attach, Move to New Window) and New Window for the same document (from #114) | one process with several OS windows: per-window state in a `WindowState` (one instance first, no behaviour change), then Move to New Window, then drag out / in; keys per window; session per window | **yes – process model, step 1 estimate** | open |
 
 Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it; done), #145 (Merge carries links, form fields and page labels; done), #146 (Insert / Replace Pages ignore the permissions of the source file; done 2026-12-18), #166 (offer the owner password of such a source file; done).
+
+## Phase 15 – Linux and macOS
+Created by the owner (2026-12-24): the program shall run on Linux and macOS and offer there everything it offers on Windows. This replaces
+*Windows first, Linux must build*. #129 came from phase 13, #22 from *Later / ideas*; the others were found by going through the code
+for parts that exist on Windows only. Not in a batch yet; the order below is a proposal.
+
+| Order | Issue | What | Approach | Advisor | Needs | Status |
+|-------|-------|------|----------|---------|-------|--------|
+| 1 | #216 | macOS: build, tests and CI | PDFium for every system pinned by hash; CI job on macOS; the tests with PDFium also on Linux | yes – processors, who tests | first, everything on macOS needs it | open |
+| 2 | #129 | Linux: release archive with `libpdfium.so` | Linux job in the release workflow; what is missing is disabled with a hint | no | after the PDFium part of #216 | open |
+| 3 | #217 | Network access and the check for updates | one HTTPS client behind `http.rs`, proxy and certificates of the system | yes – which library | – | open |
+| 4 | #222 | Behaviour with the system: signing out, screen, motion, memory, reports | system calls behind the existing modules | yes – base of an edited file | – | open |
+| 5 | #221 | Work with files: clipboard, trash, default app, Open With, e-mail | freedesktop.org / D-Bus / portal; `NSWorkspace`, `NSPasteboard` | no | – | open |
+| 6 | #220 | macOS: keyboard, menu bar, opening files from the Finder | menu from the command registry; open event of the system | yes – what winit offers | #216 | open |
+| 7 | #218 | Linux: packages and updating | AppImage first, then `.deb` / Flatpak | yes – formats | #129, #217 | open |
+| 8 | #219 | macOS: application bundle, signing and updating | `.app` in a `.dmg`, Developer ID, notarisation | yes – paid Apple account | #216, #217 | open |
+| 9 | #223 | Printing | CUPS on both systems, a PDF of the chosen sheets | yes – how much without a driver window | – | open |
+| 10 | #22 | OCR: Tesseract engine | second `OcrEngine`, a process of its own; on macOS compare with the Vision framework | yes – distribution | – | open |
+| 11 | #224 | Checking signatures | CMS and certificate chains without crypt32, the same rules | **yes – security**, independent review | – | open |
+| 12 | #225 | Signing documents | Keychain; `.p12` files and PKCS#11 on Linux | **yes – security**, independent review | #224 | open |
+| 13 | #226 | Scanning | SANE and ImageCaptureCore, or eSCL for both | yes – which way | a scanner to test | open |
+| 14 | #227 | Tool windows for screen readers | accesskit for further windows (AT-SPI, NSAccessibility) | no | – | open |
+
+- To decide by the owner: a Mac for checking the running program (CI only builds and tests), Intel Macs or Apple silicon only,
+  the paid Apple Developer membership (#219), which Linux desktops are supported.
+- Windows only by their nature, so not here: #128 (setup) and #214 (winget).
 
 ## Small follow-ups (outside the phases)
 Done next to the large issues of the phases, where they do not touch the same files.
@@ -78,7 +93,6 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 | #213 | Tests: the helper `saved()` writes a cross-reference stream, not a plain table | open (batch J) |
 | #211 | Forms: fields with a font of the file are drawn with the typewriter font | open |
 | #215 | Signatures: false alarms of the strict comparison, an encrypted file whose signatures disappear | open |
-| #212 | Signatures: a second allowed change after a save is reported as not allowed | done (2026-12-24) |
 | #78 | Forms: common Acrobat formats and calculate scripts without a script engine (an interpreter of the few standard scripts; needs a plan first) | open |
 
 ## Later / ideas
@@ -86,15 +100,14 @@ Issues put aside:
 
 | Issue | What | Approach | Advisor | Status |
 |-------|------|----------|---------|--------|
-| #22 | Optional Tesseract OCR engine (from phase 11) | second `OcrEngine`; matters for Linux and more languages | yes | postponed by the owner (2026-12-20) |
 | #82 | Scan: document feeder (ADF) and duplex (from phase 11) | needs a scanner with a feeder to check | no | later → open when a scanner is available |
 
 Ideas without an issue yet:
 
 - Accessibility: document language, tag check, reading order, read aloud (Windows speech); accessibility of the program itself.
 - Excel export of tables (with #195), PDF/A and PDF/UA conversion and checks, JavaScript in forms (a script engine is not planned, #78 covers the common cases).
-- Mobile / macOS builds, cloud services, collaboration.
+- Mobile builds, cloud services, collaboration.
 
 ## To discuss with the advisor (before the first code of each)
 1. **#130 + #114 (tab detach, split view, new window):** one process with several OS windows (`DocView` with several viewports, shared edit session) – the architecture for both at once.
-2. **#129 (Linux):** whether Linux is worth the upkeep now.
+2. **Phase 15 (Linux and macOS):** the choices in the *Advisor* column; first the libraries for network (#217) and signatures (#224).

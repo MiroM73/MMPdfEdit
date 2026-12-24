@@ -395,6 +395,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-24: **Signatures: signed attributes** (#173 C): an exchanged certificate is noticed. Found on the way: a message with content of its own made a signature over a longer text valid for its end; and two ways to block the check with a small file.
 - 2026-12-24: **release v0.16.7**: #128, #212, parts A to C of #173. First release with the setup. Tests of the release script skipped again because of #210; the draft was checked before it was published.
 - 2026-12-24: README, the About window and the docs name Claude Sonnet and Claude Opus **without a version**; always the newest ones are used (owner). The message of commit 439e126 describes an earlier draft of this change.
+- 2026-12-24: **Phase 15 – Linux and macOS** created (owner): #129 and #22 moved there, new issues #216–#227 for what exists on Windows only. Phase 13 is finished.
 
 ## Open ideas
 

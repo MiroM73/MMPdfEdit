@@ -176,7 +176,8 @@ monochrome with an accent colour – clean, consistent, and in the spirit of the
 The application icon itself stays drawn in code.
 
 ### Confirmed after the clarifications
-- Platform: **Windows only for now** (Linux build kept green in CI).
+- Platform: **Windows only for now** (Linux build kept green in CI). *Changed by the owner on 2026-12-24: Linux and macOS
+  with all features, phase 15 of `roadmap.md`.*
 - Dark mode: **both** the UI theme and dark pages.
 - Convert / OCR / scans plan (clarification 14): **agreed.**
 - Icons: **embedded SVG set tinted by the theme** (recommendation accepted).

@@ -45,7 +45,7 @@ A PDF reader and editor modelled on **PDF-XChange Editor** (ribbon with Home / V
 Protect / Form / Organize / Convert / Share / Review / Accessibility / Bookmarks / Help tabs, document
 tabs, left panes for Bookmarks / Thumbnails / Comments, status bar with page navigation and zoom).
 Visual style: the MM family (RusTrace, MM PortLens). Main target is Windows; the code should keep
-building on Linux, CI checks it.
+building on Linux, CI checks it. Linux and macOS with all features are phase 15 of `docs/roadmap.md`.
 
 **Features are added step by step, so the application is modular from the start**: PDF engine behind a
 trait, commands registered in one registry (the ribbon and menus are built from it), tools and side
