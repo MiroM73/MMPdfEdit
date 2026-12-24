@@ -6,9 +6,7 @@
 //! and nothing of the signed part changes. Any failure is an error and no file is written; a signature
 //! without the time stamp is never made in its place.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
@@ -26,7 +24,7 @@ const ROOM: usize = 16 * 1024;
 
 /// How long the server is given, all attempts together.
 const PATIENCE: Duration = Duration::from_secs(60);
-/// How often Cancel is looked at while the server is waited for.
+/// How often Cancel is looked at between two attempts.
 const STEP: Duration = Duration::from_millis(100);
 
 /// A signer whose signatures get a time stamp.
@@ -88,8 +86,7 @@ impl Stamping<'_> {
     }
 
     /// Sends the request, again after a passing failure. After Cancel, and [`PATIENCE`] after the
-    /// first attempt, the server is not contacted any more and this returns at once, whatever the server
-    /// does.
+    /// first attempt, this returns at once, whatever the server does, and the connection is closed.
     fn ask(&self, request: &[u8]) -> Result<Vec<u8>, HttpError> {
         let end = Instant::now() + PATIENCE;
         // (Neither error is one that is tried again.)
@@ -106,7 +103,7 @@ impl Stamping<'_> {
         http::retry(
             || {
                 going()?;
-                attempt(self.url, request, going)
+                http::post_time_stamp(self.url, request, going)
             },
             |delay| {
                 let until = Instant::now() + delay;
@@ -115,42 +112,6 @@ impl Stamping<'_> {
                 }
             },
         )
-    }
-}
-
-/// One request on a thread of its own, because WinHTTP cannot be asked to stop while it waits for a
-/// server (closing its handle from here is a race, says Microsoft). When `going` ends, the thread is left
-/// alone: it has only the address and the request and sends nothing more. It ends with the next piece
-/// of the answer or by a time limit; a hostile server that never completes a piece can hold it (#229).
-fn attempt(
-    url: &str,
-    request: &[u8],
-    going: impl Fn() -> Result<(), HttpError>,
-) -> Result<Vec<u8>, HttpError> {
-    let (send, answer) = channel();
-    let wanted = Arc::new(AtomicBool::new(true));
-    let (url, request, still) = (url.to_owned(), request.to_vec(), wanted.clone());
-    std::thread::Builder::new()
-        .name("time stamp request".into())
-        .spawn(move || {
-            let going = || still.load(Ordering::Relaxed);
-            // (Nobody listens any more after a cancelled request.)
-            let _ = send.send(http::post_time_stamp(&url, &request, going));
-        })
-        .map_err(|e| HttpError::Other(e.to_string()))?;
-    loop {
-        match answer.recv_timeout(STEP) {
-            Ok(answer) => return answer,
-            Err(RecvTimeoutError::Timeout) => {
-                if let Err(e) = going() {
-                    wanted.store(false, Ordering::Relaxed);
-                    return Err(e);
-                }
-            }
-            Err(RecvTimeoutError::Disconnected) => {
-                return Err(HttpError::Other("the request failed".into()));
-            }
-        }
     }
 }
 

@@ -2,8 +2,9 @@
 //! and every bad one, after which there must be no signature at all.
 
 use std::cell::Cell;
-use std::io::{Read, Write};
-use std::net::TcpListener;
+use std::io::{ErrorKind, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::sync::Arc;
 use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{Receiver, channel};
 
@@ -392,8 +393,8 @@ fn a_cancelled_signing_ends_before_and_after_the_request() {
 #[test]
 fn an_unwanted_request_is_not_sent() {
     let http = serve(Server::new, good);
-    let failed = http::post_time_stamp(&http.url, b"x", || false).unwrap_err();
-    assert_eq!(failed, HttpError::Other("cancelled".into()));
+    let failed = http::post_time_stamp(&http.url, b"x", until(0)).unwrap_err();
+    assert_eq!(failed, unwanted());
     assert!(http.heads.try_recv().is_err(), "the server was asked");
 }
 
@@ -403,14 +404,88 @@ fn a_broken_connection_is_an_error() {
     let http = serve(Server::new, |_, _| {
         b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n0123".to_vec()
     });
-    let failed = http::post_time_stamp(&http.url, b"x", || true).unwrap_err();
+    let failed = http::post_time_stamp(&http.url, b"x", || Ok(())).unwrap_err();
     assert!(matches!(failed, HttpError::Network { .. }), "{failed:?}");
     // And a server that says it will send far too much.
     let http = serve(Server::new, |_, _| {
         b"HTTP/1.1 200 OK\r\nContent-Length: 99999999999\r\n\r\n0123".to_vec()
     });
-    let failed = http::post_time_stamp(&http.url, b"x", || true).unwrap_err();
+    let failed = http::post_time_stamp(&http.url, b"x", || Ok(())).unwrap_err();
     assert_eq!(failed, HttpError::Other("the answer is too large".into()));
+}
+
+fn unwanted() -> HttpError {
+    HttpError::Other("not wanted any more".into())
+}
+
+/// Wants the answer for this many milliseconds.
+fn until(ms: u64) -> impl Fn() -> Result<(), HttpError> {
+    let end = Instant::now() + Duration::from_millis(ms);
+    move || match Instant::now() < end {
+        true => Ok(()),
+        false => Err(unwanted()),
+    }
+}
+
+/// Waits until `done`; the time for what must follow a cancelled request.
+fn soon(done: impl Fn() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_secs(2);
+    while !done() {
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
+}
+
+/// WinHTTP has let go of the memory of every request of this thread, and there was one.
+fn released() -> bool {
+    assert!(http::contexts().0 > 0);
+    soon(|| http::contexts().1 == 0)
+}
+
+/// Whatever the end of a request, its memory is freed and the caller waits no longer than it has to.
+#[test]
+fn a_request_leaves_nothing_behind() {
+    let post = |url: &str, going: &dyn Fn() -> Result<(), HttpError>| {
+        let start = Instant::now();
+        let answer = http::post_time_stamp(url, &[7; 100], going);
+        assert!(released(), "{url}: {answer:?}");
+        (answer, start.elapsed())
+    };
+    let good = serve(Server::new, |_, request| ok(request));
+    assert_eq!(post(&good.url, &until(60_000)).0, Ok(vec![7; 100]));
+    let bad = serve(Server::new, |_, _| {
+        b"HTTP/1.1 500 Error\r\nContent-Length: 0\r\n\r\n".to_vec()
+    });
+    let answer = post(&bad.url, &until(60_000)).0;
+    assert!(matches!(answer, Err(HttpError::Status { code: 500, .. })));
+
+    // Before it is sent.
+    assert_eq!(post(&good.url, &until(0)).0, Err(unwanted()));
+    // While connecting: Windows tries a port nobody listens on for two seconds. (The port belongs to
+    // the other end of a connection, so no other test can get it.)
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let taken = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let nobody = format!("http://{}/", taken.local_addr().unwrap());
+    let (answer, took) = post(&nobody, &until(300));
+    assert_eq!(answer, Err(unwanted()));
+    assert!(took < Duration::from_millis(1500), "{took:?}");
+    let refused = post(&nobody, &until(60_000)).0;
+    assert!(
+        matches!(&refused, Err(HttpError::Network { code: 12029, text })
+            if text == "WinHttpSendRequest: cannot connect to the server (12029)"),
+        "{refused:?}"
+    );
+    // While the headers or the body are waited for.
+    for kind in [Stubborn::Silent, Stubborn::SlowBody] {
+        let (url, _, open) = stubborn(kind);
+        let (answer, took) = post(&url, &until(500));
+        assert_eq!(answer, Err(unwanted()), "{kind:?}");
+        assert!(took < Duration::from_millis(1500), "{kind:?}: {took:?}");
+        assert!(soon(|| open.load(Ordering::SeqCst) == 0), "{kind:?}");
+    }
 }
 
 // --- servers that do not let go -------------------------------------------------------------------
@@ -423,14 +498,23 @@ enum Stubborn {
     SlowBody,
     /// One header line now and then.
     SlowHeader,
+    /// One byte of a header now and then.
+    SlowByte,
+    /// A chunk whose extension never ends, as fast as it is taken.
+    ChunkExtension,
+    /// The same with zeros before the size of a chunk.
+    ChunkSize,
     /// Always 503: try again.
     Busy,
 }
 
-const STUBBORN: [Stubborn; 4] = [
+const STUBBORN: [Stubborn; 7] = [
     Stubborn::Silent,
     Stubborn::SlowBody,
     Stubborn::SlowHeader,
+    Stubborn::SlowByte,
+    Stubborn::ChunkExtension,
+    Stubborn::ChunkSize,
     Stubborn::Busy,
 ];
 
@@ -449,26 +533,48 @@ fn stubborn(kind: Stubborn) -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
             std::thread::spawn(move || {
                 let mut request = [0; 4096];
                 let _ = stream.read(&mut request);
+                let mut listen = stream.try_clone().unwrap();
                 let mut say = |text: &str| stream.write_all(text.as_bytes()).is_ok();
-                let pause = || std::thread::sleep(Duration::from_millis(700));
+                // Waits, but not any longer when the other side closes the connection.
+                let mut pause = |ms| {
+                    let _ = listen.set_read_timeout(Some(Duration::from_millis(ms)));
+                    match listen.read(&mut request) {
+                        Ok(n) => n > 0,
+                        Err(e) => matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock),
+                    }
+                };
+                let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+                let start = Instant::now();
+                // (After some seconds a little slower, to leave the processor to the other tests.)
+                let mut calm = || start.elapsed() < Duration::from_secs(5) || pause(10);
                 match kind {
                     Stubborn::Busy => {
                         say("HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
                     }
-                    // (Ends when the other side closes the connection.)
-                    Stubborn::Silent => while stream.read(&mut request).is_ok_and(|n| n > 0) {},
+                    Stubborn::Silent => while pause(700) {},
                     Stubborn::SlowBody => {
                         say("HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n");
-                        while say("0") {
-                            pause();
-                        }
+                        while say("0") && pause(700) {}
                     }
                     Stubborn::SlowHeader => {
                         say("HTTP/1.1 200 OK\r\n");
                         let line = format!("X-More: {}\r\n", "1".repeat(200));
-                        while say(&line) {
-                            pause();
-                        }
+                        while say(&line) && pause(700) {}
+                    }
+                    Stubborn::SlowByte => {
+                        say("HTTP/1.1 200 OK\r\nX-More: ");
+                        while say("1") && pause(700) {}
+                    }
+                    Stubborn::ChunkExtension => {
+                        say(chunked);
+                        say("5;");
+                        let block = "a".repeat(8192);
+                        while say(&block) && calm() {}
+                    }
+                    Stubborn::ChunkSize => {
+                        say(chunked);
+                        let block = "0".repeat(8192);
+                        while say(&block) && calm() {}
                     }
                 }
                 open.fetch_sub(1, Ordering::SeqCst);
@@ -500,6 +606,7 @@ fn ask(url: &str, cancel: Option<Duration>) -> (Result<Vec<u8>, SignError>, Dura
         }
         let answer = stamping.sign([b"a", b"b"]);
         let took = start.elapsed();
+        assert!(released(), "{url}");
         (answer, took.saturating_sub(cancel.unwrap_or_default()))
     })
 }
@@ -509,10 +616,11 @@ fn cancel_acts_at_once_whatever_the_server_does() {
     std::thread::scope(|scope| {
         for kind in STUBBORN {
             scope.spawn(move || {
-                let (url, count, _) = stubborn(kind);
+                let (url, count, open) = stubborn(kind);
                 let (answer, took) = ask(&url, Some(Duration::from_millis(1000)));
                 assert_eq!(answer, Err(SignError::Cancelled), "{kind:?}");
                 assert!(took < Duration::from_secs(2), "{kind:?}: {took:?}");
+                assert!(soon(|| open.load(Ordering::SeqCst) == 0), "{kind:?}");
                 // Longer than the wait before the next attempt: there is none.
                 std::thread::sleep(Duration::from_secs(4));
                 assert_eq!(count.load(Ordering::SeqCst), 1, "{kind:?}");
@@ -525,7 +633,8 @@ fn cancel_acts_at_once_whatever_the_server_does() {
 #[test]
 fn a_server_that_never_answers_is_given_a_minute() {
     std::thread::scope(|scope| {
-        for (kind, attempts) in STUBBORN.into_iter().zip([1..=2, 1..=1, 1..=2, 4..=4]) {
+        let attempts = [1..=2, 1..=1, 1..=2, 1..=1, 1..=1, 1..=1, 4..=4];
+        for (kind, attempts) in STUBBORN.into_iter().zip(attempts) {
             scope.spawn(move || {
                 let (url, count, open) = stubborn(kind);
                 let (answer, took) = ask(&url, None);
@@ -537,15 +646,12 @@ fn a_server_that_never_answers_is_given_a_minute() {
                     took < PATIENCE + Duration::from_secs(2),
                     "{kind:?}: {took:?}"
                 );
-                // The thread that was left alone ends by itself (with the next byte, or when the
-                // headers are too long) and does not ask again.
+                // Nothing is left behind, and the server is not asked again.
                 let asked = count.load(Ordering::SeqCst);
                 assert!(attempts.contains(&asked), "{kind:?}: {asked}");
-                let end = Instant::now() + Duration::from_secs(40);
-                while open.load(Ordering::SeqCst) > 0 {
-                    assert!(Instant::now() < end, "{kind:?}: still connected");
-                    std::thread::sleep(STEP);
-                }
+                let closed = soon(|| open.load(Ordering::SeqCst) == 0);
+                assert!(closed, "{kind:?}: still connected");
+                std::thread::sleep(Duration::from_secs(4));
                 assert_eq!(count.load(Ordering::SeqCst), asked, "{kind:?}");
             });
         }
