@@ -287,13 +287,16 @@ fn a_time_stamp_of_a_trusted_server_proves_the_time() {
             // Whatever is claimed.
             for claimed in [None, Some(THEN)] {
                 let (state, crypto) = answer(cms.build(), ETSI, claimed);
-                assert_eq!(state, State::Valid, "{crypto:?}");
+                assert_eq!(state, expected, "{crypto:?}");
                 let stamp = crypto.stamp.unwrap();
                 assert!(stamp.proven, "{:?}", stamp.notes);
                 assert_eq!(stamp.time, Some(THEN));
                 assert_eq!(stamp.server.unwrap().subject, "Time Server");
                 let note = Note::ExpiredSinceStamped(THEN);
                 assert_eq!(crypto.notes.contains(&note), time == OLD);
+                assert!(!crypto.notes.contains(&Note::ExpiredSince));
+                let lost = crypto.notes.contains(&Note::RevocationLost);
+                assert_eq!(lost, time == OLD);
             }
         }
     }
@@ -352,6 +355,24 @@ fn a_server_that_is_not_trusted_for_it_proves_nothing() {
             Note::StampUsage,
         ),
         (
+            "also for mail",
+            Server::with(ALWAYS, &[usages(&[TIME_STAMPING, "1.3.6.1.5.5.7.3.4"])]),
+            true,
+            Note::StampUsage,
+        ),
+        (
+            "also for programs",
+            Server::with(ALWAYS, &[usages(&["1.3.6.1.5.5.7.3.3", TIME_STAMPING])]),
+            true,
+            Note::StampUsage,
+        ),
+        (
+            "also for anything",
+            Server::with(ALWAYS, &[usages(&[TIME_STAMPING, "2.5.29.37.0"])]),
+            true,
+            Note::StampUsage,
+        ),
+        (
             "a web server",
             Server::with(ALWAYS, &[usages(&["1.3.6.1.5.5.7.3.1"])]),
             true,
@@ -377,6 +398,10 @@ fn a_server_that_is_not_trusted_for_it_proves_nothing() {
         assert!(stamp.notes.contains(&note), "{what}: {:?}", stamp.notes);
         // What it states is shown all the same.
         assert_eq!(stamp.time, Some(THEN));
+        // And as a document time stamp.
+        let (state, crypto) = answer(server.stamp(&content(), IN_TIME), SUB_FILTER, None);
+        assert_eq!(state, State::UnknownSigner, "{what}");
+        assert!(crypto.notes.contains(&note), "{what}: {:?}", crypto.notes);
     }
 }
 
@@ -442,6 +467,117 @@ fn a_time_stamp_lifts_no_other_reservation() {
     assert_ne!(state, State::Valid, "{crypto:?}");
 }
 
+/// The use has to be critical, but servers that forget it are taken, with a remark.
+#[test]
+fn a_usage_that_is_not_critical_is_only_a_remark() {
+    let server = Server::with(ALWAYS, &[usages(&[TIME_STAMPING])]);
+    let _root = TrustedRoot::of(&[&server.cert]);
+    let (state, crypto) = answer(server.stamp(&content(), IN_TIME), SUB_FILTER, None);
+    assert_eq!(state, State::Valid);
+    assert!(crypto.notes.contains(&Note::StampUsageNotCritical));
+    let server = Server::new();
+    let _root = TrustedRoot::of(&[&server.cert]);
+    let (_, crypto) = answer(server.stamp(&content(), IN_TIME), SUB_FILTER, None);
+    assert!(!crypto.notes.contains(&Note::StampUsageNotCritical));
+}
+
+/// `seconds` from now, as a time stamp and as a certificate write it.
+fn soon(seconds: i64) -> (String, String) {
+    let time = chrono::DateTime::from_timestamp(crate::timestamp::now() + seconds, 0).unwrap();
+    let write = |form| time.format(form).to_string();
+    (write("%Y%m%d%H%M%SZ"), write("%y%m%d%H%M%SZ"))
+}
+
+#[test]
+fn a_time_to_come_proves_nothing() {
+    let server = Server::new();
+    let person = Person::new(Kind::Rsa, ALWAYS);
+    let _root = TrustedRoot::of(&[&person.cert, &server.cert]);
+    for (seconds, good) in [(0, true), (240, true), (420, false), (86_400, false)] {
+        let (time, _) = soon(seconds);
+        let mut cms = person.signs();
+        cms.stamp = Some(Box::new(|sig| in_attribute(&server.stamp(sig, &time))));
+        let (state, crypto) = answer(cms.build(), ETSI, None);
+        let stamp = crypto.stamp.unwrap();
+        assert_eq!((state, stamp.proven), (State::Valid, good), "{seconds}");
+        assert_eq!(stamp.notes.contains(&Note::StampInFuture), !good);
+        let (state, crypto) = answer(server.stamp(&content(), &time), SUB_FILTER, None);
+        assert_eq!(state == State::Valid, good, "{seconds}");
+        assert_eq!(crypto.notes.contains(&Note::StampInFuture), !good);
+    }
+}
+
+/// Neither a time stamp nor a claim makes a certificate good that is not valid yet.
+#[test]
+fn a_signer_who_is_not_valid_yet_is_not_excused() {
+    let server = Server::new();
+    // In a minute; the stamp is made after that, which its clock may say.
+    let (from, stamped) = (soon(100).1, soon(200).0);
+    let person = Person::new(Kind::Rsa, (&from, "491231000000Z"));
+    let _root = TrustedRoot::of(&[&person.cert, &server.cert]);
+    let mut cms = person.signs();
+    let claimed = Some(crate::timestamp::now() + 200);
+    let (state, crypto) = answer(cms.build(), ETSI, claimed);
+    assert_eq!(state, State::UnknownSigner, "{:?}", crypto.notes);
+    cms.stamp = Some(Box::new(|sig| in_attribute(&server.stamp(sig, &stamped))));
+    let (state, crypto) = answer(cms.build(), ETSI, claimed);
+    assert!(crypto.stamp.unwrap().proven);
+    assert_eq!(state, State::UnknownSigner, "{:?}", crypto.notes);
+    assert!(crypto.notes.contains(&Note::NotValidAtSigning));
+}
+
+/// Real messages have a handful of certificates; a flood of them could block the check.
+#[test]
+fn a_flood_of_certificates_is_not_looked_at() {
+    let server = Server::new();
+    let person = Person::new(Kind::Rsa, ALWAYS);
+    let _root = TrustedRoot::of(&[&person.cert, &server.cert]);
+    for (count, good) in [(1000, true), (1001, false)] {
+        let mut signature = person.signs();
+        signature.certs = vec![person.cert.clone(); count];
+        let mut token = server.message(&about_data(&content(), IN_TIME).der());
+        token.certs = vec![server.cert.clone(); count];
+        for (der, sub_filter) in [(signature.build(), ETSI), (token.build(), SUB_FILTER)] {
+            let (state, crypto) = answer(der, sub_filter, None);
+            if good {
+                assert_eq!(state, State::Valid, "{:?}", crypto.notes);
+            } else {
+                assert_eq!(state, State::CannotVerify);
+                assert_eq!(crypto.notes, [Note::TooLarge]);
+            }
+        }
+    }
+}
+
+/// Everything shown of a hostile message has an end.
+#[test]
+fn giant_names_are_cut() {
+    let long = format!("1.2{}", ".1".repeat(50_000));
+    let who = "A".repeat(20_000);
+    let signer = Signer::new(Kind::Rsa);
+    let cert = signer.certificate_with(&who, 7, ALWAYS, &[], None);
+    let _root = TrustedRoot::of(&[&cert]);
+    use crate::sigattrs::tests::{ess, signing};
+    for more in [
+        vec![attribute(
+            V2,
+            &[&signing(&[&ess(Some(&long), &[7; 32], &[])])],
+        )],
+        vec![attribute(&long, &[&[5, 0]])],
+        naming(&cert),
+    ] {
+        let mut cms = Cms::about(&content(), &signer, &cert, &more);
+        cms.sid = issuer_and_serial(&who, 7);
+        let (_, crypto) = answer(cms.build(), ETSI, None);
+        assert!(format!("{crypto:?}").len() < 2000);
+    }
+    let server = Server::new();
+    let fields = Fields::new(imprint(&long, &[7; 32]), IN_TIME);
+    let (state, crypto) = answer(server.token(&fields), SUB_FILTER, None);
+    assert_ne!(state, State::Valid);
+    assert!(format!("{crypto:?}").len() < 2000);
+}
+
 /// A certificate that was revoked after the time stamp: the time excuses the expiry at most.
 #[test]
 fn a_revoked_signer_stays_revoked() {
@@ -453,19 +589,21 @@ fn a_revoked_signer_stays_revoked() {
     let time = |t: &str| tlv(0x17, &[t.as_bytes()]);
     let algorithm = ca.algorithm();
     let revoked = tlv(SEQUENCE, &[&tlv(INTEGER, &[&[7]]), &time("190101000000Z")]);
-    let list = ca.sealed(&tlv(
-        SEQUENCE,
-        &[
-            &tlv(INTEGER, &[&[1]]),
-            &algorithm,
-            &name("Authority"),
-            &time("190102000000Z"),
-            &time("491231000000Z"),
-            &tlv(SEQUENCE, &[&revoked]),
-        ],
-    ));
+    let list = |entries: &[u8]| {
+        ca.sealed(&tlv(
+            SEQUENCE,
+            &[
+                &tlv(INTEGER, &[&[1]]),
+                &algorithm,
+                &name("Authority"),
+                &time("190102000000Z"),
+                &time("491231000000Z"),
+                entries,
+            ],
+        ))
+    };
     let _root = TrustedRoot::of(&[&ca_cert, &server.cert]);
-    for (validity, without_list) in [(ALWAYS, State::Valid), (OLD, State::Valid)] {
+    for (validity, without_list) in [(ALWAYS, State::Valid), (OLD, State::Qualified)] {
         let cert = signer.certificate_with("Person", 7, validity, &[], Some((&ca, "Authority")));
         let mut cms = Cms::about(&content(), &signer, &cert, &naming(&cert));
         cms.sid = tlv(SEQUENCE, &[&name("Authority"), &tlv(INTEGER, &[&[7]])]);
@@ -473,7 +611,13 @@ fn a_revoked_signer_stays_revoked() {
         cms.stamp = Some(Box::new(|sig| in_attribute(&server.stamp(sig, IN_TIME))));
         let (state, crypto) = answer(cms.build(), ETSI, Some(THEN));
         assert_eq!(state, without_list, "{crypto:?}");
-        cms.crls = vec![list.clone()];
+        // The authority drops the entry once the certificate has expired: a list of today that does
+        // not name it says nothing of the time before.
+        cms.crls = vec![list(&[])];
+        let (state, crypto) = answer(cms.build(), ETSI, Some(THEN));
+        assert!(crypto.stamp.unwrap().proven);
+        assert_eq!(state, without_list, "{:?}", crypto.notes);
+        cms.crls = vec![list(&tlv(SEQUENCE, &[&revoked]))];
         let (state, crypto) = answer(cms.build(), ETSI, Some(THEN));
         assert!(crypto.stamp.unwrap().proven);
         assert_eq!(state, State::Invalid, "{:?}", crypto.notes);

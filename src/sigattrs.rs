@@ -287,6 +287,34 @@ fn ber(data: &[u8], tag: u8) -> Option<(Option<&[u8]>, &[u8])> {
     Some((Some(rest), body))
 }
 
+/// Whether the extended key usage of a certificate is marked critical; `None` when the certificate does
+/// not have exactly one such extension.
+pub fn usage_is_critical(cert: &[u8]) -> Option<bool> {
+    const EXTENDED_KEY_USAGE: &str = "2.5.29.37";
+    let mut tbs = Reader::new(Reader::new(single(cert, SEQUENCE)?).take(SEQUENCE)?);
+    let mut found = None;
+    while !tbs.is_empty() {
+        let element = tbs.element()?;
+        if element.tag != 0xA3 {
+            continue;
+        }
+        let mut list = Reader::new(single(element.body, SEQUENCE)?);
+        while !list.is_empty() {
+            let mut one = Reader::new(list.take(SEQUENCE)?);
+            let kind = one.take(OID)?;
+            let critical = one.optional(der::BOOLEAN)?;
+            if oid_text(kind).as_deref() != Some(EXTENDED_KEY_USAGE) {
+                continue;
+            }
+            if found.is_some() {
+                return None;
+            }
+            found = Some(critical == Some(&[0xFF]));
+        }
+    }
+    found
+}
+
 /// The public key of a certificate (its `SubjectPublicKeyInfo`, the content).
 pub fn public_key(cert: &[u8]) -> Option<&[u8]> {
     let mut tbs = Reader::new(Reader::new(single(cert, SEQUENCE)?).take(SEQUENCE)?);

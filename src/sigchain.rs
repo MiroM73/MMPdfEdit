@@ -126,11 +126,14 @@ fn judge(status: u32) -> (ChainVerdict, bool) {
 /// every other error of the chain of now counts too (a revocation would disappear at a time before it).
 ///
 /// `at_stamp` gives the time a trusted time stamp proves and the status of the chain then (`None`:
-/// there is no such time stamp). A chain without a fault then stays [`Trust::Trusted`]; with any
-/// fault it is as if there were no time stamp, so one never makes the verdict worse.
+/// there is no such time stamp); `at_signing` the status at the time the signer claims (`None`: there is
+/// no such time). A chain that has no fault but the time at the first is taken with the proven time,
+/// else the claim is asked, as if there were no time stamp. The caller asks for no time after now, so
+/// a certificate that is not valid yet is never excused.
 ///
-/// `at_signing` gives the status at the time the signer claims (`None`: there is no such time). The
-/// result is at best [`Trust::Qualified`], because the signer chooses the claim.
+/// The result is at best [`Trust::Qualified`] either way: a certification authority may drop a revoked
+/// certificate from its list once it has expired, so nothing of today says that it was good when
+/// it signed. (Only validation data kept since then would, which this program does not use.)
 pub fn judge_chain(
     now: u32,
     at_stamp: impl FnOnce() -> Option<(i64, u32)>,
@@ -141,11 +144,18 @@ pub fn judge_chain(
         return verdict;
     }
     let rest = now & !trust_bits::NOT_TIME_VALID;
+    let expired = |mut v: ChainVerdict, note: Note| {
+        v.notes.push(note);
+        if v.trust == Trust::Trusted {
+            v.trust = Trust::Qualified;
+            v.notes.push(Note::RevocationLost);
+        }
+        v
+    };
     if let Some((time, status)) = at_stamp() {
-        let (mut stamped, still_invalid) = judge(status | rest);
+        let (stamped, still_invalid) = judge(status | rest);
         if !still_invalid && stamped.trust == Trust::Trusted {
-            stamped.notes.push(Note::ExpiredSinceStamped(time));
-            return stamped;
+            return expired(stamped, Note::ExpiredSinceStamped(time));
         }
     }
     let not_valid = |mut v: ChainVerdict| {
@@ -160,15 +170,11 @@ pub fn judge_chain(
     match at_signing() {
         None => not_valid(verdict),
         Some(status) => {
-            let (mut earlier, still_invalid) = judge(status | rest);
+            let (earlier, still_invalid) = judge(status | rest);
             if still_invalid {
                 return not_valid(earlier);
             }
-            if earlier.trust == Trust::Trusted {
-                earlier.trust = Trust::Qualified;
-            }
-            earlier.notes.push(Note::ExpiredSince);
-            earlier
+            expired(earlier, Note::ExpiredSince)
         }
     }
 }
@@ -198,8 +204,8 @@ mod tests {
         all
     }
 
-    /// Every combination of the three chains: a time stamp gives exactly one thing, the full trust
-    /// of a chain whose only fault now is the time and that had no fault then.
+    /// Every combination of the three chains: a time stamp gives exactly one thing, the proven time
+    /// for a chain whose only fault now is the time and that had no fault then. Never full trust.
     #[test]
     fn a_time_stamp_excuses_the_time_and_nothing_else() {
         let harmless = REVOCATION_UNKNOWN;
@@ -217,8 +223,12 @@ mod tests {
                     let with = judge_chain(now, || Some((TIME, then)), || *claimed);
                     let expired = now & NOT_TIME_VALID != 0;
                     let clean = now & !NOT_TIME_VALID & !harmless == 0 && then & !harmless == 0;
+                    if expired {
+                        assert_ne!(with.trust, Trust::Trusted);
+                    }
                     if expired && clean {
-                        assert_eq!(with.trust, Trust::Trusted);
+                        assert_eq!(with.trust, Trust::Qualified);
+                        assert!(with.notes.contains(&Note::RevocationLost));
                         assert!(with.notes.contains(&Note::ExpiredSinceStamped(TIME)));
                         assert!(!with.notes.contains(&Note::ExpiredSince));
                         let unknown = (now | then) & harmless != 0;

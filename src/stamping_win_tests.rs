@@ -4,6 +4,7 @@
 use std::cell::Cell;
 use std::io::{Read, Write};
 use std::net::TcpListener;
+use std::sync::atomic::AtomicUsize;
 use std::sync::mpsc::{Receiver, channel};
 
 use super::*;
@@ -401,4 +402,143 @@ fn a_broken_connection_is_an_error() {
     });
     let failed = http::post_time_stamp(&http.url, b"x", || true).unwrap_err();
     assert_eq!(failed, HttpError::Other("the answer is too large".into()));
+}
+
+// --- servers that do not let go -------------------------------------------------------------------
+
+/// A server that never gives a whole answer.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stubborn {
+    Silent,
+    /// One byte of the body now and then.
+    SlowBody,
+    /// One header line now and then.
+    SlowHeader,
+    /// Always 503: try again.
+    Busy,
+}
+
+const STUBBORN: [Stubborn; 4] = [
+    Stubborn::Silent,
+    Stubborn::SlowBody,
+    Stubborn::SlowHeader,
+    Stubborn::Busy,
+];
+
+/// The address of such a server, the number of its connections so far and of those still open.
+fn stubborn(kind: Stubborn) -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    let (count, open) = (Arc::<AtomicUsize>::default(), Arc::<AtomicUsize>::default());
+    let counters = (count.clone(), open.clone());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            count.fetch_add(1, Ordering::SeqCst);
+            open.fetch_add(1, Ordering::SeqCst);
+            let open = open.clone();
+            std::thread::spawn(move || {
+                let mut request = [0; 4096];
+                let _ = stream.read(&mut request);
+                let mut say = |text: &str| stream.write_all(text.as_bytes()).is_ok();
+                let pause = || std::thread::sleep(Duration::from_millis(700));
+                match kind {
+                    Stubborn::Busy => {
+                        say("HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    }
+                    // (Ends when the other side closes the connection.)
+                    Stubborn::Silent => while stream.read(&mut request).is_ok_and(|n| n > 0) {},
+                    Stubborn::SlowBody => {
+                        say("HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n");
+                        while say("0") {
+                            pause();
+                        }
+                    }
+                    Stubborn::SlowHeader => {
+                        say("HTTP/1.1 200 OK\r\n");
+                        let line = format!("X-More: {}\r\n", "1".repeat(200));
+                        while say(&line) {
+                            pause();
+                        }
+                    }
+                }
+                open.fetch_sub(1, Ordering::SeqCst);
+            });
+        }
+    });
+    (url, counters.0, counters.1)
+}
+
+/// Asks the server of this kind; Cancel is pressed after `cancel`. Gives the answer and how long it took,
+/// after Cancel or from the start.
+fn ask(url: &str, cancel: Option<Duration>) -> (Result<Vec<u8>, SignError>, Duration) {
+    let signer = test_signer("Person", Kind::Ecdsa);
+    let (stop, waiting) = (AtomicBool::new(false), AtomicBool::new(false));
+    let stamping = Stamping {
+        signer: &signer,
+        url,
+        cancel: &stop,
+        waiting: &waiting,
+    };
+    let start = Instant::now();
+    std::thread::scope(|scope| {
+        if let Some(after) = cancel {
+            let stop = &stop;
+            scope.spawn(move || {
+                std::thread::sleep(after);
+                stop.store(true, Ordering::Relaxed);
+            });
+        }
+        let answer = stamping.sign([b"a", b"b"]);
+        let took = start.elapsed();
+        (answer, took.saturating_sub(cancel.unwrap_or_default()))
+    })
+}
+
+#[test]
+fn cancel_acts_at_once_whatever_the_server_does() {
+    std::thread::scope(|scope| {
+        for kind in STUBBORN {
+            scope.spawn(move || {
+                let (url, count, _) = stubborn(kind);
+                let (answer, took) = ask(&url, Some(Duration::from_millis(1000)));
+                assert_eq!(answer, Err(SignError::Cancelled), "{kind:?}");
+                assert!(took < Duration::from_secs(2), "{kind:?}: {took:?}");
+                // Longer than the wait before the next attempt: there is none.
+                std::thread::sleep(Duration::from_secs(4));
+                assert_eq!(count.load(Ordering::SeqCst), 1, "{kind:?}");
+            });
+        }
+    });
+}
+
+/// (With the real limits, so it takes a minute and a half.)
+#[test]
+fn a_server_that_never_answers_is_given_a_minute() {
+    std::thread::scope(|scope| {
+        for (kind, attempts) in STUBBORN.into_iter().zip([1..=2, 1..=1, 1..=2, 4..=4]) {
+            scope.spawn(move || {
+                let (url, count, open) = stubborn(kind);
+                let (answer, took) = ask(&url, None);
+                let Err(SignError::TimeStamp(StampError::Server(why))) = answer else {
+                    panic!("{kind:?}: {answer:?}");
+                };
+                assert_eq!(why == "HTTP 503", kind == Stubborn::Busy, "{why}");
+                assert!(
+                    took < PATIENCE + Duration::from_secs(2),
+                    "{kind:?}: {took:?}"
+                );
+                // The thread that was left alone ends by itself (with the next byte, or when the
+                // headers are too long) and does not ask again.
+                let asked = count.load(Ordering::SeqCst);
+                assert!(attempts.contains(&asked), "{kind:?}: {asked}");
+                let end = Instant::now() + Duration::from_secs(40);
+                while open.load(Ordering::SeqCst) > 0 {
+                    assert!(Instant::now() < end, "{kind:?}: still connected");
+                    std::thread::sleep(STEP);
+                }
+                assert_eq!(count.load(Ordering::SeqCst), asked, "{kind:?}");
+            });
+        }
+    });
 }

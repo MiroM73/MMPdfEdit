@@ -265,7 +265,7 @@ fn an_expired_certificate_is_judged_at_the_time_of_signing() {
     // Fine then: trusted with a reservation, the time is only a claim.
     let v = judge_chain(NOT_TIME_VALID, || None, || Some(0));
     assert_eq!(v.trust, Trust::Qualified);
-    assert_eq!(v.notes, [Note::ExpiredSince]);
+    assert_eq!(v.notes, [Note::ExpiredSince, Note::RevocationLost]);
     // Not valid then either, or no time to ask about: not trusted.
     let v = judge_chain(NOT_TIME_VALID, || None, || Some(NOT_TIME_VALID));
     assert_eq!(v.trust, Trust::NotTrusted);
@@ -723,4 +723,40 @@ fn without_the_system_cryptography_nothing_is_valid() {
     let report = verify_bytes(&data, None).unwrap();
     assert_eq!(report.signatures[0].state, State::CannotVerify);
     assert!(report.signatures[0].notes.contains(&Note::NotWindows));
+}
+
+/// `/Perms /DocMDP` can name anything: a time stamp certifies nothing, but the rule written there holds.
+#[test]
+fn a_time_stamp_is_no_certification() {
+    use crate::pdf::signature::tests::{Opts, base};
+    for (sub_filter, certifies) in [("ETSI.RFC3161", false), ("ETSI.CAdES.detached", true)] {
+        let data = base(&Opts {
+            sub_filter,
+            docmdp: Some(1),
+            perms: true,
+            unsigned: false,
+        });
+        let sig = verify_bytes(&data, None).unwrap().signatures.remove(0);
+        assert_eq!((sig.certifying, sig.docmdp), (certifies, Some(1)));
+        let remark = sig.notes.contains(&Note::StampAsCertification);
+        assert_eq!(remark, !certifies);
+    }
+}
+
+/// The names in a file are as long as the file likes.
+#[test]
+fn a_name_from_the_file_is_cut_for_a_remark() {
+    let long = "1.".repeat(100_000);
+    let (name, weak) = digest_name(&long);
+    assert!(!weak && name.chars().count() <= 201 && name.ends_with('…'));
+    let sub_filter: &str = Box::leak("X".repeat(5000).into_boxed_str());
+    let data = crate::pdf::signature::tests::base(&crate::pdf::signature::tests::Opts {
+        sub_filter,
+        ..Default::default()
+    });
+    let sig = verify_bytes(&data, None).unwrap().signatures.remove(0);
+    let [Note::Unsupported(Unsupported::SubFilter(name))] = &sig.notes[..] else {
+        panic!("{} remarks", sig.notes.len());
+    };
+    assert_eq!(name.chars().count(), 201);
 }

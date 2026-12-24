@@ -7,8 +7,9 @@
 //!    the digest of the content (compared here once more), and the signing certificate attribute names
 //!    the certificate (RFC 3161, 2.4.1);
 //! 2. the content is a `TSTInfo` in strict DER whose imprint is the SHA-2 digest of what was stamped;
-//! 3. the certificate is made for time stamps, was in its time at the stated time, and the system trusts
-//!    its chain **now**, for this use, without a reservation. The network is not used.
+//! 3. the certificate is made for time stamps and nothing else, was in its time at the stated time (which
+//!    is not one to come), and the system trusts its chain **now**, for this use, without a
+//!    reservation. The network is not used.
 //!
 //! The time stamp of a signature is in an attribute that is **not signed**: anybody can add, exchange
 //! or remove it without the key. So it can only help. A bad one is a remark and the signature is judged
@@ -18,13 +19,15 @@ use std::ffi::CStr;
 
 use crate::cms_win::{Fault, Message, attributes, signature_error, system_note};
 use crate::crypt32::*;
-use crate::sigattrs::{Binding, message_digest, message_fault};
+use crate::sigattrs::{Binding, message_digest, message_fault, usage_is_critical};
 use crate::sigchain::{judge_chain, trust_bits};
 use crate::sigverify::{
     Crypto, CryptoInput, Integrity, Note, Trust, digest_is_broken, digest_name,
 };
 use crate::sigverify_win::{build_chain, chain_engine, enhanced_usages, key_signs, shown};
-use crate::timestamp::{TIME_STAMPING, TOKEN_ATTRIBUTE, TST_INFO, TimeStamp, TstInfo, digest};
+use crate::timestamp::{
+    TIME_STAMPING, TOKEN_ATTRIBUTE, TST_INFO, TimeStamp, TstInfo, digest, in_future, now,
+};
 
 const TIME_STAMPING_OID: &CStr = c"1.3.6.1.5.5.7.3.8";
 const SHA1: &str = "1.3.14.3.2.26";
@@ -173,13 +176,20 @@ fn judge(crypto: &mut Crypto, cert: &Cert, store: &Store, time: i64, reservation
     let chain_usage = verdict.notes.contains(&Note::KeyUsage);
     notes.extend(verdict.notes.into_iter().filter(|n| *n != Note::KeyUsage));
     let usages = enhanced_usages(cert).unwrap_or_default();
-    let made_for_it = usages.iter().any(|u| u == TIME_STAMPING) && key_signs(cert);
+    // This use and no other one (RFC 3161, 2.3): a certificate for signing mail or programs is easy to
+    // have, and its owner is not a time stamp server.
+    let critical = usage_is_critical(cert.der());
+    let made_for_it = usages == [TIME_STAMPING] && critical.is_some() && key_signs(cert);
+    if made_for_it && critical == Some(false) {
+        notes.push(Note::StampUsageNotCritical);
+    }
     let info = cert.info();
     let valid = filetime_unix(info.not_before)..=filetime_unix(info.not_after);
     for (wrong, note) in [
         (chain_usage || !made_for_it, Note::StampUsage),
         (status & trust_bits::NOT_TIME_VALID != 0, Note::StampExpired),
         (!valid.contains(&time), Note::StampOutsideCertificate),
+        (in_future(time, now()), Note::StampInFuture),
     ] {
         if wrong {
             notes.push(note);

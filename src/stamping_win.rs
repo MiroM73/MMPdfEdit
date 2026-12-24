@@ -6,14 +6,16 @@
 //! and nothing of the signed part changes. Any failure is an error and no file is written; a signature
 //! without the time stamp is never made in its place.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::mpsc::{RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
 use crate::cms_win::open_message;
 use crate::crypt32::*;
-use crate::http;
+use crate::http::{self, HttpError};
 use crate::pdf::edit::sign::{SignError, Signer};
 use crate::sigverify::{Integrity, Trust};
 use crate::timestamp::{self, StampError, message_parts, token_attribute};
@@ -21,6 +23,11 @@ use crate::timestamp_win;
 
 /// The room for a token beside the signature: it brings the certificates of the server.
 const ROOM: usize = 16 * 1024;
+
+/// How long the server is given, all attempts together.
+const PATIENCE: Duration = Duration::from_secs(60);
+/// How often Cancel is looked at while the server is waited for.
+const STEP: Duration = Duration::from_millis(100);
 
 /// A signer whose signatures get a time stamp.
 pub struct Stamping<'a> {
@@ -73,22 +80,76 @@ impl Stamping<'_> {
         getrandom::fill(&mut random).map_err(|e| StampError::Write(e.to_string()))?;
         let nonce = timestamp::nonce(random);
         let request = timestamp::request(&digest, &nonce);
-        let going = || !self.cancel.load(Ordering::Relaxed);
-        let answer = http::retry(
-            || http::post_time_stamp(self.url, &request, going),
-            |delay| {
-                let step = Duration::from_millis(100);
-                let mut left = delay;
-                while !left.is_zero() && going() {
-                    std::thread::sleep(step);
-                    left = left.saturating_sub(step);
-                }
-            },
-        );
+        let answer = self.ask(&request);
         let answer = answer.map_err(|e| StampError::Server(e.to_string()))?;
         let token = timestamp::response(&answer)?;
         accept(token, parts.signature, &nonce)?;
         Ok(token.to_vec())
+    }
+
+    /// Sends the request, again after a passing failure. After Cancel, and [`PATIENCE`] after the
+    /// first attempt, the server is not contacted any more and this returns at once, whatever the server
+    /// does.
+    fn ask(&self, request: &[u8]) -> Result<Vec<u8>, HttpError> {
+        let end = Instant::now() + PATIENCE;
+        // (Neither error is one that is tried again.)
+        let going = || {
+            if self.cancel.load(Ordering::Relaxed) {
+                Err(HttpError::Other("cancelled".into()))
+            } else if Instant::now() >= end {
+                let limit = PATIENCE.as_secs();
+                Err(HttpError::Other(format!("no answer within {limit} s")))
+            } else {
+                Ok(())
+            }
+        };
+        http::retry(
+            || {
+                going()?;
+                attempt(self.url, request, going)
+            },
+            |delay| {
+                let until = Instant::now() + delay;
+                while Instant::now() < until && going().is_ok() {
+                    std::thread::sleep(STEP);
+                }
+            },
+        )
+    }
+}
+
+/// One request on a thread of its own, because WinHTTP cannot be asked to stop while it waits for a
+/// server. When `going` ends, the thread is left alone: it has only the address and the request, sends
+/// nothing more, and ends with the next bytes of the server or by the time limits of the request.
+fn attempt(
+    url: &str,
+    request: &[u8],
+    going: impl Fn() -> Result<(), HttpError>,
+) -> Result<Vec<u8>, HttpError> {
+    let (send, answer) = channel();
+    let wanted = Arc::new(AtomicBool::new(true));
+    let (url, request, still) = (url.to_owned(), request.to_vec(), wanted.clone());
+    std::thread::Builder::new()
+        .name("time stamp request".into())
+        .spawn(move || {
+            let going = || still.load(Ordering::Relaxed);
+            // (Nobody listens any more after a cancelled request.)
+            let _ = send.send(http::post_time_stamp(&url, &request, going));
+        })
+        .map_err(|e| HttpError::Other(e.to_string()))?;
+    loop {
+        match answer.recv_timeout(STEP) {
+            Ok(answer) => return answer,
+            Err(RecvTimeoutError::Timeout) => {
+                if let Err(e) = going() {
+                    wanted.store(false, Ordering::Relaxed);
+                    return Err(e);
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(HttpError::Other("the request failed".into()));
+            }
+        }
     }
 }
 

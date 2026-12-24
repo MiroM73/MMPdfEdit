@@ -81,3 +81,36 @@ fn a_time_stamp_that_proves_nothing_says_so() {
     let shown = stamp_text(&TimeStamp::unusable(Note::StampOfAnother));
     assert!(shown.starts_with(&no_proof), "{shown}");
 }
+
+/// The hint says what is wrong with the time stamp, and promises the time only when it is proven.
+#[test]
+fn the_hint_of_a_time_stamp_fits_the_reason() {
+    let mut stamp = report("ETSI.RFC3161");
+    stamp.state = State::UnknownSigner;
+    let mut hint = |notes: &[Note]| {
+        stamp.notes = notes.to_vec();
+        state_hint(&stamp)
+    };
+    let expired = hint(&[Note::StampExpired]);
+    assert_eq!(expired, "signatures.stamp.hint.expired");
+    let unknown = hint(&[Note::UntrustedRoot, Note::StampExpired]);
+    assert_eq!(unknown, "signatures.stamp.hint.unknown");
+    for note in [Note::StampUsage, Note::StampInFuture] {
+        assert_eq!(hint(&[note]), "signatures.stamp.hint.no_proof");
+    }
+    stamp.state = State::Extended;
+    stamp.trust = Trust::Trusted;
+    assert_eq!(state_hint(&stamp), "signatures.stamp.hint.extended");
+    stamp.trust = Trust::Qualified;
+    let reserved = "signatures.stamp.hint.extended_reserved";
+    assert_eq!(state_hint(&stamp), reserved);
+}
+
+#[test]
+fn a_time_stamp_shows_no_certification() {
+    for (kind, shows) in [("ETSI.RFC3161", false), ("ETSI.CAdES.detached", true)] {
+        let mut sig = report(kind);
+        sig.docmdp = Some(2);
+        assert_eq!(text(&sig).contains(&t!("signatures.docmdp")), shows);
+    }
+}

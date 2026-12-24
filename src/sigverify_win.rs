@@ -15,7 +15,8 @@
 //!    the certificate of step 3. (The identifier of the signer is not signed, so without
 //!    this check the certificate could be exchanged for another one with the same key.)
 //! 5. A time stamp of the signature (an attribute that is not signed) is checked by `timestamp_win`. It
-//!    can prove when the signature existed, which counts when the certificate has expired since.
+//!    can prove when the signature existed, which counts when the certificate has expired since (the
+//!    result is "with reservations" all the same, see `sigchain`).
 //! 6. `CertGetCertificateChain` builds the chain from the message's store. **The network is not
 //!    used:** the revocation check is the cache-only one, URL retrieval is cache-only, and the
 //!    automatic update of the root list is off, so opening a document never contacts a server.
@@ -34,7 +35,7 @@ use crate::sigverify::{
     CertInfo as ShownCert, Crypto, CryptoInput, Integrity, Note, Trust, digest_is_broken,
     digest_name, signs_documents,
 };
-use crate::timestamp::{TimeStamp, claimed_too_late};
+use crate::timestamp::{TimeStamp, brief, claimed_too_late};
 use crate::timestamp_win;
 
 // A system error code that means something here.
@@ -71,12 +72,17 @@ pub(crate) fn shown(cert: &Cert) -> ShownCert {
     } else {
         // SAFETY: the blob points into the certificate, `cb` bytes long.
         let bytes = unsafe { std::slice::from_raw_parts(info.serial.pb, info.serial.cb as usize) };
-        bytes.iter().rev().map(|b| format!("{b:02X}")).collect()
+        bytes
+            .iter()
+            .rev()
+            .take(256)
+            .map(|b| format!("{b:02X}"))
+            .collect()
     };
     ShownCert {
-        subject: name_of(cert, 0),
-        issuer: name_of(cert, CERT_NAME_ISSUER_FLAG),
-        serial,
+        subject: brief(&name_of(cert, 0)),
+        issuer: brief(&name_of(cert, CERT_NAME_ISSUER_FLAG)),
+        serial: brief(&serial),
         not_before: Some(filetime_unix(info.not_before)),
         not_after: Some(filetime_unix(info.not_after)),
     }
@@ -309,8 +315,10 @@ fn check(input: &CryptoInput, engine: *mut c_void) -> Result<Crypto, Fault> {
         result.notes.push(Note::ClaimedAfterStamp);
     }
     // 6. The chain.
+    let now = crate::timestamp::now();
     let at = |time: i64| {
-        let time = unix_filetime(time)?;
+        // (A time to come would excuse a certificate that is not valid yet.)
+        let time = unix_filetime(time).filter(|_| time <= now)?;
         chain_status(engine, &cert, &message.store, Some(time)).ok()
     };
     let mut verdict = match chain_status(engine, &cert, &message.store, None) {

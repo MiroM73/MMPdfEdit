@@ -350,6 +350,7 @@ mod imp {
             len: *mut u32,
             index: *mut u32,
         ) -> i32;
+        fn WinHttpQueryDataAvailable(request: Handle, available: *mut u32) -> i32;
         fn WinHttpReadData(
             request: Handle,
             buffer: *mut c_void,
@@ -367,6 +368,7 @@ mod imp {
     const WINHTTP_ACCESS_TYPE_DEFAULT_PROXY: u32 = 0;
     const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
     const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
+    const WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE: u32 = 91;
     const WINHTTP_OPTION_DISABLE_FEATURE: u32 = 63;
     const WINHTTP_DISABLE_COOKIES: u32 = 1;
     const WINHTTP_DISABLE_REDIRECTS: u32 = 2;
@@ -443,13 +445,16 @@ mod imp {
     /// cookies and the log-on with the account of the user (a proxy may still ask for that).
     fn only_the_request(request: Handle) -> Result<(), HttpError> {
         let set = |option: u32, value: u32| {
-            // SAFETY: both options take a DWORD, which lives for the call.
+            // SAFETY: the options take a DWORD, which lives for the call.
             unsafe { WinHttpSetOption(request, option, (&raw const value).cast(), 4) != 0 }
         };
         let features = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS;
         let policy = WINHTTP_OPTION_AUTOLOGON_POLICY;
         check(
-            set(WINHTTP_OPTION_DISABLE_FEATURE, features)
+            // (The time limits are for each piece the server sends, so headers without an end would
+            // never reach one.)
+            set(WINHTTP_OPTION_MAX_RESPONSE_HEADER_SIZE, 16 * 1024)
+                && set(WINHTTP_OPTION_DISABLE_FEATURE, features)
                 // (Older versions of Windows do not know the first one.)
                 && (set(policy, WINHTTP_AUTOLOGON_SECURITY_LEVEL_PROXY_ONLY)
                     || set(policy, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)),
@@ -568,12 +573,21 @@ mod imp {
             let mut body = Vec::with_capacity(total.unwrap_or(0).min(256 << 20) as usize);
             let mut buf = vec![0u8; 64 * 1024];
             loop {
+                // (Reading alone would wait until the buffer is full, however slowly it fills.)
+                let mut ready = 0u32;
+                check(
+                    WinHttpQueryDataAvailable(request.0, &mut ready) != 0,
+                    "WinHttpQueryDataAvailable",
+                )?;
+                if ready == 0 {
+                    break;
+                }
                 let mut read = 0u32;
                 check(
                     WinHttpReadData(
                         request.0,
                         buf.as_mut_ptr().cast(),
-                        buf.len() as u32,
+                        ready.min(buf.len() as u32),
                         &mut read,
                     ) != 0,
                     "WinHttpReadData",

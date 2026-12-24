@@ -16,7 +16,7 @@ use crate::pdf::edit::Stamp;
 use crate::pdf::signature::{Structure, Unsupported};
 use crate::pdf::signature_diff::ChangeKind;
 use crate::signedversion::{self, Offer};
-use crate::sigverify::{self, Later, Note, Report, SigReport, State, VerifyError};
+use crate::sigverify::{self, Later, Note, Report, SigReport, State, Trust, VerifyError};
 use crate::timestamp::TimeStamp;
 
 /// What the window shows for a document.
@@ -383,8 +383,20 @@ fn state_hint(sig: &SigReport) -> &'static str {
     match sig.state {
         State::Valid if sig.document_stamp => "signatures.stamp.hint.valid",
         State::Qualified if sig.document_stamp => "signatures.stamp.hint.qualified",
-        State::Extended if sig.document_stamp => "signatures.stamp.hint.extended",
-        State::UnknownSigner if sig.document_stamp => "signatures.stamp.hint.unknown",
+        State::Extended if sig.document_stamp && sig.trust == Trust::Trusted => {
+            "signatures.stamp.hint.extended"
+        }
+        State::Extended if sig.document_stamp => "signatures.stamp.hint.extended_reserved",
+        State::UnknownSigner if sig.document_stamp => {
+            let has = |note| sig.notes.contains(&note);
+            if has(Note::UntrustedRoot) || has(Note::PartialChain) {
+                "signatures.stamp.hint.unknown"
+            } else if has(Note::StampExpired) {
+                "signatures.stamp.hint.expired"
+            } else {
+                "signatures.stamp.hint.no_proof"
+            }
+        }
         State::Modified if sig.document_stamp => "signatures.stamp.hint.modified",
         State::Invalid if sig.document_stamp => "signatures.stamp.hint.invalid",
         State::Valid => "signatures.hint.valid",
@@ -530,7 +542,8 @@ fn lines(sig: &SigReport) -> Vec<(String, String)> {
         };
         add(&t!("signatures.covers"), covers);
     }
-    if let Some(level) = sig.docmdp {
+    // (A server certifies nothing, whatever the file says; the remarks tell.)
+    if let Some(level) = sig.docmdp.filter(|_| !stamp) {
         let key = match level {
             1 => "signatures.docmdp.1",
             2 => "signatures.docmdp.2",
@@ -625,6 +638,10 @@ pub(in crate::app::dialogs) fn note_text(note: &Note) -> String {
         Note::ExpiredSinceStamped(time) => {
             t!("signatures.note.expired_stamped", time = time_text(*time))
         }
+        Note::RevocationLost => t!("signatures.note.revocation_lost"),
+        Note::StampUsageNotCritical => t!("signatures.note.stamp_usage_not_critical"),
+        Note::StampInFuture => t!("signatures.note.stamp_in_future"),
+        Note::StampAsCertification => t!("signatures.note.stamp_as_certification"),
         Note::ClaimedAfterStamp => t!("signatures.note.claimed_after_stamp"),
         Note::NotATimeStamp => t!("signatures.note.not_a_stamp"),
         Note::StampOfAnother => t!("signatures.note.stamp_of_another"),

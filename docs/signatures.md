@@ -10,7 +10,7 @@ a signature: nothing is verified when a file is opened.
 | Result | Meaning |
 |--------|---------|
 | **Valid** | intact, covers the **whole file**, and Windows trusts the certificate of the signer |
-| **Intact, with reservations** | the same, but the certificate has expired since and no [time stamp](#time-stamps) proves the signing time, which is then only claimed by the signer, the signature uses SHA-1, or it does not say for certain which certificate it was made with (below) |
+| **Intact, with reservations** | the same, but the certificate has expired since (also when a [time stamp](#time-stamps) proves the signing time), the signature uses SHA-1, or it does not say for certain which certificate it was made with (below) |
 | **Intact, but the file was extended later** | the signed part is intact, something was added after it. The signature does not cover the addition, which can change what the pages show. The window lists what it found; the list may be incomplete |
 | **Unknown signer** | intact, but Windows does not trust the certificate (self-signed, unknown issuer, not meant for signing documents) |
 | **Modified after signing** | the signed bytes were changed |
@@ -29,8 +29,8 @@ a signature: nothing is verified when a file is opened.
   mandatory), the result is at best *Intact, with reservations*. Older kinds (`adbe.*`) need not have it, and nothing is
   said then. A signature whose signed part lacks the type of the content or the digest, or has one of them
   twice, is *Invalid*, and so is one with content of its own inside.
-- A signature with more than 256 attributes (real ones have about ten) or 8 digest algorithms (real ones have one) is
-  not checked: it could block the check for minutes.
+- A signature with more than 256 attributes (real ones have about ten), 8 digest algorithms (real ones have one) or 1000
+  certificates (real ones have a handful) is not checked: it could block the check for minutes.
 - *Copy Report* copies the result as text.
 - An empty field (*Not signed*) has a **Sign…** button (Windows only, issue #190): it opens *Sign Document* with that
   field chosen. A field that cannot be signed is said so there. The button is off when the checked file is no longer
@@ -46,10 +46,14 @@ knows both kinds in a PDF. Checking them never uses the network either.
 remarks.
 
 - It proves the time when it was made for this very signature (SHA-256, SHA-384 or SHA-512), is itself signed correctly and
-  names its certificate, and when that certificate is meant for time stamps (*Time Stamping* among its uses; "any use" is
-  not enough), was valid at the stated time, and is trusted by Windows **now**, without a reservation.
-- What it changes: a signature whose certificate has **expired since** stays *Valid* when the certificate was valid at the
-  proven time. Every other fault counts as before: a revoked certificate stays revoked, an unknown signer unknown.
+  names its certificate, and when that certificate is meant for time stamps **and nothing else** (*Time Stamping* is its only
+  extended use), was valid at the stated time, and is trusted by Windows **now**, without a reservation. A time that is
+  still to come (more than five minutes from now) proves nothing.
+- What it changes: when the certificate of the signer has **expired since**, the certificate is judged at the proven time and
+  not at the one the signer claims, and the remarks say so. The result is still at best *Intact, with reservations*: a
+  certification authority may take a revoked certificate off its list once it has expired, so it cannot be found out for certain any
+  more whether it was revoked meanwhile. Every other fault counts as before, and a certificate that is not valid yet is not
+  excused by any time. A signature whose certificate has not expired is judged as without a time stamp.
 - It never makes a signature worse. The time stamp is in a part of the signature that is not signed, so anybody could put
   one there. One that is damaged, was made for something else, has an expired certificate or comes from a server Windows
   does not trust is a remark, and the signature is judged as if it had none. So is more than one time stamp: none is checked.
@@ -60,6 +64,9 @@ file existed at the stated time and **nothing about who made it**: anybody can h
 shows no name, reason or location written beside it. *Document time stamp, valid* means that it covers the whole file, fits
 it, and that the server is trusted as above; the other results correspond to those of signatures. *Open Signed Version*
 shows the document as it was stamped.
+
+A file can name a document time stamp as its *certification*. The window does not show it as one, a remark says so; what
+the certification forbids is applied to later changes all the same.
 
 What is not done: a document time stamp does not improve the result of the signatures before it (no long-term validation,
 PAdES B-LT / B-LTA). A time stamp whose own certificate has expired proves nothing any more. Whether the certificate of the server
@@ -218,7 +225,8 @@ organisation have chosen (issue #173, Windows only). The signature is then PAdES
   header of the request. Nothing of the document. The proxy settings of Windows are used; a server that asks for a log-on or
   sends the program elsewhere is refused.
 - Windows asks for the PIN first and only once; then the window says *Waiting for the time stamp server…*. *Cancel* works
-  there too.
+  there too, also when the server is silent: the server is not contacted again after it. The server is given 60 seconds
+  in all, a second try after a passing failure included.
 - The answer has to belong to this request and this signature and pass the same check as above. When Windows does not
   trust the server, the time stamp is added all the same and the window says that it proves nothing on this computer.
 - When the server cannot be reached, refuses or answers wrongly, **nothing is written** and the window says why. To sign

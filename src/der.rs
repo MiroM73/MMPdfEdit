@@ -118,9 +118,14 @@ pub fn small(body: &[u8]) -> Option<u32> {
     Some(body.iter().fold(0, |n, &b| n << 8 | u32::from(b)))
 }
 
-/// The content of an object identifier in dotted form.
+/// Real object identifiers have about ten bytes. The dotted form of a giant one would be made, compared
+/// and shown.
+const MAX_OID: usize = 64;
+
+/// The content of an object identifier in dotted form; `None` also for one of more than [`MAX_OID`]
+/// bytes.
 pub fn oid_text(body: &[u8]) -> Option<String> {
-    if body.is_empty() || body.last()? & 0x80 != 0 {
+    if body.is_empty() || body.len() > MAX_OID || body.last()? & 0x80 != 0 {
         return None;
     }
     let mut out = String::new();
@@ -256,6 +261,8 @@ pub(crate) mod tests {
         assert_eq!(oid_text(&[0x2A, 0x86]), None); // not finished
         assert_eq!(oid_text(&[0x2A, 0x80, 0x01]), None); // padded
         assert_eq!(oid_text(&[0xFF; 30]), None);
+        assert!(oid_text(&[1; MAX_OID]).is_some());
+        assert_eq!(oid_text(&[1; MAX_OID + 1]), None);
         let mut long = vec![0xFF; 30];
         long.push(1);
         assert_eq!(oid_text(&long), None); // larger than 64 bits

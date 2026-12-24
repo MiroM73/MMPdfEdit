@@ -35,7 +35,7 @@ const SHA256_DER: [u8; 15] = [
 pub const SHA256: &str = "2.16.840.1.101.3.4.2.1";
 const SHA384: &str = "2.16.840.1.101.3.4.2.2";
 const SHA512: &str = "2.16.840.1.101.3.4.2.3";
-/// The most characters of a text of the server that are shown.
+/// The most characters of a text of a file or a server that are shown.
 const MAX_TEXT: usize = 200;
 
 /// What a time stamp token states.
@@ -264,8 +264,21 @@ impl TimeStamp {
     }
 }
 
-/// A claimed time of signing may be this much later than the time stamp: clocks differ.
+/// A claimed time of signing may be this much later than the time stamp, and a time stamp later than
+/// now: clocks differ.
 const CLOCKS_DIFFER: i64 = 5 * 60;
+
+/// The time of this computer in seconds since 1970.
+pub fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Whether a server states a time that is still to come: its clock (or ours) is wrong.
+pub fn in_future(time: i64, now: i64) -> bool {
+    time > now.saturating_add(CLOCKS_DIFFER)
+}
 
 /// Whether the signer claims a time at which the signature was stamped already.
 pub fn claimed_too_late(claimed: i64, latest: i64) -> bool {
@@ -367,12 +380,21 @@ fn refusal(status: u32, texts: Option<&[u8]>, failure: Option<&[u8]>) -> String 
         .collect();
     parts.extend(failure.map(failures).unwrap_or_default());
     parts.push(format!("PKIStatus {status}"));
-    let mut text = parts.join("; ");
+    cut(parts.join("; "))
+}
+
+/// A text cut to the length that is shown.
+fn cut(mut text: String) -> String {
     if let Some((at, _)) = text.char_indices().nth(MAX_TEXT) {
         text.truncate(at);
         text.push('…');
     }
     text
+}
+
+/// A name out of a file or of a server for a remark: in one line and not too long.
+pub fn brief(text: &str) -> String {
+    cut(plain(text))
 }
 
 /// A text of somebody else, fit to be shown in one line: no control characters and nothing that

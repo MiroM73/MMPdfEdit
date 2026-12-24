@@ -195,6 +195,9 @@ pub enum Note {
     ExpiredSince,
     /// The certificate has expired since; it was valid at this time, which the time stamp proves.
     ExpiredSinceStamped(i64),
+    /// With one of the two before: whether the certificate was revoked before it expired cannot be found
+    /// out for certain any more.
+    RevocationLost,
     /// The signer claims a time after the one of the time stamp.
     ClaimedAfterStamp,
     // Of a time stamp.
@@ -206,8 +209,14 @@ pub enum Note {
     SeveralTimeStamps,
     /// The digest algorithm of what was stamped is not accepted.
     StampDigest(String),
-    /// The certificate is not one of a time stamp server.
+    /// The certificate is not one of a time stamp server, or not of one only.
     StampUsage,
+    /// The certificate does not mark that use as critical, as RFC 3161 demands (only a remark).
+    StampUsageNotCritical,
+    /// The time stated is still to come.
+    StampInFuture,
+    /// The file names a document time stamp as the signature that certifies it.
+    StampAsCertification,
     /// The certificate of the time stamp server is out of its time now.
     StampExpired,
     /// The time stated is outside the time of the certificate of the server.
@@ -311,6 +320,8 @@ pub struct SigReport {
     pub state: State,
     /// What the cryptography says of the signature itself.
     pub integrity: Integrity,
+    /// What it says of the certificate.
+    pub trust: Trust,
     /// Where the signed bytes end; `None` when the signature was not located in the file.
     pub signed_end: Option<usize>,
     /// It is a document time stamp: `signer` is the server and `signing_time` the time it states. It
@@ -472,10 +483,12 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
         location: entry.location.clone(),
         date: entry.date.clone(),
         docmdp,
-        certifying: entry.certifying,
+        // (A server certifies nothing. What `/P` forbids holds all the same.)
+        certifying: entry.certifying && !document_stamp,
         lock: entry.lock.clone(),
         state: State::NotSigned,
         integrity: Integrity::Cannot,
+        trust: Trust::Cannot,
         signed_end: None,
         document_stamp,
         notes: Vec::new(),
@@ -503,7 +516,11 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
         }
         Content::Unsupported(u) => {
             facts.shape = Shape::Unsupported;
-            report.notes.push(Note::Unsupported(u.clone()));
+            let kind = match u {
+                Unsupported::SubFilter(name) => Unsupported::SubFilter(timestamp::brief(name)),
+                other => other.clone(),
+            };
+            report.notes.push(Note::Unsupported(kind));
         }
         Content::Cms(located) | Content::TimeStamp(located) if ctx.too_many => {
             report.signed_end = Some(located.covered.end);
@@ -547,7 +564,11 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
     if facts.shape != Shape::Fine {
         report.signed_end = None;
     }
+    if entry.certifying && document_stamp {
+        report.notes.push(Note::StampAsCertification);
+    }
     report.integrity = facts.integrity;
+    report.trust = facts.trust;
     report.later = facts.later;
     report.state = derive(facts);
     report
@@ -750,7 +771,8 @@ pub fn digest_name(oid: &str) -> (String, bool) {
         "2.16.840.1.101.3.4.2.1" => ("SHA-256".into(), false),
         "2.16.840.1.101.3.4.2.2" => ("SHA-384".into(), false),
         "2.16.840.1.101.3.4.2.3" => ("SHA-512".into(), false),
-        other => (other.to_owned(), false),
+        // (From the file: a name of any length.)
+        other => (timestamp::brief(other), false),
     }
 }
 

@@ -22,6 +22,9 @@ pub(crate) const MAX_ATTRIBUTES: usize = 256;
 /// More digest algorithms than this are not looked at (one signer has one): the whole file is hashed
 /// for each.
 pub(crate) const MAX_ALGORITHMS: usize = 8;
+/// More certificates (or revocation lists) in a message than this are not looked at: real ones have a
+/// handful, and each is read, hashed and compared when the chain is built.
+pub(crate) const MAX_CERTIFICATES: u32 = 1000;
 /// More certificates than this with the identifier of the signer are not tried.
 const MAX_SIGNER_CERTS: usize = 8;
 
@@ -84,6 +87,11 @@ impl Message {
             .map_err(|code| Fault::cannot(system_note("CryptMsgOpenToDecode", code)))?;
         let unreadable = |_| Fault::broken(Note::CmsUnreadable);
         update(&msg, der, true).map_err(unreadable)?;
+        for param in [CMSG_CERT_COUNT_PARAM, CMSG_CRL_COUNT_PARAM] {
+            if number(&msg, param).map_err(unreadable)? > MAX_CERTIFICATES {
+                return Err(Fault::cannot(Note::TooLarge));
+            }
+        }
         if let Some(content) = detached {
             if !holds_no_content(der) {
                 return Err(Fault::broken(Note::ContentInside));
@@ -101,11 +109,10 @@ impl Message {
             Ok(b) if b.bytes().len() >= 4 && b.bytes()[..4] == CMSG_SIGNED.to_le_bytes() => {}
             _ => return Err(Fault::broken(Note::CmsUnreadable)),
         }
-        let count = get_param(&msg, CMSG_SIGNER_COUNT_PARAM, 0).map_err(unreadable)?;
-        match count.bytes().first_chunk().map(|b| u32::from_le_bytes(*b)) {
-            None | Some(0) => return Err(Fault::broken(Note::CmsUnreadable)),
-            Some(1) => {}
-            Some(_) => return Err(Fault::cannot(Note::MoreThanOneSigner)),
+        match number(&msg, CMSG_SIGNER_COUNT_PARAM).map_err(unreadable)? {
+            0 => return Err(Fault::broken(Note::CmsUnreadable)),
+            1 => {}
+            _ => return Err(Fault::cannot(Note::MoreThanOneSigner)),
         }
         let signer = get_param(&msg, CMSG_SIGNER_INFO_PARAM, 0).map_err(unreadable)?;
         if too_many_attributes(signer_info(&signer)) {
@@ -161,6 +168,13 @@ impl Message {
             })
             .unwrap_or_default()
     }
+}
+
+/// A parameter of the message that is a number (0 when the answer is too short for one).
+fn number(msg: &Msg, param: u32) -> Result<u32, u32> {
+    let answer = get_param(msg, param, 0)?;
+    let bytes = answer.bytes().first_chunk();
+    Ok(bytes.map_or(0, |b| u32::from_le_bytes(*b)))
 }
 
 /// The signer in a buffer of `CMSG_SIGNER_INFO_PARAM`.
