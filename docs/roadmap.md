@@ -77,6 +77,7 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 | #210 | Test `an_abort_overtakes_the_end_of_a_job` hangs now and then | open (batch J) |
 | #213 | Tests: the helper `saved()` writes a cross-reference stream, not a plain table | open (batch J) |
 | #211 | Forms: fields with a font of the file are drawn with the typewriter font | open |
+| #215 | Signatures: false alarms of the strict comparison, an encrypted file whose signatures disappear | open |
 | #212 | Signatures: a second allowed change after a save is reported as not allowed | done (2026-12-24) |
 | #78 | Forms: common Acrobat formats and calculate scripts without a script engine (an interpreter of the few standard scripts; needs a plan first) | open |
 

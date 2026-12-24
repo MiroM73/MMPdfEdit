@@ -391,6 +391,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-24: Batch I (parallel agents, two Opus and one Sonnet): #173 A to C, #212, #128; new issue #214 (publish in winget).
 - 2026-12-24: **Setup for Windows** (#128): Inno Setup, per user without administrator rights, English and Slovak; winget and Scoop manifests by script.
 - 2026-12-24: **Signatures: open the signed version** (#173 A) in a read-only tab, and a stricter comparison of what came later (#173 B); a second allowed change after a save counts as allowed (#212).
+  Three independent reviews found files that PDFium draws differently from what was compared; the part added after signing now has to be written plainly, otherwise the answer is *not examined*. What is left: #215.
 - 2026-12-24: **Signatures: signed attributes** (#173 C): an exchanged certificate is noticed. Found on the way: a message with content of its own made a signature over a longer text valid for its end; and two ways to block the check with a small file.
 
 ## Open ideas
