@@ -227,6 +227,16 @@ pub enum Note {
     Damaged,
     /// The later revision could not be compared (reason).
     NotExamined(String),
+    /// It was not compared because the file is too much work, perhaps on purpose.
+    TooMuchWork,
+}
+
+fn not_examined(why: &str) -> Note {
+    if why == signature_diff::TOO_MUCH {
+        Note::TooMuchWork
+    } else {
+        Note::NotExamined(why.into())
+    }
 }
 
 /// What is shown of a certificate.
@@ -591,17 +601,15 @@ fn read_revision(
     password: Option<&str>,
     work: &mut Work,
 ) -> Result<Revision, Unread> {
-    let paid = work.before_reading(bytes).map_err(Unread::Refused)?;
-    let signature::Loaded { doc, damaged } =
-        signature::load(bytes, password).map_err(|e| match e {
-            ScanError::WrongPassword => Unread::Password,
-            ScanError::Unreadable(_) => Unread::Damaged,
-        })?;
+    let loaded = work.load(bytes, password).map_err(Unread::Refused)?;
+    let (signature::Loaded { doc, damaged }, _) = loaded.map_err(|e| match e {
+        ScanError::WrongPassword => Unread::Password,
+        ScanError::Unreadable(_) => Unread::Damaged,
+    })?;
     // (Without a password an encrypted file is read as one without objects.)
     if doc.is_encrypted() {
         return Err(Unread::Password);
     }
-    work.was_read(paid, bytes, &doc).map_err(Unread::Refused)?;
     let locks = DocumentLocks::read(&doc);
     work.spend(locks.work).map_err(Unread::Refused)?;
     let usage = Usage::new(&doc, locks.tree(), work).map_err(Unread::Refused)?;
@@ -629,22 +637,22 @@ fn later_changes(
             (Later::Nothing, none, Vec::new())
         };
     }
-    let not_examined = |why: String| {
+    let unknown = |why: &str| {
         (
             Later::NotExamined,
             Changes::default(),
-            vec![Note::NotExamined(why)],
+            vec![not_examined(why)],
         )
     };
     if ctx.damaged {
-        return not_examined("the cross-reference table of the file was rebuilt".into());
+        return unknown("the cross-reference table of the file was rebuilt");
     }
     let end = located.covered.end;
     let password = ctx.password;
     let bytes = ctx.bytes;
     let whole = &mut *ctx.whole;
     if whole.tree.cut {
-        return not_examined("the form has too many fields or too long names".into());
+        return unknown("the form has too many fields or too long names");
     }
     if whole.revision.as_ref().is_none_or(|(at, _)| *at != end) {
         // (The old one goes first: two at a time are not needed.)
@@ -653,14 +661,14 @@ fn later_changes(
         whole.revision = Some((end, revision));
     }
     let Some((_, revision)) = &whole.revision else {
-        return not_examined("the signed revision cannot be read".into());
+        return unknown("the signed revision cannot be read");
     };
     let revision = match revision {
         Ok(revision) => revision,
         Err(Unread::Damaged) => {
-            return not_examined("the signed revision cannot be read".into());
+            return unknown("the signed revision cannot be read");
         }
-        Err(Unread::Refused(why)) => return not_examined((*why).into()),
+        Err(Unread::Refused(why)) => return unknown(why),
         // The password opens the file, but not what was signed: the encryption was changed (#186).
         Err(Unread::Password) => {
             let why = "the signed revision has another password";
@@ -672,7 +680,7 @@ fn later_changes(
         }
     };
     if revision.damaged {
-        return not_examined("the signed revision has no usable cross-reference table".into());
+        return unknown("the signed revision has no usable cross-reference table");
     }
     // The signature dictionary must be part of the signed revision, unchanged.
     let in_revision = entry.dict_id.is_some_and(|id| {
@@ -723,7 +731,7 @@ fn later_changes(
         Ok(compared) => compared,
         Err(why) => {
             report.lock = lock;
-            return not_examined(why.into());
+            return unknown(why);
         }
     };
     // Changes that are not allowed are certain. That there are none of them is only when the pages
@@ -747,7 +755,7 @@ fn later_changes(
             Ok(orphans) => changes.unexplained(&orphans),
             Err(why) => {
                 report.lock = lock;
-                let notes = vec![Note::NotExamined(why.into())];
+                let notes = vec![not_examined(why)];
                 return (Later::NotExamined, changes, notes);
             }
         }

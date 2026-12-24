@@ -92,13 +92,11 @@ impl Between {
         if let Some(read) = self.revisions.get(&bytes.len()) {
             return Ok(read.clone());
         }
-        let paid = work.before_reading(bytes)?;
-        let loaded = signature::load(bytes, password).map_err(|_| UNREAD)?;
+        let (loaded, values) = work.load(bytes, password)?.map_err(|_| UNREAD)?;
         if loaded.damaged || loaded.doc.is_encrypted() {
             return Err(UNREAD);
         }
         let doc = loaded.doc;
-        let values = work.was_read(paid, bytes, &doc)?;
         let table = plain_table(bytes, &doc)?;
         let tree = signature::field_tree(&doc);
         if tree.cut {

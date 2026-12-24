@@ -9,10 +9,13 @@
 
 use std::collections::HashMap;
 
+use lopdf::xref::XrefEntry;
 use lopdf::{Document, Object};
 
+use super::super::signature::{self, Loaded, ScanError};
 use super::strict::{Length, Lexer, Plain, RawCr, is_delimiter, is_space};
-use super::table::{Entry, Table, unpacked};
+use super::table::{Entry, MAX_CONTENT, Table, unpacked};
+use super::usage::numbered;
 
 /// All revisions of a file together: about ten seconds, on a thread of its own.
 const MAX_WORK: usize = 60_000_000;
@@ -22,6 +25,28 @@ const ROW: usize = 2;
 const BYTES: usize = 256;
 /// ... and this many of an unpacked object stream, apart from the values in it.
 const UNPACKED: usize = 64;
+/// A revision whose table does not say what it costs: a few of them are read all the same.
+const ODD_TABLE: usize = 4_000_000;
+
+/// What the object at a place adds to the price of a revision.
+#[derive(Clone, Copy)]
+enum Price {
+    /// Of an object stream; nothing for any other object.
+    Known(usize),
+    /// It is encrypted or written in an odd way: seen when a revision with it was read.
+    Unknown,
+    /// An object stream that proves nothing, and nobody knows what lopdf makes of it.
+    Refused(&'static str),
+}
+
+/// What was paid before a revision was read.
+pub(super) struct Paid {
+    work: usize,
+    /// The table said what is in it.
+    plain: bool,
+    /// It has objects with a price nobody knows.
+    unknown: bool,
+}
 
 #[cfg(not(test))]
 fn max_work() -> usize {
@@ -31,13 +56,13 @@ fn max_work() -> usize {
 #[cfg(test)]
 use tests::max_work;
 
-const TOO_MUCH: &str = "the file has too many or too large revisions to compare them all";
+/// A reason that is a warning: what is not allowed may be in the part that was not compared.
+pub const TOO_MUCH: &str = "the file has too many or too large revisions to compare them all";
 
 pub struct Work {
     left: usize,
-    /// What the object at a place adds when it is an object stream. The places are the same ones in every
-    /// revision, so each is looked at once.
-    containers: HashMap<usize, usize>,
+    /// The places are the same ones in every revision, so each is looked at once.
+    containers: HashMap<usize, Price>,
     /// How much was read for that, and the longest revision.
     read: usize,
     longest: usize,
@@ -69,52 +94,106 @@ impl Work {
         }
     }
 
-    /// Pays for reading a revision, as far as its table tells, before it is read. The answer is what was
-    /// paid, for [`Self::was_read`].
-    pub fn before_reading(&mut self, bytes: &[u8]) -> Plain<usize> {
+    #[cfg(test)]
+    pub(super) fn left(&self) -> usize {
+        self.left
+    }
+
+    /// Reads a revision and pays for it. The outer error: it is too much, or proves nothing. With the
+    /// document comes the number of its [`values`].
+    pub fn load(
+        &mut self,
+        bytes: &[u8],
+        password: Option<&str>,
+    ) -> Plain<Result<(Loaded, usize), ScanError>> {
+        let paid = self.before_reading(bytes)?;
+        let loaded = signature::load(bytes, password);
+        match loaded {
+            Ok(loaded) if !loaded.doc.is_encrypted() => {
+                let values = self.was_read(&paid, bytes, &loaded.doc)?;
+                Ok(Ok((loaded, values)))
+            }
+            // Nobody knows what was unpacked for nothing, and the next signature may ask for it again.
+            // (The answer to this one is certain.)
+            other => {
+                if paid.unknown {
+                    let _ = self.spend(ODD_TABLE);
+                }
+                Ok(other.map(|loaded| (loaded, 0)))
+            }
+        }
+    }
+
+    /// Pays for reading a revision, as far as its table tells, before it is read. The answer is for
+    /// [`Self::was_read`].
+    pub(super) fn before_reading(&mut self, bytes: &[u8]) -> Plain<Paid> {
         let before = self.left;
         self.spend(1 + bytes.len() / BYTES)?;
-        // (One that is not plain is paid when it was read, and proves nothing later.)
-        if let Ok(table) = Table::read(bytes) {
-            self.table(bytes, &table, 0)?;
+        let table = Table::read(bytes);
+        match &table {
+            Ok(table) => self.table(bytes, table, 0, None)?,
+            // (It proves nothing later.)
+            Err(_) => self.spend(ODD_TABLE)?,
         }
-        Ok(before - self.left)
+        let unknown = |at: usize| matches!(self.containers.get(&at), Some(Price::Unknown));
+        let unknown = table.as_ref().is_ok_and(|table| {
+            table.numbers().any(|number| match table.get(number) {
+                Some(Entry::Normal(at, _)) => unknown(at),
+                _ => false,
+            })
+        });
+        Ok(Paid {
+            work: before - self.left,
+            plain: table.is_ok(),
+            unknown,
+        })
     }
 
     /// Pays for looking at the table of the whole file and at everything that is after `end`.
-    pub(super) fn before_the_update(&mut self, bytes: &[u8], end: usize, table: &Table) -> Plain {
+    pub(super) fn before_the_update(
+        &mut self,
+        bytes: &[u8],
+        end: usize,
+        table: &Table,
+        doc: &Document,
+    ) -> Plain {
         self.spend(bytes.len().saturating_sub(end) / UNPACKED)?;
-        self.table(bytes, table, end)
+        self.table(bytes, table, end, Some(doc))
     }
 
-    /// The rows of the table, and the object streams from the place `from` on.
-    fn table(&mut self, bytes: &[u8], table: &Table, from: usize) -> Plain {
+    /// The rows of the table, and the object streams from the place `from` on. `doc`: the file, when it
+    /// was read already.
+    fn table(&mut self, bytes: &[u8], table: &Table, from: usize, doc: Option<&Document>) -> Plain {
         self.spend(table.rows.saturating_mul(ROW))?;
         for number in table.numbers() {
             let at = match table.get(number) {
                 Some(Entry::Normal(at, _)) if at >= from => at,
                 _ => continue,
             };
-            let work = match self.containers.get(&at) {
-                Some(work) => *work,
-                None => {
-                    let work = self.container(bytes, at)?;
-                    self.containers.insert(at, work);
-                    work
-                }
+            let mut price = match self.containers.get(&at) {
+                Some(price) => *price,
+                None => self.price(bytes, at, table.encrypted)?,
             };
-            self.spend(work)?;
+            if let (Price::Unknown, Some(doc)) = (price, doc) {
+                price = Price::Known(unpacked_by_lopdf(doc, number));
+            }
+            self.containers.insert(at, price);
+            match price {
+                Price::Known(work) => self.spend(work)?,
+                Price::Unknown => {}
+                Price::Refused(why) => return Err(why),
+            }
         }
         Ok(())
     }
 
-    fn container(&mut self, bytes: &[u8], at: usize) -> Plain<usize> {
+    fn price(&mut self, bytes: &[u8], at: usize, encrypted: bool) -> Plain<Price> {
         self.longest = self.longest.max(bytes.len());
         if self.read > 2 * self.longest {
             return Err("the objects of the file lie in one another");
         }
         let mut lexer = Lexer::new(bytes, at, RawCr::Anywhere);
-        let mut content = || {
+        let mut container = || {
             lexer.skip_space();
             lexer.header()?;
             let value = lexer.value()?;
@@ -123,27 +202,63 @@ impl Work {
             }
             lexer.skip_space();
             let data = lexer.stream(&value, Length::Search)?;
-            unpacked(&value, &bytes[data], None).map(Some)
+            Ok(Some(unpacked(&value, &bytes[data], None)))
         };
-        // (One that cannot be read here, because it is encrypted or odd, is paid afterwards.)
-        let work = match content() {
-            Ok(Some(content)) => content.len() / UNPACKED + words(&content),
-            Ok(None) | Err(_) => 0,
+        let price = match container() {
+            Ok(None) => Price::Known(0),
+            Ok(Some(Ok(content))) => Price::Known(price_of(&content)),
+            Ok(Some(Err(why))) if !encrypted => Price::Refused(why),
+            Ok(Some(Err(_))) => Price::Unknown,
+            Err::<_, &str>(_) => Price::Unknown,
         };
         self.read += lexer.at.saturating_sub(at);
-        Ok(work)
+        Ok(price)
     }
 
     /// Pays for what a revision held that nobody could tell before. The answer is its [`values`].
-    pub fn was_read(&mut self, paid: usize, bytes: &[u8], doc: &Document) -> Plain<usize> {
+    pub(super) fn was_read(&mut self, paid: &Paid, bytes: &[u8], doc: &Document) -> Plain<usize> {
+        let mut containers = 0;
+        for (number, entry) in &doc.reference_table.entries {
+            let XrefEntry::Normal { offset, .. } = entry else {
+                continue;
+            };
+            let at = *offset as usize;
+            containers += match self.containers.get(&at) {
+                Some(Price::Known(_)) if paid.plain => 0,
+                Some(Price::Known(work)) => *work,
+                _ => {
+                    let work = unpacked_by_lopdf(doc, *number);
+                    self.containers.insert(at, Price::Known(work));
+                    work
+                }
+            };
+        }
         let values = values(doc);
         let rows = doc.reference_table.entries.len().saturating_mul(ROW);
         let all = values
             .saturating_add(rows)
             .saturating_add(bytes.len() / BYTES);
-        self.spend(all.saturating_sub(paid))?;
+        self.spend(all.saturating_sub(paid.work).saturating_add(containers))?;
         Ok(values)
     }
+}
+
+/// The price of an object stream as lopdf unpacked it; nothing for any other object.
+fn unpacked_by_lopdf(doc: &Document, number: u32) -> usize {
+    let streams = numbered(doc, number).filter_map(|(_, object)| object.as_stream().ok());
+    let containers = streams.filter(|s| s.dict.has_type(b"ObjStm"));
+    containers
+        .map(
+            |stream| match stream.decompressed_content_with_limit(MAX_CONTENT) {
+                Ok(content) => price_of(&content),
+                Err(_) => ODD_TABLE,
+            },
+        )
+        .sum()
+}
+
+fn price_of(content: &[u8]) -> usize {
+    content.len() / UNPACKED + words(content)
 }
 
 /// How many values are in the text of an object stream, about.

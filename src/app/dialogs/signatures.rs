@@ -673,6 +673,7 @@ pub(in crate::app::dialogs) fn note_text(note: &Note) -> String {
         Note::StampExpired => t!("signatures.note.stamp_expired"),
         Note::StampOutsideCertificate => t!("signatures.note.stamp_outside"),
         Note::Damaged => t!("signatures.note.damaged"),
+        Note::TooMuchWork => t!("signatures.note.too_much_work"),
         Note::NotExamined(why) => t!("signatures.note.not_examined", why = why),
     }
 }

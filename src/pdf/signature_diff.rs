@@ -18,6 +18,7 @@ mod between;
 mod document;
 mod encryption;
 mod form;
+mod held;
 mod readers;
 mod roles;
 mod rules;
@@ -33,7 +34,7 @@ pub use readers::{plain_file, read_alike};
 pub use strict::Plain;
 pub use table::Table;
 pub use usage::Usage;
-pub use work::Work;
+pub use work::{TOO_MUCH, Work};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -152,8 +153,13 @@ struct Compare<'a> {
     lock: &'a Restriction,
     /// The nodes of the field tree (of either revision) that `lock` covers.
     locked: HashSet<ObjectId>,
-    /// Whether the value two nodes (before and now) have is another one.
-    filled: HashMap<(Option<ObjectId>, Option<ObjectId>), bool>,
+    /// Whether two values (before and now, by where they are in memory) are different ones. Many fields may
+    /// share a long one.
+    filled: HashMap<(usize, usize), bool>,
+    /// The pairs of lists of annotations that were judged, and whether comments came or went. Many pages may
+    /// share a list with long entries.
+    lists: HashSet<(usize, usize)>,
+    comment_lists: HashMap<(usize, usize), bool>,
     /// Entries of lists looked at so far.
     listed: usize,
     /// Changed objects of the structure tree, judged together, and the new elements that are part of a
@@ -207,6 +213,8 @@ fn compared<'a>(signed: Side<'a>, full: Side<'a>, lock: &'a Restriction) -> (Cha
         f_nodes: f_tree.nodes.iter().map(|n| (n.id, n)).collect(),
         p_names: p_tree.nodes.iter().map(|n| &*n.name).collect(),
         filled: HashMap::new(),
+        lists: HashSet::new(),
+        comment_lists: HashMap::new(),
         listed: 0,
         structure: Vec::new(),
         elements: HashSet::new(),
@@ -464,16 +472,29 @@ impl<'a> Compare<'a> {
     }
 }
 
+/// Two lists as a key, by where they are in memory.
+fn pair(old: &[Object], new: &[Object]) -> (usize, usize) {
+    (old.as_ptr() as usize, new.as_ptr() as usize)
+}
+
 /// The entries of `new` that are not in `old`, and those of `old` that are gone. Entries that are no
 /// references cannot be told apart: `None` when they differ.
 type Differences = Option<(Vec<ObjectId>, Vec<ObjectId>)>;
 
+#[cfg(test)]
+thread_local! {
+    static LIST_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn list_changes(old: &[Object], new: &[Object]) -> Differences {
-    let direct = |list: &'_ [Object]| -> Vec<Object> {
-        let items = list.iter().filter(|o| o.as_reference().is_err());
-        items.cloned().collect()
-    };
-    if direct(old) != direct(new) {
+    #[cfg(test)]
+    LIST_COMPARISONS.set(LIST_COMPARISONS.get() + 1);
+    let is_direct = |o: &&Object| o.as_reference().is_err();
+    if !old
+        .iter()
+        .filter(is_direct)
+        .eq(new.iter().filter(is_direct))
+    {
         return None;
     }
     let ids = |list: &[Object]| -> Vec<ObjectId> {
@@ -507,3 +528,6 @@ mod review_tests;
 
 #[cfg(test)]
 mod work_tests;
+
+#[cfg(test)]
+mod review2_tests;

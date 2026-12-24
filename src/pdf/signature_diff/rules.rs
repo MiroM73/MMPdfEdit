@@ -51,7 +51,8 @@ impl Compare<'_> {
 
     /// A document time stamp in a new field is allowed whatever is locked, as long as the field is
     /// nothing else: a signature is in it, nothing of it is seen, no fields are below it, and it has
-    /// a name no field had and no `Include` lists.
+    /// a name no field had and no `Include` lists (without the characters programs read differently in the
+    /// names the fields had).
     pub(super) fn is_free_time_stamp(&self, id: ObjectId, node: &FieldNode) -> bool {
         let real = node.value.as_deref().and_then(|v| dict(self.f, v));
         real.is_some_and(|d| {
@@ -62,6 +63,10 @@ impl Compare<'_> {
             .f
             .get_dictionary(id)
             .is_ok_and(|d| self.is_unseen(d))
+            && self.f.get_dictionary(id).is_ok_and(|d| {
+                let name = value(self.f, d, b"T").and_then(|t| t.as_str().ok());
+                name.is_none_or(|t| !t.iter().any(|b| matches!(b, b'\r' | b'\n')))
+            })
             && !node.has_field_kids
             && !self.lock.names(&node.name)
             && !self.p_names.contains(&*node.name)

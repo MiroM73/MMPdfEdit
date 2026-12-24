@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 use lopdf::{Document, Object, ObjectId};
 
 use super::super::field_lock::Restriction;
+use super::held::held;
 use super::roles::{Role, Roles};
 use super::strict::{
     Body, Header, Length, Lexer, MAX_NUMBER, Plain, RawCr, Value, contains, is_space,
@@ -110,13 +111,16 @@ pub fn read_alike(
     whole: &Table,
     work: &mut Work,
 ) -> Plain<Update> {
-    work.before_the_update(bytes, end, whole)?;
+    work.before_the_update(bytes, end, whole, full.doc)?;
     let before = plain_table(&bytes[..end], signed.doc)?;
     // The rest of the signed objects is in the whole file as well, byte for byte. What was compared
     // with something else must not have a CR lopdf takes for another character.
+    let replaced = before.numbers().filter(|n| before.get(*n) != whole.get(*n));
+    let replaced: HashSet<u32> = replaced.collect();
+    let held = held(signed, full, lock, &replaced);
     let compared: Vec<u32> = before
         .numbers()
-        .filter(|n| before.get(*n) != whole.get(*n) || is_compared(signed, full, lock, *n))
+        .filter(|n| replaced.contains(n) || held.contains(n))
         .collect();
     let prefix = &bytes[..end];
     plain_objects(prefix, signed.doc, &before, &compared, RawCr::Nowhere)?;
@@ -154,29 +158,6 @@ pub fn read_alike(
         }
     }
     Ok(update)
-}
-
-/// Whether the content of a signed object counts though its place in the table is the old one:
-/// * the information or the form, when another object took its place and was held against it;
-/// * in an encrypted file with a lock that lists names, everything the names of the fields and of the
-///   lock are in. There a CR changes characters nobody can tell afterwards. (Without encryption
-///   the lock itself is unclear, `field_lock.rs`.)
-fn is_compared(signed: Side, full: Side, lock: &Restriction, number: u32) -> bool {
-    const FORM: [Role; 5] = [
-        Role::Info,
-        Role::Form,
-        Role::FieldList,
-        Role::FormResources,
-        Role::FormFonts,
-    ];
-    let (before, now) = (
-        signed.usage.roles((number, 0)),
-        full.usage.roles((number, 0)),
-    );
-    const NAMES: [Role; 3] = [Role::Field, Role::Value, Role::Catalog];
-    let named = signed.doc.encryption_state.is_some() && lock.has_names();
-    (before != now && FORM.into_iter().any(|role| before.has(role)))
-        || (named && NAMES.into_iter().any(|role| before.has(role)))
 }
 
 fn length_in(doc: &Document) -> impl Fn(u32, u16) -> Option<usize> + '_ {

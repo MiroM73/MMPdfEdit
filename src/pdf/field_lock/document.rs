@@ -251,6 +251,109 @@ impl<'a> Cover<'a> {
     }
 }
 
+/// Notes the objects something is read from. One is followed once for each `key` that leads to it.
+#[derive(Default)]
+struct Trail {
+    numbers: HashSet<u32>,
+    seen: HashSet<(u32, &'static str)>,
+}
+
+impl Trail {
+    /// What `object` leads to, unless it was read this way before.
+    fn follow<'a>(
+        &mut self,
+        doc: &'a Document,
+        object: &'a Object,
+        key: &'static str,
+    ) -> Option<&'a Object> {
+        let mut at = object;
+        for _ in 0..MAX_DEPTH {
+            let Object::Reference(id) = at else {
+                return Some(at);
+            };
+            self.numbers.insert(id.0);
+            if !self.seen.insert((id.0, key)) {
+                return None;
+            }
+            at = doc.objects.get(id)?;
+        }
+        None
+    }
+
+    fn entry<'a>(
+        &mut self,
+        doc: &'a Document,
+        d: &'a Dictionary,
+        key: &'static str,
+    ) -> Option<&'a Object> {
+        self.follow(doc, d.get(key.as_bytes()).ok()?, key)
+    }
+
+    fn dict<'a>(
+        &mut self,
+        doc: &'a Document,
+        d: &'a Dictionary,
+        key: &'static str,
+    ) -> Option<&'a Dictionary> {
+        self.entry(doc, d, key)?.as_dict().ok()
+    }
+
+    /// The names in `/Fields`.
+    fn names(&mut self, doc: &Document, rule: &Dictionary) {
+        let list = self.entry(doc, rule, "Fields");
+        for name in list.and_then(|o| o.as_array().ok()).into_iter().flatten() {
+            self.follow(doc, name, "name");
+        }
+    }
+
+    /// The references of a signature dictionary, as [`Restriction::add_references`] reads them.
+    fn signature(&mut self, doc: &Document, signature: &Dictionary) {
+        let list = self.entry(doc, signature, "Reference");
+        for item in list.and_then(|o| o.as_array().ok()).into_iter().flatten() {
+            let reference = self.follow(doc, item, "reference");
+            if let Some(Object::Dictionary(reference)) = reference
+                && let Some(params) = self.dict(doc, reference, "TransformParams")
+            {
+                self.names(doc, params);
+            }
+        }
+    }
+}
+
+/// The numbers of all objects the names of the fields and the names in locks are read from.
+pub(in crate::pdf) fn names_read_from(doc: &Document, tree: &FieldTree) -> HashSet<u32> {
+    let mut trail = Trail::default();
+    let mut open: Vec<ObjectId> = tree.nodes.iter().map(|n| n.id).collect();
+    while let Some(id) = open.pop() {
+        trail.numbers.insert(id.0);
+        if !trail.seen.insert((id.0, "field")) {
+            continue;
+        }
+        let Ok(field) = doc.get_dictionary(id) else {
+            continue;
+        };
+        open.extend(field.get(b"Parent").and_then(Object::as_reference));
+        trail.entry(doc, field, "T");
+        if let Some(lock) = trail.dict(doc, field, "Lock") {
+            trail.names(doc, lock);
+        }
+        if let Some(value) = trail.dict(doc, field, "V") {
+            trail.signature(doc, value);
+        }
+    }
+    let root = doc.trailer.get(b"Root").and_then(Object::as_reference);
+    if let Ok(root) = root
+        && let Ok(catalog) = doc.get_dictionary(root)
+        && let Some(perms) = trail.dict(doc, catalog, "Perms")
+    {
+        trail.numbers.insert(root.0);
+        if let Some(value) = trail.dict(doc, perms, "DocMDP") {
+            trail.signature(doc, value);
+        }
+    }
+    trail.numbers
+}
+
 /// How much work [`covered_nodes`] is, about: every rule is held against every name.
 pub(in crate::pdf) fn covering_work(tree: &FieldTree, restriction: &Restriction) -> usize {
     let names = tree.nodes.iter().map(|n| 1 + n.name.len() / 64);

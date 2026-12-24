@@ -16,7 +16,7 @@ use std::sync::Arc;
 use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat, dictionary};
 
 pub use document::{Blocked, DocumentLocks};
-pub(super) use document::{covered_nodes, covering_work};
+pub(super) use document::{covered_nodes, covering_work, names_read_from};
 
 use super::edit::label_text;
 use super::signature::{dict, docmdp_level};
@@ -161,12 +161,6 @@ impl Restriction {
 
     pub fn is_empty(&self) -> bool {
         self.locks.is_empty() && self.p.is_none()
-    }
-
-    /// Whether a rule lists fields by name.
-    pub(super) fn has_names(&self) -> bool {
-        let lists = |l: &FieldLock| matches!(l, FieldLock::Include(_) | FieldLock::Exclude(_));
-        self.locks.iter().any(lists)
     }
 
     pub fn covers(&self, name: &str) -> bool {

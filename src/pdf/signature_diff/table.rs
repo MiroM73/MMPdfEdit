@@ -18,7 +18,7 @@ const DIFFERENT: &str = "programs read another cross-reference table";
 /// How far from the end PDFium looks for `startxref`.
 const START_WINDOW: usize = 4096;
 /// The largest unpacked cross-reference or object stream (lopdf has the same bound).
-const MAX_CONTENT: usize = lopdf::DEFAULT_MAX_DECOMPRESSED_SIZE;
+pub(super) const MAX_CONTENT: usize = lopdf::DEFAULT_MAX_DECOMPRESSED_SIZE;
 
 /// The entries of all sections together; sections that lie in one another could hold more than the
 /// file has bytes.
@@ -75,6 +75,8 @@ pub struct Table {
     pub(super) chain: Vec<usize>,
     /// The entries of all sections together.
     pub(super) rows: usize,
+    /// The newest trailer has `/Encrypt`.
+    pub(super) encrypted: bool,
 }
 
 /// The place `startxref` names, for the last one of the file.
@@ -412,6 +414,7 @@ impl Table {
             table.add(section);
         }
         table.rows = entries;
+        table.encrypted = sections[0].encrypted;
         Ok(table)
     }
 

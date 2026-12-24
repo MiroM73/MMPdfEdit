@@ -6,7 +6,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::roles::Role;
 use super::usage::reached_without;
-use super::{ChangeKind, Compare, differing_keys, list_changes, references, rules};
+use super::{ChangeKind, Compare, differing_keys, list_changes, pair, references, rules};
 
 /// Annotation subtypes of comments; the others (links, widgets, media, ...) are not.
 const COMMENT_SUBTYPES: [&str; 16] = [
@@ -117,11 +117,18 @@ impl<'a> Compare<'a> {
         let Some((old, new)) = listed(self.p, old).zip(listed(self.f, new)) else {
             return false;
         };
-        self.take(old, new)
-            && list_changes(old, new).is_some_and(|(fresh, gone)| {
-                fresh.iter().any(|id| self.is_comment(*id))
-                    || gone.iter().any(|id| self.was_comment(*id))
-            })
+        if !self.take(old, new) {
+            return false;
+        }
+        if let Some(known) = self.comment_lists.get(&pair(old, new)) {
+            return *known;
+        }
+        let differ = list_changes(old, new).is_some_and(|(fresh, gone)| {
+            fresh.iter().any(|id| self.is_comment(*id))
+                || gone.iter().any(|id| self.was_comment(*id))
+        });
+        self.comment_lists.insert(pair(old, new), differ);
+        differ
     }
 
     pub(super) fn annots_changed(&mut self, old: &'a Object, new: &'a Object) {
@@ -132,7 +139,7 @@ impl<'a> Compare<'a> {
     }
 
     fn list_changed(&mut self, old: &[Object], new: &[Object]) {
-        if !self.take(old, new) {
+        if !self.take(old, new) || !self.lists.insert(pair(old, new)) {
             return;
         }
         if rules::rearranged(old, new) {

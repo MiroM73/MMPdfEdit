@@ -1470,6 +1470,7 @@ signatures.note.stamp_outside = The certificate of the time stamp server was not
 signatures.note.stamp_as_certification = The file names this time stamp as its certification. A time stamp certifies nothing; only the restrictions of changes written there are applied.
 signatures.note.damaged = The structure of the file was damaged and rebuilt; other programs may see it differently.
 signatures.note.not_examined = The changes after signing could not be examined: {why}
+signatures.note.too_much_work = Warning: not everything after signing was compared, because the file holds too many or too large revisions. There may be changes among them that are not allowed. Compare the pages with the signed version.
 signatures.sign = Sign…
 signatures.sign.unavailable = Signing is not possible now: the document has no file of its own, or the checked file is not the one open in the program (check again).
 

@@ -20,6 +20,11 @@ const AROUND: usize = 64 * 1024;
 /// file. A signature that gives rights to a reader (`/UR3`) signs nothing for a person and is
 /// left out. The work grows with the size of the file only.
 pub fn signed_gaps(bytes: &[u8]) -> Vec<(usize, usize)> {
+    look_for_gaps(bytes).0
+}
+
+/// [`signed_gaps`], and how many gaps were looked at.
+pub(super) fn look_for_gaps(bytes: &[u8]) -> (Vec<(usize, usize)>, usize) {
     let mut found = Vec::new();
     let mut seen = HashSet::new();
     // Where the hex string at a place ends. Two that start at different places never overlap, so every
@@ -54,7 +59,7 @@ pub fn signed_gaps(bytes: &[u8]) -> Vec<(usize, usize)> {
         }
     }
     found.sort_unstable();
-    found
+    (found, seen.len())
 }
 
 fn find(bytes: &[u8], word: &[u8]) -> Option<usize> {

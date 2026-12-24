@@ -132,12 +132,17 @@ changes*. *Other changes* are never allowed after a signature.
     length, a number or a name written in a strange way), or its list of objects does not fit the objects,
   - the same holds for the list of objects in the signed part, or for any object of the file that is in use,
   - an object cannot be read at all, or something that was deleted is still used,
-  - a text of the signed part that was written again later contains a line end of the kind *CR* as it is and not as
-    `\r` (programs read it as different characters, so nobody can tell whether the text is the same). In an encrypted
-    file any text can contain that byte by chance when the program that signed it does not write it as the standard
-    asks; there it also matters when the signature locks fields by name,
+  - a text of the signed part that was written again later, or that something written later took the place of (another
+    list of annotations, another value), contains a line end of the kind *CR* as it is and not as `\r` (programs read it
+    as different characters, so nobody can tell whether the text is the same). In an encrypted file any text can contain
+    that byte by chance when the program that signed it does not write it as the standard asks; there it also matters
+    in the name of a field and in the names a lock lists, when the signature locks fields. A CR in anything else, for
+    example in a comment that stays or is deleted, does no harm,
+  - objects are packed together in an unusual way (twice, for example),
   - the file is made to be slow: too many form fields, too long names, or signatures and saves that are too much work
-    together (every one is compared anew, and a very large file costs more).
+    together (every one is compared anew, and a very large file costs more). For the last case the remarks have a
+    **warning** of their own: the comparison was stopped, so there may be changes that are not allowed among those
+    nobody looked at.
 
   Programs that write ordinary files do not run into this; a harmless file of an unusual program can. Then compare
   the page with the signed version (above), or ask the sender for the file as it was when it was signed.

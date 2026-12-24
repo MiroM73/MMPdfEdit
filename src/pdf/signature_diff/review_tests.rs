@@ -3,22 +3,17 @@
 
 use std::collections::BTreeMap;
 
-use lopdf::encryption::encrypt_object;
-use lopdf::{Object, Permissions, StringFormat};
-
 use super::ChangeKind::*;
 use super::relaxed_tests::*;
 use super::strict_tests::*;
 use super::tests::*;
-use crate::pdf::edit::sign_encrypted_tests::{Cipher, state as encryption};
-use crate::pdf::signature::load;
 use crate::pdf::signature::tests::{Opts, fake_cms, page, revise, sign_at, signed};
 use crate::sigverify::{Later, verify_bytes};
 
 const LIST: &str = "7 0 R 9 0 R";
 
 /// `\u{1}` stands for a CR as it is.
-fn cr(mut data: Vec<u8>) -> Vec<u8> {
+pub(super) fn cr(mut data: Vec<u8>) -> Vec<u8> {
     for b in &mut data {
         if *b == 1 {
             *b = b'\r';
@@ -148,78 +143,6 @@ fn the_rule_of_the_signature_itself_has_no_cr_either() {
     allowed_as(&update("(other)"), &[FormFill]);
 }
 
-/// In an encrypted file the CR is in the encrypted bytes and gives any other letter.
-#[test]
-fn a_lock_with_a_cr_in_an_encrypted_name_is_not_examined() {
-    let mut doc = load(&signed(), None).unwrap().doc;
-    let id = Object::String(b"0123456789abcdef".to_vec(), StringFormat::Hexadecimal);
-    doc.trailer.set("ID", vec![id]);
-    let state = encryption(&doc, Cipher::Rc4Short, "", Permissions::all());
-    let cipher = |object: u32, text: &[u8]| {
-        let mut text = Object::String(text.to_vec(), StringFormat::Hexadecimal);
-        encrypt_object(&state, (object, 0), &mut text).unwrap();
-        text.as_str().unwrap().to_vec()
-    };
-    let hex = |bytes: &[u8]| {
-        let digits: String = bytes.iter().map(|b| format!("{b:02X}")).collect();
-        format!("<{digits}>")
-    };
-    // A name with a letter that is a CR when it is encrypted for the object 7, and a letter as LF.
-    let key = cipher(7, &[0; 60]);
-    let letter = |b: u8| (b ^ b'\r').is_ascii_alphabetic() && (b ^ b'\n').is_ascii_alphabetic();
-    let at = key.iter().position(|b| letter(*b)).unwrap();
-    let mut name = vec![b'a'; at + 1];
-    name[at] = key[at] ^ b'\r';
-    // Written with octal numbers but for the CR.
-    let octal = |bytes: &[u8], raw: &str| {
-        let text = bytes.iter().map(|b| match b {
-            b'\r' => raw.to_owned(),
-            b => format!("\\{b:03o}"),
-        });
-        format!("({})", text.collect::<String>())
-    };
-    let mut handler = String::from("<<");
-    for (key, value) in state.encode().unwrap().iter() {
-        let value = match value {
-            Object::Name(n) => format!("/{}", String::from_utf8_lossy(n)),
-            Object::Integer(n) => format!(" {n}"),
-            Object::String(s, _) => hex(s),
-            other => panic!("{other:?}"),
-        };
-        handler += &format!("/{}{value}", String::from_utf8_lossy(key));
-    }
-    let id = hex(b"0123456789abcdef");
-    handler += ">>";
-    let trailer = format!("/Encrypt 12 0 R/ID[{id}{id}]/Root 1 0 R");
-    let filled = |value: &[u8]| {
-        let (name, value) = (hex(&cipher(9, &name)), hex(&cipher(9, value)));
-        field(&format!("/V{value}")).replace("/T(name)", &format!("/T{name}"))
-    };
-    let update = |name: &[u8], raw: &str| {
-        let locking = format!(
-            "<</Type/Annot/Subtype/Widget/FT/Sig/T{}/V 8 0 R/Rect[72 600 272 650]/P 3 0 R/F 132\
-             /Lock<</Type/SigFieldLock/Action/Include/Fields[{}]>>>>",
-            hex(&cipher(7, b"Sig1")),
-            octal(&cipher(7, name), raw)
-        );
-        let base = cr(prepared(&[
-            (7, &locking),
-            (9, &filled(b"old")),
-            (12, &handler),
-        ]));
-        let mut base = replaced(&base, "/Root 1 0 R", trailer.as_bytes());
-        let table = base.windows(6).rposition(|w| w == b"\nxref\n").unwrap() + 1;
-        assert!(String::from_utf8_lossy(&base[table..]).contains(&format!("startxref\n{table}\n")));
-        sign_at(&mut base, 0, "Contents", &fake_cms(300));
-        assert!(report(&base).covers_whole_file);
-        let update = later(&base, &[(9, &filled(b"new"))]);
-        replaced(&update, "/Root 1 0 R", trailer.as_bytes())
-    };
-    refused(&update(&name, "\\015"));
-    not_examined(&update(&name, "\u{1}"));
-    allowed_as(&update(b"b", "\\015"), &[FormFill]);
-}
-
 /// The information may be written into the trailer. Only the identifiers there may be anything.
 #[test]
 fn a_cr_in_the_trailer_is_for_the_identifiers_only() {
@@ -341,15 +264,23 @@ fn a_comment_brings_its_element_and_its_pop_up() {
     for level in [1, 2] {
         refused(&later(&tagged(level, &[]), &objects));
     }
-    // Something that waited for the new place, and names it through another object.
-    for (key, awaits) in [("/StructParents 24 0 R", true), ("/StructParent 7", false)] {
-        let odd = stream(&format!("/Type/XObject{key}"), "");
-        let data = later(&tagged(3, &[(24, "1"), (25, &odd)]), &objects);
-        if awaits {
-            refused(&data);
-        } else {
-            allowed_as(&data, &[Comment]);
-        }
+}
+
+/// A place given by another object is not followed, whatever it says.
+#[test]
+fn a_place_in_the_tree_by_reference_refuses() {
+    let list = in_tree("7 0 R 9 0 R 31 0 R");
+    let comment = note("/StructParent 1/Contents(a)");
+    let mut objects = vec![(3, &*list), (31, &*comment)];
+    objects.extend(GROWN);
+    for key in ["StructParent", "StructParents"] {
+        let update = |place: &str| {
+            let odd = stream(&format!("/Type/XObject/{key} {place}"), "");
+            later(&tagged(3, &[(24, "7"), (25, &odd)]), &objects)
+        };
+        allowed_as(&update("7"), &[Comment]);
+        refused(&update("1"));
+        refused(&update("24 0 R"));
     }
 }
 

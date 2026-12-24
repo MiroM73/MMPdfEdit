@@ -40,7 +40,7 @@ pub(super) enum Role {
     Field,
     /// `/DR` of the form.
     FormResources,
-    /// `/Font` in there.
+    /// `/Font` and `/Encoding` in there: lists that are compared with one another.
     FormFonts,
     /// Validation data: `/DSS` of the catalog and everything below it.
     Dss,
@@ -292,7 +292,7 @@ impl<'a> Walk<'a> {
                 b"CO" => Role::Names,
                 _ => Role::Content,
             },
-            Role::FormResources if key == b"Font" => Role::FormFonts,
+            Role::FormResources if matches!(key, b"Font" | b"Encoding") => Role::FormFonts,
             Role::FormResources | Role::FormFonts => Role::Look,
             // What the rule of a signature is about: always the catalog, nothing is read from it.
             Role::Value if key == b"Data" && self.is_root(value) => Role::Named,

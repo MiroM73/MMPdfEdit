@@ -330,14 +330,13 @@ impl<'a> Compare<'a> {
         let Some((&before, &after)) = nodes else {
             return false;
         };
-        // Many widgets may share one long value.
-        let holders = (before.value_holder, after.value_holder);
-        *self.filled.entry(holders).or_insert_with(|| {
-            let value = |doc: &'a Document, node: &'a FieldNode| {
-                doc.dereference(node.value.as_deref()?).ok().map(|(_, o)| o)
-            };
-            value(p, before) != value(f, after)
-        })
+        let value = |doc: &'a Document, node: &'a FieldNode| {
+            doc.dereference(node.value.as_deref()?).ok().map(|(_, o)| o)
+        };
+        let (before, after) = (value(p, before), value(f, after));
+        let place = |o: Option<&Object>| o.map_or(0, |o| std::ptr::from_ref(o) as usize);
+        let key = (place(before), place(after));
+        *self.filled.entry(key).or_insert_with(|| before != after)
     }
 
     /// What a changed stream is that was a look and is written over: that of a comment, or that of a
