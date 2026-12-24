@@ -1,6 +1,6 @@
 //! Verification of a CMS signature with the Windows CryptoAPI (#109, declared in `crypt32`).
 //!
-//! How a signature is checked:
+//! How a signature is checked (1. to 3. are in `cms_win`, shared with time stamps):
 //! 1. `CryptMsgOpenToDecode` / `CryptMsgUpdate` read the blob. For a detached signature
 //!    (`adbe.pkcs7.detached`, `ETSI.CAdES.detached`) the message is opened with
 //!    `CMSG_DETACHED_FLAG` and the two signed ranges are fed to it as the content; `adbe.pkcs7.sha1`
@@ -14,7 +14,9 @@
 //!    type and the digest must be there once, and the signing certificate attribute must name
 //!    the certificate of step 3. (The identifier of the signer is not signed, so without
 //!    this check the certificate could be exchanged for another one with the same key.)
-//! 5. `CertGetCertificateChain` builds the chain from the message's store. **The network is not
+//! 5. A time stamp of the signature (an attribute that is not signed) is checked by `timestamp_win`. It
+//!    can prove when the signature existed, which counts when the certificate has expired since.
+//! 6. `CertGetCertificateChain` builds the chain from the message's store. **The network is not
 //!    used:** the revocation check is the cache-only one, URL retrieval is cache-only, and the
 //!    automatic update of the root list is off, so opening a document never contacts a server.
 //!
@@ -24,31 +26,20 @@
 use std::ffi::{CStr, c_void};
 use std::ptr::{null, null_mut};
 
+use crate::cms_win::{Fault, Message, attributes, signature_error, signing_time, system_note};
 use crate::crypt32::*;
-use crate::sigattrs::{self, Attr, Binding, Certificate};
+use crate::sigattrs::{Binding, ID_DATA, message_fault};
+use crate::sigchain::judge_chain;
 use crate::sigverify::{
     CertInfo as ShownCert, Crypto, CryptoInput, Integrity, Note, Trust, digest_is_broken,
-    digest_name, judge_chain, signs_documents,
+    digest_name, signs_documents,
 };
+use crate::timestamp::{TimeStamp, claimed_too_late};
+use crate::timestamp_win;
 
-// System error codes that mean something here.
-const CRYPT_E_HASH_VALUE: u32 = 0x8009_1007;
-const NTE_BAD_SIGNATURE: u32 = 0x8009_0006;
-const NTE_BAD_ALGID: u32 = 0x8009_0008;
-const NTE_NOT_SUPPORTED: u32 = 0x8009_0029;
-const CRYPT_E_UNKNOWN_ALGO: u32 = 0x8009_1002;
-const NTE_PROV_TYPE_NOT_DEF: u32 = 0x8009_0017;
+// A system error code that means something here.
 const CRYPT_E_NOT_FOUND: u32 = 0x8009_2004;
 const CERT_FIND_EXT_ONLY_ENHKEY_USAGE_FLAG: u32 = 0x2;
-/// More attributes (or values of them) than this are not looked at: real signatures have about ten,
-/// and the time the system takes grows with their square (100,000 of them: a minute and a half).
-const MAX_ATTRIBUTES: usize = 256;
-/// More digest algorithms than this are not looked at (one signer has one): the whole file is hashed
-/// for each.
-const MAX_ALGORITHMS: usize = 8;
-/// More certificates than this with the identifier of the signer are not tried.
-const MAX_SIGNER_CERTS: usize = 8;
-
 pub(crate) fn name_of(cert: &Cert, flags: u32) -> String {
     // SAFETY: the first call asks for the length, the second fills a buffer of that size.
     unsafe {
@@ -73,7 +64,7 @@ pub(crate) fn name_of(cert: &Cert, flags: u32) -> String {
     }
 }
 
-fn shown(cert: &Cert) -> ShownCert {
+pub(crate) fn shown(cert: &Cert) -> ShownCert {
     let info = cert.info();
     let serial: String = if info.serial.pb.is_null() {
         String::new()
@@ -92,20 +83,26 @@ fn shown(cert: &Cert) -> ShownCert {
 }
 
 /// The chain of `cert`, built at `time` (now when `None`) without the network; `store` holds
-/// the certificates that came with it.
+/// the certificates that came with it. `usage`: the extended key usage the whole chain must allow.
 pub(crate) fn build_chain(
     engine: *mut c_void,
     cert: &Cert,
     store: &Store,
     time: Option<Filetime>,
+    usage: Option<&CStr>,
 ) -> Result<Chain, u32> {
+    let mut oid = usage.map_or(null_mut(), |u| u.as_ptr().cast::<u8>().cast_mut());
     let para = ChainPara {
         size: size_of::<ChainPara>() as u32,
         requested: UsageMatch {
             kind: 0,
             usage: EnhKeyUsage {
-                count: 0,
-                oids: null_mut(),
+                count: u32::from(usage.is_some()),
+                oids: if usage.is_some() {
+                    &mut oid
+                } else {
+                    null_mut()
+                },
             },
         },
     };
@@ -137,9 +134,7 @@ pub(crate) fn chain_status(
     store: &Store,
     time: Option<Filetime>,
 ) -> Result<u32, u32> {
-    let chain = build_chain(engine, cert, store, time)?;
-    // SAFETY: a chain context starts with `size` and the trust status.
-    Ok(unsafe { (*chain.0).trust.error })
+    build_chain(engine, cert, store, time, None).map(|c| c.error())
 }
 
 /// The extended key usages of a certificate (its extension only); `None`: not restricted. An
@@ -188,303 +183,44 @@ pub(crate) fn enhanced_usages(cert: &Cert) -> Option<Vec<String>> {
 /// Whether the certificate may sign documents: its key usage (when it has the extension) allows a
 /// signature, and its extended key usages fit (see [`signs_documents`]).
 pub(crate) fn fit_to_sign(cert: &Cert) -> bool {
+    key_signs(cert) && signs_documents(enhanced_usages(cert).as_deref())
+}
+
+/// Whether the key usage, when the certificate has the extension, allows a signature.
+pub(crate) fn key_signs(cert: &Cert) -> bool {
     let mut usage = 0u8;
     // SAFETY: reads at most one byte of the key usage extension of a certificate we hold.
     let has_usage = unsafe { CertGetIntendedKeyUsage(ENCODING, cert.info(), &mut usage, 1) } != 0;
-    let unfit = has_usage && usage & (0x80 | 0x40) == 0;
-    !unfit && signs_documents(enhanced_usages(cert).as_deref())
+    !has_usage || usage & (0x80 | 0x40) != 0
 }
 
-/// The signing time attribute of the signer (a claim of the signer).
-fn signing_time(info: &SignerInfo) -> Option<i64> {
-    let attrs = &info.auth_attrs;
-    if attrs.count == 0 || attrs.items.is_null() {
-        return None;
-    }
-    // SAFETY: the system gives `count` attributes.
-    let items = unsafe { std::slice::from_raw_parts(attrs.items, attrs.count as usize) };
-    for item in items {
-        if cstr(item.oid).as_bytes() != SIGNING_TIME_OID || item.count == 0 || item.values.is_null()
-        {
-            continue;
-        }
-        // SAFETY: at least one value, a blob inside the message.
-        let blob = unsafe { *item.values };
-        let mut time = Filetime::default();
-        let mut len = size_of::<Filetime>() as u32;
-        // SAFETY: decodes a time into a FILETIME of `len` bytes.
-        let ok = unsafe {
-            CryptDecodeObject(
-                ENCODING,
-                X509_CHOICE_OF_TIME as *const c_void,
-                blob.pb,
-                blob.cb,
-                0,
-                (&mut time as *mut Filetime).cast(),
-                &mut len,
-            )
-        };
-        if ok != 0 {
-            return Some(filetime_unix(time));
-        }
-    }
-    None
-}
-
-/// Whether the signer has more attributes, signed or not, or more values in them than
-/// [`MAX_ATTRIBUTES`].
-fn too_many_attributes(info: &SignerInfo) -> bool {
-    let mut total = 0usize;
-    for attrs in [&info.auth_attrs, &info.unauth_attrs] {
-        total = total.saturating_add(attrs.count as usize);
-        if total > MAX_ATTRIBUTES {
-            return true;
-        }
-        if attrs.count == 0 || attrs.items.is_null() {
-            continue;
-        }
-        // SAFETY: the system gives `count` attributes, which live as long as the signer info.
-        let items = unsafe { std::slice::from_raw_parts(attrs.items, attrs.count as usize) };
-        for item in items {
-            total = total.saturating_add((item.count as usize).saturating_sub(1));
-        }
-    }
-    total > MAX_ATTRIBUTES
-}
-
-/// The signed attributes of the signer.
-fn signed_attributes(info: &SignerInfo) -> Vec<Attr<'_>> {
-    let attrs = &info.auth_attrs;
-    if attrs.count == 0 || attrs.items.is_null() {
-        return Vec::new();
-    }
-    // SAFETY: the system gives `count` attributes, which live as long as the signer info.
-    let items = unsafe { std::slice::from_raw_parts(attrs.items, attrs.count as usize) };
-    items
-        .iter()
-        .map(|item| Attr {
-            oid: cstr(item.oid),
-            values: if item.count == 0 || item.values.is_null() {
-                Vec::new()
-            } else {
-                // SAFETY: `count` blobs beside the attribute.
-                unsafe { std::slice::from_raw_parts(item.values, item.count as usize) }
-                    .iter()
-                    .map(|blob| {
-                        if blob.pb.is_null() {
-                            return &[][..];
-                        }
-                        // SAFETY: the blob points to `cb` bytes beside the attribute.
-                        unsafe { std::slice::from_raw_parts(blob.pb, blob.cb as usize) }
-                    })
-                    .collect()
-            },
-        })
-        .collect()
-}
-
-/// The certificates of the message with the identifier of the signer (`id` holds a `CERT_ID`).
-/// There can be several: the same issuer and serial number, or one key in two certificates.
-fn signer_certificates(store: &Store, id: &Buf) -> Vec<Cert> {
-    let mut out = Vec::new();
-    let mut previous: *const CertContext = null();
-    loop {
-        // SAFETY: `id` holds a CERT_ID, which is what this find type takes; the system frees
-        // `previous` and hands out the next context or null.
-        previous = unsafe {
-            CertFindCertificateInStore(store.0, ENCODING, 0, CERT_FIND_CERT_ID, id.ptr(), previous)
-        };
-        if previous.is_null() {
-            return out;
-        }
-        if out.len() == MAX_SIGNER_CERTS {
-            drop(Cert(previous));
-            return out;
-        }
-        // SAFETY: a valid context; the reference of our own is released by its guard.
-        out.push(Cert(unsafe { CertDuplicateCertificateContext(previous) }));
-    }
-}
-
-fn open_message(flags: u32) -> Result<Msg, u32> {
-    // SAFETY: opens a message for decoding; no stream, no provider.
-    let handle = unsafe { CryptMsgOpenToDecode(ENCODING, flags, 0, 0, null_mut(), null_mut()) };
-    if handle.is_null() {
-        Err(last_error())
-    } else {
-        Ok(Msg(handle))
-    }
-}
-
-/// Whether a detached message is one: nothing is inside (ISO 32000-2, 12.8.3.3.1). The system does
-/// not mind, it hashes what is inside **and then** the content it is given. A signature over a long
-/// text would so be right for a file that is only the end of it, the rest being put inside.
-fn holds_no_content(der: &[u8]) -> bool {
-    let Ok(msg) = open_message(0) else {
-        return false;
-    };
-    if update(&msg, der, true).is_err() {
-        return false;
-    }
-    let content = get_param(&msg, CMSG_CONTENT_PARAM, 0);
-    content.is_ok_and(|c| c.bytes().is_empty())
-}
-
-/// Checks the signature of the only signer with the key of `cert`, and the digest of the content.
-fn check_signature(msg: &Msg, cert: &Cert) -> Result<(), u32> {
-    let para = VerifyPara {
-        size: size_of::<VerifyPara>() as u32,
-        prov: 0,
-        signer_index: 0,
-        signer_type: CMSG_VERIFY_SIGNER_CERT,
-        signer: cert.0.cast(),
-    };
-    // SAFETY: `para` is valid for the call and `cert` outlives it.
-    let ok = unsafe {
-        CryptMsgControl(
-            msg.0,
-            0,
-            CMSG_CTRL_VERIFY_SIGNATURE_EX,
-            (&para as *const VerifyPara).cast(),
-        )
-    };
-    if ok == 0 { Err(last_error()) } else { Ok(()) }
-}
-
-/// The certificate the signature is right with, and what the signed attributes say of it. When it
-/// is right with several (one key in two certificates), the one the attributes name is taken.
-/// None fits: the first one with its error. `check` is asked once per public key: the same key
-/// gives the same answer, and it is the slow part.
-fn verified_with(
-    certs: Vec<Cert>,
-    attrs: &[Attr],
-    mut check: impl FnMut(&Cert) -> Result<(), u32>,
-) -> Option<(Cert, Result<Binding, u32>)> {
-    let mut best: Option<(Cert, Result<Binding, u32>)> = None;
-    let mut asked: Vec<(Vec<u8>, Result<(), u32>)> = Vec::new();
-    for cert in certs {
-        // (A certificate that cannot be read here stands for itself.)
-        let key = sigattrs::public_key(cert.der()).unwrap_or(cert.der());
-        let known = asked.iter().find(|(k, _)| k == key).map(|(_, a)| *a);
-        let right = known.unwrap_or_else(|| {
-            let answer = check(&cert);
-            asked.push((key.to_vec(), answer));
-            answer
-        });
-        let answer = right.map(|()| {
-            let der = cert.der();
-            let sha1 = sha1(&[der]);
-            sigattrs::signing_certificate(attrs, &Certificate { der, sha1 })
-        });
-        let another = answer == Ok(Binding::Another);
-        if answer.is_ok() && !another {
-            return Some((cert, answer));
-        }
-        if best.is_none() || (another && matches!(best, Some((_, Err(_))))) {
-            best = Some((cert, answer));
-        }
-    }
-    best
-}
-
-fn broken(note: Note) -> Crypto {
-    Crypto {
-        integrity: Integrity::Broken,
-        trust: Trust::Cannot,
-        signer: None,
-        signing_time: None,
-        notes: vec![note],
-    }
-}
-
-fn system_note(function: &str, code: u32) -> Note {
-    Note::System(format!("{function}: 0x{code:08X}"))
-}
-
-/// Verifies the signature of `input` with the chain engine of the system.
-pub fn verify(input: &CryptoInput) -> Crypto {
+/// The chain engine: that of the system (null). Tests build one with an exclusive root store.
+pub(crate) fn chain_engine() -> *mut c_void {
     #[cfg(test)]
     {
-        verify_with(input, tests::engine())
+        tests::engine()
     }
     #[cfg(not(test))]
     {
-        verify_with(input, null_mut())
+        null_mut()
     }
 }
 
-/// [`verify`] with a chain engine of its own (tests build one with an exclusive root store;
-/// `null` is the engine of the system).
-pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
-    let c = input.located.covered;
-    let ranges: [&[u8]; 2] = [&input.bytes[..c.gap_start], &input.bytes[c.gap_end..c.end]];
-    let der = &input.located.der;
-    // 1. The message.
-    match sigattrs::digest_algorithms(der, MAX_ALGORITHMS) {
-        None => return broken(Note::CmsUnreadable),
-        Some(count) if count > MAX_ALGORITHMS => return Crypto::cannot(Note::TooLarge),
-        Some(_) => {}
-    }
-    let msg = match open_message(if input.sha1_message {
-        0
-    } else {
-        CMSG_DETACHED_FLAG
-    }) {
-        Ok(msg) => msg,
-        Err(code) => return Crypto::cannot(system_note("CryptMsgOpenToDecode", code)),
-    };
-    if update(&msg, der, true).is_err() {
-        return broken(Note::CmsUnreadable);
-    }
-    if !input.sha1_message && !holds_no_content(der) {
-        return broken(Note::ContentInside);
-    }
-    let content_hash = if input.sha1_message {
-        Some(sha1(&ranges))
-    } else {
-        let parts = pieces(&ranges);
-        if parts.is_empty() && update(&msg, &[], true).is_err() {
-            return broken(Note::CmsUnreadable);
-        }
-        for (i, part) in parts.iter().enumerate() {
-            if update(&msg, part, i + 1 == parts.len()).is_err() {
-                return broken(Note::CmsUnreadable);
-            }
-        }
-        None
-    };
-    // 2. Signed data with exactly one signer.
-    match get_param(&msg, CMSG_TYPE_PARAM, 0) {
-        Ok(b) if b.bytes().len() >= 4 && b.bytes()[..4] == CMSG_SIGNED.to_le_bytes() => {}
-        _ => return broken(Note::CmsUnreadable),
-    }
-    match get_param(&msg, CMSG_SIGNER_COUNT_PARAM, 0) {
-        Ok(b) if b.bytes().len() >= 4 => {
-            let count = u32::from_le_bytes(b.bytes()[..4].try_into().unwrap_or([0; 4]));
-            if count > 1 {
-                return Crypto {
-                    integrity: Integrity::Cannot,
-                    trust: Trust::Cannot,
-                    signer: None,
-                    signing_time: None,
-                    notes: vec![Note::MoreThanOneSigner],
-                };
-            }
-            if count == 0 {
-                return broken(Note::CmsUnreadable);
-            }
-        }
-        _ => return broken(Note::CmsUnreadable),
-    }
-    let Ok(signer) = get_param(&msg, CMSG_SIGNER_INFO_PARAM, 0) else {
-        return broken(Note::CmsUnreadable);
-    };
-    // SAFETY: the buffer holds a CMSG_SIGNER_INFO (aligned), whose pointers point into itself.
-    let signer_info = unsafe { &*signer.ptr::<SignerInfo>() };
-    if too_many_attributes(signer_info) {
-        return Crypto::cannot(Note::TooLarge);
-    }
-    let digest_oid = cstr(signer_info.hash_algorithm.oid);
+/// Verifies the signature of `input`.
+pub fn verify(input: &CryptoInput) -> Crypto {
+    check(input, chain_engine()).unwrap_or_else(Crypto::from)
+}
+
+fn check(input: &CryptoInput, engine: *mut c_void) -> Result<Crypto, Fault> {
+    let ranges = input.ranges();
+    // 1. and 2. The message and its only signer.
+    let content_hash = input.sha1_message.then(|| sha1(&ranges));
+    let message = Message::open(
+        &input.located.der,
+        (!input.sha1_message).then_some(&ranges[..]),
+    )?;
+    let info = message.info();
+    let digest_oid = cstr(info.hash_algorithm.oid);
     let (digest, weak) = digest_name(&digest_oid);
     let mut notes = Vec::new();
     // At best "intact, with reservations".
@@ -495,62 +231,18 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
         // Whatever the message itself uses, the file is bound to it by SHA-1 only.
         notes.push(Note::WeakDigest("SHA-1".into()));
     }
-    let claimed = signing_time(signer_info).or(input.claimed_time);
-    let attrs = signed_attributes(signer_info);
-    // 3. The signer's certificate, from the message's own store.
-    // SAFETY: a store view of the open message; closed by its guard before the message.
-    let store = unsafe {
-        CertOpenStore(
-            CERT_STORE_PROV_MSG as *const c_void,
-            ENCODING,
-            0,
-            0,
-            msg.0 as *const c_void,
-        )
-    };
-    if store.is_null() {
-        return Crypto::cannot(system_note("CertOpenStore", last_error()));
-    }
-    let store = Store(store);
-    let Ok(id) = get_param(&msg, CMSG_SIGNER_CERT_ID_PARAM, 0) else {
-        return broken(Note::NoSignerCertificate);
-    };
-    // 4. The signature (and the digest of the content).
-    let certs = signer_certificates(&store, &id);
-    let Some((cert, answer)) = verified_with(certs, &attrs, |cert| check_signature(&msg, cert))
-    else {
-        return Crypto::cannot(Note::NoSignerCertificate);
-    };
-    let signer_cert = shown(&cert);
+    let claimed = signing_time(info).or(input.claimed_time);
+    let attrs = attributes(&info.auth_attrs);
+    // 3. The certificate, the signature and the digest of the content.
+    let (cert, answer) = message.verify(&attrs)?;
     let mut integrity = Integrity::Intact;
     if let Err(code) = answer {
-        match code {
-            CRYPT_E_HASH_VALUE => {
-                integrity = Integrity::DigestMismatch;
-                notes.push(Note::DigestMismatch);
-            }
-            // Without signed attributes the signature is over the content itself.
-            NTE_BAD_SIGNATURE if attrs.is_empty() => {
-                integrity = Integrity::DigestMismatch;
-                notes.push(Note::DigestMismatch);
-            }
-            NTE_BAD_SIGNATURE => {
-                integrity = Integrity::Broken;
-                notes.push(system_note("CryptMsgControl", code));
-            }
-            NTE_BAD_ALGID | NTE_NOT_SUPPORTED | CRYPT_E_UNKNOWN_ALGO | NTE_PROV_TYPE_NOT_DEF => {
-                integrity = Integrity::Cannot;
-                notes.push(Note::AlgorithmNotSupported);
-            }
-            _ => {
-                integrity = Integrity::Broken;
-                notes.push(system_note("CryptMsgControl", code));
-            }
-        }
+        let (found, note) = signature_error(code, attrs.is_empty());
+        integrity = found;
+        notes.push(note);
     } else if let Some(hash) = content_hash {
         // adbe.pkcs7.sha1: the content of the message is the digest of the ranges.
-        let message = get_param(&msg, CMSG_CONTENT_PARAM, 0);
-        match (hash, message) {
+        match (hash, message.content()) {
             (Some(hash), Ok(content)) if content.bytes() == hash => {}
             (None, _) => {
                 integrity = Integrity::Cannot;
@@ -562,34 +254,16 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
             }
         }
     }
-    // 5. The signed attributes: from here on they are the signer's.
+    // 4. The signed attributes: from here on they are the signer's.
     if let (Integrity::Intact, Ok(binding)) = (integrity, answer) {
-        let content_type = get_param(&msg, CMSG_INNER_CONTENT_TYPE_PARAM, 0)
-            .ok()
-            .and_then(|b| {
-                Some(
-                    CStr::from_bytes_until_nul(b.bytes())
-                        .ok()?
-                        .to_str()
-                        .ok()?
-                        .to_owned(),
-                )
-            })
-            .unwrap_or_default();
-        if let Some(note) = sigattrs::message_fault(&attrs, &content_type) {
+        if let Some(note) = message_fault(&attrs, &message.content_type(), ID_DATA) {
             integrity = Integrity::Broken;
             notes.push(note);
         }
         match binding {
             Binding::Named(faults) => {
-                if faults.issuer_serial {
-                    reserved = true;
-                    notes.push(Note::IssuerSerial);
-                }
-                if faults.rest {
-                    reserved = true;
-                    notes.push(Note::SigningCertificateRest);
-                }
+                reserved |= faults.issuer_serial || faults.rest;
+                notes.extend(faults.notes());
             }
             Binding::Another => {
                 integrity = Integrity::Broken;
@@ -615,31 +289,42 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
         // Anybody can make another file with the same digest.
         integrity = Integrity::Cannot;
     }
+    let mut result = Crypto {
+        integrity,
+        trust: Trust::Cannot,
+        signer: Some(shown(&cert)),
+        signing_time: claimed,
+        stamp: None,
+        notes,
+    };
     if integrity != Integrity::Intact {
-        return Crypto {
-            integrity,
-            trust: Trust::Cannot,
-            signer: Some(signer_cert),
-            signing_time: claimed,
-            notes,
-        };
+        return Ok(result);
+    }
+    // 5. The time stamp of the signature: it can only help.
+    result.stamp = timestamp_win::of_signature(info);
+    let proof = result.stamp.as_ref().and_then(TimeStamp::proof);
+    if let (Some((_, latest)), Some(claimed)) = (proof, claimed)
+        && claimed_too_late(claimed, latest)
+    {
+        result.notes.push(Note::ClaimedAfterStamp);
     }
     // 6. The chain.
-    let mut verdict = match chain_status(engine, &cert, &store, None) {
+    let at = |time: i64| {
+        let time = unix_filetime(time)?;
+        chain_status(engine, &cert, &message.store, Some(time)).ok()
+    };
+    let mut verdict = match chain_status(engine, &cert, &message.store, None) {
         Err(code) => {
-            notes.push(system_note("CertGetCertificateChain", code));
-            return Crypto {
-                integrity,
-                trust: Trust::Cannot,
-                signer: Some(signer_cert),
-                signing_time: claimed,
-                notes,
-            };
+            let note = system_note("CertGetCertificateChain", code);
+            result.notes.push(note);
+            return Ok(result);
         }
-        Ok(now) => judge_chain(now, || {
-            let time = unix_filetime(claimed?)?;
-            chain_status(engine, &cert, &store, Some(time)).ok()
-        }),
+        Ok(now) => judge_chain(
+            now,
+            // (The signature is there at the latest then.)
+            || proof.and_then(|(time, latest)| Some((time, at(latest)?))),
+            || at(claimed?),
+        ),
     };
     // The certificate must be one for signing.
     if !fit_to_sign(&cert) {
@@ -656,14 +341,9 @@ pub(crate) fn verify_with(input: &CryptoInput, engine: *mut c_void) -> Crypto {
     if reserved && verdict.trust == Trust::Trusted {
         verdict.trust = Trust::Qualified;
     }
-    notes.extend(verdict.notes);
-    Crypto {
-        integrity,
-        trust: verdict.trust,
-        signer: Some(signer_cert),
-        signing_time: claimed,
-        notes,
-    }
+    result.notes.extend(verdict.notes);
+    result.trust = verdict.trust;
+    Ok(result)
 }
 
 #[cfg(test)]

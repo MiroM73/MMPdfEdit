@@ -393,7 +393,7 @@ fn the_content_type_and_the_digest_are_there_once() {
     fn d<'a>(values: &[&'a [u8]]) -> Attr<'a> {
         attr(MESSAGE_DIGEST, values)
     }
-    let ok = |attrs: &[Attr]| message_fault(attrs, ID_DATA);
+    let ok = |attrs: &[Attr]| message_fault(attrs, ID_DATA, ID_DATA);
     assert_eq!(ok(&[]), None);
     assert_eq!(ok(&[t(&[&data]), d(&[&digest])]), None);
     let long = [&data[..], &[0]].concat();
@@ -421,9 +421,22 @@ fn the_content_type_and_the_digest_are_there_once() {
     }
     // A message of another type, whatever its attributes say.
     let token = "1.2.840.113549.1.9.16.1.4";
-    assert_eq!(message_fault(&[], token), Some(Note::ContentType));
+    assert_eq!(message_fault(&[], token, ID_DATA), Some(Note::ContentType));
     assert_eq!(
-        message_fault(&[t(&[&stamp]), d(&[&digest])], token),
+        message_fault(&[t(&[&stamp]), d(&[&digest])], token, ID_DATA),
         Some(Note::ContentType)
     );
+    // The other way round: a time stamp is asked for.
+    let ok = |attrs: &[Attr], kind: &str| message_fault(attrs, kind, token);
+    assert_eq!(ok(&[t(&[&stamp]), d(&[&digest])], token), None);
+    assert_eq!(ok(&[t(&[&stamp])], token), Some(Note::DigestAttribute));
+    for (attrs, kind) in [
+        (vec![], token),
+        (vec![t(&[&data]), d(&[&digest])], token),
+        (vec![t(&[&stamp]), d(&[&digest])], ID_DATA),
+        (vec![t(&[&data]), d(&[&digest])], ID_DATA),
+        (vec![t(&[&stamp]), t(&[&stamp]), d(&[&digest])], token),
+    ] {
+        assert_eq!(ok(&attrs, kind), Some(Note::ContentType));
+    }
 }

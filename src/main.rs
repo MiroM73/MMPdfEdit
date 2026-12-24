@@ -8,6 +8,8 @@ mod app;
 mod cli;
 mod cliconvert;
 mod cliprint;
+#[cfg(windows)]
+mod cms_win;
 mod commands;
 mod compare;
 mod compare_comments;
@@ -81,6 +83,7 @@ mod settings_file;
 mod shellfile;
 mod shortcuts;
 mod sigattrs;
+mod sigchain;
 #[cfg(windows)]
 mod sign_win;
 mod signedversion;
@@ -90,6 +93,8 @@ mod sigverify;
 mod sigverify_win;
 mod splitmerge;
 mod splitview;
+#[cfg(windows)]
+mod stamping_win;
 mod summary_pdf;
 mod textflow;
 mod textflow_edges;
@@ -106,6 +111,9 @@ mod textflow_write;
 mod textflow_write_pictures;
 mod textflow_write_tables;
 mod tilecache;
+mod timestamp;
+#[cfg(windows)]
+mod timestamp_win;
 mod tools;
 mod undo;
 mod update;

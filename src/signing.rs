@@ -16,6 +16,7 @@ use crate::pdf::picture::EncodedImage;
 use crate::pdf::protocol::CancelToken;
 use crate::sigverify::{self, Later, State};
 use crate::t;
+use crate::timestamp::TimeStamp;
 
 /// The longest side of a picture in the appearance (pixels).
 const PICTURE_SIDE: u32 = 600;
@@ -85,6 +86,17 @@ pub struct Request {
     pub contact: String,
     pub picture: Option<PathBuf>,
     pub certify: Option<u8>,
+    /// The server that is asked for a time stamp of the signature (#173); `None`: no server is.
+    pub time_stamp: Option<String>,
+}
+
+/// What the window and the thread that signs tell each other.
+#[derive(Debug, Default)]
+pub struct Control {
+    /// Stops the signing before the file is written.
+    pub cancel: AtomicBool,
+    /// The thread waits for the time stamp server.
+    pub waiting: AtomicBool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -110,6 +122,15 @@ impl From<SignError> for Failure {
 pub struct Done {
     pub path: PathBuf,
     pub state: State,
+    /// The time stamp that was asked for.
+    pub stamp: Option<TimeStamp>,
+}
+
+/// What the check says of the new signature.
+#[derive(Debug, PartialEq)]
+struct Checked {
+    state: State,
+    stamp: Option<TimeStamp>,
 }
 
 /// The text of the date of the appearance: the instant of `/M` in the local zone.
@@ -161,6 +182,28 @@ fn signer(request: &Request) -> Result<(Box<dyn Signer>, String), Failure> {
     }
 }
 
+/// The signer of the request, with a time stamp for its signature when one is asked for.
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn with_stamp(
+    request: &Request,
+    control: &Control,
+    signer: &dyn Signer,
+    sign: impl FnOnce(&dyn Signer) -> Result<Vec<u8>, SignError>,
+) -> Result<Vec<u8>, SignError> {
+    match &request.time_stamp {
+        None => sign(signer),
+        #[cfg(windows)]
+        Some(url) => sign(&crate::stamping_win::Stamping {
+            signer,
+            url,
+            cancel: &control.cancel,
+            waiting: &control.waiting,
+        }),
+        #[cfg(not(windows))]
+        Some(_) => Err(SignError::Signer(t!("tabmenu.windows_only"))),
+    }
+}
+
 /// Makes and checks the signed bytes of `bytes`; `password` opens an encrypted document.
 fn signed(
     bytes: &[u8],
@@ -168,7 +211,8 @@ fn signed(
     request: &Request,
     signer: &dyn Signer,
     name: String,
-) -> Result<(Vec<u8>, State), Failure> {
+    control: &Control,
+) -> Result<(Vec<u8>, Checked), Failure> {
     let time = SystemTime::now();
     let look = if request.visible {
         let picture = match &request.picture {
@@ -198,14 +242,21 @@ fn signed(
         certify: request.certify,
         look,
     };
-    let out = seal(prepare(bytes, password, &spec, signer.reserve())?, signer)?;
-    let state = check(bytes, &out, password)?;
-    Ok((out, state))
+    let out = with_stamp(request, control, signer, |signer| {
+        seal(prepare(bytes, password, &spec, signer.reserve())?, signer)
+    })?;
+    let checked = check(bytes, &out, password)?;
+    // The time stamp that was asked for is there and right; whether the server is trusted is said.
+    let stamped = checked.stamp.as_ref().is_some_and(|s| s.time.is_some());
+    if stamped != request.time_stamp.is_some() {
+        return Err(Failure::Check(format!("time stamp: {:?}", checked.stamp)));
+    }
+    Ok((out, checked))
 }
 
 /// The verifier reads the result: the new signature covers the file and is not damaged, and no
 /// signature the file had before got worse.
-fn check(before: &[u8], out: &[u8], password: Option<&str>) -> Result<State, Failure> {
+fn check(before: &[u8], out: &[u8], password: Option<&str>) -> Result<Checked, Failure> {
     let verify = |bytes: &[u8]| {
         sigverify::verify_bytes(bytes, password).map_err(|e| Failure::Check(format!("{e:?}")))
     };
@@ -225,16 +276,20 @@ fn check(before: &[u8], out: &[u8], password: Option<&str>) -> Result<State, Fai
     let new = report
         .signatures
         .iter()
-        .find(|s| s.covers_whole_file)
+        .find(|s| s.covers_whole_file && !s.document_stamp)
         .ok_or_else(|| Failure::Check("no signature covers the file".into()))?;
     match new.state {
-        State::Valid | State::Qualified | State::UnknownSigner => Ok(new.state),
+        State::Valid | State::Qualified | State::UnknownSigner => Ok(Checked {
+            state: new.state,
+            stamp: new.stamp.clone(),
+        }),
         other => Err(Failure::Check(format!("{other:?} {:?}", new.notes))),
     }
 }
 
-/// Signs and writes. Runs on a thread of its own; `cancel` stops it before the file is written.
-pub fn run(engine: &Engine, request: &Request, cancel: &AtomicBool) -> Result<Done, Failure> {
+/// Signs and writes. Runs on a thread of its own; `control.cancel` stops it before the file is
+/// written.
+pub fn run(engine: &Engine, request: &Request, control: &Control) -> Result<Done, Failure> {
     let token = CancelToken::default();
     let snapshot = engine
         .snapshot(request.doc, &token)
@@ -243,7 +298,7 @@ pub fn run(engine: &Engine, request: &Request, cancel: &AtomicBool) -> Result<Do
     unchanged(&request.source, &bytes)?;
     let password = snapshot.password.as_ref().map(|p| p.0.as_str());
     let (signer, name) = signer(request)?;
-    let (out, state) = signed(&bytes, password, request, signer.as_ref(), name)?;
+    let (out, checked) = signed(&bytes, password, request, signer.as_ref(), name, control)?;
     let out = Arc::new(out);
     let opened = engine
         .open(out.clone(), password, &token)
@@ -252,7 +307,7 @@ pub fn run(engine: &Engine, request: &Request, cancel: &AtomicBool) -> Result<Do
         return Err(Failure::Check("the page count differs".into()));
     }
     drop(opened);
-    if cancel.load(Ordering::Relaxed) {
+    if control.cancel.load(Ordering::Relaxed) {
         return Err(SignError::Cancelled.into());
     }
     let content = crate::save::Content::Bytes(Arc::unwrap_or_clone(out));
@@ -260,7 +315,8 @@ pub fn run(engine: &Engine, request: &Request, cancel: &AtomicBool) -> Result<Do
         .map_err(|e| Failure::Write(e.to_string()))?;
     Ok(Done {
         path: request.target.clone(),
-        state,
+        state: checked.state,
+        stamp: checked.stamp,
     })
 }
 
@@ -282,7 +338,19 @@ mod tests {
     use crate::pdf::edit::tests::{document, saved};
     use crate::sign_win::tests::{Kind, test_signer};
 
-    fn request(visible: bool) -> Request {
+    /// Signs without a word from the window.
+    fn signed(
+        bytes: &[u8],
+        password: Option<&str>,
+        request: &Request,
+        signer: &dyn Signer,
+        name: String,
+    ) -> Result<(Vec<u8>, State), Failure> {
+        super::signed(bytes, password, request, signer, name, &Control::default())
+            .map(|(out, checked)| (out, checked.state))
+    }
+
+    pub(super) fn request(visible: bool) -> Request {
         Request {
             doc: 1,
             source: PathBuf::new(),
@@ -305,6 +373,7 @@ mod tests {
             contact: String::new(),
             picture: None,
             certify: None,
+            time_stamp: None,
         }
     }
 
@@ -560,3 +629,8 @@ mod tests {
         assert_eq!(hex(&[0x0A, 0xFF]), "0AFF");
     }
 }
+
+#[cfg(test)]
+#[cfg(windows)]
+#[path = "signing_stamp_tests.rs"]
+mod stamp_tests;

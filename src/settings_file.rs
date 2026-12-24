@@ -28,8 +28,9 @@ const NEVER: [&str; 4] = [
     "print_printer",
     "scan_device",
 ];
-/// Fields of the `sign` group that stay on this machine.
-const NEVER_SIGN: [&str; 1] = ["thumbprint"];
+/// Fields of the `sign` group that stay on this machine: the certificate, and the time stamp server, which
+/// is contacted only when the user of this machine has entered it (#173).
+const NEVER_SIGN: [&str; 3] = ["thumbprint", "time_stamp", "time_stamp_url"];
 /// Paths of files and folders: only with the recent files.
 const PATHS: [&str; 4] = [
     "recent_files",

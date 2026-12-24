@@ -27,6 +27,10 @@ pub struct SignSettings {
     pub picture: String,
     /// DocMDP level 1 to 3; 0 = an ordinary signature.
     pub certify: u8,
+    /// Ask the server at `time_stamp_url` for a time stamp of the signature (#173). Off and empty until
+    /// the user enters one: the program knows no server of its own.
+    pub time_stamp: bool,
+    pub time_stamp_url: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

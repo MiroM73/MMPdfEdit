@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::pdf::signature::tests::{Builder, Opts, base, revise, with_comment};
+use crate::sigchain::*;
 
 // --- the state function ------------------------------------------------------------------------
 
@@ -164,7 +165,11 @@ fn a_worse_fact_never_improves_the_state() {
 use trust_bits::*;
 
 fn verdict(status: u32) -> ChainVerdict {
-    judge_chain(status, || panic!("no second look expected"))
+    judge_chain(
+        status,
+        || panic!("no time stamp expected"),
+        || panic!("no second look expected"),
+    )
 }
 
 #[test]
@@ -258,21 +263,25 @@ fn an_unknown_revocation_state_is_only_a_remark() {
 #[test]
 fn an_expired_certificate_is_judged_at_the_time_of_signing() {
     // Fine then: trusted with a reservation, the time is only a claim.
-    let v = judge_chain(NOT_TIME_VALID, || Some(0));
+    let v = judge_chain(NOT_TIME_VALID, || None, || Some(0));
     assert_eq!(v.trust, Trust::Qualified);
     assert_eq!(v.notes, [Note::ExpiredSince]);
     // Not valid then either, or no time to ask about: not trusted.
-    let v = judge_chain(NOT_TIME_VALID, || Some(NOT_TIME_VALID));
+    let v = judge_chain(NOT_TIME_VALID, || None, || Some(NOT_TIME_VALID));
     assert_eq!(v.trust, Trust::NotTrusted);
     assert!(v.notes.contains(&Note::NotValidAtSigning));
-    let v = judge_chain(NOT_TIME_VALID, || None);
+    let v = judge_chain(NOT_TIME_VALID, || None, || None);
     assert_eq!(v.trust, Trust::NotTrusted);
     // The other errors stay: an untrusted root is still an unknown signer, a revoked one revoked.
-    let v = judge_chain(NOT_TIME_VALID | UNTRUSTED_ROOT, || Some(UNTRUSTED_ROOT));
+    let v = judge_chain(
+        NOT_TIME_VALID | UNTRUSTED_ROOT,
+        || None,
+        || Some(UNTRUSTED_ROOT),
+    );
     assert_eq!(v.trust, Trust::UnknownSigner);
-    let v = judge_chain(NOT_TIME_VALID | REVOKED, || Some(REVOKED));
+    let v = judge_chain(NOT_TIME_VALID | REVOKED, || None, || Some(REVOKED));
     assert_eq!(v.trust, Trust::Revoked);
-    let v = judge_chain(NOT_TIME_VALID, || Some(NOT_SIGNATURE_VALID));
+    let v = judge_chain(NOT_TIME_VALID, || None, || Some(NOT_SIGNATURE_VALID));
     assert_eq!(v.trust, Trust::NotTrusted);
 }
 
@@ -286,7 +295,7 @@ fn the_claimed_time_does_not_hide_the_errors_of_now() {
         (UNTRUSTED_ROOT, Trust::UnknownSigner),
         (0x4000_0000, Trust::NotTrusted),
     ] {
-        let v = judge_chain(NOT_TIME_VALID | bits, || Some(0));
+        let v = judge_chain(NOT_TIME_VALID | bits, || None, || Some(0));
         assert_eq!(v.trust, trust, "{bits:#X}");
     }
 }

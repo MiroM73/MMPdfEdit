@@ -8,9 +8,13 @@ Nothing here touches a certificate store of the system, and no key of a real ide
 
 Usage: python scripts/make_signature_samples.py [output folder]
        python scripts/make_signature_samples.py --locks [output folder]
+       python scripts/make_signature_samples.py --stamps [output folder]
 
 `--locks` makes only the samples of a signature that locks form fields (#188), with a key of their own
 (tests/signatures/attacks/lock.der), and leaves all other files as they are.
+`--stamps` does the same for the samples with time stamps (#173), made by `openssl ts` with throw-away keys:
+stamped.pdf (a signature with a time stamp), stamped_document.pdf (a document time stamp) and the two certificates
+stamped_signer.der and stamped_server.der.
 """
 
 import hashlib
@@ -20,7 +24,8 @@ import sys
 import tempfile
 
 LOCKS = "--locks" in sys.argv[1:]
-FOLDERS = [a for a in sys.argv[1:] if a != "--locks"]
+STAMPS = "--stamps" in sys.argv[1:]
+FOLDERS = [a for a in sys.argv[1:] if a not in ("--locks", "--stamps")]
 OUT = FOLDERS[0] if FOLDERS else os.path.join("tests", "signatures")
 SLOT = 8192  # bytes reserved for the CMS blob (hex: twice as many characters)
 WIDTH = 10
@@ -376,6 +381,102 @@ def locks(write, sign):
     write("signed_locked_two.pdf", fill(later("", second, 19), sign, start=len(one)))
 
 
+# --- time stamps (#173) ----------------------------------------------------------------------------
+
+TS_CONFIG = """
+[tsa]
+default_tsa = own
+[own]
+serial = {tmp}/serial
+crypto_device = builtin
+default_policy = 1.2.3.4.1
+digests = sha256
+accuracy = secs:1
+ordering = no
+tsa_name = no
+ess_cert_id_chain = no
+ess_cert_id_alg = sha256
+signer_digest = sha256
+"""
+
+
+def tlv(tag, content):
+    size = len(content)
+    if size < 0x80:
+        return bytes([tag, size]) + content
+    length = size.to_bytes((size.bit_length() + 7) // 8, "big")
+    return bytes([tag, 0x80 | len(length)]) + length + content
+
+
+def elements(content):
+    """The elements in DER `content`, each as (tag, whole element, its content)."""
+    out, at = [], 0
+    while at < len(content):
+        start, size = at, content[at + 1]
+        at += 2
+        if size & 0x80:
+            n = size & 0x7F
+            size = int.from_bytes(content[at : at + n], "big")
+            at += n
+        out.append((content[start], content[start : at + size], content[at : at + size]))
+        at += size
+    return out
+
+
+def with_stamp(message, stamp):
+    """The CMS message with a time stamp of its signature value as the unsigned attribute."""
+    kind, wrapped = elements(elements(message)[0][2])
+    data = elements(elements(wrapped[2])[0][2])
+    signer = elements(elements(data[-1][2])[0][2])
+    assert signer[-1][0] == 0x04, "the signature value is the last field"
+    token = stamp(signer[-1][2])
+    oid = bytes.fromhex("060B2A864886F70D010910020E")  # 1.2.840.113549.1.9.16.2.14
+    unsigned = tlv(0xA1, tlv(0x30, oid + tlv(0x31, token)))
+    signers = tlv(0x31, tlv(0x30, b"".join(e[1] for e in signer) + unsigned))
+    data = tlv(0x30, b"".join(e[1] for e in data[:-1]) + signers)
+    return tlv(0x30, kind[1] + tlv(0xA0, data))
+
+
+def stamps(write, tmp, key, cert):
+    """A signature with a time stamp and a document time stamp, both by OpenSSL."""
+    path = lambda name: os.path.join(tmp, name).replace("\\", "/")
+    run(
+        "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", path("ts.key"),
+        "-out", path("ts.pem"), "-days", "36500",
+        "-subj", "/CN=MM PdfEdit Test Time Server/O=MM PdfEdit tests (not a real identity)",
+        "-addext", "keyUsage=critical,digitalSignature",
+        "-addext", "extendedKeyUsage=critical,timeStamping",
+    )
+    for source, name in ((cert, "stamped_signer.der"), (path("ts.pem"), "stamped_server.der")):
+        run("openssl", "x509", "-in", source, "-outform", "DER", "-out", os.path.join(OUT, name))
+    with open(path("ts.cnf"), "w") as f:
+        f.write(TS_CONFIG.format(tmp=tmp.replace("\\", "/")))
+    with open(path("serial"), "w") as f:
+        f.write("01\n")
+
+    def stamp(data):
+        with open(path("data.bin"), "wb") as f:
+            f.write(data)
+        run("openssl", "ts", "-query", "-data", path("data.bin"), "-sha256", "-cert",
+            "-out", path("query.tsq"))
+        run("openssl", "ts", "-reply", "-config", path("ts.cnf"), "-section", "own",
+            "-queryfile", path("query.tsq"), "-signer", path("ts.pem"), "-inkey", path("ts.key"),
+            "-token_out", "-out", path("token.der"))
+        with open(path("token.der"), "rb") as f:
+            return f.read()
+
+    def signed(data):
+        with open(path("data.bin"), "wb") as f:
+            f.write(data)
+        run("openssl", "cms", "-sign", "-binary", "-cades", "-in", path("data.bin"), "-signer",
+            cert, "-inkey", key, "-outform", "DER", "-out", path("sig.der"), "-md", "sha256")
+        with open(path("sig.der"), "rb") as f:
+            return with_stamp(f.read(), stamp)
+
+    write("stamped.pdf", fill(base_pdf("ETSI.CAdES.detached", "Stamped").data, signed))
+    write("stamped_document.pdf", fill(base_pdf("ETSI.RFC3161", "Not a signature").data, stamp))
+
+
 def main():
     os.makedirs(os.path.join(OUT, "attacks"), exist_ok=True)
     tmp = tempfile.mkdtemp(prefix="mmpdfedit-sig-")
@@ -386,6 +487,14 @@ def main():
         "-subj", "/CN=MM PdfEdit Test Signer/O=MM PdfEdit tests (not a real identity)",
         "-addext", "keyUsage=digitalSignature,nonRepudiation",
     )
+    if STAMPS:
+        def write_stamped(name, data):
+            with open(os.path.join(OUT, name), "wb") as f:
+                f.write(data)
+
+        stamps(write_stamped, tmp, key, cert)
+        print("samples with time stamps written to", OUT)
+        return
     der = os.path.join("attacks", "lock.der") if LOCKS else "signer.der"
     run("openssl", "x509", "-in", cert, "-outform", "DER", "-out", os.path.join(OUT, der))
 

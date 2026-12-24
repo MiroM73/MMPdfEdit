@@ -285,7 +285,6 @@ fn unknown_and_unsupported_sub_filters_are_listed_only() {
             Unsupported::SubFilter("adbe.x509.rsa_sha1".into()),
         ),
         ("Whatever", Unsupported::SubFilter("Whatever".into())),
-        ("ETSI.RFC3161", Unsupported::TimeStamp),
     ] {
         let e = first(&base(&Opts {
             sub_filter: sub,
@@ -300,6 +299,11 @@ fn unknown_and_unsupported_sub_filters_are_listed_only() {
         }));
         assert!(matches!(e.content, Content::Cms(_)), "{sub}");
     }
+    let e = first(&base(&Opts {
+        sub_filter: "ETSI.RFC3161",
+        ..Opts::default()
+    }));
+    assert!(matches!(e.content, Content::TimeStamp(_)));
 }
 
 #[test]

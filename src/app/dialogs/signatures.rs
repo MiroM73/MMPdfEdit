@@ -17,6 +17,7 @@ use crate::pdf::signature::{Structure, Unsupported};
 use crate::pdf::signature_diff::ChangeKind;
 use crate::signedversion::{self, Offer};
 use crate::sigverify::{self, Later, Note, Report, SigReport, State, VerifyError};
+use crate::timestamp::TimeStamp;
 
 /// What the window shows for a document.
 enum Outcome {
@@ -294,20 +295,16 @@ fn signatures_ui(
     request
 }
 
-/// The look of a state: a symbol (so it does not depend on colour alone), the text key.
-fn state_look(state: State, ui: &egui::Ui) -> (&'static str, &'static str, egui::Color32) {
+/// The look of a state: a symbol, so it does not depend on colour alone.
+fn state_look(state: State, ui: &egui::Ui) -> (&'static str, egui::Color32) {
     let v = ui.visuals();
-    let ok = egui::Color32::from_rgb(40, 150, 80);
     match state {
-        State::Valid => ("✔", "signatures.state.valid", ok),
-        State::Qualified => ("⚠", "signatures.state.qualified", v.warn_fg_color),
-        State::Extended => ("⚠", "signatures.state.extended", v.warn_fg_color),
-        State::UnknownSigner => ("?", "signatures.state.unknown", v.warn_fg_color),
-        State::Modified => ("✖", "signatures.state.modified", v.error_fg_color),
-        State::Invalid => ("✖", "signatures.state.invalid", v.error_fg_color),
-        State::Unsupported => ("–", "signatures.state.unsupported", v.weak_text_color()),
-        State::NotSigned => ("○", "signatures.state.not_signed", v.weak_text_color()),
-        State::CannotVerify => ("⚠", "signatures.state.cannot", v.warn_fg_color),
+        State::Valid => ("✔", egui::Color32::from_rgb(40, 150, 80)),
+        State::Qualified | State::Extended | State::CannotVerify => ("⚠", v.warn_fg_color),
+        State::UnknownSigner => ("?", v.warn_fg_color),
+        State::Modified | State::Invalid => ("✖", v.error_fg_color),
+        State::Unsupported => ("–", v.weak_text_color()),
+        State::NotSigned => ("○", v.weak_text_color()),
     }
 }
 
@@ -322,7 +319,7 @@ fn signature_block(
     let mut request = None;
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let (symbol, key, color) = state_look(sig.state, ui);
+        let (symbol, color) = state_look(sig.state, ui);
         let title = if sig.field.is_empty() {
             t!("signatures.unnamed")
         } else {
@@ -330,17 +327,16 @@ fn signature_block(
         };
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                egui::RichText::new(format!("{symbol} {}", t!(key)))
+                egui::RichText::new(format!("{symbol} {}", t!(state_key(sig))))
                     .color(color)
                     .strong(),
             );
             ui.label(egui::RichText::new(title).weak());
         });
-        ui.add(egui::Label::new(egui::RichText::new(t!(state_hint(sig.state))).weak()).wrap());
+        ui.add(egui::Label::new(egui::RichText::new(t!(state_hint(sig))).weak()).wrap());
         // The state of an unknown signer does not say it by itself.
         if sig.later != Later::Nothing && sig.state != State::Extended {
-            let warning =
-                egui::RichText::new(t!("signatures.added")).color(ui.visuals().warn_fg_color);
+            let warning = egui::RichText::new(t!(added_key(sig))).color(ui.visuals().warn_fg_color);
             ui.add(egui::Label::new(warning).wrap());
         }
         egui::Grid::new(("signature", index))
@@ -383,8 +379,14 @@ fn signature_block(
     request
 }
 
-fn state_hint(state: State) -> &'static str {
-    match state {
+fn state_hint(sig: &SigReport) -> &'static str {
+    match sig.state {
+        State::Valid if sig.document_stamp => "signatures.stamp.hint.valid",
+        State::Qualified if sig.document_stamp => "signatures.stamp.hint.qualified",
+        State::Extended if sig.document_stamp => "signatures.stamp.hint.extended",
+        State::UnknownSigner if sig.document_stamp => "signatures.stamp.hint.unknown",
+        State::Modified if sig.document_stamp => "signatures.stamp.hint.modified",
+        State::Invalid if sig.document_stamp => "signatures.stamp.hint.invalid",
         State::Valid => "signatures.hint.valid",
         State::Qualified => "signatures.hint.qualified",
         State::Extended => "signatures.hint.extended",
@@ -395,6 +397,37 @@ fn state_hint(state: State) -> &'static str {
         State::NotSigned => "signatures.hint.not_signed",
         State::CannotVerify => "signatures.hint.cannot",
     }
+}
+
+fn added_key(sig: &SigReport) -> &'static str {
+    if sig.document_stamp {
+        "signatures.stamp.added"
+    } else {
+        "signatures.added"
+    }
+}
+
+/// The time a time stamp states and the name of its server.
+pub(in crate::app::dialogs) fn stamp_line(stamp: &TimeStamp) -> String {
+    let server = stamp.server.as_ref().map(|c| c.subject.as_str());
+    t!(
+        "signatures.stamp.line",
+        time = stamp.time.map(time_text).unwrap_or_default(),
+        server = server.unwrap_or_default()
+    )
+}
+
+/// The time stamp of a signature: what it states, whether that counts, and the remarks.
+fn stamp_text(stamp: &TimeStamp) -> String {
+    let mut lines = Vec::new();
+    if stamp.time.is_some() {
+        lines.push(stamp_line(stamp));
+    }
+    if !stamp.proven {
+        lines.push(t!("signatures.stamp.no_proof"));
+    }
+    lines.extend(stamp.notes.iter().map(note_text));
+    lines.join("\n")
 }
 
 fn time_text(unix: i64) -> String {
@@ -429,8 +462,16 @@ fn lines(sig: &SigReport) -> Vec<(String, String)> {
             rows.push((label.to_owned(), value));
         }
     };
+    // What is written beside a document time stamp (a name, a reason) is not part of it: anybody can
+    // have any file stamped, so it must not look like a signature of that name.
+    let stamp = sig.document_stamp;
     if let Some(cert) = &sig.signer {
-        add(&t!("signatures.signer"), cert.subject.clone());
+        let label = if stamp {
+            t!("signatures.stamp.server")
+        } else {
+            t!("signatures.signer")
+        };
+        add(&label, cert.subject.clone());
         add(&t!("signatures.issuer"), cert.issuer.clone());
         if let (Some(from), Some(to)) = (cert.not_before, cert.not_after) {
             add(
@@ -444,23 +485,33 @@ fn lines(sig: &SigReport) -> Vec<(String, String)> {
         }
         add(&t!("signatures.serial"), cert.serial.clone());
     }
-    if let Some(name) = &sig.name {
+    if let Some(name) = sig.name.as_ref().filter(|_| !stamp) {
         add(&t!("signatures.claimed_name"), name.clone());
     }
-    if let Some(time) = sig.signing_time {
+    if let Some(time) = sig.signing_time.filter(|_| stamp) {
+        add(
+            &t!("signatures.stamp.time"),
+            t!("signatures.stamp.time_stated", time = time_text(time)),
+        );
+    } else if let Some(time) = sig.signing_time {
         add(
             &t!("signatures.time"),
             t!("signatures.time_claimed", time = time_text(time)),
         );
     }
-    add(
-        &t!("signatures.reason"),
-        sig.reason.clone().unwrap_or_default(),
-    );
-    add(
-        &t!("signatures.location"),
-        sig.location.clone().unwrap_or_default(),
-    );
+    if let Some(stamp) = &sig.stamp {
+        add(&t!("signatures.stamp"), stamp_text(stamp));
+    }
+    if !stamp {
+        add(
+            &t!("signatures.reason"),
+            sig.reason.clone().unwrap_or_default(),
+        );
+        add(
+            &t!("signatures.location"),
+            sig.location.clone().unwrap_or_default(),
+        );
+    }
     if !sig.field.is_empty() {
         let page = sig
             .page
@@ -509,8 +560,13 @@ fn lines(sig: &SigReport) -> Vec<(String, String)> {
             .iter()
             .map(|(k, n)| kind_text(*k, *n))
             .collect();
+        let label = if stamp {
+            t!("signatures.stamp.later")
+        } else {
+            t!("signatures.later")
+        };
         add(
-            &t!("signatures.later"),
+            &label,
             format!("{verdict}\n{}", list.join("\n")).trim().to_owned(),
         );
         add(&t!("signatures.details"), sig.changes.others.join("\n"));
@@ -520,7 +576,7 @@ fn lines(sig: &SigReport) -> Vec<(String, String)> {
     rows
 }
 
-fn note_text(note: &Note) -> String {
+pub(in crate::app::dialogs) fn note_text(note: &Note) -> String {
     match note {
         Note::Structure(s) => t!(match s {
             Structure::NoDictionary => "signatures.note.no_dictionary",
@@ -534,7 +590,6 @@ fn note_text(note: &Note) -> String {
             Structure::NotInSignedRevision => "signatures.note.not_in_revision",
         }),
         Note::Unsupported(Unsupported::IndefiniteLength) => t!("signatures.note.indefinite"),
-        Note::Unsupported(Unsupported::TimeStamp) => t!("signatures.note.timestamp"),
         Note::Unsupported(Unsupported::SubFilter(name)) => {
             t!("signatures.note.subfilter", name = name)
         }
@@ -567,6 +622,17 @@ fn note_text(note: &Note) -> String {
         Note::WeakDigest(name) => t!("signatures.note.weak_digest", name = name),
         Note::RevocationNotChecked => t!("signatures.note.revocation"),
         Note::ExpiredSince => t!("signatures.note.expired_since"),
+        Note::ExpiredSinceStamped(time) => {
+            t!("signatures.note.expired_stamped", time = time_text(*time))
+        }
+        Note::ClaimedAfterStamp => t!("signatures.note.claimed_after_stamp"),
+        Note::NotATimeStamp => t!("signatures.note.not_a_stamp"),
+        Note::StampOfAnother => t!("signatures.note.stamp_of_another"),
+        Note::SeveralTimeStamps => t!("signatures.note.several_stamps"),
+        Note::StampDigest(name) => t!("signatures.note.stamp_digest", name = name),
+        Note::StampUsage => t!("signatures.note.stamp_usage"),
+        Note::StampExpired => t!("signatures.note.stamp_expired"),
+        Note::StampOutsideCertificate => t!("signatures.note.stamp_outside"),
         Note::Damaged => t!("signatures.note.damaged"),
         Note::NotExamined(why) => t!("signatures.note.not_examined", why = why),
     }
@@ -578,18 +644,19 @@ fn report_text(name: &str, report: &Report) -> String {
     out.push_str(&t!("signatures.disk_only"));
     out.push('\n');
     for (i, sig) in report.signatures.iter().enumerate() {
-        let (symbol, key, _) = match sig.state {
-            State::Valid => ("+", state_key(sig.state), ()),
-            _ => ("-", state_key(sig.state), ()),
-        };
+        let symbol = if sig.state == State::Valid { "+" } else { "-" };
         let title = if sig.field.is_empty() {
             t!("signatures.unnamed")
         } else {
             sig.field.clone()
         };
-        out.push_str(&format!("\n#{} {title}: [{symbol}] {}\n", i + 1, t!(key)));
+        out.push_str(&format!(
+            "\n#{} {title}: [{symbol}] {}\n",
+            i + 1,
+            t!(state_key(sig))
+        ));
         if sig.later != Later::Nothing {
-            out.push_str(&format!("  {}\n", t!("signatures.added")));
+            out.push_str(&format!("  {}\n", t!(added_key(sig))));
         }
         for (label, value) in lines(sig) {
             out.push_str(&format!("  {label}: {}\n", value.replace('\n', "\n    ")));
@@ -598,8 +665,15 @@ fn report_text(name: &str, report: &Report) -> String {
     out
 }
 
-fn state_key(state: State) -> &'static str {
-    match state {
+fn state_key(sig: &SigReport) -> &'static str {
+    match sig.state {
+        State::Valid if sig.document_stamp => "signatures.stamp.state.valid",
+        State::Qualified if sig.document_stamp => "signatures.stamp.state.qualified",
+        State::Extended if sig.document_stamp => "signatures.stamp.state.extended",
+        State::UnknownSigner if sig.document_stamp => "signatures.stamp.state.unknown",
+        State::Modified if sig.document_stamp => "signatures.stamp.state.modified",
+        State::Invalid if sig.document_stamp => "signatures.stamp.state.invalid",
+        State::CannotVerify if sig.document_stamp => "signatures.stamp.state.cannot",
         State::Valid => "signatures.state.valid",
         State::Qualified => "signatures.state.qualified",
         State::Extended => "signatures.state.extended",
@@ -611,3 +685,7 @@ fn state_key(state: State) -> &'static str {
         State::CannotVerify => "signatures.state.cannot",
     }
 }
+
+#[cfg(test)]
+#[path = "signatures_tests.rs"]
+mod tests;

@@ -169,6 +169,21 @@ pub(super) fn texts_ui(
     }
 }
 
+/// The time stamp server: nothing is sent before the user ticks it and enters an address.
+pub(super) fn time_stamp_ui(ui: &mut egui::Ui, settings: &mut SignSettings) {
+    ui.checkbox(&mut settings.time_stamp, t!("sign.stamp"))
+        .on_hover_text(t!("sign.stamp.hint"));
+    ui.add_enabled_ui(settings.time_stamp, |ui| {
+        ui.horizontal(|ui| {
+            let label = ui.label(t!("sign.stamp.address"));
+            let field = egui::TextEdit::singleline(&mut settings.time_stamp_url)
+                .hint_text("https://")
+                .desired_width(300.0);
+            ui.add(field).labelled_by(label.id);
+        });
+    });
+}
+
 /// The lines as they will be drawn, in a frame.
 fn preview(ui: &mut egui::Ui, certs: &[CertEntry], settings: &SignSettings) {
     let Some(cert) = certs

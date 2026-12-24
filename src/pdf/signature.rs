@@ -79,8 +79,6 @@ pub enum Structure {
 pub enum Unsupported {
     /// BER indefinite length in the blob.
     IndefiniteLength,
-    /// A document time stamp (`ETSI.RFC3161`).
-    TimeStamp,
     /// `adbe.x509.rsa_sha1` and every sub-filter that is not known.
     SubFilter(String),
 }
@@ -94,6 +92,8 @@ pub enum Content {
     Unsupported(Unsupported),
     /// A well formed signature of a supported sub-filter.
     Cms(Located),
+    /// A well formed document time stamp (`ETSI.RFC3161`, #173): the blob is a time stamp token.
+    TimeStamp(Located),
 }
 
 /// One signature (or empty signature field) of a document.
@@ -508,7 +508,7 @@ fn content_of(
     }
     match sub_filter {
         "adbe.pkcs7.detached" | "adbe.pkcs7.sha1" | "ETSI.CAdES.detached" => Content::Cms(located),
-        "ETSI.RFC3161" => Content::Unsupported(Unsupported::TimeStamp),
+        "ETSI.RFC3161" => Content::TimeStamp(located),
         other => Content::Unsupported(Unsupported::SubFilter(other.to_owned())),
     }
 }

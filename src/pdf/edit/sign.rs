@@ -30,6 +30,7 @@ use crate::pdf::edit_parse::{page_geometry, rectangle};
 use crate::pdf::field_lock::{self, Blocked, DocumentLocks, FieldLock, Restriction};
 use crate::pdf::signature::{Content, scan_document};
 use crate::pdf::text::TextRect;
+use crate::timestamp::StampError;
 
 /// The sub-filter of what is written: PAdES baseline B-B (`ETSI.CAdES.detached`).
 pub const SUB_FILTER: &str = "ETSI.CAdES.detached";
@@ -79,8 +80,16 @@ pub enum SignError {
     Write(String),
     /// The signer failed (no key, an error of the system).
     Signer(String),
+    /// The time stamp that was asked for could not be had (#173).
+    TimeStamp(StampError),
     /// The user cancelled the PIN prompt.
     Cancelled,
+}
+
+impl From<StampError> for SignError {
+    fn from(e: StampError) -> Self {
+        Self::TimeStamp(e)
+    }
 }
 
 impl From<EditError> for SignError {

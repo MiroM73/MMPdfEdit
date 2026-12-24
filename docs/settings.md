@@ -38,8 +38,9 @@ The file `MMPdfEdit-settings.json` is pretty JSON:
 
 Never exported and never taken from a file (they belong to this machine or moment): the position and
 size of every window (all `*_window` fields), `update_last_check`, `update_skipped`, the signing
-certificate thumbprint (`sign.thumbprint`), `print_printer`, `scan_device`. A test fails when a new
-window geometry field is not named `*_window`.
+certificate thumbprint (`sign.thumbprint`), the time stamp server (`sign.time_stamp`,
+`sign.time_stamp_url`; the program contacts one only when it was entered here), `print_printer`,
+`scan_device`. A test fails when a new window geometry field is not named `*_window`.
 
 Only with the checkbox: `recent_files`, `find_folder`, `scan_folder`, `create_pdf_folder` and the
 signature picture path `sign.picture`.

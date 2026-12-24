@@ -2,25 +2,26 @@ use super::*;
 
 type Sender = std::sync::mpsc::Sender<Result<Done, Failure>>;
 
-fn running() -> (Job, Sender, Arc<AtomicBool>) {
+fn running() -> (Job, Sender, Arc<Control>) {
     let (tx, rx) = channel();
-    let cancel = Arc::new(AtomicBool::new(false));
-    (Job::Running(rx, cancel.clone()), tx, cancel)
+    let control = Arc::new(Control::default());
+    (Job::Running(rx, control.clone()), tx, control)
 }
 
 fn done(path: &str) -> Result<Done, Failure> {
     Ok(Done {
         path: path.into(),
         state: State::Valid,
+        stamp: None,
     })
 }
 
 #[test]
 fn a_job_that_is_adopted_is_cancelled_and_kept() {
     let mut left = Leftovers::default();
-    let (job, tx, cancel) = running();
+    let (job, tx, control) = running();
     left.adopt(job);
-    assert!(cancel.load(Ordering::Relaxed));
+    assert!(control.cancel.load(Ordering::Relaxed));
     assert!(!left.is_empty());
     assert!(left.poll().is_empty(), "still running: nothing to say");
     assert!(!left.is_empty());
@@ -233,4 +234,46 @@ fn a_failed_reading_is_tried_again_only_after_a_change() {
     }
     dlg.refresh(2, Rights::ALL);
     assert!(matches!(dlg.phase, Phase::Waiting));
+}
+
+#[test]
+fn a_time_stamp_needs_the_address_of_a_server() {
+    let mut settings = SignSettings::default();
+    assert!(!settings.time_stamp && settings.time_stamp_url.is_empty());
+    assert!(!address_missing(&settings));
+    settings.time_stamp_url = "nonsense".into();
+    assert!(!address_missing(&settings), "not ticked: nothing is asked");
+    settings.time_stamp = true;
+    for bad in [
+        "",
+        "  ",
+        "tsa.test",
+        "ftp://tsa.test",
+        "https://user@tsa.test",
+    ] {
+        settings.time_stamp_url = bad.into();
+        assert!(address_missing(&settings), "{bad}");
+    }
+    for good in ["http://tsa.test/tsr", " https://tsa.test "] {
+        settings.time_stamp_url = good.into();
+        assert!(!address_missing(&settings), "{good}");
+    }
+}
+
+#[test]
+fn a_failed_time_stamp_says_that_signing_works_without_it() {
+    use crate::timestamp::StampError;
+    for e in [
+        StampError::Address,
+        StampError::Server("HTTP 500".into()),
+        StampError::Unreadable,
+        StampError::Refused("no".into()),
+        StampError::Another,
+        StampError::Bad(vec![crate::sigverify::Note::StampUsage]),
+        StampError::TooLarge,
+        StampError::Write("no".into()),
+    ] {
+        let text = failure_text(&Failure::Sign(e.into()));
+        assert!(text.ends_with(&t!("sign.stamp.without")), "{text}");
+    }
 }

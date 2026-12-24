@@ -3,7 +3,7 @@
 //! the signed file is a new one, which the window offers to open.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -20,12 +20,16 @@ use crate::pdf::edit::sign_rights::{Forbidden, SignRights};
 use crate::pdf::field_lock::Blocked;
 use crate::pdf::protocol::CancelToken;
 use crate::pdf::signature::{self, Content};
-use crate::signing::{self, CertEntry, Done, Failure};
+use crate::signing::{self, CertEntry, Control, Done, Failure};
 use crate::sigverify::State;
 
 #[path = "sign_form.rs"]
 mod form;
-use form::{certificate_list, place_ui, texts_ui};
+use form::{certificate_list, place_ui, texts_ui, time_stamp_ui};
+
+#[path = "sign_stamp.rs"]
+mod stamp;
+use stamp::{address_missing, stamp_done, stamp_failure};
 
 /// What the thread that fills the window finds out.
 struct Found {
@@ -75,7 +79,7 @@ enum Phase {
 enum Job {
     #[default]
     Idle,
-    Running(Receiver<Result<Done, Failure>>, Arc<AtomicBool>),
+    Running(Receiver<Result<Done, Failure>>, Arc<Control>),
     Done(Done),
 }
 
@@ -88,8 +92,8 @@ pub(in crate::app) struct Leftovers(Vec<Receiver<Result<Done, Failure>>>);
 impl Leftovers {
     /// Takes over the running job of a dialog that goes away.
     fn adopt(&mut self, job: Job) {
-        if let Job::Running(rx, cancel) = job {
-            cancel.store(true, Ordering::Relaxed);
+        if let Job::Running(rx, control) = job {
+            control.cancel.store(true, Ordering::Relaxed);
             self.0.push(rx);
         }
     }
@@ -254,6 +258,7 @@ fn failure_text(failure: &Failure) -> String {
             SignError::TooSmall { .. } => t!("sign.err.too_small"),
             SignError::Locked(why) => t!("sign.err.locked", why = blocked_text(why)),
             SignError::PageTree => t!("sign.err.page_tree"),
+            SignError::TimeStamp(e) => stamp_failure(e),
             SignError::Cancelled => String::new(),
             SignError::TooLarge => t!("sign.err.too_large"),
             SignError::Unreadable(e) | SignError::Write(e) | SignError::Signer(e) => {
@@ -383,8 +388,8 @@ impl App {
             }
             Request::Sign => self.start_signing(ctx),
             Request::Cancel => {
-                if let Job::Running(_, cancel) = &self.sign_dlg.job {
-                    cancel.store(true, Ordering::Relaxed);
+                if let Job::Running(_, control) = &self.sign_dlg.job {
+                    control.cancel.store(true, Ordering::Relaxed);
                 }
             }
             Request::Save => {
@@ -573,20 +578,23 @@ impl App {
             contact: settings.contact,
             picture: (visible && !settings.picture.is_empty()).then(|| settings.picture.into()),
             certify,
+            time_stamp: settings
+                .time_stamp
+                .then(|| settings.time_stamp_url.trim().to_owned()),
         };
         let engine = self.pdf.engine();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (stop, repaint) = (cancel.clone(), ctx.clone());
+        let control = Arc::new(Control::default());
+        let (shared, repaint) = (control.clone(), ctx.clone());
         let (tx, rx) = channel();
         let spawned = std::thread::Builder::new()
             .name("sign".into())
             .spawn(move || {
-                let _ = tx.send(signing::run(&engine, &request, &stop));
+                let _ = tx.send(signing::run(&engine, &request, &shared));
                 repaint.request_repaint();
             });
         self.sign_dlg.error = None;
         match spawned {
-            Ok(_) => self.sign_dlg.job = Job::Running(rx, cancel),
+            Ok(_) => self.sign_dlg.job = Job::Running(rx, control),
             Err(e) => self.sign_dlg.error = Some(t!("sign.err.other", error = e)),
         }
     }
@@ -677,6 +685,8 @@ fn sign_ui(
                 place_ui(ui, subject, found, settings, &mut field, &mut request);
                 ui.separator();
                 texts_ui(ui, found, settings, &mut request);
+                ui.separator();
+                time_stamp_ui(ui, settings);
             });
         });
     dlg.field = field;
@@ -692,6 +702,12 @@ fn sign_ui(
         let why = egui::RichText::new(why).color(ui.visuals().error_fg_color);
         ui.add(egui::Label::new(why).wrap());
     }
+    let no_address = address_missing(settings);
+    if no_address {
+        let why =
+            egui::RichText::new(t!("sign.stamp.no_address")).color(ui.visuals().error_fg_color);
+        ui.add(egui::Label::new(why).wrap());
+    }
     let chosen = found
         .certs
         .iter()
@@ -700,13 +716,19 @@ fn sign_ui(
     ui.horizontal(|ui| {
         if running {
             ui.spinner();
-            ui.label(t!("sign.working"));
+            let waiting =
+                matches!(&dlg.job, Job::Running(_, c) if c.waiting.load(Ordering::Relaxed));
+            ui.label(if waiting {
+                t!("sign.stamp.waiting")
+            } else {
+                t!("sign.working")
+            });
             if ui.button(t!("sign.cancel")).clicked() {
                 request = Some(Request::Cancel);
             }
             return;
         }
-        let ready = chosen && placed && refused.is_none() && !subject.unsaved;
+        let ready = chosen && placed && refused.is_none() && !no_address && !subject.unsaved;
         if ui
             .add_enabled(ready, egui::Button::new(t!("sign.sign")))
             .clicked()
@@ -731,6 +753,9 @@ fn done_ui(ui: &mut egui::Ui, done: &Done, request: &mut Option<Request>) {
     };
     ui.add(egui::Label::new(t!("sign.done", path = done.path.display())).wrap());
     ui.add(egui::Label::new(text).wrap());
+    if let Some(stamp) = &done.stamp {
+        ui.add(egui::Label::new(stamp_done(stamp)).wrap());
+    }
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         if ui.button(t!("sign.open")).clicked() {

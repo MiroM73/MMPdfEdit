@@ -1,7 +1,9 @@
-//! Minimal HTTPS GET for the update check (#42, taken from MMPdfEdit): WinHTTP through raw FFI on Windows, so the
+//! Minimal HTTPS GET for the update check (#42, taken from MMPdfEdit) and the POST to a time stamp server
+//! the user has entered (#173): WinHTTP through raw FFI on Windows, so the
 //! system proxy settings and certificate store are used and no TLS library is compiled in.
 //! Failures are typed ([`HttpError`]) and transient ones retried ([`retry`]).
-//! Redirects (GitHub release downloads go to another host) are followed by WinHTTP.
+//! Redirects of a GET (GitHub release downloads go to another host) are followed by WinHTTP, those of the
+//! POST are not: no other server than the entered one is contacted.
 
 // The pure helpers are only called by the Windows code (and tested on every platform).
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -16,7 +18,17 @@ pub fn get(
     accept: &str,
     progress: impl FnMut(u64, Option<u64>) -> bool,
 ) -> Result<Vec<u8>, HttpError> {
-    imp::get(url, accept, progress)
+    let (host, path) =
+        split_url(url).ok_or_else(|| HttpError::Other(format!("unsupported URL {url}")))?;
+    let call = Call {
+        secure: true,
+        host,
+        port: 443,
+        path,
+        headers: &format!("Accept: {accept}\r\n"),
+        body: None,
+    };
+    imp::send(&call, progress)
 }
 
 #[cfg(not(windows))]
@@ -26,6 +38,117 @@ pub fn get(
     _progress: impl FnMut(u64, Option<u64>) -> bool,
 ) -> Result<Vec<u8>, HttpError> {
     Err(HttpError::Other("not supported on this platform".into()))
+}
+
+/// The largest answer of a time stamp server that is read (real ones have about 6 KB).
+const MAX_TIME_STAMP: u64 = 1 << 20;
+
+/// Sends a time stamp request (RFC 3161, 3.4) and gives the body of the answer. For this purpose only:
+/// plain http is allowed because the answer is signed, and nothing but the request is sent (no
+/// cookies, no log-on to the server, no redirect to another one). The type the server gives its answer is
+/// not looked at; the caller checks what is in it. `going` is asked after every block, `false`
+/// ends the request.
+#[cfg(windows)]
+pub fn post_time_stamp(
+    url: &str,
+    request: &[u8],
+    going: impl Fn() -> bool,
+) -> Result<Vec<u8>, HttpError> {
+    let to =
+        time_stamp_url(url).ok_or_else(|| HttpError::Other(format!("unsupported URL {url}")))?;
+    let call = Call {
+        secure: to.secure,
+        host: to.host,
+        port: to.port,
+        path: &to.path,
+        headers: "Content-Type: application/timestamp-query\r\n\
+                  Accept: application/timestamp-reply\r\n",
+        body: Some(request),
+    };
+    let mut large = false;
+    let answer = imp::send(&call, |received, total| {
+        large = received.max(total.unwrap_or(0)) > MAX_TIME_STAMP;
+        !large && going()
+    });
+    if large {
+        return Err(HttpError::Other("the answer is too large".into()));
+    }
+    answer
+}
+
+/// The parts of the address of a time stamp server.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Address<'a> {
+    pub secure: bool,
+    pub host: &'a str,
+    pub port: u16,
+    /// With the query.
+    pub path: String,
+}
+
+/// Reads the address of a time stamp server: http or https, a host name or an IP address, perhaps a
+/// port, a path and a query. No user name (nothing but the request is sent) and no fragment.
+pub fn time_stamp_url(url: &str) -> Option<Address<'_>> {
+    // No spaces, no control characters, no letters that look like others.
+    if !url.bytes().all(|b| b.is_ascii_graphic()) || url.contains(['#', '\\']) {
+        return None;
+    }
+    let (scheme, rest) = url.split_once("://")?;
+    let secure = match scheme.to_ascii_lowercase().as_str() {
+        "https" => true,
+        "http" => false,
+        _ => return None,
+    };
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(end);
+    let path = if path.starts_with('/') {
+        path.to_owned()
+    } else {
+        format!("/{path}")
+    };
+    // An IPv6 address is in brackets and has colons of its own.
+    let host_end = match authority.strip_prefix('[') {
+        Some(rest) => rest.find(']')? + 2,
+        None => authority.find(':').unwrap_or(authority.len()),
+    };
+    let (host, port) = authority.split_at(host_end);
+    let good = match host.strip_prefix('[') {
+        Some(address) => address
+            .strip_suffix(']')?
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok(),
+        None => {
+            let part = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_');
+            host.bytes().all(part) && host.bytes().any(|b| b.is_ascii_alphanumeric())
+        }
+    };
+    let port = match port.strip_prefix(':') {
+        Some(digits) if digits.bytes().all(|b| b.is_ascii_digit()) => {
+            digits.parse().ok().filter(|&p| p != 0)?
+        }
+        Some(_) => return None,
+        None if !port.is_empty() => return None,
+        None if secure => 443,
+        None => 80,
+    };
+    good.then_some(Address {
+        secure,
+        host,
+        port,
+        path,
+    })
+}
+
+/// One request.
+struct Call<'a> {
+    secure: bool,
+    host: &'a str,
+    port: u16,
+    path: &'a str,
+    /// Each with its line end.
+    headers: &'a str,
+    /// `Some`: a POST with this body, else a GET.
+    body: Option<&'a [u8]>,
 }
 
 /// The usual WinHTTP errors (Windows has no text for them in its system message table).
@@ -177,7 +300,7 @@ pub fn split_url(url: &str) -> Option<(&str, &str)> {
 
 #[cfg(windows)]
 mod imp {
-    use super::HttpError;
+    use super::{Call, HttpError};
     use std::ffi::c_void;
 
     type Handle = *mut c_void;
@@ -191,6 +314,7 @@ mod imp {
             bypass: *const u16,
             flags: u32,
         ) -> Handle;
+        fn WinHttpSetOption(h: Handle, option: u32, buffer: *const c_void, len: u32) -> i32;
         fn WinHttpSetTimeouts(
             h: Handle,
             resolve: i32,
@@ -243,8 +367,15 @@ mod imp {
     const WINHTTP_ACCESS_TYPE_DEFAULT_PROXY: u32 = 0;
     const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: u32 = 4;
     const WINHTTP_FLAG_SECURE: u32 = 0x0080_0000;
+    const WINHTTP_OPTION_DISABLE_FEATURE: u32 = 63;
+    const WINHTTP_DISABLE_COOKIES: u32 = 1;
+    const WINHTTP_DISABLE_REDIRECTS: u32 = 2;
+    const WINHTTP_OPTION_AUTOLOGON_POLICY: u32 = 77;
+    const WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH: u32 = 2;
+    const WINHTTP_AUTOLOGON_SECURITY_LEVEL_PROXY_ONLY: u32 = 3;
     const WINHTTP_QUERY_STATUS_CODE: u32 = 19;
     const WINHTTP_QUERY_CONTENT_LENGTH: u32 = 5;
+    const ERROR_WINHTTP_CONNECTION_ERROR: u32 = 12030;
     const WINHTTP_QUERY_FLAG_NUMBER: u32 = 0x2000_0000;
     const WINHTTP_QUERY_FLAG_NUMBER64: u32 = 0x0800_0000;
     const WINHTTP_QUERY_CUSTOM: u32 = 65535;
@@ -308,16 +439,35 @@ mod imp {
         ok.then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).min(buf.len())]))
     }
 
-    pub fn get(
-        url: &str,
-        accept: &str,
+    /// Switches off everything that would send more than the request, or send it elsewhere: redirects,
+    /// cookies and the log-on with the account of the user (a proxy may still ask for that).
+    fn only_the_request(request: Handle) -> Result<(), HttpError> {
+        let set = |option: u32, value: u32| {
+            // SAFETY: both options take a DWORD, which lives for the call.
+            unsafe { WinHttpSetOption(request, option, (&raw const value).cast(), 4) != 0 }
+        };
+        let features = WINHTTP_DISABLE_COOKIES | WINHTTP_DISABLE_REDIRECTS;
+        let policy = WINHTTP_OPTION_AUTOLOGON_POLICY;
+        check(
+            set(WINHTTP_OPTION_DISABLE_FEATURE, features)
+                // (Older versions of Windows do not know the first one.)
+                && (set(policy, WINHTTP_AUTOLOGON_SECURITY_LEVEL_PROXY_ONLY)
+                    || set(policy, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH)),
+            "WinHttpSetOption",
+        )
+    }
+
+    pub fn send(
+        call: &Call,
         mut progress: impl FnMut(u64, Option<u64>) -> bool,
     ) -> Result<Vec<u8>, HttpError> {
-        let (host, path) = super::split_url(url)
-            .ok_or_else(|| HttpError::Other(format!("unsupported URL {url}")))?;
         let agent = wide(&format!("MMPdfEdit/{}", env!("CARGO_PKG_VERSION")));
-        let (host, path, verb) = (wide(host), wide(path), wide("GET"));
-        let headers = wide(&format!("Accept: {accept}\r\n"));
+        let verb = if call.body.is_some() { "POST" } else { "GET" };
+        let (host, path, verb) = (wide(call.host), wide(call.path), wide(verb));
+        let headers = wide(call.headers);
+        let body = call.body.unwrap_or_default();
+        let body_len = u32::try_from(body.len())
+            .map_err(|_| HttpError::Other("the request is too large".into()))?;
         // SAFETY: all strings are NUL-terminated and outlive the calls; handles are checked and
         // closed by the guards (request before connection before session).
         unsafe {
@@ -341,7 +491,7 @@ mod imp {
             let session = open(session, "WinHttpOpen")?;
             WinHttpSetTimeouts(session.0, 15_000, 15_000, 30_000, 30_000);
             let connect = open(
-                WinHttpConnect(session.0, host.as_ptr(), 443, 0),
+                WinHttpConnect(session.0, host.as_ptr(), call.port, 0),
                 "WinHttpConnect",
             )?;
             let request = open(
@@ -352,18 +502,25 @@ mod imp {
                     std::ptr::null(),
                     std::ptr::null(),
                     std::ptr::null(),
-                    WINHTTP_FLAG_SECURE,
+                    if call.secure { WINHTTP_FLAG_SECURE } else { 0 },
                 ),
                 "WinHttpOpenRequest",
             )?;
+            if call.body.is_some() {
+                only_the_request(request.0)?;
+            }
             check(
                 WinHttpSendRequest(
                     request.0,
                     headers.as_ptr(),
                     u32::MAX,
-                    std::ptr::null(),
-                    0,
-                    0,
+                    if body.is_empty() {
+                        std::ptr::null()
+                    } else {
+                        body.as_ptr().cast()
+                    },
+                    body_len,
+                    body_len,
                     0,
                 ) != 0,
                 "WinHttpSendRequest",
@@ -404,6 +561,9 @@ mod imp {
                 std::ptr::null_mut(),
             ) != 0)
                 .then_some(total);
+            if !progress(0, total) {
+                return Err(HttpError::Other("cancelled".into()));
+            }
 
             let mut body = Vec::with_capacity(total.unwrap_or(0).min(256 << 20) as usize);
             let mut buf = vec![0u8; 64 * 1024];
@@ -426,6 +586,13 @@ mod imp {
                     return Err(HttpError::Other("cancelled".into()));
                 }
             }
+            // (WinHTTP does not mind when the connection ends before the answer does.)
+            if total.is_some_and(|total| total != body.len() as u64) {
+                return Err(HttpError::Network {
+                    code: ERROR_WINHTTP_CONNECTION_ERROR,
+                    text: "the answer was cut off".into(),
+                });
+            }
             Ok(body)
         }
     }
@@ -444,6 +611,57 @@ mod tests {
         assert_eq!(split_url("https://example.com"), Some(("example.com", "/")));
         assert_eq!(split_url("http://example.com/x"), None);
         assert_eq!(split_url("https:///x"), None);
+    }
+
+    #[test]
+    fn addresses_of_time_stamp_servers() {
+        let read = |url| {
+            time_stamp_url(url).map(|a| (a.secure, a.host.to_owned(), a.port, a.path.clone()))
+        };
+        let is = |secure, host: &str, port, path: &str| {
+            Some((secure, host.to_owned(), port, path.to_owned()))
+        };
+        assert_eq!(read("http://tsa.test"), is(false, "tsa.test", 80, "/"));
+        assert_eq!(
+            read("HTTPS://tsa.test/a/b?c=d"),
+            is(true, "tsa.test", 443, "/a/b?c=d")
+        );
+        assert_eq!(read("http://tsa.test?x"), is(false, "tsa.test", 80, "/?x"));
+        assert_eq!(
+            read("http://127.0.0.1:8080/tsr"),
+            is(false, "127.0.0.1", 8080, "/tsr")
+        );
+        assert_eq!(read("https://[::1]:99"), is(true, "[::1]", 99, "/"));
+        for bad in [
+            "",
+            "tsa.test",
+            "http://",
+            "http:///x",
+            "http://:80",
+            "http://...",
+            "ftp://tsa.test",
+            "file:///c:/x",
+            "http://user@tsa.test/",
+            "http://user:secret@tsa.test/",
+            "http://tsa.test:0",
+            "http://tsa.test:",
+            "http://tsa.test:+80",
+            "http://tsa.test:65536",
+            "http://tsa.test:80:80",
+            "http://tsa.test/#x",
+            "http://tsa.test/a b",
+            " http://tsa.test/",
+            "http://tsa.test/\r\nHost: x",
+            "http://tsa.test\\@other",
+            "http://ts\u{430}.test/",
+            "http://[::1",
+            "http://[::1]x",
+            "http://[tsa]",
+        ] {
+            assert_eq!(read(bad), None, "{bad:?}");
+        }
+        // The update check stays with https and the standard port.
+        assert_eq!(split_url("http://tsa.test/"), None);
     }
 
     fn status(code: u32) -> HttpError {

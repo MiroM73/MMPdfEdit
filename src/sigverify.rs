@@ -22,6 +22,7 @@ use crate::pdf::signature::{
     pdf_date_to_unix,
 };
 use crate::pdf::signature_diff::{self, Between, Changes, Plain, Rules, Side, Table, Usage};
+use crate::timestamp::{self, TimeStamp};
 
 /// The state of one signature, from the best to the worst case of what is known.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,6 +193,25 @@ pub enum Note {
     RevocationNotChecked,
     /// The certificate has expired since; checked at the time the signer claims.
     ExpiredSince,
+    /// The certificate has expired since; it was valid at this time, which the time stamp proves.
+    ExpiredSinceStamped(i64),
+    /// The signer claims a time after the one of the time stamp.
+    ClaimedAfterStamp,
+    // Of a time stamp.
+    /// Something else than a time stamp, or one that is not exactly as the standard says.
+    NotATimeStamp,
+    /// The time stamp of a signature was made for another one.
+    StampOfAnother,
+    /// Several time stamps in one signature (or an empty place for one): none was looked at.
+    SeveralTimeStamps,
+    /// The digest algorithm of what was stamped is not accepted.
+    StampDigest(String),
+    /// The certificate is not one of a time stamp server.
+    StampUsage,
+    /// The certificate of the time stamp server is out of its time now.
+    StampExpired,
+    /// The time stated is outside the time of the certificate of the server.
+    StampOutsideCertificate,
     /// The file's structure was rebuilt; what is shown may differ from what other programs show.
     Damaged,
     /// The later revision could not be compared (reason).
@@ -215,8 +235,11 @@ pub struct Crypto {
     pub integrity: Integrity,
     pub trust: Trust,
     pub signer: Option<CertInfo>,
-    /// The signing time of the message (a claim of the signer).
+    /// The signing time of the message (a claim of the signer); for a document time stamp the time
+    /// the server states.
     pub signing_time: Option<i64>,
+    /// The time stamp in the signature.
+    pub stamp: Option<TimeStamp>,
     pub notes: Vec<Note>,
 }
 
@@ -227,6 +250,7 @@ impl Crypto {
             trust: Trust::Cannot,
             signer: None,
             signing_time: None,
+            stamp: None,
             notes: vec![note],
         }
     }
@@ -244,9 +268,22 @@ pub struct CryptoInput<'a> {
     pub claimed_time: Option<i64>,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
+impl CryptoInput<'_> {
+    /// The two signed parts of the file.
+    pub fn ranges(&self) -> [&[u8]; 2] {
+        let c = self.located.covered;
+        [&self.bytes[..c.gap_start], &self.bytes[c.gap_end..c.end]]
+    }
+}
+
 #[cfg(windows)]
-fn crypto(input: &CryptoInput) -> Crypto {
-    crate::sigverify_win::verify(input)
+pub(crate) fn crypto(input: &CryptoInput) -> Crypto {
+    if input.sub_filter == timestamp::SUB_FILTER {
+        crate::timestamp_win::verify_document(input)
+    } else {
+        crate::sigverify_win::verify(input)
+    }
 }
 
 #[cfg(not(windows))]
@@ -254,7 +291,7 @@ fn crypto(_: &CryptoInput) -> Crypto {
     Crypto::cannot(Note::NotWindows)
 }
 
-/// One signature in the report.
+/// One signature or document time stamp in the report.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SigReport {
     pub field: String,
@@ -276,11 +313,16 @@ pub struct SigReport {
     pub integrity: Integrity,
     /// Where the signed bytes end; `None` when the signature was not located in the file.
     pub signed_end: Option<usize>,
+    /// It is a document time stamp: `signer` is the server and `signing_time` the time it states. It
+    /// says nothing about who made the document.
+    pub document_stamp: bool,
     /// Reasons of a bad state first, then remarks.
     pub notes: Vec<Note>,
     pub signer: Option<CertInfo>,
     /// The signing time the signer claims (message first, then `/M`), seconds since 1970.
     pub signing_time: Option<i64>,
+    /// The time stamp in the signature.
+    pub stamp: Option<TimeStamp>,
     pub covers_whole_file: bool,
     pub bytes_after: usize,
     pub changes: Changes,
@@ -418,6 +460,8 @@ fn tighter(a: Option<u8>, b: Option<u8>) -> Option<u8> {
 fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
     // `/P` of the lock holds after this signature only, not for the others.
     let docmdp = tighter(tighter(entry.docmdp, ctx.doc_mdp), entry.lock.p);
+    let document_stamp = entry.sub_filter == timestamp::SUB_FILTER;
+    let claimed = entry.date.as_deref().and_then(pdf_date_to_unix);
     let mut report = SigReport {
         field: entry.field.clone(),
         field_id: entry.field_id,
@@ -433,9 +477,12 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
         state: State::NotSigned,
         integrity: Integrity::Cannot,
         signed_end: None,
+        document_stamp,
         notes: Vec::new(),
         signer: None,
-        signing_time: entry.date.as_deref().and_then(pdf_date_to_unix),
+        // (`/M` of a time stamp is written by anybody, its own time is in the token.)
+        signing_time: claimed.filter(|_| !document_stamp),
+        stamp: None,
         covers_whole_file: false,
         bytes_after: 0,
         changes: Changes::default(),
@@ -458,7 +505,7 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
             facts.shape = Shape::Unsupported;
             report.notes.push(Note::Unsupported(u.clone()));
         }
-        Content::Cms(located) if ctx.too_many => {
+        Content::Cms(located) | Content::TimeStamp(located) if ctx.too_many => {
             report.signed_end = Some(located.covered.end);
             report.covers_whole_file = located.covers_whole_file;
             report.bytes_after = located.bytes_after;
@@ -467,7 +514,7 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
                 .notes
                 .push(Note::System("too many signatures".into()));
         }
-        Content::Cms(located) => {
+        Content::Cms(located) | Content::TimeStamp(located) => {
             report.signed_end = Some(located.covered.end);
             report.covers_whole_file = located.covers_whole_file;
             report.bytes_after = located.bytes_after;
@@ -489,6 +536,7 @@ fn report_of(entry: &SigEntry, ctx: &mut Context) -> SigReport {
                 facts.integrity = answer.integrity;
                 facts.trust = answer.trust;
                 report.signer = answer.signer;
+                report.stamp = answer.stamp;
                 if answer.signing_time.is_some() {
                     report.signing_time = answer.signing_time;
                 }
@@ -667,159 +715,6 @@ fn later_changes(
         Later::NotAllowed
     };
     (later, changes, Vec::new())
-}
-
-// ---------------------------------------------------------------------------------------------
-// The certificate chain: what the status bits of the system mean. Pure, so it is tested here.
-
-/// The bits of `CERT_TRUST_STATUS::dwErrorStatus` (wincrypt.h).
-pub mod trust_bits {
-    pub const NOT_TIME_VALID: u32 = 0x1;
-    pub const NOT_TIME_NESTED: u32 = 0x2;
-    pub const REVOKED: u32 = 0x4;
-    pub const NOT_SIGNATURE_VALID: u32 = 0x8;
-    pub const NOT_VALID_FOR_USAGE: u32 = 0x10;
-    pub const UNTRUSTED_ROOT: u32 = 0x20;
-    pub const REVOCATION_STATUS_UNKNOWN: u32 = 0x40;
-    pub const CYCLIC: u32 = 0x80;
-    pub const INVALID_EXTENSION: u32 = 0x100;
-    pub const INVALID_POLICY_CONSTRAINTS: u32 = 0x200;
-    pub const INVALID_BASIC_CONSTRAINTS: u32 = 0x400;
-    pub const INVALID_NAME_CONSTRAINTS: u32 = 0x800;
-    pub const HAS_NOT_SUPPORTED_NAME_CONSTRAINT: u32 = 0x1000;
-    pub const HAS_NOT_DEFINED_NAME_CONSTRAINT: u32 = 0x2000;
-    pub const HAS_NOT_PERMITTED_NAME_CONSTRAINT: u32 = 0x4000;
-    pub const HAS_EXCLUDED_NAME_CONSTRAINT: u32 = 0x8000;
-    pub const PARTIAL_CHAIN: u32 = 0x10000;
-    pub const CTL_NOT_TIME_VALID: u32 = 0x20000;
-    pub const CTL_NOT_SIGNATURE_VALID: u32 = 0x40000;
-    pub const CTL_NOT_VALID_FOR_USAGE: u32 = 0x80000;
-    pub const HAS_WEAK_SIGNATURE: u32 = 0x100000;
-    pub const OFFLINE_REVOCATION: u32 = 0x100_0000;
-    pub const NO_ISSUANCE_CHAIN_POLICY: u32 = 0x200_0000;
-    pub const EXPLICIT_DISTRUST: u32 = 0x400_0000;
-    pub const NOT_SUPPORTED_CRITICAL_EXT: u32 = 0x800_0000;
-
-    /// The bits that make a chain not trusted whatever else is true.
-    pub const NOT_TRUSTED: u32 = NOT_TIME_NESTED
-        | NOT_SIGNATURE_VALID
-        | NOT_VALID_FOR_USAGE
-        | CYCLIC
-        | INVALID_EXTENSION
-        | INVALID_POLICY_CONSTRAINTS
-        | INVALID_BASIC_CONSTRAINTS
-        | INVALID_NAME_CONSTRAINTS
-        | HAS_NOT_SUPPORTED_NAME_CONSTRAINT
-        | HAS_NOT_DEFINED_NAME_CONSTRAINT
-        | HAS_NOT_PERMITTED_NAME_CONSTRAINT
-        | HAS_EXCLUDED_NAME_CONSTRAINT
-        | CTL_NOT_TIME_VALID
-        | CTL_NOT_SIGNATURE_VALID
-        | CTL_NOT_VALID_FOR_USAGE
-        | HAS_WEAK_SIGNATURE
-        | NO_ISSUANCE_CHAIN_POLICY
-        | EXPLICIT_DISTRUST
-        | NOT_SUPPORTED_CRITICAL_EXT;
-    /// Remarks only.
-    pub const REVOCATION_UNKNOWN: u32 = REVOCATION_STATUS_UNKNOWN | OFFLINE_REVOCATION;
-    /// Every bit this program knows; any other bit is "not trusted".
-    pub const KNOWN: u32 = NOT_TIME_VALID
-        | REVOKED
-        | UNTRUSTED_ROOT
-        | PARTIAL_CHAIN
-        | NOT_TRUSTED
-        | REVOCATION_UNKNOWN;
-}
-
-/// What the status of a chain means.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ChainVerdict {
-    pub trust: Trust,
-    pub notes: Vec<Note>,
-}
-
-/// The meaning of one error status. `time_invalid` is returned apart: it needs the second look at
-/// the time of signing.
-fn judge(status: u32) -> (ChainVerdict, bool) {
-    use trust_bits::*;
-    let mut notes = Vec::new();
-    let mut trust = Trust::Trusted;
-    let mut worsen = |to: Trust, note: Option<Note>, trust: &mut Trust| {
-        let rank = |t: Trust| match t {
-            Trust::Trusted => 0,
-            Trust::Qualified => 1,
-            Trust::UnknownSigner => 2,
-            Trust::NotTrusted => 3,
-            _ => 4,
-        };
-        if rank(to) > rank(*trust) {
-            *trust = to;
-        }
-        notes.extend(note);
-    };
-    if status & REVOKED != 0 {
-        worsen(Trust::Revoked, Some(Note::Revoked), &mut trust);
-    }
-    if status & EXPLICIT_DISTRUST != 0 {
-        worsen(Trust::NotTrusted, Some(Note::ExplicitDistrust), &mut trust);
-    }
-    if status & NOT_VALID_FOR_USAGE != 0 {
-        worsen(Trust::NotTrusted, Some(Note::KeyUsage), &mut trust);
-    }
-    let other = status & (NOT_TRUSTED & !EXPLICIT_DISTRUST & !NOT_VALID_FOR_USAGE);
-    let unknown = status & !KNOWN;
-    if other | unknown != 0 {
-        worsen(
-            Trust::NotTrusted,
-            Some(Note::NotTrusted(format!("0x{:08X}", other | unknown))),
-            &mut trust,
-        );
-    }
-    if status & UNTRUSTED_ROOT != 0 {
-        worsen(Trust::UnknownSigner, Some(Note::UntrustedRoot), &mut trust);
-    }
-    if status & PARTIAL_CHAIN != 0 {
-        worsen(Trust::UnknownSigner, Some(Note::PartialChain), &mut trust);
-    }
-    if status & REVOCATION_UNKNOWN != 0 {
-        notes.push(Note::RevocationNotChecked);
-    }
-    (ChainVerdict { trust, notes }, status & NOT_TIME_VALID != 0)
-}
-
-/// The verdict for a chain built at the time of the check (`now`); when a certificate of it is
-/// out of its time, `at_signing` builds the chain again at the time the signer claims and gives
-/// its status (`None`: there is no such time). The claimed time can excuse nothing but the time:
-/// every other error of the chain of now counts too (a revocation would disappear at a time before
-/// it), and the result is at best [`Trust::Qualified`], because the signer chooses the claim.
-pub fn judge_chain(now: u32, at_signing: impl FnOnce() -> Option<u32>) -> ChainVerdict {
-    let (verdict, time_invalid) = judge(now);
-    if !time_invalid {
-        return verdict;
-    }
-    let not_valid = |mut v: ChainVerdict| {
-        v.trust = if v.trust == Trust::Revoked {
-            Trust::Revoked
-        } else {
-            Trust::NotTrusted
-        };
-        v.notes.push(Note::NotValidAtSigning);
-        v
-    };
-    match at_signing() {
-        None => not_valid(verdict),
-        Some(status) => {
-            let (mut earlier, still_invalid) = judge(status | (now & !trust_bits::NOT_TIME_VALID));
-            if still_invalid {
-                return not_valid(earlier);
-            }
-            if earlier.trust == Trust::Trusted {
-                earlier.trust = Trust::Qualified;
-            }
-            earlier.notes.push(Note::ExpiredSince);
-            earlier
-        }
-    }
 }
 
 /// Whether a certificate with these extended key usages may sign documents: no restriction, any

@@ -2,7 +2,7 @@
 
 [← Back to README](../README.md)
 
-*Protect → Signatures…* lists the digital signatures of the active document and checks them (issue #109). A document
+*Protect → Signatures…* lists the digital signatures and time stamps of the active document and checks them (issue #109). A document
 with at least one signature that holds a value shows *Signed* in the status bar (empty signature fields do not count); a
 click opens the same window, which also lists empty fields as *Not signed*. *Signed* only says that there is
 a signature: nothing is verified when a file is opened.
@@ -10,12 +10,12 @@ a signature: nothing is verified when a file is opened.
 | Result | Meaning |
 |--------|---------|
 | **Valid** | intact, covers the **whole file**, and Windows trusts the certificate of the signer |
-| **Intact, with reservations** | the same, but the certificate has expired since (the signing time is only claimed by the signer), the signature uses SHA-1, or it does not say for certain which certificate it was made with (below) |
+| **Intact, with reservations** | the same, but the certificate has expired since and no [time stamp](#time-stamps) proves the signing time, which is then only claimed by the signer, the signature uses SHA-1, or it does not say for certain which certificate it was made with (below) |
 | **Intact, but the file was extended later** | the signed part is intact, something was added after it. The signature does not cover the addition, which can change what the pages show. The window lists what it found; the list may be incomplete |
 | **Unknown signer** | intact, but Windows does not trust the certificate (self-signed, unknown issuer, not meant for signing documents) |
 | **Modified after signing** | the signed bytes were changed |
 | **Invalid** | damaged, made wrongly, or the certificate was revoked |
-| **Not verified / Cannot be verified** | a kind of signature the program does not check (document time stamps, old formats, several signers), or a system without the Windows functions (Linux) |
+| **Not verified / Cannot be verified** | a kind of signature the program does not check (old formats, several signers), or a system without the Windows functions (Linux) |
 
 - With two signatures the first one is always *extended later*: the second one was added after it.
 - The check reads the file **on disk** (unsaved changes are not part of it) and **never uses the network**. Whether a
@@ -36,7 +36,35 @@ a signature: nothing is verified when a file is opened.
   field chosen. A field that cannot be signed is said so there. The button is off when the checked file is no longer
   the open one.
 - **Open Signed Version** shows what a signature covers (below).
-- Open parts of the check are in #173.
+
+## Time stamps
+
+A time stamp (RFC 3161, issue #173) is a statement of a server that certain data existed at a certain time. The program
+knows both kinds in a PDF. Checking them never uses the network either.
+
+**The time stamp of a signature** is shown in the line *Time stamp* of its block: the time, the name of the server, and the
+remarks.
+
+- It proves the time when it was made for this very signature (SHA-256, SHA-384 or SHA-512), is itself signed correctly and
+  names its certificate, and when that certificate is meant for time stamps (*Time Stamping* among its uses; "any use" is
+  not enough), was valid at the stated time, and is trusted by Windows **now**, without a reservation.
+- What it changes: a signature whose certificate has **expired since** stays *Valid* when the certificate was valid at the
+  proven time. Every other fault counts as before: a revoked certificate stays revoked, an unknown signer unknown.
+- It never makes a signature worse. The time stamp is in a part of the signature that is not signed, so anybody could put
+  one there. One that is damaged, was made for something else, has an expired certificate or comes from a server Windows
+  does not trust is a remark, and the signature is judged as if it had none. So is more than one time stamp: none is checked.
+- When the signer claims a time more than five minutes after the time stamp, the remarks say so.
+
+**A document time stamp** (`/SubFilter /ETSI.RFC3161`) is an entry of its own, in the place of a signature. It says that the
+file existed at the stated time and **nothing about who made it**: anybody can have any file stamped. The window therefore
+shows no name, reason or location written beside it. *Document time stamp, valid* means that it covers the whole file, fits
+it, and that the server is trusted as above; the other results correspond to those of signatures. *Open Signed Version*
+shows the document as it was stamped.
+
+What is not done: a document time stamp does not improve the result of the signatures before it (no long-term validation,
+PAdES B-LT / B-LTA). A time stamp whose own certificate has expired proves nothing any more. Whether the certificate of the server
+or of the signer was revoked is known only when Windows or the file has the information; otherwise the remarks say so, and
+the result can still be *Valid*.
 
 ## The signed version
 
@@ -157,7 +185,7 @@ store (*Personal*). A smart card or token works too: Windows asks for its PIN, t
    verifier; if the check fails, nothing is written.
 
 - The signature is PAdES baseline B-B (`ETSI.CAdES.detached`, SHA-256). The signing time is the clock of your computer;
-  trusted time stamps are not added.
+  a time stamp proves it to others (below).
 - The document has to be saved first, and the file on disk has to be the one that is open.
 - Damaged files, documents certified with *no changes allowed* and signature fields that
   prescribe how they are to be signed (`/SV`) or are read-only are refused. So are files whose pages programs would count
@@ -177,6 +205,25 @@ store (*Personal*). A smart card or token works too: Windows asks for its PIN, t
 - *Cancel* (or closing the window, switching to another tab, choosing the command again) asks the signing to stop. A
   signing that is past its last check finishes anyway; the program then says in the status line that the signed file was
   written after all, with its path (issue #189). A cancelled or failed signing writes nothing and says nothing.
+
+## Signing with a time stamp
+
+Tick **Add a time stamp from a server** and enter the address of a time stamp server (RFC 3161) that you or your
+organisation have chosen (issue #173, Windows only). The signature is then PAdES baseline B-T.
+
+- The program knows no server and suggests none. **Nothing is contacted** unless the time stamp is ticked and an address
+  is entered. The address starts with `http://` or `https://`, a port is possible, a user name or password is not.
+  Plain `http://` is usual here: the answer is signed, and it is checked.
+- What is sent: the SHA-256 digest of the signature value, a random number, and the name and version of the program in the
+  header of the request. Nothing of the document. The proxy settings of Windows are used; a server that asks for a log-on or
+  sends the program elsewhere is refused.
+- Windows asks for the PIN first and only once; then the window says *Waiting for the time stamp server…*. *Cancel* works
+  there too.
+- The answer has to belong to this request and this signature and pass the same check as above. When Windows does not
+  trust the server, the time stamp is added all the same and the window says that it proves nothing on this computer.
+- When the server cannot be reached, refuses or answers wrongly, **nothing is written** and the window says why. To sign
+  without a time stamp, untick it; the program never leaves it out by itself.
+- The tick and the address are remembered on this computer, but are not part of exported settings.
 
 ## Signing an encrypted document
 

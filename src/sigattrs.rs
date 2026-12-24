@@ -15,7 +15,7 @@ use sha2::{Digest, Sha224, Sha256, Sha384, Sha512};
 use crate::der::{self, INTEGER, OCTET_STRING, OID, Reader, SEQUENCE, SET, oid_text, single};
 use crate::sigverify::{Note, digest_name};
 
-const ID_DATA: &str = "1.2.840.113549.1.7.1";
+pub const ID_DATA: &str = "1.2.840.113549.1.7.1";
 const CONTENT_TYPE: &str = "1.2.840.113549.1.9.3";
 const MESSAGE_DIGEST: &str = "1.2.840.113549.1.9.4";
 const SIGNING_CERTIFICATE: &str = "1.2.840.113549.1.9.16.2.12";
@@ -60,6 +60,16 @@ pub struct Faults {
     pub rest: bool,
 }
 
+impl Faults {
+    pub fn notes(&self) -> Vec<Note> {
+        let both = [
+            (self.issuer_serial, Note::IssuerSerial),
+            (self.rest, Note::SigningCertificateRest),
+        ];
+        both.into_iter().filter(|f| f.0).map(|f| f.1).collect()
+    }
+}
+
 /// The attribute `oid`: `None` when there is none, `Some(None)` when it is there more than once or
 /// does not have exactly one value. RFC 5652 (11.1, 11.2) and RFC 5035 (3, 5) forbid both.
 fn only_value<'a>(attrs: &[Attr<'a>], oid: &str) -> Option<Option<&'a [u8]>> {
@@ -72,19 +82,19 @@ fn only_value<'a>(attrs: &[Attr<'a>], oid: &str) -> Option<Option<&'a [u8]>> {
 }
 
 /// What makes the message itself wrong, whoever signed it. `content_type` is the type of the signed
-/// content in the message (`eContentType`).
+/// content in the message (`eContentType`), `expected` the one this kind of message must have.
 ///
-/// It is id-data for every kind of signature checked here: ISO 32000-2, 12.8.3.3.1 (the SHA-1 of
-/// `adbe.pkcs7.sha1` is put into content "of type Data") and ETSI EN 319 142-1, 6.3 c) (the
-/// attribute "shall have value id-data"). Something else was signed for another purpose, such
-/// as a time stamp. Without any signed attribute (allowed by RFC 5652 for id-data) there is nothing
-/// more to ask.
-pub fn message_fault(attrs: &[Attr], content_type: &str) -> Option<Note> {
-    if content_type != ID_DATA {
+/// For a time stamp that is its own type (RFC 3161, 2.4.2), for every kind of signature checked here
+/// id-data: ISO 32000-2, 12.8.3.3.1 (the SHA-1 of `adbe.pkcs7.sha1` is put into content "of type Data")
+/// and ETSI EN 319 142-1, 6.3 c) (the attribute "shall have value id-data"). Something else was signed
+/// for another purpose. Without any signed attribute (allowed by RFC 5652 for id-data only) there is
+/// nothing more to ask.
+pub fn message_fault(attrs: &[Attr], content_type: &str, expected: &str) -> Option<Note> {
+    if content_type != expected {
         return Some(Note::ContentType);
     }
     if attrs.is_empty() {
-        return None;
+        return (expected != ID_DATA).then_some(Note::ContentType);
     }
     let named = only_value(attrs, CONTENT_TYPE)
         .flatten()
@@ -93,13 +103,15 @@ pub fn message_fault(attrs: &[Attr], content_type: &str) -> Option<Note> {
         return Some(Note::ContentType);
     }
     // The system compares the value; which one of two it takes is not for a file to choose.
-    let digest = only_value(attrs, MESSAGE_DIGEST)
-        .flatten()
-        .and_then(|v| single(v, OCTET_STRING));
-    if digest.is_none_or(<[u8]>::is_empty) {
+    if message_digest(attrs).is_none_or(<[u8]>::is_empty) {
         return Some(Note::DigestAttribute);
     }
     None
+}
+
+/// The digest the signer signed: the only value of the only message digest attribute.
+pub fn message_digest<'a>(attrs: &[Attr<'a>]) -> Option<&'a [u8]> {
+    single(only_value(attrs, MESSAGE_DIGEST)??, OCTET_STRING)
 }
 
 /// Whether the signing certificate attributes name `cert`. When both versions are there, both must.

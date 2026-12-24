@@ -17,8 +17,9 @@ use crate::crypt32::{
     get_param, last_error, pieces, update,
 };
 use crate::pdf::edit::sign::{SignError, Signer};
+use crate::sigchain::judge_chain;
 use crate::signing::CertEntry;
-use crate::sigverify::{Trust, judge_chain};
+use crate::sigverify::Trust;
 use crate::sigverify_win::{build_chain, chain_status, fit_to_sign, name_of};
 
 /// `szOID_NIST_sha256`.
@@ -214,7 +215,7 @@ fn on_smart_card(cert: &Cert) -> bool {
 fn entry(cert: &Cert, store: &Store) -> Option<CertEntry> {
     let info = cert.info();
     let trusted = chain_status(null_mut(), cert, store, None)
-        .is_ok_and(|s| judge_chain(s, || None).trust == Trust::Trusted);
+        .is_ok_and(|s| judge_chain(s, || None, || None).trust == Trust::Trusted);
     Some(CertEntry {
         thumbprint: thumbprint(cert)?,
         subject: name_of(cert, 0),
@@ -278,7 +279,7 @@ fn der_of(cert: *const CertContext) -> Vec<u8> {
 /// The signer certificate and its chain (without the root) as DER.
 fn chain_of(cert: &Cert, store: &Store) -> Vec<Vec<u8>> {
     let only_signer = vec![der_of(cert.0)];
-    let Ok(chain) = build_chain(null_mut(), cert, store, None) else {
+    let Ok(chain) = build_chain(null_mut(), cert, store, None, None) else {
         return only_signer;
     };
     // SAFETY: the structures of the chain live until its guard frees it; the counts bound the

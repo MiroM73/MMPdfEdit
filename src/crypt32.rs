@@ -1,5 +1,6 @@
 //! `crypt32` (and the hashing of `advapi32`) declared by hand, as the rest of the project does with
-//! Win32: what the verifier (`sigverify_win`) and the signer (`sign_win`) share. Every handle is
+//! Win32: what the verifier (`cms_win`, `sigverify_win`, `timestamp_win`) and the signer (`sign_win`,
+//! `stamping_win`) share. Every handle is
 //! held by a guard that releases it.
 
 use std::ffi::{CStr, c_void};
@@ -14,6 +15,8 @@ pub(crate) const CMSG_INNER_CONTENT_TYPE_PARAM: u32 = 4;
 pub(crate) const CMSG_SIGNER_COUNT_PARAM: u32 = 5;
 pub(crate) const CMSG_SIGNER_INFO_PARAM: u32 = 6;
 pub(crate) const CMSG_SIGNER_CERT_ID_PARAM: u32 = 38;
+pub(crate) const CMSG_ENCODED_MESSAGE: u32 = 29;
+pub(crate) const CMSG_CTRL_ADD_SIGNER_UNAUTH_ATTR: u32 = 8;
 pub(crate) const CMSG_CTRL_VERIFY_SIGNATURE_EX: u32 = 19;
 pub(crate) const CMSG_VERIFY_SIGNER_CERT: u32 = 2;
 pub(crate) const CERT_STORE_PROV_MSG: usize = 1;
@@ -139,6 +142,15 @@ pub(crate) struct VerifyPara {
     pub(crate) signer_index: u32,
     pub(crate) signer_type: u32,
     pub(crate) signer: *const c_void,
+}
+
+/// `CMSG_CTRL_ADD_SIGNER_UNAUTH_ATTR_PARA`.
+#[repr(C)]
+pub(crate) struct AddAttributePara {
+    pub(crate) size: u32,
+    pub(crate) signer_index: u32,
+    /// The attribute in DER.
+    pub(crate) attribute: Blob,
 }
 
 /// `CTL_USAGE` / `CERT_ENHKEY_USAGE`.
@@ -328,6 +340,14 @@ impl Drop for Cert {
 }
 
 pub(crate) struct Chain(pub(crate) *const ChainContext);
+
+impl Chain {
+    /// The error bits of its trust status.
+    pub(crate) fn error(&self) -> u32 {
+        // SAFETY: a chain context starts with `size` and the trust status; the guard keeps it.
+        unsafe { (*self.0).trust.error }
+    }
+}
 
 impl Drop for Chain {
     fn drop(&mut self) {

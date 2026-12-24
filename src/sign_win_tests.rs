@@ -153,13 +153,13 @@ impl WinSigner {
         der_of(self.cert.0)
     }
 
-    /// Signs a SHA-256 digest: PKCS #1 for RSA, `r` and `s` one after the other for ECDSA.
-    pub(crate) fn sign_digest(&self, digest: &[u8; 32], kind: Kind) -> Vec<u8> {
+    /// Signs a SHA-256 (or SHA-1) digest: PKCS #1 for RSA, `r` and `s` one after the other for ECDSA.
+    pub(crate) fn sign_digest(&self, digest: &[u8], kind: Kind) -> Vec<u8> {
         #[repr(C)]
         struct Pkcs1 {
             algorithm: *const u16,
         }
-        let algorithm = wide("SHA256");
+        let algorithm = wide(if digest.len() == 20 { "SHA1" } else { "SHA256" });
         let pkcs1 = Pkcs1 {
             algorithm: algorithm.as_ptr(),
         };
@@ -175,7 +175,7 @@ impl WinSigner {
                 self.key.handle,
                 padding,
                 digest.as_ptr(),
-                32,
+                digest.len() as u32,
                 out.as_mut_ptr(),
                 out.len() as u32,
                 &mut len,

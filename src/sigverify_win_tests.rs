@@ -53,7 +53,7 @@ pub(super) fn engine() -> *mut c_void {
     ENGINE.with(Cell::get)
 }
 
-/// While alive, verification on this thread trusts exactly the given root certificate.
+/// While alive, verification on this thread trusts exactly the given root certificates.
 pub(crate) struct TrustedRoot {
     store: *mut c_void,
     engine: *mut c_void,
@@ -61,21 +61,27 @@ pub(crate) struct TrustedRoot {
 
 impl TrustedRoot {
     pub(crate) fn new(der: &[u8]) -> Self {
+        Self::of(&[der])
+    }
+
+    pub(crate) fn of(roots: &[&[u8]]) -> Self {
         // SAFETY: a memory store (provider 2) that only this guard owns.
         let store = unsafe { CertOpenStore(2 as *const c_void, 0, 0, 0, null()) };
         assert!(!store.is_null());
-        // SAFETY: the certificate bytes are valid for the call (4 = always add).
-        let ok = unsafe {
-            CertAddEncodedCertificateToStore(
-                store,
-                1,
-                der.as_ptr(),
-                der.len() as u32,
-                4,
-                null_mut(),
-            )
-        };
-        assert_ne!(ok, 0, "the certificate was not added");
+        for der in roots {
+            // SAFETY: the certificate bytes are valid for the call (4 = always add).
+            let ok = unsafe {
+                CertAddEncodedCertificateToStore(
+                    store,
+                    1,
+                    der.as_ptr(),
+                    der.len() as u32,
+                    4,
+                    null_mut(),
+                )
+            };
+            assert_ne!(ok, 0, "the certificate was not added");
+        }
         let config = EngineConfig {
             size: size_of::<EngineConfig>() as u32,
             restricted_root: null_mut(),

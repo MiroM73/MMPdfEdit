@@ -21,6 +21,8 @@ fn changed() -> Config {
     c.print_printer = "HP".into();
     c.scan_device = "WIA".into();
     c.sign.thumbprint = "ABCDEF".into();
+    c.sign.time_stamp = true;
+    c.sign.time_stamp_url = "http://tsa.test/".into();
     c.sign.reason = "approved".into();
     c.sign.picture = "C:\\sig.png".into();
     c
@@ -33,6 +35,8 @@ fn without_machine_data(mut c: Config, cur: &Config) -> Config {
     c.print_printer = cur.print_printer.clone();
     c.scan_device = cur.scan_device.clone();
     c.sign.thumbprint = cur.sign.thumbprint.clone();
+    c.sign.time_stamp = cur.sign.time_stamp;
+    c.sign.time_stamp_url = cur.sign.time_stamp_url.clone();
     c
 }
 
@@ -53,6 +57,7 @@ fn export_then_import_gives_the_same_settings_except_the_machine_ones() {
     assert_eq!(c.print_printer, "");
     assert_eq!(c.scan_device, "");
     assert_eq!(c.sign.thumbprint, "");
+    assert!(!c.sign.time_stamp && c.sign.time_stamp_url.is_empty());
     assert_eq!(c.preferences_window, target.preferences_window);
     // Not exported without the checkbox.
     assert!(c.recent_files.is_empty());
@@ -151,13 +156,13 @@ fn missing_fields_keep_the_current_value() {
 fn a_file_cannot_set_what_never_travels() {
     let text = json!({"program": "MMPdfEdit", "kind": "settings", "settings": {
         "update_skipped": "1.0", "preferences_window": {"pos": [5.0, 5.0]},
-        "sign": {"thumbprint": "EVIL"}, "theme": "dark"
+        "sign": {"thumbprint": "EVIL", "time_stamp": true, "time_stamp_url": "http://evil.test/"}, "theme": "dark"
     }})
     .to_string();
     let got = import(&text, &Config::default()).unwrap();
     assert_eq!(got.config.update_skipped, "");
     assert_eq!(got.config.preferences_window.pos, None);
-    assert_eq!(got.config.sign.thumbprint, "");
+    assert_eq!(got.config.sign, Default::default());
     assert_eq!(got.skipped, 0);
 }
 

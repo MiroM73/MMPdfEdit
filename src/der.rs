@@ -1,10 +1,14 @@
 //! A small reader of strict DER (X.690): bounds-checked, without recursion, for the few structures the
-//! program reads itself (the signed attributes of a signature, #173). Whatever is not DER is
+//! program reads itself (the signed attributes of a signature and time stamps, #173). Whatever is not DER is
 //! `None`: an indefinite or needlessly long length, a tag of more than one byte, bytes left over.
 
+pub const BOOLEAN: u8 = 0x01;
 pub const INTEGER: u8 = 0x02;
+pub const BIT_STRING: u8 = 0x03;
 pub const OCTET_STRING: u8 = 0x04;
 pub const OID: u8 = 0x06;
+pub const UTF8_STRING: u8 = 0x0C;
+pub const GENERALIZED_TIME: u8 = 0x18;
 pub const SEQUENCE: u8 = 0x30;
 pub const SET: u8 = 0x31;
 
@@ -66,6 +70,21 @@ impl<'a> Reader<'a> {
         Some(Element { tag, body })
     }
 
+    /// The next element, which must have this tag, with its header: the bytes as they are.
+    pub fn raw(&mut self, tag: u8) -> Option<&'a [u8]> {
+        let before = self.rest;
+        self.take(tag)?;
+        Some(&before[..before.len() - self.rest.len()])
+    }
+
+    /// The content of the next element when it has this tag; `Some(None)` for another tag or the end.
+    pub fn optional(&mut self, tag: u8) -> Option<Option<&'a [u8]>> {
+        if self.peek() != Some(tag) {
+            return Some(None);
+        }
+        self.take(tag).map(Some)
+    }
+
     /// The content of the next element, which must have this tag.
     pub fn take(&mut self, tag: u8) -> Option<&'a [u8]> {
         let element = self.element()?;
@@ -78,6 +97,25 @@ pub fn single(data: &[u8], tag: u8) -> Option<&[u8]> {
     let mut reader = Reader::new(data);
     let body = reader.take(tag)?;
     reader.is_empty().then_some(body)
+}
+
+/// The content of an integer, when it is written as DER asks: no needless leading byte.
+pub fn integer(body: &[u8]) -> Option<&[u8]> {
+    match body {
+        [] => None,
+        [0, second, ..] if *second < 0x80 => None,
+        [0xFF, second, ..] if *second >= 0x80 => None,
+        _ => Some(body),
+    }
+}
+
+/// A small integer that is not negative.
+pub fn small(body: &[u8]) -> Option<u32> {
+    let body = integer(body)?;
+    if body[0] >= 0x80 || body.len() > 4 {
+        return None;
+    }
+    Some(body.iter().fold(0, |n, &b| n << 8 | u32::from(b)))
 }
 
 /// The content of an object identifier in dotted form.
@@ -110,25 +148,26 @@ pub fn oid_text(body: &[u8]) -> Option<String> {
     Some(out)
 }
 
+/// Writes one element with the content put together from `parts`.
+pub fn tlv(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
+    let body = parts.concat();
+    let mut out = vec![tag];
+    if body.len() < 0x80 {
+        out.push(body.len() as u8);
+    } else {
+        let bytes = (body.len() as u32).to_be_bytes();
+        let skip = bytes.iter().take_while(|&&b| b == 0).count();
+        out.push(0x80 | (4 - skip) as u8);
+        out.extend_from_slice(&bytes[skip..]);
+    }
+    out.extend_from_slice(&body);
+    out
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
+    pub(crate) use super::tlv;
     use super::*;
-
-    /// Writes one element with the content put together from `parts`.
-    pub(crate) fn tlv(tag: u8, parts: &[&[u8]]) -> Vec<u8> {
-        let body = parts.concat();
-        let mut out = vec![tag];
-        if body.len() < 0x80 {
-            out.push(body.len() as u8);
-        } else {
-            let bytes = (body.len() as u32).to_be_bytes();
-            let skip = bytes.iter().take_while(|&&b| b == 0).count();
-            out.push(0x80 | (4 - skip) as u8);
-            out.extend_from_slice(&bytes[skip..]);
-        }
-        out.extend_from_slice(&body);
-        out
-    }
 
     /// Writes an object identifier.
     pub(crate) fn oid(text: &str) -> Vec<u8> {
@@ -153,6 +192,31 @@ pub(crate) mod tests {
             assert_eq!(single(&data, OCTET_STRING).map(<[u8]>::len), Some(len));
             assert_eq!(single(&data, SEQUENCE), None);
         }
+    }
+
+    #[test]
+    fn integers_have_the_shortest_form() {
+        for good in [&[0u8][..], &[0x7F], &[0, 0x80], &[0xFF], &[0xFF, 0x7F]] {
+            assert_eq!(integer(good), Some(good));
+        }
+        for bad in [&[][..], &[0, 0], &[0, 0x7F], &[0xFF, 0x80], &[0xFF, 0xFF]] {
+            assert_eq!(integer(bad), None);
+        }
+        assert_eq!(small(&[0x01, 0x02]), Some(258));
+        assert_eq!(small(&[0x80]), None);
+        assert_eq!(small(&[0, 0x80]), Some(128));
+        assert_eq!(small(&[1, 0, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn the_bytes_of_an_element_are_given_as_they_are() {
+        let data = [tlv(SEQUENCE, &[&[5, 0]]), tlv(INTEGER, &[&[3]])].concat();
+        let mut reader = Reader::new(&data);
+        assert_eq!(reader.optional(INTEGER), Some(None));
+        assert_eq!(reader.raw(SEQUENCE), Some(&data[..4]));
+        assert_eq!(reader.optional(INTEGER), Some(Some(&[3u8][..])));
+        assert_eq!(reader.optional(INTEGER), Some(None));
+        assert_eq!(Reader::new(&[0x30, 5, 0]).raw(SEQUENCE), None);
     }
 
     #[test]
