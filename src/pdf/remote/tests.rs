@@ -3,12 +3,57 @@
 
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::thread::JoinHandle;
 use std::time::Instant;
 
 use super::*;
 use crate::pdf::backend::Backend;
 use crate::pdf::service::{CancelToken, PdfService, Priority, Response};
 use crate::pdf::{PageSize, PdfBackend, Tile, edit};
+
+/// How long anything is waited for: a fault of the tested mechanism fails the test and says which
+/// wait it was, instead of hanging the run. Generous, as processes are started and tests run in
+/// parallel.
+const LIMIT: Duration = Duration::from_secs(30);
+
+/// Asks `poll` until it has something; panics when it has nothing within [`LIMIT`].
+#[track_caller]
+fn wait_for<T>(what: &str, mut poll: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + LIMIT;
+    loop {
+        if let Some(value) = poll() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "no {what} within {LIMIT:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// The next answer of the service that is `wanted`; the ones before it are dropped.
+#[track_caller]
+fn answer(service: &PdfService, what: &str, wanted: impl Fn(&Response) -> bool) -> Response {
+    wait_for(what, || service.poll().filter(&wanted))
+}
+
+/// A call that may block for ever goes to a thread of its own, which [`result_of`] waits for. The
+/// thread starts processes with the faults of this one.
+fn start_call<T: Send + 'static>(call: impl FnOnce() -> T + Send + 'static) -> JoinHandle<T> {
+    let fault = FAULT.with_borrow(Clone::clone);
+    std::thread::spawn(move || {
+        FAULT.set(fault);
+        call()
+    })
+}
+
+/// What the thread returns. A thread that does not end in time is left alone, a panic in it is
+/// passed on.
+#[track_caller]
+fn result_of<T>(what: &str, thread: JoinHandle<T>) -> T {
+    wait_for(what, || thread.is_finished().then_some(()));
+    thread
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
 
 /// The full name of [`helper`].
 pub(super) const HELPER: &str = "pdf::remote::tests::helper";
@@ -273,15 +318,17 @@ fn a_hang_is_stopped_from_another_thread() {
     backend.open(1, &file.0, None).unwrap();
     assert_eq!(watch.waiting(), None);
     assert!(!watch.stop(Duration::ZERO), "nothing to stop");
-    let stopper = std::thread::spawn(move || {
-        while !watch.stop(Duration::from_millis(300)) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
+    // The page is rendered on another thread and stopped from this one: nothing but the stop ends it.
+    let rendering = start_call(move || (backend.render(&spec(1, 2)), backend));
+    wait_for("stop of the hanging render", || {
+        (rendering.is_finished() || watch.stop(Duration::from_millis(300))).then_some(())
     });
-    assert_eq!(backend.render(&spec(1, 2)), Err(PdfError::Stopped));
-    stopper.join().unwrap();
+    let (result, mut backend) = result_of("end of the stopped render", rendering);
+    assert_eq!(result, Err(PdfError::Stopped));
     // Asked again, the page says the same.
-    assert_eq!(backend.render(&spec(1, 2)), Err(PdfError::Stopped));
+    let again = start_call(move || (backend.render(&spec(1, 2)), backend));
+    let (result, mut backend) = result_of("answer about the page that was stopped", again);
+    assert_eq!(result, Err(PdfError::Stopped));
     assert_eq!(color(&backend.render(&spec(1, 0)).unwrap()), RED);
 }
 
@@ -309,7 +356,10 @@ fn a_process_that_somebody_ended_is_replaced() {
     backend.open(1, &file.0, None).unwrap();
     let process = backend.engine.client.as_ref().unwrap().process();
     client::lock(&process).kill().unwrap();
-    client::lock(&process).wait().unwrap();
+    // Not `wait`: the lock it would keep is taken again when the backend is dropped.
+    wait_for("end of the killed process", || {
+        client::lock(&process).try_wait().unwrap()
+    });
     assert_eq!(color(&backend.render(&spec(1, 0)).unwrap()), RED);
     assert_eq!(backend.engine.crashes, 0);
 }
@@ -329,43 +379,41 @@ fn a_document_that_hangs_holds_up_nobody() {
         || {},
         None,
     );
-    let next = |service: &PdfService| {
-        for _ in 0..1000 {
-            match service.poll() {
-                Some(Response::Ready { .. }) => {}
-                Some(response) => return response,
-                None => std::thread::sleep(Duration::from_millis(20)),
-            }
-        }
-        panic!("no answer");
+    let next = |service: &PdfService, what: &str| {
+        answer(service, what, |r| !matches!(r, Response::Ready { .. }))
     };
     let hanging = service.open(bad.0.clone(), None);
     assert!(matches!(
-        next(&service),
+        next(&service, "Opened of the hanging document"),
         Response::Opened { result: Ok(_), .. }
     ));
     let _token: CancelToken = service.render(spec(hanging, 2), Priority::High);
     let doc = service.open(good.0.clone(), None);
     assert!(matches!(
-        next(&service),
+        next(&service, "Opened of the good document"),
         Response::Opened { doc: d, result: Ok(_), .. } if d == doc
     ));
     let _token = service.render(spec(doc, 0), Priority::High);
-    let Response::Rendered { spec: s, result } = next(&service) else {
+    let Response::Rendered { spec: s, result } = next(&service, "Rendered of the good document")
+    else {
         panic!("another answer");
     };
     assert_eq!((s.doc, color(&result.unwrap())), (doc, RED));
     assert!(service.waiting(hanging).is_some());
     assert_eq!(service.waiting(doc), None);
     service.stop(hanging, Duration::ZERO);
-    let Response::Rendered { spec: s, result } = next(&service) else {
+    let Response::Rendered { spec: s, result } = next(&service, "Rendered of the stopped page")
+    else {
         panic!("another answer");
     };
     assert_eq!((s.doc, result), (hanging, Err(PdfError::Stopped)));
     // Closed first, asked afterwards: the file is free when the answer comes.
     service.close(hanging);
     service.release(hanging);
-    assert!(matches!(next(&service), Response::Released { doc } if doc == hanging));
+    assert!(matches!(
+        next(&service, "Released of the hanging document"),
+        Response::Released { doc } if doc == hanging
+    ));
     std::fs::remove_file(&bad.0).unwrap();
 }
 
@@ -387,24 +435,22 @@ fn closing_ends_a_hang() {
     let doc = service.open(file.0.clone(), None);
     let _first = service.render(spec(doc, 0), Priority::High);
     let _second = service.render(spec(doc, 1), Priority::High);
-    while service
-        .waiting(doc)
-        .is_none_or(|t| t < Duration::from_millis(500))
-    {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    wait_for("500 ms of the hanging render", || {
+        service
+            .waiting(doc)
+            .filter(|t| *t >= Duration::from_millis(500))
+    });
     service.close(doc);
     service.release(doc);
-    loop {
-        match service.recv().expect("the service is alive") {
-            Response::Released { .. } => break,
-            // What was asked before the close is refused, in no new process.
-            Response::Rendered { spec, result } if spec.page == 1 => {
-                assert_eq!(result, Err(PdfError::NoSuchTarget));
-            }
-            _ => {}
+    wait_for("Released after the close", || match service.poll()? {
+        Response::Released { .. } => Some(()),
+        // What was asked before the close is refused, in no new process.
+        Response::Rendered { spec, result } if spec.page == 1 => {
+            assert_eq!(result, Err(PdfError::NoSuchTarget));
+            None
         }
-    }
+        _ => None,
+    });
     std::fs::remove_file(&file.0).unwrap();
 }
 
@@ -426,15 +472,14 @@ fn a_cancelled_thread_does_not_wait_for_a_hang() {
     let bytes = Arc::new(three_pages());
     let file = service.engine().open(bytes, None, &cancel).unwrap();
     let (id, tile) = (file.id(), spec(0, 0).tile);
-    let waiting = std::thread::spawn({
+    let waiting = start_call({
         let cancel = cancel.clone();
         move || file.render(0, (20, 10), tile, &cancel)
     });
-    while service.waiting(id).is_none() {
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    wait_for("call to the hanging helper", || service.waiting(id));
     cancel.cancel();
-    assert_eq!(waiting.join().unwrap(), Err(PdfError::Cancelled));
+    let result = result_of("end of the cancelled wait", waiting);
+    assert_eq!(result, Err(PdfError::Cancelled));
     assert_eq!(service.waiting(id), None);
 }
 
@@ -459,7 +504,6 @@ fn a_closing_document_starts_nothing() {
 #[test]
 fn an_abort_overtakes_the_end_of_a_job() {
     use crate::pdf::mock::MockBackend;
-    const LIMIT: Duration = Duration::from_secs(10);
     let (open_gate, gate) = std::sync::mpsc::channel();
     let (entered, is_in) = std::sync::mpsc::channel();
     let first = MockBackend {
@@ -482,14 +526,6 @@ fn an_abort_overtakes_the_end_of_a_job() {
         auto_rotate: true,
         job_name: String::new(),
         output: None,
-    };
-    // Every wait has a limit: a fault fails the test and says where, instead of hanging the run.
-    let answer = |service: &PdfService, which: &str, wanted: fn(&Response) -> bool| {
-        let deadline = Instant::now() + LIMIT;
-        while !service.poll().is_some_and(|r| wanted(&r)) {
-            assert!(Instant::now() < deadline, "no {which} within {LIMIT:?}");
-            std::thread::sleep(Duration::from_millis(5));
-        }
     };
     // Only the lane that will get the document exists until the open, and it says `Ready` once it
     // has its engine: the gate is in that one, not in the lane started in reserve (#210).
@@ -533,16 +569,15 @@ fn a_hang_ends_by_itself_with_a_limit() {
     );
     let doc = service.open(file.0.clone(), None);
     let _token = service.render(spec(doc, 0), Priority::High);
-    loop {
-        match service.recv().expect("the service is alive") {
-            Response::Rendered { result, .. } => {
-                assert_eq!(result, Err(PdfError::Stopped));
-                break;
-            }
-            Response::Opened { result, .. } => assert!(result.is_ok()),
-            _ => {}
+    let result = wait_for("Rendered of the hanging page", || match service.poll()? {
+        Response::Rendered { result, .. } => Some(result),
+        Response::Opened { result, .. } => {
+            assert!(result.is_ok());
+            None
         }
-    }
+        _ => None,
+    });
+    assert_eq!(result, Err(PdfError::Stopped));
 }
 
 /// A print job has a process of its own, which gets the document as it is shown.
