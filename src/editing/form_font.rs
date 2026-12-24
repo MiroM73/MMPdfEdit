@@ -77,10 +77,11 @@ fn installed_name(base: &str) -> Option<String> {
     Some(family + style)
 }
 
-/// Gives the fields of `changes` that name a font their own one (see [`form_font_name`]).
+/// Gives the fields of `changes` that draw text their own font (see [`form_font_name`]). The
+/// `typewriter` name is empty until a font is chosen in the settings.
 pub(super) fn own_fonts(changes: &mut [Change], typewriter: &str) {
     for field in fields(changes) {
-        if !field.font.is_empty() {
+        if field.draws_text() {
             field.font = form_font_name(&field.design, typewriter);
         }
     }

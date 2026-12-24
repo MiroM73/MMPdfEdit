@@ -550,14 +550,16 @@ fn filling_copying_and_reset_use_the_font_behind_the_name() {
     edit.form_select([key]);
     assert!(edit.duplicate_form_fields(PAGE));
     assert_eq!(sent_fonts(&mut edit), [bold]);
-    // Reset, which is given the typewriter font only.
-    let (mut edit, key, _) = open();
-    let value = "typed".to_owned();
-    let font = "Usual".to_owned();
-    edit.request_field(FieldOp::Set { key, value, font }, None);
-    let _ = sent_fonts(&mut edit);
-    edit.reset_form("Usual");
-    assert!(sent_fonts(&mut edit).iter().any(|f| f == bold));
+    // Reset, which is given the typewriter font only: no name as long as none was chosen.
+    for typewriter in ["Usual", ""] {
+        let (mut edit, key, _) = open();
+        let value = "typed".to_owned();
+        let font = "Usual".to_owned();
+        edit.request_field(FieldOp::Set { key, value, font }, None);
+        let _ = sent_fonts(&mut edit);
+        edit.reset_form(typewriter);
+        assert!(sent_fonts(&mut edit).iter().any(|f| f == bold));
+    }
     // Another family picked in the properties: the old base font is gone.
     let (edit, key, _) = open();
     let all = named(&edit, "person.name");
