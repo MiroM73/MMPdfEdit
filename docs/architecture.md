@@ -1476,6 +1476,11 @@ The user's view is in `docs/saving.md`; the plan is `docs/issues/61-recovery.md`
 
 The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
 
+- **Font of a value (#211):** `FieldDesign::base_font` is the `/BaseFont` behind `FormFont::Other` in `/AcroForm /DR /Font`, read with the file
+  and never written; it is cleared when the font changes. `editing/form_font.rs` `form_font_name` is the only place that names the font of
+  a value (typing, copying, calculating, reset, import, properties). The name may not be installed: `send_edits` replaces it with the
+  typewriter font, and `cover_missing_letters` does the same when the loaded font lacks a letter the typewriter font has. The name of the
+  typewriter font is **empty** until one is chosen in the settings. `--convert fillform` and `refresh_looks` use one font for everything.
 - **Decision: values live in the edit session.** PDFium's form-fill layer keeps typed values only in its own
   environment, and the document is reopened from memory after every change (and by the cache trim, and recovery),
   so it would lose them. Input is done in egui; PDFium only renders `/V` + `/AP`. Undo, saved state, Save, recovery
@@ -2186,24 +2191,48 @@ For the user, with the entries of the file: `docs/measure.md`.
   signatures before it.
 - Names out of a file or from a server go through `timestamp::brief` before they get into a `Note` (one could be megabytes long).
 
-### What came after a signature (issues #173, #212)
+### What came after a signature (issues #173, #212, #215)
 
-- `signature_diff::compare` holds the signed revision against the whole file, object by object. `roles.rs` walks each once from the
-  trailer and gives every object a role per kind of place it is named from; behind a container with two roles everything has both.
-  A changed or new object is excused only as its **one** role in both revisions, anything else is `Other`.
+- `signature_diff::compare_within` holds the signed revision against the whole file, object by object. `roles.rs` walks each once
+  from the trailer and gives every object a role per kind of place it is named from; behind a container with two roles everything has
+  both. A changed or new object is excused only as its **one** role in both revisions, anything else is `Other`.
 - `between.rs`: a new object nothing leads to (#212: the first save's appearance after a second one) is ignored only when the revision
   that wrote it used it and all changes up to there are allowed; otherwise it is `Other`.
 - Places that only name an object (destinations, `/P`, `/CO` …) are listed in `Walk::entry` with the reason. A new place that should be allowed
   goes there; never exempt a key in a role whose dictionaries go by free names (resources, `/Dests`).
 - `usage.rs` counts references and finds looks with one owner; `form.rs`, `annotations.rs`, `document.rs` and `rules.rs` judge each kind.
   The DocMDP level and the locks come from the signed revision, the tighter level counts.
+- **Entries that come along** (#215): `/Tabs` of a page with a comment on it; with a new value of a field `/F 4`, and `/DA` when the field has
+  a look of its own and neither revision has `/NeedAppearances`. `structure.rs`: the element of a new comment, when the tree grows by
+  nothing else; the comment must be a new entry of a page's `/Annots`, and each changed object of the tree counts as `Comment`. All or
+  nothing: anything odd (a list two nodes share, an indirect `/StructParent`) makes every change of the tree `Other`. A pop-up or an
+  answer no page lists is a `Comment` too.
 - When everything is allowed, `readers.rs` checks that PDFium reads the same file, otherwise the answer is *not examined*. `strict.rs` is a
   whitelist lexer independent of lopdf: every byte after the signed part, all objects the table names and the signed objects that were
-  replaced must be plain. `table.rs` works out the cross-reference table as PDFium (chromium/8193) makes it and compares it with
-  lopdf's; whatever makes PDFium rebuild it ends there. **Check both files when PDFium is updated.**
-- Bounds that end in *not examined*: 16 MB of field names (inherited ones count each time), 100,000 fields, 4 million table entries,
-  1 million objects over the revisions read. The field tree is built once per document (`DocumentLocks::tree`). A widget only a page
-  lists, below a field that does not name it, makes every lock unclear.
+  replaced must be plain. `table.rs` works out the cross-reference table as PDFium (chromium/8193) makes it, also when classic tables and
+  streams follow each other, and compares it with lopdf's; whatever makes PDFium rebuild it ends there, and so does a newest trailer without
+  the `/Encrypt` or `/Info` of an older one (PDFium takes them over, lopdf does not). **Check both files when PDFium is updated.**
+- **A CR as it is in `(...)`** is LF for lopdf and CR for PDFium. `RawCr` says where it may be: in unchanged objects, in new ones whose text
+  nobody compares (comments, looks, signatures, validation data, metadata), and in the `/ID` of a trailer without encryption. Not in a
+  signed object that was replaced. Which other signed objects must have none is not a list of roles: `held.rs` walks in both
+  directions (`named_only_in`): what a replaced object or the trailer named before and does not name now, and what it names now and did not
+  before, which may be an object of the signed part. Everything behind both counts as compared, except roles where another object is only
+  looked at by number, counted or refused (`BY_NUMBER`). **A new comparison that looks into the content of such
+  a role has to take it out of that list.** A field or lock name in `(...)` with an LF byte is not certain (`field_lock::certain_text`), so
+  the lock is unclear. In an encrypted file the CR is in the ciphertext and gives any letter, so with a lock the objects the names are
+  really read from (`names_read_from`) are read without one. A hidden time stamp is free of a lock only with a certain name of its own (no
+  `/Parent`), and when the names of all signed fields are certain.
+- **Work** (`work.rs`): one purse for all revisions of a verification, signed ones and those in between; nothing is free. `Work::load` is the
+  only way to read a revision: it pays for the bytes, the rows of the table and the unpacked object streams before, corrects the price
+  after, refuses unusual packing, and charges for failed reads (after one, revisions with a price nobody knows are refused). The walk over the roles is paid while it goes on, comparisons before they
+  start. Counted, not timed: 60 million units, about 12 s in a release build. An empty purse is *not examined* with its own warning
+  (`Note::TooMuchWork`) for everything after it. Tests set a smaller one with `with_limit`.
+- Other bounds that end in *not examined*: 16 MB of field names (inherited ones count each time), 100,000 fields, 4 million table entries.
+  The field tree is built once per document (`DocumentLocks::tree`). A widget only a page lists, below a field that does not name it,
+  makes every lock unclear.
+- **Lost signatures** (#215): `signature_raw.rs` finds signed gaps by the bytes alone, without a parser or a password (only the first 1000
+  gaps are looked at, usage rights are left out). `Report::lost` and the errors of `verify_bytes` say how many the document does not
+  list. No state is derived from them.
 - Known limit: visible overlays (a new signature or comment over the page) are listed, not judged. `Valid` does not depend on the comparison.
 
 ### The signed version (issue #173)

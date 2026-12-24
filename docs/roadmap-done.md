@@ -229,6 +229,8 @@ Found by the owner while reading (2026-12-19), done before the rest of phase 9. 
 | #78 | Forms: common Acrobat format and calculate scripts without a script engine | done (v0.16.8) |
 | #210 | Test `an_abort_overtakes_the_end_of_a_job` hangs now and then | done (v0.16.8) |
 | #213 | Tests: the helper `saved()` writes a cross-reference stream, not a plain table | done (v0.16.8) |
+| #211 | Forms: fields with a font of the file are drawn with the typewriter font | done (v0.16.9) |
+| #215 | Signatures: false alarms of the strict comparison, an encrypted file whose signatures disappear | done (v0.16.9) |
 
 ## Questions discussed before the code (finished issues)
 1. **#87 follow-up – Rename of an edited document:** now refused for unsaved changes because the recovery copy holds the old path; is it worth updating the recovery header instead?

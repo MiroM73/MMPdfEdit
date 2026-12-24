@@ -39,7 +39,7 @@ The files, dependencies and traps of every issue are in its section *Checked aga
 | H | #186 Sign: encrypted documents | #208 Sanitize: moves and clip paths | #55 Find: regular expressions | done (v0.16.6) |
 | I | #173 A + B: signed version, comparison | #173 C: signed attributes | #128 installer (and #212) | done (v0.16.7) |
 | J | #173 D: time stamps | #78 Acrobat formats and calculations | #210 test that hangs, then #213 test helper | done (v0.16.8) |
-| M | #215 false alarms of the strict comparison | #211 forms: font of the file | – | open |
+| M | #215 false alarms of the strict comparison | #211 forms: font of the file | – | done (v0.16.9) |
 | N | #229 asynchronous request for a time stamp | #228 tests: waits without a limit | – | open |
 | K | #130 several windows, step by step | – | – | open |
 | L | #214 publish in winget (and Scoop) | – | – | open, when all other batches are done (owner, 2026-12-24) |
@@ -93,8 +93,6 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 
 | Issue | What | Status |
 |-------|------|--------|
-| #211 | Forms: fields with a font of the file are drawn with the typewriter font | open (batch M) |
-| #215 | Signatures: false alarms of the strict comparison, an encrypted file whose signatures disappear | open (batch M) |
 | #229 | Time stamps: an abandoned request to a hostile server keeps running (asynchronous WinHTTP) | open (batch N) |
 | #228 | Tests: waits without a time limit in `src/pdf/remote/tests.rs` | open (batch N) |
 

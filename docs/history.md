@@ -402,6 +402,10 @@ What was done when (one line per issue / release) and the open ideas of the owne
   certificate could have become *Valid* with one, that any certificate that may also stamp could backdate, and that Cancel waited for a slow server; an expired signer stays *with reservations*.
 - 2026-12-24: Tests: the one that hung now and then (#210) gave its gate to the wrong thread; `saved()` writes a plain table (#213).
 - 2026-12-24: **release v0.16.8**: batch J (#173 D, #78, #210, #213). The tests of the release script ran again (2229 passed); the draft was checked before it was published.
+- 2026-12-24: Batch M (parallel agents, one Opus and one Sonnet): #215, #211.
+- 2026-12-24: **Forms: a field with a font of the file** (#211) is drawn with the installed font of that name, the standard fonts with bold and italic; the typewriter font stays the fallback. The check in the running program found that reset and import ignored it on fresh settings (the name of the typewriter font is empty there).
+- 2026-12-24: **Signatures: lost signatures and fewer false alarms** (#215): the window says when the file holds signatures the document does not list any more; a strict comparison accepts more harmless files. NUL bytes after the end stay *not examined*, PDFium rebuilds the table there.
+  Three rounds of independent review found a hole older than this work: a line end written as CR in a signed text could hide a changed page or comment, or a locked field that was filled in. Closed for everything that is compared, with the attacks kept as tests; the work of a check has one bound now (small hostile files took minutes).
 
 ## Open ideas
 
