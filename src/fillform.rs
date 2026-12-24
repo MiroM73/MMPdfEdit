@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::cliconvert::{name_of, pdf_text, same_file};
-use crate::editing::{groups_of, plan_fill};
+use crate::editing::{groups_of, plan_fill, with_calculations};
 use crate::pdf::annot::Annot;
 use crate::pdf::appearance::Font;
 use crate::pdf::edit::{
@@ -235,8 +235,9 @@ fn fill_copy(
             _ => None,
         });
     let groups = groups_of(widgets);
-    let plan = plan_fill(&groups, data, font.map_or("", |f| f.name()));
-    let changes: Vec<Change> = plan.changes;
+    let font_name = font.map_or("", |f| f.name());
+    let plan = plan_fill(&groups, data, font_name);
+    let changes: Vec<Change> = with_calculations(&groups, plan.changes, &|_| font_name.to_owned());
     session
         .apply_group(&changes)
         .map_err(|e| splitmerge::pdf_message(&e))?;

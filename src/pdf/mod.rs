@@ -23,6 +23,8 @@ pub mod field_order;
 pub mod fileinfo;
 pub(crate) mod form;
 mod form_ap;
+pub mod form_format;
+pub mod form_script;
 pub mod formdata;
 pub(crate) mod formdata_csv;
 mod formdata_fdf;

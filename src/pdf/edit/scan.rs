@@ -266,6 +266,7 @@ pub(super) fn scan(
     scanner.number_signatures(super::sigfield::find(doc, &pages, bytes));
     let mut entries = scanner.finish();
     lock_fields(doc, &mut entries);
+    order_fields(doc, &mut entries);
     Ok((pages, entries))
 }
 
@@ -291,6 +292,33 @@ fn lock_fields(doc: &Document, entries: &mut BTreeMap<AnnotKey, Entry>) {
             entry.access = field.access();
             entry.current.clone_from(&entry.original);
         }
+    }
+}
+
+/// Tells the fields with a calculation their place in the calculation order (#78).
+fn order_fields(doc: &Document, entries: &mut BTreeMap<AnnotKey, Entry>) {
+    // Read once for the document, and only when a field has a script.
+    let mut order = None;
+    for entry in entries.values_mut() {
+        let Some(slot) = &entry.slot else {
+            continue;
+        };
+        let Some(Annot::Field(field)) = &mut entry.original else {
+            continue;
+        };
+        if field.design.scripts.is_none() {
+            continue;
+        }
+        let order = order.get_or_insert_with(|| crate::pdf::form_script::order_map(doc));
+        let node = crate::pdf::form::parent_node(&slot.dict).or(slot.id);
+        let Some(&at) = node.and_then(|id| order.get(&id)) else {
+            continue;
+        };
+        let design = std::sync::Arc::make_mut(&mut field.design);
+        if let Some(scripts) = &mut design.scripts {
+            std::sync::Arc::make_mut(scripts).order = Some(at);
+        }
+        entry.current.clone_from(&entry.original);
     }
 }
 

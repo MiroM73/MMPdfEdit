@@ -21,6 +21,7 @@ pub mod clipboard;
 mod comments;
 mod field_props;
 mod fields;
+mod form_calc;
 mod form_design;
 mod form_fill;
 mod history;
@@ -40,8 +41,9 @@ pub use field_props::{
     ActionProps, ChoiceRow, KindProps, MarkStyle, Props, PropsError, form_font_name, props_changes,
 };
 pub use fields::{FieldDraft, FieldOp};
+pub use form_calc::with_calculations;
 pub use form_design::{Arrange, FieldClip, NewField, handles_of};
-pub use form_fill::{FormFill, FormReport, groups_of, plan_fill};
+pub use form_fill::{Expected, FormFill, FormReport, groups_of, plan_fill};
 pub use snap::SNAP_REACH;
 pub use textbox::{Active, Handle, Restyle, Style};
 
@@ -650,7 +652,9 @@ impl DocEdit {
                 if let Annot::Field(field) = after {
                     let old = c.key.and_then(|k| self.latest(k));
                     let new = !matches!(old, Some(Annot::Field(f)) if f.value == field.value);
-                    return (new && !field.value.is_empty()).then_some(field.value.as_str());
+                    // (A calculated value was not typed.)
+                    return (new && !field.value.is_empty() && !field.takes_calculated_value())
+                        .then_some(field.value.as_str());
                 }
                 let before = c.key.and_then(|k| self.latest(k));
                 let new = before.is_none_or(|b| b.comment() != after.comment());

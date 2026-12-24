@@ -3,9 +3,11 @@
 //! annotation, so the history, the outbox and the saved state of `DocEdit` are used as they are; what
 //! is new is that widgets of one field change together.
 
-use super::{DocEdit, Phase, Queued};
+use super::{DocEdit, Expected, FormReport, Phase, Queued};
 use crate::pdf::annot::{Access, Annot, Field, FieldKind};
 use crate::pdf::edit::{AnnotKey, Change, Stamp};
+use crate::pdf::form_format::accepts;
+use crate::pdf::form_script::Format;
 
 /// What is done to a field.
 #[derive(Clone, Debug, PartialEq)]
@@ -77,9 +79,25 @@ impl DocEdit {
             FieldOp::Pick { key, index, font } => self.pick_choice(*key, *index, font),
             FieldOp::Clear { key, font } => self.clear_field(*key, font),
         };
+        let changes = self.calculated(changes);
         if !changes.is_empty() {
             self.change_group(changes);
         }
+    }
+
+    /// `changes` of values, with the fields that are calculated from them (#78).
+    fn calculated(&self, changes: Vec<Change>) -> Vec<Change> {
+        let has_calculation = self.notes.values().any(|note| {
+            matches!(&note.annot, Annot::Field(f)
+                if f.design.scripts.as_ref().is_some_and(|s| s.calculate.known().is_some()))
+        });
+        if !has_calculation || changes.is_empty() {
+            return changes;
+        }
+        let groups = super::form_fill::groups_of(self.all_fields());
+        super::form_calc::with_calculations(&groups, changes, &|field| {
+            self.form_font(&field.design.font)
+        })
     }
 
     /// The changes of a click on a check box or radio button: every widget of the field that
@@ -156,8 +174,17 @@ impl DocEdit {
             .collect()
     }
 
-    /// The changes of a new value of a text or choice field: every widget of the field.
-    fn set_value(&self, key: AnnotKey, value: &str, font: &str) -> Vec<Change> {
+    /// The changes of a new value of a text or choice field: every widget of the field. A value
+    /// that the field's keystroke script does not take (#78) changes nothing and is reported.
+    fn set_value(&mut self, key: AnnotKey, value: &str, font: &str) -> Vec<Change> {
+        if let Some((field, Access::Full)) = self.field(key)
+            && field.value != value
+            && let Some(expected) = refused(field, value)
+        {
+            let field = field.name.clone();
+            self.form_report = Some(FormReport::Refused { field, expected });
+            return Vec::new();
+        }
         let Some((field, Access::Full)) = self.field(key) else {
             return Vec::new();
         };
@@ -181,6 +208,21 @@ impl DocEdit {
             })
             .collect()
     }
+}
+
+/// What the field takes when `value` does not fit its keystroke script. A choice of a combo box
+/// is always taken.
+fn refused(field: &Field, value: &str) -> Option<Expected> {
+    if let FieldKind::Combo { choices, .. } = &field.kind
+        && choices.iter().any(|c| c.export == value)
+    {
+        return None;
+    }
+    let format = field.design.scripts.as_ref()?.keystroke.known()?;
+    (!accepts(value, format)).then(|| match format {
+        Format::Number(_) => Expected::Number,
+        Format::Date(pattern) => Expected::Date(pattern.clone()),
+    })
 }
 
 /// A text being typed into a field of the page. It becomes one change when the field is left;

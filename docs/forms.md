@@ -185,8 +185,49 @@ group **Edit Form** with a tool for each kind: **Text Field, Check Box, Radio Bu
   the page gets `/Tabs /W` (a page that says `/A` keeps it). A new field on a page with an order gets the next number.
   Changing the order is changing the form: the permission and the lock of a signed document apply, but a page turned in
   the program can be numbered.
-- Not done here: calculated fields and scripts (JavaScript is never written), the actions of push buttons beyond a web
-  page and Reset Form (#78).
+- Not done here: writing scripts (a field made here has no format and no calculation, and a copy of a field does not
+  take them), the actions of push buttons beyond a web page and Reset Form.
+
+## Form scripts (#78)
+
+Forms of other programs carry JavaScript. The program runs none of it, but it recognises these calls of Acrobat and
+does itself what they ask for. A script counts only when it is **exactly one such call** with literal arguments
+(an optional `;` after it); with a comment, a second statement, a variable or anything else it is not guessed.
+
+| Action of the field | Call | What the program does |
+| --- | --- | --- |
+| Format | `AFNumber_Format(decimals, separators, negative, style, currency, prepend)` | shows the number so |
+| Format | `AFDate_FormatEx("dd.mm.yyyy")` | shows the date so |
+| Keystroke | `AFNumber_Keystroke(...)` | accepts only a number |
+| Keystroke | `AFDate_KeystrokeEx("dd.mm.yyyy")` | accepts only such a date |
+| Calculate | `AFSimple_Calculate("SUM" / "PRD" / "AVG" / "MIN" / "MAX", fields)` | calculates the field |
+
+- **What is shown and what is stored.** The file keeps the value as it was typed or calculated (`/V`, unformatted);
+  only the picture of the field shows the format. The editor on the page starts with the stored value, and Export
+  (XFDF, FDF, CSV) writes it. Flatten shows what the picture shows.
+- **Numbers.** `.` or `,` may be the decimal mark (the comma only where the field's format uses it for typing), no
+  thousands separators are typed. Separators: `1,234.56`, `1234.56`, `1.234,56`, `1234,56`, `1'234.56`; a negative
+  number with a minus, in red, in parentheses or in red parentheses; halves are rounded away from zero.
+- **Dates** are read by the order of the parts of the format with any separators; names of months and days are
+  English. A two-digit year below 50 is 20xx.
+- **Refused input.** A typed value that the keystroke call does not take leaves the old value, and the status bar says
+  what the field takes. Imported data (Import, `--convert fillform`) is not refused; a value that cannot be read by
+  the format is shown as it is.
+- **Calculation.** After a change of a value (typing, a click, Clear, Import, Reset Form, `--convert fillform`) the
+  calculated fields that depend on it get new values, once each and in the calculation order of the form. The new
+  values belong to the same step: one Undo takes back the change and the totals. A source that is empty, not checked
+  or not a number counts as 0; a check box or radio group counts with its export value; a name of a group of fields
+  (`total` for `total.a`, `total.b`) takes all of them; results have at most 6 decimals. A calculated field that is
+  read-only is still calculated; one that is not can be typed over, until a source changes again.
+- **When a field is not calculated** it keeps its value, and so does every field that depends on it: it is not a text
+  field, one of its format, keystroke, validate or calculate scripts is not recognised, it is not in the calculation
+  order, a signature locks it, the permissions forbid filling, a source name finds no field, or the result does not
+  fit (the length limit).
+- **The file.** The scripts and the calculation order are never changed, so Acrobat goes on running them. A new field
+  or a copy of a field made here has none.
+- **The notice.** The status bar shows **⚠ Scripts are not run** only when the form has something the program does not
+  carry out: a script that is not recognised, a validate script, other actions of fields, pages or the document,
+  JavaScript of a button or a link, or a calculation order with a field that is not calculated.
 
 ## Printing
 
@@ -210,11 +251,7 @@ printed. Measured with "Microsoft Print to PDF" (test `form_fields_print_without
 
 - Read-only fields, signature fields and push buttons are shown, not filled (a push button can be clicked).
 - Creating, copying, aligning and numbering fields (#122) works in documents that are not signed; the tab order of fields on a page with `/Tabs /S` (structure order) is not read: such a page is numbered by the program from top to bottom until the user numbers it, which writes `/Tabs /W`.
-- JavaScript of a form (format, keystroke, validate and calculate scripts) is not run: a calculated field keeps what
-  the file says. A form that has such scripts (document-level JavaScript, a widget's `/AA`, a JavaScript action, a
-  calculation order `/AcroForm /CO`) is marked: the status bar shows **⚠ Scripts are not run** as long as the
-  document is shown (hover: what it means), and says so once when the document is opened. Recognising the common
-  Acrobat patterns without a script engine is #78; an embedded engine is not planned (size and safety).
+- There is no JavaScript engine (size and safety): only the calls of [Form scripts](#form-scripts-78) are carried out.
 - A document whose permissions forbid *filling in forms* (and annotations) is shown read-only.
 - XFA forms (Adobe LiveCycle) are not supported: PDFium does not support XFA, so such a document shows what its AcroForm
   fallback says (often "please open this file in Adobe Reader"). Documented limit; the program recognises such a document and says so: the status bar shows **⚠ XFA form** (hover: what it means) and the

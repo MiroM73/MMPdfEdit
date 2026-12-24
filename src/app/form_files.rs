@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use crate::app::comment_files::CopyOutput;
 use crate::app::*;
-use crate::editing::{FormFill, FormReport};
+use crate::editing::{Expected, FormFill, FormReport};
 use crate::pdf::edit::{Flatten, Security};
 use crate::pdf::formdata::{self, FormDataError, MAX_BYTES};
 
@@ -52,6 +52,12 @@ pub(in crate::app) fn report_text(report: &FormReport) -> String {
         }
         FormReport::Reset { count } => t!("form.reset.done", count = count),
         FormReport::Busy => t!("form.busy"),
+        FormReport::Refused { field, expected } => match expected {
+            Expected::Number => t!("form.refused.number", field = field),
+            Expected::Date(format) => {
+                t!("form.refused.date", field = field, format = format)
+            }
+        },
     }
 }
 

@@ -10,6 +10,7 @@ use crate::pdf::annot::{Access, Field, FieldKind};
 use crate::pdf::edit_parse::{self as parse, get, number};
 use crate::pdf::field_lock::Blocked;
 use crate::pdf::form;
+use crate::pdf::form_script::FieldScripts;
 
 /// The font family other programs draw the value with: the name of the font in `/DA`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -85,6 +86,9 @@ pub struct FieldDesign {
     /// A signature of the file locks the field (#188): it is not filled. Set by the scan of a
     /// document, never written.
     pub locked: Option<Blocked>,
+    /// The scripts of the field's `/AA` that are about its value (#78); `None` without any. Read
+    /// with the file, never written: `/AA` stays as it is, and a widget made here has none.
+    pub scripts: Option<std::sync::Arc<FieldScripts>>,
 }
 
 impl Default for FieldDesign {
@@ -103,6 +107,7 @@ impl Default for FieldDesign {
             action: ButtonAction::None,
             foreign_value: false,
             locked: None,
+            scripts: None,
         }
     }
 }
@@ -133,6 +138,23 @@ impl Field {
         } else {
             Access::Full
         }
+    }
+
+    /// Whether the program may give this read-only field a value: it is read-only only because of
+    /// its flag, and its calculation is one the program runs (#78). [`Field::access`] stays `View`,
+    /// so nobody types into it.
+    pub fn takes_calculated_value(&self) -> bool {
+        self.design.read_only && self.is_calculated()
+    }
+
+    /// Whether the value of this field is one the program calculates (read-only or not).
+    pub fn is_calculated(&self) -> bool {
+        matches!(self.kind, FieldKind::Text { .. })
+            && !self.design.foreign_value
+            && self.design.locked.is_none()
+            && self.design.scripts.as_ref().is_some_and(|s| {
+                !s.any_unknown() && s.order.is_some() && s.calculate.known().is_some()
+            })
     }
 
     /// Whether the picture of the widget in the file can stay when `was` becomes `self`.
@@ -238,6 +260,11 @@ pub fn read(doc: &Document, dict: &Dictionary, chain: &[&Dictionary], flags: i64
         action: action(doc, dict),
         foreign_value: false,
         locked: None,
+        scripts: crate::pdf::form_script::read(
+            doc,
+            dict,
+            form::parent_node(dict).and_then(|_| chain.get(1).copied()),
+        ),
     }
 }
 

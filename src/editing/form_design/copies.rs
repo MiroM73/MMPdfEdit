@@ -130,6 +130,8 @@ fn emptied(field: &Field, same_document: bool) -> Field {
     let mut design = (*copy.design).clone();
     design.foreign_value = false;
     design.locked = None;
+    // `/AA` is not written for a copy (#78).
+    design.scripts = None;
     if design.action == ButtonAction::Kept {
         design.action = ButtonAction::None;
     }

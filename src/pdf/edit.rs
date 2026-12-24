@@ -555,6 +555,13 @@ impl EditSession {
         if let Some(annot) = after.as_mut() {
             annot.set_page(slot);
         }
+        // `/AA` is not written for a new widget, so it has no scripts (#78).
+        if entry.is_none()
+            && let Some(Annot::Field(field)) = after.as_mut()
+            && field.design.scripts.is_some()
+        {
+            std::sync::Arc::make_mut(&mut field.design).scripts = None;
+        }
         // The values of the entry count from the corner of the box it was made in (#104).
         let shift = entry.map_or((0.0, 0.0), |e| self.crop_shift(e));
         if let (Some(annot), Some(entry)) = (after.as_mut(), entry)
@@ -609,7 +616,13 @@ impl EditSession {
             Some(Annot::Field(field)) => field.access(),
             _ => e.access,
         });
-        if access == Some(Access::View) && !designs && after != original {
+        // A calculated field that is read-only takes a new value, and nothing else (#78).
+        let calculated = matches!(
+            (entry.and_then(|e| e.current.as_ref()), after.as_ref()),
+            (Some(Annot::Field(have)), Some(Annot::Field(now)))
+                if have.takes_calculated_value() && have.same_widget(now)
+        );
+        if access == Some(Access::View) && !designs && !calculated && after != original {
             return Err(EditError::NotEditable);
         }
         // Going back to the base needs no font and changes nothing.
@@ -621,6 +634,7 @@ impl EditSession {
             // Only the comment changes: the look of the file stays as it is.
             let comment_only = original.as_ref().is_some_and(|o| o.same_look(annot));
             let allowed = designs
+                || calculated
                 || match access {
                     None | Some(Access::Full) => true,
                     Some(Access::Comment) => comment_only,
@@ -885,6 +899,10 @@ pub(crate) fn field_value_fits(field: &crate::pdf::annot::Field) -> bool {
 #[cfg(test)]
 #[path = "edit_tests.rs"]
 pub(crate) mod tests;
+
+#[cfg(test)]
+#[path = "edit_formscript_tests.rs"]
+mod formscript_tests;
 
 #[cfg(test)]
 #[path = "edit_info_tests.rs"]

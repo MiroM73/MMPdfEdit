@@ -25,8 +25,7 @@ const AUTO_BLOCK: f32 = 12.0;
 pub fn drawn_text(field: &Field) -> String {
     match &field.kind {
         FieldKind::Text { password: true, .. } => "*".into(),
-        FieldKind::Text { .. } => field.value.clone(),
-        FieldKind::Combo { .. } => field.shown_text().to_owned(),
+        FieldKind::Text { .. } | FieldKind::Combo { .. } => field.shown_text().into_owned(),
         FieldKind::List { choices, .. } => choices.iter().map(|c| c.label.as_str()).collect(),
         FieldKind::Button => field.design.caption.clone(),
         FieldKind::Check { .. } | FieldKind::Radio { .. } => String::new(),
@@ -171,7 +170,7 @@ pub fn appearance(
     let edge = bw + INSET;
     let shown = match &field.kind {
         FieldKind::Text { password: true, .. } => "*".repeat(field.value.chars().count()),
-        FieldKind::Text { .. } | FieldKind::Combo { .. } => field.shown_text().to_owned(),
+        FieldKind::Text { .. } | FieldKind::Combo { .. } => field.shown_text().into_owned(),
         FieldKind::Button => field.design.caption.clone(),
         _ => String::new(),
     };
@@ -179,12 +178,13 @@ pub fn appearance(
     let size = size_for(font, field, look, width, height, &one_line);
     let (ascent, descent) = metrics(font, size);
     let line_height = font.line_height(size);
-    let _ = writeln!(
-        content,
-        "BT\n/F1 {} Tf\n{} rg",
-        number(size),
-        colour(look.color)
-    );
+    // A negative number of a format that says so is red (#78); `/DA` stays.
+    let ink = if crate::pdf::form_format::shown(field).1 {
+        [255, 0, 0]
+    } else {
+        look.color
+    };
+    let _ = writeln!(content, "BT\n/F1 {} Tf\n{} rg", number(size), colour(ink));
     // The caption of a button is in its middle.
     let align = if matches!(field.kind, FieldKind::Button) {
         1

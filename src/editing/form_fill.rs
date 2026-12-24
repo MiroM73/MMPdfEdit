@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use super::{DocEdit, Phase, Queued};
+use super::{DocEdit, Phase, Queued, with_calculations};
 use crate::pdf::annot::{Access, Annot, Choice, Field, FieldKind};
 use crate::pdf::edit::{AnnotKey, Change, field_value_fits};
 use crate::pdf::form::OFF;
@@ -37,6 +37,20 @@ pub enum FormReport {
     },
     /// Something else is changing the pages: nothing was done.
     Busy,
+    /// A typed value that the keystroke script of the field does not take (#78): the old value
+    /// stays.
+    Refused {
+        field: String,
+        expected: Expected,
+    },
+}
+
+/// What a field with a keystroke script takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Expected {
+    Number,
+    /// The pattern of the date.
+    Date(String),
 }
 
 /// The widgets of one field.
@@ -309,9 +323,11 @@ impl DocEdit {
             self.form_report = Some(FormReport::Busy);
             return;
         }
-        let plan = plan_fill(&self.groups(), &fill.data, &fill.font);
-        if !plan.changes.is_empty() {
-            self.change_group(plan.changes);
+        let groups = self.groups();
+        let plan = plan_fill(&groups, &fill.data, &fill.font);
+        let changes = with_calculations(&groups, plan.changes, &|_| fill.font.clone());
+        if !changes.is_empty() {
+            self.change_group(changes);
         }
         self.form_report = Some(FormReport::Imported {
             filled: plan.filled,
@@ -334,16 +350,17 @@ impl DocEdit {
         }
         let mut changes = Vec::new();
         let mut count = 0;
-        for group in self.groups() {
+        let groups = self.groups();
+        for group in &groups {
             if !group.iter().all(|(_, _, access)| *access == Access::Full) {
                 continue;
             }
-            let more = reset_wanted(&group)
-                .and_then(|wanted| changes_for(&group, &wanted, font))
+            let more = reset_wanted(group)
+                .and_then(|wanted| changes_for(group, &wanted, font))
                 // A default that does not fit (`/MaxLen`) is no reason to leave the field.
                 .or_else(|| {
                     let empty = empty_wanted(&group.first()?.1);
-                    changes_for(&group, &empty, font)
+                    changes_for(group, &empty, font)
                 })
                 .unwrap_or_default();
             if !more.is_empty() {
@@ -351,6 +368,7 @@ impl DocEdit {
                 changes.extend(more);
             }
         }
+        let changes = with_calculations(&groups, changes, &|_| font.to_owned());
         if !changes.is_empty() {
             self.change_group(changes);
         }

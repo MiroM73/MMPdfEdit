@@ -355,14 +355,9 @@ pub struct Field {
 
 impl Field {
     /// The text a combo box shows for its value (its label), or the value itself.
-    pub fn shown_text(&self) -> &str {
-        match &self.kind {
-            FieldKind::Combo { choices, .. } | FieldKind::List { choices, .. } => choices
-                .iter()
-                .find(|c| c.export == self.value)
-                .map_or(self.value.as_str(), |c| c.label.as_str()),
-            _ => &self.value,
-        }
+    /// A known format of the field's script is applied (#78).
+    pub fn shown_text(&self) -> std::borrow::Cow<'_, str> {
+        crate::pdf::form_format::shown(self).0
     }
 
     /// A text or choice field: its value is drawn with a font of ours.
