@@ -48,7 +48,8 @@ Every brief is complete on its own (the worker starts cold):
 - Rules: read `CLAUDE.md`; copy `D:\Rust\MMPdfEdit\target\spike\pdfium.dll` into the worktree's
   `target\spike\` first (tests look next to the test exe in `target\debug\deps`, in the cwd and in
   `target\spike`; without it the PDFium tests are silently skipped); do not launch the GUI or
-  touch `%APPDATA%\MMPdfEdit`; do not edit README / `docs/history.md` / `docs/architecture.md`;
+  touch `%APPDATA%\MMPdfEdit`; use only test files of the repository or generated ones and never search the disk
+  or the user profile (a linked phone shows up there as `CrossDevice`); do not edit README / `docs/history.md` / `docs/architecture.md`;
   `cargo check -q --message-format=short` while iterating, at the end `cargo fmt`,
   `cargo clippy -q --all-targets --locked -- -D warnings`, `cargo test -q`; one commit, message
   written to a file and `git commit -F`, ending with `Closes #N` and
