@@ -95,6 +95,7 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 |-------|------|--------|
 | #229 | Time stamps: an abandoned request to a hostile server keeps running (asynchronous WinHTTP) | open (batch N) |
 | #228 | Tests: waits without a time limit in `src/pdf/remote/tests.rs` | open (batch N) |
+| #230 | Signatures: leftovers of the reviews of #215 (lock names in encrypted files, spellings of a value, worst case) | open, not in a batch yet |
 
 ## Later / ideas
 Issues put aside:

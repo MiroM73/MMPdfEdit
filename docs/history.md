@@ -406,6 +406,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-24: **Forms: a field with a font of the file** (#211) is drawn with the installed font of that name, the standard fonts with bold and italic; the typewriter font stays the fallback. The check in the running program found that reset and import ignored it on fresh settings (the name of the typewriter font is empty there).
 - 2026-12-24: **Signatures: lost signatures and fewer false alarms** (#215): the window says when the file holds signatures the document does not list any more; a strict comparison accepts more harmless files. NUL bytes after the end stay *not examined*, PDFium rebuilds the table there.
   Three rounds of independent review found a hole older than this work: a line end written as CR in a signed text could hide a changed page or comment, or a locked field that was filled in. Closed for everything that is compared, with the attacks kept as tests; the work of a check has one bound now (small hostile files took minutes).
+- 2026-12-24: **release v0.16.9**: batch M (#211, #215). New issue #230 (leftovers of the reviews). CI failed on a lint of the new Rust 1.101 in a file this release did not touch; corrected after the release.
 
 ## Open ideas
 

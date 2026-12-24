@@ -501,7 +501,7 @@ fn exif_block(body: &[u8]) -> Option<ExifInfo> {
     };
     let rational = |at: usize| {
         let (n, d) = (long(at)?, long(at + 4)?);
-        (d != 0).then(|| n as f32 / d as f32)
+        (d != 0).then_some(n as f32 / d as f32)
     };
     let directory = long(4)? as usize;
     let entries = usize::from(short(directory)?);
