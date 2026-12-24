@@ -394,6 +394,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
   Three independent reviews found files that PDFium draws differently from what was compared; the part added after signing now has to be written plainly, otherwise the answer is *not examined*. What is left: #215.
 - 2026-12-24: **Signatures: signed attributes** (#173 C): an exchanged certificate is noticed. Found on the way: a message with content of its own made a signature over a longer text valid for its end; and two ways to block the check with a small file.
 - 2026-12-24: **release v0.16.7**: #128, #212, parts A to C of #173. First release with the setup. Tests of the release script skipped again because of #210; the draft was checked before it was published.
+- 2026-12-24: README, the About window and the docs name Claude Sonnet and Claude Opus **without a version**; always the newest ones are used (owner). The message of commit 439e126 describes an earlier draft of this change.
 
 ## Open ideas
 
