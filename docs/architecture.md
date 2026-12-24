@@ -1498,7 +1498,12 @@ The plan is in `docs/issues/14-forms.md`, the user's view in `docs/forms.md`.
   second click area (above the field's) that opens `choices_menu`.
 - **Tab back to the same field:** `value_now` begins the typing with what was just typed; the list of the frame has the old value.
 - **Keyboard on buttons** (#75): check boxes and radio buttons are focusable click areas (egui: Space / Enter on the focused widget is a click); `tab_order` includes them, a focused button takes Tab with a focus lock filter and passes it on through `tabbed`, the next stop being an editor (`begin_field`) or a button (`request_focus`). `layer` notes the pass in `button_focus_id()` so the viewer does not scroll the page on that Space.
-- **Scripts notice** (#76): `form::has_scripts` (pure; only for a file that has an `/AcroForm`) looks for `/Names /JavaScript`, a catalog `/AA`, a non-empty `/AcroForm /CO`, any dictionary with `/S /JavaScript` and any widget with `/AA`. `list_file` stores the result in `Listing::scripts`; `comments_listed` sets `DocView::scripts` (kept, also when the session's list replaces the file's) and says it once with `info`; `status_messages` draws the persistent marker.
+- **Scripts notice** (#76, #78): `form::has_scripts` → `form_script::has_unrun_scripts` (pure; only for a file that has an `/AcroForm`) looks for scripts the program does **not** carry out: `/Names /JavaScript`, a catalog `/AA`, actions of pages, links and buttons, any `/AA` of a field that is not recognised, a `/CO` with a field that is not calculated. `list_file` stores the result in `Listing::scripts`; `comments_listed` sets `DocView::scripts` (kept, also when the session's list replaces the file's) and says it once with `info`; `status_messages` draws the persistent marker.
+- **Form scripts** (#78). No script engine. `pdf/form_script.rs` reads `/AA` `/F /K /C` of a widget and its field node (one literal call, strict tokenizer, 64 KB, no `/Next`) into `FieldDesign::scripts`; `scan` adds the place in `/CO`. Scripts are never written: new widgets and copies drop them, `/AA` and `/CO` stay as the file has them.
+  - `pdf/form_format.rs` formats and parses; `Field::shown_text` (and the red of a number format) feeds `form_ap`, `/V` stays raw. A typed value the keystroke script does not take is refused in `set_value` (`FormReport::Refused`); imported data is not.
+  - `editing/form_calc::with_calculations` appends the calculated values to the **same group** of changes (typing, clicks, import, reset, `fillform`; not undo / redo or designing), one pass in the order of `/CO`, only for what depends on the change. A field that cannot be calculated blocks everything that reads it.
+  - `pdf/form_sources.rs` checks that a calculation can read all it names (listed fields against the field tree, once per document); a hidden or unreadable source means it is not run and the notice shows. Never let a source count as 0 because it could not be read.
+  - A read-only calculated field stays `Access::View`; `EditSession::apply` takes only a change of its value (`Field::takes_calculated_value`).
 - **XFA notice** (#79): `LocalEngine::open` asks `FPDF_GetFormType` (`PdfFormType::XfaFull` / `XfaForeground`; PDFium decides from `/AcroForm /XFA` alone, also in a build without XFA) and returns `DocInfo::xfa` → `DocView::xfa`. The status bar shows *⚠ XFA form* while the document is shown and the info line says it once when the document is opened. Detection needs no listing of the file (an XFA fallback page often has no fields). Rendering the XFA layout is not planned.
 - **Rotated widgets** (#77, `/MK /R`): `form::widget_turn` reads 0 / 90 / 180 / 270; `fields.rs` draws the appearance (`form_ap::appearance`, `check_mark`) upright in a box of the widget's size with the sides swapped for 90 / 270 and `form_ap::turn_appearance` sets the `/Matrix` ([0 1 -1 0 w 0], [-1 0 0 -1 w h], [0 -1 1 0 0 h]; counterclockwise). Check: the test renders a field on pages with `/Rotate` 90 / 180 / 270 and the same `/MK /R` and asserts the text is wider than tall and starts at the left end of the box on the screen (swapping two matrices fails it; mutation-checked). The egui editor is not turned (egui cannot turn a `TextEdit`), like on a page turned in the session.
 - **Apply rules** (`EditSession::apply`): a field is never deleted or added, only `value`, `checked` and `font`
@@ -2159,6 +2164,28 @@ For the user, with the entries of the file: `docs/measure.md`.
 - **Samples:** `tests/signatures/`, made by `scripts/make_signature_samples.py` with throw-away keys. Trust is tested with a chain
   engine that has an exclusive root in memory; no certificate is ever installed.
 
+### Time stamps (issue #173)
+
+- `timestamp.rs` (pure) reads `TSTInfo` and `TimeStampResp` in strict DER and writes the request. `timestamp_win::check(der, parts)` checks a
+  token about `parts`: `cms_win::Message` (shared with `sigverify_win`; at most 256 attributes, 8 algorithms, 1000 certificates or
+  revocation lists) gives the only signer; content type and digest are compared once more on our side; the signing certificate
+  attribute must name the certificate; the imprint must be SHA-2.
+- **The server's certificate** must have time stamping as its **only** extended use (else the owner of any such certificate could
+  backdate; not critical is a remark), be valid at the stated time and trusted now for that use (cache only). A time more than 5
+  minutes from now is no proof. SHA-1 or a doubtful certificate attribute is no proof either.
+- **Signature time stamp:** `of_signature` looks at the unsigned attribute 1.2.840.113549.1.9.16.2.14, exactly one with one value.
+  Anybody can add it without the key, so it can only help: a bad one is a remark and the signature is judged as if there were none.
+- **What it gives:** `sigchain::judge_chain(now, at_stamp, at_signing)` asks for another time only when the chain now has the fault
+  *time*: first the proven time (plus the accuracy), then the claimed one. Every other fault of now stays. The result is **at best
+  `Qualified`**, with a time stamp too (`Note::RevocationLost`): an authority may drop a revoked certificate from its list once it
+  has expired, so a thief could wait for that. `Valid` would need validation data kept since then (LTV), which is not read. A
+  time after now is never asked about, so *not valid yet* is never excused.
+- **Document time stamp:** `Content::TimeStamp(Located)` goes through `timestamp_win::verify_document` and the same `derive`.
+  `SigReport::document_stamp` selects the texts and `SigReport::trust` the hint; the window hides `/Name`, `/Reason`, `/Location` and
+  `/M`. It is never shown as a certification (`Note::StampAsCertification`), but `/P` still applies, and it does not improve the
+  signatures before it.
+- Names out of a file or from a server go through `timestamp::brief` before they get into a `Note` (one could be megabytes long).
+
 ### What came after a signature (issues #173, #212)
 
 - `signature_diff::compare` holds the signed revision against the whole file, object by object. `roles.rs` walks each once from the
@@ -2252,6 +2279,21 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
   The form part of the window is in `dialogs/sign_form.rs`.
 - Tests: `pdf/edit_sign_tests.rs` with a fake signer (a DER sequence holding the SHA-256 of the two ranges), every result
   read back with `signature::scan`.
+
+### Adding a time stamp (issue #173, PAdES B-T)
+
+- `signing::with_stamp` wraps the signer in `stamping_win::Stamping`, itself a `Signer`: it checks the address (before the PIN), signs, asks
+  the server and accepts the token when nonce, imprint and SHA-256 fit and `timestamp_win::check` finds it right (a server Windows does
+  not trust is accepted and reported). Every failure is `SignError::TimeStamp` and nothing is written; it is never left out silently.
+- `Stamping::ask` does the retries and looks at Cancel and the limit of 60 s before each attempt. Each attempt (`http::post_time_stamp`,
+  the only use of plain http; no redirect, cookies or log-on) runs on a detached thread that owns only the address and the request,
+  because a synchronous WinHTTP call cannot be interrupted while it waits (closing its handle from another thread is a race, says
+  Microsoft). A thread nobody waits for ends with the next piece of the answer or a time limit; a hostile server can hold it (#229).
+- The token is added with `CMSG_CTRL_ADD_SIGNER_UNAUTH_ATTR`; `timestamp::message_parts` asserts that everything else is byte for byte the
+  same. 16 KB more are reserved.
+- `sign.time_stamp` and `sign.time_stamp_url` never travel in a settings file: a foreign one could name a server.
+- Checked with OpenSSL (`cms -verify -cades`, `ts -verify`) and a real server (DigiCert, 2026-12-24; ignored test
+  `a_document_signed_with_a_real_time_stamp_server`).
 
 ### Fields locked by a signature (issue #188)
 

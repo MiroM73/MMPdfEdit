@@ -38,7 +38,7 @@ The files, dependencies and traps of every issue are in its section *Checked aga
 | G | #188 `/Lock` and FieldMDP | #209 Quick Launch | #206 Find in a folder: skip a file | done (v0.16.5) |
 | H | #186 Sign: encrypted documents | #208 Sanitize: moves and clip paths | #55 Find: regular expressions | done (v0.16.6) |
 | I | #173 A + B: signed version, comparison | #173 C: signed attributes | #128 installer (and #212) | done (v0.16.7) |
-| J | #173 D: time stamps | #78 Acrobat formats and calculations | #210 test that hangs, then #213 test helper | open |
+| J | #173 D: time stamps | #78 Acrobat formats and calculations | #210 test that hangs, then #213 test helper | done (v0.16.8) |
 | K | #130 several windows, step by step | – | – | open |
 | L | #214 publish in winget (and Scoop) | – | – | open, when all other batches are done (owner, 2026-12-24) |
 
@@ -90,12 +90,10 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 
 | Issue | What | Status |
 |-------|------|--------|
-| #173 | Signatures: time stamps (checking and adding); the signed version, the comparison and the signed attributes are done | open (part D) |
-| #210 | Test `an_abort_overtakes_the_end_of_a_job` hangs now and then | open (batch J) |
-| #213 | Tests: the helper `saved()` writes a cross-reference stream, not a plain table | open (batch J) |
 | #211 | Forms: fields with a font of the file are drawn with the typewriter font | open |
 | #215 | Signatures: false alarms of the strict comparison, an encrypted file whose signatures disappear | open |
-| #78 | Forms: common Acrobat formats and calculate scripts without a script engine (an interpreter of the few standard scripts; needs a plan first) | open |
+| #229 | Time stamps: an abandoned request to a hostile server keeps running (asynchronous WinHTTP) | open |
+| #228 | Tests: waits without a time limit in `src/pdf/remote/tests.rs` | open |
 
 ## Later / ideas
 Issues put aside:

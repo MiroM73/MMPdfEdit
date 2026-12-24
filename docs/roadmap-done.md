@@ -225,6 +225,10 @@ Found by the owner while reading (2026-12-19), done before the rest of phase 9. 
 | #186 | Sign: encrypted documents | done (v0.16.6) |
 | #208 | Sanitize: moves by `cm` and visible clip paths around removed content | done (v0.16.6) |
 | #212 | Signatures: a second allowed change after a save is reported as not allowed | done (v0.16.7) |
+| #173 | Signatures: open the signed version, better comparison of revisions, signed attributes (v0.16.7), time stamps | done (v0.16.8) |
+| #78 | Forms: common Acrobat format and calculate scripts without a script engine | done (v0.16.8) |
+| #210 | Test `an_abort_overtakes_the_end_of_a_job` hangs now and then | done (v0.16.8) |
+| #213 | Tests: the helper `saved()` writes a cross-reference stream, not a plain table | done (v0.16.8) |
 
 ## Questions discussed before the code (finished issues)
 1. **#87 follow-up – Rename of an edited document:** now refused for unsaved changes because the recovery copy holds the old path; is it worth updating the recovery header instead?

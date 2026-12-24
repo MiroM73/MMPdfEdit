@@ -36,7 +36,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   another PDF, replace pages, duplicate, number pages (page labels), crop (margins,
   drag a rectangle, remove white margins), blank page, extract pages, split a document, merge files; picking several in Thumbnails, undoable until saved
 - [forms](docs/forms.md) (Hand tool): fill text fields, check boxes, radio buttons, combo and list boxes of
-  AcroForms, Tab between fields, *Highlight Fields*; undoable and saved with the document; the *Form* tab exports and
+  AcroForms, Tab between fields, *Highlight Fields*, number and date formats and calculated totals; undoable and saved with the document; the *Form* tab exports and
   imports the data (XFDF, FDF, CSV; `--convert formdata`), resets the form and saves a flattened copy;
   `--convert fillform` fills one copy per row of a CSV file
 - [creating forms](docs/forms.md) (Form → Edit Form): draw text fields, check boxes, radio buttons, combo and list boxes and buttons,
@@ -55,7 +55,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
   text; old revisions never carry over
 - [digital signatures](docs/signatures.md) (Protect → Signatures…): who signed, whether the signature is intact and
   trusted, what was added after signing; Protect → Sign Document… signs with a certificate of Windows (smart cards
-  included), invisibly or visibly; an empty signature field can be removed
+  included), invisibly or visibly, with a time stamp from a server you choose; an empty signature field can be removed
 - [optimise](docs/optimise.md) (Convert → Optimise…): a smaller copy of a scan or another document – presets, pictures
   made smaller and recompressed, a table of where the space goes
 - [export to Word](docs/convert-to-word.md) (Convert → Export to Word…, `--convert docx|rtf|html`): the text with its flow –

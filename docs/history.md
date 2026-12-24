@@ -396,6 +396,11 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-24: **release v0.16.7**: #128, #212, parts A to C of #173. First release with the setup. Tests of the release script skipped again because of #210; the draft was checked before it was published.
 - 2026-12-24: README, the About window and the docs name Claude Sonnet and Claude Opus **without a version**; always the newest ones are used (owner). The message of commit 439e126 describes an earlier draft of this change.
 - 2026-12-24: **Phase 15 – Linux and macOS** created (owner): #129 and #22 moved there, new issues #216–#227 for what exists on Windows only. Phase 13 is finished.
+- 2026-12-24: Batch J (parallel agents, one Opus and two Sonnet): #173 D, #78, #210, #213; new issues #228 (waits without a limit in tests) and #229 (an abandoned request to a hostile time stamp server).
+- 2026-12-24: **Forms: number and date formats and calculated fields** of Acrobat (#78) without a script engine; what is not recognised exactly is not run and the notice stays.
+- 2026-12-24: **Signatures: time stamps** (#173 D) are checked and can be added when signing, from a server the user enters. The independent review found that a revoked and then expired
+  certificate could have become *Valid* with one, that any certificate that may also stamp could backdate, and that Cancel waited for a slow server; an expired signer stays *with reservations*.
+- 2026-12-24: Tests: the one that hung now and then (#210) gave its gate to the wrong thread; `saved()` writes a plain table (#213).
 
 ## Open ideas
 
