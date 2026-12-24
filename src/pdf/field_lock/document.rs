@@ -117,6 +117,11 @@ fn certain_names(doc: &Document, tree: &FieldTree) -> Vec<Option<Arc<str>>> {
     names
 }
 
+/// Whether there is no doubt about the name of any field.
+pub(in crate::pdf) fn names_are_certain(doc: &Document, tree: &FieldTree) -> bool {
+    tree.complete && !tree.doubled && certain_names(doc, tree).iter().all(Option::is_some)
+}
+
 /// The step of [`certain_names`]; `known`: the certain names above.
 fn is_certain(doc: &Document, node: &FieldNode, known: &HashMap<ObjectId, Arc<str>>) -> bool {
     let Ok(own) = doc.get_dictionary(node.id) else {

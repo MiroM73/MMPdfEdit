@@ -16,7 +16,7 @@ use std::sync::Arc;
 use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat, dictionary};
 
 pub use document::{Blocked, DocumentLocks};
-pub(super) use document::{covered_nodes, covering_work, names_read_from};
+pub(super) use document::{covered_nodes, covering_work, names_are_certain, names_read_from};
 
 use super::edit::label_text;
 use super::signature::{dict, docmdp_level};
@@ -68,7 +68,7 @@ fn entry<'a>(doc: &'a Document, d: &'a Dictionary, key: &[u8]) -> Option<Result<
 /// character that a reader might drop, replace or treat as a control code. A CR written as it is in
 /// `(...)` is there an LF for lopdf and a CR for others (#215), so a name with that byte is another one
 /// for them (`\001\012` and `\001\015` are two letters in UTF-16).
-fn certain_text(object: &Object) -> Option<String> {
+pub(super) fn certain_text(object: &Object) -> Option<String> {
     let Object::String(bytes, format) = object else {
         return None;
     };

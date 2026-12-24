@@ -140,37 +140,6 @@ fn an_inherited_value_is_held_against_the_new_one() {
     not_examined(&update("a\u{1}b"));
 }
 
-/// A hidden time stamp may be added whatever is locked, but not with the name of a field that is there.
-#[test]
-fn a_time_stamp_takes_no_name_with_a_line_end() {
-    let update = |signed: &str, name: &str| {
-        let lock = "<</Type/Annot/Subtype/Widget/FT/Sig/T(Sig1)/V 8 0 R/Rect[72 600 272 650]\
-                    /P 3 0 R/F 132/Lock<</Type/SigFieldLock/Action/Include/Fields[(name)]>>>>";
-        let other = field("/V(a)").replace("/T(name)", &format!("/T({signed})"));
-        let base = cr(prepared(&[
-            (3, &page("7 0 R 9 0 R 13 0 R")),
-            (6, "<</Fields[7 0 R 9 0 R 13 0 R]/SigFlags 3>>"),
-            (7, lock),
-            (13, &other),
-        ]));
-        let stamp = format!(
-            "<</Type/Annot/Subtype/Widget/FT/Sig/T({name})/V 41 0 R/Rect[0 0 0 0]/P 3 0 R/F 132>>"
-        );
-        let value = "<</Type/DocTimeStamp/Filter/Adobe.PPKLite/SubFilter/ETSI.RFC3161\
-                     /Contents<00>/ByteRange[0 1 2 3]>>";
-        let update = [
-            (3, &*page("7 0 R 9 0 R 13 0 R 40 0 R")),
-            (6, "<</Fields[7 0 R 9 0 R 13 0 R 40 0 R]/SigFlags 3>>"),
-            (40, &*stamp),
-            (41, value),
-        ];
-        later(&base, &update)
-    };
-    allowed_as(&update("a", "b"), &[TimeStamp]);
-    refused(&update("a", "a"));
-    refused(&update("a\u{1}b", "a\\rb"));
-}
-
 // --- encrypted files --------------------------------------------------------------------------------
 
 /// Files with RC4: the encrypted text of an object can be written down by hand.

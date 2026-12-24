@@ -36,6 +36,7 @@ pub use table::Table;
 pub use usage::Usage;
 pub use work::{TOO_MUCH, Work};
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
@@ -150,6 +151,8 @@ struct Compare<'a> {
     f_nodes: HashMap<ObjectId, &'a FieldNode>,
     /// The names of the fields of the signed revision.
     p_names: HashSet<&'a str>,
+    /// Whether all of them are certain, once it was asked.
+    names_certain: OnceCell<bool>,
     lock: &'a Restriction,
     /// The nodes of the field tree (of either revision) that `lock` covers.
     locked: HashSet<ObjectId>,
@@ -212,6 +215,7 @@ fn compared<'a>(signed: Side<'a>, full: Side<'a>, lock: &'a Restriction) -> (Cha
         p_nodes: p_tree.nodes.iter().map(|n| (n.id, n)).collect(),
         f_nodes: f_tree.nodes.iter().map(|n| (n.id, n)).collect(),
         p_names: p_tree.nodes.iter().map(|n| &*n.name).collect(),
+        names_certain: OnceCell::new(),
         filled: HashMap::new(),
         lists: HashSet::new(),
         comment_lists: HashMap::new(),
@@ -531,3 +535,6 @@ mod work_tests;
 
 #[cfg(test)]
 mod review2_tests;
+
+#[cfg(test)]
+mod review3_tests;

@@ -344,6 +344,29 @@ fn a_revision_that_cannot_be_read_is_not_free() {
     assert!(price("/FlateDecode") < 1000);
 }
 
+/// How much was unpacked before it went wrong is not known, so nothing like it is read again: neither the
+/// same streams nor others.
+#[test]
+fn after_a_revision_that_went_wrong_no_other_is_guessed() {
+    let twice = "/FlateDecode/Filter/FlateDecode";
+    // (lopdf gives up at 256 MB.)
+    let large = zip(&[&b"200 0 1"[..], &vec![b' '; 257 << 20]].concat());
+    let large = odd_streams(1, twice, &large);
+    let odd = odd_streams(2, twice, &zip(b"200 0 1"));
+    let mut no_header = signed();
+    no_header[0] = b' ';
+    assert!(Work::default().load(&odd, None).unwrap().is_ok());
+    for wrong in [&large, &no_header] {
+        let mut work = Work::default();
+        assert!(work.load(wrong, None).unwrap().is_err());
+        for next in [&large, &odd, &no_header] {
+            assert!(work.load(next, None).is_err());
+        }
+        // What its table tells the price of is read.
+        assert!(work.load(&signed(), None).unwrap().is_ok());
+    }
+}
+
 /// The end of the first revision after `from`.
 fn find_end(data: &[u8], from: usize) -> usize {
     let word = b"%%EOF\n";

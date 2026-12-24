@@ -66,6 +66,8 @@ pub struct Work {
     /// How much was read for that, and the longest revision.
     read: usize,
     longest: usize,
+    /// A revision could not be read, and nobody knows how much was unpacked for that.
+    unread: bool,
 }
 
 impl Default for Work {
@@ -75,6 +77,7 @@ impl Default for Work {
             containers: HashMap::new(),
             read: 0,
             longest: 0,
+            unread: false,
         }
     }
 }
@@ -113,11 +116,14 @@ impl Work {
                 let values = self.was_read(&paid, bytes, &loaded.doc)?;
                 Ok(Ok((loaded, values)))
             }
-            // Nobody knows what was unpacked for nothing, and the next signature may ask for it again.
-            // (The answer to this one is certain.)
+            // The next signature may ask for the same again, or for as much of something else. (The answer
+            // to this one is certain. Without the password nothing was unpacked.)
             other => {
                 if paid.unknown {
                     let _ = self.spend(ODD_TABLE);
+                }
+                if matches!(other, Err(ScanError::Unreadable(_))) {
+                    self.unread |= paid.unknown || !paid.plain;
                 }
                 Ok(other.map(|loaded| (loaded, 0)))
             }
@@ -132,6 +138,7 @@ impl Work {
         let table = Table::read(bytes);
         match &table {
             Ok(table) => self.table(bytes, table, 0, None)?,
+            Err(_) if self.unread => return Err(TOO_MUCH),
             // (It proves nothing later.)
             Err(_) => self.spend(ODD_TABLE)?,
         }
@@ -180,6 +187,7 @@ impl Work {
             self.containers.insert(at, price);
             match price {
                 Price::Known(work) => self.spend(work)?,
+                Price::Unknown if self.unread => return Err(TOO_MUCH),
                 Price::Unknown => {}
                 Price::Refused(why) => return Err(why),
             }

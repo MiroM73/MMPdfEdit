@@ -4,7 +4,8 @@
 //! **another** object, and for that something that names it has to say something else now.
 //!
 //! So the rule is: whatever a replaced object (or the trailer) named in an entry that is another one now
-//! counts as compared, and everything behind it, unless its role is one that is only ever looked at by
+//! counts as compared, and whatever it names there now, which may be an object of the signed part as well,
+//! and everything behind both, unless its role is one that is only ever looked at by
 //! its number ([`BY_NUMBER`]). A new kind of comparison is covered without a change here. What does not
 //! go by an entry that changed is added on its own: inherited values, and names a lock is held against.
 
@@ -23,6 +24,8 @@ use super::{Side, Usage, references};
 /// * pages, the nodes above them and the catalog: another one is never allowed;
 /// * looks: another one belongs to a new value or a comment, and is not compared with the old one. The
 ///   lists of fonts and encodings of the form, which are compared, have a role of their own;
+/// * the structure tree: an element that is added has to be new, and is judged by itself; lists are
+///   compared by the numbers in them, and a list or a tree that is another object is never allowed;
 /// * validation data and XMP metadata: another one is counted and not compared.
 const BY_NUMBER: Roles = Roles::of(&[
     Role::Field,
@@ -31,6 +34,7 @@ const BY_NUMBER: Roles = Roles::of(&[
     Role::PageTree,
     Role::Catalog,
     Role::Look,
+    Role::Struct,
     Role::Dss,
     Role::Metadata,
 ]);
@@ -51,7 +55,7 @@ fn entries(object: &Object) -> Option<&Dictionary> {
 }
 
 impl Walk<'_> {
-    /// Everything `object` names is not there any more, or not in this place.
+    /// Nothing of what `object` names is in this place in the other revision.
     fn dropped(&mut self, object: &Object) {
         let mut found = Vec::new();
         references(object, &mut found);
@@ -63,23 +67,23 @@ impl Walk<'_> {
     }
 
     /// The same as the comparison does: dictionaries by their keys, items of lists by their numbers.
-    fn differ(&mut self, old: &Object, new: Option<&Object>) {
-        if Some(old) == new {
+    fn differ(&mut self, here: &Object, there: Option<&Object>) {
+        if Some(here) == there {
             return;
         }
-        if let (Some(old), Some(new)) = (entries(old), new.and_then(entries)) {
-            for (key, value) in old.iter() {
-                self.differ(value, new.get(key).ok());
+        if let (Some(here), Some(there)) = (entries(here), there.and_then(entries)) {
+            for (key, value) in here.iter() {
+                self.differ(value, there.get(key).ok());
             }
-        } else if let (Object::Array(old), Some(Object::Array(new))) = (old, new) {
-            let stay: HashSet<_> = new.iter().filter_map(|o| o.as_reference().ok()).collect();
-            for item in old {
-                if !item.as_reference().is_ok_and(|id| stay.contains(&id)) {
+        } else if let (Object::Array(here), Some(Object::Array(there))) = (here, there) {
+            let both: HashSet<_> = there.iter().filter_map(|o| o.as_reference().ok()).collect();
+            for item in here {
+                if !item.as_reference().is_ok_and(|id| both.contains(&id)) {
                     self.dropped(item);
                 }
             }
         } else {
-            self.dropped(old);
+            self.dropped(here);
         }
     }
 
@@ -93,30 +97,24 @@ impl Walk<'_> {
     }
 }
 
-/// The numbers of the signed objects, apart from the `replaced` ones themselves, whose text was held against
-/// that of another object.
-pub(super) fn held(
-    signed: Side,
-    full: Side,
-    lock: &Restriction,
-    replaced: &HashSet<u32>,
-) -> HashSet<u32> {
+/// Everything the `replaced` objects and the trailer of `from` name and those of `to` do not, by number.
+fn named_only_in(from: Side, to: Side, replaced: &HashSet<u32>) -> HashSet<u32> {
     let mut walk = Walk {
-        doc: signed.doc,
-        usage: signed.usage,
+        doc: from.doc,
+        usage: from.usage,
         held: HashSet::new(),
         open: Vec::new(),
     };
-    for (key, value) in signed.doc.trailer.iter() {
-        walk.differ(value, full.doc.trailer.get(key).ok());
+    for (key, value) in from.doc.trailer.iter() {
+        walk.differ(value, to.doc.trailer.get(key).ok());
     }
-    let changed = signed.doc.objects.iter();
+    let changed = from.doc.objects.iter();
     for (id, object) in changed.filter(|(id, _)| replaced.contains(&id.0)) {
-        walk.differ(object, full.doc.objects.get(id));
+        walk.differ(object, to.doc.objects.get(id));
     }
-    // A field may have had the value of one above it, which is still there.
+    // A field may have the value of one above it, which is the same object in both revisions.
     let mut holders = HashSet::new();
-    for node in &signed.usage.tree.nodes {
+    for node in &from.usage.tree.nodes {
         if let (Some(holder), Some(value)) = (node.value_holder, node.value.as_deref())
             && replaced.contains(&node.id.0)
             && holders.insert(holder)
@@ -125,7 +123,20 @@ pub(super) fn held(
             walk.dropped(value);
         }
     }
-    let mut held = walk.finish();
+    walk.finish()
+}
+
+/// The numbers of the objects whose text was held against that of another object, apart from the `replaced`
+/// ones themselves: what lost its place, and what took one. (New objects are among them. They are part of
+/// the update, which must not have such a character anywhere.)
+pub(super) fn held(
+    signed: Side,
+    full: Side,
+    lock: &Restriction,
+    replaced: &HashSet<u32>,
+) -> HashSet<u32> {
+    let mut held = named_only_in(signed, full, replaced);
+    held.extend(named_only_in(full, signed, replaced));
     // Names are compared with those of all fields. Without encryption a name with such a character is not
     // certain (`field_lock.rs`); with it, any other character comes out.
     if signed.doc.encryption_state.is_some() && !lock.locks.is_empty() {

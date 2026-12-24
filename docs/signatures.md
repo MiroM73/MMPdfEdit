@@ -132,12 +132,12 @@ changes*. *Other changes* are never allowed after a signature.
     length, a number or a name written in a strange way), or its list of objects does not fit the objects,
   - the same holds for the list of objects in the signed part, or for any object of the file that is in use,
   - an object cannot be read at all, or something that was deleted is still used,
-  - a text of the signed part that was written again later, or that something written later took the place of (another
-    list of annotations, another value), contains a line end of the kind *CR* as it is and not as `\r` (programs read it
-    as different characters, so nobody can tell whether the text is the same). In an encrypted file any text can contain
-    that byte by chance when the program that signed it does not write it as the standard asks; there it also matters
-    in the name of a field and in the names a lock lists, when the signature locks fields. A CR in anything else, for
-    example in a comment that stays or is deleted, does no harm,
+  - a text of the signed part contains a line end of the kind *CR* as it is and not as `\r` (programs read it as
+    different characters, so nobody can tell whether the text is the same), and it was written again later, something
+    else took its place (another list of annotations, another value), or it took the place of something else. In an
+    encrypted file any text can contain that byte by chance when the program that signed it does not write it as the
+    standard asks; there it also matters in the name of a field and in the names a lock lists, when the signature locks
+    fields. A CR in anything else, for example in a comment that stays or is deleted, does no harm,
   - objects are packed together in an unusual way (twice, for example),
   - the file is made to be slow: too many form fields, too long names, or signatures and saves that are too much work
     together (every one is compared anew, and a very large file costs more). For the last case the remarks have a
@@ -165,7 +165,8 @@ its signer filled in, the rest stays open for the next one.
   count.
 - For a signature with a lock the same is said of a later `/NeedAppearances true`, `/DR` or `/DA` of the form (programs
   would draw the locked fields anew with it) and of a new document **time stamp** that can be seen or is not complete. A
-  time stamp in a new field that shows nowhere stays allowed.
+  time stamp in a new field that shows nowhere stays allowed, when the field has a name of its own (none above it) and
+  it is certain that no field had that name.
 - **Filling in** a locked field is refused ([forms](forms.md)), **signing** one too; both say why. After any signature that
   allows no changes at all (DocMDP level 1, with or without the entry in the catalog) nothing can be filled in or signed.
 - Whatever cannot be worked out counts as **all fields locked**: a rule that is not complete or not known, a field name
