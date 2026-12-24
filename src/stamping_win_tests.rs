@@ -584,8 +584,8 @@ fn stubborn(kind: Stubborn) -> (String, Arc<AtomicUsize>, Arc<AtomicUsize>) {
     (url, counters.0, counters.1)
 }
 
-/// Asks the server of this kind; Cancel is pressed after `cancel`. Gives the answer and how long it took,
-/// after Cancel or from the start.
+/// Asks the server of this kind; Cancel is pressed `cancel` after the request began. Gives the answer and
+/// how long it took, after Cancel or from the start.
 fn ask(url: &str, cancel: Option<Duration>) -> (Result<Vec<u8>, SignError>, Duration) {
     let signer = test_signer("Person", Kind::Ecdsa);
     let (stop, waiting) = (AtomicBool::new(false), AtomicBool::new(false));
@@ -597,17 +597,24 @@ fn ask(url: &str, cancel: Option<Duration>) -> (Result<Vec<u8>, SignError>, Dura
     };
     let start = Instant::now();
     std::thread::scope(|scope| {
-        if let Some(after) = cancel {
-            let stop = &stop;
+        let pressed = cancel.map(|after| {
+            let (stop, waiting) = (&stop, &waiting);
             scope.spawn(move || {
+                // (Making the signature comes first and may take a while under load.)
+                let limit = Instant::now() + Duration::from_secs(30);
+                while !waiting.load(Ordering::Relaxed) && Instant::now() < limit {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
                 std::thread::sleep(after);
                 stop.store(true, Ordering::Relaxed);
-            });
-        }
+                Instant::now()
+            })
+        });
         let answer = stamping.sign([b"a", b"b"]);
-        let took = start.elapsed();
+        let end = Instant::now();
         assert!(released(), "{url}");
-        (answer, took.saturating_sub(cancel.unwrap_or_default()))
+        let from = pressed.map_or(start, |thread| thread.join().unwrap());
+        (answer, end.saturating_duration_since(from))
     })
 }
 

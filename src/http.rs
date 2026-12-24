@@ -402,13 +402,15 @@ mod imp {
     const WINHTTP_QUERY_FLAG_NUMBER64: u32 = 0x0800_0000;
     const WINHTTP_QUERY_CUSTOM: u32 = 65535;
     const HANDLE_CLOSING: u32 = 0x0000_0800;
+    /// Created and closing: the documentation asks for both to get the second one.
+    const WINHTTP_CALLBACK_FLAG_HANDLES: u32 = 0x0000_0C00;
     const HEADERS_AVAILABLE: u32 = 0x0002_0000;
     const DATA_AVAILABLE: u32 = 0x0004_0000;
     const READ_COMPLETE: u32 = 0x0008_0000;
     const REQUEST_ERROR: u32 = 0x0020_0000;
     const SENDREQUEST_COMPLETE: u32 = 0x0040_0000;
     /// What the callback is called for.
-    const NOTIFICATIONS: u32 = HANDLE_CLOSING
+    const NOTIFICATIONS: u32 = WINHTTP_CALLBACK_FLAG_HANDLES
         | HEADERS_AVAILABLE
         | DATA_AVAILABLE
         | READ_COMPLETE
@@ -573,8 +575,9 @@ mod imp {
             return;
         }
         // SAFETY: the context is the reference given away in `Request::new`, which stays valid until
-        // HANDLE_CLOSING. That comes once and after every other notification, so it is taken back once and
-        // not used afterwards. `info` points to what the documentation says for each status.
+        // HANDLE_CLOSING. WinHTTP promises that this one comes once, last, and never while another
+        // notification of the request is still being handled (so `shared` may be used to the end, even when
+        // the thread of the request has already closed the handle). `info` points to what the documentation says for each status.
         unsafe {
             let value = match status {
                 HANDLE_CLOSING => {
