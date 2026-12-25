@@ -2243,13 +2243,13 @@ For the user, with the entries of the file: `docs/measure.md`.
 - **Memory** (#240, `pdf/bounded_load.rs`, **patched lopdf** in `vendor/lopdf`): lopdf makes values of 120 bytes out of two characters, and an
   allocation that fails ends the program. `bounded_load::load` is the only way the program reads a file with lopdf (the check of the signatures and the
   edit session). It gives lopdf a budget of 4 million values and one more for each byte of the file, for all object streams together. Our copy
-  counts the values of a stream before it makes them (each number of the list by itself: several may lead to the same place, so 2 KB
+  counts the values of a stream (a tagged element is about 21) before it makes them (each number of the list by itself: several may lead to the same place, so 2 KB
   can hold millions). Too much: the file counts as unreadable, a signed revision as *not examined*.
   **Every new version of lopdf needs the patch again**: `vendor/lopdf/PATCHES.md` has the changes and the steps. Without it the program does not compile.
   - Two versions that counted outside of lopdf, with its load filter, were given up: lopdf reads the object stream with a `/Length` before any
     filter, and two reviews found ten ways to make it read something else than what was counted.
 - **Not bounded yet**: the time (#233) – object streams of unknown price are unpacked before they are paid, so a revision that fails to load can
-  cost more than the purse (measured by the ignored test `time_of_unreadable_revisions`); the rows of cross-reference streams (#241).
+  cost more than the purse (measured by the ignored test `time_of_unreadable_revisions`); the rows of cross-reference streams (#241); streams that lie in one another (#242).
 - **The same value in another spelling** (#230): a look may be written over only with a value a person reads differently. `value.rs`
   follows references in lists and compares the decoded texts (UTF-16, UTF-8, PDFDocEncoding, also in streams). Too deep, too long or
   unreadable is "not filled in"; the steps (every entry, opened list and

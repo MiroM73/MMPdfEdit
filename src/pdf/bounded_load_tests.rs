@@ -1,4 +1,4 @@
-//! Files whose object streams hold more than (#240), and ordinary ones that are read as lopdf reads them.
+//! Files whose object streams hold too many values (#240), and ordinary ones that are read as lopdf reads them.
 
 use lopdf::{Dictionary, Object, Permissions, Stream};
 
@@ -63,7 +63,7 @@ fn zeros(count: usize) -> String {
 
 fn refused(data: &[u8]) {
     let e = load(data, None).unwrap_err().to_string();
-    assert!(e.contains("hold more than"), "{e}");
+    assert!(e.contains("hold too many values"), "{e}");
 }
 
 /// The file with an encryption for the empty password.
@@ -296,7 +296,38 @@ fn a_repair_is_counted_too() {
     refused(&data);
 }
 
-/// Measures the second reading (run with `--release --ignored --nocapture`, files in `MMPDF_FILES`).
+/// lopdf has no limit unless it is given one, so only this module may load a file with it.
+#[test]
+fn nothing_else_in_the_program_loads_a_file_with_lopdf() {
+    let mut folders = vec![std::path::PathBuf::from("src")];
+    let mut seen = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                folders.push(path);
+            } else if name.ends_with(".rs") && !name.contains("tests") && name != "bounded_load.rs"
+            {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
+                for call in [
+                    "Document::load",
+                    "IncrementalDocument::load",
+                    "ObjectStream::new",
+                    ".decrypt(",
+                    ".decrypt_raw(",
+                ] {
+                    assert!(!code.contains(call), "{call} in {}", path.display());
+                }
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 100, "{seen}");
+}
+
+/// Measures the reading (run with `--release --ignored --nocapture`, files in `MMPDF_FILES`).
 #[test]
 #[ignore = "a measurement"]
 fn time_of_reading() {

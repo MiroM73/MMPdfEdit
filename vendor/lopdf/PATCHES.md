@@ -19,8 +19,11 @@ the program. Now the values are counted before they are made.
   - all **three** places that take an object stream apart use it (`load_encrypted_document`, `load_objects_raw`, `object_stream`),
     and the first two pass `TooManyValues` on, as they do `MemoryLimitExceeded`,
   - `read` asks the budget again at the end: a stream read for a `/Length` may have been refused and left out,
-  - the second reading that looks for a lost page tree gets only what is left, and passes `TooManyValues` on,
+  - the second reading that looks for a lost page tree gets only what is left, and passes `TooManyValues` on (both documents are in
+    memory then, so a file that needs it may hold half as much; a stream read for a `/Length` counts twice for the same reason),
   - `load_encrypted_document` moves the objects out of the object stream instead of copying them.
+- **Not patched on purpose:** `Document::decrypt_raw` (`src/document.rs`) takes object streams apart without any limit. It is not reached while
+  a file is loaded, and the program must not call it nor `decrypt`.
 - `src/lib.rs`: `mod value_budget`, and `#![allow(warnings, clippy::all)]` instead of `#![deny(clippy::all)]`, so the build output only shows our own warnings.
 
 `git diff --no-index <unpacked crate>/src vendor/lopdf/src` shows all of it.
@@ -33,7 +36,9 @@ Do this for **every** new version, also a small one:
 2. Apply the patch again. Search `src/` for `ObjectStream::new`: **every** place that is reached while a document is loaded has to pay
    from the budget, also new ones. Look for other new ways to read object streams, and check that `price` and `values` still
    count what the parser makes (`parser/mod.rs`, `ObjectStream::new_with_budget`).
-3. Set the new version in this file, in `Cargo.toml` of the program (`lopdf = "=…"`) and in `docs/`.
-4. `cargo tree -i lopdf` has to show `vendor/lopdf`. Run the whole test suite; `bounded_load` holds the attacks.
+3. The limit is off by default: only `src/pdf/bounded_load.rs` of the program may load a file with lopdf
+   (`nothing_else_in_the_program_loads_a_file_with_lopdf` checks it; add new functions of lopdf that load to that test).
+4. Set the new version in this file, in `Cargo.toml` of the program (`lopdf = "=…"`) and in `docs/`.
+5. `cargo tree -i lopdf` has to show `vendor/lopdf`. Run the whole test suite; `bounded_load` holds the attacks.
 
 If upstream gets a limit of its own that does the same, drop the copy.

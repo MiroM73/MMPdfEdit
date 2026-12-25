@@ -53,7 +53,8 @@ pub enum Error {
     InvalidObjectStream(String),
     /// The object streams of the file hold more values than
     /// [`LoadOptions::max_object_stream_values`](crate::LoadOptions::max_object_stream_values).
-    #[error("the object streams of the file hold more than {limit} values")]
+    /// (While a file is repaired the limit is what the first reading left.)
+    #[error("the object streams of the file hold too many values")]
     TooManyValues { limit: usize },
     /// Byte offset in stream or file is invalid.
     #[error("invalid byte offset")]

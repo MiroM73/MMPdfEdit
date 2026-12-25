@@ -114,7 +114,8 @@ fn refused(name: &str, data: &[u8]) {
     let answer = load(data, None).map(|doc| doc.objects.len());
     let why = answer.map_err(|e| e.to_string());
     assert!(
-        why.as_ref().is_err_and(|e| e.contains("hold more than")),
+        why.as_ref()
+            .is_err_and(|e| e.contains("hold too many values")),
         "{name}: {why:?}"
     );
 }

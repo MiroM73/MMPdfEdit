@@ -8,6 +8,7 @@ use lopdf::xref::XrefEntry;
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::sign::SignError;
+use crate::pdf::bounded_load;
 
 /// Checks the objects `ids` of `doc`, which was read from `bytes`: each is read from the file once
 /// more and decrypted, this time with the error.
@@ -59,7 +60,7 @@ fn as_in_file(bytes: &[u8], offset: usize, id: ObjectId) -> Option<Object> {
         )
         .bytes(),
     );
-    Document::load_mem(&file).ok()?.objects.remove(&id)
+    bounded_load::load(&file, None).ok()?.objects.remove(&id)
 }
 
 /// The objects the rule of a field's `/Lock` is copied from (`field_lock::reference`).
@@ -78,4 +79,27 @@ pub(super) fn lock_objects(doc: &Document, field: &Dictionary) -> Vec<ObjectId> 
         }
     }
     ids
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A row of the table may lead to an object stream the document was read without (#240).
+    #[test]
+    fn an_object_stream_that_holds_too_much_is_not_read() {
+        let read = |numbers: u32| {
+            let list: String = (0..numbers).map(|n| format!("{} 0 ", 100 + n)).collect();
+            let zeros = "0 ".repeat(5000);
+            let length = list.len() + zeros.len() + 2;
+            let head = format!(
+                "/Type/ObjStm/N {numbers}/First {}/Length {length}",
+                list.len()
+            );
+            let object = format!("7 0 obj\n<<{head}>>stream\n{list}[{zeros}]\nendstream\nendobj\n");
+            as_in_file(object.as_bytes(), 0, (7, 0)).is_some()
+        };
+        assert!(read(3));
+        assert!(!read(3000));
+    }
 }
