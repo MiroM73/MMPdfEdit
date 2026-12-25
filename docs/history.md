@@ -416,6 +416,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-25: **Updates: Cancel ends a stalled download at once** (#232), also while the checksum file is loaded; a Cancel just before the installation installs nothing. In the running program a server that accepts and never answers was left after 0.5 s (30 s before).
 - 2026-12-25: **Signatures: leftovers of the reviews** (#230): in an encrypted file the editor and *Sign Document* look at how the names of fields and locks are written in the file, and count every field as locked when that is not certain. A value in another encoding or another object is no longer taken for a new one. Two rounds of an independent review found ways around the new check and a crash; closed, with the attacks kept as tests. The time of the worst case was measured and stays open (#233).
 - 2026-12-25: **release v0.16.11**: batch O (#230, #232).
+- 2026-12-25: **Encrypted files: locks the program did not see** (#234, #235; one Opus worker, an independent review): an object lopdf loses in a signed file, or an update that does not say the file is encrypted, now makes every field count as locked, and nothing can be signed. The review found three ways around it; closed, with the attacks kept as tests. New issues #236 (another object is taken for the signed field, also without encryption), #237 (names with bad AES padding), #238 (comments in such a file).
 
 ## Open ideas
 

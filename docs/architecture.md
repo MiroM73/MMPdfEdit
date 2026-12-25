@@ -2372,9 +2372,20 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
   object by another number or a rebuilt table make the locks unclear. So do an object on the way to a name that is only a reference to another
   one (also as a member of an object stream), a chain of more than 33 references (lopdf follows 128), a file that does not start with
   `%PDF-` (lopdf counts all places from there), a row of the table that leads beyond the end, and an object of the table lopdf does
-  not have (it ends an encrypted object at the first `endobj`, even in a text). Known gaps: the lost object is the signed field itself
-  (#234), and an update whose trailer has no `/Encrypt` (#235). An empty signature field whose own `/Lock` is not certain is not
+  not have (it ends an encrypted object at the first `endobj`, even in a text). An empty signature field whose own `/Lock` is not certain is not
   offered and not signed. The bytes must be those the document was read from.
+- **Files that may hide a lock** (#234, #235): `Source::is_misread` (`signature_diff/misread.rs`) is asked whether a signature was seen or
+  not, once per `Source`; yes makes the locks unclear and offers no empty signature field for removal.
+  - *Not decrypted by lopdf, but encrypted for PDFium*: a trailer of the chain (`/Prev`, `/XRefStm`) has `/Encrypt` and lopdf saw none
+    (`table::any_encrypted`; the tables are not unpacked). PDFium merges all trailers when it rebuilds the table, so a file with the name
+    `/Encrypt` anywhere and a signature has to be sound too (`readers::plain_file`, at least one page).
+  - *Decrypted, but an object is lost* (`lost.rs`): its row leads to its header, read as loosely as PDFium does (`7. 0 obj`), and lopdf does
+    not have it; or a member an object stream lists. Counts only in a file with a signature, listed or not. It need not be the signed field:
+    any lost object locks all fields. A row that leads to nothing is harmless.
+  - `%PDF` at the start and `%PDF-` later: the programs count the places from different ones; always unclear.
+  - Cost: a search for the name `/Encrypt` through a plain file, the signed gaps only when something was found.
+  - Known gaps: another object than PDFium's is taken for the field, also without encryption (#236), names with bad AES padding (#237),
+    comments written into a file whose newest trailer lacks `/Encrypt` (#238).
 - **Editor:** `scan()` sets `FieldDesign::locked`, the field is view-only and says why (`app/lock_text.rs`); `EditSession::apply` refuses it
   with `FormLock::Field(Blocked)`.
 - Reviewed twice by an independent agent. Tests: `field_lock_tests.rs`, `edit_lock_tests.rs`, `edit_lock_forgery_tests.rs`, attacks 40–45

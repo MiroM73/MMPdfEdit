@@ -177,7 +177,9 @@ its signer filled in, the rest stays open for the next one.
   that cannot be decoded for certain (also one with a line end in it that programs read differently, or, in an
   encrypted file, one whose encrypted bytes contain such a line end), a lock that belongs to no signature of the form (but not one that is only left
   over in the file, unreachable), a form whose fields cannot all be read when a lock is anywhere in the file, and a file
-  with so many different rules that checking them would take too long.
+  with so many different rules that checking them would take too long. The same holds for files that programs read
+  differently: a signed encrypted file with a part this program cannot read, and an encrypted file whose last update does
+  not say that it is encrypted (issues #234, #235).
 - What this does **not** promise: the comparison knows the changes described here and may miss others (issue #173). A new
   *visible signature* placed over a locked field, for example, is still reported as an allowed further signature, and
   a comment over it as a comment. Look at the page, not only at the report.
