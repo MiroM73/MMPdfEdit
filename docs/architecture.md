@@ -2390,6 +2390,8 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
     object stream, counts only when a form or a signature uses it (`Taken::matters`, by the roles of `roles.rs`; a comment does not). The dictionary of the
     encryption and an object named by another generation count as missing too. When `table.rs` cannot read the table, or starts at another
     one than lopdf, nobody knows what PDFium takes: any sign of a lock or a certification in the file (`has_lock`) makes it unclear.
+    A signed file with such a table (rows of 19 characters, for example) and any lock is unclear as a whole (#239). An object stream counts only when all
+    programs unpack it alike (`table::unpacked`).
   - Cost: a search for the name `/Encrypt` and for signed gaps through the file; in a signed file the table is read once more and the object
     streams are unpacked again.
   - Known gaps: names with bad AES padding (#237),

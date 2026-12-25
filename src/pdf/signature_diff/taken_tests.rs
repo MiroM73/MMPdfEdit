@@ -1,6 +1,10 @@
 //! Files in which lopdf and PDFium take different objects for the signed field (#236), with and without
 //! encryption.
 
+use std::io::Write;
+
+use flate2::write::ZlibEncoder;
+
 use super::misread_tests::*;
 use super::names_tests::{NEW, in_editor, sign, unclear};
 use super::relaxed_tests::replaced;
@@ -488,4 +492,127 @@ fn streams_without_an_end_are_no_loop() {
     let begun = std::time::Instant::now();
     super::taken::takes_another(&doc, &data);
     assert!(begun.elapsed().as_secs() < 10, "{:?}", begun.elapsed());
+}
+
+fn container(id: u32, dict: &str, content: &[u8]) -> Vec<u8> {
+    let mut packer = ZlibEncoder::new(Vec::new(), flate2::Compression::default());
+    packer.write_all(content).unwrap();
+    let data = packer.finish().unwrap();
+    let length = data.len();
+    let head = format!("{id} 0 obj\n<</Type/ObjStm/N 1{dict}/Length {length}>>\nstream\n");
+    [head.as_bytes(), &data, b"\nendstream\nendobj\n"].concat()
+}
+
+/// An update with a cross-reference stream: the object 30, the object stream 82 and its member 7.
+fn with_container(base: &[u8], object: &str, stream: &[u8]) -> Vec<u8> {
+    let mut data = base.to_vec();
+    let mut places = vec![data.len()];
+    data.extend(format!("30 0 obj\n{object}\nendobj\n").bytes());
+    places.push(data.len());
+    data.extend(stream);
+    places.push(data.len());
+    let mut rows = vec![2, 0, 0, 0, 82, 0];
+    for place in &places {
+        rows.push(1);
+        rows.extend((*place as u32).to_be_bytes());
+        rows.push(0);
+    }
+    let (prev, length, start) = (start_of(base), rows.len(), places[2]);
+    let head = format!(
+        "95 0 obj\n<</Type/XRef/W[1 4 1]/Index[7 1 30 1 82 1 95 1]/Size 200{PLAIN}/Prev {prev}/Length {length}>>"
+    );
+    data.extend(format!("{head}\nstream\n").bytes());
+    data.extend(rows);
+    data.extend(format!("\nendstream\nendobj\nstartxref\n{start}\n%%EOF\n").bytes());
+    data
+}
+
+/// Only one of the programs uses the parameters, which move the content by one byte: a `%` there makes each
+/// read another field.
+#[test]
+fn an_object_stream_that_programs_unpack_differently_is_unclear() {
+    let (real, copy) = (sig(LOCK), sig(""));
+    let base = prepared(&[(7, &copy)]);
+    // PDFium does not use them.
+    let place = real.len() + 2;
+    let list = format!("%7 0 \n7 {place} ");
+    let plain = (format!("{list} {real} {copy}"), list.len());
+    // lopdf does not.
+    let moved = (format!("\07 0 %{copy}\n{real}"), 5);
+    for ((content, first), filter, parms) in [
+        (&plain, "/FlateDecode", "[@]"),
+        (&plain, "[/FlateDecode]", " @"),
+        (&moved, "/FlateDecode", " 30 0 R"),
+        (&moved, "[/FlateDecode]", "[30 0 R]"),
+    ] {
+        let own = format!("<</Predictor 12/Columns {}>>", content.len() - 1);
+        let parms = parms.replace('@', &own);
+        let dict = format!("/First {first}/Filter{filter}/DecodeParms{parms}");
+        let data = with_container(&base, &own, &container(82, &dict, content.as_bytes()));
+        signed_for_pdfium(&data);
+        unclear(&data);
+    }
+    // An ordinary packed one.
+    let content = format!("7 0 {real}");
+    let good = container(82, "/First 4/Filter/FlateDecode", content.as_bytes());
+    assert!(locked(&with_container(&base, "null", &good)));
+}
+
+/// Two rows lead to one object stream, so that another one is not missed.
+#[test]
+fn an_object_stream_is_not_counted_twice() {
+    let (real, copy) = (sig(LOCK), sig(""));
+    let base = prepared(&[(7, &copy)]);
+    let hidden = format!("7 0 {real}");
+    let hidden = container(82, "/First 4/Filter/FlateDecode", hidden.as_bytes());
+    let mut data = with_container(&base, "null", &hidden);
+    let signed = start_of(&data);
+    let field = data.len();
+    data.extend(format!("7 0 obj\n{copy}\nendobj\n").bytes());
+    let first = data.len();
+    data.extend(b"40 0 obj %");
+    let second = data.len();
+    data.extend(container(41, "/First 5/Filter/FlateDecode", b"60 0 null"));
+    let (start, prev) = (data.len(), start_of(&base));
+    let end = format!(
+        "xref\n7 1\n{field:010} 00000 n \n40 2\n{first:010} 00000 n \n{second:010} 00000 n \n\
+         trailer\n<</Size 200{PLAIN}/Prev {prev}>>\nstartxref\n{start}\n%%EOF\nstartxref\n{signed}\n%\n"
+    );
+    data.extend(end.bytes());
+    signed_for_pdfium(&data);
+    unclear(&data);
+}
+
+/// Freed and used again for a new button. The structure still names the old one.
+#[test]
+fn an_old_reference_outside_the_form_locks_nothing() {
+    let list = page("7 0 R 9 0 R 13 0 R");
+    let catalog = format!("<<{CATALOG}/StructTreeRoot 15 0 R>>");
+    let button = "<</Type/Annot/Subtype/Widget/FT/Btn/T(b)/Rect[10 10 30 30]/P 3 0 R/F 4>>";
+    let form = "<</Fields[7 0 R 9 0 R 13 0 R]/SigFlags 3>>";
+    let root = "<</Type/StructTreeRoot/K<</Type/OBJR/Obj 13 0 R/Pg 3 0 R>>>>";
+    let objects = [
+        (1, &*catalog),
+        (3, &*list),
+        (6, form),
+        (13, button),
+        (15, root),
+    ];
+    let case = Case {
+        base: prepared(&objects),
+        free: String::new(),
+        locked: String::new(),
+        trailer: PLAIN.to_owned(),
+    };
+    let new = |text: &str| text.replace("13 0 R", "13 1 R");
+    let written = [
+        format!("3 0 obj\n{}\nendobj", new(&list)),
+        format!("6 0 obj\n{}\nendobj", new(form)),
+        format!("13 1 obj\n{button}\nendobj"),
+    ];
+    let written = written.each_ref().map(String::as_str);
+    let rows = [(3, Some(0)), (6, Some(1)), (13, Some(2))];
+    let data = replaced(&update(&case, &written, &rows), " 00000 n ", b" 00001 n ");
+    assert!(load(&data, None).unwrap().doc.has_object((13, 1)));
+    assert_eq!(in_editor(&data), (None, Access::Full));
 }

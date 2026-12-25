@@ -18,7 +18,7 @@ use super::misread::{count_name, has_name};
 use super::readers::length_in;
 use super::roles::{Role, Roles, roles_of};
 use super::strict::{Length, Lexer, RawCr, Value};
-use super::table::{Entry, MAX_CONTENT, Table};
+use super::table::{Entry, MAX_CONTENT, Table, unpacked};
 use super::usage::numbered;
 use super::work::Work;
 
@@ -30,6 +30,18 @@ enum Known {
     /// An object stream and the place in its list.
     In(u32, u32),
 }
+
+/// What a form and its signatures are made of.
+const FORM: [Role; 8] = [
+    Role::Catalog,
+    Role::PageTree,
+    Role::Page,
+    Role::AnnotList,
+    Role::Form,
+    Role::FieldList,
+    Role::Field,
+    Role::Value,
+];
 
 struct Taken<'a> {
     doc: &'a Document,
@@ -66,18 +78,45 @@ pub(super) fn takes_another(doc: &Document, bytes: &[u8]) -> bool {
 fn has_lock(doc: &Document, bytes: &[u8]) -> bool {
     const RULES: [&[u8]; 3] = [b"Lock", b"FieldMDP", b"DocMDP"];
     let named = |bytes: &[u8]| RULES.iter().any(|rule| has_name(bytes, rule));
-    // (An object stream may be packed. One lopdf does not have, or cannot unpack, may hold anything.)
-    let mut unpacked = 0;
-    for object in doc.objects.values().filter(|o| is_container(o)) {
+    // (An object stream may be packed. One lopdf does not have, or programs unpack differently, may hold
+    // anything. Two rows may lead to the same one.)
+    let mut readable = HashSet::new();
+    let mut left = bytes.len().saturating_mul(8);
+    for (id, object) in doc.objects.iter().filter(|(_, o)| is_container(o)) {
         let Object::Stream(stream) = object else {
             continue;
         };
-        match stream.get_plain_content_with_limit(MAX_CONTENT) {
-            Ok(content) if !named(&content) => unpacked += 1,
+        match plain_content(doc, bytes, id.0, stream, &mut left) {
+            Some((content, end)) if !named(&content) => readable.insert(end),
             _ => return true,
-        }
+        };
     }
-    named(bytes) || count_name(bytes, b"ObjStm") > unpacked
+    named(bytes) || count_name(bytes, b"ObjStm") > readable.len()
+}
+
+/// The content of an object stream, and where its dictionary ends in the file; only when all programs unpack it
+/// alike (they differ about `/DecodeParms` that are a reference or do not fit the filter).
+fn plain_content(
+    doc: &Document,
+    bytes: &[u8],
+    number: u32,
+    stream: &Stream,
+    left: &mut usize,
+) -> Option<(Vec<u8>, usize)> {
+    let Some(XrefEntry::Normal { offset, .. }) = doc.reference_table.get(number) else {
+        return None;
+    };
+    let at = *offset as usize;
+    if *left == 0 {
+        return None;
+    }
+    let mut lexer = Lexer::new(bytes, at, RawCr::Anywhere);
+    lexer.skip_space();
+    let is_own = lexer.header().is_ok_and(|header| header.number == number);
+    let dictionary = lexer.value();
+    *left = left.saturating_sub(lexer.at.saturating_sub(at));
+    let content = unpacked(&dictionary.ok().filter(|_| is_own)?, &stream.content, None);
+    Some((content.ok()?, lexer.at))
 }
 
 impl Taken<'_> {
@@ -183,14 +222,16 @@ impl Taken<'_> {
     }
 
     /// Whether lopdf takes another member of the object stream than the one at the place the table says.
-    fn is_mixed_up(&self, id: u32, wanted: &[(u32, u32)], missing: &mut Vec<u32>) -> bool {
-        let lost = |number: u32| !self.doc.has_object((number, 0));
-        let stream = numbered(self.doc, id).next();
+    fn is_mixed_up(&mut self, id: u32, wanted: &[(u32, u32)], missing: &mut Vec<u32>) -> bool {
+        let (doc, bytes) = (self.doc, self.bytes);
+        let lost = |number: u32| !doc.has_object((number, 0));
+        let stream = numbered(doc, id).next();
         let Some((_, Object::Stream(stream))) = stream.filter(|(_, s)| is_container(s)) else {
             missing.extend(wanted.iter().map(|w| w.0).filter(|n| lost(*n)));
             return false;
         };
-        let Ok(content) = stream.get_plain_content_with_limit(MAX_CONTENT) else {
+        let content = plain_content(doc, bytes, id, stream, &mut self.left);
+        let Some((content, _)) = content else {
             missing.extend(wanted.iter().map(|w| w.0));
             return false;
         };
@@ -217,25 +258,46 @@ impl Taken<'_> {
         false
     }
 
-    /// The numbers that are named with a generation lopdf does not find. PDFium goes by the number.
+    /// The numbers a part of a form or a signature names with a generation lopdf does not find. PDFium goes by
+    /// the number.
     fn of_another_generation(&self) -> HashSet<u32> {
         let mut found = HashSet::new();
-        let mut open: Vec<&Object> = self.doc.objects.values().collect();
-        open.extend(self.doc.trailer.iter().map(|(_, value)| value));
-        while let Some(object) = open.pop() {
-            match object {
-                Object::Reference(id) if !self.doc.has_object(*id) => {
-                    if numbered(self.doc, id.0).next().is_some() {
-                        found.insert(id.0);
+        for (id, object) in &self.doc.objects {
+            let mut open = vec![object];
+            while let Some(object) = open.pop() {
+                match object {
+                    Object::Reference(to) if !self.doc.has_object(*to) => {
+                        if numbered(self.doc, to.0).next().is_some() && self.is_used(id.0) {
+                            found.insert(to.0);
+                        }
                     }
+                    Object::Array(items) => open.extend(items),
+                    Object::Dictionary(d) => open.extend(d.iter().map(|(_, value)| value)),
+                    Object::Stream(s) => open.extend(s.dict.iter().map(|(_, value)| value)),
+                    _ => {}
                 }
-                Object::Array(items) => open.extend(items),
-                Object::Dictionary(d) => open.extend(d.iter().map(|(_, value)| value)),
-                Object::Stream(s) => open.extend(s.dict.iter().map(|(_, value)| value)),
-                _ => {}
             }
         }
         found
+    }
+
+    /// Whether an object is, or may be, on the way to a form or a signature.
+    fn is_used(&self, number: u32) -> bool {
+        let Some(roles) = self.roles(number) else {
+            return true;
+        };
+        let near = [Role::Annot, Role::Part];
+        FORM.into_iter().chain(near).any(|role| roles.has(role))
+    }
+
+    /// `None`: it is too much work to find out.
+    fn roles(&self, number: u32) -> Option<Roles> {
+        let roles = self.roles.get_or_init(|| {
+            let pages: HashSet<ObjectId> = self.doc.page_iter().collect();
+            roles_of(self.doc, &pages, &mut Work::default()).ok()
+        });
+        let roles = roles.as_ref()?;
+        Some(roles.get(&number).copied().unwrap_or_default())
     }
 
     /// Without encryption lopdf takes a member of any object stream for an object it could not read at its
@@ -277,25 +339,9 @@ impl Taken<'_> {
     /// Whether an object lopdf does not have is a part of a form or a signature. What names it is known:
     /// the first object that is missing on a way from the trailer is named by one both programs have.
     fn matters(&mut self, number: u32) -> bool {
-        const FORM: [Role; 8] = [
-            Role::Catalog,
-            Role::PageTree,
-            Role::Page,
-            Role::AnnotList,
-            Role::Form,
-            Role::FieldList,
-            Role::Field,
-            Role::Value,
-        ];
-        let roles = self.roles.get_or_init(|| {
-            let pages: HashSet<ObjectId> = self.doc.page_iter().collect();
-            roles_of(self.doc, &pages, &mut Work::default()).ok()
-        });
-        let Some(roles) = roles else {
+        let Some(roles) = self.roles(number) else {
             return true;
         };
-        // (With no bytes left the file is unclear anyway.)
-        let roles = roles.get(&number).copied().unwrap_or_default();
         FORM.into_iter().any(|role| roles.has(role))
             || (roles.has(Role::Annot) && !self.is_comment(number))
             // (The name of a field, for example. A dictionary is none: the page a comment was on.)
