@@ -18,7 +18,7 @@ use crate::pdf::signature::{field_tree, load};
 use crate::sigverify::Later;
 
 /// What the editor says of the only text field, and whether it may be filled in.
-fn in_editor(data: &[u8]) -> (Option<Blocked>, Access) {
+pub(super) fn in_editor(data: &[u8]) -> (Option<Blocked>, Access) {
     let session = EditSession::load(data.to_vec(), None).unwrap();
     let found = session
         .annotations()
@@ -30,7 +30,7 @@ fn in_editor(data: &[u8]) -> (Option<Blocked>, Access) {
     found.expect("a text field")
 }
 
-fn sign(data: &[u8], target: Target) -> Result<Prepared, SignError> {
+pub(super) fn sign(data: &[u8], target: Target) -> Result<Prepared, SignError> {
     let spec = SignSpec {
         target,
         name: String::new(),
@@ -44,14 +44,14 @@ fn sign(data: &[u8], target: Target) -> Result<Prepared, SignError> {
     prepare(data, None, &spec, 1000)
 }
 
-const NEW: Target = Target::New {
+pub(super) const NEW: Target = Target::New {
     page: 0,
     rect: None,
 };
-const EMPTY: Target = Target::Field((13, 0));
+pub(super) const EMPTY: Target = Target::Field((13, 0));
 
 /// The base with the empty signature field 13.
-fn with_empty(e: &Encrypted, objects: &[(u32, &str)], more: &str) -> Vec<u8> {
+pub(super) fn with_empty(e: &Encrypted, objects: &[(u32, &str)], more: &str) -> Vec<u8> {
     let empty =
         format!("<</Type/Annot/Subtype/Widget/FT/Sig/Rect[72 400 272 450]/P 3 0 R/F 4{more}>>");
     let list = page("7 0 R 9 0 R 13 0 R");
@@ -368,7 +368,7 @@ fn a_file_without_encryption_is_read_as_before() {
 
 /// Neither the editor nor the signer goes by the names of this file.
 #[track_caller]
-fn unclear(data: &[u8]) {
+pub(super) fn unclear(data: &[u8]) {
     assert_eq!(in_editor(data), (Some(Blocked::Unclear), Access::View));
     let new = places(data, None).unwrap().new_locked;
     assert_eq!(new, Some(Blocked::Unclear));

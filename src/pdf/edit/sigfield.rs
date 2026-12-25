@@ -172,15 +172,16 @@ pub(super) fn holders(doc: &Document) -> Option<HashMap<ObjectId, (usize, Holder
 /// `/SV` or `/Lock`, not read-only), that is listed once by exactly one page (an array that two
 /// pages share lists it twice) and once by the field tree, in the place its `/Parent` says.
 /// Anything else is left alone.
-pub(super) fn find(doc: &Document, pages: &[Page], bytes: &[u8]) -> Vec<Found> {
-    let candidates = empty_fields_in(&Source::new(doc, bytes), false);
+pub(super) fn find(source: &Source, pages: &[Page]) -> Vec<Found> {
+    let doc = source.doc;
+    let candidates = empty_fields_in(source, false);
     if candidates.is_empty() || acro_form(doc).is_some_and(|a| a.has(b"XFA")) {
         return Vec::new();
     }
     let Some(held) = holders(doc) else {
         return Vec::new();
     };
-    if signed(doc, bytes) {
+    if signed(doc, source.bytes()) || source.is_misread() {
         return Vec::new();
     }
     // Where every object is listed by a page.

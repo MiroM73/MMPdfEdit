@@ -408,9 +408,10 @@ pub(in crate::pdf) fn covered_nodes(
 
 impl DocumentLocks {
     /// [`Self::read`] for those who change the document: when a lock goes by names, these have to be
-    /// written in the file as they were read (#230).
+    /// written in the file as they were read (#230). And the document must not hide a lock ([`Source::is_misread`]).
     pub fn read_from(source: &Source) -> Self {
         let mut locks = Self::read(source.doc);
+        locks.unclear = locks.unclear || source.is_misread();
         let named = locks.signatures.iter().any(|s| s.restriction.has_names());
         if named && !locks.unclear {
             let numbers = || names_read_from(source.doc, &locks.tree);

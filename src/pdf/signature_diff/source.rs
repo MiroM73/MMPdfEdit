@@ -25,9 +25,11 @@ pub enum Names {
 /// A document and the bytes it was read from.
 pub struct Source<'a> {
     pub doc: &'a Document,
-    bytes: &'a [u8],
+    pub(super) bytes: &'a [u8],
     /// Whether every object is at its place, once it was asked.
     in_place: OnceCell<bool>,
+    /// `is_misread`, once it was asked.
+    pub(super) misread: OnceCell<bool>,
     judged: RefCell<HashMap<(u32, Names), bool>>,
     /// How many bytes were read.
     read: Cell<usize>,
@@ -40,9 +42,14 @@ impl<'a> Source<'a> {
             doc,
             bytes,
             in_place: OnceCell::new(),
+            misread: OnceCell::new(),
             judged: RefCell::default(),
             read: Cell::new(0),
         }
+    }
+
+    pub fn bytes(&self) -> &'a [u8] {
+        self.bytes
     }
 
     /// Whether the names in the objects with these numbers are what every program reads. Always so

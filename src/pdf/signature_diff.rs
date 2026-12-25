@@ -19,6 +19,7 @@ mod document;
 mod encryption;
 mod form;
 mod held;
+mod misread;
 mod readers;
 mod roles;
 mod rules;
@@ -547,3 +548,6 @@ mod spelling_tests;
 
 #[cfg(test)]
 mod names_tests;
+
+#[cfg(test)]
+mod misread_tests;

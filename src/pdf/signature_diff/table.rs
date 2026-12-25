@@ -14,7 +14,7 @@ use lopdf::xref::XrefEntry;
 use super::strict::{Length, Lexer, MAX_NUMBER, Plain, RawCr, Value, contains, is_space};
 
 const ODD: &str = "a cross-reference table is not plain";
-const DIFFERENT: &str = "programs read another cross-reference table";
+pub(super) const DIFFERENT: &str = "programs read another cross-reference table";
 /// How far from the end PDFium looks for `startxref`.
 const START_WINDOW: usize = 4096;
 /// The largest unpacked cross-reference or object stream (lopdf has the same bound).
@@ -275,6 +275,45 @@ fn is_flate(filter: &Value) -> bool {
         Value::Array(items) => matches!(&items[..], [one] if one.is_name(b"FlateDecode")),
         one => one.is_name(b"FlateDecode"),
     }
+}
+
+/// Whether a trailer of the file has `/Encrypt`, also the one of a second table (`/XRefStm`): PDFium puts them
+/// all together. The tables are not unpacked. `lopdf_start`: where lopdf found the newest one.
+pub(super) fn any_encrypted(bytes: &[u8], lopdf_start: usize) -> Plain<bool> {
+    if start(bytes)? != lopdf_start {
+        return Err(DIFFERENT);
+    }
+    let mut seen = HashSet::new();
+    let mut read = 0;
+    let mut open = vec![(lopdf_start, false)];
+    while let Some((at, is_second)) = open.pop() {
+        // Sections do not lie in one another, unless somebody wants them to be read for ever.
+        if !seen.insert(at) || at >= bytes.len() || read > 2 * bytes.len() {
+            return Err(ODD);
+        }
+        let mut lexer = Lexer::new(bytes, at, RawCr::Anywhere);
+        lexer.skip_space();
+        let trailer = if lexer.peek() == Some(b'x') {
+            classic(&mut lexer)?
+        } else {
+            lexer.header()?;
+            let dictionary = lexer.value()?;
+            if !dictionary.is_type(b"XRef") {
+                return Err(ODD);
+            }
+            of_trailer(&dictionary)?
+        };
+        if trailer.encrypted {
+            return Ok(true);
+        }
+        read += lexer.at - at;
+        // (The `/Prev` of a second table is that of the first one, and nobody goes on from there.)
+        if !is_second {
+            open.extend(trailer.prev.map(|at| (at, false)));
+            open.extend(trailer.hybrid.map(|at| (at, true)));
+        }
+    }
+    Ok(false)
 }
 
 /// The content of a cross-reference stream (`rows`: the width and the number of its entries) or of an

@@ -265,9 +265,10 @@ pub(super) fn scan(
         .map(|(slot, p)| (p.id, slot))
         .collect();
     scanner.number_links(doc, &slot_of, pages.len());
-    scanner.number_signatures(super::sigfield::find(doc, &pages, bytes));
+    let source = Source::new(doc, bytes);
+    scanner.number_signatures(super::sigfield::find(&source, &pages));
     let mut entries = scanner.finish();
-    lock_fields(&Source::new(doc, bytes), &mut entries);
+    lock_fields(&source, &mut entries);
     order_fields(doc, &mut entries);
     Ok((pages, entries))
 }
