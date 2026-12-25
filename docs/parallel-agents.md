@@ -57,6 +57,8 @@ Every brief is complete on its own (the worker starts cold):
   brief does not answer, stop and report instead of guessing.
 - Report: branch and commit, files changed, what the tests cover, results, what the coordinator
   should check in the running UI, doubts.
+- A security problem the worker comes across goes only into its report to the main session, never into an issue, commit or
+  document (`CLAUDE.md` → *Security problems stay private*).
 - A test that fails only under load (e.g. #154) is rerun alone; it is not "fixed" by the worker.
 
 ## Merging a batch

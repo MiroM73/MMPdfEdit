@@ -3,3 +3,5 @@
 .claude/settings.local.json
 .claude/worktrees/
 .claude/usage.json
+# Security problems that are not solved yet (CLAUDE.md -> Security problems stay private)
+/.security/

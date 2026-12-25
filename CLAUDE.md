@@ -15,7 +15,8 @@
   link and does **not** close anything. Use `Refs #N` for a commit that only partly solves an issue.
   Never close issues by hand with `gh issue close` for work that is committed.
 - When Claude runs into something broken, a performance problem or an improvement idea while
-  working on the project, it creates a new GitHub issue for it.
+  working on the project, it creates a new GitHub issue for it. **Not for a security problem** – see
+  *Security problems stay private*.
 - The **first block of the README** states that everything (code, logic, architecture, UI design,
   translations, tests, scripts, docs) was created by Claude (Claude Sonnet and Claude Opus,
   Anthropic) and the owner only specified requirements. Keep it at the top when editing the README.
@@ -28,6 +29,27 @@
   committed batch; release when a phase is finished (`0.<minor+1>.0`) or when issues outside a phase
   were closed (`0.<minor>.<patch+1>`) – details in `docs/parallel-agents.md` → Releases. Never
   force-push or rewrite published history without asking.
+
+## Security problems stay private
+Owner's decision, 2026-12-26. The repositories are public, so until a security problem is solved nothing about it goes
+into GitHub issues, commits that are pushed, docs, release notes or any other public place. It holds for the program
+itself and for everything it uses (crates, bundled libraries, tools, services). A security problem is anything a
+prepared file or input can misuse: a crash, running out of memory or time, a way around a protection, signature or
+password, a leak of data, running foreign code. **When in doubt, treat it as one** and ask the owner.
+- **Notes** (description, reproduction, attack files, plan) go only into `.security/` in the main checkout. The folder is in
+  `.gitignore`; never add it with `git add -f`. Tell the owner about the problem in the conversation.
+- **The problem is in something external:** check first that the vendor's newest version and main branch still have it and that
+  it is not reported yet. Then report it to the vendor **privately** (GitHub: *Security → Report a vulnerability*,
+  otherwise the contact in its `SECURITY.md`), never as a public issue or pull request. Claude prepares the text and sends it
+  only after the owner approved it. Publish nothing about it before the vendor released a fix or published it.
+- **The problem is only ours:** it stays local until it is fixed. Work on a local branch that is not pushed; push the fix only
+  together with its release.
+- **A fix or workaround of ours while the vendor has none yet** gives the problem away too (code, tests, commit message):
+  ask the owner before pushing it. The commit and the release notes then say neutrally what changed ("stricter checks of damaged
+  files"), without the way to misuse it, and the attack tests stay in `.security/` until then.
+- **After the fix is released** (and the vendor's one is public) the details may go into `docs/history.md`, the tests and the
+  release notes.
+- Workers and reviewers get this section in their brief: they report a security problem only to the main session.
 
 ## Parallel agents
 - Issues are solved by Sonnet workers in git worktrees, coordinated, reviewed, merged, verified and
