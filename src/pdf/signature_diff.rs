@@ -19,6 +19,7 @@ mod document;
 mod encryption;
 mod form;
 mod held;
+mod lost;
 mod misread;
 mod readers;
 mod roles;

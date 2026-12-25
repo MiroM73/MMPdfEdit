@@ -1,4 +1,7 @@
-//! Encrypted files in which lopdf does not see a lock that PDFium shows: an update without `/Encrypt` (#235).
+//! Encrypted files in which lopdf does not see a lock that PDFium shows: an update without `/Encrypt` (#235)
+//! and an object lopdf loses (#234).
+
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use pdfium_render::prelude::*;
 
@@ -14,6 +17,8 @@ use crate::pdf::edit::sign::{SignError, places};
 use crate::pdf::field_lock::{Blocked, DocumentLocks};
 use crate::pdf::pdfium::{PdfiumBackend, lock_engine, shared};
 use crate::pdf::signature::load;
+use crate::siglost::{self, Lost};
+use crate::sigverify::verify_bytes;
 
 /// The names of the text fields on the first page as PDFium reads them; `None` without PDFium.
 fn in_pdfium(data: &[u8]) -> Option<Vec<String>> {
@@ -32,11 +37,26 @@ fn locked(data: &[u8]) -> bool {
     matches!(in_editor(data), (Some(Blocked::Field { .. }), Access::View))
 }
 
+/// How many signatures PDFium finds.
+fn signatures_in_pdfium(data: &[u8]) -> Option<usize> {
+    let _engine = lock_engine();
+    PdfiumBackend::load().ok()?;
+    let doc = shared().load_pdf_from_byte_slice(data, None).unwrap();
+    Some(doc.signatures().len() as usize)
+}
+
 /// The file as if it had never been signed; every place stays.
 fn unsigned(data: &[u8]) -> Vec<u8> {
     let data = replaced(data, "/V 8 0 R", b"        ");
     let data = replaced(&data, "/ByteRange", b"/ByteRangX");
     replaced(&data, "/Type/Sig", b"/Type/Sog")
+}
+
+/// Whether an empty signature field may be taken out.
+fn removable(data: &[u8]) -> bool {
+    let session = EditSession::load(data.to_vec(), None).unwrap();
+    let mut found = session.annotations().into_iter();
+    found.any(|l| matches!(l.annot, Annot::EmptySignature(_)))
 }
 
 /// The tables of an update.
@@ -187,11 +207,6 @@ fn the_trailer_of_a_second_table_counts() {
 #[test]
 fn an_empty_signature_field_is_neither_signed_nor_taken_out() {
     let e = Encrypted::new("");
-    let removable = |data: &[u8]| {
-        let session = EditSession::load(data.to_vec(), None).unwrap();
-        let mut found = session.annotations().into_iter();
-        found.any(|l| matches!(l.annot, Annot::EmptySignature(_)))
-    };
     let base = with_empty(&e, &[], &format!("/T{}", e.hex(13, b"Sig2")));
     assert!(sign(&base, EMPTY).is_ok());
     let update = updated(&base, Table::Classic, PLAIN, PLAIN);
@@ -291,4 +306,267 @@ fn a_chain_without_an_end_is_no_loop() {
     let begun = std::time::Instant::now();
     assert!(super::table::any_encrypted(&data, 9).is_err());
     assert!(begun.elapsed().as_secs() < 10, "{:?}", begun.elapsed());
+}
+
+// --- objects lopdf loses (#234) ---------------------------------------------------------------------
+
+/// How many signatures the search after opening and the check miss in the document.
+fn missed(data: &[u8]) -> usize {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    let name = format!("mmpdfedit-misread-{}-{number}.pdf", std::process::id());
+    let path = std::env::temp_dir().join(name);
+    std::fs::write(&path, data).unwrap();
+    let found = siglost::in_file(&path, None);
+    std::fs::remove_file(&path).unwrap();
+    let lost = verify_bytes(data, None).unwrap().lost;
+    assert_eq!(found, Some(Lost::Count(lost)));
+    lost
+}
+
+fn has(data: &[u8], number: u32) -> bool {
+    load(data, None).unwrap().doc.has_object((number, 0))
+}
+
+/// The object with a text more: `endxxx`, which [`cut`] turns into the end of the object once the file is signed.
+fn with_text(object: &str, text: &str) -> String {
+    object.replacen("<<", &format!("<</X({text})"), 1)
+}
+
+fn cut(data: &[u8]) -> Vec<u8> {
+    let mut data = data.to_vec();
+    while let Some(at) = data.windows(6).position(|w| w == b"endxxx") {
+        data[at..at + 6].copy_from_slice(b"endobj");
+    }
+    data
+}
+
+#[test]
+fn a_lost_signature_field_locks_everything() {
+    let e = Encrypted::new("");
+    for rule in [format!("/Fields[{}]", e.hex(7, b"name")), String::new()] {
+        let lock = e.lock(&rule);
+        let lock = match rule.is_empty() {
+            true => lock.replace("/Include", "/All"),
+            false => lock,
+        };
+        let filled = e.field(&e.hex(9, b"name"), b"old");
+        for text in ["endxxx", "a endxxx b", "\\(endxxx"] {
+            let whole = e.signed(&[(7, &with_text(&lock, text)), (9, &filled)]);
+            assert!(matches!(in_editor(&whole).0, Some(b) if b != Blocked::Unclear));
+            assert!(has(&whole, 7) && missed(&whole) == 0);
+            let data = cut(&whole);
+            assert!(!has(&data, 7));
+            assert!(signatures_in_pdfium(&data).is_none_or(|count| count == 1));
+            unclear(&data);
+            assert_eq!(missed(&data), 1);
+        }
+    }
+}
+
+/// The header of the object is written so that only a loose reader takes it for one.
+#[test]
+fn a_lost_field_with_an_odd_header_is_not_a_bad_row() {
+    let e = Encrypted::new("");
+    let lock = with_text(&e.lock("").replace("/Include", "/All"), "endxxx");
+    let filled = e.field(&e.hex(9, b"name"), b"old");
+    let data = cut(&e.signed(&[(7, &lock), (9, &filled)]));
+    // (As long as before.)
+    let data = replaced(&data, "\n7 0 obj\n<<", b"\n7 0%obj\n<<");
+    let data = replaced(&data, "<</X(endobj)/Type/Annot", b"obj<</X(endobj)/T /A   ");
+    assert!(signatures_in_pdfium(&data).is_none_or(|count| count == 1));
+    unclear(&data);
+}
+
+/// Two fields with one signature, and only the one without a lock is left: every signed gap is listed.
+#[test]
+fn a_lost_field_that_shares_its_signature_is_not_overlooked() {
+    let e = Encrypted::new("");
+    let lock = e.lock(&format!("/Fields[{}]", e.hex(7, b"name")));
+    let filled = e.field(&e.hex(9, b"name"), b"old");
+    let lock = with_text(&lock, "endxxx");
+    let more = format!("/T{}/V 8 0 R", e.hex(13, b"Sig2"));
+    let whole = with_empty(&e, &[(7, &lock), (9, &filled)], &more);
+    assert!(locked(&whole));
+    let data = cut(&whole);
+    assert!(!has(&data, 7) && has(&data, 13));
+    assert_eq!(missed(&data), 0);
+    unclear(&data);
+}
+
+/// Neither the field nor the signature is left, and an empty field might be taken out.
+#[test]
+fn no_empty_field_is_taken_out_when_the_signature_is_lost() {
+    let e = Encrypted::new("");
+    let text = String::from_utf8_lossy(&prepared(&[])).into_owned();
+    let value = &text[text.find("\n8 0 obj\n").unwrap() + 9..];
+    let value = &value[..value.find("\nendobj").unwrap()];
+    let lock = with_text(&e.lock(""), "endxxx");
+    let more = format!("/T{}", e.hex(13, b"Sig2"));
+    let whole = with_empty(&e, &[(7, &lock), (8, &with_text(value, "endxxx"))], &more);
+    let data = cut(&whole);
+    assert!(!has(&data, 7) && !has(&data, 8));
+    assert_eq!(missed(&data), 1);
+    assert!(!removable(&data));
+    let refused = sign(&data, EMPTY).unwrap_err();
+    assert_eq!(refused, SignError::Locked(Blocked::Unclear));
+    // Without the signature it may go, whatever is lost.
+    let data = unsigned(&data);
+    assert!(!has(&data, 7) && removable(&data));
+    assert_eq!(in_editor(&data), (None, Access::Full));
+    assert!(sign(&data, EMPTY).is_ok());
+}
+
+/// An update that puts the signed field 7 into the object stream 70, which is not packed. `inside` is what a
+/// text of the field looks like when the stream is encrypted.
+fn with_container(e: &Encrypted, base: &[u8], lock: &str, inside: &[u8]) -> Vec<u8> {
+    let index = "7 0 ";
+    let start = format!(
+        "{index}{}",
+        lock.replacen("<<", "<</X(", 1).split("/X(").next().unwrap()
+    );
+    let start = format!("{start}/X(");
+    let rest = &lock[2..];
+    // The key at every place, and where the text needs no backslash.
+    let key = e.cipher(70, &[0; 2000]);
+    let text = (0..400).find_map(|shift| {
+        let at = start.len() + shift;
+        let plain = inside.iter().zip(&key[at..]).map(|(b, k)| b ^ k);
+        let plain: Vec<u8> = plain.collect();
+        let odd = plain.iter().any(|b| b"()\\\r".contains(b));
+        (!odd).then(|| [vec![b'a'; shift], plain].concat())
+    });
+    let content = [start.as_bytes(), &text.unwrap(), b")", rest.as_bytes()].concat();
+    let content = e.cipher(70, &content);
+    assert!(super::strict::contains(&content, inside));
+    let tail = String::from_utf8_lossy(&base[base.len() - 40..]).into_owned();
+    let prev = tail.split_whitespace().rev().nth(1).unwrap();
+    let mut data = base.to_vec();
+    let of_70 = data.len();
+    let (first, length) = (index.len(), content.len());
+    let head = format!("70 0 obj\n<</Type/ObjStm/N 1/First {first}/Length {length}>>\nstream\n");
+    data.extend(head.bytes());
+    data.extend(content);
+    data.extend(b"\nendstream\nendobj\n");
+    let of_90 = data.len();
+    let mut rows = Vec::new();
+    for (kind, place) in [(2, 70), (1, of_70), (1, of_90)] {
+        rows.push(kind);
+        rows.extend((place as u32).to_be_bytes());
+        rows.push(0);
+    }
+    let head = format!(
+        "90 0 obj\n<</Type/XRef/W[1 4 1]/Index[7 1 70 1 90 1]/Size 200{}/Prev {prev}/Length {}>>\nstream\n",
+        e.trailer,
+        rows.len()
+    );
+    data.extend(head.bytes());
+    data.extend(rows);
+    data.extend(format!("\nendstream\nendobj\nstartxref\n{of_90}\n%%EOF\n").bytes());
+    data
+}
+
+#[test]
+fn a_field_in_a_lost_or_cut_object_stream_is_not_overlooked() {
+    let e = Encrypted::new("");
+    let filled = e.field(&e.hex(9, b"name"), b"old");
+    let base = e.signed(&[(9, &filled)]);
+    // (The texts in there are not encrypted by themselves.)
+    let lock = e
+        .lock("/Fields[(name)]")
+        .replace(&e.hex(7, b"Sig1"), "(Sig1)");
+    let whole = with_container(&e, &base, &lock, b"endxxx");
+    assert!(has(&whole, 7) && locked(&whole));
+    // The stream is lost, or it is there with half of its data.
+    for (inside, there) in [(&b"endobj"[..], false), (b"\nendstream\nendobj\n", true)] {
+        let data = with_container(&e, &base, &lock, inside);
+        assert_eq!((has(&data, 7), has(&data, 70)), (false, there));
+        assert!(signatures_in_pdfium(&data).is_none_or(|count| count == 1));
+        unclear(&data);
+        assert_eq!(missed(&data), 1);
+    }
+}
+
+/// `21 0 %endobj` and `R` in the next line is the number 21 for lopdf. (A field that is no dictionary is unclear without
+/// `lost.rs`.)
+#[test]
+fn a_field_that_became_a_number_is_unclear() {
+    let e = Encrypted::new("");
+    let filled = e.field(&e.hex(9, b"name"), b"old");
+    let lock = e.lock("").replace("/Include", "/All");
+    let lock = lock.replace(&e.hex(7, b"Sig1"), &e.hex(21, b"Sig1"));
+    let data = cut(&e.signed(&[(7, "21 0 %endxxx\nR"), (9, &filled), (21, &lock)]));
+    let doc = load(&data, None).unwrap().doc;
+    assert_eq!(doc.objects[&(7, 0)], lopdf::Object::Integer(21));
+    unclear(&data);
+}
+
+/// The row for the unused object 20 leads somewhere else.
+fn bad_row(data: &[u8], place: usize) -> Vec<u8> {
+    let at = data.windows(9).position(|w| w == b"\n20 0 obj").unwrap() + 1;
+    let row = format!("{at:010} 00000 n");
+    replaced(data, &row, format!("{place:010} 00000 n").as_bytes())
+}
+
+#[test]
+fn a_harmless_bad_row_locks_nothing() {
+    let e = Encrypted::new("");
+    let filled = e.field(&e.hex(9, b"name"), b"old");
+    let base = e.signed(&[(9, &filled), (20, "null")]);
+    let none = unsigned(&base);
+    let end = base.len();
+    // Into an object, beyond the end, the last byte.
+    for place in [20, end + 100, end - 1] {
+        for data in [bad_row(&base, place), bad_row(&none, place)] {
+            assert!(!has(&data, 20), "{place}");
+            assert_eq!(in_editor(&data), (None, Access::Full), "{place}");
+            assert_eq!(places(&data, None).unwrap().new_locked, None);
+            assert!(sign(&data, NEW).is_ok());
+        }
+    }
+    // The same with an object that is only empty, and with a member its stream does not have.
+    let empty = replaced(&base, "20 0 obj\nnull\nendobj", b"20 0 obj\nendobj     ");
+    assert!(!has(&empty, 20));
+    assert_eq!(in_editor(&empty), (None, Access::Full));
+    let lock = e
+        .lock("/Fields[(other)]")
+        .replace(&e.hex(7, b"Sig1"), "(Sig1)");
+    let member = with_container(&e, &base, &lock, b"endxxx");
+    let member = replaced(&member, "/Index[7 1", b"/Index[20 1");
+    assert!(!has(&member, 20) && has(&member, 70));
+    assert_eq!(in_editor(&member), (None, Access::Full));
+}
+
+#[test]
+fn a_lost_object_matters_only_next_to_a_signature() {
+    let e = Encrypted::new("");
+    let filled = e.field(&e.hex(9, b"name"), b"old");
+    let base = e.signed(&[(9, &filled), (20, "<</X(endobj)>>")]);
+    assert!(!has(&base, 20));
+    unclear(&base);
+    let data = unsigned(&base);
+    assert!(!has(&data, 20));
+    assert_eq!(in_editor(&data), (None, Access::Full));
+    assert!(sign(&data, NEW).is_ok());
+}
+
+/// The table is made anew, which is no reason to lock anything by itself.
+#[test]
+fn a_rebuilt_encrypted_file_is_unclear_only_with_a_lost_signature() {
+    let e = Encrypted::new("");
+    let filled = e.field(&e.hex(9, b"name"), b"old");
+    let field = e.lock("");
+    let field = format!("{}>>", &field[..field.find("/Lock").unwrap()]);
+    let base = e.signed(&[(7, &with_text(&field, "endxxx")), (9, &filled)]);
+    let new = |data: &[u8], there: bool| {
+        let data = [data, b"startxref\n7\n%%EOF\n"].concat();
+        let read = load(&data, None).unwrap();
+        assert!(read.damaged && read.doc.has_object((7, 0)) == there);
+        places(&data, None).unwrap().new_locked
+    };
+    assert_eq!(new(&base, true), None);
+    assert_eq!(new(&cut(&base), false), Some(Blocked::Unclear));
+    // lopdf looks for objects at the start of a line only: no row names this one.
+    let hidden = replaced(&base, "\n7 0 obj", b" 7 0 obj");
+    assert_eq!(new(&hidden, false), Some(Blocked::Unclear));
 }

@@ -3,19 +3,47 @@
 //!
 //! * An update of an encrypted file whose trailer has no `/Encrypt` (#235): PDFium puts the trailers
 //!   together and decrypts the file, lopdf goes by the newest one and takes the encrypted texts for plain ones.
+//! * An object of an encrypted file that lopdf loses (#234, `lost.rs`): it may be the signed field with the lock.
 
+use lopdf::xref::XrefRecovery;
+
+use super::lost::is_any_lost;
 use super::source::Source;
 use super::strict::{is_delimiter, is_space};
 use super::table::{DIFFERENT, any_encrypted};
 use crate::pdf::edit::has_signature;
+use crate::pdf::signature::scan_document;
 use crate::pdf::signature_raw::signed_gaps;
+use crate::siglost;
 
 impl Source<'_> {
     /// Whether the document may hide a lock from the one who asks it. Worked out once.
     pub fn is_misread(&self) -> bool {
         *self
             .misread
-            .get_or_init(|| self.doc.encryption_state.is_none() && self.is_ciphertext())
+            .get_or_init(|| match self.doc.encryption_state {
+                None => self.is_ciphertext(),
+                Some(_) => self.loses_a_signature(),
+            })
+    }
+
+    /// Whether a signature may be among what lopdf lost. That the document lists every signed gap does not
+    /// help: another field with the same signature may be the one it has.
+    fn loses_a_signature(&self) -> bool {
+        // (lopdf leaves out what is before that and counts from there.)
+        let header = b"%PDF-";
+        let start = self.bytes.windows(header.len()).position(|w| w == header);
+        let start = start.unwrap_or(0);
+        if is_any_lost(self.doc, &self.bytes[start..]) && self.is_signed() {
+            return true;
+        }
+        // A table that was made anew says nothing about what is missing in it.
+        let rebuilt = self.doc.xref_recovery == Some(XrefRecovery::Reconstructed);
+        (start > 0 || rebuilt || self.doc.xref_start == 0) && {
+            let gaps = signed_gaps(self.bytes);
+            !gaps.is_empty()
+                && siglost::count(&gaps, &scan_document(self.doc, self.bytes, rebuilt).entries) > 0
+        }
     }
 
     /// Whether nothing was decrypted in a file that is encrypted for PDFium.
