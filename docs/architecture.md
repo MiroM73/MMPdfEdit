@@ -2387,8 +2387,9 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
     number in its header and forgets freed ones; PDFium goes by the row of the number (`table.rs`) and never frees an object of a classic table.
     An object lopdf has from another place is always unclear: a row of another number that leads to a copy, an older generation PDFium
     keeps, a number twice in the list of an object stream. One lopdf does **not** have (freed, odd header, unreadable), or may have from an older
-    object stream, counts only when a form or a signature uses it (`Taken::matters`, by the roles of `roles.rs`; a comment does not). When `table.rs`
-    cannot read the table, the rows of lopdf count and every freed object is taken as still there.
+    object stream, counts only when a form or a signature uses it (`Taken::matters`, by the roles of `roles.rs`; a comment does not). The dictionary of the
+    encryption and an object named by another generation count as missing too. When `table.rs` cannot read the table, or starts at another
+    one than lopdf, nobody knows what PDFium takes: any sign of a lock or a certification in the file (`has_lock`) makes it unclear.
   - Cost: a search for the name `/Encrypt` and for signed gaps through the file; in a signed file the table is read once more and the object
     streams are unpacked again.
   - Known gaps: names with bad AES padding (#237),

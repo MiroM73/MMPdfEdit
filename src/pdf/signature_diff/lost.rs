@@ -60,19 +60,23 @@ pub(super) fn is_any_lost(doc: &Document, bytes: &[u8]) -> bool {
 /// The numbers an object stream says it holds; `None` when that cannot be read: it may have been cut too.
 fn members(stream: &Stream) -> Option<HashSet<u32>> {
     let content = stream.get_plain_content_with_limit(MAX_CONTENT).ok()?;
-    Some(members_of(stream, &content)?.into_iter().collect())
+    Some(
+        members_of(stream, &content)?
+            .into_iter()
+            .map(|m| m.0)
+            .collect(),
+    )
 }
 
-/// The same in the order of the list, for a stream with this content.
-pub(super) fn members_of(stream: &Stream, content: &[u8]) -> Option<Vec<u32>> {
+/// The same with their places, in the order of the list, for a stream with this content.
+pub(super) fn members_of(stream: &Stream, content: &[u8]) -> Option<Vec<(u32, u32)>> {
     let count = stream.dict.get(b"N").and_then(Object::as_i64).ok()?;
     let count = usize::try_from(count).ok()?;
     let mut left = 2 * content.len();
     let mut reader = Reader::new(content, 0, &mut left);
     let mut found = Vec::new();
     for _ in 0..count {
-        found.push(reader.number()?);
-        reader.number()?;
+        found.push((reader.number()?, reader.number()?));
     }
     Some(found)
 }

@@ -4,7 +4,8 @@
 //! lopdf a signed field without its lock, or none, while PDFium still has the signed one.
 //!
 //! An object lopdf has from another place is never ordinary. One it does not have counts only where a form or a
-//! signature uses it: many programs free objects, and lopdf cannot read everything.
+//! signature uses it: many programs free objects, and lopdf cannot read everything. Where the table is not plain
+//! nobody knows what PDFium takes, and any sign of a lock in the file is enough.
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -13,6 +14,8 @@ use lopdf::xref::{XrefEntry, XrefRecovery};
 use lopdf::{Document, Object, ObjectId, Stream};
 
 use super::lost::{Reader, members_of};
+use super::misread::{count_name, has_name};
+use super::readers::length_in;
 use super::roles::{Role, Roles, roles_of};
 use super::strict::{Length, Lexer, RawCr, Value};
 use super::table::{Entry, MAX_CONTENT, Table};
@@ -26,15 +29,13 @@ enum Known {
     At(usize),
     /// An object stream and the place in its list.
     In(u32, u32),
-    /// The table is not plain and the object is freed: it may still be there.
-    Somewhere,
 }
 
 struct Taken<'a> {
     doc: &'a Document,
     bytes: &'a [u8],
-    /// PDFium's table; `None`: it is not plain, and the rows of lopdf have to do.
-    table: Option<Table>,
+    /// PDFium's table.
+    table: Table,
     /// How many bytes may still be read: every row and object is looked at a few times. Rows and objects may lead into one another.
     left: usize,
     roles: OnceCell<Option<HashMap<u32, Roles>>>,
@@ -48,14 +49,35 @@ pub(super) fn takes_another(doc: &Document, bytes: &[u8]) -> bool {
     }
     let is_same =
         |table: &Table| [Some(&table.start), table.chain.first()].contains(&Some(&doc.xref_start));
+    let Some(table) = Table::read(bytes).ok().filter(is_same) else {
+        return has_lock(doc, bytes);
+    };
     let mut taken = Taken {
         doc,
         bytes,
-        table: Table::read(bytes).ok().filter(is_same),
+        table,
         left: bytes.len().saturating_mul(8),
         roles: OnceCell::new(),
     };
     taken.any_by_another_row() || taken.any_other() || taken.left == 0
+}
+
+/// Whether anything in the file, also in what lopdf left out, may be a lock or a certification.
+fn has_lock(doc: &Document, bytes: &[u8]) -> bool {
+    const RULES: [&[u8]; 3] = [b"Lock", b"FieldMDP", b"DocMDP"];
+    let named = |bytes: &[u8]| RULES.iter().any(|rule| has_name(bytes, rule));
+    // (An object stream may be packed. One lopdf does not have, or cannot unpack, may hold anything.)
+    let mut unpacked = 0;
+    for object in doc.objects.values().filter(|o| is_container(o)) {
+        let Object::Stream(stream) = object else {
+            continue;
+        };
+        match stream.get_plain_content_with_limit(MAX_CONTENT) {
+            Ok(content) if !named(&content) => unpacked += 1,
+            _ => return true,
+        }
+    }
+    named(bytes) || count_name(bytes, b"ObjStm") > unpacked
 }
 
 impl Taken<'_> {
@@ -64,19 +86,7 @@ impl Taken<'_> {
     }
 
     fn known(&self, number: u32) -> Known {
-        let entry = match &self.table {
-            Some(table) => table.get(number),
-            None => match self.row(number) {
-                Some(XrefEntry::Normal { offset, generation }) if *offset != 0 => {
-                    Some(Entry::Normal(*offset as usize, *generation))
-                }
-                Some(XrefEntry::Compressed { container, index }) => {
-                    Some(Entry::Compressed(*container, (*index).into()))
-                }
-                Some(XrefEntry::Free | XrefEntry::UnusableFree) => return Known::Somewhere,
-                _ => None,
-            },
-        };
+        let entry = self.table.get(number);
         match entry {
             Some(Entry::Normal(at, _)) => Known::At(at),
             Some(Entry::Compressed(container, index)) => Known::In(container, index),
@@ -110,7 +120,7 @@ impl Taken<'_> {
             match self.known(found) {
                 Known::Nothing => false,
                 Known::At(at) => self.found(found, at).is_some_and(|other| other != end),
-                Known::In(..) | Known::Somewhere => true,
+                Known::In(..) => true,
             }
         })
     }
@@ -122,13 +132,11 @@ impl Taken<'_> {
         let encrypt = encrypt
             .and_then(|state| state.encrypt_object_id())
             .map(|id| id.0);
-        let numbers: Vec<u32> = match &self.table {
-            Some(table) => table.numbers().collect(),
-            None => doc.reference_table.entries.keys().copied().collect(),
-        };
-        let mut missing = Vec::new();
+        let numbers: Vec<u32> = self.table.numbers().collect();
+        // (lopdf leaves out the dictionary of the encryption, which may be something else as well.)
+        let mut missing: Vec<u32> = encrypt.into_iter().collect();
+        missing.extend(self.of_another_generation());
         let mut inside: HashMap<u32, Vec<(u32, u32)>> = HashMap::new();
-        // (lopdf leaves out the dictionary of the encryption on purpose.)
         for number in numbers
             .into_iter()
             .filter(|n| *n != 0 && encrypt != Some(*n))
@@ -182,25 +190,52 @@ impl Taken<'_> {
             missing.extend(wanted.iter().map(|w| w.0).filter(|n| lost(*n)));
             return false;
         };
-        let content = stream.get_plain_content_with_limit(MAX_CONTENT).ok();
-        let content = content.unwrap_or_default();
-        let (here, for_lopdf) = (members_of(stream, &content), list(stream, &content));
-        let mut times: HashMap<u32, usize> = HashMap::new();
-        for number in for_lopdf {
-            *times.entry(number).or_default() += 1;
+        let Ok(content) = stream.get_plain_content_with_limit(MAX_CONTENT) else {
+            missing.extend(wanted.iter().map(|w| w.0));
+            return false;
+        };
+        let Some(here) = members_of(stream, &content) else {
+            return true;
+        };
+        let mut for_lopdf: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (number, at) in list(stream, &content) {
+            for_lopdf.entry(number).or_default().push(at);
         }
         for (number, index) in wanted {
-            if times.get(number).is_some_and(|times| *times > 1) {
-                return true;
+            let Some((_, at)) = here.get(*index as usize).filter(|m| m.0 == *number) else {
+                continue;
+            };
+            match for_lopdf.get(number).map(Vec::as_slice) {
+                Some([one]) if one == at => {}
+                Some(_) => return true,
+                None => missing.push(*number),
             }
-            let is_here = here
-                .as_ref()
-                .is_none_or(|here| here.get(*index as usize) == Some(number));
-            if is_here && lost(*number) {
+            if lost(*number) {
                 missing.push(*number);
             }
         }
         false
+    }
+
+    /// The numbers that are named with a generation lopdf does not find. PDFium goes by the number.
+    fn of_another_generation(&self) -> HashSet<u32> {
+        let mut found = HashSet::new();
+        let mut open: Vec<&Object> = self.doc.objects.values().collect();
+        open.extend(self.doc.trailer.iter().map(|(_, value)| value));
+        while let Some(object) = open.pop() {
+            match object {
+                Object::Reference(id) if !self.doc.has_object(*id) => {
+                    if numbered(self.doc, id.0).next().is_some() {
+                        found.insert(id.0);
+                    }
+                }
+                Object::Array(items) => open.extend(items),
+                Object::Dictionary(d) => open.extend(d.iter().map(|(_, value)| value)),
+                Object::Stream(s) => open.extend(s.dict.iter().map(|(_, value)| value)),
+                _ => {}
+            }
+        }
+        found
     }
 
     /// Without encryption lopdf takes a member of any object stream for an object it could not read at its
@@ -215,7 +250,7 @@ impl Taken<'_> {
             let Ok(content) = stream.get_plain_content_with_limit(MAX_CONTENT) else {
                 continue;
             };
-            for number in list(stream, &content) {
+            for (number, _) in list(stream, &content) {
                 if let Some(XrefEntry::Normal { offset, generation }) = self.row(number).cloned()
                     && offset != 0
                     && doc.has_object((number, 0))
@@ -233,7 +268,8 @@ impl Taken<'_> {
     fn is_plain(&mut self, at: usize) -> bool {
         let mut lexer = Lexer::new(self.bytes, at, RawCr::Anywhere);
         lexer.skip_space();
-        let is_plain = lexer.header().is_ok() && lexer.body(Length::Search).is_ok();
+        let is_plain =
+            lexer.header().is_ok() && lexer.body(Length::Of(&length_in(self.doc))).is_ok();
         self.left = self.left.saturating_sub(lexer.at.saturating_sub(at));
         is_plain && self.left > 0
     }
@@ -241,7 +277,7 @@ impl Taken<'_> {
     /// Whether an object lopdf does not have is a part of a form or a signature. What names it is known:
     /// the first object that is missing on a way from the trailer is named by one both programs have.
     fn matters(&mut self, number: u32) -> bool {
-        const FORM: [Role; 9] = [
+        const FORM: [Role; 8] = [
             Role::Catalog,
             Role::PageTree,
             Role::Page,
@@ -250,8 +286,6 @@ impl Taken<'_> {
             Role::FieldList,
             Role::Field,
             Role::Value,
-            // (The name of a field, for example.)
-            Role::Part,
         ];
         let roles = self.roles.get_or_init(|| {
             let pages: HashSet<ObjectId> = self.doc.page_iter().collect();
@@ -264,23 +298,32 @@ impl Taken<'_> {
         let roles = roles.get(&number).copied().unwrap_or_default();
         FORM.into_iter().any(|role| roles.has(role))
             || (roles.has(Role::Annot) && !self.is_comment(number))
+            // (The name of a field, for example. A dictionary is none: the page a comment was on.)
+            || (roles.has(Role::Part) && !matches!(self.value(number), Some(Value::Dictionary(_))))
     }
 
-    /// Whether the annotation is certainly no field.
-    fn is_comment(&mut self, number: u32) -> bool {
+    /// The object PDFium has, when it is written plainly and in no object stream.
+    fn value(&mut self, number: u32) -> Option<Value> {
         let Known::At(at) = self.known(number) else {
-            return false;
+            return None;
         };
+        if self.left == 0 {
+            return None;
+        }
         let mut lexer = Lexer::new(self.bytes, at, RawCr::Anywhere);
         lexer.skip_space();
         let object = lexer.header().and_then(|_| lexer.value());
         self.left = self.left.saturating_sub(lexer.at.saturating_sub(at));
-        self.left > 0
-            && object.is_ok_and(|object| {
-                let kind = object.get(b"Subtype");
-                kind.is_some_and(|kind| matches!(kind, Value::Name(_)) && !kind.is_name(b"Widget"))
-                    && object.get(b"FT").is_none()
-            })
+        object.ok()
+    }
+
+    /// Whether the annotation is certainly no field.
+    fn is_comment(&mut self, number: u32) -> bool {
+        self.value(number).is_some_and(|object| {
+            let kind = object.get(b"Subtype");
+            kind.is_some_and(|kind| matches!(kind, Value::Name(_)) && !kind.is_name(b"Widget"))
+                && object.get(b"FT").is_none()
+        })
     }
 }
 
@@ -288,8 +331,8 @@ fn is_container(object: &Object) -> bool {
     matches!(object, Object::Stream(stream) if stream.dict.has_type(b"ObjStm"))
 }
 
-/// The numbers lopdf reads in the list of an object stream. It goes by `/First` and not by `/N`.
-fn list(stream: &Stream, content: &[u8]) -> Vec<u32> {
+/// The numbers and places lopdf reads in the list of an object stream. It goes by `/First` and not by `/N`.
+fn list(stream: &Stream, content: &[u8]) -> Vec<(u32, u32)> {
     let first = stream.dict.get(b"First").and_then(Object::as_i64).ok();
     let first = first.and_then(|first| usize::try_from(first).ok());
     let index = first.and_then(|first| content.get(..first));
@@ -300,8 +343,9 @@ fn list(stream: &Stream, content: &[u8]) -> Vec<u32> {
             .unwrap_or_default()
             .split_whitespace()
     });
-    words
-        .step_by(2)
-        .filter_map(|word| word.parse().ok())
+    let numbers: Vec<Option<u32>> = words.map(|word| word.parse().ok()).collect();
+    let pairs = numbers.as_chunks::<2>().0.iter();
+    pairs
+        .filter_map(|pair| Some((pair[0]?, pair[1]?)))
         .collect()
 }

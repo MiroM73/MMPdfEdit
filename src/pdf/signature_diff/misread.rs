@@ -63,7 +63,7 @@ impl Source<'_> {
         // PDFium puts together the trailers of the whole file when it rebuilds the table, also those no other one
         // names. An ordinary file is not locked for that: it has no such name, or no signature, or it is sound.
         chain == Ok(true)
-            || (names_encryption(self.bytes)
+            || (has_name(self.bytes, b"Encrypt")
                 && self.is_signed()
                 && (chain.is_err() || !self.is_sound()))
     }
@@ -80,11 +80,19 @@ impl Source<'_> {
     }
 }
 
-/// Whether the name `/Encrypt` is anywhere in the file, some of its letters maybe as `#xx`.
-fn names_encryption(bytes: &[u8]) -> bool {
-    let is_name = |at: usize| {
+/// Whether the name is anywhere in the file, some of its letters maybe as `#xx`.
+pub(super) fn has_name(bytes: &[u8], name: &[u8]) -> bool {
+    places_of(bytes, name).next().is_some()
+}
+
+pub(super) fn count_name(bytes: &[u8], name: &[u8]) -> usize {
+    places_of(bytes, name).count()
+}
+
+fn places_of<'a>(bytes: &'a [u8], name: &'a [u8]) -> impl Iterator<Item = usize> + 'a {
+    let is_name = move |at: usize| {
         let mut rest = &bytes[at + 1..];
-        for letter in b"Encrypt" {
+        for letter in name {
             let (read, length) = match rest {
                 [b'#', high, low, ..] => {
                     let digit = |b: &u8| (*b as char).to_digit(16);
@@ -105,8 +113,8 @@ fn names_encryption(bytes: &[u8]) -> bool {
         let ends = |b: &u8| is_space(*b) || is_delimiter(*b) || matches!(b, 0x80 | 0xFF);
         rest.first().is_none_or(ends)
     };
-    let mut slashes = bytes.iter().enumerate().filter(|(_, b)| **b == b'/');
-    slashes.any(|(at, _)| is_name(at))
+    let slashes = bytes.iter().enumerate().filter(|(_, b)| **b == b'/');
+    slashes.map(|(at, _)| at).filter(move |at| is_name(*at))
 }
 
 #[cfg(test)]
@@ -121,7 +129,7 @@ mod tests {
             "//Encryp#74/A",
             "/Encrypt",
         ] {
-            assert!(names_encryption(text.as_bytes()), "{text}");
+            assert!(has_name(text.as_bytes(), b"Encrypt"), "{text}");
         }
         for text in [
             "",
@@ -133,7 +141,7 @@ mod tests {
             "/#4gncrypt",
             "/encrypt ",
         ] {
-            assert!(!names_encryption(text.as_bytes()), "{text}");
+            assert!(!has_name(text.as_bytes(), b"Encrypt"), "{text}");
         }
     }
 }

@@ -160,7 +160,7 @@ pub fn read_alike(
     Ok(update)
 }
 
-fn length_in(doc: &Document) -> impl Fn(u32, u16) -> Option<usize> + '_ {
+pub(super) fn length_in(doc: &Document) -> impl Fn(u32, u16) -> Option<usize> + '_ {
     |number, _| {
         let (_, length) = numbered(doc, number).next()?;
         usize::try_from(length.as_i64().ok()?).ok()

@@ -195,7 +195,8 @@ fn a_freed_part_of_the_form_is_not_overlooked() {
 fn ordinary_freed_objects_lock_nothing() {
     let list = page("7 0 R 9 0 R 13 0 R");
     let note = note("");
-    // The comment 13 is freed and still listed, 14 is not used, 15 is a part of the structure, 5 is a font.
+    let field_on = field("").replace("/P 3 0 R", "/P 16 0 R");
+    // The comment 13 is freed and still listed, 14 is not used, the page 16 is only the `/P` of the field, 15 is a part of the structure, 5 is a font.
     let catalog = format!("<<{CATALOG}/StructTreeRoot 15 0 R>>");
     let more = [
         (1, &*catalog),
@@ -203,11 +204,15 @@ fn ordinary_freed_objects_lock_nothing() {
         (13, &*note),
         (14, "<</FT/Sig/T(x)>>"),
         (15, "<</Type/StructTreeRoot>>"),
+        (16, "<</Type/Page/MediaBox[0 0 9 9]>>"),
     ];
     let e = Encrypted::new("");
     let other = e.field(&e.hex(9, b"name"), b"old");
     let bases = [
-        (prepared(&more), PLAIN.to_owned()),
+        (
+            prepared(&[&more[..], &[(9, &field_on)]].concat()),
+            PLAIN.to_owned(),
+        ),
         (
             e.signed(&[&more[..], &[(9, &other)]].concat()),
             e.trailer.clone(),
@@ -221,7 +226,11 @@ fn ordinary_freed_objects_lock_nothing() {
             trailer,
         };
         assert_eq!(in_editor(&case.base), (None, Access::Full));
-        let data = update(&case, &[], &[(5, None), (13, None), (14, None), (15, None)]);
+        let data = update(
+            &case,
+            &[],
+            &[(5, None), (13, None), (14, None), (15, None), (16, None)],
+        );
         assert_eq!(in_editor(&data), (None, Access::Full));
         assert!(sign(&data, NEW).is_ok());
     }
@@ -339,4 +348,144 @@ fn a_member_lopdf_does_not_find_in_the_list_is_not_overlooked() {
     assert!(!load(&data, None).unwrap().doc.has_object((7, 0)));
     signed_for_pdfium(&data);
     unclear(&data);
+}
+
+// --- found by the independent review ----------------------------------------------------------------
+
+/// Every one is written again as it is signed, and then as a copy without the lock.
+fn renewed(case: &Case) -> [String; 2] {
+    [&case.locked, &case.free].map(|body| format!("7 0 obj\n{body}\nendobj"))
+}
+
+/// PDFium goes back to the signed table, lopdf stays with the update.
+#[test]
+fn a_second_startxref_is_unclear() {
+    for case in cases(&[]) {
+        let [_, copy] = renewed(&case);
+        let mut data = update(&case, &[&copy], &[(7, Some(0))]);
+        data.extend(format!("startxref\n{}\n%\n", start_of(&case.base)).bytes());
+        signed_for_pdfium(&data);
+        unclear(&data);
+    }
+}
+
+#[test]
+fn a_table_that_is_not_plain_is_unclear_next_to_a_lock() {
+    for case in cases(&[]) {
+        let [real, copy] = renewed(&case);
+        // A higher generation in between, and rows that are not in order.
+        let once = replaced(
+            &update(&case, &[&real], &[(7, Some(0))]),
+            " 00000 n ",
+            b" 00001 n ",
+        );
+        let case = Case { base: once, ..case };
+        let rows = [(20, Some(1)), (7, Some(0))];
+        let data = update(&case, &[&copy, "20 0 obj\nnull\nendobj"], &rows);
+        signed_for_pdfium(&data);
+        unclear(&data);
+    }
+    // lopdf leaves out a row with such a generation.
+    let [case, _] = cases(&[]);
+    let [real, _] = renewed(&case);
+    let base = Case {
+        base: prepared(&[(7, &case.free)]),
+        ..case
+    };
+    for generation in ["99999", "65536"] {
+        let data = update(&base, &[&real], &[(7, Some(0))]);
+        let data = replaced(&data, " 00000 n ", format!(" {generation} n ").as_bytes());
+        signed_for_pdfium(&data);
+        unclear(&data);
+    }
+    // The rule is in an object stream.
+    let locked_in = |rule: &str| {
+        let stream = packed_base(&[(7, &sig("/Lock 60 0 R"))], &[packed(80, &[(60, rule)])]);
+        let stream = replaced(&stream, "/Lock 60", b"/Look 60");
+        let case = Case {
+            base: stream,
+            free: String::new(),
+            locked: String::new(),
+            trailer: PLAIN.to_owned(),
+        };
+        let null = "20 0 obj\nnull\nendobj";
+        in_editor(&update(&case, &[null], &[(20, Some(0)), (19, None)]))
+    };
+    assert_eq!(locked_in("<<>>"), (None, Access::Full));
+    assert_ne!(locked_in("<</TransformMethod/FieldMDP>>").0, None);
+}
+
+/// PDFium reads `7.` as the number 7, lopdf goes on to the next 7 in the list.
+#[test]
+fn an_odd_number_before_a_copy_in_an_object_stream_is_unclear() {
+    let (real, copy) = (sig(LOCK), sig(""));
+    let base = packed_base(&[(7, &real)], &[packed(80, &[(60, "<<>>")])]);
+    let mut odd = packed(81, &[(7, &*real), (7, &*copy)]);
+    odd.members = vec![7];
+    odd.list = odd.list.replacen("7 ", "7. ", 1);
+    let data = packed_later(&base, &[], &[odd], 91);
+    signed_for_pdfium(&data);
+    unclear(&data);
+}
+
+#[test]
+fn a_reference_with_another_generation_still_finds_the_field() {
+    for case in cases(&[]) {
+        let [real, _] = renewed(&case);
+        let real = real.replacen("7 0 obj", "7 1 obj", 1);
+        let data = update(&case, &[&real], &[(7, Some(0))]);
+        let data = replaced(&data, " 00000 n ", b" 00001 n ");
+        assert!(load(&data, None).unwrap().doc.has_object((7, 1)));
+        signed_for_pdfium(&data);
+        unclear(&data);
+    }
+}
+
+/// lopdf leaves the dictionary of the encryption out, which is the parent of the signed field too.
+#[test]
+fn the_dictionary_of_the_encryption_may_be_a_field() {
+    let e = Encrypted::new("");
+    let [_, mut case] = cases(&[]);
+    case.trailer = case.trailer.replace("/Encrypt 12 0 R", "/Encrypt 14 0 R");
+    let handler = &e.handler[2..e.handler.len() - 2];
+    let form = "6 0 obj\n<</Fields[14 0 R 9 0 R]/SigFlags 3>>\nendobj";
+    let above = format!("14 0 obj\n<</FT/Sig/Kids[7 0 R]{handler}>>\nendobj");
+    let body = &case.locked[..case.locked.len() - 2];
+    let kid = format!("7 0 obj\n{body}/Parent 14 0 R>>\nendobj");
+    let list = format!("3 0 obj\n{}\nendobj", page("9 0 R"));
+    let rows = [(3, Some(3)), (6, Some(0)), (7, Some(2)), (14, Some(1))];
+    let data = update(&case, &[form, &above, &kid, &list], &rows);
+    signed_for_pdfium(&data);
+    unclear(&data);
+}
+
+/// Streams without an end, each also in the list of an object stream: the rest of the file is not searched for
+/// every one.
+#[test]
+fn streams_without_an_end_are_no_loop() {
+    let count = 6000;
+    let mut data = prepared(&[]);
+    let prev = start_of(&data);
+    let mut rows = String::new();
+    for number in 100..100 + count {
+        rows += &format!("{:010} 00000 n \n", data.len());
+        let space = " ".repeat(100);
+        data.extend(format!("{number} 0 obj\n<</Length 5 0 R{space}>>\nstream\n\n").bytes());
+    }
+    let list = (100..100 + count).map(|n| format!("{n} 0 "));
+    let list = list.collect::<String>();
+    let (first, length, at) = (list.len(), list.len() + 4, data.len());
+    let head = format!("50 0 obj\n<</Type/ObjStm/N {count}/First {first}/Length {length}>>");
+    data.extend(format!("{head}\nstream\n{list}<<>>\nendstream endobX\n").bytes());
+    let start = data.len();
+    let end = format!(
+        "xref\n50 1\n{at:010} 00000 n \n100 {count}\n{rows}trailer\n<</Size 9999{PLAIN}/Prev {prev}>>\n\
+         startxref\n{start}\n%%EOF\n"
+    );
+    data.extend(end.bytes());
+    let doc = load(&data, None).unwrap().doc;
+    assert!(doc.has_object((50, 0)));
+    let begun = std::time::Instant::now();
+    super::taken::takes_another(&doc, &data);
+    assert!(begun.elapsed().as_secs() < 10, "{:?}", begun.elapsed());
 }
