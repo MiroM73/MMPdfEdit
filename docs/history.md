@@ -412,6 +412,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-24: **Time stamps: a cancelled request ends at once** (#229), also with a server that never lets go: WinHTTP runs in asynchronous mode, for the updates as well. The independent review found no fault. Checked with DigiCert, and in the running program with the update to v0.16.9 (cancelled, then installed); a proxy script that hangs was not tried.
 - 2026-12-24: Tests: every wait on a helper process has a limit and a name (#228).
 - 2026-12-24: **release v0.16.10**: batch N (#228, #229) and the warning about lost signatures in the status bar (#231).
+- 2026-12-25: Batch O (parallel agents, one Opus and one Sonnet): #230, #232; new issues #233 (time and memory of a hostile file), #234 and #235 (encrypted files whose signature or encryption lopdf does not see).
+- 2026-12-25: **Updates: Cancel ends a stalled download at once** (#232), also while the checksum file is loaded; a Cancel just before the installation installs nothing. In the running program a server that accepts and never answers was left after 0.5 s (30 s before).
+- 2026-12-25: **Signatures: leftovers of the reviews** (#230): in an encrypted file the editor and *Sign Document* look at how the names of fields and locks are written in the file, and count every field as locked when that is not certain. A value in another encoding or another object is no longer taken for a new one. Two rounds of an independent review found ways around the new check and a crash; closed, with the attacks kept as tests. The time of the worst case was measured and stays open (#233).
 
 ## Open ideas
 

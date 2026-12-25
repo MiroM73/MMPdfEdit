@@ -41,7 +41,7 @@ The files, dependencies and traps of every issue are in its section *Checked aga
 | J | #173 D: time stamps | #78 Acrobat formats and calculations | #210 test that hangs, then #213 test helper | done (v0.16.8) |
 | M | #215 false alarms of the strict comparison | #211 forms: font of the file | – | done (v0.16.9) |
 | N | #229 asynchronous request for a time stamp | #228 tests: waits without a limit | – | done (v0.16.10) |
-| O | #230 signatures: leftovers of the reviews | #232 updates: Cancel of a stalled download | – | open |
+| O | #230 signatures: leftovers of the reviews | #232 updates: Cancel of a stalled download | – | done (v0.16.11) |
 | K | #130 several windows, step by step | – | – | open |
 | L | #214 publish in winget (and Scoop) | – | – | open, when all other batches are done (owner, 2026-12-24) |
 
@@ -94,8 +94,9 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 
 | Issue | What | Status |
 |-------|------|--------|
-| #230 | Signatures: leftovers of the reviews of #215 (lock names in encrypted files, spellings of a value, worst case) | open (batch O) |
-| #232 | Updates: Cancel waits up to 30 s when the download stalls; an offline test of a GET | open (batch O) |
+| #233 | Signatures: a revision that fails to load is not bounded by the purse (many or huge object streams: time and memory) | open |
+| #234 | Encrypted files: lopdf loses an object with `endobj` in a text, and with it a signature and its lock | open |
+| #235 | Encrypted files: an update whose trailer has no `/Encrypt` opens locked fields for the editor and the signer | open |
 
 ## Later / ideas
 Issues put aside:

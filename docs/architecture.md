@@ -788,8 +788,10 @@ Taken from RusTrace (`update.rs`, `http.rs`) with the window of MM PortLens (`ap
   version that was not skipped, and the status bar shows a button with it. Help -> Check for Updates asks now.
 - **Requests** (`http::imp::send`, #229): WinHTTP in asynchronous mode for the updates and the time stamps, because only there a handle
   may be closed while the server is waited for. The calling thread starts each operation and waits on a condition variable; the callback
-  `notify` only notes the result. About every 100 ms the wait asks `going`; its error closes the handle and is returned (`http::get` has
-  no such question yet: Cancel acts with the next block, #232). `Shared` holds all WinHTTP may touch after that (headers, body, read
+  `notify` only notes the result. About every 100 ms the wait asks `going`; its error closes the handle and is returned (`http::get`
+  asks the Cancel flag of the Updates window there and after every block, so a stalled download ends at once, #232; the update check has
+  no Cancel and always says yes; `download_and_install` looks at the flag once more before it installs, an installation that has
+  started is not interrupted; tests: `http_tests.rs`, plain http through `http::fetch`). `Shared` holds all WinHTTP may touch after that (headers, body, read
   buffer); WinHTTP has its own reference, given with the handle and taken back in `HANDLE_CLOSING`, the last callback. Handles are
   used and closed only by the calling thread, and no lock is held during a WinHTTP call.
 - **Install:** the release needs `MMPdfEdit-v<version>-windows-x64.zip` and its `.zip.sha256`. Download with
@@ -2238,6 +2240,17 @@ For the user, with the entries of the file: `docs/measure.md`.
   after, refuses unusual packing, and charges for failed reads (after one, revisions with a price nobody knows are refused). The walk over the roles is paid while it goes on, comparisons before they
   start. Counted, not timed: 60 million units, about 12 s in a release build. An empty purse is *not examined* with its own warning
   (`Note::TooMuchWork`) for everything after it. Tests set a smaller one with `with_limit`.
+- **Not bounded yet** (#233): object streams of unknown price are unpacked before they are paid, so a revision that fails to load can
+  cost more than the purse. A lower `max_decompressed_size` of lopdf would bound the memory of each stream, not the time: many small ones take as long as a large one
+  (measured by the ignored test `time_of_unreadable_revisions`).
+- **The same value in another spelling** (#230): a look may be written over only with a value a person reads differently. `value.rs`
+  follows references in lists and compares the decoded texts (UTF-16, UTF-8, PDFDocEncoding, also in streams). Too deep, too long or
+  unreadable is "not filled in"; the steps (every entry, opened list and
+  followed reference) are paid with the entries of lists; a stream costs its packed and unpacked length, and the most possible when it
+  cannot be unpacked, has a predictor or several filters. A list of one entry is the same as the entry, null entries at the end of a list
+  or in a dictionary are none, the language escape is left out after the UTF-16 and UTF-8 marks. Names or numbers against texts are
+  different values. A missing `/V` against an empty text still counts as
+  another value, because ordinary programs write that.
 - Other bounds that end in *not examined*: 16 MB of field names (inherited ones count each time), 100,000 fields, 4 million table entries.
   The field tree is built once per document (`DocumentLocks::tree`). A widget only a page lists, below a field that does not name it,
   makes every lock unclear.
@@ -2353,6 +2366,15 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
   hide behind `/DSS`. `signature_diff/rules.rs`: a new time stamp beside a lock must be complete and unseen; `/NeedAppearances
   true` and a new `/DR` / `/DA` count against a lock; the order of `/Annots`; objects the signed part already refers to. The
   list may still miss something (a visible signature or comment laid over a locked field, #173); `Valid` is not affected.
+- **Encrypted files** (#230): a CR as it is in the encrypted bytes of a name gives another letter, and the document does not show it.
+  The editor and the signer read the locks with `DocumentLocks::read_from(&Source)`; `signature_diff/source.rs` looks at the bytes of the
+  names (only `/T` and the `/Fields` of locks) when a rule goes by names. A raw CR, an object that is not plain, a table that names an
+  object by another number or a rebuilt table make the locks unclear. So do an object on the way to a name that is only a reference to another
+  one (also as a member of an object stream), a chain of more than 33 references (lopdf follows 128), a file that does not start with
+  `%PDF-` (lopdf counts all places from there), a row of the table that leads beyond the end, and an object of the table lopdf does
+  not have (it ends an encrypted object at the first `endobj`, even in a text). Known gaps: the lost object is the signed field itself
+  (#234), and an update whose trailer has no `/Encrypt` (#235). An empty signature field whose own `/Lock` is not certain is not
+  offered and not signed. The bytes must be those the document was read from.
 - **Editor:** `scan()` sets `FieldDesign::locked`, the field is view-only and says why (`app/lock_text.rs`); `EditSession::apply` refuses it
   with `FormLock::Field(Blocked)`.
 - Reviewed twice by an independent agent. Tests: `field_lock_tests.rs`, `edit_lock_tests.rs`, `edit_lock_forgery_tests.rs`, attacks 40–45

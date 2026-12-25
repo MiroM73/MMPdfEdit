@@ -174,7 +174,8 @@ its signer filled in, the rest stays open for the next one.
 - **Filling in** a locked field is refused ([forms](forms.md)), **signing** one too; both say why. After any signature that
   allows no changes at all (DocMDP level 1, with or without the entry in the catalog) nothing can be filled in or signed.
 - Whatever cannot be worked out counts as **all fields locked**: a rule that is not complete or not known, a field name
-  that cannot be decoded for certain (also one with a line end in it that programs read differently), a lock that belongs to no signature of the form (but not one that is only left
+  that cannot be decoded for certain (also one with a line end in it that programs read differently, or, in an
+  encrypted file, one whose encrypted bytes contain such a line end), a lock that belongs to no signature of the form (but not one that is only left
   over in the file, unreachable), a form whose fields cannot all be read when a lock is anywhere in the file, and a file
   with so many different rules that checking them would take too long.
 - What this does **not** promise: the comparison knows the changes described here and may miss others (issue #173). A new
