@@ -132,7 +132,8 @@ fn encrypted_numbered(aes256: bool) -> Vec<u8> {
 
 /// The catalog's strings after the password opened the file.
 fn plain_strings(bytes: &[u8]) -> (Vec<u8>, Vec<Range>) {
-    let doc = Document::load_mem_with_options(bytes, LoadOptions::with_password("heslo")).unwrap();
+    let doc =
+        Document::load_mem_with_options(bytes, lopdf::LoadOptions::with_password("heslo")).unwrap();
     let lang = doc
         .catalog()
         .unwrap()

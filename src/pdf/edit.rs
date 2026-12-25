@@ -15,11 +15,12 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId, xref::XrefRecovery};
+use lopdf::{Dictionary, Document, Object, ObjectId, xref::XrefRecovery};
 
 use crate::pdf::annot::{Access, Annot, LinkDest, PageGeometry, UserRect};
 use crate::pdf::appearance::{EmbeddedFont, Font, FontError, FontUse, appearance};
 use crate::pdf::attach::{self, AttachedFile};
+use crate::pdf::bounded_load;
 use crate::pdf::edit_parse as parse;
 use crate::pdf::form_ap;
 use crate::pdf::marks::Mark;

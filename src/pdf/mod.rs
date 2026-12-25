@@ -11,6 +11,7 @@ pub mod annot;
 pub mod appearance;
 pub mod attach;
 pub mod backend;
+mod bounded_load;
 pub mod callout;
 mod composite;
 pub mod dark;

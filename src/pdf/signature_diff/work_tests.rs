@@ -451,6 +451,36 @@ fn unreadable_revision(count: usize, content: &str) -> Vec<u8> {
     })
 }
 
+/// Five lists of two million values in a few KB: lopdf would ask for more than a GB (#240). Later nothing uses
+/// them, so only the signed revision is not read.
+#[test]
+fn a_revision_that_would_take_too_much_memory_is_not_examined() {
+    let revision = |count: usize| {
+        let content = format!("[{}]", "0 ".repeat(count));
+        let many = zip(format!("200 0 {content}").as_bytes());
+        let data = odd_streams_after(signed(), "/FlateDecode/Filter/FlateDecode", &[&many[..]; 5]);
+        let data = signed_often(data, 1, 6000);
+        revise(&data, |b| {
+            for n in 0..5 {
+                b.obj(200 + n, "null");
+                b.obj(1000 + n, "null");
+            }
+            b.finish(1, 6000, Some(10));
+        })
+    };
+    let data = revision(2_000_000);
+    assert!(data.len() < 100_000, "{}", data.len());
+    let end = find_end(&data, find_end(&data, 0));
+    let why = match load(&data[..end], None) {
+        Err(e) => format!("{e:?}"),
+        Ok(_) => "it was read".into(),
+    };
+    assert!(why.contains("hold too much"), "{why}");
+    let last = |data: &[u8]| verify_bytes(data, None).unwrap().signatures.pop();
+    assert_eq!(last(&data).unwrap().later, Later::NotExamined);
+    assert!(load(&revision(10), None).is_ok());
+}
+
 /// Measures revisions that cannot be read (run with `--release --ignored --nocapture`).
 #[test]
 #[ignore = "a measurement"]

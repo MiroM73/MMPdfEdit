@@ -13,6 +13,7 @@ use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
 use lopdf::{Document, EncryptionState, EncryptionVersion, Permissions};
 
 use super::EditError;
+use crate::pdf::bounded_load;
 
 /// What a rewrite does with the security of the file.
 #[derive(Clone, Default, PartialEq)]
@@ -123,7 +124,7 @@ pub(super) fn authorise(bytes: &[u8], security: &Security) -> Result<(), EditErr
     if let Some(new) = &change.new {
         new.check()?;
     }
-    let doc = Document::load_mem(bytes).map_err(|e| EditError::Unreadable(e.to_string()))?;
+    let doc = bounded_load::load(bytes, None).map_err(|e| EditError::Unreadable(e.to_string()))?;
     // A file that needs a user password is still encrypted here and checks itself.
     if doc.is_encrypted() {
         return doc

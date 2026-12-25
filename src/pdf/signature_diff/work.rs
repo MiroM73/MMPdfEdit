@@ -105,10 +105,8 @@ impl Work {
     /// Reads a revision and pays for it. The outer error: it is too much, or proves nothing. With the
     /// document comes the number of its [`values`].
     ///
-    /// Object streams with a price nobody knows are unpacked before it is paid, and nothing bounds them all
-    /// together (#233). A lower `max_decompressed_size` would not help the time: it holds for each stream,
-    /// and twenty of 4 MB take as long as one of 80 MB in a file of the same size. It would bound the
-    /// memory each of them takes (about 12 GB for a list of 40 million entries while it grows).
+    /// Object streams with a price nobody knows are unpacked before it is paid (#233). What they take together
+    /// is bounded for each reading by `bounded_load.rs` (#240), not by what is left here.
     pub fn load(
         &mut self,
         bytes: &[u8],

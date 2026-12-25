@@ -273,11 +273,7 @@ pub(super) fn read_document(
     if !bytes.starts_with(b"%PDF") {
         return Err(EditError::Unreadable("no PDF header at the start".into()));
     }
-    let options = match password {
-        Some(p) => LoadOptions::with_password(p),
-        None => LoadOptions::default(),
-    };
-    let doc = Document::load_mem_with_options(bytes, options).map_err(|e| match e {
+    let doc = bounded_load::load(bytes, password).map_err(|e| match e {
         lopdf::Error::InvalidPassword => EditError::WrongPassword,
         e => EditError::Unreadable(e.to_string()),
     })?;

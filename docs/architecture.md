@@ -2240,9 +2240,16 @@ For the user, with the entries of the file: `docs/measure.md`.
   after, refuses unusual packing, and charges for failed reads (after one, revisions with a price nobody knows are refused). The walk over the roles is paid while it goes on, comparisons before they
   start. Counted, not timed: 60 million units, about 12 s in a release build. An empty purse is *not examined* with its own warning
   (`Note::TooMuchWork`) for everything after it. Tests set a smaller one with `with_limit`.
-- **Not bounded yet** (#233): object streams of unknown price are unpacked before they are paid, so a revision that fails to load can
-  cost more than the purse. A lower `max_decompressed_size` of lopdf would bound the memory of each stream, not the time: many small ones take as long as a large one
-  (measured by the ignored test `time_of_unreadable_revisions`).
+- **Memory** (#240, `pdf/bounded_load.rs`): lopdf makes values of 120 bytes out of two characters, and an allocation that fails ends the
+  program. `bounded_load::load` is the only way the program reads a file with lopdf (the check of the signatures and the edit session): when a file has a
+  `/First`, it is read twice. The first time a filter gets each stream before lopdf takes it apart, unpacks it, counts the values (each
+  number of the list by itself: several may lead to the same place, so 2 KB can hold millions) and drops it. All streams together may hold
+  8 million values and one more for each byte of the file; otherwise the file counts as unreadable, a signed revision as *not examined*. Lengths
+  in an object stream are hidden from that reading, because lopdf reads such a stream before any filter. A filter also switches
+  off lopdf's search for a lost page tree, so that is asked for and counted separately. lopdf must stay without its feature `rayon` (the counter is of the thread).
+  The second reading costs about a third more (300 000 objects in object streams: 1.0 s, now 1.3 s).
+- **Not bounded yet**: the time (#233) – object streams of unknown price are unpacked before they are paid, so a revision that fails to load can
+  cost more than the purse (measured by the ignored test `time_of_unreadable_revisions`); the rows of cross-reference streams (#241).
 - **The same value in another spelling** (#230): a look may be written over only with a value a person reads differently. `value.rs`
   follows references in lists and compares the decoded texts (UTF-16, UTF-8, PDFDocEncoding, also in streams). Too deep, too long or
   unreadable is "not filled in"; the steps (every entry, opened list and
@@ -2390,7 +2397,7 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
     object stream, counts only when a form or a signature uses it (`Taken::matters`, by the roles of `roles.rs`; a comment does not). The dictionary of the
     encryption and an object named by another generation count as missing too. When `table.rs` cannot read the table, or starts at another
     one than lopdf, nobody knows what PDFium takes: any sign of a lock or a certification in the file (`has_lock`) makes it unclear.
-    A signed file with such a table (rows of 19 characters, for example) and any lock is unclear as a whole (#239). An object stream counts only when all
+    A signed file with such a table (rows of 19 characters, for example) and any lock is unclear as a whole (#239, closed as not planned). An object stream counts only when all
     programs unpack it alike (`table::unpacked`).
   - Cost: a search for the name `/Encrypt` and for signed gaps through the file; in a signed file the table is read once more and the object
     streams are unpacked again.

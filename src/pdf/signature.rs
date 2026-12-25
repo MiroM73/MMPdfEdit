@@ -9,8 +9,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use lopdf::{Dictionary, Document, LoadOptions, Object, ObjectId};
+use lopdf::{Dictionary, Document, Object, ObjectId};
 
+use super::bounded_load;
 use super::edit::label_text;
 use super::field_lock::{DocumentLocks, Restriction};
 
@@ -157,11 +158,7 @@ pub fn load(bytes: &[u8], password: Option<&str>) -> Result<Loaded, ScanError> {
     if !bytes.starts_with(b"%PDF") {
         return Err(ScanError::Unreadable("no PDF header at the start".into()));
     }
-    let options = match password {
-        Some(p) => LoadOptions::with_password(p),
-        None => LoadOptions::default(),
-    };
-    let doc = Document::load_mem_with_options(bytes, options).map_err(|e| match e {
+    let doc = bounded_load::load(bytes, password).map_err(|e| match e {
         lopdf::Error::InvalidPassword => ScanError::WrongPassword,
         e => ScanError::Unreadable(e.to_string()),
     })?;
