@@ -59,14 +59,19 @@ pub(super) fn is_any_lost(doc: &Document, bytes: &[u8]) -> bool {
 
 /// The numbers an object stream says it holds; `None` when that cannot be read: it may have been cut too.
 fn members(stream: &Stream) -> Option<HashSet<u32>> {
+    let content = stream.get_plain_content_with_limit(MAX_CONTENT).ok()?;
+    Some(members_of(stream, &content)?.into_iter().collect())
+}
+
+/// The same in the order of the list, for a stream with this content.
+pub(super) fn members_of(stream: &Stream, content: &[u8]) -> Option<Vec<u32>> {
     let count = stream.dict.get(b"N").and_then(Object::as_i64).ok()?;
     let count = usize::try_from(count).ok()?;
-    let content = stream.get_plain_content_with_limit(MAX_CONTENT).ok()?;
     let mut left = 2 * content.len();
-    let mut reader = Reader::new(&content, 0, &mut left);
-    let mut found = HashSet::new();
+    let mut reader = Reader::new(content, 0, &mut left);
+    let mut found = Vec::new();
     for _ in 0..count {
-        found.insert(reader.number()?);
+        found.push(reader.number()?);
         reader.number()?;
     }
     Some(found)
@@ -75,15 +80,15 @@ fn members(stream: &Stream) -> Option<HashSet<u32>> {
 /// Reads words and numbers as PDFium does (chromium/8193, `CPDF_SyntaxParser::GetNextWord`, `FXSYS_atoui`):
 /// `%a` and `7.5 -0 obj` in the next line is the header of the object 7. (The reader of `strict.rs` would take
 /// that for a bad row.) Only its limit of 255 characters is left out.
-struct Reader<'a> {
+pub(super) struct Reader<'a> {
     bytes: &'a [u8],
-    at: usize,
+    pub(super) at: usize,
     /// How many bytes may still be read.
     left: &'a mut usize,
 }
 
 impl<'a> Reader<'a> {
-    fn new(bytes: &'a [u8], at: impl TryInto<usize>, left: &'a mut usize) -> Self {
+    pub(super) fn new(bytes: &'a [u8], at: impl TryInto<usize>, left: &'a mut usize) -> Self {
         let at = at.try_into().unwrap_or(usize::MAX);
         Self { bytes, at, left }
     }
@@ -137,15 +142,47 @@ impl<'a> Reader<'a> {
     }
 
     /// The number in `N G obj`. Nobody asks PDFium for a generation.
-    fn header(&mut self) -> Option<u32> {
+    pub(super) fn header(&mut self) -> Option<u32> {
         let number = self.number()?;
         self.number()?;
         (self.word()? == b"obj").then_some(number)
     }
 
     /// Whether the object ends here.
-    fn at_end(&mut self) -> bool {
+    pub(super) fn at_end(&mut self) -> bool {
         self.word() == Some(b"endobj")
+    }
+
+    /// The number and the end of a header as lopdf reads it: digits only, `7 0obj` too, and anything may follow.
+    /// (In an encrypted file it knows no comment here.)
+    pub(super) fn lopdf_header(&mut self) -> Option<(u32, usize)> {
+        self.lopdf_space();
+        let number = self.digits()?;
+        self.lopdf_space();
+        let generation = self.digits()?;
+        self.lopdf_space();
+        let is_header = b"obj".iter().all(|letter| self.next_if(|b| b == *letter));
+        let number = u32::try_from(number).ok()?;
+        (is_header && u16::try_from(generation).is_ok()).then_some((number, self.at))
+    }
+
+    fn lopdf_space(&mut self) {
+        loop {
+            while self.next_if(is_space) {}
+            if !self.next_if(|b| b == b'%') {
+                break;
+            }
+            while self.next_if(|b| !matches!(b, b'\r' | b'\n')) {}
+        }
+    }
+
+    fn digits(&mut self) -> Option<u64> {
+        let from = self.at;
+        while self.next_if(|b| b.is_ascii_digit()) {}
+        std::str::from_utf8(self.bytes.get(from..self.at)?)
+            .ok()?
+            .parse()
+            .ok()
     }
 }
 

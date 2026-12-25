@@ -418,6 +418,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-25: **release v0.16.11**: batch O (#230, #232).
 - 2026-12-25: **Encrypted files: locks the program did not see** (#234, #235; one Opus worker, an independent review): an object lopdf loses in a signed file, or an update that does not say the file is encrypted, now makes every field count as locked, and nothing can be signed. The review found three ways around it; closed, with the attacks kept as tests. New issues #236 (another object is taken for the signed field, also without encryption), #237 (names with bad AES padding), #238 (comments in such a file).
 - 2026-12-25: **release v0.16.12**: #234, #235.
+- 2026-12-25: **Signed files: another object taken for the signed field** (#236), also without encryption: when an update makes this program read another object than PDFium for a part of the form, or none, every field counts as locked and nothing can be signed.
 
 ## Open ideas
 

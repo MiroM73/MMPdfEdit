@@ -4,6 +4,7 @@
 //! * An update of an encrypted file whose trailer has no `/Encrypt` (#235): PDFium puts the trailers
 //!   together and decrypts the file, lopdf goes by the newest one and takes the encrypted texts for plain ones.
 //! * An object of an encrypted file that lopdf loses (#234, `lost.rs`): it may be the signed field with the lock.
+//! * A signed file, encrypted or not, where lopdf takes another object than PDFium for a number (#236, `taken.rs`).
 
 use lopdf::xref::XrefRecovery;
 
@@ -12,6 +13,7 @@ use super::readers::plain_file;
 use super::source::Source;
 use super::strict::{is_delimiter, is_space};
 use super::table::{DIFFERENT, any_encrypted};
+use super::taken::takes_another;
 use crate::pdf::edit::has_signature;
 use crate::pdf::signature::scan_document;
 use crate::pdf::signature_raw::signed_gaps;
@@ -28,6 +30,7 @@ impl Source<'_> {
                     None => self.is_ciphertext(),
                     Some(_) => self.loses_a_signature(),
                 }
+                || (self.is_signed() && takes_another(self.doc, self.bytes))
         })
     }
 

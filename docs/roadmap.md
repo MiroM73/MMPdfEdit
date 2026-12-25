@@ -95,8 +95,7 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 | Issue | What | Status |
 |-------|------|--------|
 | #233 | Signatures: a revision that fails to load is not bounded by the purse (many or huge object streams: time and memory) | open |
-| #234 | Encrypted files: lopdf loses an object with `endobj` in a text, and with it a signature and its lock | open |
-| #235 | Encrypted files: an update whose trailer has no `/Encrypt` opens locked fields for the editor and the signer | open |
+| #236 | Locks: lopdf and PDFium take different objects for a signed field, also without encryption | done, not released yet |
 
 ## Later / ideas
 Issues put aside:

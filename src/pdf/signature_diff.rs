@@ -28,6 +28,7 @@ mod source;
 mod strict;
 mod structure;
 mod table;
+mod taken;
 mod usage;
 mod value;
 mod work;
@@ -555,3 +556,6 @@ mod misread_tests;
 
 #[cfg(test)]
 mod misread_review_tests;
+
+#[cfg(test)]
+mod taken_tests;
