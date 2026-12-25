@@ -12,9 +12,10 @@ use crate::pdf::annot::{Access, Annot};
 use crate::pdf::edit::EditSession;
 use crate::pdf::edit::sign::{Prepared, SignError, SignSpec, Target, places, prepare};
 use crate::pdf::edit::sign_encrypted_tests::{Cipher, protected, read};
-use crate::pdf::field_lock::Blocked;
-use crate::pdf::signature::load;
+use crate::pdf::field_lock::{Blocked, lock_read_from, names_read_from};
 use crate::pdf::signature::tests::page;
+use crate::pdf::signature::{field_tree, load};
+use crate::sigverify::Later;
 
 /// What the editor says of the only text field, and whether it may be filled in.
 fn in_editor(data: &[u8]) -> (Option<Blocked>, Access) {
@@ -361,4 +362,205 @@ fn a_file_without_encryption_is_read_as_before() {
     let raw = cr(prepared(&[(7, &lock("(\\376\\377\\001\u{1})"))]));
     let (blocked, access) = in_editor(&raw);
     assert!(blocked.is_some() && access == Access::View);
+}
+
+// --- the review of #230 -----------------------------------------------------------------------------
+
+/// Neither the editor nor the signer goes by the names of this file.
+#[track_caller]
+fn unclear(data: &[u8]) {
+    assert_eq!(in_editor(data), (Some(Blocked::Unclear), Access::View));
+    let new = places(data, None).unwrap().new_locked;
+    assert_eq!(new, Some(Blocked::Unclear));
+    let refused = sign(data, NEW).unwrap_err();
+    assert_eq!(refused, SignError::Locked(Blocked::Unclear));
+}
+
+/// The empty field 13 is neither offered nor signed.
+#[track_caller]
+fn not_offered(data: &[u8]) {
+    let fields = places(data, None).unwrap().fields;
+    assert!(fields.iter().all(|f| f.id != (13, 0)), "{fields:?}");
+    assert_eq!(sign(data, EMPTY).unwrap_err(), SignError::FieldConstraints);
+}
+
+/// `9 0 obj 20 0 R endobj`: lopdf goes on to the object 20. The shape alone is refused, whatever is in there
+/// (as the check of the signatures does it), so `\015` makes no difference.
+#[test]
+fn an_object_that_is_a_reference_itself_is_not_certain() {
+    let e = Encrypted::new("");
+    let name = e.name_with_cr(20);
+    for raw in ["\u{1}", "\\015"] {
+        let text = e.octal(20, &name, raw);
+        let lock = e.lock(&format!("/Fields[{}]", e.hex(7, &name)));
+        let filled = e.field(&text, b"old");
+        let refers = " 20 0 R";
+        // The field.
+        unclear(&e.signed(&[(7, &lock), (9, refers), (20, &filled)]));
+        // The signed field with the lock.
+        let other = e.lock(&format!("/Fields[{text}]"));
+        let plain = e.field(&e.hex(9, &name), b"old");
+        unclear(&e.signed(&[(7, refers), (9, &plain), (20, &other)]));
+        // The field above.
+        let form = "<</Fields[7 0 R 21 0 R]/SigFlags 3>>";
+        let above = format!("<</FT/Tx/T{text}/Kids[9 0 R]>>");
+        let kid = field("").replace("/FT/Tx/T(name)", "/Parent 21 0 R");
+        let objects = [
+            (6, form),
+            (7, &*lock),
+            (9, &kid),
+            (20, &above),
+            (21, refers),
+        ];
+        unclear(&e.signed(&objects));
+        // An empty signature field with a rule of its own.
+        let empty = format!(
+            "<</Type/Annot/Subtype/Widget/FT/Sig/Rect[72 400 272 450]/P 3 0 R/F 4/T{}\
+             /Lock<</Action/Include/Fields[{text}]>>>>",
+            e.hex(20, b"Sig2")
+        );
+        let objects = [
+            (3, &*page("7 0 R 9 0 R 13 0 R")),
+            (6, "<</Fields[7 0 R 9 0 R 13 0 R]/SigFlags 3>>"),
+            (13, refers),
+            (20, &empty),
+        ];
+        not_offered(&e.signed(&objects));
+        // The catalog, with a certification written into it.
+        let rule = "<</TransformMethod/FieldMDP/TransformParams<</Action/Include/Fields";
+        let perms = format!("/Perms<</DocMDP<</Type/Sig/Reference[{rule}[{text}]>>>>]>>>>");
+        let catalog = format!("<<{CATALOG}{perms}>>");
+        unclear(&e.signed(&[(1, refers), (9, &plain), (20, &catalog)]));
+    }
+}
+
+/// `count` references one after the other from the object 100 on, and `last` at their end.
+fn chain(count: u32, last: &str) -> Vec<(u32, String)> {
+    let next = (0..count - 1).map(|n| (100 + n, format!(" {} 0 R", 101 + n)));
+    next.chain([(99 + count, last.to_owned())]).collect()
+}
+
+fn joined<'a>(objects: &[(u32, &'a str)], more: &'a [(u32, String)]) -> Vec<(u32, &'a str)> {
+    let more = more.iter().map(|(n, body)| (*n, body.as_str()));
+    objects.iter().copied().chain(more).collect()
+}
+
+/// lopdf follows up to 128 references.
+#[test]
+fn a_name_behind_many_references_is_not_certain() {
+    let e = Encrypted::new("");
+    for count in [2, 33, 34, 40, 120] {
+        let end = 99 + count;
+        let name = e.name_with_cr(end);
+        for raw in ["\u{1}", "\\015"] {
+            let links = chain(count, &e.octal(end, &name, raw));
+            let lock = e.lock(&format!("/Fields[{}]", e.hex(7, &name)));
+            let named = e.field(" 100 0 R", b"old");
+            let data = e.signed(&joined(&[(7, &lock), (9, &named)], &links));
+            unclear(&data);
+            let now = e.field(" 100 0 R", b"new");
+            let checked = report(&e.later(&data, &[(9, &now)])).later;
+            assert!(matches!(checked, Later::NotExamined | Later::NotAllowed));
+            let lock = e.lock("/Fields[100 0 R]");
+            let plain = e.field(&e.hex(9, &name), b"old");
+            unclear(&e.signed(&joined(&[(7, &lock), (9, &plain)], &links)));
+            let more = format!(
+                "/T{}/Lock<</Action/Include/Fields[100 0 R]>>",
+                e.hex(13, b"Sig2")
+            );
+            not_offered(&with_empty(&e, &joined(&[], &links), &more));
+        }
+    }
+}
+
+/// Giving up says so by itself, whatever the objects on the way look like.
+#[test]
+fn a_chain_that_is_not_followed_to_its_end_is_told() {
+    let found = |count: u32| {
+        let links = chain(count, "(name)");
+        let named = field("").replace("/T(name)", "/T 100 0 R/Lock<</Fields[100 0 R]>>");
+        let mut objects = vec![(9, &*named)];
+        objects.extend(links.iter().map(|(n, body)| (*n, body.as_str())));
+        let doc = load(&prepared(&objects), None).unwrap().doc;
+        let all = names_read_from(&doc, &field_tree(&doc));
+        (all.is_some(), lock_read_from(&doc, (9, 0)).is_some())
+    };
+    assert_eq!(found(20), (true, true));
+    assert_eq!(found(40), (false, false));
+    assert_eq!(found(120), (false, false));
+}
+
+/// A row of the table for an object nobody uses names a place beyond the end.
+#[test]
+fn a_place_beyond_the_end_of_the_file_is_no_panic() {
+    let e = Encrypted::new("");
+    let lock = e.lock(&format!("/Fields[{}]", e.hex(7, b"other")));
+    let empty = format!(
+        "/T{}/Lock<</Action/Include/Fields[{}]>>",
+        e.hex(13, b"Sig2"),
+        e.hex(13, b"other")
+    );
+    let beyond = |mut data: Vec<u8>| {
+        let at = data.windows(9).position(|w| w == b"\n20 0 obj").unwrap() + 1;
+        let row = format!("{at:010} 00000 n");
+        let at = data.windows(row.len()).position(|w| w == row.as_bytes());
+        data[at.unwrap()..][..10].copy_from_slice(b"0000999999");
+        data
+    };
+    let named = e.field(&e.hex(9, b"name"), b"old");
+    let data = e.signed(&[(7, &lock), (9, &named), (20, "null")]);
+    assert_eq!(in_editor(&data), (None, Access::Full));
+    let data = beyond(data);
+    unclear(&data);
+    report(&data);
+    report(&e.later(&data, &[(9, &e.field(&e.hex(9, b"name"), b"new"))]));
+    let data = with_empty(&e, &[(20, "null")], &empty);
+    assert!(sign(&data, EMPTY).is_ok());
+    not_offered(&beyond(data));
+}
+
+/// lopdf leaves out what is before the first `%PDF-`, and all places move. A copy with well written names
+/// before it must not be the one that is looked at.
+#[test]
+fn a_copy_before_the_header_is_not_looked_at() {
+    let e = Encrypted::new("");
+    let name = e.name_with_cr(9);
+    let lock = e.lock(&format!("/Fields[{}]", e.hex(7, &name)));
+    let made = |raw: &str| {
+        // (As long as the other one.)
+        let length = e.octal(9, &name, "\\015").len();
+        let t = format!("{:<length$}", e.octal(9, &name, raw));
+        e.signed(&[(7, &lock), (9, &e.field(&t, b"old"))])
+    };
+    let (good, raw) = (made("\\015"), made("\u{1}"));
+    assert_eq!(good.len(), raw.len());
+    assert!(matches!(in_editor(&good).0, Some(Blocked::Field { .. })));
+    let mut data = good;
+    data[4] = b'_';
+    data.extend(&raw);
+    let read = load(&data, None).unwrap().doc;
+    let letters = read.get_dictionary((9, 0)).unwrap().get(b"T").unwrap();
+    assert_ne!(letters.as_str().unwrap(), name);
+    unclear(&data);
+}
+
+/// `(endobj)` in an encrypted file ends the object for lopdf, which then has no such field.
+#[test]
+fn a_file_with_a_lost_field_is_unclear() {
+    let e = Encrypted::new("");
+    let lock = e.lock(&format!("/Fields[{}]", e.hex(7, b"other")));
+    let with = |text: &str| {
+        let filled = e.field(&e.hex(9, b"name"), b"old");
+        let filled = filled.replacen("<<", &format!("<</X({text})"), 1);
+        e.signed(&[(7, &lock), (9, &filled)])
+    };
+    let whole = with("endxxx");
+    assert!(load(&whole, None).unwrap().doc.has_object((9, 0)));
+    assert_eq!(places(&whole, None).unwrap().new_locked, None);
+    let data = with("endobj");
+    assert!(!load(&data, None).unwrap().doc.has_object((9, 0)));
+    let new = places(&data, None).unwrap().new_locked;
+    assert_eq!(new, Some(Blocked::Unclear));
+    let refused = sign(&data, NEW).unwrap_err();
+    assert_eq!(refused, SignError::Locked(Blocked::Unclear));
 }

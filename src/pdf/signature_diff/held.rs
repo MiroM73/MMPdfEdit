@@ -15,6 +15,7 @@ use lopdf::{Dictionary, Document, Object};
 
 use super::super::field_lock::{Restriction, names_read_from};
 use super::roles::{Role, Roles};
+use super::strict::Plain;
 use super::usage::numbered;
 use super::{Side, Usage, references};
 
@@ -128,21 +129,22 @@ fn named_only_in(from: Side, to: Side, replaced: &HashSet<u32>) -> HashSet<u32> 
 
 /// The numbers of the objects whose text was held against that of another object, apart from the `replaced`
 /// ones themselves: what lost its place, and what took one. (New objects are among them. They are part of
-/// the update, which must not have such a character anywhere.)
+/// the update, which must not have such a character anywhere.) The error: not all of them are known.
 pub(super) fn held(
     signed: Side,
     full: Side,
     lock: &Restriction,
     replaced: &HashSet<u32>,
-) -> HashSet<u32> {
+) -> Plain<HashSet<u32>> {
+    const TOO_FAR: &str = "a name of a field is too many references away";
     let mut held = named_only_in(signed, full, replaced);
     held.extend(named_only_in(full, signed, replaced));
     // Names are compared with those of all fields. Without encryption a name with such a character is not
     // certain (`field_lock.rs`); with it, any other character comes out.
     if signed.doc.encryption_state.is_some() && !lock.locks.is_empty() {
         for side in [signed, full] {
-            held.extend(names_read_from(side.doc, &side.usage.tree));
+            held.extend(names_read_from(side.doc, &side.usage.tree).ok_or(TOO_FAR)?);
         }
     }
-    held
+    Ok(held)
 }

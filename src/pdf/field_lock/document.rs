@@ -262,6 +262,8 @@ impl<'a> Cover<'a> {
 struct Trail {
     numbers: HashSet<u32>,
     seen: HashSet<(u32, &'static str)>,
+    /// A chain of references was too long to be followed; lopdf goes further.
+    lost: bool,
 }
 
 impl Trail {
@@ -283,6 +285,7 @@ impl Trail {
             }
             at = doc.objects.get(id)?;
         }
+        self.lost = true;
         None
     }
 
@@ -312,6 +315,10 @@ impl Trail {
         }
     }
 
+    fn finish(self) -> Option<HashSet<u32>> {
+        (!self.lost).then_some(self.numbers)
+    }
+
     /// The references of a signature dictionary, as [`Restriction::add_references`] reads them.
     fn signature(&mut self, doc: &Document, signature: &Dictionary) {
         let list = self.entry(doc, signature, "Reference");
@@ -326,8 +333,10 @@ impl Trail {
     }
 }
 
-/// The numbers of all objects the names of the fields and the names in locks are read from.
-pub(in crate::pdf) fn names_read_from(doc: &Document, tree: &FieldTree) -> HashSet<u32> {
+/// The numbers of all objects the names of the fields and the names in locks are read from; `None` when
+/// not all are known. An object that is a reference itself is noted, but not what it leads to: whoever reads
+/// the objects must refuse it.
+pub(in crate::pdf) fn names_read_from(doc: &Document, tree: &FieldTree) -> Option<HashSet<u32>> {
     let mut trail = Trail::default();
     let mut open: Vec<ObjectId> = tree.nodes.iter().map(|n| n.id).collect();
     while let Some(id) = open.pop() {
@@ -357,11 +366,11 @@ pub(in crate::pdf) fn names_read_from(doc: &Document, tree: &FieldTree) -> HashS
             trail.signature(doc, value);
         }
     }
-    trail.numbers
+    trail.finish()
 }
 
-/// The numbers of the objects the names in the `/Lock` of the field `id` are read from.
-pub(in crate::pdf) fn lock_read_from(doc: &Document, id: ObjectId) -> HashSet<u32> {
+/// [`names_read_from`] for the names in the `/Lock` of the field `id`.
+pub(in crate::pdf) fn lock_read_from(doc: &Document, id: ObjectId) -> Option<HashSet<u32>> {
     let mut trail = Trail::default();
     trail.numbers.insert(id.0);
     if let Ok(field) = doc.get_dictionary(id)
@@ -369,7 +378,7 @@ pub(in crate::pdf) fn lock_read_from(doc: &Document, id: ObjectId) -> HashSet<u3
     {
         trail.names(doc, lock);
     }
-    trail.numbers
+    trail.finish()
 }
 
 /// How much work [`covered_nodes`] is, about: every rule is held against every name.
@@ -404,8 +413,8 @@ impl DocumentLocks {
         let mut locks = Self::read(source.doc);
         let named = locks.signatures.iter().any(|s| s.restriction.has_names());
         if named && !locks.unclear {
-            let numbers = names_read_from(source.doc, &locks.tree);
-            locks.unclear = !source.is_certain(&numbers, Names::All);
+            let numbers = || names_read_from(source.doc, &locks.tree);
+            locks.unclear = !source.is_certain(numbers, Names::All);
         }
         locks
     }

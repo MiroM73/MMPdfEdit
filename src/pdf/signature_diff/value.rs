@@ -46,7 +46,8 @@ fn text(bytes: &[u8]) -> String {
         }
         None => label_text(bytes),
     };
-    if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) {
+    const MARKS: [&[u8]; 3] = [&[0xFF, 0xFE], &[0xFE, 0xFF], &[0xEF, 0xBB, 0xBF]];
+    if MARKS.iter().any(|mark| bytes.starts_with(mark)) {
         text.split(ESCAPE).step_by(2).collect()
     } else {
         text
@@ -60,13 +61,22 @@ impl Values<'_> {
         enough
     }
 
-    fn content<'o>(&mut self, stream: &'o Stream) -> Option<Cow<'o, [u8]>> {
-        // (Paid before: how long it is shows only when it is unpacked.)
-        if !self.take(MAX_TEXT / TEXT) {
+    /// What is in a stream. The packed data and what comes out of it are paid; when nobody can tell how much
+    /// was unpacked, as much as it may be at most.
+    fn content(&mut self, stream: &Stream) -> Option<Vec<u8>> {
+        const MOST: usize = MAX_TEXT / TEXT;
+        const FIRST: usize = 16;
+        // (Between two filters it may be long as well, and before a predictor, which may leave out rows.)
+        let filters = stream.filters().map_or(0, |f| f.len().saturating_sub(1));
+        let between = filters + usize::from(stream.dict.has(b"DecodeParms"));
+        let before = FIRST + stream.content.len() / TEXT + between.saturating_mul(MOST);
+        if !self.take(before) {
             return None;
         }
-        let content = stream.get_plain_content_with_limit(MAX_TEXT).ok()?;
-        Some(Cow::Owned(content))
+        let content = stream.get_plain_content_with_limit(MAX_TEXT).ok();
+        let steps = content.as_ref().map_or(MOST, |c| c.len() / TEXT);
+        let enough = self.take(steps);
+        content.filter(|_| enough)
     }
 
     /// The bytes of a text; the outer `None`: they cannot be told.
@@ -76,7 +86,7 @@ impl Values<'_> {
                 let enough = self.take(bytes.len() / TEXT);
                 enough.then_some(Some(Cow::Borrowed(bytes)))
             }
-            Object::Stream(stream) => self.content(stream).map(Some),
+            Object::Stream(stream) => self.content(stream).map(|c| Some(Cow::Owned(c))),
             _ => Some(None),
         }
     }
@@ -86,12 +96,38 @@ impl Values<'_> {
         self.differ_at(before, after, 0)
     }
 
+    /// The value without the lists of one entry around it, and for a list how many entries it has without
+    /// the null ones at its end. `None`: that is too far.
+    fn inner<'o>(&mut self, doc: &'o Document, object: &'o Object) -> Option<(&'o Object, usize)> {
+        let mut at = follow(doc, object)?;
+        for _ in 0..MAX_DEPTH {
+            let Object::Array(items) = at else {
+                return Some((at, 0));
+            };
+            let mut length = items.len();
+            while length > 0 && follow(doc, &items[length - 1])?.is_null() {
+                if !self.take(1) {
+                    return None;
+                }
+                length -= 1;
+            }
+            if length != 1 {
+                return Some((at, length));
+            }
+            at = follow(doc, &items[0])?;
+        }
+        None
+    }
+
     fn differ_at(&mut self, before: &Object, after: &Object, depth: usize) -> bool {
         if depth > MAX_DEPTH || !self.take(1) {
             return false;
         }
-        let both = follow(self.before, before).zip(follow(self.after, after));
-        let Some((before, after)) = both else {
+        let (before_doc, after_doc) = (self.before, self.after);
+        let both = self
+            .inner(before_doc, before)
+            .zip(self.inner(after_doc, after));
+        let Some(((before, before_length), (after, after_length))) = both else {
             return false;
         };
         let texts = self.bytes(before).zip(self.bytes(after));
@@ -101,17 +137,20 @@ impl Values<'_> {
         match (before, after) {
             _ if let (Some(a), Some(b)) = &texts => text(a) != text(b),
             (Object::Array(a), Object::Array(b)) => {
-                a.len() != b.len()
+                before_length != after_length
                     || a.iter()
                         .zip(b)
+                        .take(before_length)
                         .any(|(a, b)| self.differ_at(a, b, depth + 1))
             }
+            // An entry that is null is none.
             (Object::Dictionary(a), Object::Dictionary(b)) => {
-                a.len() != b.len()
-                    || a.iter().any(|(key, a)| match b.get(key) {
-                        Ok(b) => self.differ_at(a, b, depth + 1),
-                        Err(_) => true,
-                    })
+                a.iter().any(|(key, value)| {
+                    let other = b.get(key).unwrap_or(&Object::Null);
+                    self.differ_at(value, other, depth + 1)
+                }) || b.iter().any(|(key, value)| {
+                    !a.has(key) && self.differ_at(&Object::Null, value, depth + 1)
+                })
             }
             // (`1` and `1.0`)
             _ => match (before.as_float_f64(), after.as_float_f64()) {

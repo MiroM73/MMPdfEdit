@@ -357,7 +357,8 @@ pub(super) fn own_lock(doc: &Document, field: &Dictionary) -> Restriction {
 pub(super) fn own_lock_is_clear(source: &Source, id: ObjectId, field: &Dictionary) -> bool {
     let lock = own_lock(source.doc, field);
     !lock.locks.contains(&FieldLock::Unclear)
-        && (!lock.has_names() || source.is_certain(&lock_read_from(source.doc, id), Names::OfLocks))
+        && (!lock.has_names()
+            || source.is_certain(|| lock_read_from(source.doc, id), Names::OfLocks))
 }
 
 /// The FieldMDP reference a signature in `field` has to carry: the same rule as its `/Lock`, the

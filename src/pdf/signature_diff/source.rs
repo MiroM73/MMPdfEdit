@@ -46,23 +46,32 @@ impl<'a> Source<'a> {
     }
 
     /// Whether the names in the objects with these numbers are what every program reads. Always so
-    /// without encryption.
-    pub fn is_certain(&self, numbers: &HashSet<u32>, names: Names) -> bool {
+    /// without encryption, then the numbers are not asked for. `None`: they are not all known.
+    pub fn is_certain(&self, numbers: impl FnOnce() -> Option<HashSet<u32>>, names: Names) -> bool {
         self.doc.encryption_state.is_none()
             || (*self.in_place.get_or_init(|| self.all_in_place())
-                && numbers.iter().all(|number| self.judge(*number, names)))
+                && numbers().is_some_and(|n| n.iter().all(|number| self.judge(*number, names))))
     }
 
-    /// Whether the table names every object by its own number. lopdf goes by the number at the place, so
-    /// an entry for something else could bring the object that is asked for, from another place.
+    /// Whether the table names every object by its own number, and lopdf has them all. It goes by the
+    /// number at the place, so an entry for something else could bring the object that is asked for, from
+    /// another place. It leaves out what is before the first `%PDF-` and counts from there. And in an
+    /// encrypted file `endobj` in a text ends the object, which is lost then: a field, for example.
     fn all_in_place(&self) -> bool {
         let rebuilt = self.doc.xref_recovery == Some(XrefRecovery::Reconstructed);
         let mut entries = self.doc.reference_table.entries.iter();
+        // (It leaves out the dictionary of the encryption on purpose.)
+        let state = self.doc.encryption_state.as_ref();
+        let encrypt = state
+            .and_then(|state| state.encrypt_object_id())
+            .map(|id| id.0);
+        let is_there = |n| encrypt == Some(n) || numbered(self.doc, n).next().is_some();
         !rebuilt
+            && self.bytes.starts_with(b"%PDF-")
             && self.doc.xref_start != 0
             && entries.all(|(number, entry)| match *entry {
                 XrefEntry::Normal { offset, generation } if offset != 0 => {
-                    self.open(offset, *number, generation).is_ok()
+                    is_there(*number) && self.open(offset, *number, generation).is_ok()
                 }
                 _ => true,
             })
@@ -107,7 +116,11 @@ impl<'a> Source<'a> {
         let value = lexer.value();
         let read = lexer.at.saturating_sub(offset as usize);
         self.read.set(self.read.get() + read);
-        value
+        // (lopdf follows an object that is a reference itself, and nobody notes where it leads.)
+        match value? {
+            Value::Reference(..) => Err(NOT_PLAIN),
+            value => Ok(value),
+        }
     }
 }
 

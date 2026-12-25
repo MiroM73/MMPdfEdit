@@ -748,3 +748,18 @@ fn what_other_programs_write_with_a_signature_or_a_comment() {
     refused(&with(" 4 0 R"));
     refused(&with("<</X 4 0 R>>"));
 }
+
+/// A table may name any place.
+#[test]
+fn a_reader_beyond_the_end_finds_nothing() {
+    let text = b"1 0 obj";
+    for at in [text.len(), text.len() + 1, 999_999, usize::MAX - 9] {
+        let lexer = || Lexer::new(text, at, RawCr::Anywhere);
+        assert!(lexer().header().is_err());
+        assert!(lexer().value().is_err());
+        assert!(lexer().digits().is_err());
+        assert!(lexer().body(Length::Search).is_err());
+        assert!(lexer().stream(&Value::Simple, Length::Search).is_err());
+        assert!(super::table::section(text, at, RawCr::Anywhere).is_err());
+    }
+}

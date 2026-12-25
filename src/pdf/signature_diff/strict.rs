@@ -185,6 +185,11 @@ impl<'a> Lexer<'a> {
         self.bytes.get(self.at).copied()
     }
 
+    /// What is left; nothing when the reader was sent beyond the end (a table may name any place).
+    fn rest(&self) -> &'a [u8] {
+        self.bytes.get(self.at..).unwrap_or_default()
+    }
+
     pub(super) fn skip_space(&mut self) {
         while self.peek().is_some_and(is_space) {
             self.at += 1;
@@ -211,8 +216,8 @@ impl<'a> Lexer<'a> {
         {
             self.at += 1;
         }
-        match &self.bytes[from..self.at] {
-            word if word.len() <= MAX_WORD => Ok(word),
+        match self.bytes.get(from..self.at) {
+            Some(word) if word.len() <= MAX_WORD => Ok(word),
             _ => Err(NOT_PLAIN),
         }
     }
@@ -447,7 +452,7 @@ impl<'a> Lexer<'a> {
         }
         self.skip_space();
         let mut data = None;
-        if self.bytes[self.at..].starts_with(b"stream") {
+        if self.rest().starts_with(b"stream") {
             data = Some(self.stream(&value, length)?);
             self.space()?;
         }
@@ -456,7 +461,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn line_end(&mut self) -> bool {
-        let length = match &self.bytes[self.at..] {
+        let length = match self.rest() {
             [b'\r', b'\n', ..] => 2,
             [b'\r' | b'\n', ..] => 1,
             _ => 0,

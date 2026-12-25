@@ -215,3 +215,145 @@ fn the_work_has_a_bound() {
     assert!(!values.differ(&doc.objects[&(40, 0)], &doc.objects[&(40, 0)]));
     assert_eq!(values.left, 0);
 }
+
+// --- the review of #230 -----------------------------------------------------------------------------
+
+/// A form with many values in short streams, each filled in with a new one.
+#[test]
+fn many_values_in_streams_are_filled_in() {
+    let numbers = 0..60u32;
+    let ids = |from: u32| -> String {
+        numbers
+            .clone()
+            .map(|n| format!("{} 0 R ", from + n))
+            .collect()
+    };
+    let form = format!("<</Fields[7 0 R {}]/SigFlags 3>>", ids(100));
+    let list = crate::pdf::signature::tests::page(&format!("7 0 R {}", ids(100)));
+    let named = |n: u32, value: u32| {
+        let more = format!("/V {value} 0 R/AP<</N {} 0 R>>/F 4", 300 + n);
+        field(&more).replace("(name)", &format!("(f{n})"))
+    };
+    let mut before = vec![(3, list), (6, form), (9, "null".to_owned())];
+    let mut after = Vec::new();
+    for n in numbers.clone() {
+        before.push((100 + n, named(n, 200 + n)));
+        before.push((200 + n, stream("", &format!("old {n}"))));
+        before.push((300 + n, look(9)));
+        after.push((100 + n, named(n, 500 + n)));
+        after.push((500 + n, stream("", &format!("new {n}"))));
+        after.push((300 + n, look(100)));
+    }
+    let short = |all: &[(u32, String)]| -> Vec<u8> {
+        let all: Vec<(u32, &str)> = all.iter().map(|(n, b)| (*n, b.as_str())).collect();
+        prepared(&all)
+    };
+    let update: Vec<(u32, &str)> = after.iter().map(|(n, b)| (*n, b.as_str())).collect();
+    allowed_as(&later(&short(&before), &update), &[FormFill]);
+}
+
+/// What unpacking costs is paid: what comes out, what goes in, and all of it when it goes wrong.
+#[test]
+fn streams_that_are_unpacked_again_and_again_have_a_bound() {
+    use lopdf::{Document, Object, Stream, dictionary};
+    const MOST: usize = (1 << 20) / 16;
+    let steps = |filter: Object, content: Vec<u8>, times: usize, left: usize| {
+        let mut doc = Document::new();
+        let id = doc.add_object(Stream::new(dictionary! { "Filter" => filter }, content));
+        let list = Object::Array(vec![id.into(); times]);
+        let mut values = Values {
+            before: &doc,
+            after: &doc,
+            left,
+        };
+        assert!(!values.differ(&list, &list));
+        left - values.left
+    };
+    let flate = || Object::Name(b"FlateDecode".to_vec());
+    let plenty = 1_000_000_000;
+    let long = zip(&vec![b'a'; (1 << 20) - 9]);
+    assert!(steps(flate(), long.clone(), 2, plenty) > 3 * MOST);
+    assert_eq!(steps(flate(), long, 5000, 5_000_000), 5_000_000);
+    // Too long, and not packed at all.
+    assert!(steps(flate(), zip(&vec![b'a'; 2 << 20]), 2, plenty) >= 2 * MOST);
+    let picture = Object::Name(b"DCTDecode".to_vec());
+    assert!(steps(picture, b"nothing".to_vec(), 2, plenty) >= 2 * MOST);
+    // Long in the middle, and long before.
+    let hex = || Object::Name(b"ASCIIHexDecode".to_vec());
+    let blanks = vec![b' '; 1 << 19];
+    assert!(steps(vec![flate(), hex()].into(), zip(&blanks), 2, plenty) > 2 * MOST);
+    assert!(steps(hex(), blanks.clone(), 2, plenty) > MOST);
+    // Rows that are not complete are left out.
+    let mut doc = Document::new();
+    let parms = dictionary! { "Predictor" => 12, "Columns" => 1 << 21 };
+    let dict = dictionary! { "Filter" => flate(), "DecodeParms" => parms };
+    let id = doc.add_object(Stream::new(dict, zip(&blanks)));
+    let mut values = Values {
+        before: &doc,
+        after: &doc,
+        left: plenty,
+    };
+    values.differ(&id.into(), &id.into());
+    assert!(plenty - values.left > 2 * MOST);
+    // A short one costs little.
+    assert!(steps(flate(), zip(b"one"), 2, plenty) < 200);
+}
+
+/// A list of one entry shows that entry, and null is no entry.
+#[test]
+fn a_list_of_one_entry_and_null_entries_are_no_other_value() {
+    let objects = [
+        (20, "(one)"),
+        (21, "[20 0 R]"),
+        (22, "null"),
+        (23, "[(two)]"),
+    ];
+    let same = |before: &str, after: &str| {
+        same(before, after, &objects);
+        same_again(after, before, &objects);
+    };
+    fn same_again(before: &str, after: &str, objects: &[(u32, &str)]) {
+        refused(&exchanged(before, after, objects).1);
+    }
+    same("(one)", "[(one)]");
+    same("(one)", "[<FEFF006F006E0065>]");
+    same("(one)", " 21 0 R");
+    same("[(one)]", "[[20 0 R]]");
+    same("(one)", "[(one)null]");
+    same("[(one)(two)]", "[(one)(two)null 22 0 R 59 0 R]");
+    same("[(one)(two)]", "[(one)[(two)]]");
+    same("<</A(one)>>", "<</A(one)/B null/C 22 0 R>>");
+    let other = |before: &str, after: &str| other(before, after, &objects);
+    other("(one)", "[(two)]");
+    other("(one)", " 23 0 R");
+    other("(one)", "[(one)(two)]");
+    other("(one)", "[null(one)]");
+    other("[(one)(two)]", "[(one)null(two)]");
+    other("<</A(one)>>", "<</A(one)/B(two)>>");
+    other("<</A(one)/B(two)>>", "<</A(one)>>");
+    // These stay other values, as documented.
+    other("(one)", "/one");
+    other("(1)", " 1");
+    other("()", "[]");
+    let nothing = field("/AP<</N 30 0 R>>/F 4");
+    for empty in ["()", "[]"] {
+        let base = prepared(&[(9, &nothing), (30, &look(9))]);
+        let update = later(&base, &[(9, &shown(empty)), (30, &look(200))]);
+        allowed_as(&update, &[FormFill]);
+    }
+}
+
+#[test]
+fn the_language_is_left_out_after_every_mark() {
+    let spelled = [
+        "(ab)",
+        "<EFBBBF1B656E1B6162>",
+        "<EFBBBF611B656E55531B62>",
+        "<FEFF001B0065006E001B00610062>",
+        "<FFFE1B0065006E001B0061006200>",
+    ];
+    for after in &spelled[1..] {
+        same(spelled[0], after, &[]);
+        other("(abc)", after, &[]);
+    }
+}

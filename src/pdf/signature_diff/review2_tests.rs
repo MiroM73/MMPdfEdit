@@ -317,7 +317,7 @@ fn names_are_followed_through_all_objects() {
         (50, "(c)"),
     ]);
     let doc = load(&data, None).unwrap().doc;
-    let found = names_read_from(&doc, &field_tree(&doc));
+    let found = names_read_from(&doc, &field_tree(&doc)).unwrap();
     for number in [1, 9, 20, 21, 22, 30, 31, 32, 33, 34, 35, 40, 41, 42, 43] {
         assert!(found.contains(&number), "{number}");
     }

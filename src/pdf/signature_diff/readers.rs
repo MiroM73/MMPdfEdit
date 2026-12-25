@@ -117,7 +117,7 @@ pub fn read_alike(
     // with something else must not have a CR lopdf takes for another character.
     let replaced = before.numbers().filter(|n| before.get(*n) != whole.get(*n));
     let replaced: HashSet<u32> = replaced.collect();
-    let held = held(signed, full, lock, &replaced);
+    let held = held(signed, full, lock, &replaced)?;
     let compared: Vec<u32> = before
         .numbers()
         .filter(|n| replaced.contains(n) || held.contains(n))
