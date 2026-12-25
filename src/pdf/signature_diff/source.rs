@@ -7,8 +7,8 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{HashMap, HashSet};
 
-use lopdf::Document;
 use lopdf::xref::{XrefEntry, XrefRecovery};
+use lopdf::{Document, Object};
 
 use super::strict::{Lexer, NOT_PLAIN, Plain, RawCr, Value};
 use super::usage::numbered;
@@ -93,7 +93,11 @@ impl<'a> Source<'a> {
         if let Some(known) = self.judged.borrow().get(&(number, names)) {
             return *known;
         }
+        // lopdf follows an object that is a reference itself, also one from an object stream, and nobody notes
+        // where it leads.
+        let refers = numbered(self.doc, number).any(|(_, o)| matches!(o, Object::Reference(_)));
         let certain = match self.doc.reference_table.get(number) {
+            _ if refers => false,
             Some(XrefEntry::Normal { offset, generation }) if *offset != 0 => {
                 let value = self.value(*offset, number, *generation);
                 value.is_ok_and(|value| !has_cr(&value, names))
@@ -116,7 +120,7 @@ impl<'a> Source<'a> {
         let value = lexer.value();
         let read = lexer.at.saturating_sub(offset as usize);
         self.read.set(self.read.get() + read);
-        // (lopdf follows an object that is a reference itself, and nobody notes where it leads.)
+        // (The same as in `judge`, from the file.)
         match value? {
             Value::Reference(..) => Err(NOT_PLAIN),
             value => Ok(value),

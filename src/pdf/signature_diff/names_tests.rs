@@ -564,3 +564,123 @@ fn a_file_with_a_lost_field_is_unclear() {
     let refused = sign(&data, NEW).unwrap_err();
     assert_eq!(refused, SignError::Locked(Blocked::Unclear));
 }
+
+/// How the update with the object stream names its objects.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Table {
+    Stream,
+    /// A classic table with `/XRefStm`; the member is only in the stream.
+    Hybrid,
+    /// The classic part says that the member is free.
+    HybridFreed,
+}
+
+/// An update with the member `number` of the object stream 70 and the plain object 20.
+fn with_member(
+    e: &Encrypted,
+    base: &[u8],
+    (number, member): (u32, &str),
+    plain: &str,
+    table: Table,
+) -> Vec<u8> {
+    let tail = String::from_utf8_lossy(&base[base.len() - 40..]).into_owned();
+    let prev = tail.split_whitespace().rev().nth(1).unwrap();
+    let mut data = base.to_vec();
+    let of_20 = data.len();
+    data.extend(cr(format!("20 0 obj\n{plain}\nendobj\n").into_bytes()));
+    let of_70 = data.len();
+    let list = format!("{number} 0 ");
+    let content = e.cipher(70, format!("{list}{member}").as_bytes());
+    let (first, length) = (list.len(), content.len());
+    let head = format!("70 0 obj\n<</Type/ObjStm/N 1/First {first}/Length {length}>>\nstream\n");
+    data.extend(head.bytes());
+    data.extend(content);
+    data.extend(b"\nendstream\nendobj\n");
+    let of_90 = data.len();
+    let mut rows = Vec::new();
+    for (kind, place) in [(2, 70), (1, of_20), (1, of_70), (1, of_90)] {
+        rows.push(kind);
+        rows.extend((place as u32).to_be_bytes());
+        rows.push(0);
+    }
+    let trailer = format!("/Size 200/Info 10 0 R{}/Prev {prev}", e.trailer);
+    let length = rows.len();
+    let head = format!(
+        "90 0 obj\n<</Type/XRef/W[1 4 1]/Index[{number} 1 20 1 70 1 90 1]{trailer}/Length {length}>>\nstream\n"
+    );
+    data.extend(head.bytes());
+    data.extend(rows);
+    data.extend(b"\nendstream\nendobj\n");
+    let mut start = of_90;
+    if table != Table::Stream {
+        start = data.len();
+        let free = match table {
+            Table::HybridFreed => format!("{number} 1\n0000000000 65535 f \n"),
+            _ => String::new(),
+        };
+        let used = [(20, of_20), (70, of_70), (90, of_90)];
+        let used = used.map(|(n, at)| format!("{n} 1\n{at:010} 00000 n \n"));
+        let used = used.concat();
+        let text = format!("xref\n{free}{used}trailer\n<<{trailer}/XRefStm {of_90}>>\n");
+        data.extend(text.bytes());
+    }
+    data.extend(format!("startxref\n{start}\n%%EOF\n").bytes());
+    data
+}
+
+/// The member of an object stream is not encrypted by itself, but it may be only a reference to an object
+/// that is.
+#[test]
+fn a_member_of_an_object_stream_that_is_a_reference_is_not_certain() {
+    let e = Encrypted::new("");
+    let name = e.name_with_cr(20);
+    let lock = e.lock(&format!("/Fields[{}]", e.hex(7, &name)));
+    let named = e.field(&e.hex(9, &name), b"old");
+    let refers = |base: &[u8], number: u32, plain: &str, table: Table| {
+        let data = with_member(&e, base, (number, "20 0 R"), plain, table);
+        let doc = load(&data, None).unwrap().doc;
+        assert_eq!(doc.objects[&(number, 0)], Object::Reference((20, 0)));
+        assert!(doc.get_dictionary((number, 0)).is_ok());
+        data
+    };
+    let base = e.signed(&[(7, &lock), (9, &named)]);
+    // As locked by the shape as with a CR.
+    for raw in ["\u{1}", "\\015"] {
+        let text = e.octal(20, &name, raw);
+        // The field.
+        let filled = e.field(&text, b"old");
+        for table in [Table::Stream, Table::Hybrid, Table::HybridFreed] {
+            unclear(&refers(&base, 9, &filled, table));
+        }
+        // The signed field with the lock.
+        let other = e.lock(&format!("/Fields[{text}]"));
+        unclear(&refers(&base, 7, &other, Table::Stream));
+        // An empty signature field with a rule of its own.
+        let own = |t: &str, name: &str| {
+            format!(
+                "<</Type/Annot/Subtype/Widget/FT/Sig/Rect[72 400 272 450]/P 3 0 R/F 4/T{t}\
+                 /Lock<</Action/Include/Fields[{name}]>>>>"
+            )
+        };
+        let empty = own("(Sig2)", "(other)");
+        let objects = [
+            (3, &*page("7 0 R 9 0 R 13 0 R")),
+            (6, "<</Fields[7 0 R 9 0 R 13 0 R]/SigFlags 3>>"),
+            (13, "null"),
+        ];
+        let base = e.signed(&objects);
+        // (A field that is a member itself is offered.)
+        let whole = with_member(&e, &base, (13, &empty), "null", Table::Stream);
+        let fields = places(&whole, None).unwrap().fields;
+        assert!(fields.iter().any(|f| f.id == (13, 0)), "{fields:?}");
+        let empty = own(&e.hex(20, b"Sig2"), &text);
+        not_offered(&refers(&base, 13, &empty, Table::Stream));
+    }
+    // Members that hold the field locked nothing before, and do not now.
+    let lock = e.lock(&format!("/Fields[{}]", e.hex(7, b"other")));
+    let base = e.signed(&[(7, &lock), (9, &named)]);
+    for table in [Table::Stream, Table::Hybrid] {
+        let whole = with_member(&e, &base, (9, &field("/V(old)")), "null", table);
+        assert_eq!(in_editor(&whole), (None, Access::Full), "{table:?}");
+    }
+}

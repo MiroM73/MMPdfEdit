@@ -22,18 +22,6 @@ pub(super) struct Values<'a> {
     pub left: usize,
 }
 
-/// What a reference leads to; an object that is not there is null. `None`: the chain is too long.
-fn follow<'a>(doc: &'a Document, object: &'a Object) -> Option<&'a Object> {
-    let mut at = object;
-    for _ in 0..MAX_DEPTH {
-        let Object::Reference(id) = at else {
-            return Some(at);
-        };
-        at = doc.objects.get(id).unwrap_or(&Object::Null);
-    }
-    None
-}
-
 /// A text as readers decode it. They also know the byte order mark of UTF-16LE, and leave out the language
 /// between two escape characters.
 fn text(bytes: &[u8]) -> String {
@@ -61,6 +49,22 @@ impl Values<'_> {
         enough
     }
 
+    /// What a reference leads to; an object that is not there is null. `None`: the chain is too long, or
+    /// there are no steps left for it.
+    fn follow<'o>(&mut self, doc: &'o Document, object: &'o Object) -> Option<&'o Object> {
+        let mut at = object;
+        for _ in 0..MAX_DEPTH {
+            let Object::Reference(id) = at else {
+                return Some(at);
+            };
+            if !self.take(1) {
+                return None;
+            }
+            at = doc.objects.get(id).unwrap_or(&Object::Null);
+        }
+        None
+    }
+
     /// What is in a stream. The packed data and what comes out of it are paid; when nobody can tell how much
     /// was unpacked, as much as it may be at most.
     fn content(&mut self, stream: &Stream) -> Option<Vec<u8>> {
@@ -86,6 +90,7 @@ impl Values<'_> {
                 let enough = self.take(bytes.len() / TEXT);
                 enough.then_some(Some(Cow::Borrowed(bytes)))
             }
+            Object::Name(name) => self.take(name.len() / TEXT).then_some(None),
             Object::Stream(stream) => self.content(stream).map(|c| Some(Cow::Owned(c))),
             _ => Some(None),
         }
@@ -97,15 +102,18 @@ impl Values<'_> {
     }
 
     /// The value without the lists of one entry around it, and for a list how many entries it has without
-    /// the null ones at its end. `None`: that is too far.
+    /// the null ones at its end. Every list costs a step, as every reference. `None`: that is too far.
     fn inner<'o>(&mut self, doc: &'o Document, object: &'o Object) -> Option<(&'o Object, usize)> {
-        let mut at = follow(doc, object)?;
+        let mut at = self.follow(doc, object)?;
         for _ in 0..MAX_DEPTH {
             let Object::Array(items) = at else {
                 return Some((at, 0));
             };
+            if !self.take(1) {
+                return None;
+            }
             let mut length = items.len();
-            while length > 0 && follow(doc, &items[length - 1])?.is_null() {
+            while length > 0 && self.follow(doc, &items[length - 1])?.is_null() {
                 if !self.take(1) {
                     return None;
                 }
@@ -114,7 +122,7 @@ impl Values<'_> {
             if length != 1 {
                 return Some((at, length));
             }
-            at = follow(doc, &items[0])?;
+            at = self.follow(doc, &items[0])?;
         }
         None
     }

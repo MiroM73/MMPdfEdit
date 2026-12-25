@@ -178,7 +178,7 @@ impl Encrypted {
         }
     }
 
-    fn cipher(&self, object: u32, text: &[u8]) -> Vec<u8> {
+    pub(super) fn cipher(&self, object: u32, text: &[u8]) -> Vec<u8> {
         let mut text = Object::String(text.to_vec(), StringFormat::Hexadecimal);
         encrypt_object(&self.state, (object, 0), &mut text).unwrap();
         text.as_str().unwrap().to_vec()

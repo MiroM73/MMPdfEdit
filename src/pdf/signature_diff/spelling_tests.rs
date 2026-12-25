@@ -199,7 +199,8 @@ fn the_work_has_a_bound() {
         };
         (values.differ(before, after), values.left)
     };
-    assert_eq!(differ(5000), (false, 5000 - 1001));
+    // (The value, both lists and every entry.)
+    assert_eq!(differ(5000), (false, 5000 - 1003));
     assert_eq!(differ(100), (false, 0));
     // A list of the list of the list ...
     let wide = (40..48).map(|n| (n, format!("[{}]", format!("{} 0 R ", n + 1).repeat(50))));
@@ -356,4 +357,43 @@ fn the_language_is_left_out_after_every_mark() {
         same(spelled[0], after, &[]);
         other("(abc)", after, &[]);
     }
+}
+
+/// Every list that is opened and every reference that is followed is a step.
+#[test]
+fn lists_and_references_around_a_value_are_paid() {
+    use lopdf::{Document, Object};
+    let mut doc = Document::new();
+    let mut at = Object::string_literal("a");
+    for _ in 0..7 {
+        for _ in 0..7 {
+            at = doc.add_object(at).into();
+        }
+        at = Object::Array(vec![at]);
+    }
+    let steps = |object: &Object, other: &Object, left: usize| {
+        let mut values = Values {
+            before: &doc,
+            after: &doc,
+            left,
+        };
+        let differ = values.differ(object, other);
+        (differ, left - values.left)
+    };
+    // One for the value, and on both sides 7 lists with 7 references each, some of them looked at twice.
+    let (differ, one) = steps(&at, &at, 1_000_000);
+    assert!(!differ && one > 2 * 7 * 8, "{one}");
+    let other = Object::string_literal("b");
+    let (differ, all) = steps(&at, &other, 1_000_000);
+    assert!(differ && all > 7 * 8);
+    // Too few steps: it is not told to be another value.
+    assert_eq!(steps(&at, &other, all), (true, all));
+    assert_eq!(steps(&at, &other, all - 1), (false, all - 1));
+    // Many times the same one.
+    let many = Object::Array(vec![at.clone(); 1000]);
+    assert!(steps(&many, &many, 10_000_000).1 > 1000 * one);
+    assert_eq!(steps(&many, &many, 5000), (false, 5000));
+    // A long name.
+    let name = Object::Name(vec![b'n'; 16_000]);
+    assert!(steps(&name, &name, 1_000_000).1 > 2000);
 }
