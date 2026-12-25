@@ -21,7 +21,7 @@ use crate::siglost::{self, Lost};
 use crate::sigverify::verify_bytes;
 
 /// The names of the text fields on the first page as PDFium reads them; `None` without PDFium.
-fn in_pdfium(data: &[u8]) -> Option<Vec<String>> {
+pub(super) fn in_pdfium(data: &[u8]) -> Option<Vec<String>> {
     let _engine = lock_engine();
     PdfiumBackend::load().ok()?;
     let doc = shared().load_pdf_from_byte_slice(data, None).unwrap();
@@ -33,12 +33,12 @@ fn in_pdfium(data: &[u8]) -> Option<Vec<String>> {
     Some(fields.collect())
 }
 
-fn locked(data: &[u8]) -> bool {
+pub(super) fn locked(data: &[u8]) -> bool {
     matches!(in_editor(data), (Some(Blocked::Field { .. }), Access::View))
 }
 
 /// How many signatures PDFium finds.
-fn signatures_in_pdfium(data: &[u8]) -> Option<usize> {
+pub(super) fn signatures_in_pdfium(data: &[u8]) -> Option<usize> {
     let _engine = lock_engine();
     PdfiumBackend::load().ok()?;
     let doc = shared().load_pdf_from_byte_slice(data, None).unwrap();
@@ -61,18 +61,18 @@ fn removable(data: &[u8]) -> bool {
 
 /// The tables of an update.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Table {
+pub(super) enum Table {
     Classic,
     Stream,
     Hybrid,
 }
 
 const TABLES: [Table; 3] = [Table::Classic, Table::Stream, Table::Hybrid];
-const PLAIN: &str = "/Root 1 0 R";
+pub(super) const PLAIN: &str = "/Root 1 0 R";
 
 /// An update that writes the unused object 20. `trailer`: that of the newest section, `second`: that of the
 /// stream a hybrid table names.
-fn updated(base: &[u8], table: Table, trailer: &str, second: &str) -> Vec<u8> {
+pub(super) fn updated(base: &[u8], table: Table, trailer: &str, second: &str) -> Vec<u8> {
     let tail = String::from_utf8_lossy(&base[base.len() - 40..]).into_owned();
     let prev = tail.split_whitespace().rev().nth(1).unwrap();
     let prev = format!("/Size 200/Prev {prev}");
@@ -117,7 +117,7 @@ fn updated(base: &[u8], table: Table, trailer: &str, second: &str) -> Vec<u8> {
 
 /// A name of one letter that is a letter or a digit when it is encrypted for the objects 7 and 9, each time
 /// another one: names nobody would call unclear.
-fn letter(e: &Encrypted) -> Vec<u8> {
+pub(super) fn letter(e: &Encrypted) -> Vec<u8> {
     let own = |object: u32, letter: u8| e.cipher(object, &[letter])[0];
     let fits = |b: &u8| {
         let (lock, field) = (own(7, *b), own(9, *b));
@@ -128,7 +128,7 @@ fn letter(e: &Encrypted) -> Vec<u8> {
 }
 
 /// A signed file with a lock for the field 9.
-fn with_lock(e: &Encrypted, name: &[u8]) -> Vec<u8> {
+pub(super) fn with_lock(e: &Encrypted, name: &[u8]) -> Vec<u8> {
     let lock = e.lock(&format!("/Fields[{}]", e.hex(7, name)));
     e.signed(&[(7, &lock), (9, &e.field(&e.hex(9, name), b"old"))])
 }

@@ -11,8 +11,8 @@ use super::strict::{is_delimiter, is_space};
 use super::table::MAX_CONTENT;
 use super::usage::numbered;
 
-/// Whether an object is missing. `bytes`: from the place the table counts from. A row of the table that leads
-/// to nothing, or to another object, is only a bad row.
+/// Whether an object is missing. A row of the table that leads to nothing, or to another object, is only a bad
+/// row.
 pub(super) fn is_any_lost(doc: &Document, bytes: &[u8]) -> bool {
     // (lopdf leaves out the dictionary of the encryption on purpose.)
     let state = doc.encryption_state.as_ref();
@@ -23,7 +23,12 @@ pub(super) fn is_any_lost(doc: &Document, bytes: &[u8]) -> bool {
     let mut left = 2 * bytes.len();
     let mut containers: HashMap<u32, Vec<u32>> = HashMap::new();
     for (&number, entry) in &doc.reference_table.entries {
-        if encrypt == Some(number) || numbered(doc, number).next().is_some() {
+        // (With another generation in its header nothing of the document finds the object. PDFium does.)
+        let id = match entry {
+            XrefEntry::Normal { generation, .. } => (number, *generation),
+            _ => (number, 0),
+        };
+        if encrypt == Some(number) || doc.has_object(id) {
             continue;
         }
         match entry {
@@ -43,7 +48,8 @@ pub(super) fn is_any_lost(doc: &Document, bytes: &[u8]) -> bool {
     // (Not all was read. A container that is missing itself was found above.)
     left == 0
         || containers.iter().any(|(container, missing)| {
-            let Some(Object::Stream(stream)) = doc.objects.get(&(*container, 0)) else {
+            // (Of any generation. lopdf wants the first one.)
+            let Some((_, Object::Stream(stream))) = numbered(doc, *container).next() else {
                 return false;
             };
             stream.dict.has_type(b"ObjStm")
@@ -66,8 +72,9 @@ fn members(stream: &Stream) -> Option<HashSet<u32>> {
     Some(found)
 }
 
-/// Reads as loosely as PDFium does: with comments, needless zeros and a sign. (The reader of `strict.rs` would
-/// take an object with an odd header for a bad row.)
+/// Reads words and numbers as PDFium does (chromium/8193, `CPDF_SyntaxParser::GetNextWord`, `FXSYS_atoui`):
+/// `%a` and `7.5 -0 obj` in the next line is the header of the object 7. (The reader of `strict.rs` would take
+/// that for a bad row.) Only its limit of 255 characters is left out.
 struct Reader<'a> {
     bytes: &'a [u8],
     at: usize,
@@ -105,13 +112,31 @@ impl<'a> Reader<'a> {
         self.bytes.get(from..self.at).filter(|w| !w.is_empty())
     }
 
+    /// Digits, signs and points in any order are a number. It counts up to the first character that is no digit.
     fn number(&mut self) -> Option<u32> {
         let word = self.word()?;
-        let digits = word.strip_prefix(b"+").unwrap_or(word);
-        std::str::from_utf8(digits).ok()?.parse().ok()
+        if !word
+            .iter()
+            .all(|b| b.is_ascii_digit() || b"+-.".contains(b))
+        {
+            return None;
+        }
+        let (negative, digits) = match word {
+            [b'-', digits @ ..] => (true, digits),
+            [b'+', digits @ ..] | digits => (false, digits),
+        };
+        let digits = digits.iter().take_while(|b| b.is_ascii_digit());
+        let value = digits.fold(0u32, |n, b| {
+            n.saturating_mul(10).saturating_add(u32::from(b - b'0'))
+        });
+        Some(if negative {
+            value.wrapping_neg()
+        } else {
+            value
+        })
     }
 
-    /// The number in `N G obj`.
+    /// The number in `N G obj`. Nobody asks PDFium for a generation.
     fn header(&mut self) -> Option<u32> {
         let number = self.number()?;
         self.number()?;
@@ -141,6 +166,11 @@ mod tests {
             "+7 0 obj",
             "%a\n7%b\r0 %c\n obj ",
             "\0\x0c7\t0\nobj",
+            "7. 0 obj",
+            "7.5 0. obj",
+            "7-1 -0 obj",
+            "7 99999999999 obj",
+            "7 .-+ obj",
         ] {
             assert_eq!(header(text), Some(7), "{text:?}");
         }
@@ -153,8 +183,13 @@ mod tests {
             "a 0 obj",
             "<<7 0 obj",
             "%7 0 obj",
+            "7x 0 obj",
+            "7 x obj",
         ] {
             assert_eq!(header(text), None, "{text:?}");
+        }
+        for text in ["-7 0 obj", ".7 0 obj", "4294967303 0 obj", "+-7 0 obj"] {
+            assert!(header(text).is_some_and(|n| n != 7), "{text:?}");
         }
     }
 

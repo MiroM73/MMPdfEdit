@@ -8,6 +8,7 @@
 use lopdf::xref::XrefRecovery;
 
 use super::lost::is_any_lost;
+use super::readers::plain_file;
 use super::source::Source;
 use super::strict::{is_delimiter, is_space};
 use super::table::{DIFFERENT, any_encrypted};
@@ -19,27 +20,26 @@ use crate::siglost;
 impl Source<'_> {
     /// Whether the document may hide a lock from the one who asks it. Worked out once.
     pub fn is_misread(&self) -> bool {
-        *self
-            .misread
-            .get_or_init(|| match self.doc.encryption_state {
-                None => self.is_ciphertext(),
-                Some(_) => self.loses_a_signature(),
-            })
+        *self.misread.get_or_init(|| {
+            // `%PDF` at the start and `%PDF-` later: PDFium counts all places from the first one, lopdf from the
+            // second. Both may find a whole file there, and not the same one.
+            !self.bytes.starts_with(b"%PDF-")
+                || match self.doc.encryption_state {
+                    None => self.is_ciphertext(),
+                    Some(_) => self.loses_a_signature(),
+                }
+        })
     }
 
     /// Whether a signature may be among what lopdf lost. That the document lists every signed gap does not
     /// help: another field with the same signature may be the one it has.
     fn loses_a_signature(&self) -> bool {
-        // (lopdf leaves out what is before that and counts from there.)
-        let header = b"%PDF-";
-        let start = self.bytes.windows(header.len()).position(|w| w == header);
-        let start = start.unwrap_or(0);
-        if is_any_lost(self.doc, &self.bytes[start..]) && self.is_signed() {
+        if is_any_lost(self.doc, self.bytes) && self.is_signed() {
             return true;
         }
         // A table that was made anew says nothing about what is missing in it.
         let rebuilt = self.doc.xref_recovery == Some(XrefRecovery::Reconstructed);
-        (start > 0 || rebuilt || self.doc.xref_start == 0) && {
+        (rebuilt || self.doc.xref_start == 0) && {
             let gaps = signed_gaps(self.bytes);
             !gaps.is_empty()
                 && siglost::count(&gaps, &scan_document(self.doc, self.bytes, rebuilt).entries) > 0
@@ -57,9 +57,18 @@ impl Source<'_> {
             0 => Err(DIFFERENT),
             start => any_encrypted(self.bytes, start),
         };
-        // PDFium puts together the trailers of the whole file when it rebuilds the table. An ordinary damaged
-        // file is not locked for that: it has no such name, or no signature.
-        chain.unwrap_or_else(|_| names_encryption(self.bytes) && self.is_signed())
+        // PDFium puts together the trailers of the whole file when it rebuilds the table, also those no other one
+        // names. An ordinary file is not locked for that: it has no such name, or no signature, or it is sound.
+        chain == Ok(true)
+            || (names_encryption(self.bytes)
+                && self.is_signed()
+                && (chain.is_err() || !self.is_sound()))
+    }
+
+    /// Whether PDFium opens the file by the table lopdf went by: that is plain, every object is where it says,
+    /// and there are pages.
+    fn is_sound(&self) -> bool {
+        plain_file(self.bytes, self.doc).is_ok() && self.doc.page_iter().next().is_some()
     }
 
     /// Whether the document has a signature, or only the bytes of the file have one.
