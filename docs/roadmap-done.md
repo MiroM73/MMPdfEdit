@@ -237,6 +237,7 @@ Found by the owner while reading (2026-12-19), done before the rest of phase 9. 
 | #232 | Updates: Cancel of a stalled download; offline tests of a GET | done (v0.16.11) |
 | #234 | Encrypted files: an object lopdf loses takes a signature and its lock with it | done (v0.16.12) |
 | #235 | Encrypted files: an update without `/Encrypt` opens locked fields | done (v0.16.12) |
+| #236 | Locks: lopdf and PDFium take different objects for a signed field, also without encryption | done (v0.16.13) |
 
 ## Questions discussed before the code (finished issues)
 1. **#87 follow-up – Rename of an edited document:** now refused for unsaved changes because the recovery copy holds the old path; is it worth updating the recovery header instead?

@@ -95,7 +95,6 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 | Issue | What | Status |
 |-------|------|--------|
 | #233 | Signatures: a revision that fails to load is not bounded by the purse (many or huge object streams: time and memory) | open |
-| #236 | Locks: lopdf and PDFium take different objects for a signed field, also without encryption | done, not released yet |
 | #239 | Locks: a signed file with a lock and an unusual cross-reference table is locked as a whole | open |
 
 ## Later / ideas
