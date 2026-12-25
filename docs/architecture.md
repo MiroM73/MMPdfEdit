@@ -2248,8 +2248,6 @@ For the user, with the entries of the file: `docs/measure.md`.
   **Every new version of lopdf needs the patch again**: `vendor/lopdf/PATCHES.md` has the changes and the steps. Without it the program does not compile.
   - Two versions that counted outside of lopdf, with its load filter, were given up: lopdf reads the object stream with a `/Length` before any
     filter, and two reviews found ten ways to make it read something else than what was counted.
-- **Not bounded yet**: the time (#233) – object streams of unknown price are unpacked before they are paid, so a revision that fails to load can
-  cost more than the purse (measured by the ignored test `time_of_unreadable_revisions`); the rows of cross-reference streams (#241); streams that lie in one another (#242).
 - **The same value in another spelling** (#230): a look may be written over only with a value a person reads differently. `value.rs`
   follows references in lists and compares the decoded texts (UTF-16, UTF-8, PDFDocEncoding, also in streams). Too deep, too long or
   unreadable is "not filled in"; the steps (every entry, opened list and

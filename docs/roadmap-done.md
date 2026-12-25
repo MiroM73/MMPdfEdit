@@ -233,11 +233,12 @@ Found by the owner while reading (2026-12-19), done before the rest of phase 9. 
 | #215 | Signatures: false alarms of the strict comparison, an encrypted file whose signatures disappear | done (v0.16.9) |
 | #228 | Tests: waits without a time limit in `src/pdf/remote/tests.rs` | done (v0.16.10) |
 | #229 | Time stamps: an abandoned request to a hostile server keeps running (asynchronous WinHTTP) | done (v0.16.10) |
-| #230 | Signatures: leftovers of the reviews of #215 (lock names in encrypted files, spellings of a value; the worst case goes on as #233) | done (v0.16.11) |
+| #230 | Signatures: leftovers of the reviews of #215 (lock names in encrypted files, spellings of a value) | done (v0.16.11) |
 | #232 | Updates: Cancel of a stalled download; offline tests of a GET | done (v0.16.11) |
 | #234 | Encrypted files: an object lopdf loses takes a signature and its lock with it | done (v0.16.12) |
 | #235 | Encrypted files: an update without `/Encrypt` opens locked fields | done (v0.16.12) |
 | #236 | Locks: lopdf and PDFium take different objects for a signed field, also without encryption | done (v0.16.13) |
+| #240 | Object streams of a small file can ask for gigabytes of memory | done (v0.16.14) |
 
 ## Questions discussed before the code (finished issues)
 1. **#87 follow-up – Rename of an edited document:** now refused for unsaved changes because the recovery copy holds the old path; is it worth updating the recovery header instead?

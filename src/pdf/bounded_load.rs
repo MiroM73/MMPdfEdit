@@ -3,8 +3,6 @@
 //! lopdf makes values of about 120 bytes out of two characters, and an allocation that fails ends the whole
 //! program. **The count is in our copy of lopdf** (`vendor/lopdf/PATCHES.md`): it has to be brought over to every new
 //! version. Without it this file does not compile.
-//!
-//! Not covered: large cross-reference streams (#241).
 
 use lopdf::{Document, LoadOptions};
 

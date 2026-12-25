@@ -105,8 +105,8 @@ impl Work {
     /// Reads a revision and pays for it. The outer error: it is too much, or proves nothing. With the
     /// document comes the number of its [`values`].
     ///
-    /// Object streams with a price nobody knows are unpacked before it is paid (#233). What they take together
-    /// is bounded for each reading by `bounded_load.rs` (#240), not by what is left here.
+    /// What the object streams take together is bounded for each reading by `bounded_load.rs` (#240), not by
+    /// what is left here.
     pub fn load(
         &mut self,
         bytes: &[u8],

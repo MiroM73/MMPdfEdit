@@ -94,10 +94,6 @@ A finished row moves to `docs/roadmap-done.md` once a release ships it, with the
 
 | Issue | What | Status |
 |-------|------|--------|
-| #233 | Signatures: the time for a revision that fails to load is not bounded by the purse (many or huge object streams) | open |
-| #240 | Object streams of a small file can ask for gigabytes of memory (split from #233) | done, not released yet |
-| #241 | Large cross-reference streams of a small file can ask for gigabytes of memory | open |
-| #242 | Streams that lie in one another take memory with the square of the file size | open |
 
 ## Later / ideas
 Issues put aside:
