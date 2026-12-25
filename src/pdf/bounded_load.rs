@@ -6,20 +6,23 @@
 //! taken apart, counts and drops it.
 //!
 //! A `/Length` may be in an object stream too, and lopdf reads that stream before any filter sees it. So the
-//! file is counted with such lengths out of sight.
+//! file is counted with such lengths out of sight, and refused when nobody can say that lopdf will then read
+//! what was counted.
 //!
 //! Not covered: large cross-reference streams (#241).
 
+use std::borrow::Cow;
 use std::cell::Cell;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use lopdf::xref::{XrefEntry, XrefRecovery};
 use lopdf::{DEFAULT_MAX_DECOMPRESSED_SIZE, Document, LoadOptions, Object, ObjectId, Stream};
 use regex::bytes::Regex;
 
-/// Values in all object streams together, about 1 GB, and one more for each byte of the file: large files
-/// may hold more.
-const MAX_VALUES: usize = 8_000_000;
+/// Values in all object streams together, and one more for each byte of the file: large files may hold more.
+/// One takes 120 bytes, and up to three times as much while a long list grows.
+const MAX_VALUES: usize = 4_000_000;
 /// An opened list or dictionary has room for a few values at once.
 const OPENED: usize = 5;
 /// So many characters are worth a value (texts, and the time to read blanks again and again).
@@ -40,7 +43,7 @@ pub(super) fn load(bytes: &[u8], password: Option<&str>) -> lopdf::Result<Docume
     if !may_have_object_streams(bytes) {
         return Document::load_mem_with_options(bytes, options());
     }
-    check(bytes, options())?;
+    check(bytes, options(), false).map_err(Refused::error)?;
     let doc = Document::load_mem_with_options(
         bytes,
         LoadOptions {
@@ -49,22 +52,50 @@ pub(super) fn load(bytes: &[u8], password: Option<&str>) -> lopdf::Result<Docume
         },
     )?;
     // With a filter lopdf does not look for objects the table misses. Then it may find other streams.
-    let waits_for_password = doc.is_encrypted();
+    let waits_for_password = doc.trailer.has(b"Encrypt");
     if waits_for_password
         || doc.xref_recovery == Some(XrefRecovery::Reconstructed)
         || has_page_tree(&doc)
     {
         return Ok(doc);
     }
-    drop(doc);
-    check(
-        bytes,
-        LoadOptions {
-            force_reconstruct: true,
-            ..options()
-        },
-    )?;
-    Document::load_mem_with_options(bytes, options())
+    let rebuilt = LoadOptions {
+        force_reconstruct: true,
+        ..options()
+    };
+    match check(bytes, rebuilt, true) {
+        Ok(()) => {
+            drop(doc);
+            Document::load_mem_with_options(bytes, options())
+        }
+        // lopdf cannot repair it either, and is content with what there is.
+        Err(Refused::Unreadable(_)) => Ok(doc),
+        Err(refused) => Err(refused.error()),
+    }
+}
+
+/// Why a file is not read.
+enum Refused {
+    TooMuch,
+    /// lopdf cannot read it.
+    Unreadable(lopdf::Error),
+}
+
+impl Refused {
+    fn error(self) -> lopdf::Error {
+        match self {
+            Self::TooMuch => lopdf::Error::InvalidObjectStream(
+                "the object streams of the file hold too much".into(),
+            ),
+            Self::Unreadable(e) => e,
+        }
+    }
+}
+
+impl From<lopdf::Error> for Refused {
+    fn from(e: lopdf::Error) -> Self {
+        Self::Unreadable(e)
+    }
 }
 
 /// Finds a name in all its spellings (`/F#69rst`).
@@ -81,12 +112,8 @@ fn may_have_object_streams(bytes: &[u8]) -> bool {
     FIRST.is_match(bytes)
 }
 
-fn too_much() -> lopdf::Error {
-    lopdf::Error::InvalidObjectStream("the object streams of the file hold too much".into())
-}
-
-/// The lengths that are references: where the name ends, and the number of the object.
-fn lengths_elsewhere(bytes: &[u8]) -> lopdf::Result<Vec<(usize, u32)>> {
+/// The lengths that are references: where the reference is, and the number of the object.
+fn lengths_elsewhere(bytes: &[u8]) -> Result<Vec<(Range<usize>, u32)>, Refused> {
     static LENGTH: LazyLock<Regex> = LazyLock::new(|| name("Length"));
     let mut left = bytes.len().saturating_mul(8);
     let mut found = Vec::new();
@@ -118,76 +145,141 @@ fn lengths_elsewhere(bytes: &[u8]) -> lopdf::Result<Vec<(usize, u32)>> {
                 at += 1;
             }
             let digits = std::str::from_utf8(&bytes[from..at]).ok();
-            (is_blank, digits.and_then(|d| d.parse::<u32>().ok()), at)
+            (
+                is_blank,
+                digits.and_then(|d| d.parse::<u32>().ok()),
+                from..at,
+            )
         };
         let (number, generation, end) = (blank(), blank(), blank());
-        if let (true, Some(number), _) = number
+        if let (true, Some(number), digits) = number
             && let (true, Some(_), _) = generation
-            && bytes.get(end.2) == Some(&b'R')
+            && end.2.is_empty()
+            && bytes.get(end.2.end) == Some(&b'R')
         {
-            found.push((name.end(), number));
+            found.push((digits.start..end.2.end + 1, number));
         }
         if left == 0 {
-            return Err(too_much());
+            return Err(Refused::TooMuch);
         }
     }
     Ok(found)
 }
 
-/// The file with some of these lengths under another name ([`HIDDEN`]). Nothing moves.
-fn without(bytes: &[u8], lengths: impl Iterator<Item = usize>) -> Vec<u8> {
+/// What stands for a length that is out of sight: a text, four characters or more. For the search lopdf makes in a
+/// damaged file it has to begin with a digit and go on with something that is no end, as a reference does.
+const HIDDEN: [[u8; 4]; 2] = [*b"(9\x01)", *b"<8 >"];
+
+/// The file with a text instead of these references. Nothing moves.
+fn without(bytes: &[u8], lengths: &[(Range<usize>, u32)], hidden: [u8; 4]) -> Vec<u8> {
+    let [open, digit, fill, close] = hidden;
     let mut bytes = bytes.to_vec();
-    for end in lengths {
-        // `h` or `#68`: the next letter.
-        bytes[end - 1] += 1;
+    for (at, _) in lengths {
+        let place = &mut bytes[at.clone()];
+        place.fill(fill);
+        place[0] = open;
+        place[1] = digit;
+        // (Of the second kind a digit has to come after the blanks.)
+        let last = place.len() - 1;
+        if fill == b' ' {
+            place[last - 1] = digit;
+        }
+        place[last] = close;
     }
     bytes
 }
 
-/// What `/Length` is called in [`without`].
-const HIDDEN: &[u8] = b"Lengti";
+/// Whether the hidden text is in here.
+fn has_hidden(bytes: &[u8]) -> bool {
+    bytes
+        .windows(4)
+        .any(|w| w == b"(9\x01\x01" || w == b"(9\x01)")
+}
 
-/// Whether the object streams of the file hold a bearable number of values.
-fn check(bytes: &[u8], options: LoadOptions) -> lopdf::Result<()> {
+/// The file as it can be counted: without the lengths that are in an object stream, because lopdf reads such a
+/// stream before a filter sees it.
+fn countable<'a>(bytes: &'a [u8], options: &LoadOptions) -> Result<Cow<'a, [u8]>, Refused> {
     let mut lengths = lengths_elsewhere(bytes)?;
-    if !lengths.is_empty() {
-        // Without any of them lopdf reads no object stream for a length, and its table says which are in one.
-        let bytes = without(bytes, lengths.iter().map(|l| l.0));
+    if lengths.is_empty() {
+        return Ok(bytes.into());
+    }
+    // Without any of them no object stream is read for a length, and the table says which are in one.
+    let read = |hidden| {
         let options = LoadOptions {
             filter: Some(|_, _| None),
             ..options.clone()
         };
-        let table = Document::load_mem_with_options(&bytes, options)?.reference_table;
-        lengths.retain(|l| matches!(table.get(l.1), Some(XrefEntry::Compressed { .. })));
+        Document::load_mem_with_options(&without(bytes, &lengths, hidden), options)
+    };
+    let doc = read(HIDDEN[0])?;
+    let is_packed = |doc: &Document, number: u32| {
+        let entry = doc.reference_table.get(number);
+        matches!(entry, Some(XrefEntry::Compressed { .. }))
+    };
+    // What looks like a length may be in the data of the table. Then each text gives another table.
+    let is_same = read(HIDDEN[1]).is_ok_and(|other| rows(&other).eq(rows(&doc)));
+    if !is_same {
+        return Err(Refused::TooMuch);
     }
+    lengths.retain(|l| is_packed(&doc, l.1));
     if lengths.is_empty() {
-        return check_streams(bytes, options);
+        return Ok(bytes.into());
     }
-    check_streams(&without(bytes, lengths.iter().map(|l| l.0)), options)
+    // lopdf finds the streams of an encrypted file in two ways, and a filter sees only one of them. (The text
+    // may also be in what makes the key.)
+    if is_encrypted(&doc) {
+        return Err(Refused::TooMuch);
+    }
+    Ok(without(bytes, &lengths, HIDDEN[0]).into())
 }
 
-fn check_streams(bytes: &[u8], options: LoadOptions) -> lopdf::Result<()> {
-    LEFT.set(Some(MAX_VALUES.saturating_add(bytes.len())));
+/// The rows of the table: number, kind and what is in it.
+fn rows(doc: &Document) -> impl Iterator<Item = (u32, u8, u32, u16)> + '_ {
+    let entries = doc.reference_table.entries.iter();
+    entries.map(|(number, entry)| match *entry {
+        XrefEntry::Free => (*number, 0, 0, 0),
+        XrefEntry::UnusableFree => (*number, 1, 0, 0),
+        XrefEntry::Normal { offset, generation } => (*number, 2, offset, generation),
+        XrefEntry::Compressed { container, index } => (*number, 3, container, index),
+    })
+}
+
+/// Whether it is or was encrypted.
+fn is_encrypted(doc: &Document) -> bool {
+    doc.trailer.has(b"Encrypt") || doc.encryption_state.is_some()
+}
+
+/// Whether the object streams of the file hold a bearable number of values. `twice`: lopdf has another
+/// document in memory meanwhile.
+fn check(bytes: &[u8], options: LoadOptions, twice: bool) -> Result<(), Refused> {
+    let countable = countable(bytes, &options)?;
+    let all = MAX_VALUES.saturating_add(bytes.len());
+    LEFT.set(Some(all));
     let read = Document::load_mem_with_options(
-        bytes,
+        &countable,
         LoadOptions {
             filter: Some(count),
             ..options
         },
     );
-    let left = LEFT.take();
-    if left.is_none() {
-        return Err(too_much());
+    let used = all - LEFT.take().ok_or(Refused::TooMuch)?;
+    // lopdf keeps the streams it read for a length, and copies those of an encrypted file.
+    let keeps = matches!(countable, Cow::Owned(_));
+    let copies = 1 + usize::from(twice) + usize::from(keeps) + usize::from(is_encrypted(&read?));
+    if used.saturating_mul(copies) > all {
+        return Err(Refused::TooMuch);
     }
-    read.map(|_| ())
+    Ok(())
 }
 
 fn count(_: ObjectId, object: &mut Object) -> Option<(ObjectId, Object)> {
     if let (Object::Stream(stream), Some(left)) = (object, LEFT.get())
         && stream.dict.has(b"First")
     {
-        // (The length of an object stream must not be in one, so nobody knows what is in this.)
-        let price = match stream.dict.has(HIDDEN) {
+        // The length of an object stream must not be in one, so nobody knows what is in this. And its data must
+        // be what it is in the file.
+        let is_hidden = matches!(stream.dict.get(b"Length"), Ok(Object::String(..)));
+        let price = match is_hidden || has_hidden(&stream.content) {
             true => usize::MAX,
             false => price(stream, left),
         };
@@ -309,11 +401,14 @@ fn values(bytes: &[u8], limit: usize) -> usize {
                     .iter()
                     .position(|b| b"\0\t\n\x0c\r ()<>[]{}/%".contains(b));
                 let word = &rest[..end.map_or(rest.len(), |end| end + 1)];
-                // lopdf reads `0+0.0true` as several values.
-                let more = |b: &&u8| b"+-.tfn".contains(b);
+                // lopdf reads `0+0.0true1` as several values.
+                let more = |pair: &&[u8]| {
+                    b"+-.tfn".contains(&pair[1])
+                        || (pair[1].is_ascii_digit() && pair[0].is_ascii_alphabetic())
+                };
                 count += 1;
                 if *b != b'/' {
-                    count += word[1..].iter().filter(more).count();
+                    count += word.windows(2).filter(more).count();
                 }
                 word.len()
             }
@@ -346,3 +441,7 @@ fn text(bytes: &[u8]) -> usize {
 #[cfg(test)]
 #[path = "bounded_load_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "bounded_load_review_tests.rs"]
+mod review_tests;
