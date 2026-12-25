@@ -475,7 +475,7 @@ fn a_revision_that_would_take_too_much_memory_is_not_examined() {
         Err(e) => format!("{e:?}"),
         Ok(_) => "it was read".into(),
     };
-    assert!(why.contains("hold too much"), "{why}");
+    assert!(why.contains("hold more than"), "{why}");
     let last = |data: &[u8]| verify_bytes(data, None).unwrap().signatures.pop();
     assert_eq!(last(&data).unwrap().later, Later::NotExamined);
     assert!(load(&revision(10), None).is_ok());

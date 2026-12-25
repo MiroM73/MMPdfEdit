@@ -119,6 +119,7 @@ The files of `src/` and the conventions of the code.
 | `src/app/markup.rs` | comments on the page: keys of the picked comment, Edit comment from its menu, showing the Comments pane for a comment to write |
 | `src/app/engine.rs` | running commands, shortcuts, the command state |
 | `src/print.rs`, `src/pdf/winprint.rs`, `src/app/printing.rs`, `src/app/dialogs/print.rs` | printing: pure page range / copies / placement on the paper (tested); Win32 printer list, device context and print session; the job state and progress; the Print window |
+| `vendor/lopdf/` | patched copy of `lopdf` 0.48.0: a limit for the values of object streams (#240); a new version needs the patch again (see its `PATCHES.md`) |
 | `vendor/pdfium-render/` | patched copy of `pdfium-render` 0.9.7 (see its `PATCHES.md`) |
 | `src/config.rs` | `Config` (serde defaults), load / atomic save |
 | `src/i18n.rs` | `t!()` macro, language files, built-in languages, completeness test |

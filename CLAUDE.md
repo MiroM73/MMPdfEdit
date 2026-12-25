@@ -131,6 +131,12 @@ it again – `docs/reuse.md` says where each feature lives.
 - Windows PowerShell 5.1 drops double quotes inside native arguments (a `gh --jq '... "x" ...'`
   filter breaks): filter the JSON in PowerShell instead. Scripts must run under `pwsh` and 5.1.
 
+## Patched libraries (never forget them when a version is raised)
+- **`vendor/lopdf`** (0.48.0, #240): our patch keeps a small file from taking gigabytes of memory and ending the program. **For every new
+  version of lopdf** follow *Upgrading lopdf* in `vendor/lopdf/PATCHES.md`: copy the new source, apply the patch again, look for new
+  places that read object streams, run the whole suite. The version is pinned (`=0.48.0`) and the program does not compile without the patch.
+- **`vendor/pdfium-render`** (0.9.7): changes in its `PATCHES.md`, the same applies.
+
 ## Before starting an issue
 - Read its draft `docs/issues/NN-*.md` (file `NN` = issue `#NN+1`). When it has an
   **Implementation plan**, follow it step by step – it names traps in the existing code. Where it

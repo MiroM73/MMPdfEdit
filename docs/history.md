@@ -420,7 +420,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-25: **release v0.16.12**: #234, #235.
 - 2026-12-25: **Signed files: another object taken for the signed field** (#236), also without encryption: when an update makes this program read another object than PDFium for a part of the form, or none, every field counts as locked and nothing can be signed. Two rounds of an independent review found ways around it; closed, with the attacks kept as tests. New issue #239 (harmless files with an unusual table are locked as a whole).
 - 2026-12-25: **release v0.16.13**: #236.
-- 2026-12-25: **Memory for object streams** (#240, split from #233, which keeps the time): a file of a few KB could make lopdf ask for gigabytes, which ends the program. Now the values are counted before they are made, and such a file counts as unreadable. An independent review found six ways around it; closed, with the attacks kept as tests. #239 closed as not planned. New issue #241 (the rows of cross-reference streams).
+- 2026-12-25: **Memory for object streams** (#240, split from #233, which keeps the time): a file of a few KB could make lopdf ask for gigabytes, which ends the program. Now the values are counted before they are made, and such a file counts as unreadable. lopdf is patched for that (`vendor/lopdf/PATCHES.md`), because two reviews found ten ways around a count from outside; the attacks are kept as tests. #239 closed as not planned. New issue #241 (the rows of cross-reference streams).
 
 ## Open ideas
 

@@ -35,7 +35,8 @@ regex-automata = { version = "0.4", default-features = false, features = ["std",
 # Text annotations (#12): PDF objects and the incremental update, font metrics, font subsets.
 # No default features: no parallel loading, no clock, no variable fonts.
 raw-window-handle = "0.6"
-lopdf = { version = "0.48", default-features = false }
+# A patched copy: a new version needs the patch again (`vendor/lopdf/PATCHES.md`, #240).
+lopdf = { version = "=0.48.0", default-features = false }
 # The random file key of a new encryption (#19), from the operating system.
 getrandom = "0.4"
 ttf-parser = "0.25"
@@ -89,3 +90,6 @@ winresource = "0.1"
 # see `vendor/pdfium-render/PATCHES.md`).
 [patch.crates-io]
 pdfium-render = { path = "vendor/pdfium-render" }
+# Patched copy of lopdf 0.48.0: object streams cannot take gigabytes of memory (#240). NEVER raise the version
+# without the patch: the steps are in `vendor/lopdf/PATCHES.md`.
+lopdf = { path = "vendor/lopdf" }

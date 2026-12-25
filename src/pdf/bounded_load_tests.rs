@@ -1,6 +1,6 @@
-//! Files whose object streams hold too much (#240), and ordinary ones that are read as lopdf reads them.
+//! Files whose object streams hold more than (#240), and ordinary ones that are read as lopdf reads them.
 
-use lopdf::{Dictionary, ObjectStream, Permissions, dictionary};
+use lopdf::{Dictionary, Object, Permissions, Stream};
 
 use super::*;
 
@@ -63,7 +63,7 @@ fn zeros(count: usize) -> String {
 
 fn refused(data: &[u8]) {
     let e = load(data, None).unwrap_err().to_string();
-    assert!(e.contains("hold too much"), "{e}");
+    assert!(e.contains("hold more than"), "{e}");
 }
 
 /// The file with an encryption for the empty password.
@@ -131,61 +131,13 @@ fn a_length_in_an_object_stream_is_no_way_around() {
     refused(&length_in_stream(450, "/Length"));
 }
 
-/// (That the file is refused would not show it: lopdf reads the stream first, and it is counted after.)
+/// The length of an object stream must not be in one, but lopdf reads it.
 #[test]
-fn only_lengths_in_object_streams_are_hidden() {
-    let hidden = |data: &[u8]| {
-        let countable = countable(data, &LoadOptions::default()).ok().unwrap();
-        countable
-            .windows(6)
-            .filter(|w| *w == b"(9\x01\x01\x01)")
-            .count()
-    };
-    assert_eq!(hidden(&length_in_stream(3, "/Length")), 1);
-    let data = file(&[(vec![(99, 0)], "5".into())]);
-    assert_eq!(hidden(&data), 0);
-    let elsewhere = length_in_stream(3, "/Length");
-    let at = elsewhere.windows(6).rposition(|w| w == b"99 0 R").unwrap();
-    let mut elsewhere = elsewhere;
-    elsewhere[at..at + 6].copy_from_slice(b" 1 0 R");
-    assert_eq!(hidden(&elsewhere), 0);
-}
-
-/// The length of an object stream must not be in one: nobody can count what it holds.
-#[test]
-fn an_object_stream_with_such_a_length_is_refused() {
+fn an_object_stream_with_such_a_length_is_read() {
     let head = "/Type/ObjStm/N 1/First 4/Length";
     let data = with_length_in_stream(1, head, "7 0 1");
-    let theirs = Document::load_mem(&data).unwrap();
-    assert_eq!(theirs.get_object((7, 0)).unwrap(), &Object::Integer(1));
-    refused(&data);
-}
-
-#[test]
-fn lengths_that_are_references_are_found() {
-    let found = |text: &str| {
-        let found = lengths_elsewhere(text.as_bytes()).ok().unwrap();
-        found
-            .into_iter()
-            .map(|(at, n)| (at.start, at.end, n))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(found("/Length 5 0 R"), [(8, 13, 5)]);
-    assert_eq!(found("/#4Cength%a\r007%\n0R"), [(12, 19, 7)]);
-    assert_eq!(
-        found("(/Length %)/Length 5 0 R\n 6 0 R"),
-        [(26, 31, 6), (19, 24, 5)]
-    );
-    for other in [
-        "/Length 5",
-        "/Length1 5 0 R",
-        "/Length 5 0 obj",
-        "/Length 50R",
-        "/Length",
-    ] {
-        assert_eq!(found(other), [], "{other}");
-    }
-    assert!(lengths_elsewhere("/Length %".repeat(20_000).as_bytes()).is_err());
+    let doc = load(&data, None).unwrap();
+    assert_eq!(doc.get_object((7, 0)).unwrap(), &Object::Integer(1));
 }
 
 /// Each stream is harmless by itself.
@@ -194,10 +146,6 @@ fn all_streams_count_together() {
     let stream = |n: u32| (vec![(100 + n, 0)], zeros(500_000));
     let streams = |count| (0..count).map(stream).collect::<Vec<_>>();
     refused(&file(&streams(20)));
-    // (An encrypted file, or one that is repaired, is in memory twice.)
-    let two = file(&streams(5));
-    assert!(load(&two, None).is_ok());
-    assert!(check(&two, LoadOptions::default(), true).is_err());
 }
 
 #[test]
@@ -249,10 +197,6 @@ fn streams_of_an_encrypted_file_are_counted() {
         5000
     );
     refused(&stored(3000));
-    // Bearable once, but lopdf copies what is in the streams of an encrypted file.
-    let plain = file(&[((0..450).map(|n| (100 + n, 0)).collect(), zeros(5000))]);
-    assert!(load(&plain, None).is_ok());
-    refused(&stored(450));
 }
 
 /// What is counted is never less than what lopdf makes, and not much more.
@@ -281,18 +225,20 @@ fn values_are_counted_as_lopdf_makes_them() {
         "[[1][2[3]]<</A[4]>>]",
         "  \0\t%x\r[1 2]",
         "[1 2 3",
-        "[null1null2true3 0R4false5]",
+        "[null1null2true3 0R4false5null1null2null3null4null5null6true7true8]",
         "[1 >> 3]",
     ] {
-        let head = dictionary! { "Type" => "ObjStm", "N" => 1, "First" => 4 };
-        let stream = Stream::new(head, format!("7 0 {text}").into_bytes());
-        let read = ObjectStream::new(&stream).unwrap();
-        let made: usize = read.objects.values().map(made).sum();
-        let counted = values(text.as_bytes(), 1000);
-        assert!(counted >= made, "{text}: {counted} < {made}");
-        assert!(counted <= 5 * made.max(4), "{text}: {counted}, {made}");
-        assert_eq!(price(&stream, 1000), 1 + counted, "{text}");
-        assert!(values(text.as_bytes(), 0) >= 1);
+        let data = file(&[(vec![(100, 0)], text.into())]);
+        let with = |limit| {
+            let options = LoadOptions {
+                max_object_stream_values: limit,
+                ..LoadOptions::default()
+            };
+            Document::load_mem_with_options(&data, options)
+        };
+        let made = with(None).unwrap().get_object((100, 0)).map_or(0, made);
+        assert!(with(Some(made)).is_err(), "{text}: less than {made}");
+        assert!(with(Some(5 * made.max(4) + 1)).is_ok(), "{text}: {made}");
     }
 }
 
@@ -347,8 +293,6 @@ fn a_repair_is_counted_too() {
     let container = data.windows(8).position(|w| w == b"\n4 0 obj").unwrap() + 1;
     let at = row(&data, format!("{container:010} 00000 n").as_bytes());
     data[at..at + 18].copy_from_slice(b"0000000000 00000 f");
-    // The table as it is leads to no object stream.
-    assert!(check(&data, LoadOptions::default(), false).is_ok());
     refused(&data);
 }
 

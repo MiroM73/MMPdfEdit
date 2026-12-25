@@ -2240,19 +2240,14 @@ For the user, with the entries of the file: `docs/measure.md`.
   after, refuses unusual packing, and charges for failed reads (after one, revisions with a price nobody knows are refused). The walk over the roles is paid while it goes on, comparisons before they
   start. Counted, not timed: 60 million units, about 12 s in a release build. An empty purse is *not examined* with its own warning
   (`Note::TooMuchWork`) for everything after it. Tests set a smaller one with `with_limit`.
-- **Memory** (#240, `pdf/bounded_load.rs`): lopdf makes values of 120 bytes out of two characters, and an allocation that fails ends the
-  program. `bounded_load::load` is the only way the program reads a file with lopdf (the check of the signatures and the edit session): when a file has a
-  `/First`, it is read twice. The first time a filter gets each stream before lopdf takes it apart, unpacks it, counts the values (each
-  number of the list by itself: several may lead to the same place, so 2 KB can hold millions) and drops it. All streams together may hold
-  4 million values and one more for each byte of the file, and half of that or less when lopdf holds them more than once (encrypted, repaired,
-  read for a length); otherwise the file counts as unreadable, a signed revision as *not examined*. A filter also switches
-  off lopdf's search for a lost page tree, so that is asked for and counted separately. lopdf must stay without its feature `rayon` (the counter is of the thread).
-  - **A `/Length` in an object stream**: lopdf reads that stream before any filter. So a file with lengths that are references is first read twice
-    without them, each time with another text in their place, for the table alone; when the tables differ, the text was in the data of the table.
-    Lengths the table finds in an object stream stay hidden while the values are counted. Refused, because nobody can say that lopdf reads what was
-    counted: such a file when it is encrypted, an object stream whose own length is in one, and hidden text in the data of an object stream.
-  - Cost in a release build: 300 000 objects in object streams 1.3 s instead of 1.0 s; 42 MB with 20 000 lengths that are references 1.0 s instead of
-    0.57 s.
+- **Memory** (#240, `pdf/bounded_load.rs`, **patched lopdf** in `vendor/lopdf`): lopdf makes values of 120 bytes out of two characters, and an
+  allocation that fails ends the program. `bounded_load::load` is the only way the program reads a file with lopdf (the check of the signatures and the
+  edit session). It gives lopdf a budget of 4 million values and one more for each byte of the file, for all object streams together. Our copy
+  counts the values of a stream before it makes them (each number of the list by itself: several may lead to the same place, so 2 KB
+  can hold millions). Too much: the file counts as unreadable, a signed revision as *not examined*.
+  **Every new version of lopdf needs the patch again**: `vendor/lopdf/PATCHES.md` has the changes and the steps. Without it the program does not compile.
+  - Two versions that counted outside of lopdf, with its load filter, were given up: lopdf reads the object stream with a `/Length` before any
+    filter, and two reviews found ten ways to make it read something else than what was counted.
 - **Not bounded yet**: the time (#233) – object streams of unknown price are unpacked before they are paid, so a revision that fails to load can
   cost more than the purse (measured by the ignored test `time_of_unreadable_revisions`); the rows of cross-reference streams (#241).
 - **The same value in another spelling** (#230): a look may be written over only with a value a person reads differently. `value.rs`

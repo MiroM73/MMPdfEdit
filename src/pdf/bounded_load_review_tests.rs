@@ -1,7 +1,8 @@
-//! Ways around the count of #240 that an independent review found. In each file lopdf reads the length of a
-//! stream from an object stream that was not counted.
+//! Ways around the count of #240 that two independent reviews found when it was made outside of lopdf: by a
+//! filter, in a copy of the file with other lengths. In each file lopdf reads the length of a stream from an
+//! object stream.
 
-use lopdf::{EncryptionState, EncryptionVersion, Permissions, dictionary};
+use lopdf::{EncryptionState, EncryptionVersion, Object, Permissions, dictionary};
 
 use super::*;
 
@@ -113,7 +114,7 @@ fn refused(name: &str, data: &[u8]) {
     let answer = load(data, None).map(|doc| doc.objects.len());
     let why = answer.map_err(|e| e.to_string());
     assert!(
-        why.as_ref().is_err_and(|e| e.contains("hold too much")),
+        why.as_ref().is_err_and(|e| e.contains("hold more than")),
         "{name}: {why:?}"
     );
 }
@@ -190,42 +191,32 @@ fn a_length_in_the_data_of_an_object_stream() {
     refused("run length", &file.end(""));
 }
 
-/// What stands there instead must not change what is counted or where it is, so also harmless files are refused.
+/// Texts and comments that were read differently when the length was changed.
 #[test]
-fn the_text_of_a_length_in_data_is_refused() {
-    let with = |text: &str| {
+fn a_length_that_is_no_key_of_the_dictionary() {
+    let (head, content) = many("   ");
+    let deep = format!("/Z{}/Length 99 0 R{}", "(".repeat(101), ")".repeat(101));
+    for (name, trick) in [("comment", "/Z 99 %/Length 99\n0 R"), ("text", &deep)] {
         let mut file = File::new();
-        let content = format!("99 0 5 %{text}\n");
-        file.stream(4, "/Type/ObjStm/N 1/First 5", content.as_bytes());
+        file.stream(4, &format!("/Type/ObjStm{trick}{head}"), content.as_bytes());
+        file.object(5, 5, LENGTH_ELSEWHERE.as_bytes());
         file.packed(99);
-        file.end("")
-    };
-    assert!(load(&with("/Length 99 0 X"), None).is_ok());
-    refused("object stream", &with("/Length 99 0 R"));
+        refused(name, &file.end(""));
+    }
+}
 
-    // In a row of the table: a place far behind the end of the file.
-    let with = |text: &str| {
-        let mut file = File::new();
-        file.stream(4, "/Type/ObjStm/N 1/First 5", b"98 0 5");
-        let at = file.data.len();
-        let mut rows = Vec::new();
-        for (_, [kind, a, b, c, d, _]) in &file.rows {
-            rows.extend([*kind, 0, 0, 0, 0, *a, *b, *c, *d]);
-            rows.extend([0; 8]);
-        }
-        rows.extend(format!("\x01  {text}").bytes());
-        let length = rows.len();
-        file.data.extend(
-            format!("900 0 obj\n<</Type/XRef/W[1 8 8]/Index[1 4 300 1]/Size 301/Root 1 0 R/Length {length}>>stream\n")
-                .bytes(),
-        );
-        file.data.extend(rows);
-        file.data
-            .extend(format!("\nendstream\nendobj\nstartxref\n{at}\n%%EOF\n").bytes());
-        file.data
-    };
-    assert!(load(&with("/Length 99 0 X"), None).is_ok());
-    refused("table", &with("/Length 99 0 R"));
+/// Encrypted files with lengths in an object stream are read when they are harmless.
+#[test]
+fn a_harmless_encrypted_file_is_read() {
+    let mut file = File::new();
+    file.stream(4, "/Type/ObjStx/N 2/First 11", b"99 0 98 2  5 [7]");
+    let (mut file, trailer) = encrypted(file, "0123456789abcdef");
+    file.packed(99);
+    file.packed(98);
+    let doc = load(&file.end(&trailer), None).unwrap();
+    assert_eq!(doc.get_object((99, 0)).unwrap(), &Object::Integer(5));
+    let list = doc.get_object((98, 0)).unwrap().as_array().unwrap();
+    assert_eq!(list, &[Object::Integer(7)]);
 }
 
 /// In a damaged file lopdf looks for the lengths of streams without an end in the bytes of the file.
