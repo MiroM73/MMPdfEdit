@@ -1406,6 +1406,19 @@ new })` with `new: None` = remove, `Some(NewSecurity { open, owner, permissions 
 4. The rest is the cleaned-copy path (`prune_objects`, plain table for an encrypted file). `Passwords` never reach a
    `Debug` (`Security` prints only whether something is set).
 
+**Filters of streams and strings** (v0.16.15, `pdf/stream_filters.rs`):
+
+- *Change* and *remove* write the filters of every stream inline and without `Crypt` (`detach`): the new protection holds for all of
+  them. *Keep* leaves them, a file may protect only some of its streams. Pages and stamps of another file follow the document that gets
+  them, copies within one file keep their entries.
+- What the trailer holds directly (`/Info`) becomes an object of its own when the output is encrypted (`trailer_to_objects`); strings are
+  written with the filter of the streams.
+- A stream whose content could not be decrypted, or whose filter the file does not declare, makes a rewrite, an import or an update that
+  uses it end with an error instead of writing wrong content. A string that cannot be decrypted is taken as it stands: some producers
+  leave strings unencrypted.
+- `EditError::AddedReadable`, `AttachmentReadable`, `TextReadable`: the encryption of the file would leave what is added or changed
+  readable. An update cannot change `/Encrypt`, so nothing is written; a cleaned copy can. For such a document no recovery record is written.
+
 `app/dialogs/security.rs` is the window (a `ToolWindow`, state in `Config::security_window`): password fields are
 `password(true)` with an `id_salt` that changes when the passwords are wiped (the undo history of a text edit would hold
 them). Apply → `App::start_copy_of(None, security, …)` (the same file dialog, `Derive::security`, thread and

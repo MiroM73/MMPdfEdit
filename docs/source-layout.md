@@ -56,6 +56,7 @@ The files of `src/` and the conventions of the code.
 | `pdf/picture.rs`, `pdf/stamp.rs`, `pdf/stamp_ap.rs`, `tools/stamps.rs`, `editing/stamps.rs`, `app/stamps.rs` | stamps and images (#99): encoding pictures, the data and geometry, the appearance, the tool, dragging, the window and the clipboard |
 | `editing/clipboard.rs`, `app/clipboard.rs` | cut, copy, paste and duplicate of comments (#101) |
 | `pdf/bounded_load.rs` | reads a file with lopdf, but not when its object streams would take too much memory (#240) |
+| `pdf/stream_filters.rs` | the filters of a stream in every form, unpacking within a limit, streams that move to another file or protection |
 | `pdf/callout.rs`, `pdf/attach.rs`, `app/attach.rs` | callouts and files attached to a page (#100) |
 | `panes/comment_filter.rs`, `pdf/xfdf.rs`, `pdf/xfdf_data.rs`, `pdf/stamp_form.rs`, `pdf/edit/xfdf_import.rs`, `pdf/edit/flatten_comments.rs`, `app/comment_files.rs` | filter and sort of the comments, XFDF and the summary, the data of stamps and files (#135), import into the session, the flattened copy (#102) |
 | `src/pdf/text.rs` (tests: `text_tests.rs`), `src/app/search.rs` | page text with boxes and the pure find / selection helpers; painting of selection and hits, the search state |

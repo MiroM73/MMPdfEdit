@@ -423,6 +423,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-25: **Memory for object streams** (#240): a file of a few KB could make lopdf ask for gigabytes, which ends the program. Now the values are counted before they are made, and such a file counts as unreadable. lopdf is patched for that (`vendor/lopdf/PATCHES.md`), because two reviews found ten ways around a count from outside; the attacks are kept as tests. #239 closed as not planned.
 - 2026-12-26: **release v0.16.14**: #240.
 - 2026-12-26: **Security problems stay private** (owner's decision): rules in `CLAUDE.md`, notes only in the git-ignored `.security/`, an external vendor is told first and privately.
+- 2026-12-26: **Protected and damaged files: stricter checks** (two Sonnet workers, two rounds of an independent review): passwords cover everything a file holds, a file whose encryption would leave a change readable is not saved that way (*Cleaned Copy* does it), what cannot be decrypted is not written as if it were right, and unusual files take less memory when they are opened, optimised or searched for page marks. Checked in the running program: set a password, open the copy again.
 
 ## Open ideas
 
