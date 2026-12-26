@@ -272,6 +272,7 @@ pub fn optimise(
     if damaged {
         return Err(EditError::Damaged);
     }
+    super::clean::refuse_wrongly_read(&doc)?;
     progress.before.store(bytes.len() as u64, Ordering::Relaxed);
     let signatures = count_signatures(&doc);
     let mut items = Items::default();

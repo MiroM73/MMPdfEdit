@@ -3,6 +3,7 @@ pub mod crypt_filters;
 mod pkcs5;
 mod rc4;
 
+use crate::Stream;
 use crate::{Dictionary, Document, Error, Object, ObjectId};
 use bitflags::bitflags;
 use crypt_filters::*;
@@ -225,6 +226,10 @@ pub struct EncryptionState {
     /// trailer. Used by `IncrementalDocument` to restore the `/Encrypt` reference
     /// in the appended trailer.
     pub(crate) encrypt_object_id: Option<ObjectId>,
+    /// Patched (see PATCHES.md): `/EFF`, the crypt filter of embedded files, which is not applied.
+    pub(crate) embedded_filter: Option<Vec<u8>>,
+    /// Patched (see PATCHES.md): the streams whose content could not be decrypted while loading.
+    pub(crate) undecrypted: std::collections::BTreeSet<ObjectId>,
 }
 
 impl fmt::Debug for EncryptionVersion<'_> {
@@ -340,6 +345,8 @@ impl fmt::Debug for EncryptionState {
             permissions,
             permission_encrypted,
             encrypt_object_id,
+            embedded_filter,
+            undecrypted,
         } = self;
         f.debug_struct("EncryptionState")
             .field("version", version)
@@ -357,6 +364,8 @@ impl fmt::Debug for EncryptionState {
             .field("permissions", permissions)
             .field("permission_encrypted", permission_encrypted)
             .field("encrypt_object_id", encrypt_object_id)
+            .field("embedded_filter", embedded_filter)
+            .field("undecrypted", undecrypted)
             .finish()
     }
 }
@@ -651,6 +660,8 @@ fn aes256_state(revision: i64, params: Aes256Params<'_>) -> Result<EncryptionSta
         permissions: algorithm.permissions,
         permission_encrypted: algorithm.permission_encrypted,
         encrypt_object_id: None,
+        embedded_filter: None,
+        undecrypted: Default::default(),
     })
 }
 
@@ -677,6 +688,23 @@ impl EncryptionState {
 
     pub fn file_encryption_key(&self) -> &[u8] {
         self.file_encryption_key.as_ref()
+    }
+
+    /// `/EFF` of the file, when it has one (version 4 and later).
+    pub fn embedded_file_filter(&self) -> Option<&[u8]> {
+        self.embedded_filter.as_deref()
+    }
+
+    /// The streams whose content could not be decrypted while the file was loaded. A string that
+    /// could not be is kept as it is in the file and is not counted.
+    pub fn undecrypted_streams(&self) -> &std::collections::BTreeSet<ObjectId> {
+        &self.undecrypted
+    }
+
+    /// Changes the crypt filter of strings (`/StrF`) for what is encrypted with this state from
+    /// now on, in a file that gets an `/Encrypt` dictionary of its own.
+    pub fn set_default_string_filter(&mut self, name: Vec<u8>) {
+        self.string_filter = name;
     }
 
     pub fn default_stream_filter(&self) -> &[u8] {
@@ -786,6 +814,13 @@ impl EncryptionState {
             {
                 state.string_filter = string_filter.to_vec();
             }
+
+            state.embedded_filter = document
+                .get_encrypted()
+                .and_then(|dict| dict.get(b"EFF"))
+                .and_then(|object| object.as_name())
+                .ok()
+                .map(<[u8]>::to_vec);
         }
 
         Ok(state)
@@ -881,33 +916,17 @@ enum Direction {
 fn transform_object(
     state: &EncryptionState, obj_id: ObjectId, obj: &mut Object, direction: Direction,
 ) -> Result<(), DecryptionError> {
-    // A cross-reference stream and the strings in its dictionary are exempt.
-    if obj.as_stream().is_ok_and(|stream| stream.dict.has_type(b"XRef")) {
+    if is_exempt(state, obj) {
         return Ok(());
     }
-
-    // The Metadata stream shall only be encrypted if EncryptMetadata is set to true.
-    if obj.type_name().ok() == Some(b"Metadata") && !state.encrypt_metadata {
-        return Ok(());
-    }
-
-    // A stream's DecodeParms /Crypt /Name may override the document's default crypt filter;
-    // Identity is used when absent.
-    let override_crypt_filter = obj
-        .as_stream()
-        .ok()
-        .and_then(|stream| crypt_override(state, &stream.dict));
 
     match obj {
         Object::Array(objects) => transform_all(state, obj_id, objects.iter_mut(), direction),
         Object::Dictionary(dict) => transform_dictionary(state, obj_id, dict, direction),
         // The dictionary's strings use the string filter, its content the stream filter (#603).
         Object::Stream(stream) => {
-            let dict_result = transform_dictionary(state, obj_id, &mut stream.dict, direction);
-            let filter = override_crypt_filter.unwrap_or_else(|| state.get_stream_filter());
-            let content = transform_bytes(state, obj_id, &*filter, &stream.content, direction);
-
-            content.map(|content| stream.set_content(content)).and(dict_result)
+            let (content, dict) = transform_stream(state, obj_id, stream, direction);
+            content.and(dict)
         }
         Object::String(content, _) => {
             let transformed = transform_bytes(state, obj_id, &*state.get_string_filter(), content, direction)?;
@@ -921,21 +940,59 @@ fn transform_object(
     }
 }
 
+/// Whether `obj` is left out of encryption as a whole.
+fn is_exempt(state: &EncryptionState, obj: &Object) -> bool {
+    // A cross-reference stream and the strings in its dictionary are exempt. The Metadata stream
+    // shall only be encrypted if EncryptMetadata is set to true.
+    obj.as_stream().is_ok_and(|stream| stream.dict.has_type(b"XRef"))
+        || (obj.type_name().ok() == Some(b"Metadata") && !state.encrypt_metadata)
+}
+
+/// Transforms a stream; the result of its content and that of the strings of its dictionary.
+fn transform_stream(
+    state: &EncryptionState, obj_id: ObjectId, stream: &mut Stream, direction: Direction,
+) -> (Result<(), DecryptionError>, Result<(), DecryptionError>) {
+    // A stream's DecodeParms /Crypt /Name may override the document's default crypt filter;
+    // Identity is used when absent.
+    let filter = crypt_override(state, &stream.dict).unwrap_or_else(|| state.get_stream_filter());
+    let dict = transform_dictionary(state, obj_id, &mut stream.dict, direction);
+    let content = transform_bytes(state, obj_id, &*filter, &stream.content, direction);
+
+    (content.map(|content| stream.set_content(content)), dict)
+}
+
+/// Patched (see PATCHES.md): [`decrypt_object`] that also says whether the content of a stream
+/// could not be decrypted, not only a string.
+pub(crate) fn decrypt_object_parts(
+    state: &EncryptionState, obj_id: ObjectId, obj: &mut Object,
+) -> (Result<(), DecryptionError>, bool) {
+    let exempt = is_exempt(state, obj);
+    match obj {
+        Object::Stream(stream) if !exempt => {
+            let (content, dict) = transform_stream(state, obj_id, stream, Direction::Decrypt);
+            let content_failed = content.is_err();
+            (content.and(dict), content_failed)
+        }
+        _ => (decrypt_object(state, obj_id, obj), false),
+    }
+}
+
 /// The crypt filter the `Crypt` filter of a stream names, `None` for the default of the document.
 ///
 /// Patched (see PATCHES.md): the parameters are those at the place of `Crypt`, also when
 /// `/DecodeParms` is an array, and missing parameters mean Identity. References are not followed.
 fn crypt_override(state: &EncryptionState, dict: &Dictionary) -> Option<Arc<dyn CryptFilter>> {
+    // Crypt filters exist from version 4 on.
+    if state.version < 4 {
+        return None;
+    }
     let is_crypt = |object: &Object| object.as_name().is_ok_and(|name| name == b"Crypt");
     let position = match dict.get(b"Filter").ok()? {
         Object::Array(items) => items.iter().position(is_crypt)?,
         other if is_crypt(other) => 0,
         _ => return None,
     };
-    // Crypt filters exist from version 4 on.
-    let identity = || -> Option<Arc<dyn CryptFilter>> {
-        (state.version >= 4).then(|| Arc::new(IdentityCryptFilter) as _)
-    };
+    let identity = || -> Option<Arc<dyn CryptFilter>> { Some(Arc::new(IdentityCryptFilter)) };
     let params = match dict.get(b"DecodeParms") {
         Err(_) | Ok(Object::Null) => return identity(),
         Ok(Object::Dictionary(params)) => params,
@@ -992,7 +1049,11 @@ fn transform_dictionary(
 /// Whether `dict` is a signature or timestamp dictionary, whose `/Contents` is not
 /// encrypted. `/Type` is optional; without it, both `/ByteRange` and `/Contents` are required.
 fn is_signature_dictionary(dict: &Dictionary) -> bool {
-    dict.has_type(b"Sig") || dict.has_type(b"DocTimeStamp") || (dict.has(b"ByteRange") && dict.has(b"Contents"))
+    // Patched (see PATCHES.md): an annotation is one only when its `/Type` says so.
+    let annotation = dict.has_type(b"Annot") || (dict.has(b"Subtype") && dict.has(b"Rect"));
+    dict.has_type(b"Sig")
+        || dict.has_type(b"DocTimeStamp")
+        || (!annotation && dict.has(b"ByteRange") && dict.has(b"Contents"))
 }
 
 /// Applies `filter` to `data` with the key derived for `obj_id`.

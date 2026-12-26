@@ -150,6 +150,17 @@ pub fn rewrite_flattened_with(
     })
 }
 
+/// Refuses a document of which something in use was not decrypted as the file means it. For a
+/// rewrite that copies or takes out content, right after reading.
+pub(super) fn refuse_wrongly_read(doc: &Document) -> Result<(), EditError> {
+    if stream_filters::uses_any(doc, &stream_filters::wrongly_read(doc)) {
+        return Err(EditError::Unreadable(
+            "the file could not be decrypted completely".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// How many signatures the file has; a rewrite cannot keep them valid.
 pub(super) fn count_signatures(doc: &Document) -> usize {
     doc.objects
@@ -183,6 +194,18 @@ fn write_flattened(
     what: Flatten,
     font: &dyn Fn() -> Option<Font>,
 ) -> Result<Vec<u8>, EditError> {
+    // What a protected file says about its objects, asked while all of them are there.
+    let wrong = stream_filters::wrongly_read(&doc);
+    let strings_filter = stream_filters::strings_filter_to_keep(&doc);
+    let refuse = || {
+        Err(EditError::Unreadable(
+            "the file could not be decrypted completely".into(),
+        ))
+    };
+    // Drawing into the pages copies content, so it is asked before that too.
+    if (what.any() || what.form) && stream_filters::uses_any(&doc, &wrong) {
+        return refuse();
+    }
     let shown: Vec<ObjectId> = doc.get_pages().into_values().collect();
     let pages: Vec<ObjectId> = match keep {
         Some(keep) => keep
@@ -222,18 +245,33 @@ fn write_flattened(
     // Only the table of this copy: nothing before it, nothing hybrid.
     doc.trailer.remove(b"Prev");
     doc.trailer.remove(b"XRefStm");
-    doc.prune_objects();
-    if doc.encryption_state.is_some() && stream_filters::any_crypt_by_reference(&doc.objects) {
-        return Err(EditError::Unreadable(
-            "a stream names its protection by reference".into(),
-        ));
+    // Nor what a cross-reference stream leaves in the trailer: the writer makes its own, and in an
+    // encrypted file what stays in the trailer is not encrypted.
+    for key in [
+        &b"Type"[..],
+        b"W",
+        b"Index",
+        b"Filter",
+        b"DecodeParms",
+        b"Length",
+    ] {
+        doc.trailer.remove(key);
     }
+    doc.prune_objects();
+    if stream_filters::uses_any(&doc, &wrong) {
+        return refuse();
+    }
+    stream_filters::keep_file_part_streams(&mut doc.objects);
     if matches!(security, Security::Change(_)) {
         // Another protection: what the streams say about the old one does not hold for it.
         stream_filters::detach(&mut doc.objects);
         doc.prune_objects();
     }
-    let encrypted = target_state(security, doc.encryption_state.as_ref())?;
+    let mut encrypted = target_state(security, doc.encryption_state.as_ref())?;
+    // Objects are written one by one: their strings take the filter of the object streams.
+    if let (Security::Keep, Some(state), Some(name)) = (security, &mut encrypted, strings_filter) {
+        state.set_default_string_filter(name);
+    }
     if encrypted.is_some() {
         trailer_to_objects(&mut doc);
     }
@@ -243,17 +281,6 @@ fn write_flattened(
     let pdfa1 = declares_pdfa1(&doc);
     if pdfa1 {
         doc.reference_table.cross_reference_type = XrefType::CrossReferenceTable;
-        // What a file read from a cross-reference stream has left in its trailer.
-        for key in [
-            &b"Type"[..],
-            b"W",
-            b"Index",
-            b"Filter",
-            b"DecodeParms",
-            b"Length",
-        ] {
-            doc.trailer.remove(key);
-        }
     }
     let mut out = Vec::new();
     let written = match &encrypted {
@@ -281,18 +308,8 @@ fn write_flattened(
 /// Encryption covers the objects, not the trailer: `/Info` and every other entry that holds
 /// strings becomes an object of its own.
 fn trailer_to_objects(doc: &mut Document) {
-    // `/ID` is never encrypted; the others are what a file says about itself and its table.
-    const STAYS: [&[u8]; 9] = [
-        b"ID",
-        b"Encrypt",
-        b"Type",
-        b"W",
-        b"Index",
-        b"Filter",
-        b"DecodeParms",
-        b"Size",
-        b"Length",
-    ];
+    // `/ID` is never encrypted, `/Size` is a number.
+    const STAYS: [&[u8]; 3] = [b"ID", b"Encrypt", b"Size"];
     let moved: Vec<Vec<u8>> = doc
         .trailer
         .iter()

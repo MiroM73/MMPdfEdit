@@ -75,6 +75,12 @@ impl EditSession {
         {
             return Err(EditError::Unchanged);
         }
+        if let PageOp::Insert { set, .. } | PageOp::Replace { set, .. } = op
+            && set.protected
+            && self.streams_are_open_by_default()
+        {
+            return Err(EditError::AddedReadable);
+        }
         let next = match op {
             PageOp::Rotate { pages, quarters } => self.state.rotated(pages, *quarters),
             PageOp::Delete { pages } => self.state.deleted(pages),

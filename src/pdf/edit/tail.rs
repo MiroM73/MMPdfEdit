@@ -326,6 +326,27 @@ impl EditSession {
             info::write(&mut update, &self.doc, &self.info)?;
         }
 
+        if let Some(state) = &self.doc.encryption_state {
+            // Appended, what was decrypted wrong would be encrypted once more.
+            if update
+                .objects
+                .keys()
+                .any(|id| self.wrongly_read.contains(id))
+            {
+                return Err(EditError::Unreadable(
+                    "the file could not be decrypted completely".into(),
+                ));
+            }
+            // An attached file would be written with the filter of the other streams.
+            if crate::pdf::stream_filters::attachments_differ(state)
+                && crate::pdf::stream_filters::attached_files(&update.objects)
+                    .iter()
+                    .any(|id| update.objects.contains_key(id))
+            {
+                return Err(EditError::AttachmentReadable);
+            }
+        }
+
         // A stream of the file is named by an update, never repeated: its data is not here.
         if slim::has_dropped(&update) {
             return Err(EditError::Write("a stream has no data".into()));
@@ -351,6 +372,7 @@ impl EditSession {
         Ok(Tail {
             bytes: out.out,
             ids,
+            text_readable: self.text_readable,
         })
     }
 

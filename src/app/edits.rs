@@ -26,6 +26,9 @@ pub(in crate::app) fn message(error: &EditError) -> String {
         EditError::FormLocked(FormLock::Damaged) => t!("edit.error.form_damaged"),
         EditError::FormLocked(FormLock::Field(why)) => crate::app::lock_text::blocked_text(why),
         EditError::FieldName(name) => t!("edit.error.field_name", name = name),
+        EditError::AddedReadable => t!("edit.error.added_readable"),
+        EditError::AttachmentReadable => t!("edit.error.attachment_readable"),
+        EditError::TextReadable => t!("edit.error.text_readable"),
         other => t!("edit.error.other", error = other),
     }
 }

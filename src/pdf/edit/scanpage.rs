@@ -75,6 +75,7 @@ impl ImportSet {
             size: 3 * count,
             pages,
             layers: Default::default(),
+            protected: false,
         }
     }
 

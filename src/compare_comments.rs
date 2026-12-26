@@ -338,6 +338,9 @@ pub fn write_copy(
         .collect();
     session.apply_group(&changes)?;
     let tail = session.tail()?;
+    if tail.text_readable {
+        return Err(EditError::TextReadable);
+    }
     let mut out = bytes;
     out.extend_from_slice(&tail.bytes);
     Ok(out)

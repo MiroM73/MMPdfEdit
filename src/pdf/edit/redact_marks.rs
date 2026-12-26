@@ -145,6 +145,7 @@ pub fn has_marks(bytes: &[u8], password: Option<&str>) -> Result<bool, EditError
 /// form field.
 pub fn content_only(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, EditError> {
     let (mut doc, _) = read_document(bytes, password)?;
+    super::clean::refuse_wrongly_read(&doc)?;
     for id in doc.get_pages().into_values() {
         let page = doc.get_dictionary_mut(id);
         page.map_err(|_| EditError::NoSuchTarget)?.remove(b"Annots");
@@ -170,6 +171,7 @@ pub fn has_properties(bytes: &[u8], password: Option<&str>) -> Result<bool, Edit
 /// without the XMP packet, which repeats it.
 pub fn without_properties(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, EditError> {
     let (mut doc, _) = read_document(bytes, password)?;
+    super::clean::refuse_wrongly_read(&doc)?;
     doc.trailer.remove(b"Info");
     if let Ok(catalog) = doc.catalog_mut() {
         catalog.remove(b"Metadata");

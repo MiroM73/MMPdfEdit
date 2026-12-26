@@ -312,6 +312,10 @@ pub struct EditSession {
     turned: bool,
     /// What the annotations of the last group of changes were before it, for [`Self::revert`].
     undone: Vec<(AnnotKey, Option<Annot>, String)>,
+    /// Objects of an encrypted file that were not decrypted as it means them.
+    wrongly_read: std::collections::BTreeSet<ObjectId>,
+    /// An update appended to the file would leave protected text unencrypted.
+    text_readable: bool,
 }
 
 impl fmt::Debug for EditSession {
@@ -356,6 +360,8 @@ impl EditSession {
         // New annotations are numbered after those of the file.
         let next_key = entries.keys().next_back().map_or(1, |key| key + 1);
         let base = Arc::new(Base::new(bytes, file));
+        let wrongly_read = crate::pdf::stream_filters::wrongly_read(&doc);
+        let text_readable = crate::pdf::stream_filters::strings_lose_protection(&doc);
         slim::drop_stream_data(&mut doc);
         let reserved = doc.max_id;
         let count = pages.len();
@@ -374,6 +380,8 @@ impl EditSession {
             hidden: None,
             next_key,
             certified,
+            wrongly_read,
+            text_readable,
             author: String::new(),
             subject: String::new(),
             info: base_info.clone(),
@@ -611,6 +619,14 @@ impl EditSession {
             && entry.is_none_or(|e| e.current.as_ref() != after.as_ref())
         {
             return Err(EditError::NotEditable);
+        }
+        // A stamp that brings a form protected on its own would be added without that protection.
+        if let Some(Annot::Stamp(stamp)) = after.as_ref()
+            && let StampLook::Form(form) = &stamp.look
+            && self.streams_are_open_by_default()
+            && form.names_protection()
+        {
+            return Err(EditError::AddedReadable);
         }
         // Not even deleted. (Asking for what it is already changes nothing.)
         let access = entry.map(|e| match &e.current {
@@ -999,6 +1015,10 @@ mod sigfield_tests;
 #[cfg(test)]
 #[path = "edit_security_tests.rs"]
 mod security_tests;
+
+#[cfg(test)]
+#[path = "edit_encrypted_kinds_tests.rs"]
+mod encrypted_kinds_tests;
 
 #[cfg(test)]
 #[path = "edit_recovery_tests.rs"]

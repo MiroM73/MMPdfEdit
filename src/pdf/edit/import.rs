@@ -50,6 +50,8 @@ pub struct ImportSet {
     /// The layers its pages use and which of them the source hides (#207): the session lists them
     /// in the `/OCProperties` of the document that gets the pages.
     pub(super) layers: merge_layers::LayerPart,
+    /// A stream of the pages was protected on its own in the source.
+    pub(super) protected: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +91,7 @@ impl ImportSet {
             }],
             size: 1,
             layers: merge_layers::LayerPart::default(),
+            protected: false,
         }
     }
 
@@ -173,9 +176,9 @@ pub struct Source {
 impl Source {
     pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Self, EditError> {
         let (doc, _) = read_document(bytes, password)?;
-        if doc.encryption_state.is_some() && stream_filters::any_crypt_by_reference(&doc.objects) {
+        if stream_filters::uses_any(&doc, &stream_filters::wrongly_read(&doc)) {
             return Err(EditError::Unreadable(
-                "a stream names its protection by reference".into(),
+                "the file could not be decrypted completely".into(),
             ));
         }
         let mut owner = false;
@@ -277,6 +280,10 @@ impl Source {
             layers = merge_layers::read(doc, &copy);
         }
         strip_structure_keys(&mut copy.objects);
+        let lookup = |id| copy.objects.get(&id);
+        let protected = copy.objects.values().any(|object| {
+            matches!(object, Object::Stream(s) if stream_filters::names_protection(&s.dict, &lookup))
+        });
         // The protection of this file is not that of the document that gets the pages.
         stream_filters::detach(&mut copy.objects);
         let set = ImportSet {
@@ -284,6 +291,7 @@ impl Source {
             objects: copy.objects,
             pages: out,
             layers,
+            protected,
         };
         Ok((set, carried))
     }

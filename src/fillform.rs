@@ -252,6 +252,10 @@ pub(crate) fn fill_copy(
         .read_all(tail.bytes.len())
         .map_err(|e| e.to_string())?;
     bytes.extend(tail.bytes);
+    // A flattened copy is written again, which encrypts what an appended one would not.
+    if tail.text_readable && !flatten {
+        return Err(t!("edit.error.text_readable"));
+    }
     if flatten {
         let draw = || font.cloned();
         let cleaned = rewrite_flattened_with(

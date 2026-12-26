@@ -308,6 +308,9 @@ impl App {
                     )
                 }
                 Err(CopyFailure::Clean(EditError::Changed)) => t!("save.error.changed"),
+                Err(CopyFailure::Clean(EditError::TextReadable)) => {
+                    t!("edit.error.text_readable")
+                }
                 Err(CopyFailure::Clean(error)) => t!("copy.error", error = format!("{error:?}")),
                 Err(CopyFailure::Save(error)) => failure(&error),
             };

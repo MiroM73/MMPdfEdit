@@ -38,6 +38,14 @@ the place of `Crypt`; without parameters the filter is Identity (ISO 32000), in 
   (`src/pdf/stream_filters.rs`).
 - Tests: `src/pdf/edit_security_tests.rs` of the program.
 
+Also in `src/encryption.rs`, for the program:
+
+- `crypt_override` does nothing below version 4.
+- `is_signature_dictionary`: an annotation (`/Type /Annot`, or `/Subtype` with `/Rect`) counts as a signature only when
+  `/Type` is `Sig` or `DocTimeStamp`, in both directions.
+- `EncryptionState` has `/EFF` (`embedded_file_filter`), the streams whose content could not be decrypted while
+  loading (`undecrypted_streams`, with `decrypt_object_parts`, filled in `src/reader.rs` `load_encrypted_document`) and `set_default_string_filter`.
+
 On a new version: check how upstream reads these parameters, and that `transform_object` still treats `/Type /XRef`,
 `/Type /Metadata` and signature dictionaries as the program expects.
 

@@ -43,6 +43,8 @@ pub struct Tail {
     /// The object of each annotation written in the update.
     #[cfg_attr(not(test), allow(dead_code))]
     pub ids: BTreeMap<AnnotKey, ObjectId>,
+    /// Appended to the base, the update would leave protected text of the file unencrypted.
+    pub text_readable: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -101,6 +103,12 @@ pub enum EditError {
     FormLocked(FormLock),
     /// The name of a field is taken, empty or not allowed (#122).
     FieldName(String),
+    /// What would be added could be read in this encrypted file without its password.
+    AddedReadable,
+    /// The encrypted file treats attached files on its own, which is not supported.
+    AttachmentReadable,
+    /// Appending to the encrypted file would leave protected text unencrypted.
+    TextReadable,
 }
 
 /// Why the fields of a document cannot be created, changed or deleted (#122), or filled.
@@ -173,6 +181,11 @@ impl fmt::Display for EditError {
                 })
             }
             Self::FieldName(name) => write!(f, "the field name \"{name}\" cannot be used"),
+            Self::AddedReadable => f.write_str("what is added would not be encrypted"),
+            Self::AttachmentReadable => {
+                f.write_str("attached files of this file are encrypted on their own")
+            }
+            Self::TextReadable => f.write_str("the changed text would not be encrypted"),
         }
     }
 }
@@ -476,6 +489,9 @@ pub struct Snapshot {
     pub file: Option<(std::path::PathBuf, Stamp)>,
     pub base: Arc<Base>,
     pub tail: Arc<Vec<u8>>,
+    /// `base` followed by `tail` would leave protected text unencrypted: it is not to be saved as
+    /// it is (a rewritten copy encrypts it).
+    pub text_readable: bool,
 }
 
 impl Snapshot {

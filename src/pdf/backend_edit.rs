@@ -530,17 +530,20 @@ impl<E: RawEngine> Backend<E> {
                 file: Some((source.path.clone(), source.stamp)),
                 base: Arc::default(),
                 tail: Arc::new(Vec::new()),
+                text_readable: false,
             });
         };
         // Not the tail on screen: that one may leave out the annotation being typed.
         let hidden = editing.session.hide(None);
         let tail = editing.session.tail();
         editing.session.hide(hidden);
+        let tail = tail?;
         Ok(Snapshot {
             password,
             file: None,
             base: editing.session.base(),
-            tail: Arc::new(tail?.bytes),
+            text_readable: tail.text_readable && !tail.bytes.is_empty(),
+            tail: Arc::new(tail.bytes),
         })
     }
 }

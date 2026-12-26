@@ -161,6 +161,7 @@ fn failure(error: &SaveError) -> String {
         match error {
             SaveError::Changed => "failed: the file was changed by another program".to_owned(),
             SaveError::ReadOnly => "failed: the file is read-only".to_owned(),
+            SaveError::TextReadable => "failed: text would not be encrypted".to_owned(),
             SaveError::Io(e) => format!("failed: {}", crate::diag::io_kind(e)),
             SaveError::Stranded { error, .. } => {
                 format!(
@@ -173,6 +174,7 @@ fn failure(error: &SaveError) -> String {
     match error {
         SaveError::Changed => t!("save.error.changed"),
         SaveError::ReadOnly => t!("save.error.read_only"),
+        SaveError::TextReadable => t!("edit.error.text_readable"),
         SaveError::Io(e) => t!("save.error.io", error = e),
         SaveError::Stranded { temporary, error } => t!(
             "save.error.stranded",

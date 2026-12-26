@@ -32,6 +32,10 @@ pub(super) fn start_marking(
         .name("pdf-marked".into())
         .spawn(move || {
             let made = || {
+                // The copy is the document as it is, followed by the marks.
+                if snapshot.text_readable {
+                    return Err(CopyFailure::Clean(EditError::TextReadable));
+                }
                 let bytes = snapshot.bytes().map_err(CopyFailure::Clean)?;
                 let password = snapshot.password.as_ref().map(|s| s.0.as_str());
                 let annots = compare_comments::annotations(&marked.cmp, &marked.sizes);

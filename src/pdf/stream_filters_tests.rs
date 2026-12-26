@@ -104,7 +104,13 @@ fn references_are_followed_and_written_inline() {
         stream(dictionary! { "Filter" => (2, 0), "DecodeParms" => (5, 0) }),
     );
     objects.insert((8, 0), stream(dictionary! { "Filter" => (7, 0) }));
-    assert!(any_crypt_by_reference(&objects));
+    let by_reference = |objects: &BTreeMap<ObjectId, Object>| {
+        let lookup = |id| objects.get(&id);
+        objects
+            .values()
+            .any(|o| matches!(o, Object::Stream(s) if has_crypt_by_reference(&s.dict, &lookup)))
+    };
+    assert!(by_reference(&objects));
     detach(&mut objects);
     let dict = &objects[&(1, 0)].as_stream().unwrap().dict;
     assert_eq!(entry(dict, "Filter"), Some(name("FlateDecode")));
@@ -114,7 +120,7 @@ fn references_are_followed_and_written_inline() {
     );
     let cycle = &objects[&(8, 0)].as_stream().unwrap().dict;
     assert_eq!(entry(cycle, "Filter"), Some(Object::Reference((7, 0))));
-    assert!(!any_crypt_by_reference(&objects));
+    assert!(!by_reference(&objects));
 }
 
 #[test]

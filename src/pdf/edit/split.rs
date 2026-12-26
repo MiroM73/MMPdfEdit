@@ -243,6 +243,7 @@ impl Splitter {
         if damaged {
             return Err(EditError::Damaged);
         }
+        super::clean::refuse_wrongly_read(&doc)?;
         let pages: Vec<ObjectId> = doc.get_pages().into_values().collect();
         Ok(Self { doc, pages })
     }

@@ -370,6 +370,7 @@ impl Work {
             // What a rebuilt table found cannot be told from what was left behind.
             return Err(EditError::Damaged);
         }
+        super::clean::refuse_wrongly_read(&doc)?;
         let (doc, order) = prepare::prepare(doc)?;
         let mut pages: BTreeMap<ObjectId, Vec<usize>> = BTreeMap::new();
         let mut by_page: HashMap<ObjectId, Vec<Rect>> = HashMap::new();

@@ -184,6 +184,12 @@ impl<'a> Take<'a> {
 
     fn node(&mut self, object: &'a Object, ctx: Ctx, depth: usize) -> Result<Node, Stop> {
         self.count(depth)?;
+        // Content of a protected file that was decrypted wrong is not copied.
+        if let Object::Reference(id) = object
+            && !stream_filters::read_right(self.doc, *id)
+        {
+            return Err(Stop);
+        }
         let Some((target, id)) = self.target(object) else {
             return Ok(null());
         };
@@ -248,13 +254,6 @@ impl<'a> Take<'a> {
         ctx: Ctx,
         depth: usize,
     ) -> Result<Node, Stop> {
-        // The content of a protected file may be read wrong then, as for imported pages.
-        let lookup = |id| self.doc.objects.get(&id);
-        if self.doc.encryption_state.is_some()
-            && stream_filters::has_crypt_by_reference(&stream.dict, &lookup)
-        {
-            return Err(Stop);
-        }
         let kind = match ctx {
             Ctx::Form => Kind::Form,
             Ctx::Image => Kind::Image,
@@ -423,6 +422,9 @@ impl StampForm {
             chain: vec![id],
             streams: HashMap::new(),
         };
+        if !stream_filters::read_right(doc, id) {
+            return None;
+        }
         let node = take.stream(root, Some(id), Ctx::Form, 0).ok()?;
         Self::from_node(node)
     }
@@ -501,7 +503,7 @@ impl StampForm {
                     .collect();
                 // These hold no streams, so nothing is added to the document.
                 let entries = dictionary(&entries, &mut Document::new(), &mut Vec::new());
-                stream_filters::names_protection(&entries)
+                stream_filters::names_protection(&entries, &|_| None)
             })
     }
 

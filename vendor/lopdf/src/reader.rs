@@ -956,6 +956,7 @@ impl<'a> Reader<'a> {
                 .and_then(|o| o.as_reference().ok());
 
             let raw_objects = std::mem::take(&mut self.raw_objects);
+            let mut undecrypted = std::collections::BTreeSet::new();
             for (obj_id, raw_bytes) in raw_objects {
                 if let Some(enc_ref) = encrypt_ref
                     && obj_id == enc_ref
@@ -965,8 +966,13 @@ impl<'a> Reader<'a> {
 
                 if let Ok((id, mut obj)) = self.parse_raw_object(raw_bytes) {
                     // Keep the partial object, but do not drop the error silently.
-                    if let Err(error) = encryption::decrypt_object(state, obj_id, &mut obj) {
+                    let (result, content_failed) =
+                        encryption::decrypt_object_parts(state, obj_id, &mut obj);
+                    if let Err(error) = result {
                         log::warn!("object {obj_id:?} could not be fully decrypted: {error}");
+                    }
+                    if content_failed {
+                        undecrypted.insert(obj_id);
                     }
 
                     // Apply the load filter to the decrypted object, as `load_objects_raw` does.
@@ -1030,6 +1036,7 @@ impl<'a> Reader<'a> {
             let mut stored_state = state.clone();
             // Record the /Encrypt id so a later incremental save can restore it in the trailer.
             stored_state.encrypt_object_id = encrypt_ref;
+            stored_state.undecrypted = undecrypted;
             self.document.encryption_state = Some(stored_state);
 
             if let Some(enc_ref) = encrypt_ref {

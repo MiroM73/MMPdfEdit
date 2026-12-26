@@ -160,6 +160,7 @@ pub fn survey_until(
     cancel: &CancelToken,
 ) -> Result<Found, EditError> {
     let (mut doc, damaged) = read_document(bytes, password)?;
+    super::clean::refuse_wrongly_read(&doc)?;
     if damaged {
         return Err(EditError::Damaged);
     }
@@ -190,6 +191,7 @@ pub fn sanitize(
 ) -> Result<Cleaned, EditError> {
     authorise(bytes, security)?;
     let (mut doc, damaged) = read_document(bytes, password)?;
+    super::clean::refuse_wrongly_read(&doc)?;
     if damaged {
         // What a rebuilt table found cannot be told from what was left behind.
         return Err(EditError::Damaged);

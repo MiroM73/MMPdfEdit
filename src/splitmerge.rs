@@ -207,6 +207,7 @@ pub fn save_message(error: &SaveError) -> String {
     match error {
         SaveError::Changed => t!("save.error.changed"),
         SaveError::ReadOnly => t!("save.error.read_only"),
+        SaveError::TextReadable => t!("edit.error.text_readable"),
         SaveError::Io(e) => t!("save.error.io", error = e),
         SaveError::Stranded { temporary, error } => t!(
             "save.error.stranded",

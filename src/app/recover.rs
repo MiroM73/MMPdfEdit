@@ -307,7 +307,12 @@ impl App {
         };
         let restored = tab.restored.as_ref().map(|r| r.prefix_len);
         // Nothing but a box that is still being typed: there is nothing to keep.
-        if snapshot.file.is_some() || (snapshot.tail.is_empty() && restored.is_none()) {
+        // A record holds the changes as an update; none is written where that would leave text of
+        // an encrypted document unencrypted.
+        if snapshot.file.is_some()
+            || snapshot.text_readable
+            || (snapshot.tail.is_empty() && restored.is_none())
+        {
             return true;
         }
         let prefix = restored.unwrap_or(snapshot.base.len());

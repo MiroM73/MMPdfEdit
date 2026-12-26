@@ -6,9 +6,10 @@
 //! file or another protection, so it is taken out there; the content, as read, is already plain.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use lopdf::{Dictionary, Object, ObjectId, Stream};
+use lopdf::xref::XrefEntry;
+use lopdf::{Dictionary, Document, EncryptionState, Object, ObjectId, Stream};
 
 /// How many references in a row are followed before it counts as a cycle.
 const MAX_HOPS: usize = 32;
@@ -153,43 +154,243 @@ pub(crate) fn has_crypt_by_reference<'a>(dict: &'a Dictionary, lookup: &Lookup<'
     filters(dict, lookup).is_some_and(|all| all.iter().any(|f| f.crypt && f.by_reference))
 }
 
-/// Whether a `Crypt` filter of this dictionary names a crypt filter other than `Identity`, in a
-/// dictionary that writes it directly.
-pub(crate) fn names_protection(dict: &Dictionary) -> bool {
-    filters(dict, &|_| None).is_some_and(|all| {
-        all.iter().any(|f| {
-            let name = f.parms.as_ref().and_then(|p| p.get(b"Name").ok());
-            f.crypt
-                && name
-                    .and_then(|n| n.as_name().ok())
-                    .is_some_and(|n| n != b"Identity")
-        })
-    })
+/// The crypt filters the `Crypt` filters among `filters` name, `Identity` left out.
+fn named(filters: &[Filter]) -> impl Iterator<Item = &[u8]> {
+    filters
+        .iter()
+        .filter(|f| f.crypt)
+        .filter_map(|f| f.parms.as_ref()?.get(b"Name").ok()?.as_name().ok())
+        .filter(|&name| name != b"Identity")
 }
 
-/// [`has_crypt_by_reference`] for every stream among `objects`.
-pub(crate) fn any_crypt_by_reference(objects: &BTreeMap<ObjectId, Object>) -> bool {
-    let lookup = |id| objects.get(&id);
-    objects.values().any(
-        |object| matches!(object, Object::Stream(s) if has_crypt_by_reference(&s.dict, &lookup)),
-    )
+/// Whether a `Crypt` filter of this dictionary names a crypt filter other than `Identity`.
+pub(crate) fn names_protection<'a>(dict: &'a Dictionary, lookup: &Lookup<'a>) -> bool {
+    filters(dict, lookup).is_some_and(|all| named(&all).next().is_some())
+}
+
+/// Whether what the crypt filter `name` covers is left as it is: `Identity`, by its name or by
+/// the method the file declares for it.
+pub(crate) fn is_open(state: &EncryptionState, name: &[u8]) -> bool {
+    name.is_empty()
+        || name == b"Identity"
+        || state
+            .crypt_filters()
+            .get(name)
+            .is_some_and(|filter| filter.method() == b"Identity")
+}
+
+/// Whether the crypt filter `name` is one the file declares, or needs no declaration.
+fn declared(state: &EncryptionState, name: &[u8]) -> bool {
+    is_open(state, name) || state.crypt_filters().contains_key(name)
+}
+
+/// Whether the object `id`, as it is stored in the protected file `doc`, was decrypted as the
+/// file means it: no error, the `Crypt` filter written where the library sees it, and only crypt
+/// filters the file declares.
+fn stored_right(doc: &Document, state: &EncryptionState, id: ObjectId) -> bool {
+    if state.undecrypted_streams().contains(&id) {
+        return false;
+    }
+    let Some(Object::Stream(stream)) = doc.objects.get(&id) else {
+        return true;
+    };
+    let lookup = |id| doc.objects.get(&id);
+    if has_crypt_by_reference(&stream.dict, &lookup) {
+        return false;
+    }
+    state.version() < 4
+        || filters(&stream.dict, &lookup)
+            .is_none_or(|all| named(&all).all(|name| declared(state, name)))
+}
+
+/// Whether the content of the object `id` of `doc` is what the file means; an object of an object
+/// stream depends on that stream too. Always for a file that is not protected.
+pub(crate) fn read_right(doc: &Document, id: ObjectId) -> bool {
+    let Some(state) = &doc.encryption_state else {
+        return true;
+    };
+    // The library takes RC4 for a default filter that is not declared.
+    if state.version() >= 4
+        && !(declared(state, state.default_stream_filter())
+            && declared(state, state.default_string_filter()))
+    {
+        return false;
+    }
+    if let Some(XrefEntry::Compressed { container, .. }) = doc.reference_table.get(id.0) {
+        let container = (*container, 0);
+        // The library does not unpack an object stream with a `Crypt` filter: what was not
+        // read out of it would be lost.
+        let lost = !doc.objects.contains_key(&id)
+            && matches!(doc.objects.get(&container), Some(Object::Stream(s))
+                if filters(&s.dict, &|_| None).is_some_and(|all| all.iter().any(|f| f.crypt)));
+        if lost || !stored_right(doc, state, container) {
+            return false;
+        }
+    }
+    stored_right(doc, state, id)
+}
+
+/// Whether attached files of this protected file have another crypt filter (`/EFF`) than other
+/// streams; the library does not apply it, neither to read nor to write.
+pub(crate) fn attachments_differ(state: &EncryptionState) -> bool {
+    let norm = |name: &[u8]| {
+        if is_open(state, name) {
+            b"Identity".to_vec()
+        } else {
+            name.to_vec()
+        }
+    };
+    state.version() >= 4
+        && state
+            .embedded_file_filter()
+            .is_some_and(|name| norm(name) != norm(state.default_stream_filter()))
+}
+
+/// The objects among `objects` that hold attached files.
+pub(crate) fn attached_files(objects: &BTreeMap<ObjectId, Object>) -> BTreeSet<ObjectId> {
+    let mut found = BTreeSet::new();
+    for (&id, object) in objects {
+        if matches!(object, Object::Stream(s) if s.dict.has_type(b"EmbeddedFile")) {
+            found.insert(id);
+        }
+        let mut queue = vec![object];
+        while let Some(object) = queue.pop() {
+            let dict = match object {
+                Object::Array(items) => {
+                    queue.extend(items);
+                    continue;
+                }
+                Object::Dictionary(dict) => dict,
+                Object::Stream(stream) => &stream.dict,
+                _ => continue,
+            };
+            queue.extend(dict.iter().map(|(_, value)| value));
+            let lookup = |id| objects.get(&id);
+            let files = dict.get(b"EF").ok().and_then(|ef| resolve(ef, &lookup).0);
+            if let Some(Object::Dictionary(files)) = files {
+                found.extend(
+                    files
+                        .iter()
+                        .filter_map(|(_, file)| file.as_reference().ok()),
+                );
+            }
+        }
+    }
+    found
+}
+
+/// Every object of the protected file `doc` that was not read as the file means it, those of
+/// object streams included. To be asked before objects are taken out of `doc`.
+pub(crate) fn wrongly_read(doc: &Document) -> BTreeSet<ObjectId> {
+    let Some(state) = &doc.encryption_state else {
+        return BTreeSet::new();
+    };
+    let compressed = doc
+        .reference_table
+        .entries
+        .iter()
+        .filter(|(_, entry)| matches!(entry, XrefEntry::Compressed { .. }))
+        .map(|(&number, _)| (number, 0));
+    let mut wrong: BTreeSet<ObjectId> = doc
+        .objects
+        .keys()
+        .copied()
+        .chain(compressed)
+        .filter(|&id| !read_right(doc, id))
+        .collect();
+    if attachments_differ(state) {
+        let lookup = |id| doc.objects.get(&id);
+        // A stream with a `Crypt` filter of its own does not go by `/EFF`.
+        wrong.extend(attached_files(&doc.objects).into_iter().filter(|id| {
+            !matches!(doc.objects.get(id), Some(Object::Stream(s))
+                if filters(&s.dict, &lookup).is_some_and(|all| all.iter().any(|f| f.crypt)))
+        }));
+    }
+    wrong
+}
+
+/// Whether the trailer of `doc` reaches one of the objects `ids`, there or not.
+pub(crate) fn uses_any(doc: &Document, ids: &BTreeSet<ObjectId>) -> bool {
+    if ids.is_empty() {
+        return false;
+    }
+    let mut seen = BTreeSet::new();
+    let mut queue: Vec<&Object> = doc.trailer.iter().map(|(_, value)| value).collect();
+    while let Some(object) = queue.pop() {
+        match object {
+            Object::Reference(id) if seen.insert(*id) => {
+                if ids.contains(id) {
+                    return true;
+                }
+                queue.extend(doc.objects.get(id));
+            }
+            Object::Array(items) => queue.extend(items),
+            Object::Dictionary(dict) => queue.extend(dict.iter().map(|(_, value)| value)),
+            Object::Stream(stream) => queue.extend(stream.dict.iter().map(|(_, value)| value)),
+            _ => {}
+        }
+    }
+    false
+}
+
+/// A protected file can leave strings as they are (`/StrF`) and protect object streams: the
+/// strings in those are protected with their stream, and no longer once their object is written
+/// by itself. The crypt filter to write the strings of `doc` with instead; `None` when they can
+/// stay as the file has them.
+pub(crate) fn strings_filter_to_keep(doc: &Document) -> Option<Vec<u8>> {
+    let state = doc.encryption_state.as_ref()?;
+    let default = state.default_stream_filter();
+    (state.version() >= 4
+        && is_open(state, state.default_string_filter())
+        && !is_open(state, default))
+    .then(|| default.to_vec())
+}
+
+/// Whether an update appended to `doc` could write protected strings as plain text: some of its
+/// objects are in object streams, and those protect strings the file otherwise would not.
+pub(crate) fn strings_lose_protection(doc: &Document) -> bool {
+    doc.reference_table
+        .entries
+        .values()
+        .any(|entry| matches!(entry, XrefEntry::Compressed { .. }))
+        && strings_filter_to_keep(doc).is_some()
+}
+
+/// The types of the streams a file is made of; the library leaves such objects out when it writes.
+fn is_file_part(dict: &Dictionary) -> bool {
+    matches!(dict.get_type(), Ok(b"XRef" | b"ObjStm" | b"Linearized"))
+}
+
+fn without_file_part_type(dict: &mut Dictionary) {
+    if is_file_part(dict) {
+        dict.remove(b"Type");
+        dict.remove(b"Linearized");
+    }
+}
+
+/// Keeps streams that call themselves a part of a file (cross-reference and object streams,
+/// linearization) from being left out when `objects` are written. Only for objects in use: the
+/// real ones of a file are not.
+pub(crate) fn keep_file_part_streams(objects: &mut BTreeMap<ObjectId, Object>) {
+    for object in objects.values_mut() {
+        if let Object::Stream(stream) = object {
+            without_file_part_type(&mut stream.dict);
+        }
+    }
 }
 
 /// Takes out of `dict` what ties a stream to its file and protection: the `Crypt` filter, and the
-/// type of a cross-reference stream, which is never protected.
+/// types of the streams a file is made of.
 fn detached<'a>(dict: &'a Dictionary, lookup: &Lookup<'a>) -> Option<Dictionary> {
     let kept = without_crypt(dict, lookup);
-    let table = dict.has_type(b"XRef");
-    if kept.is_none() && !table {
+    if kept.is_none() && !is_file_part(dict) {
         return None;
     }
     let mut out = dict.clone();
     if let Some(kept) = kept {
         set_filters(&mut out, kept);
     }
-    if table {
-        out.remove(b"Type");
-    }
+    without_file_part_type(&mut out);
     Some(out)
 }
 

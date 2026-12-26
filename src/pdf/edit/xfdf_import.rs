@@ -169,9 +169,10 @@ impl EditSession {
     }
 
     /// Whether the document is protected but leaves a stream that names no crypt filter as it is.
-    fn streams_are_open_by_default(&self) -> bool {
+    pub(super) fn streams_are_open_by_default(&self) -> bool {
         self.doc.encryption_state.as_ref().is_some_and(|state| {
-            state.version() >= 4 && matches!(state.default_stream_filter(), b"" | b"Identity")
+            state.version() >= 4
+                && crate::pdf::stream_filters::is_open(state, state.default_stream_filter())
         })
     }
 

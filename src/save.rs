@@ -26,6 +26,8 @@ pub enum SaveError {
     /// The target is not the file that was read or saved last: another program changed it.
     Changed,
     ReadOnly,
+    /// The changes appended to this encrypted file would leave protected text unencrypted.
+    TextReadable,
     Io(io::Error),
     /// The target is gone and the new content could not take its place: it stays in `temporary`.
     Stranded {
@@ -39,6 +41,7 @@ impl fmt::Display for SaveError {
         match self {
             Self::Changed => f.write_str("the file was changed by another program"),
             Self::ReadOnly => f.write_str("the file is read-only"),
+            Self::TextReadable => f.write_str("the changed text would not be encrypted"),
             Self::Io(e) => e.fmt(f),
             Self::Stranded { temporary, error } => {
                 write!(f, "{error}; the new content is in {}", temporary.display())
@@ -60,6 +63,9 @@ pub fn write(
     content: &Content,
     expected: Option<Stamp>,
 ) -> Result<Stamp, SaveError> {
+    if matches!(content, Content::Edited(snapshot) if snapshot.text_readable) {
+        return Err(SaveError::TextReadable);
+    }
     // A link stays a link: the file it points to is replaced.
     let target = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
     let unchanged = || match expected {
@@ -212,6 +218,7 @@ mod tests {
             file: None,
             base: Arc::new(base.as_bytes().to_vec().into()),
             tail: Arc::new(tail.into()),
+            text_readable: false,
         })
     }
 
