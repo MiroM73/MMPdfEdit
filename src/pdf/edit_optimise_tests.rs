@@ -528,3 +528,38 @@ fn an_optimised_pdfa1_file_has_no_object_or_xref_streams() {
         assert!(has("pdfaid:part") && has("Decode"));
     }
 }
+
+#[test]
+fn a_picture_drawn_large_on_a_page_with_a_filter_of_its_own_keeps_its_size() {
+    let mut doc = document(grey_photo(600, 600));
+    let first = doc.get_pages()[&1];
+    let mut page = doc.get_dictionary(first).unwrap().clone();
+    page.remove(b"Annots");
+    // The second page draws it over 600 pt: 72 dpi.
+    let mut large = Stream::new(
+        dictionary! {},
+        b"q 600 0 0 600 0 0 cm /Im Do Q\n".repeat(20),
+    );
+    large.compress().unwrap();
+    let filters = ["Crypt", "FlateDecode"].map(|n| Object::Name(n.into()));
+    large.dict.set("Filter", filters.to_vec());
+    let content = doc.add_object(large);
+    page.set("Contents", content);
+    let second = doc.add_object(page);
+    let root = doc.get_dictionary(second).unwrap().get(b"Parent").unwrap();
+    let root = root.as_reference().unwrap();
+    let pages = doc.get_object_mut(root).unwrap().as_dict_mut().unwrap();
+    pages.set("Kids", vec![first.into(), second.into()]);
+    pages.set("Count", 2);
+    let bytes = saved(doc);
+    let made = optimise(
+        &bytes,
+        None,
+        &Preset::Screen.options(),
+        &Security::Keep,
+        &Progress::default(),
+    )
+    .unwrap();
+    let out = made.map_or(bytes, |made| made.bytes);
+    assert_eq!(size(pictures(&load(&out))[0]), (600, 600));
+}

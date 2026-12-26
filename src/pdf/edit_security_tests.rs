@@ -1,6 +1,10 @@
 //! Change and remove the security of a file (#19).
 
-use lopdf::{Document, Object, Permissions};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
+use lopdf::{Document, EncryptionState, EncryptionVersion, Object, Permissions, dictionary};
 
 use super::security::{Protection, protection};
 use super::tests::{encrypted_with, saved, session, whole};
@@ -11,7 +15,7 @@ const SECRET: &str = "SECRET-IN-THE-INFO";
 /// A plain two-page file with a string that must not be readable once the file is encrypted.
 fn plain() -> Vec<u8> {
     let mut doc = super::tests::document(2, 0);
-    let info = doc.add_object(lopdf::dictionary! { "Title" => Object::string_literal(SECRET) });
+    let info = doc.add_object(dictionary! { "Title" => Object::string_literal(SECRET) });
     doc.trailer.set("Info", info);
     saved(doc)
 }
@@ -106,7 +110,7 @@ fn restrictions_need_an_owner_password_of_their_own() {
 #[test]
 fn the_security_is_changed_and_removed_by_the_owner_only() {
     let base = encrypted_with(true, "user", Permissions::all(), |doc| {
-        let info = doc.add_object(lopdf::dictionary! { "Title" => Object::string_literal(SECRET) });
+        let info = doc.add_object(dictionary! { "Title" => Object::string_literal(SECRET) });
         doc.trailer.set("Info", info);
     });
     // The wrong password, and the user's, are refused.
@@ -254,8 +258,8 @@ fn the_owner_password_reads_a_file_like_the_open_password() {
             "user",
             Permissions::all() - Permissions::ANNOTABLE - Permissions::ASSEMBLABLE,
             |doc| {
-                let info = doc
-                    .add_object(lopdf::dictionary! { "Title" => Object::string_literal(SECRET) });
+                let info =
+                    doc.add_object(dictionary! { "Title" => Object::string_literal(SECRET) });
                 doc.trailer.set("Info", info);
             },
         );
@@ -275,4 +279,146 @@ fn the_owner_password_reads_a_file_like_the_open_password() {
             assert!(EditSession::load(base.clone(), Some(password)).is_ok());
         }
     }
+}
+
+fn flate(data: &[u8]) -> Vec<u8> {
+    let mut stream = lopdf::Stream::new(lopdf::Dictionary::new(), data.to_vec());
+    stream.compress().unwrap();
+    assert!(stream.dict.has(b"Filter"), "the data packs");
+    stream.content
+}
+
+/// A stream of its own, named by the catalog so that a rewrite keeps it.
+fn with_stream(doc: &mut Document, key: &str, dict: lopdf::Dictionary, content: Vec<u8>) {
+    let id = doc.add_object(lopdf::Stream::new(dict, content));
+    doc.catalog_mut().unwrap().set(key, id);
+}
+
+fn kept_stream(bytes: &[u8], password: Option<&str>, key: &str) -> lopdf::Stream {
+    let (doc, _) = read_document(bytes, password).unwrap();
+    let id = doc.catalog().unwrap().get(key.as_bytes()).unwrap();
+    let id = id.as_reference().unwrap();
+    doc.get_object(id).unwrap().as_stream().unwrap().clone()
+}
+
+fn name(n: &str) -> Object {
+    Object::Name(n.as_bytes().to_vec())
+}
+
+#[test]
+fn a_packed_stream_with_filters_of_its_own_reads_back_after_the_protection_changes() {
+    let data = b"0 0 m 10 10 l S ".repeat(20);
+    let mut doc = super::tests::document(1, 0);
+    let dict = dictionary! { "Filter" => vec![name("Crypt"), name("FlateDecode")] };
+    with_stream(&mut doc, "Kept", dict, flate(&data));
+    let protected = rewrite(&saved(doc), None, &set("heslo", "", Permissions::all())).unwrap();
+    let plain = rewrite(&protected, Some("heslo"), &remove("heslo")).unwrap();
+    for (bytes, password) in [(&protected, Some("heslo")), (&plain, None)] {
+        let stream = kept_stream(bytes, password, "Kept");
+        assert_eq!(stream.decompressed_content().unwrap(), data);
+    }
+}
+
+/// A protected file with `default` as the filter of its streams, one stream that names the
+/// protection and one that names none.
+fn streams_of_their_own(default: &str) -> Vec<u8> {
+    let mut doc = super::tests::document(1, 0);
+    let named = dictionary! { "Name" => "StdCF" };
+    let dict = dictionary! {
+        "Filter" => vec![name("Crypt")],
+        "DecodeParms" => vec![named.into()],
+    };
+    with_stream(&mut doc, "Protected", dict, b"THE-PROTECTED-ONE".to_vec());
+    let dict = dictionary! { "Filter" => "Crypt" };
+    with_stream(&mut doc, "Readable", dict, b"THE-READABLE-ONE".to_vec());
+    protect(doc, default)
+}
+
+/// `doc` protected with the passwords `owner` and `user`; its streams get `default`.
+fn protect(mut doc: Document, default: &str) -> Vec<u8> {
+    let filter: Arc<dyn CryptFilter> = Arc::new(Aes256CryptFilter);
+    let state = EncryptionState::try_from(EncryptionVersion::V5 {
+        encrypt_metadata: true,
+        crypt_filters: BTreeMap::from([(b"StdCF".to_vec(), filter)]),
+        file_encryption_key: &[7; 32],
+        stream_filter: default.as_bytes().to_vec(),
+        string_filter: b"StdCF".to_vec(),
+        owner_password: "owner",
+        user_password: "user",
+        permissions: Permissions::all(),
+    })
+    .unwrap();
+    doc.encrypt(&state).unwrap();
+    saved(doc)
+}
+
+#[test]
+fn keeping_the_protection_keeps_what_each_stream_says_about_itself() {
+    for default in ["Identity", "StdCF"] {
+        let base = streams_of_their_own(default);
+        let again = rewrite(&base, Some("user"), &Security::Keep).unwrap();
+        for bytes in [&base, &again] {
+            assert!(!text(bytes, "THE-PROTECTED-ONE"), "{default}");
+            assert!(text(bytes, "THE-READABLE-ONE"), "{default}");
+            for (key, content) in [
+                ("Protected", "THE-PROTECTED-ONE"),
+                ("Readable", "THE-READABLE-ONE"),
+            ] {
+                let stream = kept_stream(bytes, Some("user"), key);
+                assert_eq!(stream.content, content.as_bytes(), "{default} {key}");
+            }
+        }
+    }
+}
+
+/// Replace Pages with *Keep the comments* copies within one file.
+#[test]
+fn a_comment_kept_over_replaced_pages_keeps_what_its_streams_say() {
+    let look = b"0 0 m 10 10 l S % THE-LOOK-OF-A-COMMENT";
+    let mut doc = super::tests::document(1, 0);
+    let named = dictionary! { "Name" => "StdCF" };
+    let appearance = doc.add_object(lopdf::Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Form",
+            "BBox" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+            "Filter" => vec![name("Crypt")], "DecodeParms" => vec![named.into()],
+        },
+        look.to_vec(),
+    ));
+    let comment = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Square",
+        "Rect" => vec![10.into(), 10.into(), 20.into(), 20.into()],
+        "AP" => dictionary! { "N" => appearance },
+    });
+    let page = doc.get_pages()[&1];
+    let page = doc.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+    page.set("Annots", vec![comment.into()]);
+    let base = protect(doc, "Identity");
+    assert!(!text(&base, "THE-LOOK"));
+
+    let blank = saved(super::tests::document(1, 0));
+    let mut set = ImportSet::from_file(&blank, None, &[0]).unwrap();
+    let mut s = session(&base, Some("user"));
+    let current = whole(&mut s);
+    let source = Source::open(&current, Some("user")).unwrap();
+    set.adopt_annotations(&source, &[Some(0)]);
+    s.apply_pages(&PageOp::Replace {
+        targets: vec![(0, 0)],
+        set: Arc::new(set),
+    })
+    .unwrap();
+    let bytes = whole(&mut s);
+    assert!(!text(&bytes, "THE-LOOK"));
+    let (doc, _) = read_document(&bytes, Some("user")).unwrap();
+    let page = doc.get_dictionary(doc.get_pages()[&1]).unwrap();
+    let annot = page.get(b"Annots").unwrap().as_array().unwrap()[0]
+        .as_reference()
+        .unwrap();
+    let ap = doc.get_dictionary(annot).unwrap().get(b"AP").unwrap();
+    let id = ap.as_dict().unwrap().get(b"N").unwrap();
+    let id = id.as_reference().unwrap();
+    assert_eq!(
+        doc.get_object(id).unwrap().as_stream().unwrap().content,
+        look
+    );
 }

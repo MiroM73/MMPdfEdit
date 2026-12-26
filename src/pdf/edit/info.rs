@@ -8,7 +8,9 @@ use std::time::SystemTime;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat};
 use regex::Regex;
 
+use super::EditError;
 use super::write::{pdf_date, utf16};
+use crate::pdf::stream_filters::{self, Plain};
 
 /// The four entries that can be edited.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -221,16 +223,17 @@ pub fn update_xmp(xml: &str, fields: &InfoFields, pdf_date: &str) -> String {
     set_property(&out, "xmp:ModifyDate", Shape::Plain, &iso(pdf_date))
 }
 
-/// Writes the entries into `update` (an incremental update of `prev`): the `/Info` dictionary
-/// (the same object when it is indirect, else a new one the trailer names) and the XMP packet.
-pub fn write(update: &mut Document, prev: &Document, fields: &InfoFields) {
-    let date = pdf_date(SystemTime::now());
-    let (id, old) = info_of(prev);
-    let dict = merged(old.as_ref(), fields, &date);
-    let id = id.unwrap_or_else(|| update.new_object_id());
-    update.set_object(id, dict);
-    update.trailer.set("Info", Object::Reference(id));
+/// How much of an XMP packet is unpacked.
+pub(super) const MAX_XMP: usize = 16 << 20;
 
+/// The XMP packet of `prev` with the entries of `fields`: its object and the new stream, `None`
+/// when there is nothing to change. It is stored without any packing; how the file protects it
+/// (`Crypt`) stays.
+fn new_packet(
+    prev: &Document,
+    fields: &InfoFields,
+    date: &str,
+) -> Result<Option<(ObjectId, Stream)>, EditError> {
     let meta = prev
         .trailer
         .get(b"Root")
@@ -240,26 +243,54 @@ pub fn write(update: &mut Document, prev: &Document, fields: &InfoFields) {
         .and_then(|catalog| catalog.get(b"Metadata").ok())
         .and_then(|m| m.as_reference().ok());
     let Some(meta) = meta else {
-        return;
+        return Ok(None);
     };
     let Ok(Object::Stream(stream)) = prev.get_object(meta) else {
-        return;
+        return Ok(None);
     };
-    let bytes = stream
-        .decompressed_content()
-        .unwrap_or_else(|_| stream.content.clone());
-    let Ok(xml) = String::from_utf8(bytes) else {
-        return;
+    let lookup = |id| prev.objects.get(&id);
+    if prev.encryption_state.is_some()
+        && stream_filters::has_crypt_by_reference(&stream.dict, &lookup)
+    {
+        return Err(EditError::Unreadable(
+            "a stream names its protection by reference".into(),
+        ));
+    }
+    let bytes = match stream_filters::plain(stream, &lookup, MAX_XMP) {
+        Plain::Read(bytes) => bytes,
+        // Left as it is, as a packet that is no text.
+        Plain::Unreadable => return Ok(None),
+        // Writing the dictionary and not the packet would leave the two disagreeing.
+        Plain::TooLarge => return Err(EditError::Write("the XMP metadata is too large".into())),
     };
-    let new = update_xmp(&xml, fields, &date);
+    let Ok(xml) = std::str::from_utf8(&bytes) else {
+        return Ok(None);
+    };
+    let new = update_xmp(xml, fields, date);
     if new == xml {
-        return;
+        return Ok(None);
     }
     let mut dict = stream.dict.clone();
-    dict.remove(b"Filter");
-    dict.remove(b"DecodeParms");
     dict.remove(b"Length");
-    update.set_object(meta, Object::Stream(Stream::new(dict, new.into_bytes())));
+    stream_filters::keep_crypt_only(&mut dict, &stream.dict, &lookup);
+    Ok(Some((meta, Stream::new(dict, new.into_bytes()))))
+}
+
+/// Writes the entries into `update` (an incremental update of `prev`): the `/Info` dictionary
+/// (the same object when it is indirect, else a new one the trailer names) and the XMP packet.
+/// On an error `update` is as it was.
+pub fn write(update: &mut Document, prev: &Document, fields: &InfoFields) -> Result<(), EditError> {
+    let date = pdf_date(SystemTime::now());
+    let packet = new_packet(prev, fields, &date)?;
+    let (id, old) = info_of(prev);
+    let dict = merged(old.as_ref(), fields, &date);
+    let id = id.unwrap_or_else(|| update.new_object_id());
+    update.set_object(id, dict);
+    update.trailer.set("Info", Object::Reference(id));
+    if let Some((meta, stream)) = packet {
+        update.set_object(meta, Object::Stream(stream));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -386,7 +417,7 @@ mod tests {
             assert_eq!(read(&prev).title, expected, "shape {shape}");
             let mut update = Document::new();
             update.max_id = prev.max_id;
-            write(&mut update, &prev, &fields("Žltá kniha", "Ján"));
+            write(&mut update, &prev, &fields("Žltá kniha", "Ján")).unwrap();
             let Ok(Object::Reference(id)) = update.trailer.get(b"Info") else {
                 panic!("the update does not name /Info (shape {shape})")
             };
@@ -407,7 +438,7 @@ mod tests {
         let prev = document(2, true);
         let mut update = Document::new();
         update.max_id = prev.max_id;
-        write(&mut update, &prev, &fields("Nový", "A"));
+        write(&mut update, &prev, &fields("Nový", "A")).unwrap();
         let stream = update
             .objects
             .values()

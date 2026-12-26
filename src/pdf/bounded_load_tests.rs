@@ -327,6 +327,46 @@ fn nothing_else_in_the_program_loads_a_file_with_lopdf() {
     assert!(seen > 100, "{seen}");
 }
 
+/// The functions of lopdf that unpack a stream without a limit; their `_with_limit` forms are used
+/// instead.
+#[test]
+fn nothing_in_the_program_unpacks_a_stream_without_a_limit() {
+    let mut folders = vec![std::path::PathBuf::from("src")];
+    let mut seen = 0;
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            if path.is_dir() {
+                folders.push(path);
+            } else if name.ends_with(".rs") && !name.contains("tests") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
+                for call in [
+                    "decompressed_content(",
+                    "get_plain_content(",
+                    "get_page_content(",
+                    "get_and_decode_page_content(",
+                    // flate2's `decompress` takes its buffers, lopdf's takes nothing.
+                    ".decompress()",
+                    "Stream::decompress(",
+                    "Document::decompress(",
+                    "extract_stream(",
+                    "extract_text(",
+                    "extract_text_chunks(",
+                    "get_font_encoding(",
+                    ".decrypt(",
+                    ".decrypt_raw(",
+                ] {
+                    assert!(!code.contains(call), "{call} in {}", path.display());
+                }
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 100, "{seen}");
+}
+
 /// Measures the reading (run with `--release --ignored --nocapture`, files in `MMPDF_FILES`).
 #[test]
 #[ignore = "a measurement"]

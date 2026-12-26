@@ -135,7 +135,9 @@ pub(super) fn find(
             found.pages.push((page, count));
         }
     }
-    for (place, text) in edit::texts_of(file, password, areas)? {
+    let (texts, complete) = edit::texts_of(file, password, areas)?;
+    found.limited |= !complete;
+    for (place, text) in texts {
         let text = collapse(&text);
         if regex.is_match(&text) {
             found.places.push((place, shortened(&regex, &text)));

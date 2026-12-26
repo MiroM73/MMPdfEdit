@@ -57,6 +57,7 @@ pub mod signature_raw;
 pub mod stamp;
 pub mod stamp_ap;
 pub mod stamp_form;
+mod stream_filters;
 pub mod styles;
 pub mod text;
 pub mod textstyle;

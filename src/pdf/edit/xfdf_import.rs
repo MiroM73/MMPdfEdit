@@ -168,6 +168,13 @@ impl EditSession {
             .collect()
     }
 
+    /// Whether the document is protected but leaves a stream that names no crypt filter as it is.
+    fn streams_are_open_by_default(&self) -> bool {
+        self.doc.encryption_state.as_ref().is_some_and(|state| {
+            state.version() >= 4 && matches!(state.default_stream_filter(), b"" | b"Identity")
+        })
+    }
+
     /// Adds the comments of `items`. Text boxes whose font the session does not have get
     /// `fallback`.
     pub fn import(&mut self, items: &[Item], fallback: &str) -> (Vec<Applied>, Imported) {
@@ -222,6 +229,14 @@ impl EditSession {
     ) -> Option<Applied> {
         let slot = self.slot_at(item.page)?;
         let geometry = self.shown_geometry(slot);
+        // A form that names a protection loses the name when it is added; where streams are
+        // readable without one, it is not added.
+        if let Some(ItemData::Form(form)) = &item.data
+            && self.streams_are_open_by_default()
+            && form.names_protection()
+        {
+            return None;
+        }
         let annot = if let Some(data) = &item.data {
             data_annot(&self.doc, item, data, geometry)?
         } else {

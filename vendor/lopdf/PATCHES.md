@@ -28,6 +28,19 @@ the program. Now the values are counted before they are made.
 
 `git diff --no-index <unpacked crate>/src vendor/lopdf/src` shows all of it.
 
+## The `Crypt` filter of a stream
+
+The parameters of a stream's `Crypt` filter are read from a `/DecodeParms` dictionary or from the entry of an array at
+the place of `Crypt`; without parameters the filter is Identity (ISO 32000), in files of version 4 and later.
+
+- `src/encryption.rs`: `crypt_override`, called by `transform_object` for both directions. References are not followed
+  (the function has no document); the program does not take content from a protected file that writes `Crypt` that way
+  (`src/pdf/stream_filters.rs`).
+- Tests: `src/pdf/edit_security_tests.rs` of the program.
+
+On a new version: check how upstream reads these parameters, and that `transform_object` still treats `/Type /XRef`,
+`/Type /Metadata` and signature dictionaries as the program expects.
+
 ## Upgrading lopdf
 
 Do this for **every** new version, also a small one:

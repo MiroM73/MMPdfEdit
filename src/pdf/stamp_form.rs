@@ -7,6 +7,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use crate::pdf::stream_filters;
+
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 /// How deep the objects of a form are nested.
@@ -246,6 +248,13 @@ impl<'a> Take<'a> {
         ctx: Ctx,
         depth: usize,
     ) -> Result<Node, Stop> {
+        // The content of a protected file may be read wrong then, as for imported pages.
+        let lookup = |id| self.doc.objects.get(&id);
+        if self.doc.encryption_state.is_some()
+            && stream_filters::has_crypt_by_reference(&stream.dict, &lookup)
+        {
+            return Err(Stop);
+        }
         let kind = match ctx {
             Ctx::Form => Kind::Form,
             Ctx::Image => Kind::Image,
@@ -481,6 +490,21 @@ impl StampForm {
         self.cost
     }
 
+    /// Whether a stream of the form names a crypt filter of the file it was taken from.
+    pub fn names_protection(&self) -> bool {
+        streams_of(&Node::Stream(self.dict.clone(), self.data.clone()))
+            .into_iter()
+            .any(|dict| {
+                let entries: Dict = [&b"Filter"[..], b"DecodeParms"]
+                    .into_iter()
+                    .filter_map(|key| Some((key.to_vec(), dict.get(key)?.clone())))
+                    .collect();
+                // These hold no streams, so nothing is added to the document.
+                let entries = dictionary(&entries, &mut Document::new(), &mut Vec::new());
+                stream_filters::names_protection(&entries)
+            })
+    }
+
     /// Adds the form and what it uses to `doc`; a stream used twice is written once.
     pub fn add_to(&self, doc: &mut Document) -> ObjectId {
         let mut seen = Vec::new();
@@ -491,6 +515,24 @@ impl StampForm {
             _ => unreachable!("a stream is an object of its own"),
         }
     }
+}
+
+/// The dictionaries of `node` and of the streams below it that are streams.
+fn streams_of(node: &Node) -> Vec<&Dict> {
+    let mut found = Vec::new();
+    let mut queue = vec![node];
+    while let Some(node) = queue.pop() {
+        match node {
+            Node::Plain(_) => {}
+            Node::Array(items) => queue.extend(items),
+            Node::Dict(dict) => queue.extend(dict.values()),
+            Node::Stream(dict, _) => {
+                found.push(dict);
+                queue.extend(dict.values());
+            }
+        }
+    }
+    found
 }
 
 fn cost_of(node: &Node) -> usize {
@@ -518,6 +560,8 @@ fn put<'n>(node: &'n Node, doc: &mut Document, seen: &mut Seen<'n>) -> Object {
                 return Object::Reference(id);
             }
             let mut stream = Stream::new(dictionary(dict, doc, seen), data.to_vec());
+            // The protection of the file it comes from is not that of `doc`.
+            stream_filters::detach_dict(&mut stream.dict);
             // As stored: it has its own filter.
             stream.allows_compression = false;
             let id = doc.add_object(stream);

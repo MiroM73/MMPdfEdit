@@ -323,7 +323,7 @@ impl EditSession {
             update.set_object(self.pages[slot].id, dict);
         }
         if info_changed {
-            info::write(&mut update, &self.doc, &self.info);
+            info::write(&mut update, &self.doc, &self.info)?;
         }
 
         // A stream of the file is named by an update, never repeated: its data is not here.

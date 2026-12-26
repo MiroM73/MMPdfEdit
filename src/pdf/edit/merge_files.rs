@@ -10,6 +10,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use super::info::{decode_text, encode_text};
 use crate::pdf::edit_parse as parse;
+use crate::pdf::stream_filters;
 
 /// How deep the name tree may be, how many nodes it may have and how many attachments one source
 /// may bring.
@@ -141,9 +142,12 @@ fn attachment(doc: &Document, key: &[u8], value: &Object) -> Option<Attachment> 
             dict.set("Params", clean);
         }
     }
+    // How the source protects the data says nothing about the new file.
+    let mut entries = stream.dict.clone();
+    let lookup = |id| doc.objects.get(&id);
+    stream_filters::detach_from(&mut entries, &stream.dict, &lookup);
     for name in ["Filter", "DecodeParms"] {
-        if let Some(value) = stream
-            .dict
+        if let Some(value) = entries
             .get(name.as_bytes())
             .ok()
             .and_then(|v| plain(doc, v, 0))

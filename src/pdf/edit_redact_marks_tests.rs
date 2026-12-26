@@ -300,6 +300,7 @@ fn the_texts_outside_of_the_pages() {
     let file = repeated("", "Novák");
     let places: Vec<Place> = texts_of(&file, None, &Areas::new())
         .unwrap()
+        .0
         .into_iter()
         .filter(|(_, text)| text.contains("Novák"))
         .map(|(place, _)| place)
@@ -320,7 +321,8 @@ fn the_texts_outside_of_the_pages() {
         x1: 400.0,
         y1: 500.0,
     };
-    let left = texts_of(&file, None, &Areas::from([(0, vec![all])])).unwrap();
+    let (left, complete) = texts_of(&file, None, &Areas::from([(0, vec![all])])).unwrap();
+    assert!(complete);
     let on_page = |p: &Place| matches!(p, Place::Comment | Place::Field);
     assert!(!left.iter().any(|(p, _)| on_page(p)), "{left:?}");
 }

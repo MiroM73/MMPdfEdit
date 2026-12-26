@@ -8,12 +8,14 @@ use std::collections::{BTreeMap, HashSet};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 
 use super::clean::write_document;
+use super::info::MAX_XMP;
 use super::info::decode_text;
 use super::redact::Areas;
 use super::security::Security;
 use super::{EditError, read_document};
 use crate::pdf::annot::{PageGeometry, UserRect};
 use crate::pdf::edit_parse::{self as parse, get, numbers, resolve};
+use crate::pdf::stream_filters::{self, Plain};
 
 /// The most bookmarks that are read (a damaged outline may be a circle).
 const MAX_BOOKMARKS: usize = 100_000;
@@ -196,12 +198,13 @@ fn string(doc: &Document, dict: &Dictionary, key: &[u8]) -> Option<String> {
 }
 
 /// The texts of a file that are not on its pages. Left out are the comments and fields in the
-/// `areas`, which go with them.
+/// `areas`, which go with them. The flag is `false` when a part of the file could not be read, so
+/// the list may lack texts.
 pub fn texts_of(
     bytes: &[u8],
     password: Option<&str>,
     areas: &Areas,
-) -> Result<Vec<(Place, String)>, EditError> {
+) -> Result<(Vec<(Place, String)>, bool), EditError> {
     let (doc, _) = read_document(bytes, password)?;
     let mut texts = Vec::new();
     bookmarks(&doc, &mut texts);
@@ -210,14 +213,17 @@ pub fn texts_of(
             texts.extend(string(&doc, info, key).map(|text| (Place::Property, text)));
         }
     }
-    let packet = catalog(&doc)
-        .and_then(|c| get(&doc, c, b"Metadata")?.as_stream().ok())
-        .and_then(|s| s.get_plain_content().ok());
-    if let Some(packet) = packet {
-        texts.push((
-            Place::Property,
-            plain_xml(&String::from_utf8_lossy(&packet)),
-        ));
+    let mut complete = true;
+    let packet = catalog(&doc).and_then(|c| get(&doc, c, b"Metadata")?.as_stream().ok());
+    if let Some(stream) = packet {
+        let lookup = |id| doc.objects.get(&id);
+        match stream_filters::plain(stream, &lookup, MAX_XMP) {
+            Plain::Read(packet) => texts.push((
+                Place::Property,
+                plain_xml(&String::from_utf8_lossy(&packet)),
+            )),
+            Plain::TooLarge | Plain::Unreadable => complete = false,
+        }
     }
     let mut gone = HashSet::new();
     for (number, id) in doc.get_pages().into_values().enumerate() {
@@ -255,7 +261,7 @@ pub fn texts_of(
     }
     texts.sort();
     texts.dedup();
-    Ok(texts)
+    Ok((texts, complete))
 }
 
 pub fn overlap(a: &UserRect, b: &UserRect) -> bool {

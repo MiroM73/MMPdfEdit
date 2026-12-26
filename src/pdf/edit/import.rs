@@ -17,6 +17,7 @@ use super::pages::inherited_raw;
 use super::{EditError, read_document};
 use crate::pdf::annot::{PageGeometry, Rotation, UserRect};
 use crate::pdf::edit_parse as parse;
+use crate::pdf::stream_filters;
 
 /// What of a page's own dictionary ties it to the file it is in.
 pub(super) const PAGE_ONLY_HERE: [&[u8]; 6] = [
@@ -106,6 +107,9 @@ impl ImportSet {
     /// the comments*, #103): page `k` of the set gets those of the page `pages[k]` of `from`
     /// (`None`: nothing), after the ones it brings itself. Their positions on the paper stay. Links
     /// and form fields are not comments of the old page and are not taken (as in [`Source::take`]).
+    ///
+    /// `from` is the document that gets the pages, so its streams keep what they say about their
+    /// protection.
     pub fn adopt_annotations(&mut self, from: &Source, pages: &[Option<usize>]) {
         let doc = &from.doc;
         let ids: Vec<ObjectId> = doc.get_pages().into_values().collect();
@@ -169,6 +173,11 @@ pub struct Source {
 impl Source {
     pub fn open(bytes: &[u8], password: Option<&str>) -> Result<Self, EditError> {
         let (doc, _) = read_document(bytes, password)?;
+        if doc.encryption_state.is_some() && stream_filters::any_crypt_by_reference(&doc.objects) {
+            return Err(EditError::Unreadable(
+                "a stream names its protection by reference".into(),
+            ));
+        }
         let mut owner = false;
         // lopdf opens a file that has only restrictions with the empty password and ignores the
         // one given, so the owner password is checked here (#166).
@@ -268,6 +277,8 @@ impl Source {
             layers = merge_layers::read(doc, &copy);
         }
         strip_structure_keys(&mut copy.objects);
+        // The protection of this file is not that of the document that gets the pages.
+        stream_filters::detach(&mut copy.objects);
         let set = ImportSet {
             size: copy.next - 1,
             objects: copy.objects,

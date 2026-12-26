@@ -896,21 +896,7 @@ fn transform_object(
     let override_crypt_filter = obj
         .as_stream()
         .ok()
-        .filter(|stream| {
-            stream
-                .filters()
-                .map(|filters| filters.contains(&&b"Crypt"[..]))
-                .unwrap_or(false)
-        })
-        .and_then(|stream| stream.dict.get(b"DecodeParms").ok())
-        .and_then(|object| object.as_dict().ok())
-        .map(|dict| {
-            dict.get(b"Name")
-                .and_then(|object| object.as_name())
-                .ok()
-                .and_then(|name| state.crypt_filters.get(name).cloned())
-                .unwrap_or(Arc::new(IdentityCryptFilter))
-        });
+        .and_then(|stream| crypt_override(state, &stream.dict));
 
     match obj {
         Object::Array(objects) => transform_all(state, obj_id, objects.iter_mut(), direction),
@@ -932,6 +918,42 @@ fn transform_object(
         }
         // Encryption is not applied to other object types such as integers and boolean values.
         _ => Ok(()),
+    }
+}
+
+/// The crypt filter the `Crypt` filter of a stream names, `None` for the default of the document.
+///
+/// Patched (see PATCHES.md): the parameters are those at the place of `Crypt`, also when
+/// `/DecodeParms` is an array, and missing parameters mean Identity. References are not followed.
+fn crypt_override(state: &EncryptionState, dict: &Dictionary) -> Option<Arc<dyn CryptFilter>> {
+    let is_crypt = |object: &Object| object.as_name().is_ok_and(|name| name == b"Crypt");
+    let position = match dict.get(b"Filter").ok()? {
+        Object::Array(items) => items.iter().position(is_crypt)?,
+        other if is_crypt(other) => 0,
+        _ => return None,
+    };
+    // Crypt filters exist from version 4 on.
+    let identity = || -> Option<Arc<dyn CryptFilter>> {
+        (state.version >= 4).then(|| Arc::new(IdentityCryptFilter) as _)
+    };
+    let params = match dict.get(b"DecodeParms") {
+        Err(_) | Ok(Object::Null) => return identity(),
+        Ok(Object::Dictionary(params)) => params,
+        Ok(Object::Array(items)) => match items.get(position) {
+            None | Some(Object::Null) => return identity(),
+            Some(Object::Dictionary(params)) => params,
+            Some(_) => return None,
+        },
+        Ok(_) => return None,
+    };
+    match params.get(b"Name") {
+        Ok(Object::Reference(_)) => None,
+        name => Some(
+            name.and_then(Object::as_name)
+                .ok()
+                .and_then(|name| state.crypt_filters.get(name).cloned())
+                .unwrap_or(Arc::new(IdentityCryptFilter)),
+        ),
     }
 }
 

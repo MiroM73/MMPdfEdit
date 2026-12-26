@@ -690,3 +690,31 @@ fn an_attachment_is_named_by_its_file_and_not_by_the_key_of_the_tree() {
     names.sort();
     assert_eq!(names, ["a (2).txt", "a.txt", "b.txt"]);
 }
+
+#[test]
+fn an_attachment_with_a_filter_of_its_own_is_carried_with_the_others() {
+    let data = b"the data of an attachment ".repeat(20);
+    let mut doc = document(1, 0);
+    attach(&mut doc, &[("a.txt", b"")], false);
+    for object in doc.objects.values_mut() {
+        if let Object::Stream(stream) = object
+            && stream.dict.has_type(b"EmbeddedFile")
+        {
+            let mut packed = Stream::new(Dictionary::new(), data.clone());
+            packed.compress().unwrap();
+            stream.set_content(packed.content);
+            let filters = ["Crypt", "FlateDecode"].map(|n| Object::Name(n.into()));
+            stream.dict.set("Filter", filters.to_vec());
+        }
+    }
+    let out = merged_all(&[&saved(doc)]);
+    let stored = attachments_of(&out).remove(0).3;
+    let carried = load(&out);
+    let stream = carried
+        .objects
+        .values()
+        .find_map(|o| o.as_stream().ok().filter(|s| s.content == stored))
+        .unwrap();
+    assert_eq!(stream.filters().unwrap(), vec![&b"FlateDecode"[..]]);
+    assert_eq!(stream.decompressed_content().unwrap(), data);
+}

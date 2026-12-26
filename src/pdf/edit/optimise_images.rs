@@ -3,6 +3,7 @@
 //! annotation, a pattern, a Type 3 font or a soft mask uses is left alone, and so is everything
 //! that is not decoded exactly. A new picture is taken only when it is clearly smaller.
 
+use crate::pdf::stream_filters::{self, Plain};
 use std::collections::{HashMap, HashSet};
 use std::io::Write as _;
 use std::sync::atomic::Ordering;
@@ -27,6 +28,9 @@ const MAX_SAMPLES: usize = 300_000_000;
 const MAX_DEPTH: usize = 16;
 /// How many forms one page may draw (forms that draw each other many times multiply).
 const MAX_FORMS: usize = 10_000;
+/// How much unpacked content of a page is held at a time: its own and that of the forms it is
+/// inside of.
+const MAX_CONTENT: usize = 64 << 20;
 /// A picture is made smaller only when it has this much more than the dpi asked for.
 const SLACK: f64 = 1.2;
 
@@ -53,8 +57,15 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    /// `false`: the content cannot be read.
-    fn content(&mut self, data: &[u8], resources: &Dictionary, ctm: Matrix, depth: usize) -> bool {
+    /// `false`: the content cannot be read. `left`: how much more content may be unpacked.
+    fn content(
+        &mut self,
+        data: &[u8],
+        resources: &Dictionary,
+        ctm: Matrix,
+        depth: usize,
+        left: usize,
+    ) -> bool {
         let Ok(content) = Content::decode(data) else {
             return false;
         };
@@ -109,11 +120,14 @@ impl Walk<'_> {
                             let own = get(doc, &stream.dict, b"Resources")
                                 .and_then(|o| o.as_dict().ok())
                                 .unwrap_or(resources);
-                            match stream.get_plain_content() {
-                                Ok(data) => {
-                                    all &= self.content(&data, own, concat(matrix, ctm), depth + 1);
+                            let lookup = |id| doc.objects.get(&id);
+                            match stream_filters::plain(stream, &lookup, left) {
+                                Plain::Read(data) => {
+                                    let left = left.saturating_sub(data.len());
+                                    let ctm = concat(matrix, ctm);
+                                    all &= self.content(&data, own, ctm, depth + 1, left);
                                 }
-                                Err(_) => all = false,
+                                Plain::TooLarge | Plain::Unreadable => all = false,
                             }
                         }
                         _ => {}
@@ -178,6 +192,25 @@ fn pinned(doc: &Document) -> HashSet<ObjectId> {
     seen
 }
 
+/// The content of a page, unpacked; `None` when a part of it cannot be, or it is over `limit`.
+/// (lopdf's own would hand out a stream it cannot unpack as it is packed.)
+fn page_content(doc: &Document, page: ObjectId, limit: usize) -> Option<Vec<u8>> {
+    let lookup = |id| doc.objects.get(&id);
+    let mut content = Vec::new();
+    for id in doc.get_page_contents(page) {
+        let Ok(Object::Stream(stream)) = doc.get_object(id) else {
+            continue;
+        };
+        let left = limit.checked_sub(content.len())?;
+        let Plain::Read(data) = stream_filters::plain(stream, &lookup, left) else {
+            return None;
+        };
+        content.extend_from_slice(&data);
+        content.push(b'\n');
+    }
+    Some(content)
+}
+
 /// The pictures pages draw and how large.
 fn placed(doc: &Document) -> Sizes {
     let mut walk = Walk {
@@ -201,8 +234,10 @@ fn placed(doc: &Document) -> Sizes {
             .and_then(|o| number(doc, o))
             .map_or(1.0, |u| f64::from(u).max(1.0));
         walk.forms = 0;
-        let data = doc.get_page_content(page);
-        let read = walk.content(&data, resources_dict, [1.0, 0.0, 0.0, 1.0], 0);
+        let read = page_content(doc, page, MAX_CONTENT).is_some_and(|data| {
+            let left = MAX_CONTENT.saturating_sub(data.len());
+            walk.content(&data, resources_dict, [1.0, 0.0, 0.0, 1.0], 0, left)
+        });
         // What the rest of the page draws is not known: nothing of it is made smaller.
         if !read && let Some(resources) = &resources {
             reach(doc, resources, &mut unread);

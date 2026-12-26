@@ -11,11 +11,13 @@ use std::collections::{HashMap, HashSet};
 use lopdf::xref::XrefType;
 use lopdf::{Dictionary, Document, Object, ObjectId, SaveOptions};
 
+use super::info::MAX_XMP;
 use super::ocrlayer::{Layers, add_text_layer};
 use super::pages::{inherited_raw, tree_root};
 use super::security::{Security, authorise, target_state};
 use super::{EditError, read_document};
 use crate::pdf::appearance::Font;
+use crate::pdf::stream_filters::{self, Plain};
 
 /// What of an array holds elements that are *removed* when they name something that is gone (a list
 /// of things); any other array keeps its place and gets a null (a destination `[page /Fit]`, the
@@ -221,9 +223,22 @@ fn write_flattened(
     doc.trailer.remove(b"Prev");
     doc.trailer.remove(b"XRefStm");
     doc.prune_objects();
+    if doc.encryption_state.is_some() && stream_filters::any_crypt_by_reference(&doc.objects) {
+        return Err(EditError::Unreadable(
+            "a stream names its protection by reference".into(),
+        ));
+    }
+    if matches!(security, Security::Change(_)) {
+        // Another protection: what the streams say about the old one does not hold for it.
+        stream_filters::detach(&mut doc.objects);
+        doc.prune_objects();
+    }
+    let encrypted = target_state(security, doc.encryption_state.as_ref())?;
+    if encrypted.is_some() {
+        trailer_to_objects(&mut doc);
+    }
     doc.renumber_objects();
 
-    let encrypted = target_state(security, doc.encryption_state.as_ref())?;
     // PDF/A-1 is PDF 1.4: no cross-reference streams (ISO 19005-1, 6.1.4), so no object streams.
     let pdfa1 = declares_pdfa1(&doc);
     if pdfa1 {
@@ -263,6 +278,48 @@ fn write_flattened(
     Ok(out)
 }
 
+/// Encryption covers the objects, not the trailer: `/Info` and every other entry that holds
+/// strings becomes an object of its own.
+fn trailer_to_objects(doc: &mut Document) {
+    // `/ID` is never encrypted; the others are what a file says about itself and its table.
+    const STAYS: [&[u8]; 9] = [
+        b"ID",
+        b"Encrypt",
+        b"Type",
+        b"W",
+        b"Index",
+        b"Filter",
+        b"DecodeParms",
+        b"Size",
+        b"Length",
+    ];
+    let moved: Vec<Vec<u8>> = doc
+        .trailer
+        .iter()
+        .filter(|(key, value)| {
+            let info = key.as_slice() == b"Info" && matches!(value, Object::Dictionary(_));
+            !STAYS.contains(&key.as_slice()) && (info || holds_strings(value))
+        })
+        .map(|(key, _)| key.clone())
+        .collect();
+    for key in moved {
+        if let Some(value) = doc.trailer.remove(&key) {
+            let id = doc.add_object(value);
+            doc.trailer.set(key, id);
+        }
+    }
+}
+
+/// Whether there is a string written in `object` itself.
+fn holds_strings(object: &Object) -> bool {
+    match object {
+        Object::String(..) => true,
+        Object::Array(items) => items.iter().any(holds_strings),
+        Object::Dictionary(dict) => dict.iter().any(|(_, value)| holds_strings(value)),
+        _ => false,
+    }
+}
+
 /// Whether the XMP packet of the catalog says the file is PDF/A part 1 (`pdfaid:part`, written
 /// as an element or as an attribute).
 fn declares_pdfa1(doc: &Document) -> bool {
@@ -275,9 +332,13 @@ fn declares_pdfa1(doc: &Document) -> bool {
     else {
         return false;
     };
-    let mut bytes = stream
-        .decompressed_content()
-        .unwrap_or_else(|_| stream.content.clone());
+    // A packet too large to look at counts as PDF/A-1: a classic table is valid in any file.
+    let lookup = |id| doc.objects.get(&id);
+    let mut bytes = match stream_filters::plain(stream, &lookup, MAX_XMP) {
+        Plain::Read(bytes) => bytes.into_owned(),
+        Plain::Unreadable if stream.content.len() <= MAX_XMP => stream.content.clone(),
+        Plain::Unreadable | Plain::TooLarge => return true,
+    };
     // The packet may be UTF-16 or UTF-32: what is looked for is ASCII, so the zero bytes go.
     bytes.retain(|&b| b != 0);
     let xml = String::from_utf8_lossy(&bytes);
