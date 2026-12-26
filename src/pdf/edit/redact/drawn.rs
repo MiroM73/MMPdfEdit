@@ -82,7 +82,11 @@ impl<M: FnMut(ObjectId) -> bool> Scan<'_, M> {
             let mut content = Some(Vec::new());
             for id in streams {
                 if let Ok(stream) = doc.get_object(id).and_then(Object::as_stream) {
-                    let part = decoded(doc, stream, MAX_CONTENT);
+                    // The limit is for all of them together.
+                    let left = content
+                        .as_ref()
+                        .map_or(0, |all| MAX_CONTENT.saturating_sub(all.len()));
+                    let part = decoded(doc, stream, left);
                     content = content.zip(part).map(|(mut all, part)| {
                         all.extend(part);
                         all.push(b'\n');

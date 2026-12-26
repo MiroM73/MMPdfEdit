@@ -6,6 +6,7 @@ use super::callout::Callout;
 use super::redactmark::RedactMark;
 use super::stamp::{Stamp, StampLook};
 use super::stamp_ap;
+use lopdf::content::{Content, Operation};
 use lopdf::{Dictionary, Document, Object};
 
 use crate::pdf::annot::{
@@ -759,3 +760,17 @@ mod tests {
         assert_eq!(view(90, specification), TextDir::Right);
     }
 }
+
+/// The most values (numbers, names, items of lists) the operands of one operator may make. Real contents
+/// stay far below.
+pub(super) const MAX_OPERATION_VALUES: usize = 500_000;
+
+/// The operators of a content one after the other, so they are not all held at once. An error where
+/// `Content::decode` of lopdf fails, and at an operator with too many operands.
+pub(super) fn operations(data: &[u8]) -> impl Iterator<Item = lopdf::Result<Operation>> + '_ {
+    Content::decode_iter_limited(data, MAX_OPERATION_VALUES)
+}
+
+#[cfg(test)]
+#[path = "edit_parse_tests.rs"]
+mod operations_tests;

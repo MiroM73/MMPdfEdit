@@ -843,6 +843,8 @@ pub fn content(input: ParserInput) -> Option<Content<Vec<Operation>>> {
 /// `content` fails, so the operations of a large stream need not all be held at once.
 pub struct ContentOperations<'a> {
     input: ParserInput<'a>,
+    /// MM PdfEdit patch: the most values the operands of one operation may make.
+    max_values: Option<usize>,
     started: bool,
     finished: bool,
 }
@@ -851,9 +853,15 @@ impl<'a> ContentOperations<'a> {
     pub(crate) fn new(input: ParserInput<'a>) -> Self {
         ContentOperations {
             input,
+            max_values: None,
             started: false,
             finished: false,
         }
+    }
+
+    pub(crate) fn limit_values(mut self, max_values: usize) -> Self {
+        self.max_values = Some(max_values);
+        self
     }
 
     fn fail(&mut self) -> Option<crate::Result<Operation>> {
@@ -875,6 +883,12 @@ impl Iterator for ContentOperations<'_> {
                 Ok((input, ())) => self.input = input,
                 Err(_) => return self.fail(),
             }
+        }
+        // Looked at before anything is made of them.
+        if let Some(max) = self.max_values
+            && !crate::value_budget::operands_fit(self.input, max)
+        {
+            return self.fail();
         }
         let len = self.input.len();
         match operation(self.input) {

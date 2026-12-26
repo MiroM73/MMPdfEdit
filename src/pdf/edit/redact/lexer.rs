@@ -19,6 +19,9 @@ const MAX_WORD: usize = 250;
 const MAX_DEPTH: usize = 32;
 /// More operands than any operator has (`scn` takes up to 33 with a pattern name).
 const MAX_OPERANDS: usize = 64;
+/// The most values the operands of one operator may make, items of lists and dictionaries counted
+/// (as `edit_parse::MAX_OPERATION_VALUES`).
+const MAX_VALUES: usize = crate::pdf::edit_parse::MAX_OPERATION_VALUES;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
@@ -191,6 +194,8 @@ pub struct Lexer<'a> {
     bytes: &'a [u8],
     at: usize,
     comment: bool,
+    /// The values read since the last operator began.
+    values: usize,
 }
 
 impl<'a> Lexer<'a> {
@@ -199,6 +204,7 @@ impl<'a> Lexer<'a> {
             bytes,
             at: 0,
             comment: false,
+            values: 0,
         }
     }
 
@@ -224,6 +230,7 @@ impl<'a> Lexer<'a> {
     /// The next operator; `None` at the end. Operands that no operator follows are dropped.
     pub fn next_op(&mut self) -> Result<Option<Op>, Bad> {
         let mut operands = Vec::new();
+        self.values = 0;
         self.skip_space();
         self.comment = false;
         let start = self.at;
@@ -295,9 +302,24 @@ impl<'a> Lexer<'a> {
                 return Ok(Token::DictEnd);
             }
             b if is_delimiter(b) => return Err(Bad),
-            _ => return self.word(),
+            _ => {
+                let token = self.word()?;
+                if matches!(token, Token::Value(_)) {
+                    self.count()?;
+                }
+                return Ok(token);
+            }
         };
+        self.count()?;
         Ok(Token::Value(value))
+    }
+
+    fn count(&mut self) -> Result<(), Bad> {
+        self.values += 1;
+        if self.values > MAX_VALUES {
+            return Err(Bad);
+        }
+        Ok(())
     }
 
     fn word(&mut self) -> Result<Token, Bad> {

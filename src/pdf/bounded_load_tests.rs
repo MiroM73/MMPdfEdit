@@ -1,5 +1,8 @@
 //! Files whose object streams hold too many values (#240), and ordinary ones that are read as lopdf reads them.
 
+use std::collections::HashSet;
+use std::path::PathBuf;
+
 use lopdf::{Dictionary, Object, Permissions, Stream};
 
 use super::*;
@@ -296,75 +299,205 @@ fn a_repair_is_counted_too() {
     refused(&data);
 }
 
+/// Whether `file` is declared as a test module: with `#[cfg(test)]`, or by a file that is one.
+fn test_files(sources: &[(PathBuf, String)]) -> HashSet<String> {
+    let mut found = HashSet::new();
+    loop {
+        let before = found.len();
+        for (path, text) in sources {
+            let in_test = found.contains(&file_name(path));
+            let (mut attributes, mut named) = (false, None);
+            for line in text.lines().map(str::trim) {
+                if line.starts_with("#[") {
+                    attributes |=
+                        line.starts_with("#[cfg(test)") || line.starts_with("#[cfg(all(test");
+                    if let Some(rest) = line.strip_prefix("#[path = \"") {
+                        named = rest.strip_suffix("\"]").map(str::to_owned);
+                    }
+                    continue;
+                }
+                let module = line.strip_suffix(';').and_then(|line| {
+                    let (before, module) = line.rsplit_once("mod ")?;
+                    (before.is_empty() || before.starts_with("pub")).then_some(module)
+                });
+                if let Some(module) = module
+                    && (attributes || in_test)
+                {
+                    let file = named.take().unwrap_or_else(|| format!("{module}.rs"));
+                    let file = file.rsplit('/').next().unwrap_or_default();
+                    // Only a name that says so: a file that is also used elsewhere stays checked.
+                    if file.contains("tests") {
+                        found.insert(file.to_owned());
+                    }
+                }
+                (attributes, named) = (false, None);
+            }
+        }
+        if found.len() == before {
+            return found;
+        }
+    }
+}
+
+fn file_name(path: &std::path::Path) -> String {
+    path.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+/// The sources of the program without its tests: test modules in files and the `mod tests` blocks.
+fn program_sources() -> Vec<(PathBuf, String)> {
+    let mut folders = vec![PathBuf::from("src")];
+    let mut sources = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                sources.push((path, text.replace("\r\n", "\n")));
+            }
+        }
+    }
+    let tests = test_files(&sources);
+    sources.retain(|(path, _)| !tests.contains(&file_name(path)));
+    for (_, text) in &mut sources {
+        *text = program_code(text);
+    }
+    assert!(sources.len() > 100, "{}", sources.len());
+    sources
+}
+
+/// `text` without the blocks of `mod tests { … }` and without comment lines.
+fn program_code(text: &str) -> String {
+    let mut rest = text;
+    let mut code = String::new();
+    while let Some((before, block)) = rest.split_once("#[cfg(test)]\nmod tests {") {
+        code += before;
+        // (rustfmt puts the closing brace of the block at the start of its line.)
+        rest = block.split_once("\n}").map_or("", |(_, after)| after);
+    }
+    code += rest;
+    let lines = code
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"));
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// The first of `names` that `code` uses. A name is a whole word: `get_plain_content` is not found in
+/// `get_plain_content_with_limit`. One that ends with `*` may go on.
+fn used<'a>(code: &str, names: &[&'a str]) -> Option<&'a str> {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    names.iter().copied().find(|name| {
+        let (name, open) = match name.strip_suffix('*') {
+            Some(name) => (name, true),
+            None => (*name, false),
+        };
+        code.match_indices(name).any(|(at, _)| {
+            let starts = !word(name.chars().next()) || !word(code[..at].chars().next_back());
+            let after = code[at + name.len()..].chars().next();
+            let ends = open || !word(name.chars().next_back()) || !word(after);
+            starts && ends
+        })
+    })
+}
+
+/// Loading a file; only this module may do it, with its limit.
+const LOADING: &[&str] = &[
+    "Document::load*",
+    "IncrementalDocument::load*",
+    "ObjectStream::new*",
+    ".decrypt",
+    ".decrypt_raw",
+];
+
+/// What of lopdf unpacks or reads something without a limit; the forms with one are used instead.
+const UNLIMITED: &[&str] = &[
+    "decompressed_content",
+    "get_plain_content",
+    "get_page_content",
+    "get_and_decode_page_content",
+    // flate2's `decompress` takes its buffers, lopdf's takes nothing.
+    ".decompress()",
+    "Stream::decompress",
+    "Document::decompress",
+    "extract_stream",
+    "extract_text",
+    "extract_text_chunks",
+    "get_font_encoding",
+    "replace_text",
+    "replace_partial_text",
+    "ObjectStream::new",
+    "decode_xref_stream",
+    "Content::decode",
+    "Content::decode_iter",
+    "Content::decode_strict",
+    "decode_content",
+    "content_strict",
+    "Document::decrypt",
+    ".decrypt",
+    ".decrypt_raw",
+];
+
 /// lopdf has no limit unless it is given one, so only this module may load a file with it.
 #[test]
 fn nothing_else_in_the_program_loads_a_file_with_lopdf() {
-    let mut folders = vec![std::path::PathBuf::from("src")];
-    let mut seen = 0;
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            if path.is_dir() {
-                folders.push(path);
-            } else if name.ends_with(".rs") && !name.contains("tests") && name != "bounded_load.rs"
-            {
-                let text = std::fs::read_to_string(&path).unwrap();
-                let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
-                for call in [
-                    "Document::load",
-                    "IncrementalDocument::load",
-                    "ObjectStream::new",
-                    ".decrypt(",
-                    ".decrypt_raw(",
-                ] {
-                    assert!(!code.contains(call), "{call} in {}", path.display());
-                }
-                seen += 1;
-            }
+    for (path, code) in program_sources() {
+        if file_name(&path) != "bounded_load.rs" {
+            assert_eq!(used(&code, LOADING), None, "{}", path.display());
         }
     }
-    assert!(seen > 100, "{seen}");
 }
 
-/// The functions of lopdf that unpack a stream without a limit; their `_with_limit` forms are used
-/// instead.
 #[test]
 fn nothing_in_the_program_unpacks_a_stream_without_a_limit() {
-    let mut folders = vec![std::path::PathBuf::from("src")];
-    let mut seen = 0;
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(folder).unwrap() {
-            let path = entry.unwrap().path();
-            let name = path.file_name().unwrap().to_string_lossy().into_owned();
-            if path.is_dir() {
-                folders.push(path);
-            } else if name.ends_with(".rs") && !name.contains("tests") {
-                let text = std::fs::read_to_string(&path).unwrap();
-                let code = text.split("#[cfg(test)]\nmod tests {").next().unwrap();
-                for call in [
-                    "decompressed_content(",
-                    "get_plain_content(",
-                    "get_page_content(",
-                    "get_and_decode_page_content(",
-                    // flate2's `decompress` takes its buffers, lopdf's takes nothing.
-                    ".decompress()",
-                    "Stream::decompress(",
-                    "Document::decompress(",
-                    "extract_stream(",
-                    "extract_text(",
-                    "extract_text_chunks(",
-                    "get_font_encoding(",
-                    ".decrypt(",
-                    ".decrypt_raw(",
-                ] {
-                    assert!(!code.contains(call), "{call} in {}", path.display());
-                }
-                seen += 1;
-            }
-        }
+    for (path, code) in program_sources() {
+        assert_eq!(used(&code, UNLIMITED), None, "{}", path.display());
     }
-    assert!(seen > 100, "{seen}");
+}
+
+/// The two checks above find what they are meant to.
+#[test]
+fn the_check_of_the_sources_finds_what_it_should() {
+    let found = |code: &str| used(&program_code(code), UNLIMITED);
+    for code in [
+        "stream.get_plain_content()",
+        ".and_then(Stream::get_plain_content)",
+        "map(lopdf::Stream::decompressed_content);",
+        "doc.replace_text(1, a, b, None)",
+        "doc.replace_partial_text(1, a, b, None)",
+        "ObjectStream::new(&stream)",
+        "lopdf::xref::decode_xref_stream(stream)",
+        "Content::decode(&data)",
+        "#[cfg(test)]\nmod tests {\n    fn a() {}\n}\nfn b(s: &Stream) { s.decompress(); }",
+    ] {
+        assert!(found(code).is_some(), "{code}");
+    }
+    for code in [
+        "stream.get_plain_content_with_limit(MAX)",
+        "doc.get_page_content_with_limit(id, MAX)",
+        "ObjectStream::new_with_limit(&stream, Some(MAX))",
+        "decode_xref_stream_with_limit(stream, Some(MAX))",
+        "Content::decode_iter_limited(data, MAX)",
+        "// get_plain_content() is not used",
+        "decompress.decompress(input, &mut out, FlushDecompress::None)",
+        "#[cfg(test)]\nmod tests {\n    fn a(s: &Stream) {\n        s.get_plain_content();\n    }\n}\n",
+    ] {
+        assert_eq!(found(code), None, "{code}");
+    }
+    let load = |code: &str| used(code, LOADING);
+    assert!(load("Document::load_mem(&bytes)").is_some());
+    assert_eq!(load("PdfDocument::load(bytes)"), None);
+    let file = |name: &str, text: &str| (PathBuf::from(name), text.to_owned());
+    let tests = test_files(&[
+        file(
+            "a.rs",
+            "#[cfg(test)]\n#[path = \"a_tests.rs\"]\nmod tests;\nmod tests_of_users;",
+        ),
+        file("a_tests.rs", "#[path = \"b_tests.rs\"]\nmod more;"),
+    ]);
+    let mut tests: Vec<_> = tests.into_iter().collect();
+    tests.sort();
+    assert_eq!(tests, ["a_tests.rs", "b_tests.rs"]);
 }
 
 /// Measures the reading (run with `--release --ignored --nocapture`, files in `MMPDF_FILES`).

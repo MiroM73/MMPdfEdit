@@ -29,6 +29,12 @@ impl Content<Vec<Operation>> {
         parser::ContentOperations::new(data)
     }
 
+    /// [`Content::decode_iter`], with an error at an operation whose operands would make more than
+    /// about `max_values` values (MM PdfEdit patch).
+    pub fn decode_iter_limited(data: &[u8], max_values: usize) -> parser::ContentOperations<'_> {
+        parser::ContentOperations::new(data).limit_values(max_values)
+    }
+
     /// Strict decode content operations.
     pub fn decode_strict(data: &[u8]) -> Result<Self> {
         parser::content_strict(data).map_err(|e| e.into())

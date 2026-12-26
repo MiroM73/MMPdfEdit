@@ -49,7 +49,7 @@ On a new version: check how upstream reads these parameters, and that `transform
   - `length_object`: of an object with an offset only the header and a number are read, not a dictionary or a stream,
   - `object_stream`: a container listed inside an object stream is not read; at most `MAX_CONTAINER_CHAIN` object streams may be needed
     one for another (`container_chain_fits`, which looks only at the file, so the answer is the same in every order of loading, and remembers
-    what it found, `length_containers`).
+    what it found, `length_containers`). A circle of more streams than that is refused too.
     Beyond that the whole load fails with `Error::ReferenceLimit` (`chain_too_long`, checked in `read`, also for the second reading),
   - `raw_objects` of an encrypted file holds slices of the file instead of copies; `endobj_starts` finds every `endobj` once.
 - `src/object_stream.rs`: `new_with_budget` takes `parallel`; a stream read for a length is taken apart on the calling thread.
@@ -58,6 +58,15 @@ At an upgrade: every new way that reads one object in order to read another has 
 that lacks objects for that reason must not be returned. Upstream master (after 0.48.0) has its own `MAX_RESOLUTION_DEPTH` and ranges
 in place of the copies; its limit follows the path of the caller and leaves objects out, so compare before dropping ours. The tests
 are in `src/pdf/load_*_tests.rs` of the program.
+
+## Operations of a content, with a limit
+
+- `src/parser_aux.rs`: `Content::decode_iter_limited`; `src/parser/mod.rs`: `ContentOperations` has `max_values` and asks before each
+  operation.
+- `src/value_budget.rs`: `operands_fit` counts the operands before they are made; `values` also says how long the object is.
+
+The program reads contents only with it (`edit_parse::operations`). At an upgrade check that `operands_fit` still knows everything
+`operation` of the parser takes as an operand.
 
 ## Upgrading lopdf
 

@@ -89,15 +89,15 @@ fn price(content: &[u8], first: usize, limit: usize) -> usize {
         if let (Some(_), Some(place)) = (number, place)
             && let Some(object) = content.get(first.saturating_add(place as usize)..)
         {
-            total += values(object, limit - total.min(limit));
+            total += values(object, limit - total.min(limit)).0;
         }
     }
     total
 }
 
 /// About how many values are in the object at the start of `bytes`, never less than lopdf makes; more than
-/// `limit` as soon as that is certain.
-fn values(bytes: &[u8], limit: usize) -> usize {
+/// `limit` as soon as that is certain. And how many bytes it takes.
+fn values(bytes: &[u8], limit: usize) -> (usize, usize) {
     let (mut at, mut count, mut depth) = (0, 0, 0usize);
     while let Some(b) = bytes.get(at) {
         if count + at / CHARACTERS > limit {
@@ -164,7 +164,56 @@ fn values(bytes: &[u8], limit: usize) -> usize {
             break;
         }
     }
-    count + at / CHARACTERS
+    (count + at / CHARACTERS, at.min(bytes.len()))
+}
+
+/// Whether the operands at the start of `bytes`, up to the next operator of a content stream, make at
+/// most about `limit` values. (Of an inline image: the entries of its dictionary.)
+pub(crate) fn operands_fit(mut bytes: &[u8], limit: usize) -> bool {
+    let (mut total, mut image) = (0, false);
+    while let Some(&b) = bytes.first() {
+        let length = match b {
+            0 | b'\t' | b'\n' | 12 | b'\r' | b' ' => 1,
+            b'%' => bytes.iter().position(|b| b"\r\n".contains(b)).unwrap_or(bytes.len()),
+            b'[' | b'<' | b'(' | b'/' => {
+                let (count, length) = values(bytes, limit - total);
+                total += count;
+                length
+            }
+            // A number ends where the letters of an operator may follow without a blank.
+            b'0'..=b'9' | b'+' | b'-' | b'.' => {
+                let length = bytes
+                    .iter()
+                    .position(|b| !(b.is_ascii_digit() || b"+-.".contains(b)))
+                    .unwrap_or(bytes.len());
+                total += 1 + bytes[1..length].iter().filter(|b| b"+-.".contains(b)).count();
+                length
+            }
+            _ => {
+                let word: Option<&[u8]> = [&b"true"[..], b"false", b"null"]
+                    .into_iter()
+                    .find(|word| bytes.starts_with(word));
+                match word {
+                    Some(word) => {
+                        total += 1;
+                        word.len()
+                    }
+                    None if total == 0 && !image && bytes.starts_with(b"BI") => {
+                        image = true;
+                        2
+                    }
+                    // The dictionary of an inline image may hold references.
+                    None if image && b == b'R' => 1,
+                    None => break,
+                }
+            }
+        };
+        if total > limit {
+            return false;
+        }
+        bytes = bytes.get(length..).unwrap_or_default();
+    }
+    true
 }
 
 /// The length of a text in parentheses.

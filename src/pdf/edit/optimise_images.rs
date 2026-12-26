@@ -14,13 +14,13 @@ use fax::{
     encoder::Encoder as FaxEncoder,
 };
 use flate2::{Compression, write::ZlibEncoder};
-use lopdf::{Dictionary, Document, Object, ObjectId, Stream, content::Content, dictionary};
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 
 use super::optimise::{Options, Progress};
 use super::pages::inherited_raw;
 use super::redact::decode::{run, steps};
 use super::redact::images::{Space, dimension, is_stencil, jpeg_samples};
-use crate::pdf::edit_parse::{get, number, numbers, resolve};
+use crate::pdf::edit_parse::{get, number, numbers, operations, resolve};
 
 /// The most samples of a picture that is decoded.
 const MAX_SAMPLES: usize = 300_000_000;
@@ -31,6 +31,10 @@ const MAX_FORMS: usize = 10_000;
 /// How much unpacked content of a page is held at a time: its own and that of the forms it is
 /// inside of.
 const MAX_CONTENT: usize = 64 << 20;
+/// How much content is unpacked for one page altogether, its forms included.
+const MAX_PAGE_WORK: usize = 512 << 20;
+/// How many graphics states may be saved inside each other (PDF readers stop far below).
+const MAX_SAVED: usize = 100_000;
 /// A picture is made smaller only when it has this much more than the dpi asked for.
 const SLACK: f64 = 1.2;
 
@@ -54,6 +58,8 @@ struct Walk<'a> {
     sizes: Sizes,
     unit: f64,
     forms: usize,
+    /// How much more content the page may unpack.
+    work: usize,
 }
 
 impl Walk<'_> {
@@ -66,16 +72,21 @@ impl Walk<'_> {
         depth: usize,
         left: usize,
     ) -> bool {
-        let Ok(content) = Content::decode(data) else {
-            return false;
-        };
         let doc = self.doc;
         let xobjects = get(doc, resources, b"XObject").and_then(|o| o.as_dict().ok());
         let (mut ctm, mut saved) = (ctm, Vec::new());
-        let mut all = true;
-        for op in content.operations {
+        for op in operations(data) {
+            // (What was noted before does not matter: nothing of an unread page is made smaller.)
+            let Ok(op) = op else {
+                return false;
+            };
             match op.operator.as_str() {
-                "q" => saved.push(ctm),
+                "q" => {
+                    if saved.len() >= MAX_SAVED {
+                        return false;
+                    }
+                    saved.push(ctm);
+                }
                 "Q" => ctm = saved.pop().unwrap_or(ctm),
                 "cm" => {
                     let v: Vec<f64> = op
@@ -125,9 +136,15 @@ impl Walk<'_> {
                                 Plain::Read(data) => {
                                     let left = left.saturating_sub(data.len());
                                     let ctm = concat(matrix, ctm);
-                                    all &= self.content(&data, own, ctm, depth + 1, left);
+                                    let Some(work) = self.work.checked_sub(data.len()) else {
+                                        return false;
+                                    };
+                                    self.work = work;
+                                    if !self.content(&data, own, ctm, depth + 1, left) {
+                                        return false;
+                                    }
                                 }
-                                Plain::TooLarge | Plain::Unreadable => all = false,
+                                Plain::TooLarge | Plain::Unreadable => return false,
                             }
                         }
                         _ => {}
@@ -136,7 +153,7 @@ impl Walk<'_> {
                 _ => {}
             }
         }
-        all
+        true
     }
 }
 
@@ -218,6 +235,7 @@ fn placed(doc: &Document) -> Sizes {
         sizes: Sizes::new(),
         unit: 1.0,
         forms: 0,
+        work: 0,
     };
     let mut unread = HashSet::new();
     for page in doc.get_pages().into_values() {
@@ -235,6 +253,7 @@ fn placed(doc: &Document) -> Sizes {
             .map_or(1.0, |u| f64::from(u).max(1.0));
         walk.forms = 0;
         let read = page_content(doc, page, MAX_CONTENT).is_some_and(|data| {
+            walk.work = MAX_PAGE_WORK.saturating_sub(data.len());
             let left = MAX_CONTENT.saturating_sub(data.len());
             walk.content(&data, resources_dict, [1.0, 0.0, 0.0, 1.0], 0, left)
         });

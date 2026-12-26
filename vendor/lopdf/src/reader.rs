@@ -1357,7 +1357,8 @@ impl<'a> Reader<'a> {
 
     /// Whether reading object stream `container` takes at most [`MAX_CONTAINER_CHAIN`] of them.
     /// Follows the table and the dictionaries in a loop, so the answer depends only on the file,
-    /// not on what was read before. A circle counts as fitting: [`Self::get_object`] ends it.
+    /// not on what was read before. A circle of at most that many counts as fitting, and
+    /// [`Self::get_object`] ends it; a longer one is refused like a chain.
     fn container_chain_fits(&self, container: u32) -> bool {
         let mut seen = HashSet::new();
         let mut next = Some(container);

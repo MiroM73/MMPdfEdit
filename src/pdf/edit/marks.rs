@@ -15,6 +15,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream, dictionary};
 use super::pages::inherited_raw;
 use super::{EditError, EditSession, PageId, PageState};
 use crate::pdf::appearance::{EmbeddedFont, FontUse, compressed};
+use crate::pdf::edit_parse::operations;
 use crate::pdf::marks::{Mark, MarkKind, Names, content};
 
 /// The key of our streams and groups.
@@ -25,6 +26,8 @@ const BEHIND: &[u8] = b"MMPdfEditBehind";
 const WRAP: &[u8] = b"Wrap";
 /// The most a page's content is decoded to look for marks in joined streams.
 const MAX_CONTENT: usize = 64 << 20;
+/// The most unpacked content of one page that is searched for marks, all its parts together.
+const MAX_PAGE_CONTENT: usize = 256 << 20;
 
 /// The objects of the file as it will be: the newer ones (of the update, or of the sets an
 /// inserted page came with: a copy of a page has more than one), else those of the file.
@@ -145,33 +148,36 @@ fn add_resource(resources: &mut Dictionary, kind: &str, stem: &str, id: ObjectId
 
 /// The content without the marked content of the layers `names`; `None` when it has none or
 /// cannot be read.
-fn cut(bytes: &[u8], names: &[Vec<u8>]) -> Option<Vec<u8>> {
-    let mut content = Content::decode(bytes).ok()?;
+pub(super) fn cut(bytes: &[u8], names: &[Vec<u8>]) -> Option<Vec<u8>> {
+    let mut kept = Vec::new();
     // How deep inside a mark that goes the walk is.
-    let mut depth = 0usize;
-    let before = content.operations.len();
-    content.operations.retain(|op| {
+    let (mut depth, mut cut) = (0usize, false);
+    for op in operations(bytes) {
+        let op = op.ok()?;
         if depth > 0 {
             match op.operator.as_str() {
                 "BDC" | "BMC" => depth += 1,
                 "EMC" => depth -= 1,
                 _ => {}
             }
-            return false;
+            continue;
         }
         let ours = op.operator == "BDC"
             && matches!(op.operands.as_slice(), [Object::Name(tag), Object::Name(name)]
                 if tag == b"OC" && names.contains(name));
         if ours {
-            depth = 1;
+            (depth, cut) = (1, true);
+            continue;
         }
-        !ours
-    });
-    // A mark that does not end: better leave the page alone.
-    if depth > 0 || content.operations.len() == before {
-        return None;
+        // As `Content::encode` writes a whole list.
+        if !kept.is_empty() {
+            kept.push(b'\n');
+        }
+        let one = Content { operations: [op] };
+        kept.extend(one.encode().ok()?);
     }
-    content.encode().ok()
+    // A mark that does not end: better leave the page alone.
+    (depth == 0 && cut).then_some(kept)
 }
 
 /// The layers of the file by kind.
@@ -280,13 +286,15 @@ impl EditSession {
         if layers.is_empty() {
             return 0;
         }
+        let mut left = MAX_PAGE_CONTENT;
         for part in &parts {
             let Some(Object::Stream(stream)) = objects.resolve(part) else {
                 continue;
             };
-            let Ok(bytes) = stream.get_plain_content_with_limit(MAX_CONTENT) else {
+            let Ok(bytes) = stream.get_plain_content_with_limit(MAX_CONTENT.min(left)) else {
                 continue;
             };
+            left -= bytes.len();
             for (name, kind) in &layers {
                 if cut(&bytes, std::slice::from_ref(name)).is_some() {
                     found |= kind.bit();
@@ -427,6 +435,7 @@ impl EditSession {
                     .into_iter()
                     .filter_map(|(name, kind)| (kind.bit() & stripped != 0).then_some(name))
                     .collect();
+                let mut left = MAX_PAGE_CONTENT;
                 for part in objects.contents(&page) {
                     match objects.tag(&part) {
                         Some((tag, _)) if tag == WRAP => {}
@@ -440,10 +449,13 @@ impl EditSession {
                         None => {
                             if !gone.is_empty()
                                 && let Some(Object::Stream(s)) = objects.resolve(&part)
-                                && let Ok(bytes) = s.get_plain_content_with_limit(MAX_CONTENT)
-                                && let Some(rest) = cut(&bytes, &gone)
+                                && let Ok(bytes) =
+                                    s.get_plain_content_with_limit(MAX_CONTENT.min(left))
                             {
-                                cuts.push((body.len(), rest));
+                                left -= bytes.len();
+                                if let Some(rest) = cut(&bytes, &gone) {
+                                    cuts.push((body.len(), rest));
+                                }
                             }
                             body.push(part);
                         }
