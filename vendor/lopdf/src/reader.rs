@@ -7,6 +7,7 @@ use std::fs::File;
 #[cfg(not(feature = "async"))]
 use std::io::Read;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 #[cfg(feature = "rayon")]
@@ -345,7 +346,7 @@ pub struct Reader<'a> {
     pub buffer: &'a [u8],
     pub document: Document,
     pub encryption_state: Option<EncryptionState>,
-    pub raw_objects: BTreeMap<ObjectId, Vec<u8>>, // Store raw bytes for encrypted objects
+    pub raw_objects: BTreeMap<ObjectId, &'a [u8]>, // Where the bytes of encrypted objects lie
     pub password: Option<String>,                 // Password for encrypted PDFs
     pub strict: bool,                             // Reject non-conforming PDFs when true
     /// Maximum decompressed size, in bytes, allowed for any single stream
@@ -374,6 +375,11 @@ pub struct Reader<'a> {
     /// re-decodes the whole container, which is quadratic in the number of
     /// such streams.
     object_streams: Mutex<HashMap<u32, Option<Arc<ObjectStream>>>>,
+    /// Set when an object stream was refused because of [`MAX_CONTAINER_CHAIN`]; the load then
+    /// fails.
+    chain_too_long: AtomicBool,
+    /// What [`Self::container_of_length`] found, so that each dictionary is parsed for it once.
+    length_containers: Mutex<HashMap<u32, Option<u32>>>,
     /// Puts the objects on the calling thread (`Some(false)`) or rayon's pool
     /// (`Some(true)`) whatever the document's size.
     #[cfg(all(test, feature = "rayon"))]
@@ -406,6 +412,10 @@ const MIN_PARALLEL_BYTES: usize = 1 << 20;
 pub const MAX_BRACKET: usize = 100;
 
 pub const MAX_NESTING_DEPTH: usize = 100;
+
+/// Object streams that may be needed one for another: one whose `/Length` is in a second one,
+/// whose `/Length` is in a third one, and so on. Ordinary files need one or two.
+const MAX_CONTAINER_CHAIN: usize = 16;
 
 /// Cap on reconstructed cross-reference entries, bounding memory on hostile inputs.
 const MAX_RECONSTRUCTED_OBJECTS: usize = 1_000_000;
@@ -543,6 +553,8 @@ impl<'a> Reader<'a> {
             normal_offsets: Vec::new(),
             free_without_xref_stream: BTreeSet::new(),
             object_streams: Mutex::default(),
+            chain_too_long: AtomicBool::new(false),
+            length_containers: Mutex::default(),
             #[cfg(all(test, feature = "rayon"))]
             parallel: None,
         }
@@ -793,6 +805,10 @@ impl<'a> Reader<'a> {
         }
         // A stream read for a `/Length` may have been left out.
         self.value_budget.check()?;
+        // Some objects are missing, so this is not the whole document.
+        if self.chain_too_long.load(Ordering::Relaxed) {
+            return Err(Error::ReferenceLimit);
+        }
 
         // Object-stream members join `objects` after `max_id` was derived from the xref size,
         // so raise the ceiling to the highest loaded object.
@@ -815,7 +831,7 @@ impl<'a> Reader<'a> {
                 ..LoadOptions::default()
             };
             let rebuilt = Reader::with_options(self.buffer, options).read(None);
-            if let Err(error @ Error::TooManyValues { .. }) = rebuilt {
+            if let Err(error @ (Error::TooManyValues { .. } | Error::ReferenceLimit)) = rebuilt {
                 return Err(error);
             }
             if let Ok(rebuilt) = rebuilt
@@ -906,11 +922,12 @@ impl<'a> Reader<'a> {
             .collect();
 
         let mut object_streams = Vec::new();
+        let endobjs = endobj_starts(self.buffer);
 
         for (obj_num, entry) in entries {
             match entry {
                 XrefEntry::Normal { offset, .. } => {
-                    if let Ok((obj_id, raw_bytes)) = self.extract_raw_object(offset as usize) {
+                    if let Ok((obj_id, raw_bytes)) = self.extract_raw_object(offset as usize, &endobjs) {
                         self.raw_objects.insert(obj_id, raw_bytes);
                     }
                 }
@@ -938,8 +955,6 @@ impl<'a> Reader<'a> {
                 .ok()
                 .and_then(|o| o.as_reference().ok());
 
-            // Each raw copy is parsed once, so release it as soon as it has been parsed instead of
-            // holding a second copy of every object until loading ends.
             let raw_objects = std::mem::take(&mut self.raw_objects);
             for (obj_id, raw_bytes) in raw_objects {
                 if let Some(enc_ref) = encrypt_ref
@@ -948,8 +963,7 @@ impl<'a> Reader<'a> {
                     continue;
                 }
 
-                if let Ok((id, mut obj)) = self.parse_raw_object(&raw_bytes) {
-                    drop(raw_bytes);
+                if let Ok((id, mut obj)) = self.parse_raw_object(raw_bytes) {
                     // Keep the partial object, but do not drop the error silently.
                     if let Err(error) = encryption::decrypt_object(state, obj_id, &mut obj) {
                         log::warn!("object {obj_id:?} could not be fully decrypted: {error}");
@@ -979,7 +993,7 @@ impl<'a> Reader<'a> {
                 if let Some(container_obj) = self.document.objects.get(&(container_id, 0))
                     && let Ok(stream) = container_obj.as_stream()
                 {
-                    match ObjectStream::new_with_budget(stream, self.max_decompressed_size, &self.value_budget) {
+                    match ObjectStream::new_with_budget(stream, self.max_decompressed_size, &self.value_budget, true) {
                         Ok(mut object_stream) => {
                             for (obj_num, _index) in objects_in_stream {
                                 let obj_id = (obj_num, 0);
@@ -1126,7 +1140,7 @@ impl<'a> Reader<'a> {
 
                 if let Ok(stream) = object.as_stream() {
                     if stream.dict.has_type(b"ObjStm") && !is_encrypted {
-                        let obj_stream = match ObjectStream::new_with_budget(stream, self.max_decompressed_size, &self.value_budget) {
+                        let obj_stream = match ObjectStream::new_with_budget(stream, self.max_decompressed_size, &self.value_budget, true) {
                             Ok(obj_stream) => obj_stream,
                             // Resource limits apply even when malformed objects may be skipped.
                             Err(
@@ -1313,9 +1327,24 @@ impl<'a> Reader<'a> {
                 .clone()
                 .ok_or_else(|| Error::InvalidObjectStream(format!("object stream {container} 0 R failed to decode")));
         }
+        // A container is never itself inside an object stream.
+        if matches!(self.document.reference_table.get(container), Some(XrefEntry::Compressed { .. })) {
+            return Err(Error::InvalidObjectStream(format!(
+                "object stream {container} 0 R is listed inside an object stream"
+            )));
+        }
+        // After one refusal the load fails, so no further one is worth the work.
+        if self.chain_too_long.load(Ordering::Relaxed) || !self.container_chain_fits(container) {
+            self.chain_too_long.store(true, Ordering::Relaxed);
+            return Err(Error::ReferenceLimit);
+        }
+        // Decoded on the calling thread.
         let decoded = self
             .get_object((container, 0), already_seen)
-            .and_then(|object| ObjectStream::new_with_budget(object.as_stream()?, self.max_decompressed_size, &self.value_budget))
+            .and_then(|object| {
+                let stream = object.as_stream()?;
+                ObjectStream::new_with_budget(stream, self.max_decompressed_size, &self.value_budget, false)
+            })
             .map(Arc::new);
         if !matches!(decoded, Err(Error::ReferenceCycle(_))) {
             self.object_streams
@@ -1324,6 +1353,58 @@ impl<'a> Reader<'a> {
                 .insert(container, decoded.as_ref().ok().cloned());
         }
         decoded
+    }
+
+    /// Whether reading object stream `container` takes at most [`MAX_CONTAINER_CHAIN`] of them.
+    /// Follows the table and the dictionaries in a loop, so the answer depends only on the file,
+    /// not on what was read before. A circle counts as fitting: [`Self::get_object`] ends it.
+    fn container_chain_fits(&self, container: u32) -> bool {
+        let mut seen = HashSet::new();
+        let mut next = Some(container);
+        while let Some(number) = next {
+            if !seen.insert(number) {
+                return true;
+            }
+            if seen.len() > MAX_CONTAINER_CHAIN {
+                return false;
+            }
+            next = self.container_of_length(number);
+        }
+        true
+    }
+
+    /// The object stream that holds the `/Length` of object stream `container`, if one does.
+    fn container_of_length(&self, container: u32) -> Option<u32> {
+        if let Some(&found) = self.length_containers.lock().unwrap().get(&container) {
+            return found;
+        }
+        // (The lock is not held while parsing; two threads would find the same.)
+        let found = self.read_container_of_length(container);
+        self.length_containers.lock().unwrap().insert(container, found);
+        found
+    }
+
+    fn read_container_of_length(&self, container: u32) -> Option<u32> {
+        let id = (container, 0);
+        let offset = self.get_offset(id).ok()?;
+        let dictionary = parser::indirect_dictionary(self.buffer.get(offset as usize..)?, id)?;
+        let length = dictionary.get(b"Length").and_then(Object::as_reference).ok()?;
+        match self.document.reference_table.get(length.0)? {
+            XrefEntry::Compressed { container, .. } => Some(*container),
+            _ => None,
+        }
+    }
+
+    /// The object an indirect `/Length` names. A length is a number, so an object with an offset
+    /// of its own is read only as far as a number goes: a dictionary or a stream there is an
+    /// error without being parsed.
+    pub(crate) fn length_object(&self, id: ObjectId, already_seen: &mut HashSet<ObjectId>) -> Result<Object> {
+        if matches!(self.document.reference_table.get(id.0), Some(XrefEntry::Compressed { .. })) {
+            return self.get_object(id, already_seen);
+        }
+        let offset = self.get_offset(id)? as usize;
+        let input = self.buffer.get(offset..).ok_or(Error::InvalidOffset(offset))?;
+        parser::indirect_number(input, offset, id)
     }
 
     pub fn get_object(&self, id: ObjectId, already_seen: &mut HashSet<ObjectId>) -> Result<Object> {
@@ -1365,7 +1446,7 @@ impl<'a> Reader<'a> {
                 let offset = self.get_offset(encrypt_ref)?;
                 let (_, encrypt_obj) = self.read_object(offset as usize, Some(encrypt_ref), &mut HashSet::new())?;
                 self.document.objects.insert(encrypt_ref, encrypt_obj);
-            } else if let Some(raw_bytes) = self.raw_objects.get(&encrypt_ref)
+            } else if let Some(&raw_bytes) = self.raw_objects.get(&encrypt_ref)
                 && let Ok((_, obj)) = self.parse_raw_object(raw_bytes)
             {
                 self.document.objects.insert(encrypt_ref, obj);
@@ -1415,13 +1496,16 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    fn extract_raw_object(&mut self, offset: usize) -> Result<(ObjectId, Vec<u8>)> {
+    /// The id and the bytes of the object whose header is at `offset`, up to the first `endobj`.
+    /// `endobjs` is [`endobj_starts`] of the buffer.
+    fn extract_raw_object(&self, offset: usize, endobjs: &[usize]) -> Result<(ObjectId, &'a [u8])> {
         if offset > self.buffer.len() {
             return Err(Error::InvalidOffset(offset));
         }
 
         // Find object header (e.g., "19 0 obj")
-        let slice = &self.buffer[offset..];
+        let buffer: &'a [u8] = self.buffer;
+        let slice = &buffer[offset..];
 
         let pos = skip_whitespace(slice, 0);
 
@@ -1439,20 +1523,14 @@ impl<'a> Reader<'a> {
         }
         let body_start = pos + 3;
 
-        // Find "endobj"
-        let end_pos = find_from(slice, body_start, b"endobj").map_or(0, |end| end + b"endobj".len());
+        // Find "endobj". A truncated file may lack the keyword. Returning the rest of the buffer
+        // would claim the object runs to the end of the file, so reject it and let the caller
+        // decide how much of the damage to tolerate.
+        let next = endobjs.partition_point(|&start| start < offset + body_start);
+        let end = endobjs.get(next).ok_or(Error::Parse(ParseError::InvalidXref))? + b"endobj".len();
 
-        // A truncated file may lack the keyword. Returning the rest of the buffer
-        // would claim the object runs to the end of the file, so reject it and let
-        // the caller decide how much of the damage to tolerate.
-        if end_pos == 0 {
-            return Err(Error::Parse(ParseError::InvalidXref));
-        }
-
-        // Extract raw object bytes (including header and trailer)
-        let raw_bytes = slice[0..end_pos].to_vec();
-
-        Ok(((obj_num, obj_gen), raw_bytes))
+        // The raw object bytes (including header and trailer), not a copy of them
+        Ok(((obj_num, obj_gen), &buffer[offset..end]))
     }
 
     fn read_object(
@@ -2139,6 +2217,17 @@ impl<'a> Reader<'a> {
             .rposition(|window| window == pattern)
             .map(|pos| start_pos + pos)
     }
+}
+
+/// Where each `endobj` of `buffer` starts, in rising order.
+fn endobj_starts(buffer: &[u8]) -> Vec<usize> {
+    let mut starts = Vec::new();
+    let mut from = 0;
+    while let Some(start) = find_from(buffer, from, b"endobj") {
+        starts.push(start);
+        from = start + b"endobj".len();
+    }
+    starts
 }
 
 /// Advance past ASCII whitespace, returning the first index that is not one (or

@@ -435,7 +435,7 @@ fn stream<'a>(
 ) -> NomResult<'a, Object> {
     if let Ok(length) = dict.get(b"Length").and_then(|value| {
         if let Ok(id) = value.as_reference() {
-            reader.get_object(id, already_seen).and_then(|value| value.as_i64())
+            reader.length_object(id, already_seen).and_then(|value| value.as_i64())
         } else {
             value.as_i64()
         }
@@ -563,12 +563,45 @@ pub fn indirect_object(
     Ok((id, object))
 }
 
+/// The `n g obj` in front of an indirect object, and the white space after it.
+fn object_header(input: ParserInput) -> NomResult<ObjectId> {
+    map(
+        terminated((space, object_id), pair(tag(&b"obj"[..]), space)),
+        |(_, id)| id,
+    )
+    .parse(input)
+}
+
+/// The number that the indirect object `id` at the start of `input` is. Anything that does not
+/// begin like a number is an error and is not parsed. (`12 0 R` begins like one and comes back as
+/// a reference.)
+pub(crate) fn indirect_number(input: ParserInput, offset: usize, id: ObjectId) -> crate::Result<Object> {
+    let (i, found) = object_header(input).map_err(|_| Error::IndirectObject { offset })?;
+    if found != id {
+        return Err(Error::ObjectIdMismatch);
+    }
+    match i.first() {
+        Some(b'0'..=b'9' | b'+' | b'-' | b'.') => direct_object(i),
+        _ => None,
+    }
+    .ok_or(Error::IndirectObject { offset })
+}
+
+/// The dictionary that the indirect object `id` at the start of `input` begins with, its stream
+/// data left alone.
+pub(crate) fn indirect_dictionary(input: ParserInput, id: ObjectId) -> Option<Dictionary> {
+    let (i, found) = object_header(input).ok()?;
+    if found != id {
+        return None;
+    }
+    strip_nom(dictionary(i))
+}
+
 fn _indirect_object<'a>(
     input: ParserInput<'a>, offset: usize, expected_id: Option<ObjectId>, reader: &Reader,
     already_seen: &mut HashSet<ObjectId>, recover_stream_length: bool, recovery_bound: Option<usize>,
 ) -> crate::Result<(ObjectId, Object)> {
-    let (i, (_, object_id)) = terminated((space, object_id), pair(tag(&b"obj"[..]), space))
-        .parse(input)
+    let (i, object_id) = object_header(input)
         .map_err(|_| Error::IndirectObject { offset })?;
     if let Some(expected_id) = expected_id
         && object_id != expected_id

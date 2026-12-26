@@ -61,12 +61,13 @@ impl ObjectStream {
     /// decoded content if it would exceed `max_decompressed_size` bytes. `None`
     /// means no limit (the behavior of [`ObjectStream::new`]).
     pub fn new_with_limit(stream: &Stream, max_decompressed_size: Option<usize>) -> Result<ObjectStream> {
-        Self::new_with_budget(stream, max_decompressed_size, &ValueBudget::new(None))
+        Self::new_with_budget(stream, max_decompressed_size, &ValueBudget::new(None), true)
     }
 
-    /// The same, and the values in it are paid from `budget` before they are made.
+    /// The same, and the values in it are paid from `budget` before they are made. Without
+    /// `parallel` it stays on the calling thread.
     pub(crate) fn new_with_budget(
-        stream: &Stream, max_decompressed_size: Option<usize>, budget: &ValueBudget,
+        stream: &Stream, max_decompressed_size: Option<usize>, budget: &ValueBudget, parallel: bool,
     ) -> Result<ObjectStream> {
         let content = match max_decompressed_size {
             // Object streams are decoded while the document is loaded, so
@@ -126,7 +127,7 @@ impl ObjectStream {
             Some(((id, 0), object))
         };
         #[cfg(feature = "rayon")]
-        let objects = if len / 2 >= MIN_PARALLEL_OBJECTS || rayon::current_thread_index().is_some() {
+        let objects = if parallel && (len / 2 >= MIN_PARALLEL_OBJECTS || rayon::current_thread_index().is_some()) {
             numbers[..len].par_chunks(2).filter_map(chunks_filter_map).collect()
         } else {
             numbers[..len].chunks(2).filter_map(chunks_filter_map).collect()

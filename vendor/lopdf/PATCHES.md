@@ -41,6 +41,24 @@ the place of `Crypt`; without parameters the filter is Identity (ISO 32000), in 
 On a new version: check how upstream reads these parameters, and that `transform_object` still treats `/Type /XRef`,
 `/Type /Metadata` and signature dictionaries as the program expects.
 
+## Stricter reading of lengths and of encrypted files
+
+- `src/parser/mod.rs`: `stream` asks `Reader::length_object` for an indirect `/Length`. New: `object_header` (taken out of
+  `_indirect_object`), `indirect_number` and `indirect_dictionary`.
+- `src/reader.rs`:
+  - `length_object`: of an object with an offset only the header and a number are read, not a dictionary or a stream,
+  - `object_stream`: a container listed inside an object stream is not read; at most `MAX_CONTAINER_CHAIN` object streams may be needed
+    one for another (`container_chain_fits`, which looks only at the file, so the answer is the same in every order of loading, and remembers
+    what it found, `length_containers`).
+    Beyond that the whole load fails with `Error::ReferenceLimit` (`chain_too_long`, checked in `read`, also for the second reading),
+  - `raw_objects` of an encrypted file holds slices of the file instead of copies; `endobj_starts` finds every `endobj` once.
+- `src/object_stream.rs`: `new_with_budget` takes `parallel`; a stream read for a length is taken apart on the calling thread.
+
+At an upgrade: every new way that reads one object in order to read another has to end in a loop or at a fixed depth, and a document
+that lacks objects for that reason must not be returned. Upstream master (after 0.48.0) has its own `MAX_RESOLUTION_DEPTH` and ranges
+in place of the copies; its limit follows the path of the caller and leaves objects out, so compare before dropping ours. The tests
+are in `src/pdf/load_*_tests.rs` of the program.
+
 ## Upgrading lopdf
 
 Do this for **every** new version, also a small one:

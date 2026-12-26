@@ -25,5 +25,9 @@ pub(super) fn load(bytes: &[u8], password: Option<&str>) -> lopdf::Result<Docume
 mod tests;
 
 #[cfg(test)]
+#[path = "load_lengths_tests.rs"]
+mod length_tests;
+
+#[cfg(test)]
 #[path = "bounded_load_review_tests.rs"]
 mod review_tests;
