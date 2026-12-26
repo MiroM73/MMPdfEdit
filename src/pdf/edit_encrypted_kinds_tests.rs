@@ -270,3 +270,61 @@ fn strings_left_unencrypted_are_kept_and_protected_on_a_rewrite() {
         assert!(Source::open(&base, Some("user")).is_ok(), "{kind:?}");
     }
 }
+
+/// Some producers leave the XMP packet unencrypted without saying so.
+#[test]
+fn an_xmp_packet_stored_unencrypted_is_read_as_it_stands() {
+    const PACKET: &[u8] = b"<?xpacket begin=''?><x:xmpmeta xmlns:x='adobe:ns:meta/'/>";
+    let wide: Vec<u8> = [0xfe, 0xff]
+        .into_iter()
+        .chain(PACKET.iter().flat_map(|&b| [0, b]))
+        .collect();
+    let marked = [b"\xef\xbb\xbf\n ".as_slice(), PACKET].concat();
+    for kind in [Kind::Aes128, Kind::Aes256] {
+        for stored in [PACKET, &marked, &wide] {
+            // (A length the cipher cannot have, so decrypting fails for certain.)
+            let mut stored = stored.to_vec();
+            if stored.len().is_multiple_of(16) {
+                stored.push(b'\n');
+            }
+            let (mut doc, state) = unprotected(kind);
+            let id = doc.catalog().unwrap().get(b"Metadata").unwrap();
+            let id = id.as_reference().unwrap();
+            doc.encrypt(&state).unwrap();
+            let metadata = doc.get_object_mut(id).unwrap().as_stream_mut().unwrap();
+            metadata.set_content(stored.clone());
+            let base = saved(doc);
+
+            let right = |bytes: &[u8], password: Option<&str>| {
+                let (doc, _) = read_document(bytes, password).unwrap();
+                let id = doc.catalog().unwrap().get(b"Metadata").unwrap();
+                let metadata = doc.get_object(id.as_reference().unwrap()).unwrap();
+                assert_eq!(metadata.as_stream().unwrap().content, stored, "{kind:?}");
+            };
+            let kept = clean(&base, Some("user"), None).unwrap().bytes;
+            right(&kept, Some("user"));
+            assert!(!holds(&kept, &stored), "{kind:?}");
+
+            let new = Security::Change(SecurityChange {
+                current_owner: "owner".into(),
+                new: Some(NewSecurity {
+                    open: "new".into(),
+                    owner: "new-owner".into(),
+                    permissions: Permissions::all(),
+                }),
+            });
+            let changed = clean_with(&base, Some("user"), None, &new).unwrap().bytes;
+            right(&changed, Some("new"));
+            assert!(!holds(&changed, &stored), "{kind:?}");
+
+            let remove = Security::Change(SecurityChange {
+                current_owner: "owner".into(),
+                new: None,
+            });
+            let removed = clean_with(&base, Some("user"), None, &remove)
+                .unwrap()
+                .bytes;
+            right(&removed, None);
+        }
+    }
+}

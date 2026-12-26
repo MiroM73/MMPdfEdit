@@ -188,12 +188,15 @@ fn declared(state: &EncryptionState, name: &[u8]) -> bool {
 /// file means it: no error, the `Crypt` filter written where the library sees it, and only crypt
 /// filters the file declares.
 fn stored_right(doc: &Document, state: &EncryptionState, id: ObjectId) -> bool {
-    if state.undecrypted_streams().contains(&id) {
+    let Some(Object::Stream(stream)) = doc.objects.get(&id) else {
+        return !state.undecrypted_streams().contains(&id);
+    };
+    // Some files leave the XMP packet unencrypted without saying so: it is right as it is stored.
+    if state.undecrypted_streams().contains(&id)
+        && !(stream.dict.has_type(b"Metadata") && begins_like_xmp(&stream.content))
+    {
         return false;
     }
-    let Some(Object::Stream(stream)) = doc.objects.get(&id) else {
-        return true;
-    };
     let lookup = |id| doc.objects.get(&id);
     if has_crypt_by_reference(&stream.dict, &lookup) {
         return false;
@@ -201,6 +204,20 @@ fn stored_right(doc: &Document, state: &EncryptionState, id: ObjectId) -> bool {
     state.version() < 4
         || filters(&stream.dict, &lookup)
             .is_none_or(|all| named(&all).all(|name| declared(state, name)))
+}
+
+/// Whether `data` begins the way an XMP packet does, in UTF-8, UTF-16 or UTF-32.
+fn begins_like_xmp(data: &[u8]) -> bool {
+    let data = &data[..data.len().min(512)];
+    let data = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
+    // What is looked for is ASCII: the zero bytes and the byte order mark of a wider form go.
+    let text: Vec<u8> = data
+        .iter()
+        .copied()
+        .filter(|&b| !matches!(b, 0 | 0xfe | 0xff))
+        .skip_while(u8::is_ascii_whitespace)
+        .collect();
+    text.starts_with(b"<?xpacket") || text.starts_with(b"<x:xmpmeta")
 }
 
 /// Whether the content of the object `id` of `doc` is what the file means; an object of an object
@@ -244,6 +261,23 @@ pub(crate) fn attachments_differ(state: &EncryptionState) -> bool {
         && state
             .embedded_file_filter()
             .is_some_and(|name| norm(name) != norm(state.default_stream_filter()))
+}
+
+/// Whether the stream `id` names its crypt filter itself, so that `/EFF` says nothing about it.
+fn has_own_filter(doc: &Document, id: ObjectId) -> bool {
+    let lookup = |id| doc.objects.get(&id);
+    matches!(doc.objects.get(&id), Some(Object::Stream(s))
+        if filters(&s.dict, &lookup).is_some_and(|all| all.iter().any(|f| f.crypt)))
+}
+
+/// Whether the attached file in the stream `id` was read as the file means it, so that its
+/// content can be handed out.
+pub(crate) fn attachment_read_right(doc: &Document, id: ObjectId) -> bool {
+    read_right(doc, id)
+        && doc
+            .encryption_state
+            .as_ref()
+            .is_none_or(|state| !attachments_differ(state) || has_own_filter(doc, id))
 }
 
 /// The objects among `objects` that hold attached files.
@@ -299,12 +333,11 @@ pub(crate) fn wrongly_read(doc: &Document) -> BTreeSet<ObjectId> {
         .filter(|&id| !read_right(doc, id))
         .collect();
     if attachments_differ(state) {
-        let lookup = |id| doc.objects.get(&id);
-        // A stream with a `Crypt` filter of its own does not go by `/EFF`.
-        wrong.extend(attached_files(&doc.objects).into_iter().filter(|id| {
-            !matches!(doc.objects.get(id), Some(Object::Stream(s))
-                if filters(&s.dict, &lookup).is_some_and(|all| all.iter().any(|f| f.crypt)))
-        }));
+        wrong.extend(
+            attached_files(&doc.objects)
+                .into_iter()
+                .filter(|&id| !has_own_filter(doc, id)),
+        );
     }
     wrong
 }

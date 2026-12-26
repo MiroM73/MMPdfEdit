@@ -273,6 +273,11 @@ pub fn extract_file(
 ) -> Result<Vec<u8>, EditError> {
     let bytes = std::fs::read(path).map_err(|e| EditError::Unreadable(e.to_string()))?;
     let (doc, _) = read_document(&bytes, password)?;
+    if !crate::pdf::stream_filters::attachment_read_right(&doc, stream) {
+        return Err(EditError::Unreadable(
+            "the attached file could not be decrypted".into(),
+        ));
+    }
     attach::extract(&doc, stream).ok_or(EditError::NoSuchTarget)
 }
 

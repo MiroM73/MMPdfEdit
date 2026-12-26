@@ -10,6 +10,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, dictionary};
 
 use super::appearance::{colour, compressed};
 use super::edit_parse as parse;
+use super::stream_filters;
 use super::text::TextRect;
 
 /// The side (points) of the icon on the page.
@@ -233,8 +234,12 @@ pub fn read(doc: &Document, dict: &Dictionary) -> Option<AttachedFile> {
     })
 }
 
-/// The bytes of an embedded file.
+/// The bytes of an embedded file; `None` also for one of an encrypted file that was not
+/// decrypted as the file means it.
 pub fn extract(doc: &Document, stream: ObjectId) -> Option<Vec<u8>> {
+    if !stream_filters::attachment_read_right(doc, stream) {
+        return None;
+    }
     let stream = doc.get_object(stream).ok()?.as_stream().ok()?;
     if stream.dict.has(b"Filter") {
         stream
