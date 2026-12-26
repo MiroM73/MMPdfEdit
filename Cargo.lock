@@ -2229,7 +2229,7 @@ dependencies = [
 
 [[package]]
 name = "mmpdfedit"
-version = "0.16.14"
+version = "0.16.15"
 dependencies = [
  "accesskit_windows",
  "arboard",
