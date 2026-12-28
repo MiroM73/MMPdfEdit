@@ -28,6 +28,10 @@ Renderer: OpenGL (glow) by default, wgpu (DX12 preferred) when OpenGL cannot sta
 PDFium runs in helper processes (`mmpdfedit --pdf-engine`, one per open document);
 `MMPDFEDIT_ENGINE=inprocess` runs it inside the program, e.g. for a debugger.
 
+**CodeQL** (`.github/workflows/codeql.yml`) looks for security problems in the Rust and Python code and in the
+workflows: on every push to `master`, on pull requests and once a week. The findings are private (*Security → Code
+scanning*). The rule `rust/hard-coded-cryptographic-value` is off, because it reports the passwords in the tests.
+
 ## PDFium for development
 
 Quickest: `scripts\get-pdfium.ps1 -Dest target\spike` downloads the pinned build (checksum verified, the same

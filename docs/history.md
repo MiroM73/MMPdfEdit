@@ -427,6 +427,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-26: **release v0.16.15**: stricter checks of protected and damaged files.
 - 2026-12-28: **GitHub repository set up**: private vulnerability reporting with `SECURITY.md`, Dependabot alerts, rulesets for `master` and the tags `v*`, immutable releases, CodeQL, actions pinned to commits, attested release files, a form for bug reports, description and topics; Wiki and Projects switched off.
 - 2026-12-28: **`CONTRIBUTING.md`** (owner's decision): bug reports and ideas are welcome, pull requests only after an agreement in an issue.
+- 2026-12-28: **CodeQL with a workflow of our own** instead of the default setup, without the rule that reported the passwords in the tests.
 
 ## Open ideas
 
