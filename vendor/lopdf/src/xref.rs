@@ -197,6 +197,7 @@ impl XrefSection {
     }
 }
 
+pub(crate) use crate::parser_aux::decode_xref_stream_with_budget;
 pub use crate::parser_aux::{decode_xref_stream, decode_xref_stream_with_limit};
 
 /// Encode a field value as big-endian bytes with specified width

@@ -2,6 +2,7 @@ use super::{Dictionary, Object, ObjectId, Reader, Stream, StringFormat};
 use crate::Error;
 use crate::content::*;
 use crate::error;
+use crate::value_budget::Part;
 use crate::xref::*;
 use std::collections::HashSet;
 use std::str::{self, FromStr};
@@ -431,8 +432,13 @@ fn stream_keyword(input: ParserInput) -> NomResult<()> {
 /// A stream whose dictionary `dict` starts `input`, with its data starting at `i`.
 fn stream<'a>(
     input: ParserInput<'a>, i: ParserInput<'a>, dict: Dictionary, reader: &Reader,
-    already_seen: &mut HashSet<ObjectId>, recover_length: bool, recovery_bound: Option<usize>,
+    already_seen: &mut HashSet<ObjectId>, recover_length: bool, recovery_bound: Option<usize>, place: usize,
 ) -> NomResult<'a, Object> {
+    // Paid before it is copied.
+    let copy = |data: &[u8]| match reader.byte_budget.pay(place, Part::Content, data.len()) {
+        Ok(()) => Ok(data.to_vec()),
+        Err(_) => Err(nom::Err::Failure(NomError::from_error_kind(i, ErrorKind::TooLarge))),
+    };
     if let Ok(length) = dict.get(b"Length").and_then(|value| {
         if let Ok(id) = value.as_reference() {
             reader.length_object(id, already_seen).and_then(|value| value.as_i64())
@@ -448,7 +454,7 @@ fn stream<'a>(
             return Err(nom::Err::Failure(NomError::from_error_kind(i, ErrorKind::LengthValue)));
         };
         match terminated(take(length), pair(opt(eol), tag(&b"endstream"[..]))).parse(i) {
-            Ok((remaining, data)) => Ok((remaining, Object::Stream(Stream::new(dict, data.to_vec())))),
+            Ok((remaining, data)) => Ok((remaining, Object::Stream(Stream::new(dict, copy(data)?)))),
             Err(_) if recover_length && !reader.strict => {
                 // The scan must not cross into a neighbouring object, so it stops at the
                 // xref-derived bound: the first `i.len() - bound` bytes of `i`.
@@ -460,7 +466,7 @@ fn stream<'a>(
                     "Stream Length is {length}, but the unambiguous object boundary gives {} bytes; using the recovered length.",
                     data.len()
                 );
-                Ok((remaining, Object::Stream(Stream::new(dict, data.to_vec()))))
+                Ok((remaining, Object::Stream(Stream::new(dict, copy(data)?))))
             }
             Err(_) => Err(nom::Err::Failure(NomError::from_error_kind(i, ErrorKind::LengthValue))),
         }
@@ -516,7 +522,7 @@ pub fn direct_object(input: ParserInput) -> Option<Object> {
 
 fn object<'a>(
     input: ParserInput<'a>, reader: &Reader, already_seen: &mut HashSet<ObjectId>, recover_stream_length: bool,
-    recovery_bound: Option<usize>,
+    recovery_bound: Option<usize>, place: usize,
 ) -> NomResult<'a, Object> {
     let (i, object) = if input.starts_with(b"<<") {
         // A stream starts with its dictionary: parse the dictionary once, and let the
@@ -531,6 +537,7 @@ fn object<'a>(
                 already_seen,
                 recover_stream_length,
                 recovery_bound,
+                place,
             )?,
             Err(_) => (i, Object::Dictionary(dict)),
         }
@@ -589,18 +596,34 @@ pub(crate) fn indirect_number(input: ParserInput, offset: usize, id: ObjectId) -
 
 /// The dictionary that the indirect object `id` at the start of `input` begins with, its stream
 /// data left alone.
-pub(crate) fn indirect_dictionary(input: ParserInput, id: ObjectId) -> Option<Dictionary> {
+pub(crate) fn indirect_dictionary(input: ParserInput, id: ObjectId, reader: &Reader) -> Option<Dictionary> {
     let (i, found) = object_header(input).ok()?;
-    if found != id {
+    if found != id || !pay_value(input, i, reader).ok()? {
         return None;
     }
     strip_nom(dictionary(i))
+}
+
+/// Pays for the value at `i`, the rest of the object at `input` after its header. See
+/// [`ByteBudget::pay_value`](crate::value_budget::ByteBudget::pay_value).
+fn pay_value(input: ParserInput, i: ParserInput, reader: &Reader) -> crate::Result<bool> {
+    // The address stands for the offset: a slice of an encrypted file has none.
+    reader.byte_budget.pay_value(input.as_ptr() as usize, input.len() - i.len(), i, || {
+        let value = if i.starts_with(b"<<") {
+            dictionary(i).map(|(rest, _)| rest)
+        } else {
+            _direct_objects(crate::reader::MAX_NESTING_DEPTH)(i).map(|(rest, _)| rest)
+        };
+        value.ok().map(|rest| i.len() - rest.len())
+    })
 }
 
 fn _indirect_object<'a>(
     input: ParserInput<'a>, offset: usize, expected_id: Option<ObjectId>, reader: &Reader,
     already_seen: &mut HashSet<ObjectId>, recover_stream_length: bool, recovery_bound: Option<usize>,
 ) -> crate::Result<(ObjectId, Object)> {
+    // After a refusal the load fails, so nothing more is worth the work.
+    reader.byte_budget.check()?;
     let (i, object_id) = object_header(input)
         .map_err(|_| Error::IndirectObject { offset })?;
     if let Some(expected_id) = expected_id
@@ -608,10 +631,14 @@ fn _indirect_object<'a>(
     {
         return Err(crate::error::Error::ObjectIdMismatch);
     }
+    if !pay_value(input, i, reader)? {
+        return Err(Error::IndirectObject { offset });
+    }
 
+    let place = input.as_ptr() as usize;
     let object_offset = input.len() - i.len();
     let (_, mut object) = terminated(
-        |i: ParserInput<'a>| object(i, reader, already_seen, recover_stream_length, recovery_bound),
+        |i: ParserInput<'a>| object(i, reader, already_seen, recover_stream_length, recovery_bound, place),
         (space, opt(tag(&b"endobj"[..])), space),
     )
     .parse(i)
@@ -738,7 +765,9 @@ pub fn xref_and_trailer(input: ParserInput, reader: &Reader) -> crate::Result<(X
             _indirect_object(input, 0, None, reader, &mut HashSet::new(), false, None)
                 .map(|(_, obj)| {
                     let res = match obj {
-                        Object::Stream(stream) => decode_xref_stream_with_limit(stream, reader.max_decompressed_size),
+                        Object::Stream(stream) => {
+                            decode_xref_stream_with_budget(stream, reader.max_decompressed_size, &reader.row_budget)
+                        },
                         _ => Err(crate::error::ParseError::InvalidXref.into()),
                     };
                     (input, res)

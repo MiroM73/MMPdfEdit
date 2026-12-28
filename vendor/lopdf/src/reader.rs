@@ -26,8 +26,8 @@ use crate::linearization::Linearization;
 use crate::load_options::{FilterFunc, LoadOptions};
 use crate::object_stream::ObjectStream;
 use crate::parser;
-use crate::value_budget::ValueBudget;
-use crate::xref::{Xref, XrefEntry, XrefRecovery, XrefType, decode_xref_stream_with_limit};
+use crate::value_budget::{ByteBudget, RowBudget, ValueBudget};
+use crate::xref::{Xref, XrefEntry, XrefRecovery, XrefType, decode_xref_stream_with_budget};
 use crate::{Dictionary, Document, Error, IncrementalDocument, Object, ObjectId, Result};
 
 /// Open `path` and report its size, so the caller can pre-size the buffer it
@@ -357,6 +357,10 @@ pub struct Reader<'a> {
     /// What all object streams together may still hold. See
     /// [`LoadOptions::max_object_stream_values`].
     value_budget: ValueBudget,
+    /// What the objects of the file itself may still take. See [`LoadOptions::max_object_bytes`].
+    pub(crate) byte_budget: ByteBudget,
+    /// The rows that the cross-reference streams may still have. See [`LoadOptions::max_xref_rows`].
+    pub(crate) row_budget: RowBudget,
     /// Rebuild the cross-reference table by scanning before reading it as written. See
     /// [`LoadOptions::force_reconstruct`].
     pub force_reconstruct: bool,
@@ -369,6 +373,12 @@ pub struct Reader<'a> {
     /// `/XRefStm` could not be read. Such an entry may be a placeholder for an object in an object
     /// stream, so it does not keep that object out of its object stream.
     free_without_xref_stream: BTreeSet<u32>,
+    /// Sections beside a wrong offset that did not fit it.
+    sections_tried: HashSet<usize>,
+    /// Second tables that were found beside a wrong offset.
+    sections_fitting: HashSet<usize>,
+    /// Where the sections are that an `/XRefStm` named, and whether they could not be read.
+    hybrid_sections: HashMap<usize, bool>,
     /// Object streams decoded while resolving compressed objects, keyed by
     /// container number; `None` records one that failed to decode. Without it
     /// every indirect `/Length` stored in an object stream re-reads and
@@ -549,9 +559,14 @@ impl<'a> Reader<'a> {
             strict: options.strict,
             max_decompressed_size: options.max_decompressed_size,
             value_budget: ValueBudget::new(options.max_object_stream_values),
+            byte_budget: ByteBudget::new(options.max_object_bytes),
+            row_budget: RowBudget::new(options.max_xref_rows),
             force_reconstruct: options.force_reconstruct,
             normal_offsets: Vec::new(),
             free_without_xref_stream: BTreeSet::new(),
+            sections_tried: HashSet::new(),
+            sections_fitting: HashSet::new(),
+            hybrid_sections: HashMap::new(),
             object_streams: Mutex::default(),
             chain_too_long: AtomicBool::new(false),
             length_containers: Mutex::default(),
@@ -786,7 +801,11 @@ impl<'a> Reader<'a> {
             self.document.binary_mark = binary_mark;
         }
 
-        let (xref, trailer) = self.load_xref_and_trailer()?;
+        let loaded = self.load_xref_and_trailer();
+        // Without a section that was refused this is another table.
+        self.byte_budget.check()?;
+        self.row_budget.check()?;
+        let (xref, trailer) = loaded?;
 
         self.document.version = version;
         self.document.max_id = xref.size - 1;
@@ -805,6 +824,7 @@ impl<'a> Reader<'a> {
         }
         // A stream read for a `/Length` may have been left out.
         self.value_budget.check()?;
+        self.byte_budget.check()?;
         // Some objects are missing, so this is not the whole document.
         if self.chain_too_long.load(Ordering::Relaxed) {
             return Err(Error::ReferenceLimit);
@@ -827,11 +847,18 @@ impl<'a> Reader<'a> {
                 max_decompressed_size: self.max_decompressed_size,
                 // Both documents are in memory for a while.
                 max_object_stream_values: self.value_budget.left(),
+                max_object_bytes: self.byte_budget.left(),
+                max_xref_rows: self.row_budget.left(),
                 force_reconstruct: true,
                 ..LoadOptions::default()
             };
             let rebuilt = Reader::with_options(self.buffer, options).read(None);
-            if let Err(error @ (Error::TooManyValues { .. } | Error::ReferenceLimit)) = rebuilt {
+            if let Err(
+                error @ (Error::TooManyValues { .. }
+                | Error::ObjectsOverlap { .. }
+                | Error::TooManyRows { .. }
+                | Error::ReferenceLimit),
+            ) = rebuilt {
                 return Err(error);
             }
             if let Ok(rebuilt) = rebuilt
@@ -1255,11 +1282,12 @@ impl<'a> Reader<'a> {
         }
 
         let length = usize::try_from(length).map_err(|e| Error::NumericCast(e.to_string()))?;
-        let end = start + length;
-
-        if end > self.buffer.len() {
-            return Err(Error::InvalidStream("stream extends after document end.".to_string()));
-        }
+        let end = start
+            .checked_add(length)
+            .filter(|&end| end <= self.buffer.len())
+            .ok_or_else(|| Error::InvalidStream("stream extends after document end.".to_string()))?;
+        // Every copy is paid.
+        self.byte_budget.pay_again(length)?;
 
         stream.set_content(self.buffer[start..end].to_vec());
         Ok(())
@@ -1395,7 +1423,7 @@ impl<'a> Reader<'a> {
     fn read_container_of_length(&self, container: u32) -> Option<u32> {
         let id = (container, 0);
         let offset = self.get_offset(id).ok()?;
-        let dictionary = parser::indirect_dictionary(self.buffer.get(offset as usize..)?, id)?;
+        let dictionary = parser::indirect_dictionary(self.buffer.get(offset as usize..)?, id, self)?;
         let length = dictionary.get(b"Length").and_then(Object::as_reference).ok()?;
         match self.document.reference_table.get(length.0)? {
             XrefEntry::Compressed { container, .. } => Some(*container),
@@ -1504,6 +1532,16 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
+    /// Pays for a long header at `offset`. An ordinary header is short and pays nothing.
+    fn pay_header(&self, offset: usize) -> Result<()> {
+        self.byte_budget.check()?;
+        let length = self.buffer.get(offset..).map_or(0, header_length);
+        if length > MAX_FREE_HEADER {
+            self.byte_budget.pay_again(length)?;
+        }
+        Ok(())
+    }
+
     /// The id and the bytes of the object whose header is at `offset`, up to the first `endobj`.
     /// `endobjs` is [`endobj_starts`] of the buffer.
     fn extract_raw_object(&self, offset: usize, endobjs: &[usize]) -> Result<(ObjectId, &'a [u8])> {
@@ -1514,6 +1552,8 @@ impl<'a> Reader<'a> {
         // Find object header (e.g., "19 0 obj")
         let buffer: &'a [u8] = self.buffer;
         let slice = &buffer[offset..];
+
+        self.pay_header(offset)?;
 
         let pos = skip_whitespace(slice, 0);
 
@@ -1577,8 +1617,11 @@ impl<'a> Reader<'a> {
     /// objects: after bytes were inserted or removed before it, a nearby section
     /// points at shifted objects, and failing lets reconstruction find them.
     fn xref_and_trailer_at(&mut self, offset: usize) -> Result<(usize, Xref, Dictionary)> {
+        self.pay_header(offset)?;
         let corrected = self.correct_xref_offset(offset);
+        // (What is wrong once is wrong for the next offset beside it, too.)
         if corrected != offset
+            && self.sections_tried.insert(corrected)
             && let Ok((xref, trailer)) = parser::xref_and_trailer(&self.buffer[corrected..], self)
             && self.locates_objects(&xref)
         {
@@ -1587,6 +1630,7 @@ impl<'a> Reader<'a> {
                 offset, corrected
             );
             self.document.xref_recovery = Some(XrefRecovery::OffsetCorrected);
+            self.sections_tried.remove(&corrected);
             return Ok((corrected, xref, trailer));
         }
         let (xref, trailer) = parser::xref_and_trailer(&self.buffer[offset..], self)?;
@@ -1672,14 +1716,29 @@ impl<'a> Reader<'a> {
         if start < 0 || start as usize > self.buffer.len() {
             return Err(Error::Xref(XrefError::StreamStart));
         }
-        match self.xref_and_trailer_at(start as usize) {
-            Ok((_, stream_xref, _)) => {
+        // Each is read once: a newer section has all of its entries already, so
+        // they would change nothing. Its place is after what `pay_header` counts.
+        let start = start as usize;
+        self.pay_header(start)?;
+        let corrected = self.correct_xref_offset(start);
+        let place = |at: usize| at + skip_whitespace(&self.buffer[at..], 0);
+        let key = if self.sections_fitting.contains(&corrected) { corrected } else { place(start) };
+        if let Some(&unreadable) = self.hybrid_sections.get(&key) {
+            return Ok(unreadable);
+        }
+        match self.xref_and_trailer_at(start) {
+            Ok((at, stream_xref, _)) => {
+                if at != start {
+                    self.sections_fitting.insert(at);
+                }
+                self.hybrid_sections.insert(if at == start { key } else { at }, false);
                 xref.merge_hybrid(stream_xref);
                 Ok(false)
             }
             // The table alone still describes a hybrid-reference file for older readers.
             Err(e) if !self.strict => {
                 warn!("ignoring unreadable cross-reference stream at {start}: {e}");
+                self.hybrid_sections.insert(key, true);
                 Ok(true)
             }
             Err(e) => Err(e),
@@ -2001,7 +2060,8 @@ impl<'a> Reader<'a> {
             if !stream.dict.has_type(b"XRef") {
                 continue;
             }
-            let (stream_xref, dictionary) = match decode_xref_stream_with_limit(stream, self.max_decompressed_size) {
+            let (stream_xref, dictionary) = match decode_xref_stream_with_budget(stream, self.max_decompressed_size, &self.row_budget)
+            {
                 Ok(decoded) => decoded,
                 Err(Error::Decompress(DecompressError::MemoryLimitExceeded { .. })) => {
                     *over_limit = true;
@@ -2243,6 +2303,25 @@ fn endobj_starts(buffer: &[u8]) -> Vec<usize> {
 fn skip_whitespace(input: &[u8], mut pos: usize) -> usize {
     while pos < input.len() && input[pos].is_ascii_whitespace() {
         pos += 1;
+    }
+    pos
+}
+
+/// A header up to this length is not paid for.
+const MAX_FREE_HEADER: usize = 256;
+
+/// How far one may have to read to find the header of an object or a section at the start of `input`: white space,
+/// comments and digits.
+fn header_length(input: &[u8]) -> usize {
+    let mut pos = 0;
+    while let Some(&byte) = input.get(pos) {
+        if byte == b'%' {
+            pos += input[pos..].iter().take_while(|&&b| !matches!(b, b'\r' | b'\n')).count();
+        } else if byte.is_ascii_digit() || b" \t\n\r\0\x0C+-".contains(&byte) {
+            pos += 1;
+        } else {
+            break;
+        }
     }
     pos
 }

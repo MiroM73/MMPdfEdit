@@ -5,11 +5,12 @@ use crate::{
     content::{Content, Operation},
     document::Document,
     encodings::Encoding,
-    error::ParseError,
+    error::{DecompressError, ParseError},
     object::Object::Name,
     xref::{Xref, XrefEntry, XrefType},
 };
 use crate::{Dictionary, Object, ObjectId, Stream, parser};
+use crate::value_budget::RowBudget;
 use std::{
     collections::BTreeMap,
     io::{Cursor, Read},
@@ -577,16 +578,20 @@ pub fn decode_xref_stream(stream: Stream) -> Result<(Xref, Dictionary)> {
 /// streams are decoded early during loading, so this bounds the memory a `/XRef`
 /// stream can use.
 pub fn decode_xref_stream_with_limit(
-    mut stream: Stream, max_decompressed_size: Option<usize>,
+    stream: Stream, max_decompressed_size: Option<usize>,
 ) -> Result<(Xref, Dictionary)> {
-    if stream.is_compressed() {
-        match max_decompressed_size {
-            Some(max) => stream.decompress_with_limit(max)?,
-            None => stream.decompress()?,
-        }
-    }
-    let mut dict = stream.dict;
-    let mut reader = Cursor::new(stream.content);
+    decode_xref_stream_with_budget(stream, max_decompressed_size, &RowBudget::new(None))
+}
+
+/// [`decode_xref_stream_with_limit`] for one of several streams, whose rows are paid from `rows`
+/// before they are made.
+pub(crate) fn decode_xref_stream_with_budget(
+    mut stream: Stream, max_decompressed_size: Option<usize>, rows: &RowBudget,
+) -> Result<(Xref, Dictionary)> {
+    rows.check()?;
+    // The dictionary first: an offset that is wrong may lead to any stream, such as a large picture, which
+    // is not unpacked and has no rows to pay for.
+    let dict = &stream.dict;
     let size = dict
         .get(b"Size")
         .and_then(Object::as_i64)
@@ -631,6 +636,31 @@ pub fn decode_xref_stream_with_limit(
                 let count = usize::try_from(section[1]).map_err(|_| ParseError::InvalidXref)?;
                 total.checked_add(count).ok_or(ParseError::InvalidXref)
             })?;
+
+        if stream.is_compressed() {
+            let limits = max_decompressed_size.into_iter().chain(rows.unpacked());
+            let unpacked = match limits.min() {
+                Some(max) => stream.decompress_with_limit(max),
+                None => stream.decompress(),
+            };
+            match unpacked {
+                Ok(()) => {}
+                // Whichever limit it was: without its rows the document would lack objects.
+                Err(Error::Decompress(DecompressError::MemoryLimitExceeded { .. })) if rows.left().is_some() => {
+                    return Err(rows.refuse());
+                }
+                Err(error) => {
+                    rows.pay_failed(&stream)?;
+                    return Err(error);
+                }
+            }
+        }
+        // The bytes are paid whatever comes of them; the caller may go on without this stream.
+        let bytes = RowBudget::rows_in(stream.content.len());
+        rows.pay(bytes)?;
+
+        let mut dict = stream.dict;
+        let mut reader = Cursor::new(stream.content);
         // Validate the total before inserting anything so multiple plausible /Index sections
         // cannot overrun the body. Records narrower than three bytes are rejected to limit
         // amplification; lopdf's writer emits /W [1 4 2], so its own output is unaffected.
@@ -638,6 +668,7 @@ pub fn decode_xref_stream_with_limit(
         if index_entries > reader.get_ref().len() / entry_width.max(MIN_ENTRY_WIDTH) {
             return Err(ParseError::InvalidXref.into());
         }
+        rows.pay(index_entries.saturating_sub(bytes))?;
 
         let mut bytes1 = vec![0_u8; field_widths[0] as usize];
         let mut bytes2 = vec![0_u8; field_widths[1] as usize];
@@ -700,11 +731,11 @@ pub fn decode_xref_stream_with_limit(
                 );
             }
         }
+        dict.remove(b"Length");
+        dict.remove(b"W");
+        dict.remove(b"Index");
+        Ok((xref, dict))
     }
-    dict.remove(b"Length");
-    dict.remove(b"W");
-    dict.remove(b"Index");
-    Ok((xref, dict))
 }
 
 fn read_big_endian_integer(reader: &mut Cursor<Vec<u8>>, buffer: &mut [u8]) -> Result<u32> {

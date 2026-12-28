@@ -67,6 +67,27 @@ that lacks objects for that reason must not be returned. Upstream master (after 
 in place of the copies; its limit follows the path of the caller and leaves objects out, so compare before dropping ours. The tests
 are in `src/pdf/load_*_tests.rs` of the program.
 
+## Limits for the objects and the tables
+
+Damaged files are checked more strictly. All limits are off by default (`None`); the program sets them in `src/pdf/bounded_load.rs`.
+
+- `src/value_budget.rs`: `ByteBudget`, what the objects of the file itself may take. A place (the address of the header) pays once for its value and
+  once for its stream data; the price is the bytes, or two for each value when there are more values than that. A value whose end cannot be found is
+  parsed alone and paid by its length. `RowBudget`: the rows of all cross-reference streams together, and what they unpack to.
+- `src/load_options.rs`: `max_object_bytes`, `max_xref_rows`. `src/error.rs`: `Error::ObjectsOverlap`, `Error::TooManyRows`.
+- `src/parser/mod.rs`: `_indirect_object`, `indirect_dictionary` and `stream` pay before they make anything.
+- `src/parser_aux.rs`: `decode_xref_stream_with_budget` checks the dictionary before it unpacks; a wrong offset may lead to a large picture, which
+  must not refuse the file.
+- `src/reader.rs`: `read` asks after the table and after the objects, and the second reading that looks for a lost page tree gets what is left.
+  `pay_header`: a header behind more than 256 bytes of white space, comments and digits pays for them. `merge_hybrid_xref_stream` reads each second
+  table once (`hybrid_sections`, `sections_fitting`), and a section beside a wrong offset is tried once (`sections_tried`).
+
+Decided on purpose: a refusal refuses the whole file, because a document that lacks objects for that reason must not be returned. The price does not
+depend on the order of reading **without the feature `rayon`**, which the program keeps off.
+
+At an upgrade: every place that parses a value of the file itself, copies stream data, decodes a cross-reference stream or goes to an offset the file
+names has to pay.
+
 ## Operations of a content, with a limit
 
 - `src/parser_aux.rs`: `Content::decode_iter_limited`; `src/parser/mod.rs`: `ContentOperations` has `max_values` and asks before each

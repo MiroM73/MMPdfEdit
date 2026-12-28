@@ -56,6 +56,16 @@ pub enum Error {
     /// (While a file is repaired the limit is what the first reading left.)
     #[error("the object streams of the file hold too many values")]
     TooManyValues { limit: usize },
+    /// The objects of the file lie in one another: read one by one they take more bytes than
+    /// [`LoadOptions::max_object_bytes`](crate::LoadOptions::max_object_bytes).
+    /// (While a file is repaired the limit is what the first reading left.)
+    #[error("the objects of the file take more bytes than it has")]
+    ObjectsOverlap { limit: usize },
+    /// The cross-reference streams of the file have more rows than
+    /// [`LoadOptions::max_xref_rows`](crate::LoadOptions::max_xref_rows).
+    /// (While a file is repaired the limit is what the first reading left.)
+    #[error("the cross-reference streams of the file have too many rows")]
+    TooManyRows { limit: usize },
     /// Byte offset in stream or file is invalid.
     #[error("invalid byte offset")]
     InvalidOffset(usize),

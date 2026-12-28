@@ -63,6 +63,16 @@ pub struct LoadOptions {
     /// hold together. They are counted before they are made; a file with more fails with
     /// [`Error::TooManyValues`](crate::Error::TooManyValues). `None`, the default, applies no limit.
     pub max_object_stream_values: Option<usize>,
+    /// Maximum number of bytes that the objects read from the file itself may take together, each place
+    /// counted once. The objects of an ordinary file do not overlap, so they take no more than the file
+    /// has; a file with many values in few bytes counts for up to a few times as much. Beyond the limit the
+    /// load fails with [`Error::ObjectsOverlap`](crate::Error::ObjectsOverlap). `None`, the default, applies
+    /// no limit.
+    pub max_object_bytes: Option<usize>,
+    /// Maximum number of rows that all cross-reference streams read during loading may have together, also
+    /// rows of the same object. They are counted before they are made; a file with more fails with
+    /// [`Error::TooManyRows`](crate::Error::TooManyRows). `None`, the default, applies no limit.
+    pub max_xref_rows: Option<usize>,
     /// When `true`, rebuild the cross-reference table by scanning the file for indirect
     /// objects instead of reading it as written, as lenient loading does when the
     /// cross-reference data cannot be read. Use it for a file whose cross-reference data
@@ -82,6 +92,8 @@ impl Default for LoadOptions {
             strict: false,
             max_decompressed_size: Some(DEFAULT_MAX_DECOMPRESSED_SIZE),
             max_object_stream_values: None,
+            max_object_bytes: None,
+            max_xref_rows: None,
             force_reconstruct: false,
         }
     }
@@ -95,6 +107,8 @@ impl std::fmt::Debug for LoadOptions {
             .field("strict", &self.strict)
             .field("max_decompressed_size", &self.max_decompressed_size)
             .field("max_object_stream_values", &self.max_object_stream_values)
+            .field("max_object_bytes", &self.max_object_bytes)
+            .field("max_xref_rows", &self.max_xref_rows)
             .field("force_reconstruct", &self.force_reconstruct)
             .finish()
     }
