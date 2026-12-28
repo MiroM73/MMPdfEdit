@@ -426,6 +426,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-26: **Protected and damaged files: stricter checks** (two Sonnet workers, two rounds of an independent review): passwords cover everything a file holds, a file whose encryption would leave a change readable is not saved that way (*Cleaned Copy* does it), what cannot be decrypted is not written as if it were right, and unusual files take less memory when they are opened, optimised or searched for page marks. Checked in the running program: set a password, open the copy again.
 - 2026-12-26: **release v0.16.15**: stricter checks of protected and damaged files.
 - 2026-12-28: **GitHub repository set up**: private vulnerability reporting with `SECURITY.md`, Dependabot alerts, rulesets for `master` and the tags `v*`, immutable releases, CodeQL, actions pinned to commits, attested release files, a form for bug reports, description and topics; Wiki and Projects switched off.
+- 2026-12-28: **`CONTRIBUTING.md`** (owner's decision): bug reports and ideas are welcome, pull requests only after an agreement in an issue.
 
 ## Open ideas
 

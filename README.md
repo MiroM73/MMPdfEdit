@@ -111,6 +111,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [Settings: portable copy, export and import](docs/settings.md)
 - [Development: tests, checks, CI](docs/development.md)
 - [Making a release](docs/releasing.md)
+- [Contributing: bugs, ideas, pull requests](CONTRIBUTING.md)
 - [Reporting a security problem](SECURITY.md)
 - [Parallel agents](docs/parallel-agents.md) – how several Claude agents work on issues at once
 - [Source layout and conventions](docs/source-layout.md)
