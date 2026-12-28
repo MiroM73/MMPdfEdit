@@ -42,7 +42,7 @@ The files, dependencies and traps of every issue are in its section *Checked aga
 | M | #215 false alarms of the strict comparison | #211 forms: font of the file | – | done (v0.16.9) |
 | N | #229 asynchronous request for a time stamp | #228 tests: waits without a limit | – | done (v0.16.10) |
 | O | #230 signatures: leftovers of the reviews | #232 updates: Cancel of a stalled download | – | done (v0.16.11) |
-| K | #130 several windows, step by step | – | – | open |
+| K | #130 several windows, step by step ([plan](issues/129-several-windows.md)) | – | – | in progress |
 | L | #214 publish in winget (and Scoop) | – | – | open, when all other batches are done (owner, 2026-12-24) |
 
 - The batches run in the order of the table: M, N and O (added 2026-12-24) before K, because #130 needs an empty list, and L last. K and L keep their letters.
