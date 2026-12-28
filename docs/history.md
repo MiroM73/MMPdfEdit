@@ -430,6 +430,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-28: **CodeQL with a workflow of our own** instead of the default setup, without the rule that reported the passwords in the tests.
 - 2026-12-28: **Encrypted files: view only when an update does not name the encryption, or when the table of the file is damaged**: comments and other changes would be shown garbled by other programs, so the program refuses them and says why.
 - 2026-12-28: **Damaged files**: stricter checks when a file is opened.
+- 2026-12-28: **release v0.16.16**: stricter checks of encrypted and damaged files.
 
 ## Open ideas
 
