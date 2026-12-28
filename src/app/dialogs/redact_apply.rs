@@ -291,6 +291,7 @@ fn message(failure: &Failure) -> String {
         Failure::Left(pages) => t!("redact.err.left", pages = page_list(pages)),
         Failure::SameFile => t!("redact.err.same_file"),
         Failure::Edit(EditError::Damaged) => t!("copy.error.damaged"),
+        Failure::Edit(EditError::Undecrypted) => t!("edit.error.undecrypted"),
         Failure::Edit(EditError::Changed) => t!("save.error.changed"),
         Failure::Edit(EditError::EmptyMark(page)) => t!("redact.err.empty_mark", page = page + 1),
         Failure::Edit(e) => t!("redact.err.other", error = e),

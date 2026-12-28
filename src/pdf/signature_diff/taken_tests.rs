@@ -114,10 +114,6 @@ fn a_copy_by_the_row_of_another_number_opens_nothing() {
             if header == "7 0 obj" {
                 assert!(doc.get_dictionary((7, 0)).unwrap().get(b"Lock").is_err());
             }
-            if doc.objects.range((7, 0)..=(7, 9)).count() == 1 && locked(&data) {
-                // (lopdf does not read this header in an encrypted file.)
-                continue;
-            }
             unclear(&data);
         }
         // In a text of another object.
@@ -270,6 +266,12 @@ fn files_without_a_signature_are_as_before() {
         let copy = format!("7 0 obj\n{free}\nendobj");
         for rows in [&[(20, Some(0))][..], &[(7, None)]] {
             let data = update(&case, &[&copy], rows);
+            let is_encrypted = load(&data, None).unwrap().doc.encryption_state.is_some();
+            if is_encrypted && rows[0].0 == 20 {
+                // (The row of 20 leads to 7.)
+                undecrypted(&data);
+                continue;
+            }
             assert_eq!(in_editor(&data), (None, Access::Full), "{rows:?}");
         }
     }
@@ -460,7 +462,8 @@ fn the_dictionary_of_the_encryption_may_be_a_field() {
     let rows = [(3, Some(3)), (6, Some(0)), (7, Some(2)), (14, Some(1))];
     let data = update(&case, &[form, &above, &kid, &list], &rows);
     signed_for_pdfium(&data);
-    unclear(&data);
+    // (There are two encryptions then, so it is not opened for changes at all.)
+    undecrypted(&data);
 }
 
 /// Streams without an end, each also in the list of an object stream: the rest of the file is not searched for

@@ -4,12 +4,14 @@
 //! * An update of an encrypted file whose trailer has no `/Encrypt` (#235): PDFium puts the trailers
 //!   together and decrypts the file, lopdf goes by the newest one and takes the encrypted texts for plain ones.
 //! * An object of an encrypted file that lopdf loses (#234, `lost.rs`): it may be the signed field with the lock.
+//! * A signed file that PDFium decrypts with another cipher, or not all of it (#237, `decrypted.rs`).
 //! * A signed file, encrypted or not, where lopdf takes another object than PDFium for a number (#236, `taken.rs`).
 
 use lopdf::xref::XrefRecovery;
+use lopdf::{Document, Object};
 
 use super::lost::is_any_lost;
-use super::readers::plain_file;
+use super::readers::{opens_by_table, plain_file};
 use super::source::Source;
 use super::strict::{is_delimiter, is_space};
 use super::table::{DIFFERENT, any_encrypted};
@@ -28,8 +30,11 @@ impl Source<'_> {
             !self.bytes.starts_with(b"%PDF-")
                 || match self.doc.encryption_state {
                     None => self.is_ciphertext(),
-                    Some(_) => self.loses_a_signature(),
+                    Some(_) => {
+                        is_decrypted_otherwise(self.doc, self.bytes) || self.loses_a_signature()
+                    }
                 }
+                || (self.is_signed() && !self.is_decrypted_alike())
                 || (self.is_signed() && takes_another(self.doc, self.bytes))
         })
     }
@@ -78,6 +83,33 @@ impl Source<'_> {
     fn is_signed(&self) -> bool {
         has_signature(self.doc) || !signed_gaps(self.bytes).is_empty()
     }
+}
+
+/// Whether PDFium may decrypt the file and lopdf took it for a plain one (#238), signed or not. What is written into
+/// such a file is not encrypted, and other programs show it garbled.
+///
+/// PDFium puts the trailers of the whole file together when it makes the table anew, with rules of its own for
+/// everything that is broken. **Do not imitate that** to spare a file with an odd table that mentions the word: it was
+/// tried three times, and files made for it got past every time.
+pub fn is_left_encrypted(doc: &Document, bytes: &[u8]) -> bool {
+    if doc.encryption_state.is_some() {
+        return false;
+    }
+    let named = doc.trailer.get(b"Encrypt");
+    if named.is_ok_and(|value| !matches!(value, Object::Null)) {
+        return true;
+    }
+    // Trailers are never packed, so a file without the name is done here.
+    has_name(bytes, b"Encrypt")
+        && (doc.xref_start == 0
+            || any_encrypted(bytes, doc.xref_start) != Ok(false)
+            || opens_by_table(bytes, doc).is_err())
+}
+
+/// Whether PDFium may decrypt the file with another key than lopdf did, or not at all, signed or not: it makes the
+/// table anew and takes the last encryption it finds. (Do not look for another one instead, see above.)
+pub fn is_decrypted_otherwise(doc: &Document, bytes: &[u8]) -> bool {
+    doc.encryption_state.is_some() && opens_by_table(bytes, doc).is_err()
 }
 
 /// Whether the name is anywhere in the file, some of its letters maybe as `#xx`.

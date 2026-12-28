@@ -97,6 +97,7 @@ impl From<EditError> for SignError {
     fn from(e: EditError) -> Self {
         match e {
             EditError::Encrypted | EditError::WrongPassword => Self::Password,
+            EditError::Undecrypted => Self::Encryption,
             EditError::Damaged => Self::Damaged,
             e => Self::Unreadable(format!("{e:?}")),
         }

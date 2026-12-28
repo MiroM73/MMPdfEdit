@@ -2,7 +2,7 @@
 //! with and without encryption.
 
 use lopdf::encryption::encrypt_object;
-use lopdf::{EncryptionState, Object, Permissions, StringFormat};
+use lopdf::{Document, EncryptionState, Object, Permissions, StringFormat};
 
 use super::ChangeKind::*;
 use super::relaxed_tests::*;
@@ -144,36 +144,46 @@ fn an_inherited_value_is_held_against_the_new_one() {
 
 /// Files with RC4: the encrypted text of an object can be written down by hand.
 pub(super) struct Encrypted {
-    state: EncryptionState,
+    pub(super) state: EncryptionState,
     pub(super) handler: String,
     pub(super) trailer: String,
 }
 
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     let digits: String = bytes.iter().map(|b| format!("{b:02X}")).collect();
     format!("<{digits}>")
 }
 
 impl Encrypted {
     pub(super) fn new(password: &str) -> Self {
+        Self::with(|doc| encryption(doc, Cipher::Rc4Short, password, Permissions::all()))
+    }
+
+    pub(super) fn with(state: impl Fn(&Document) -> EncryptionState) -> Self {
+        fn written(value: &Object) -> String {
+            match value {
+                Object::Name(n) => format!("/{}", String::from_utf8_lossy(n)),
+                Object::Integer(n) => format!(" {n}"),
+                Object::Boolean(b) => format!(" {b}"),
+                Object::String(s, _) => hex(s),
+                Object::Dictionary(d) => {
+                    let entry = |(key, value): (&Vec<u8>, &Object)| {
+                        format!("/{}{}", String::from_utf8_lossy(key), written(value))
+                    };
+                    format!("<<{}>>", d.iter().map(entry).collect::<String>())
+                }
+                other => panic!("{other:?}"),
+            }
+        }
         let mut doc = load(&signed(), None).unwrap().doc;
         let id = Object::String(b"0123456789abcdef".to_vec(), StringFormat::Hexadecimal);
         doc.trailer.set("ID", vec![id]);
-        let state = encryption(&doc, Cipher::Rc4Short, password, Permissions::all());
-        let mut handler = String::from("<<");
-        for (key, value) in state.encode().unwrap().iter() {
-            let value = match value {
-                Object::Name(n) => format!("/{}", String::from_utf8_lossy(n)),
-                Object::Integer(n) => format!(" {n}"),
-                Object::String(s, _) => hex(s),
-                other => panic!("{other:?}"),
-            };
-            handler += &format!("/{}{value}", String::from_utf8_lossy(key));
-        }
+        let state = state(&doc);
+        let handler = written(&Object::Dictionary(state.encode().unwrap()));
         let id = hex(b"0123456789abcdef");
         Self {
             state,
-            handler: handler + ">>",
+            handler,
             trailer: format!("/Encrypt 12 0 R/ID[{id}{id}]/Root 1 0 R"),
         }
     }

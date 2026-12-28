@@ -11,7 +11,7 @@ use ChangeKind::*;
 pub(super) const FORM: &str =
     "<</Type/XObject/Subtype/Form/BBox[0 0 20 20]/Length 0>>\nstream\n\nendstream";
 const FAKE: &str = "<</Length 15>>\nstream\nBT (Fake) Tj ET\nendstream";
-const XMP: &str = "<</Type/Metadata/Subtype/XML/Length 4>>\nstream\n<x/>\nendstream";
+pub(super) const XMP: &str = "<</Type/Metadata/Subtype/XML/Length 4>>\nstream\n<x/>\nendstream";
 pub(super) const CATALOG: &str = "/Type/Catalog/Pages 2 0 R/AcroForm 6 0 R";
 
 pub(super) fn field(more: &str) -> String {

@@ -107,6 +107,7 @@ pub(super) fn message(failure: &Failure) -> String {
     match failure {
         Failure::Io(e) => t!("insert.err.read", error = e),
         Failure::Edit(EditError::Encrypted) => t!("insert.err.password"),
+        Failure::Edit(EditError::Undecrypted) => t!("edit.error.undecrypted"),
         Failure::Edit(EditError::WrongPassword) => t!("insert.err.wrong_password"),
         Failure::Edit(EditError::PagesForbidden) => t!("insert.err.forbidden"),
         Failure::Edit(e) => t!("insert.err.unreadable", error = format!("{e:?}")),

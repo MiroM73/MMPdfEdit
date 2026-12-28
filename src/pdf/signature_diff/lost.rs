@@ -7,13 +7,17 @@ use std::collections::{HashMap, HashSet};
 use lopdf::xref::XrefEntry;
 use lopdf::{Document, Object, Stream};
 
+use super::decrypted::is_container_encrypted;
 use super::strict::{is_delimiter, is_space};
 use super::table::MAX_CONTENT;
 use super::usage::numbered;
 
 /// Whether an object is missing. A row of the table that leads to nothing, or to another object, is only a bad
-/// row.
+/// row. The objects of a stream that was not decrypted are missing too, whatever lopdf took for them.
 pub(super) fn is_any_lost(doc: &Document, bytes: &[u8]) -> bool {
+    if is_container_encrypted(doc) {
+        return true;
+    }
     // (lopdf leaves out the dictionary of the encryption on purpose.)
     let state = doc.encryption_state.as_ref();
     let encrypt = state

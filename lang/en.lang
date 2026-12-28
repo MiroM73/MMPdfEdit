@@ -382,6 +382,7 @@ edit.error.forbidden = The document does not allow annotations. The owner passwo
 edit.error.changed = The file was changed on disk. Close it and open it again to edit it.
 edit.error.damaged = The file is damaged or cannot be read for editing.
 edit.error.encrypted = This encrypted file cannot be edited.
+edit.error.undecrypted = This file is encrypted in a way that programs read differently. Other programs would show what you add garbled, so the file can only be viewed.
 edit.error.mismatch = This page cannot be edited safely.
 edit.error.printing = The document is being printed; it can be edited when printing ends.
 edit.error.other = The change was not made: {error}

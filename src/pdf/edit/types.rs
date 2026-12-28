@@ -55,6 +55,9 @@ pub enum EditError {
     Damaged,
     /// The file is encrypted and could not be decrypted.
     Encrypted,
+    /// Other programs would decrypt the file with another key, or although this one takes it for a plain one: what
+    /// is added would be garbled there.
+    Undecrypted,
     /// The password given for an encrypted file is not one of its passwords.
     WrongPassword,
     /// A password or a restriction cannot be set without an owner password (#19).
@@ -130,6 +133,7 @@ impl fmt::Display for EditError {
             Self::Unreadable(e) => write!(f, "the file cannot be read for editing: {e}"),
             Self::Damaged => f.write_str("the file is damaged (no usable cross-reference table)"),
             Self::Encrypted => f.write_str("the encrypted file cannot be edited"),
+            Self::Undecrypted => f.write_str("programs decrypt the file in different ways"),
             Self::WrongPassword => f.write_str("the password does not open the file"),
             Self::OwnerRequired => f.write_str("an owner password is needed"),
             Self::OwnerPassword => f.write_str("the password is not the owner password"),
@@ -298,6 +302,11 @@ pub(super) fn read_document(
     // The strings of an encrypted file may not be readable.
     if doc.is_encrypted() {
         return Err(EditError::Encrypted);
+    }
+    if crate::pdf::signature_diff::is_left_encrypted(&doc, bytes)
+        || crate::pdf::signature_diff::is_decrypted_otherwise(&doc, bytes)
+    {
+        return Err(EditError::Undecrypted);
     }
     let damaged = doc.xref_start == 0 || doc.xref_recovery == Some(XrefRecovery::Reconstructed);
     Ok((doc, damaged))

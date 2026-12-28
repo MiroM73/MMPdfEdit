@@ -311,6 +311,9 @@ impl App {
                 Err(CopyFailure::Clean(EditError::TextReadable)) => {
                     t!("edit.error.text_readable")
                 }
+                Err(CopyFailure::Clean(EditError::Undecrypted)) => {
+                    t!("edit.error.undecrypted")
+                }
                 Err(CopyFailure::Clean(error)) => t!("copy.error", error = format!("{error:?}")),
                 Err(CopyFailure::Save(error)) => failure(&error),
             };

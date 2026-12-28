@@ -12,8 +12,8 @@ use super::review_tests::cr;
 use super::review2_tests::Encrypted;
 use super::tests::*;
 use crate::pdf::annot::{Access, Annot};
-use crate::pdf::edit::EditSession;
 use crate::pdf::edit::sign::{SignError, places};
+use crate::pdf::edit::{EditError, EditSession};
 use crate::pdf::field_lock::{Blocked, DocumentLocks};
 use crate::pdf::pdfium::{PdfiumBackend, lock_engine, shared};
 use crate::pdf::signature::load;
@@ -57,6 +57,31 @@ fn removable(data: &[u8]) -> bool {
     let session = EditSession::load(data.to_vec(), None).unwrap();
     let mut found = session.annotations().into_iter();
     found.any(|l| matches!(l.annot, Annot::EmptySignature(_)))
+}
+
+/// The file is not opened for changes at all (#238), nor signed. The locks are unclear all the same, for
+/// whoever reads them without asking for that.
+#[track_caller]
+pub(super) fn undecrypted(data: &[u8]) {
+    let opened = EditSession::load(data.to_vec(), None);
+    assert_eq!(opened.unwrap_err(), EditError::Undecrypted);
+    assert_eq!(places(data, None).unwrap_err(), SignError::Encryption);
+    for target in [NEW, EMPTY] {
+        assert_eq!(sign(data, target).unwrap_err(), SignError::Encryption);
+    }
+    let doc = load(data, None).unwrap().doc;
+    let source = Source::new(&doc, data);
+    // (This is also what keeps an empty signature field from being taken out.)
+    assert!(source.is_misread());
+    let locks = DocumentLocks::read_from(&source);
+    assert_eq!(locks.new_field(), Some(Blocked::Unclear));
+    let widgets = doc.objects.iter().filter_map(|(id, object)| {
+        let widget = object.as_dict().ok()?;
+        widget.has(b"FT").then_some((*id, widget))
+    });
+    for (id, widget) in widgets {
+        assert_eq!(locks.field(Some(id), widget), Some(Blocked::Unclear));
+    }
 }
 
 /// The tables of an update.
@@ -149,9 +174,9 @@ fn an_update_without_the_encryption_opens_no_locked_field() {
             if let Some(names) = in_pdfium(&data) {
                 assert_eq!(names, [&*expected], "{table:?}");
             }
-            unclear(&data);
+            undecrypted(&data);
             // Also with another update after it.
-            unclear(&updated(&data, table, trailer, trailer));
+            undecrypted(&updated(&data, table, trailer, trailer));
         }
     }
 }
@@ -175,19 +200,14 @@ fn an_encryption_that_is_no_object_is_not_overlooked() {
         if let Some(names) = in_pdfium(&newest) {
             assert_eq!(names, [&*expected], "{table:?}");
         }
-        // Then it reads no object at all: there is nothing to edit or sign.
-        assert_eq!(places(&newest, None).unwrap_err(), SignError::Encryption);
-        let session = EditSession::load(newest.clone(), None);
-        assert!(session.is_ok_and(|s| s.annotations().is_empty()));
-        let doc = load(&newest, None).unwrap().doc;
-        let locks = DocumentLocks::read_from(&Source::new(&doc, &newest));
-        assert_eq!(locks.new_field(), Some(Blocked::Unclear));
+        // (It reads no object at all then.)
+        undecrypted(&newest);
         // In an older trailer it is the same as an object.
         let data = updated(&base, table, PLAIN, PLAIN);
         if let Some(names) = in_pdfium(&data) {
             assert_eq!(names, [&*expected], "{table:?}");
         }
-        unclear(&data);
+        undecrypted(&data);
     }
 }
 
@@ -201,7 +221,7 @@ fn the_trailer_of_a_second_table_counts() {
     if let Some(names) = in_pdfium(&data) {
         assert_eq!(names, [String::from_utf8(name).unwrap()]);
     }
-    unclear(&data);
+    undecrypted(&data);
 }
 
 #[test]
@@ -210,21 +230,12 @@ fn an_empty_signature_field_is_neither_signed_nor_taken_out() {
     let base = with_empty(&e, &[], &format!("/T{}", e.hex(13, b"Sig2")));
     assert!(sign(&base, EMPTY).is_ok());
     let update = updated(&base, Table::Classic, PLAIN, PLAIN);
-    let found = places(&update, None).unwrap();
-    assert!(!found.fields.is_empty());
-    for field in found.fields {
-        assert_eq!(field.locked, Some(Blocked::Unclear));
-    }
-    let refused = sign(&update, EMPTY).unwrap_err();
-    assert_eq!(refused, SignError::Locked(Blocked::Unclear));
+    undecrypted(&update);
     let unsigned = unsigned(&base);
     assert!(removable(&unsigned));
-    assert!(!removable(&updated(
-        &unsigned,
-        Table::Classic,
-        PLAIN,
-        PLAIN
-    )));
+    // Also when there was never a signature.
+    let opened = EditSession::load(updated(&unsigned, Table::Classic, PLAIN, PLAIN), None);
+    assert_eq!(opened.unwrap_err(), EditError::Undecrypted);
 }
 
 /// Files that were never encrypted, one of them with the word in a text.
@@ -272,11 +283,12 @@ fn a_damaged_file_is_unclear_only_with_the_name_of_the_encryption() {
     let e = Encrypted::new("");
     let base = with_lock(&e, &letter(&e));
     let update = updated(&base, Table::Classic, PLAIN, PLAIN);
-    assert_eq!(new(&damaged(&update)), Some(Blocked::Unclear));
-    // Without a signature there is nothing to lock.
+    undecrypted(&damaged(&update));
+    // What the word means in such a file is not certain, whether it is signed or not.
     let named = prepared(&[(14, "(/Encrypt 12 0 R)")]);
-    assert_eq!(new(&damaged(&named)), Some(Blocked::Unclear));
-    assert_eq!(new(&damaged(&unsigned(&named))), None);
+    undecrypted(&damaged(&named));
+    let refused = sign(&damaged(&unsigned(&named)), NEW).unwrap_err();
+    assert_eq!(refused, SignError::Encryption);
 }
 
 /// Places that lead in a circle end, and so do sections that lie in one another.
@@ -375,7 +387,8 @@ fn a_lost_field_with_an_odd_header_is_not_a_bad_row() {
     let data = replaced(&data, "\n7 0 obj\n<<", b"\n7 0%obj\n<<");
     let data = replaced(&data, "<</X(endobj)/Type/Annot", b"obj<</X(endobj)/T /A   ");
     assert!(signatures_in_pdfium(&data).is_none_or(|count| count == 1));
-    unclear(&data);
+    // (With a comment in a header it is not certain either that there is one encryption only.)
+    undecrypted(&data);
 }
 
 /// Two fields with one signature, and only the one without a lock is left: every signed gap is listed.
@@ -509,7 +522,7 @@ fn bad_row(data: &[u8], place: usize) -> Vec<u8> {
 }
 
 #[test]
-fn a_harmless_bad_row_locks_nothing() {
+fn a_bad_row_matters_only_in_the_table() {
     let e = Encrypted::new("");
     let filled = e.field(&e.hex(9, b"name"), b"old");
     let base = e.signed(&[(9, &filled), (20, "null")]);
@@ -519,9 +532,8 @@ fn a_harmless_bad_row_locks_nothing() {
     for place in [20, end + 100, end - 1] {
         for data in [bad_row(&base, place), bad_row(&none, place)] {
             assert!(!has(&data, 20), "{place}");
-            assert_eq!(in_editor(&data), (None, Access::Full), "{place}");
-            assert_eq!(places(&data, None).unwrap().new_locked, None);
-            assert!(sign(&data, NEW).is_ok());
+            // (PDFium may make the table anew, and find another encryption.)
+            undecrypted(&data);
         }
     }
     // The same with an object that is only empty, and with a member its stream does not have.
@@ -552,7 +564,7 @@ fn a_lost_object_matters_only_next_to_a_signature() {
 
 /// The table is made anew, which is no reason to lock anything by itself.
 #[test]
-fn a_rebuilt_encrypted_file_is_unclear_only_with_a_lost_signature() {
+fn a_rebuilt_encrypted_file_is_unclear() {
     let e = Encrypted::new("");
     let filled = e.field(&e.hex(9, b"name"), b"old");
     let field = e.lock("");
@@ -562,11 +574,11 @@ fn a_rebuilt_encrypted_file_is_unclear_only_with_a_lost_signature() {
         let data = [data, b"startxref\n7\n%%EOF\n"].concat();
         let read = load(&data, None).unwrap();
         assert!(read.damaged && read.doc.has_object((7, 0)) == there);
-        places(&data, None).unwrap().new_locked
+        undecrypted(&data);
     };
-    assert_eq!(new(&base, true), None);
-    assert_eq!(new(&cut(&base), false), Some(Blocked::Unclear));
+    new(&base, true);
+    new(&cut(&base), false);
     // lopdf looks for objects at the start of a line only: no row names this one.
     let hidden = replaced(&base, "\n7 0 obj", b" 7 0 obj");
-    assert_eq!(new(&hidden, false), Some(Blocked::Unclear));
+    new(&hidden, false);
 }

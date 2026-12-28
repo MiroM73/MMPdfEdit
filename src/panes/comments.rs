@@ -266,6 +266,7 @@ fn failure(error: &EditError) -> String {
     match error {
         EditError::Changed => t!("comments.changed_on_disk"),
         EditError::Encrypted => t!("comments.encrypted"),
+        EditError::Undecrypted => t!("edit.error.undecrypted"),
         _ => t!("comments.failed"),
     }
 }

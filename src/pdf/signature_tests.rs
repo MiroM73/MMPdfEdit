@@ -95,7 +95,7 @@ impl Builder {
     }
 }
 
-fn placeholder(slot_key: &str) -> String {
+pub(crate) fn placeholder(slot_key: &str) -> String {
     format!(
         "/ByteRange[0 {w} {w} {w}]/{slot_key}<{zeros}>",
         w = " ".repeat(WIDTH),

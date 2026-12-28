@@ -176,6 +176,7 @@ pub fn merge(
 pub fn pdf_message(error: &EditError) -> String {
     match error {
         EditError::Encrypted => t!("insert.err.password"),
+        EditError::Undecrypted => t!("edit.error.undecrypted"),
         EditError::WrongPassword => t!("insert.err.wrong_password"),
         EditError::Damaged => t!("split.err.damaged"),
         EditError::PagesForbidden => t!("split.err.denied"),

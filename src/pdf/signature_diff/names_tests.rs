@@ -5,13 +5,14 @@ use std::time::SystemTime;
 
 use lopdf::{Object, Permissions, dictionary};
 
+use super::misread_tests::undecrypted;
 use super::review_tests::cr;
 use super::review2_tests::Encrypted;
 use super::tests::*;
 use crate::pdf::annot::{Access, Annot};
-use crate::pdf::edit::EditSession;
 use crate::pdf::edit::sign::{Prepared, SignError, SignSpec, Target, places, prepare};
 use crate::pdf::edit::sign_encrypted_tests::{Cipher, protected, read};
+use crate::pdf::edit::{EditError, EditSession};
 use crate::pdf::field_lock::{Blocked, lock_read_from, names_read_from};
 use crate::pdf::signature::tests::page;
 use crate::pdf::signature::{field_tree, load};
@@ -282,7 +283,7 @@ fn an_object_from_another_place_is_not_certain() {
     let read = load(&odd, None).unwrap().doc;
     let letters = read.objects[&(14, 0)].as_str().unwrap();
     assert_ne!(letters, name, "lopdf takes the object at its place");
-    assert_eq!(in_editor(&odd), (Some(Blocked::Unclear), Access::View));
+    unclear(&odd);
 }
 
 /// A table that was made anew says nothing certain about the places. (Such a file is only listed.)
@@ -299,11 +300,10 @@ fn a_repaired_file_with_a_lock_is_unclear() {
         assert!(load(data, None).unwrap().damaged);
     };
     breaks(&mut data);
-    let found = places(&data, None).unwrap();
-    assert_eq!(found.new_locked, Some(Blocked::Unclear));
+    undecrypted(&data);
     let mut empty = empty;
     breaks(&mut empty);
-    assert_eq!(places(&empty, None).unwrap().new_locked, None);
+    undecrypted(&empty);
 }
 
 /// Files as this program writes them, with every encryption, with and without object streams.
@@ -369,6 +369,10 @@ fn a_file_without_encryption_is_read_as_before() {
 /// Neither the editor nor the signer goes by the names of this file.
 #[track_caller]
 pub(super) fn unclear(data: &[u8]) {
+    // An encrypted file whose table is odd is refused as a whole. No lock may be overlooked in it either.
+    if EditSession::load(data.to_vec(), None).err() == Some(EditError::Undecrypted) {
+        return undecrypted(data);
+    }
     assert_eq!(in_editor(data), (Some(Blocked::Unclear), Access::View));
     let new = places(data, None).unwrap().new_locked;
     assert_eq!(new, Some(Blocked::Unclear));
@@ -516,7 +520,7 @@ fn a_place_beyond_the_end_of_the_file_is_no_panic() {
     report(&e.later(&data, &[(9, &e.field(&e.hex(9, b"name"), b"new"))]));
     let data = with_empty(&e, &[(20, "null")], &empty);
     assert!(sign(&data, EMPTY).is_ok());
-    not_offered(&beyond(data));
+    undecrypted(&beyond(data));
 }
 
 /// lopdf leaves out what is before the first `%PDF-`, and all places move. A copy with well written names

@@ -382,6 +382,7 @@ edit.error.forbidden = Dokument nedovoľuje pridávať poznámky. Povolí ich he
 edit.error.changed = Súbor sa na disku zmenil. Pred úpravami ho zatvor a otvor znova.
 edit.error.damaged = Súbor je poškodený alebo ho nemožno načítať na úpravy.
 edit.error.encrypted = Tento zašifrovaný súbor nemožno upravovať.
+edit.error.undecrypted = Tento súbor je zašifrovaný tak, že ho programy čítajú rozdielne. Iné programy by tvoje zmeny zobrazili nečitateľne, preto sa dá súbor iba prezerať.
 edit.error.mismatch = Túto stranu nemožno bezpečne upraviť.
 edit.error.printing = Dokument sa tlačí; upraviť ho možno po skončení tlače.
 edit.error.other = Zmena sa nevykonala: {error}

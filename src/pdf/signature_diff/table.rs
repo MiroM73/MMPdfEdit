@@ -42,7 +42,11 @@ pub(super) struct Section {
     pub hybrid: Option<usize>,
     /// The trailer has `/Encrypt`, `/Info`.
     encrypted: bool,
+    /// ... and it is not `null`, which is the same as none.
+    names_encryption: bool,
     pub information: bool,
+    /// `/ID` is or holds a reference.
+    identifier_refers: bool,
     prev: Option<usize>,
     size: u32,
     /// The numbers with their entries, by range.
@@ -77,6 +81,10 @@ pub struct Table {
     pub(super) rows: usize,
     /// The newest trailer has `/Encrypt`.
     pub(super) encrypted: bool,
+    /// PDFium reads an object for `/ID`, before it knows the encryption.
+    pub(super) identifier_refers: bool,
+    /// The oldest section has a second table (`/XRefStm`), which PDFium does not read.
+    lacks_second: bool,
 }
 
 /// The place `startxref` names, for the last one of the file.
@@ -87,6 +95,10 @@ fn start(bytes: &[u8]) -> Plain<usize> {
     let last = bytes[from..].windows(word.len()).rposition(|w| w == word);
     let at = from + last.ok_or(NO_START)?;
     if at == 0 || !is_space(bytes[at - 1]) {
+        return Err(NO_START);
+    }
+    // PDFium does not see one whose last letter is among the last eight bytes, and goes on to the one before.
+    if at + word.len() + 8 > bytes.len() {
         return Err(NO_START);
     }
     let mut lexer = Lexer::new(bytes, at + word.len(), RawCr::Anywhere);
@@ -124,7 +136,8 @@ fn classic(lexer: &mut Lexer) -> Plain<Section> {
         lexer.space()?;
         // Every number once.
         let size = (lexer.bytes.len() / 20) as u64;
-        if first < next || count > size || first + count > u64::from(MAX_NUMBER) + 1 {
+        let is_beyond = first > u64::from(MAX_NUMBER) || first + count > u64::from(MAX_NUMBER) + 1;
+        if first < next || count > size || is_beyond {
             return Err(ODD);
         }
         next = first + count;
@@ -143,7 +156,20 @@ fn classic(lexer: &mut Lexer) -> Plain<Section> {
     let mut section = of_trailer(&trailer)?;
     section.ranges = ranges;
     section.end = lexer.at;
-    Ok(section)
+    // With the word `stream` after it, also behind comments, it is no dictionary for PDFium.
+    let mut rest = &lexer.bytes[lexer.at..];
+    loop {
+        rest = &rest[rest.iter().take_while(|b| is_space(**b)).count()..];
+        if rest.first() != Some(&b'%') {
+            break;
+        }
+        let comment = rest.iter().take_while(|b| !matches!(b, b'\r' | b'\n'));
+        rest = &rest[comment.count()..];
+    }
+    let is_plain = rest.first().is_none_or(u8::is_ascii_digit)
+        || rest.starts_with(b"startxref")
+        || rest.starts_with(b"xref");
+    if is_plain { Ok(section) } else { Err(ODD) }
 }
 
 /// `0000012345 00000 n` and two characters of white space.
@@ -185,7 +211,11 @@ fn of_trailer(trailer: &Value) -> Plain<Section> {
         root,
         hybrid: place(b"XRefStm")?,
         encrypted: trailer.get(b"Encrypt").is_some(),
+        names_encryption: trailer
+            .get(b"Encrypt")
+            .is_some_and(|value| !matches!(value, Value::Simple)),
         information: trailer.get(b"Info").is_some(),
+        identifier_refers: trailer.get(b"ID").is_some_and(Value::holds_reference),
         prev: place(b"Prev")?,
         size: size as u32,
         ranges: Vec::new(),
@@ -303,7 +333,7 @@ pub(super) fn any_encrypted(bytes: &[u8], lopdf_start: usize) -> Plain<bool> {
             }
             of_trailer(&dictionary)?
         };
-        if trailer.encrypted {
+        if trailer.names_encryption {
             return Ok(true);
         }
         read += lexer.at - at;
@@ -448,11 +478,14 @@ impl Table {
                 if !second.is_stream || entries > MAX_ENTRIES {
                     return Err(ODD);
                 }
+                table.identifier_refers |= second.identifier_refers;
                 table.add(&second);
             }
             table.add(section);
         }
         table.rows = entries;
+        table.identifier_refers |= sections.iter().any(|s| s.identifier_refers);
+        table.lacks_second = sections.last().is_some_and(|s| s.hybrid.is_some());
         table.encrypted = sections[0].encrypted;
         Ok(table)
     }
@@ -538,7 +571,19 @@ impl Table {
     /// Whether lopdf goes by the same table. What it takes for deleted and PDFium does not is for
     /// the caller ([`Self::get`]).
     pub(super) fn agrees(&self, doc: &Document) -> Plain {
+        self.agrees_except(doc, false)
+    }
+
+    /// The same, but PDFium need not know the objects of a second table it does not read.
+    pub(super) fn agrees_but_for_second(&self, doc: &Document) -> Plain {
+        self.agrees_except(doc, self.lacks_second)
+    }
+
+    fn agrees_except(&self, doc: &Document, may_lack: bool) -> Plain {
         for (&number, entry) in &doc.reference_table.entries {
+            if may_lack && self.get(number).is_none() {
+                continue;
+            }
             let same = match *entry {
                 XrefEntry::Normal { offset, generation } => match self.get(number) {
                     Some(entry) => entry == Entry::Normal(offset as usize, generation),

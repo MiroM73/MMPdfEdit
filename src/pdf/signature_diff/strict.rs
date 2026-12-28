@@ -40,6 +40,15 @@ impl Value {
         entries.iter().find(|(k, _)| k == key).map(|(_, v)| v)
     }
 
+    pub(super) fn holds_reference(&self) -> bool {
+        match self {
+            Self::Reference(..) => true,
+            Self::Array(items) => items.iter().any(Self::holds_reference),
+            Self::Dictionary(entries) => entries.iter().any(|(_, value)| value.holds_reference()),
+            _ => false,
+        }
+    }
+
     pub(super) fn whole(&self) -> Option<usize> {
         match self {
             Self::Integer(n) => usize::try_from(*n).ok(),
@@ -213,6 +222,8 @@ impl<'a> Lexer<'a> {
         while self
             .peek()
             .is_some_and(|b| !is_space(b) && !is_delimiter(b))
+            // (Not to the end of a long one, which could be asked for again and again.)
+            && self.at - from <= MAX_WORD
         {
             self.at += 1;
         }

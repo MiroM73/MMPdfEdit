@@ -17,10 +17,13 @@ use std::collections::{HashMap, HashSet};
 use lopdf::{Document, Object, ObjectId};
 
 use super::super::field_lock::Restriction;
+use super::decrypted::{
+    Texts, all_decrypted, is_container_encrypted, is_decrypted_alike, is_metadata_plain,
+};
 use super::held::held;
 use super::roles::{Role, Roles};
 use super::strict::{
-    Body, Header, Length, Lexer, MAX_NUMBER, Plain, RawCr, Value, contains, is_space,
+    Body, Header, Length, Lexer, MAX_NUMBER, NOT_PLAIN, Plain, RawCr, Value, contains, is_space,
 };
 use super::table::{self, Entry, Table};
 use super::usage::numbered;
@@ -55,6 +58,9 @@ impl Update {
 /// The table of one file, which lopdf and PDFium must agree about, and no object of it lost (lopdf
 /// leaves out what it cannot parse, PDFium is less strict).
 pub fn plain_table(bytes: &[u8], doc: &Document) -> Plain<Table> {
+    if is_container_encrypted(doc) || !is_decrypted_alike(doc, bytes) {
+        return Err(UNREAD);
+    }
     let table = Table::read(bytes)?;
     // (lopdf may have "corrected" the place: over white space before `xref`, which PDFium goes over too.)
     let places = [Some(&table.start), table.chain.first()];
@@ -92,6 +98,109 @@ pub fn plain_table(bytes: &[u8], doc: &Document) -> Plain<Table> {
     Ok(table)
 }
 
+/// Whether PDFium opens the file by the same table as lopdf, and finds the same encryption or none: it makes the
+/// table anew when one of the tables or the header of an object is odd, or when there are no pages
+/// (chromium/8193, `CPDF_Parser::StartParseInternal`). Other objects may be written in any way.
+pub fn opens_by_table(bytes: &[u8], doc: &Document) -> Plain {
+    // (With `%PDF` at the start and `%PDF-` later the two count the places from different ones.)
+    if !bytes.starts_with(b"%PDF-") {
+        return Err(UNREAD);
+    }
+    let table = Table::read(bytes)?;
+    if ![Some(&table.start), table.chain.first()].contains(&Some(&doc.xref_start)) {
+        return Err("the end of the file names two cross-reference tables");
+    }
+    table.agrees_but_for_second(doc)?;
+    // (`/Size` may be too small: PDFium takes the objects beyond it all the same.)
+    for number in table.numbers() {
+        if let Some(Entry::Normal(at, generation)) = table.get(number) {
+            let header = object_at(bytes, at)?.1;
+            if (header.number, header.generation) != (number, generation) {
+                return Err("the cross-reference table leads to another object");
+            }
+        }
+    }
+
+    if let Some(state) = &doc.encryption_state {
+        let (number, _) = state.encrypt_object_id().ok_or(UNREAD)?;
+        let Some(Entry::Normal(at, _)) = table.get(number) else {
+            return Err(UNREAD);
+        };
+        let (mut lexer, _) = object_at(bytes, at)?;
+        // (lopdf does not follow a reference in there, PDFium does.)
+        let handler = lexer.body(Length::Search)?;
+        if handler.data.is_some() || handler.value.holds_reference() {
+            return Err(NOT_PLAIN);
+        }
+        // Some objects PDFium does not decrypt: what it reads for `/ID`, and what the catalog names as the metadata
+        // when these are not encrypted.
+        let is_named = |value: &Value| matches!(value, Value::Simple);
+        if !is_cipher_plain(&handler.value)
+            || !handler.value.get(b"EncryptMetadata").is_none_or(is_named)
+            || !(state.encrypt_metadata() || is_metadata_plain(doc))
+            || table.identifier_refers
+        {
+            return Err("programs decrypt the objects of the file in different ways");
+        }
+    }
+    let root = doc.trailer.get(b"Root").and_then(Object::as_reference);
+    let root = root.map_err(|_| UNREAD)?;
+    let catalog = doc.get_dictionary(root).map_err(|_| UNREAD)?;
+    let pages = catalog.get(b"Pages").and_then(Object::as_reference);
+    let pages = pages.map_err(|_| UNREAD)?;
+    let node = doc.get_dictionary(pages).map_err(|_| UNREAD)?;
+    // PDFium believes the number, up to a limit.
+    let count = node.get(b"Count").and_then(Object::as_i64);
+    if !count.is_ok_and(|count| (1..0xF_FFFF).contains(&count)) || !node.has(b"Kids") {
+        return Err(NOT_PLAIN);
+    }
+    if ![root, pages].iter().all(|id| is_only_one(doc, &table, *id)) {
+        return Err(UNREAD);
+    }
+    plain_objects(bytes, doc, &table, &[root.0, pages.0], RawCr::Anywhere)
+}
+
+fn object_at(bytes: &[u8], at: usize) -> Plain<(Lexer<'_>, Header)> {
+    let mut lexer = Lexer::new(bytes, at, RawCr::Anywhere);
+    lexer.skip_space();
+    let header = lexer.header()?;
+    Ok((lexer, header))
+}
+
+/// Whether both decrypt with the cipher the handler names. Both check the password with the key, so its length is the
+/// same; but lopdf takes RC4 or nothing where it does not know the method, or where that is a text.
+fn is_cipher_plain(handler: &Value) -> bool {
+    let method: &[&[u8]] = match handler.get(b"V").and_then(Value::whole) {
+        Some(1..=3) => return true,
+        Some(4) => &[b"V2", b"AESV2"],
+        Some(5) => &[b"AESV3"],
+        _ => return false,
+    };
+    let (Some(Value::Name(streams)), Some(Value::Name(texts))) =
+        (handler.get(b"StmF"), handler.get(b"StrF"))
+    else {
+        return false;
+    };
+    // (PDFium does not open a file with two different ones.)
+    [streams, texts].into_iter().all(|name| {
+        let filter = handler.get(b"CF").and_then(|all| all.get(name));
+        let filter = filter.filter(|f| f.get(b"Type").is_none() || f.is_type(b"CryptFilter"));
+        let used = filter.and_then(|filter| filter.get(b"CFM"));
+        let is_known = used.is_some_and(|used| method.iter().any(|known| used.is_name(known)));
+        name == b"Identity" || is_known
+    })
+}
+
+/// What the table leads to under this number has the generation of the reference, and lopdf has nothing else there.
+fn is_only_one(doc: &Document, table: &Table, id: ObjectId) -> bool {
+    let is_same = match table.get(id.0) {
+        Some(Entry::Normal(_, generation)) => generation == id.1,
+        Some(Entry::Compressed(..)) => id.1 == 0,
+        _ => false,
+    };
+    is_same && numbered(doc, id.0).count() == 1
+}
+
 /// [`plain_table`], and all objects of the file are written plainly.
 pub fn plain_file(bytes: &[u8], doc: &Document) -> Plain<Table> {
     let table = plain_table(bytes, doc)?;
@@ -117,13 +226,19 @@ pub fn read_alike(
     // with something else must not have a CR lopdf takes for another character.
     let replaced = before.numbers().filter(|n| before.get(*n) != whole.get(*n));
     let replaced: HashSet<u32> = replaced.collect();
-    let held = held(signed, full, lock, &replaced)?;
+    let (held, named) = held(signed, full, lock, &replaced)?;
     let compared: Vec<u32> = before
         .numbers()
-        .filter(|n| replaced.contains(n) || held.contains(n))
+        .filter(|n| replaced.contains(n) || held.contains(n) || named.contains(n))
         .collect();
     let prefix = &bytes[..end];
     plain_objects(prefix, signed.doc, &before, &compared, RawCr::Nowhere)?;
+    let of_names = compared.iter().copied().filter(|n| named.contains(n));
+    all_decrypted(prefix, signed.doc, of_names, Texts::Names)?;
+    // (Some programs do not encrypt the other texts of a signature.)
+    let whole_ones = compared.iter().copied();
+    let whole_ones = whole_ones.filter(|n| replaced.contains(n) || held.contains(n));
+    all_decrypted(prefix, signed.doc, whole_ones, Texts::All)?;
     // An object the later part deletes is still there for PDFium. It must be the signed one.
     let lost = |number: u32| {
         full.usage.reaches((number, 0)) && numbered(full.doc, number).next().is_none()
@@ -157,6 +272,14 @@ pub fn read_alike(
             return Err(NOT_NAMED);
         }
     }
+    // (The same objects that must not have a CR.)
+    let added = update.objects.keys().copied();
+    all_decrypted(
+        bytes,
+        full.doc,
+        added.filter(|n| !is_silent(signed, full, *n)),
+        Texts::All,
+    )?;
     Ok(update)
 }
 

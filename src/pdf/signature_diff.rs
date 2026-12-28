@@ -15,6 +15,7 @@
 
 mod annotations;
 mod between;
+mod decrypted;
 mod document;
 mod encryption;
 mod form;
@@ -34,7 +35,9 @@ mod value;
 mod work;
 
 pub use between::{Between, Rules};
+pub use decrypted::is_container_encrypted;
 pub use encryption::{other_encryption, same_encryption};
+pub use misread::{is_decrypted_otherwise, is_left_encrypted};
 pub use readers::{plain_file, read_alike};
 pub use source::{Names, Source};
 pub use strict::Plain;

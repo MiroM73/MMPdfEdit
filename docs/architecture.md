@@ -2248,11 +2248,19 @@ For the user, with the entries of the file: `docs/measure.md`.
   the lock is unclear. In an encrypted file the CR is in the ciphertext and gives any letter, so with a lock the objects the names are
   really read from (`names_read_from`) are read without one. A hidden time stamp is free of a lock only with a certain name of its own (no
   `/Parent`), and when the names of all signed fields are certain.
+- **Texts that were not decrypted** (`decrypted.rs`): lopdf keeps them as they are in the file. Names of fields and in locks are read from the
+  file and decrypted once more, with the error; one that fails is not certain, so the lock is unclear. Other texts of the same objects do
+  not count there. The check of the signatures wants all texts of the objects it compares decrypted, and only the names where nothing else
+  is compared. `is_decrypted_alike`: the crypt filter must be a known one, `/Encrypt` without references, and with `/EncryptMetadata false`
+  `/Metadata` of the catalog must be a metadata stream (PDFium leaves that object alone, whatever it is). An object stream that was not decrypted counts as lost objects. `bounded_load::load_object` reads the single object.
 - **Work** (`work.rs`): one purse for all revisions of a verification, signed ones and those in between; nothing is free. `Work::load` is the
   only way to read a revision: it pays for the bytes, the rows of the table and the unpacked object streams before, corrects the price
   after, refuses unusual packing, and charges for failed reads (after one, revisions with a price nobody knows are refused). The walk over the roles is paid while it goes on, comparisons before they
   start. Counted, not timed: 60 million units, about 12 s in a release build. An empty purse is *not examined* with its own warning
   (`Note::TooMuchWork`) for everything after it. Tests set a smaller one with `with_limit`.
+- **Limits while reading** (`pdf/bounded_load.rs`, patched lopdf): the objects of a file may take four times its size and 1 MB together, each place
+  counted once (ordinary files need once their size), and its cross-reference streams may have 4 million rows and one more for every four bytes. Beyond
+  that the file is refused as a whole (`Error::ObjectsOverlap`, `Error::TooManyRows`).
 - **Memory** (#240, `pdf/bounded_load.rs`, **patched lopdf** in `vendor/lopdf`): lopdf makes values of 120 bytes out of two characters, and an
   allocation that fails ends the program. `bounded_load::load` is the only way the program reads a file with lopdf (the check of the signatures and the
   edit session). It gives lopdf a budget of 4 million values and one more for each byte of the file, for all object streams together. Our copy
@@ -2397,6 +2405,14 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
   - *Not decrypted by lopdf, but encrypted for PDFium*: a trailer of the chain (`/Prev`, `/XRefStm`) has `/Encrypt` and lopdf saw none
     (`table::any_encrypted`; the tables are not unpacked). PDFium merges all trailers when it rebuilds the table, so a file with the name
     `/Encrypt` anywhere and a signature has to be sound too (`readers::plain_file`, at least one page).
+    `edit::read_document` refuses such a file, signed or not, with `EditError::Undecrypted` (`misread::is_left_encrypted`): what is added
+    would not be encrypted, and other programs would decrypt it all the same. So it is view only: no edit, copy, signature or list of
+    comments. A mention of `/Encrypt` is forgiven only when PDFium opens the file by
+    the same table as lopdf (`readers::opens_by_table`: the tables, the header of every object they name, the encryption, the catalog and the pages
+    are written plainly; other objects may be odd). Its conditions were taken one by one from
+    the source of PDFium (`CPDF_Parser::StartParseInternal`, chromium/8193) and are to be compared with it again when PDFium is raised; the cipher and what PDFium
+    does not decrypt (`/ID`, metadata) belong to them. The same is asked of every file lopdf decrypted (`misread::is_decrypted_otherwise`), because
+    PDFium looks for the encryption anew when it makes the table anew. So an encrypted file with a damaged table is view only, and so is a damaged file with the word in it.
   - *Decrypted, but an object is lost* (`lost.rs`): its row leads to its header, read as loosely as PDFium does (`7. 0 obj`), and lopdf does
     not have it; or a member an object stream lists. Counts only in a file with a signature, listed or not. It need not be the signed field:
     any lost object locks all fields. A row that leads to nothing is harmless.
@@ -2412,8 +2428,6 @@ Design: `docs/issues/109-sign.md` (approved 2026-12-20).
     programs unpack it alike (`table::unpacked`).
   - Cost: a search for the name `/Encrypt` and for signed gaps through the file; in a signed file the table is read once more and the object
     streams are unpacked again.
-  - Known gaps: names with bad AES padding (#237),
-    comments written into a file whose newest trailer lacks `/Encrypt` (#238).
 - **Editor:** `scan()` sets `FieldDesign::locked`, the field is view-only and says why (`app/lock_text.rs`); `EditSession::apply` refuses it
   with `FormLock::Field(Blocked)`.
 - Reviewed twice by an independent agent. Tests: `field_lock_tests.rs`, `edit_lock_tests.rs`, `edit_lock_forgery_tests.rs`, attacks 40–45

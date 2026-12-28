@@ -8,8 +8,6 @@ use super::review_tests::cr;
 use super::review2_tests::Encrypted;
 use super::tests::*;
 use crate::pdf::annot::Access;
-use crate::pdf::edit::sign::places;
-use crate::pdf::field_lock::Blocked;
 use crate::pdf::signature::load;
 
 /// `(number, place, generation)`
@@ -67,10 +65,9 @@ fn a_signed_field_with_an_odd_number_in_its_header_is_lost() {
         }
         unclear(&data);
     }
-    // A row for another number is still only a bad row.
+    // Also the row of another number: PDFium may make the table anew.
     let base = e.signed(&[(9, &named)]);
-    let other = rewritten(&e, &base, 20, "7. 0 obj", &lock);
-    assert_eq!(in_editor(&other), (None, Access::Full));
+    unclear(&rewritten(&e, &base, 20, "7. 0 obj", &lock));
 }
 
 /// The signed field in an object stream whose list says `7.` or `+7`, or whose own generation is not 0.
@@ -156,13 +153,22 @@ fn a_trailer_nobody_names_encrypts_the_file_too() {
     let mut catalog = rows.clone();
     catalog.iter_mut().find(|r| r.0 == 1).unwrap().1 = 0;
     catalog.push((40, place(1), 0));
+    let catalog_elsewhere = catalog.clone();
     for rows in [first, catalog] {
         let data = with(&rows);
         if let Some(names) = in_pdfium(&data) {
             assert_eq!(names, [std::str::from_utf8(&name).unwrap()]);
         }
-        unclear(&data);
+        undecrypted(&data);
     }
+    // The table leaves the dictionary of the encryption out as well: PDFium finds it all the same.
+    let mut without = catalog_elsewhere;
+    without.retain(|r| r.0 != 12);
+    let data = with(&without);
+    if let Some(names) = in_pdfium(&data) {
+        assert_eq!(names, [std::str::from_utf8(&name).unwrap()]);
+    }
+    undecrypted(&data);
     // By this table there is no page, which is why PDFium makes another one.
     let mut data = base.clone();
     let of_2 = data.len();
@@ -171,8 +177,7 @@ fn a_trailer_nobody_names_encrypts_the_file_too() {
     empty.iter_mut().find(|r| r.0 == 2).unwrap().1 = of_2;
     let end = table(&data, 0, &empty, PLAIN);
     data.extend(end);
-    let new = places(&data, None).unwrap().new_locked;
-    assert_eq!(new, Some(Blocked::Unclear));
+    undecrypted(&data);
     // A signed file with such a table that was never encrypted.
     let plain = prepared(&[(20, "null")]);
     let odd = [&[(0, 9, 0)], &rows_of(&plain)[..]].concat();
@@ -200,7 +205,7 @@ fn a_section_that_only_pdfium_finds_is_not_taken_for_the_table() {
     if let Some(names) = in_pdfium(&data) {
         assert_eq!(names, [std::str::from_utf8(&name).unwrap()]);
     }
-    unclear(&data);
+    undecrypted(&data);
 }
 
 /// Two whole files one after the other, with the same signature and only one with a lock. Every signed gap is
