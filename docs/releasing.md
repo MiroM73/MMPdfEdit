@@ -26,6 +26,17 @@ How the Windows release files are built and published (maintainer information).
   *What's fixed*, *Removed*, then the *Full Changelog* link) from `docs/history.md` and
   `git log v<prev>..v<new>`: `gh release edit v<version> --notes-file <file>`.
 
+## Protection of published releases
+
+- **Releases are immutable** (repository setting): after publishing, the files cannot be added, replaced or
+  deleted and the tag cannot move; the title and the notes can still be edited. Check the draft before
+  publishing it. A mistake in the files means a new version.
+- Rulesets on GitHub forbid moving or deleting a tag `v*`, and force-pushing or deleting `master`.
+- The release workflow **attests** the three files. Anyone can check that a download was built by it:
+  `gh attestation verify <file> --repo MiroM73/MMPdfEdit` (releases made after 2026-12-28).
+- The actions in the workflows are pinned to a commit, with the version in a comment. To upgrade one,
+  change both: `gh api repos/<owner>/<action>/commits/<tag> --jq .sha`.
+
 ## The setup
 
 `installer\mmpdfedit.iss` packs the same folder as the ZIP into a per-user setup (what it does for the
