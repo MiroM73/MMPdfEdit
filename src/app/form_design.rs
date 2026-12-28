@@ -106,7 +106,7 @@ impl App {
         let Some(clip) = self.clip.fields().cloned() else {
             return false;
         };
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return true;
         };
         // A document that was not prepared for editing yet (another tab): prepare it, say so.
@@ -174,13 +174,14 @@ impl App {
     /// and the keys of the selected fields work while a form tool is the tool.
     pub(in crate::app) fn form_design_frame(&mut self, ctx: &egui::Context) {
         let font = self.cfg.type_font.clone();
+        let active = self.active();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             let Some(doc) = tab.doc.as_mut() else {
                 continue;
             };
             doc.edit.set_form_font(&font);
             // Fields moved by the arrow keys when the tab was left.
-            if index != self.active {
+            if Some(index) != active {
                 doc.edit.finish_form_nudge();
             }
         }
@@ -193,7 +194,7 @@ impl App {
             }
             return;
         }
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return;
         };
         let (busy, selected) = (doc.edit.form_busy(), !doc.edit.form_selection().is_empty());
@@ -226,7 +227,7 @@ impl App {
     fn form_arrow_keys(&mut self, ctx: &egui::Context) {
         let elsewhere = self.presenting() || self.shortcuts_dlg.capturing();
         let turn = self.view_turn();
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return;
         };
         // A pointer at work, a key of a command or a window left (no release arrives then) end it.

@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::app::viewstate::{Split, ViewState};
+use crate::app::window_state::TabKey;
 use crate::app::*;
 use crate::panes::PaneState;
 use crate::pdf::service::CancelToken;
@@ -107,6 +108,8 @@ impl DocView {
 /// A document tab. Without `doc` the tab is not shown yet: it is being opened, waits for its first
 /// activation (restored session) or failed (`error`).
 pub(in crate::app) struct DocTab {
+    /// Names the tab, also after others were closed or moved.
+    pub key: TabKey,
     pub path: PathBuf,
     /// `lexical_key` of `path`: found without touching the file system (#57).
     pub lexical: String,
@@ -164,6 +167,7 @@ pub(in crate::app) struct PasswordPrompt {
 impl DocTab {
     pub fn new(path: PathBuf, zoom: ZoomMode, view: ViewMode, page: usize) -> Self {
         Self {
+            key: TabKey::next(),
             lexical: lexical_key(&path),
             canonical: None,
             path,
@@ -394,11 +398,11 @@ pub(in crate::app) fn file_name(path: &Path) -> String {
 impl App {
     /// The document of the active tab, if it is open.
     pub(in crate::app) fn doc(&self) -> Option<&DocView> {
-        self.tabs.get(self.active).and_then(|t| t.doc.as_ref())
+        self.win.doc(&self.tabs)
     }
 
     pub(in crate::app) fn doc_mut(&mut self) -> Option<&mut DocView> {
-        self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut())
+        self.win.doc_mut(&mut self.tabs)
     }
 }
 

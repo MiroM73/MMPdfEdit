@@ -121,7 +121,7 @@ impl App {
             self.want_comments();
         }
         let printing = self.printing_active();
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return;
         };
         let mut ctx = PaneContext {

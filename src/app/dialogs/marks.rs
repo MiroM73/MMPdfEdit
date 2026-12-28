@@ -327,10 +327,7 @@ impl App {
             image: image.map(|i| (i, settings.picture_width.clamp(1, 100))),
         });
         let date = chrono::Local::now().format("%Y-%m-%d").to_string();
-        let name = self
-            .tabs
-            .get(self.active)
-            .map_or_else(String::new, |t| t.name());
+        let name = self.active_tab().map_or_else(String::new, |t| t.name());
         pages
             .iter()
             .enumerate()

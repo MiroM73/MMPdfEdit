@@ -111,8 +111,8 @@ impl App {
         let Some((id, _)) = self.copy_source() else {
             return;
         };
-        let name = self.tabs.get(self.active).map(|t| t.name());
-        if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
+        let name = self.active_tab().map(|t| t.name());
+        if let Some(doc) = self.win.doc_mut(&mut self.tabs) {
             doc.edit.finish_all();
         }
         self.saving.jobs.push(Job {

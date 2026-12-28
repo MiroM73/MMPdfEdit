@@ -40,11 +40,7 @@ impl App {
 
     /// Help → Report a Problem.
     pub(in crate::app) fn open_report(&mut self, ctx: &egui::Context) {
-        let doc = self
-            .tabs
-            .get(self.active)
-            .and_then(|t| t.doc.as_ref())
-            .map(|d| d.id);
+        let doc = self.win.doc(&self.tabs).map(|d| d.id);
         if let Some(id) = doc {
             self.pdf.properties(id);
         }

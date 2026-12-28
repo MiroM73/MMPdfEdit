@@ -148,7 +148,7 @@ impl App {
     }
 
     fn signatures_subject(&self) -> Option<Subject> {
-        let tab = self.tabs.get(self.active)?;
+        let tab = self.active_tab()?;
         let doc = tab.doc.as_ref()?;
         let (path, password) = self.pdf.source_of(doc.id)?;
         Some(Subject {

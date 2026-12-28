@@ -273,7 +273,7 @@ impl App {
     /// File → Save As: the document goes to a new file and the tab with it.
     pub(in crate::app) fn save_as(&mut self, ctx: &egui::Context) {
         self.finish_typing();
-        let Some(tab) = self.tabs.get(self.active) else {
+        let Some(tab) = self.active_tab() else {
             return;
         };
         let Some(doc) = tab.doc.as_ref() else {
@@ -310,7 +310,7 @@ impl App {
         }
         let stage = if phase == Phase::Ready {
             Stage::Ask
-        } else if self.is_tab_file(self.active, &target) {
+        } else if self.is_active_file(&target) {
             // The unchanged file onto itself: there is nothing to do.
             self.info(t!("edit.saved", path = target.display()));
             return;
@@ -335,6 +335,11 @@ impl App {
         tab.matches(&lexical_key(path)) || (path.exists() && tab.matches(&path_key(path)))
     }
 
+    /// Whether `path` is the file of the active tab.
+    pub(in crate::app) fn is_active_file(&self, path: &Path) -> bool {
+        self.active().is_some_and(|i| self.is_tab_file(i, path))
+    }
+
     /// Asks where to write a file: every "save as" dialog of the program is shown here. `None`:
     /// cancelled, or it would have replaced the file a signed version was cut from (#173), which
     /// is told. (The tab of that file itself may save it.)
@@ -353,7 +358,7 @@ impl App {
             .tabs
             .iter()
             .any(|t| signed_tab::is_original(t, &target));
-        if original && !self.is_tab_file(self.active, &target) {
+        if original && !self.is_active_file(&target) {
             self.info(t!("signed.over_original"));
             return None;
         }
@@ -373,7 +378,8 @@ impl App {
     /// Another tab shows `path`, or another document is being saved there.
     pub(in crate::app) fn open_elsewhere(&self, path: &Path) -> bool {
         let key = lexical_key(path);
-        (0..self.tabs.len()).any(|i| i != self.active && self.is_tab_file(i, path))
+        let active = self.active();
+        (0..self.tabs.len()).any(|i| Some(i) != active && self.is_tab_file(i, path))
             || self
                 .saving
                 .jobs
@@ -566,7 +572,7 @@ impl App {
         self.cfg.push_recent(&path);
         self.cfg_dirty = true;
         self.session_structure_changed = true;
-        self.scroll_to_active_tab = true;
+        self.win.scroll_to_active_tab = true;
     }
 }
 

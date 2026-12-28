@@ -393,7 +393,7 @@ impl App {
         self.cfg.push_recent(&to.to_string_lossy());
         self.cfg_dirty = true;
         self.session_structure_changed = true;
-        self.scroll_to_active_tab = true;
+        self.win.scroll_to_active_tab = true;
         self.info(t!("tabmenu.moved", path = to.display()));
     }
 

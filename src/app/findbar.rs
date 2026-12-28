@@ -25,11 +25,11 @@ impl App {
         let mut close = false;
         let mut search_folder = false;
         ui.horizontal(|ui| {
-            let field = egui::TextEdit::singleline(&mut self.find_input)
+            let field = egui::TextEdit::singleline(&mut self.win.find_input)
                 .hint_text(t!("find.placeholder"))
                 .desired_width(uizoom::px(ui.ctx(), 220.0));
             let response = ui.add(field);
-            if std::mem::take(&mut self.find_focus) {
+            if std::mem::take(&mut self.win.find_focus) {
                 response.request_focus();
             }
             // A folder is searched on Enter, not on every key (it would reopen every file).

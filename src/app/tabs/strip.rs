@@ -29,28 +29,22 @@ fn drag_target(edges: &[(f32, f32)], from: usize, x: f32) -> usize {
         .count()
 }
 
-/// The index of the active tab after the tab `from` was moved to `to` (it stays the same document).
-fn active_after_move(active: usize, from: usize, to: usize) -> usize {
-    if active == from {
-        to
-    } else if from < active && to >= active {
-        active - 1
-    } else if from > active && to <= active {
-        active + 1
-    } else {
-        active
+/// Moves the tab `from` so that its index is `to`; `false` when there is nothing to move.
+fn reorder(tabs: &mut Vec<DocTab>, from: usize, to: usize) -> bool {
+    if from == to || from >= tabs.len() || to >= tabs.len() {
+        return false;
     }
+    let tab = tabs.remove(from);
+    tabs.insert(to, tab);
+    true
 }
 
 impl App {
     fn move_tab(&mut self, from: usize, to: usize) {
-        if from == to || from >= self.tabs.len() || to >= self.tabs.len() {
+        if !reorder(&mut self.tabs, from, to) {
             return;
         }
-        let tab = self.tabs.remove(from);
-        self.tabs.insert(to, tab);
-        self.active = active_after_move(self.active, from, to);
-        self.scroll_to_active_tab = true;
+        self.win.scroll_to_active_tab = true;
         self.session_structure_changed = true;
     }
 
@@ -75,19 +69,20 @@ impl App {
         let mut solid = egui::style::ScrollStyle::solid();
         uizoom::scale_scroll(&mut solid, uizoom::factor(ui.ctx()));
         ui.style_mut().spacing.scroll = solid;
-        let to_active = std::mem::take(&mut self.scroll_to_active_tab);
+        let active = self.active();
+        let to_active = std::mem::take(&mut self.win.scroll_to_active_tab);
         ui.horizontal(|ui| {
             let list = ui.menu_button("≡", |ui| {
                 ui.set_min_width(uizoom::px(ui.ctx(), 320.0));
                 let edit = ui.add(
-                    egui::TextEdit::singleline(&mut self.tab_filter)
+                    egui::TextEdit::singleline(&mut self.win.tab_filter)
                         .hint_text(t!("tab.filter"))
                         .desired_width(uizoom::px(ui.ctx(), 220.0)),
                 );
-                if !edit.has_focus() && self.tab_filter.is_empty() {
+                if !edit.has_focus() && self.win.tab_filter.is_empty() {
                     edit.request_focus();
                 }
-                let shown = filter_tabs(&sorted, &self.tab_filter);
+                let shown = filter_tabs(&sorted, &self.win.tab_filter);
                 if shown.is_empty() {
                     ui.weak(t!("tab.filter_none"));
                 }
@@ -103,7 +98,7 @@ impl App {
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         for (n, (i, name)) in shown.iter().enumerate() {
-                            let clicked = ui.selectable_label(*i == self.active, name).clicked();
+                            let clicked = ui.selectable_label(Some(*i) == active, name).clicked();
                             if clicked || (enter && n == 0) {
                                 select = Some(*i);
                                 ui.close();
@@ -113,7 +108,7 @@ impl App {
             });
             if list.inner.is_none() {
                 // The list is closed: the next time it starts without a filter.
-                self.tab_filter.clear();
+                self.win.tab_filter.clear();
             }
             list.response.on_hover_text(t!("tab.sorted"));
             egui::ScrollArea::horizontal()
@@ -131,25 +126,26 @@ impl App {
                             let time = if animate { 0.12 } else { 0.0 };
                             ui.ctx().animate_value_with_time(id, open, time)
                         };
-                        let dragging = self.tab_drag.as_ref().filter(|d| !d.cancelled);
+                        let dragging = self.win.tab_drag.as_ref().filter(|d| !d.cancelled);
                         if let Some(d) = dragging
                             && let Some(x) = ui.input(|i| i.pointer.interact_pos()).map(|p| p.x)
                         {
                             target = Some(drag_target(&d.edges, d.from, x));
                         }
                         // The index of the tab the gap stands before (`tabs.len()`: at the end).
-                        let slot = match (&self.tab_drag, target) {
+                        let slot = match (&self.win.tab_drag, target) {
                             (Some(d), Some(g)) => Some(if g < d.from { g } else { g + 1 }),
                             _ => None,
                         };
                         let gap_width = self
+                            .win
                             .tab_drag
                             .as_ref()
                             .and_then(|d| d.edges.get(d.from))
                             .map_or(0.0, |&(l, r)| r - l + 4.0);
                         let mut stopped = None;
                         for (i, tab) in self.tabs.iter().enumerate() {
-                            if self.tab_drag.is_some() {
+                            if self.win.tab_drag.is_some() {
                                 let open = if slot == Some(i) { gap_width } else { 0.0 };
                                 let w = gap_of(ui, i, open);
                                 if w > 0.5 {
@@ -162,11 +158,12 @@ impl App {
                                 name = format!("⚠ {name}");
                             }
                             let held = self
+                                .win
                                 .tab_drag
                                 .as_ref()
                                 .is_some_and(|d| d.from == i && !d.cancelled);
                             let label = egui::Button::new(tab.marked_name(name.clone()))
-                                .selected(i == self.active)
+                                .selected(Some(i) == active)
                                 .sense(egui::Sense::click_and_drag());
                             // The tab that is held leaves a faint trace; the ghost follows the pointer.
                             let r = ui
@@ -212,12 +209,13 @@ impl App {
                             }
                             if r.drag_started() {
                                 let edges = self
+                                    .win
                                     .tab_rects
                                     .iter()
                                     .map(|r| (r.left(), r.right()))
                                     .collect::<Vec<_>>();
                                 if edges.len() == self.tabs.len() {
-                                    self.tab_drag = Some(TabDrag {
+                                    self.win.tab_drag = Some(TabDrag {
                                         from: i,
                                         edges,
                                         cancelled: false,
@@ -227,7 +225,7 @@ impl App {
                             if r.dragged() {
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                             }
-                            if to_active && i == self.active {
+                            if to_active && Some(i) == active {
                                 // A new, switched or moved tab is brought into view.
                                 r.scroll_to_me(Some(egui::Align::Center));
                             }
@@ -254,12 +252,12 @@ impl App {
                             }
                             ui.add_space(uizoom::px(ui.ctx(), 4.0));
                         }
-                        if self.tab_drag.is_some() && slot == Some(self.tabs.len()) {
+                        if self.win.tab_drag.is_some() && slot == Some(self.tabs.len()) {
                             let w = gap_of(ui, self.tabs.len(), gap_width);
                             ui.add_space(w);
                         }
                         // Escape takes the tab back to its place (only while one is held).
-                        if let Some(d) = self.tab_drag.as_mut()
+                        if let Some(d) = self.win.tab_drag.as_mut()
                             && !d.cancelled
                             && ui.input_mut(|i| {
                                 i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)
@@ -268,18 +266,18 @@ impl App {
                             d.cancelled = true;
                         }
                         if let Some(from) = stopped {
-                            let cancelled = self.tab_drag.as_ref().is_none_or(|d| d.cancelled);
+                            let cancelled = self.win.tab_drag.as_ref().is_none_or(|d| d.cancelled);
                             if let (false, Some(to)) = (cancelled, target) {
                                 moved = Some((from, to));
                             }
-                            self.tab_drag = None;
+                            self.win.tab_drag = None;
                             // No gap is left behind for the next drag.
                             for k in 0..=self.tabs.len() {
                                 let id = ui.scope_id().with(("tab_gap", k));
                                 ui.ctx().animate_value_with_time(id, 0.0, 0.0);
                             }
                         }
-                        self.tab_rects = rects;
+                        self.win.tab_rects = rects;
                     });
                 });
         });
@@ -316,19 +314,22 @@ mod tests {
     #[test]
     fn the_active_tab_follows_its_document_when_tabs_move() {
         // Tabs a b c d, the active one is c (2).
-        let order = |from: usize, to: usize| {
-            let mut tabs = vec!['a', 'b', 'c', 'd'];
-            let t = tabs.remove(from);
-            tabs.insert(to, t);
-            tabs
-        };
         for from in 0..4 {
             for to in 0..4 {
-                let moved = order(from, to);
-                let now = active_after_move(2, from, to);
-                assert_eq!(moved[now], 'c', "move {from} -> {to}");
+                let mut tabs: Vec<DocTab> = ["a", "b", "c", "d"]
+                    .into_iter()
+                    .map(|n| DocTab::new(n.into(), ZoomMode::FitWidth, ViewMode::Single, 0))
+                    .collect();
+                let mut win = window_state::WindowState::new();
+                win.active = Some(tabs[2].key);
+                let moved = tabs[from].name();
+                assert_eq!(reorder(&mut tabs, from, to), from != to);
+                assert_eq!(tabs[to].name(), moved, "move {from} -> {to}");
+                let shown = win.tab(&tabs).map(DocTab::name);
+                assert_eq!(shown.as_deref(), Some("c"), "move {from} -> {to}");
             }
         }
+        assert!(!reorder(&mut Vec::new(), 0, 1));
     }
 
     #[test]

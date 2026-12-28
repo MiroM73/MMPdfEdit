@@ -47,7 +47,7 @@ impl App {
     /// tool is dropped. `true`: the file has just been asked for, there is nothing else to do this
     /// frame.
     pub(in crate::app) fn run_queued(&mut self, style: Option<&Style>, blocked: bool) -> bool {
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return false;
         };
 
@@ -109,12 +109,12 @@ impl App {
     /// perimeter or area being placed is dropped when the tool or the document is another.
     pub(in crate::app) fn prepare_for_tool(&mut self) {
         let unit = self.cfg.measure_unit;
-        let active = self.active;
+        let active = self.active();
         let tool = self.cfg.tool.clone();
         for (at, tab) in self.tabs.iter_mut().enumerate() {
             if let Some(doc) = tab.doc.as_mut() {
                 doc.edit.set_measure_unit(unit);
-                let here = at == active;
+                let here = Some(at) == active;
                 let wanted = doc.edit.placing_kind().is_some_and(|k| k.id() == tool);
                 if !here || !wanted {
                     doc.edit.cancel_placing();
@@ -253,7 +253,7 @@ impl App {
 
     /// Finishes the box being typed and the comment being written in the active document.
     pub(in crate::app) fn finish_typing(&mut self) {
-        if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
+        if let Some(doc) = self.win.doc_mut(&mut self.tabs) {
             doc.edit.finish_all();
         }
     }
@@ -263,7 +263,7 @@ impl App {
             self.info(t!("edit.error.printing"));
             return;
         }
-        if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
+        if let Some(doc) = self.win.doc_mut(&mut self.tabs) {
             if redo {
                 doc.edit.redo();
             } else {
@@ -332,7 +332,7 @@ impl App {
         if self.listing.is_some() {
             return;
         }
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return;
         };
         if doc.edit.phase == Phase::Off && doc.pane.comments == CommentList::Unknown {

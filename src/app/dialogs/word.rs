@@ -140,7 +140,7 @@ impl App {
     }
 
     fn word_start(&mut self, ctx: &egui::Context) {
-        let Some(tab) = self.tabs.get(self.active) else {
+        let Some(tab) = self.active_tab() else {
             return;
         };
         let Some(doc) = tab.doc.as_ref() else {

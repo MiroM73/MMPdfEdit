@@ -44,8 +44,7 @@ impl App {
         let zoom = self.zoom_for(&path);
         let mut tab = DocTab::new(path, zoom, self.default_view_mode(), page.unwrap_or(0));
         tab.dark = Dark::new(self.cfg.dark_start, self.cfg.dark_keep_images);
-        self.tabs.push(tab);
-        let index = self.tabs.len() - 1;
+        let index = self.push_tab(tab);
         if activate {
             self.activate_tab(index);
         }
@@ -89,7 +88,7 @@ impl App {
         let mut dialog = rfd::FileDialog::new()
             .set_title(t!("dialog.open_pdf"))
             .add_filter(t!("filter.pdf"), &["pdf"]);
-        if let Some(dir) = self.tabs.get(self.active).and_then(|t| t.path.parent()) {
+        if let Some(dir) = self.active_tab().and_then(|t| t.path.parent()) {
             dialog = dialog.set_directory(dir);
         }
         if let Some(paths) = crate::modal::pick_files(dialog) {
@@ -348,7 +347,7 @@ impl App {
     /// (8.3 short name, mapped drive and share, link): it is closed and `other` takes its place –
     /// what `open_file_at` does for a name it recognises at once.
     fn merge_into(&mut self, index: usize, other: usize) {
-        let (was_active, page) = (self.active == index, self.tabs[index].page);
+        let (was_active, page) = (self.active() == Some(index), self.tabs[index].page);
         let from = self.tabs[index].lexical.clone();
         self.close_tab(index);
         let other = if other > index { other - 1 } else { other };

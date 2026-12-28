@@ -98,7 +98,7 @@ impl App {
 
     /// A click on a link at `at` of the active document.
     pub(in crate::app) fn follow_link(&mut self, at: PagePos) {
-        let Some(tab) = self.tabs.get(self.active) else {
+        let Some(tab) = self.active_tab() else {
             return;
         };
         let Some(target) = tab
@@ -127,7 +127,7 @@ impl App {
         zoom: Option<f32>,
     ) {
         if let Some(zoom) = zoom
-            && let Some(tab) = self.tabs.get_mut(self.active)
+            && let Some(tab) = self.win.tab_mut(&mut self.tabs)
         {
             tab.set_zoom(ZoomMode::Percent(
                 (zoom * 100.0).clamp(view::ZOOM_MIN, view::ZOOM_MAX),

@@ -259,7 +259,7 @@ impl App {
             self.enhance_dlg.error = Some(t!("edit.error.printing"));
             return;
         }
-        let Some(doc) = self.tabs.get(self.active).and_then(|t| t.doc.as_ref()) else {
+        let Some(doc) = self.win.doc(&self.tabs) else {
             return;
         };
         if !preview && !doc.edit.pages_allowed {

@@ -46,11 +46,11 @@ impl App {
     /// Searches the documents of all tabs that are open, the shown one first. Tabs whose document
     /// is not open (restored session, failed, password) are listed as not searched.
     pub(in crate::app) fn start_find_all(&mut self, matcher: Arc<Matcher>) {
-        let active = self.active;
-        let mut order: Vec<usize> = (0..self.tabs.len()).filter(|i| *i != active).collect();
-        order.insert(0, active);
-        let ids: VecDeque<DocId> = order
+        let active = self.active();
+        let others = (0..self.tabs.len()).filter(|i| Some(*i) != active);
+        let ids: VecDeque<DocId> = active
             .into_iter()
+            .chain(others)
             .filter_map(|i| self.tabs[i].doc.as_ref().map(|d| d.id))
             .collect();
         self.find_all = FindAll {

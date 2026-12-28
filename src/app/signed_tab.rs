@@ -111,7 +111,7 @@ impl App {
     /// Cuts the signed version of the active document out on a thread; the tab comes with the
     /// answer.
     pub(in crate::app) fn open_signed_version(&mut self, ctx: &egui::Context, wanted: Wanted) {
-        let Some(tab) = self.tabs.get(self.active) else {
+        let Some(tab) = self.active_tab() else {
             return;
         };
         if self.cutting.is_some() {
@@ -184,15 +184,14 @@ impl App {
             return self.activate_tab(open);
         }
         tab.dark = Dark::new(self.cfg.dark_start, self.cfg.dark_keep_images);
-        self.tabs.push(tab);
-        let index = self.tabs.len() - 1;
+        let index = self.push_tab(tab);
         self.activate_tab(index);
         self.start_opening_with(index, cutting.password);
     }
 
     /// The bar above a signed version: what it is, and that it cannot be changed.
     pub(in crate::app) fn signed_version_bar(&self, ui: &mut egui::Ui) {
-        let Some(signed) = self.tabs.get(self.active).and_then(|t| t.signed.as_ref()) else {
+        let Some(signed) = self.active_tab().and_then(|t| t.signed.as_ref()) else {
             return;
         };
         egui::Frame::new()

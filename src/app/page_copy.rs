@@ -131,7 +131,7 @@ impl App {
 
     /// Asks for the bytes of the active document; `job` runs on them.
     pub(in crate::app) fn start_page_copy(&mut self, job: CopyJob) {
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return;
         };
         // A text being typed is part of the page.

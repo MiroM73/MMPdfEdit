@@ -27,7 +27,7 @@ impl App {
             tab_count: self.tabs.len(),
             side_pane_visible: self.cfg.side_pane_visible,
             ribbon_minimized: self.cfg.ribbon_collapsed,
-            full_screen: self.full_screen.is_some(),
+            full_screen: self.win.full_screen.is_some(),
             presenting: self.presenting(),
             select_text: self.cfg.tool == "select_text",
             typewriter: self.cfg.tool == "typewriter",
@@ -71,15 +71,14 @@ impl App {
             can_go_forward: self.doc().is_some_and(|d| d.view.history.can_go_forward()),
             can_undo: self.doc().is_some_and(|d| d.edit.can_undo()),
             can_redo: self.doc().is_some_and(|d| d.edit.can_redo()),
-            dark_pages: self.tabs.get(self.active).is_some_and(|t| t.dark.is_on()),
+            dark_pages: self.active_tab().is_some_and(|t| t.dark.is_on()),
             highlight_fields: self.cfg.highlight_fields,
             highlight_required: self.cfg.highlight_required,
             has_form: self.doc().is_some_and(|d| d.is_form()),
             fill_denied: self.doc().is_some_and(|d| !d.rights.may_fill),
             restricted: self.doc().is_some_and(|d| !d.rights.all()),
             dark_keep_images: self
-                .tabs
-                .get(self.active)
+                .active_tab()
                 .is_some_and(|t| t.dark == Dark::KeepImages),
         }
     }
@@ -146,12 +145,16 @@ impl App {
             Action::Copy => self.clip_copy(ctx),
             Action::Paste => self.paste_clip(None),
             Action::Delete => self.clip_delete(),
-            Action::CloseTab => self.request_close_tab(self.active),
+            Action::CloseTab => {
+                if let Some(index) = self.active() {
+                    self.request_close_tab(index);
+                }
+            }
             Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Action::About => self.about.open(),
             Action::Shortcuts => self.shortcuts_win.open(),
             Action::QuickLaunch => {
-                self.quick.activate();
+                self.win.quick.activate();
                 ctx.request_repaint();
             }
             Action::CheckUpdates => self.show_updates(ctx),

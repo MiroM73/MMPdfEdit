@@ -48,8 +48,7 @@ fn mail_failure(error: MailError) -> Option<String> {
 impl App {
     /// Whether the active document has a file the Share commands can use.
     pub(in crate::app) fn has_shareable_file(&self) -> bool {
-        self.tabs
-            .get(self.active)
+        self.active_tab()
             .is_some_and(|t| t.doc.is_some() && t.read_from.is_none())
     }
 
@@ -69,18 +68,16 @@ impl App {
 
     /// Runs a command of the tab menu for the active tab.
     pub(in crate::app) fn share_tab_command(&mut self, ctx: &egui::Context, cmd: TabCmd) {
-        if self.has_shareable_file() {
-            self.run_tab_command(ctx, self.active, cmd);
+        if self.has_shareable_file()
+            && let Some(index) = self.active()
+        {
+            self.run_tab_command(ctx, index, cmd);
         }
     }
 
     /// Share → Open in Default Program: the saved file, in the program Windows has for it.
     pub(in crate::app) fn share_open_default(&mut self) {
-        let Some(tab) = self
-            .tabs
-            .get(self.active)
-            .filter(|_| self.has_shareable_file())
-        else {
+        let Some(tab) = self.active_tab().filter(|_| self.has_shareable_file()) else {
             return;
         };
         if let Err(e) = open::that_detached(&tab.path) {
@@ -90,11 +87,7 @@ impl App {
 
     /// Share → Open With…: the "Open with" dialog for the saved file.
     pub(in crate::app) fn share_open_with(&mut self) {
-        let Some(tab) = self
-            .tabs
-            .get(self.active)
-            .filter(|_| self.has_shareable_file())
-        else {
+        let Some(tab) = self.active_tab().filter(|_| self.has_shareable_file()) else {
             return;
         };
         let path = tab.path.clone();
@@ -110,11 +103,7 @@ impl App {
     /// Share → Send by E-mail…: with unsaved changes the user chooses between the saved file and
     /// a temporary copy with the changes.
     pub(in crate::app) fn share_email(&mut self) {
-        let Some(tab) = self
-            .tabs
-            .get(self.active)
-            .filter(|_| self.has_shareable_file())
-        else {
+        let Some(tab) = self.active_tab().filter(|_| self.has_shareable_file()) else {
             return;
         };
         let unsaved = tab.doc.as_ref().is_some_and(|d| d.edit.unsaved());

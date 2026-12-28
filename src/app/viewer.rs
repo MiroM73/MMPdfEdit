@@ -18,7 +18,7 @@ impl App {
     /// What the central panel shows while the active tab has no document: nothing open, the file
     /// is being opened, or it failed (with a button to try again).
     fn no_document_view(&mut self, ui: &mut egui::Ui) {
-        let Some(tab) = self.tabs.get(self.active) else {
+        let Some(tab) = self.active_tab() else {
             ui.centered_and_justified(|ui| {
                 ui.weak(t!("viewer.empty"));
             });
@@ -30,7 +30,6 @@ impl App {
             self.password_form(ui);
             return;
         }
-        let tab = &self.tabs[self.active];
         match (&tab.error, tab.opening) {
             (Some(error), _) => {
                 ui.vertical_centered(|ui| {
@@ -46,14 +45,16 @@ impl App {
                 });
             }
         }
-        if reopen {
-            self.start_opening(self.active);
+        if reopen && let Some(index) = self.active() {
+            self.start_opening(index);
         }
     }
 
     /// The form of a document that needs a password; Enter or the button sends it.
     fn password_form(&mut self, ui: &mut egui::Ui) {
-        let index = self.active;
+        let Some(index) = self.active() else {
+            return;
+        };
         let name = self.tabs[index].name();
         let Some(prompt) = self.tabs[index].password.as_mut() else {
             return;
@@ -96,7 +97,7 @@ impl App {
     /// Asks what to do when the engine has been busy with the document of the active tab for long
     /// (#27): it may hang, or the page is only very complex. `PdfService` wakes the window for it.
     fn slow_engine_bar(&mut self, ui: &mut egui::Ui) {
-        let tab = self.tabs.get(self.active);
+        let tab = self.active_tab();
         let Some(id) = tab.and_then(|t| t.doc.as_ref().map(|d| d.id).or(t.opening)) else {
             return;
         };
@@ -122,7 +123,7 @@ impl App {
 
     pub(in crate::app) fn central_panel(&mut self, ui: &mut egui::Ui) {
         self.slow_engine_bar(ui);
-        if self.full_screen.is_none() {
+        if self.win.full_screen.is_none() {
             self.signed_version_bar(ui);
         }
         if self.doc().is_none() {
@@ -139,7 +140,7 @@ impl App {
         let split = self.doc().and_then(|d| d.split.as_ref());
         let slot = split.map_or(0, |s| s.focused_slot);
         let split = split
-            .filter(|_| self.full_screen.is_none())
+            .filter(|_| self.win.full_screen.is_none())
             .map(|s| (s.dir, s.ratio, s.focused_slot));
         let frames = match split {
             None => vec![self.show_view(ui, true, slot)],
@@ -177,7 +178,7 @@ impl App {
             layer.is_none_or(|l| l == ui.layer_id())
         });
         let focus = splitview::focus_after(focused, &halves, pointer, active);
-        if let Some(tab) = self.tabs.get_mut(self.active)
+        if let Some(tab) = self.win.tab_mut(&mut self.tabs)
             && let Some(doc) = tab.doc.as_mut()
         {
             if focus != focused {
@@ -254,7 +255,7 @@ impl App {
     /// What is done once a frame for all views: the requests no view wants any more are cancelled,
     /// the previews around the views are prepared, the action of the tool is run.
     fn finish_views(&mut self, ctx: &egui::Context, frames: Vec<ViewFrame>) {
-        let dark = self.tabs.get(self.active).map_or(Dark::Off, |t| t.dark);
+        let dark = self.active_tab().map_or(Dark::Off, |t| t.dark);
         let FramesDone {
             wanted,
             in_view,
@@ -262,7 +263,7 @@ impl App {
         } = merge_frames(frames);
         let pdf = &self.pdf;
         let snap = self.cfg.measure_snap;
-        if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
+        if let Some(doc) = self.win.doc_mut(&mut self.tabs) {
             // The points the measuring tools snap to: asked once per page (#200).
             doc.edit.set_measure_snap(snap);
             if let Some(page) = doc.edit.snap_wanted() {

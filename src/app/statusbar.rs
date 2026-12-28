@@ -256,12 +256,12 @@ impl App {
         let id = egui::Id::unique("page_box");
         let editing = ui.memory(|m| m.has_focus(id));
         if !editing {
-            self.page_input = match self.doc() {
+            self.win.page_input = match self.doc() {
                 Some(doc) => crate::pagelabels::label(&doc.pane.labels, page),
                 None => (page + 1).to_string(),
             };
         }
-        let edit = egui::TextEdit::singleline(&mut self.page_input)
+        let edit = egui::TextEdit::singleline(&mut self.win.page_input)
             .id(id)
             .desired_width(uizoom::px(ui.ctx(), if labelled { 64.0 } else { 44.0 }))
             .align(egui::Align2::CENTER_CENTER);
@@ -269,7 +269,7 @@ impl App {
         if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             let target = self
                 .doc()
-                .and_then(|d| crate::pagelabels::resolve(&d.pane.labels, &self.page_input));
+                .and_then(|d| crate::pagelabels::resolve(&d.pane.labels, &self.win.page_input));
             if let Some(target) = target {
                 self.jump_to_page(target);
             }

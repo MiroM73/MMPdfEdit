@@ -189,7 +189,8 @@ impl App {
                                 continue;
                             };
                             let job = snippet_job(ui, &font, page, snippet);
-                            let current = tab == self.active && doc.find.current == Some((page, i));
+                            let current =
+                                Some(tab) == self.active() && doc.find.current == Some((page, i));
                             let button = egui::Button::selectable(current, job)
                                 .min_size(egui::vec2(width, height));
                             if ui.add(button).clicked() {

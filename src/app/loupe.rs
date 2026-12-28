@@ -201,10 +201,9 @@ impl App {
         let mut state = std::mem::take(&mut self.cfg.loupe_window);
         let before = state.clone();
         let mut zoom = self.cfg.loupe_zoom;
-        let active = self.active;
-        let dark = self.tabs.get(active).map_or(Dark::Off, |t| t.dark);
+        let dark = self.active_tab().map_or(Dark::Off, |t| t.dark);
         let turn = self.view_turn();
-        let doc = self.tabs.get_mut(active).and_then(|t| t.doc.as_mut());
+        let doc = self.win.doc_mut(&mut self.tabs);
         let sharp = &mut self.loupe.sharp;
         sharp.keep_only(doc.as_ref().map(|d| d.id));
         let pdf = &self.pdf;

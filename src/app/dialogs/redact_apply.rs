@@ -240,7 +240,7 @@ impl App {
             return;
         };
         let plan = plan.clone();
-        let Some(original) = self.tabs.get(self.active).map(|t| t.path.clone()) else {
+        let Some(original) = self.active_tab().map(|t| t.path.clone()) else {
             return;
         };
         self.redact_apply.refused = None;
@@ -256,7 +256,7 @@ impl App {
         let Some(path) = self.save_target(dialog) else {
             return;
         };
-        if self.is_tab_file(self.active, &path) {
+        if self.is_active_file(&path) {
             self.redact_apply.refused = Some(t!("redact.err.same_file"));
             return;
         }

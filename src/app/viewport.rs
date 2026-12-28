@@ -91,7 +91,7 @@ impl App {
         let presenting = self.presenting();
         let commands = self.command_state();
         let zoom_mode = self.zoom_mode();
-        let dark = self.tabs.get(self.active).map_or(Dark::Off, |t| t.dark);
+        let dark = self.active_tab().map_or(Dark::Off, |t| t.dark);
         // What a blank page looks like until its tiles arrive (the inverted white).
         let paper = if dark.is_on() {
             egui::Color32::BLACK
@@ -109,7 +109,7 @@ impl App {
         } else {
             self.doc().and_then(|d| self.compare_overlay(d.id))
         };
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return frame;
         };
         // Rotate View (#113): the zoom, the layout and the renders work with the pages as they are

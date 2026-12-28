@@ -206,7 +206,7 @@ impl App {
     }
 
     fn ocr_start(&mut self, ctx: &egui::Context) {
-        let Some(doc) = self.tabs.get(self.active).and_then(|t| t.doc.as_ref()) else {
+        let Some(doc) = self.win.doc(&self.tabs) else {
             return;
         };
         let dlg = &self.ocr_dlg;
@@ -440,8 +440,7 @@ impl App {
             Output::TextFile => {
                 let text = joined_text(&job.done);
                 let stem = self
-                    .tabs
-                    .get(self.active)
+                    .active_tab()
                     .map(|t| t.path.clone())
                     .unwrap_or_default();
                 let mut dialog = rfd::FileDialog::new()

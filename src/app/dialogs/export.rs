@@ -162,7 +162,7 @@ impl App {
     }
 
     fn export_start(&mut self, ctx: &egui::Context) {
-        let Some(tab) = self.tabs.get(self.active) else {
+        let Some(tab) = self.win.tab(&self.tabs) else {
             return;
         };
         let Some(doc) = tab.doc.as_ref() else {

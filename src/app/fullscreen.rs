@@ -84,7 +84,10 @@ fn egui_key(key: PKey) -> egui::Key {
 impl App {
     /// A presentation is running (the view is one page, fitted, whatever the tab says).
     pub(in crate::app) fn presenting(&self) -> bool {
-        self.full_screen.as_ref().is_some_and(|f| f.presentation)
+        self.win
+            .full_screen
+            .as_ref()
+            .is_some_and(|f| f.presentation)
     }
 
     /// The frame of the central panel: black around the page of a presentation, with no margin.
@@ -99,7 +102,7 @@ impl App {
 
     /// View → Full Screen (F11).
     pub(in crate::app) fn toggle_full_screen(&mut self, ctx: &egui::Context) {
-        if self.full_screen.is_some() {
+        if self.win.full_screen.is_some() {
             self.leave_full_screen(ctx);
         } else {
             self.enter_full_screen(ctx, false);
@@ -110,18 +113,18 @@ impl App {
     /// presentation started from the full screen it goes back to it, else it leaves.
     pub(in crate::app) fn toggle_presentation(&mut self, ctx: &egui::Context) {
         let secs = self.cfg.presentation_advance_secs;
-        match &self.full_screen {
+        match &self.win.full_screen {
             None => self.enter_full_screen(ctx, true),
             Some(f) if f.presentation => {
                 if f.was_plain {
-                    self.full_screen = Some(FullScreen::new(false, false, secs));
+                    self.win.full_screen = Some(FullScreen::new(false, false, secs));
                     self.show_current_page();
                 } else {
                     self.leave_full_screen(ctx);
                 }
             }
             Some(_) => {
-                self.full_screen = Some(FullScreen::new(true, true, secs));
+                self.win.full_screen = Some(FullScreen::new(true, true, secs));
                 self.show_current_page();
             }
         }
@@ -129,8 +132,8 @@ impl App {
 
     fn enter_full_screen(&mut self, ctx: &egui::Context, presentation: bool) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
-        self.ribbon_popup = None;
-        self.full_screen = Some(FullScreen::new(
+        self.win.ribbon_popup = None;
+        self.win.full_screen = Some(FullScreen::new(
             presentation,
             false,
             self.cfg.presentation_advance_secs,
@@ -140,7 +143,7 @@ impl App {
 
     /// Back to the window as it was: winit remembers whether it was maximised.
     fn leave_full_screen(&mut self, ctx: &egui::Context) {
-        if self.full_screen.take().is_some() {
+        if self.win.full_screen.take().is_some() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
             self.show_current_page();
         }
@@ -159,7 +162,7 @@ impl App {
     pub(in crate::app) fn presentation_keys(&mut self, ctx: &egui::Context) {
         native_window::set_esc_closes_windows(ctx, self.presenting());
         native_window::claim_embedded_esc(ctx, self.shortcuts_dlg.capturing());
-        if self.full_screen.is_none() {
+        if self.win.full_screen.is_none() {
             return;
         }
         let typing = ctx.text_edit_focused();
@@ -213,7 +216,7 @@ impl App {
             ctx.layer_id_at(p)
                 .is_none_or(|l| l.order == egui::Order::Background)
         });
-        let Some(fs) = self.full_screen.as_mut() else {
+        let Some(fs) = self.win.full_screen.as_mut() else {
             return;
         };
         fs.esc_taken = typing || popup || (fs.presentation && window_esc);
@@ -291,7 +294,7 @@ impl App {
     }
 
     fn presentation_action(&mut self, action: PAction) {
-        if let Some(fs) = self.full_screen.as_mut() {
+        if let Some(fs) = self.win.full_screen.as_mut() {
             fs.screen = fs.screen.after(action);
             fs.due = pres::advance_due(self.cfg.presentation_advance_secs, Instant::now());
         }
@@ -307,7 +310,7 @@ impl App {
     /// After the central panel: the thin toolbar, the black / white screen, the page timer and
     /// the repaints that hide the toolbar and the cursor.
     pub(in crate::app) fn full_screen_frame(&mut self, ctx: &egui::Context) {
-        if self.full_screen.is_none() {
+        if self.win.full_screen.is_none() {
             return;
         }
         // The last document was closed: nothing to show on the whole screen.
@@ -324,7 +327,7 @@ impl App {
         let mut turn = false;
         let mut jump_here = false;
         let mut wake: Option<Duration> = None;
-        if let Some(fs) = self.full_screen.as_mut() {
+        if let Some(fs) = self.win.full_screen.as_mut() {
             if fs.shown != active_doc {
                 // Another tab: bring its page into the view of the presentation.
                 fs.shown = active_doc;
@@ -359,7 +362,7 @@ impl App {
 
     /// B / W: the whole window black or white.
     fn blank_screen(&self, ctx: &egui::Context) {
-        let Some(fs) = self.full_screen.as_ref() else {
+        let Some(fs) = self.win.full_screen.as_ref() else {
             return;
         };
         let color = match fs.screen {
@@ -374,7 +377,7 @@ impl App {
 
     /// The thin toolbar at the top: shown after a mouse move and while the pointer is on it.
     fn thin_toolbar(&mut self, ctx: &egui::Context, now: Instant, wake: &mut Option<Duration>) {
-        let Some(fs) = self.full_screen.as_ref() else {
+        let Some(fs) = self.win.full_screen.as_ref() else {
             return;
         };
         let since = now.saturating_duration_since(fs.last_move);
@@ -383,7 +386,7 @@ impl App {
             .zip(ctx.input(|i| i.pointer.hover_pos()))
             .is_some_and(|(bar, pos)| bar.contains(pos));
         if !pres::toolbar_visible(since, on_bar) {
-            if let Some(fs) = self.full_screen.as_mut() {
+            if let Some(fs) = self.win.full_screen.as_mut() {
                 fs.bar = None;
             }
             return;
@@ -441,7 +444,7 @@ impl App {
                         });
                     });
             });
-        if let Some(fs) = self.full_screen.as_mut() {
+        if let Some(fs) = self.win.full_screen.as_mut() {
             fs.bar = Some(area.response.rect);
         }
         if let Some(action) = chosen {
@@ -452,7 +455,7 @@ impl App {
     /// End of the frame: Esc leaves, unless somebody used it (a menu, a text field, a dialog
     /// consumed it, or had it at the start of the frame); the cursor of a presentation hides.
     pub(in crate::app) fn full_screen_end(&mut self, ctx: &egui::Context) {
-        let Some(fs) = self.full_screen.as_ref() else {
+        let Some(fs) = self.win.full_screen.as_ref() else {
             return;
         };
         let taken = fs.esc_taken;

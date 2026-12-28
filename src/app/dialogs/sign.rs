@@ -516,7 +516,7 @@ impl App {
         if self.refuse_read_only() {
             return;
         }
-        let Some(tab) = self.tabs.get(self.active) else {
+        let Some(tab) = self.active_tab() else {
             return;
         };
         let Some(doc) = tab.doc.as_ref() else {
@@ -560,7 +560,7 @@ impl App {
             return;
         };
         // Not over a document that is open (its own file included).
-        if self.open_elsewhere(&target) || self.is_tab_file(self.active, &target) {
+        if self.open_elsewhere(&target) || self.is_active_file(&target) {
             self.sign_dlg.error = Some(t!("save.error.open"));
             return;
         }
@@ -570,7 +570,7 @@ impl App {
             target,
             pages,
             thumbprint: settings.thumbprint,
-            window: self.window_handle,
+            window: self.win.window_handle,
             place,
             visible,
             reason: settings.reason,

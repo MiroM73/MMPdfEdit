@@ -260,7 +260,7 @@ impl App {
         if crate::tools::form_design::is_form_tool(&self.cfg.tool) && self.form_paste(at) {
             return;
         }
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return;
         };
         let Some(clip) = self.clip.comment() else {

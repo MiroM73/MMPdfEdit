@@ -123,9 +123,8 @@ impl App {
     /// The Attach File tool was clicked: asks for the file and starts reading it.
     fn pick_attachment(&mut self, ctx: &egui::Context) {
         let Some(at) = self
-            .tabs
-            .get_mut(self.active)
-            .and_then(|t| t.doc.as_mut())
+            .win
+            .doc_mut(&mut self.tabs)
             .and_then(|d| d.edit.attach_at.take())
         else {
             return;

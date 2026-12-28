@@ -23,6 +23,7 @@ mod folderfind;
 mod form_design;
 mod form_files;
 mod forms;
+mod frame;
 mod fullscreen;
 mod link_urls;
 mod links;
@@ -65,6 +66,7 @@ mod viewport;
 mod viewstate;
 #[cfg(windows)]
 mod window_access;
+mod window_state;
 mod zoomparts;
 mod zoomtool;
 
@@ -132,11 +134,6 @@ pub struct App {
     /// The Snapshot tool (#115): the picture being made, the last one; the loupe window.
     snapshot: snapshot::SnapshotState,
     loupe: loupe::LoupeState,
-    /// Full screen / presentation (#116); never saved. Dropping the `App` drops its guard that
-    /// keeps the screen awake.
-    full_screen: Option<fullscreen::FullScreen>,
-    /// A minimised ribbon shows the content of this tab over the document until a command runs (#117).
-    ribbon_popup: Option<commands::Tab>,
     stamps: stamps::StampState,
     /// The comment that was cut or copied (#101), or the form fields that were copied (#122).
     clip: clipboard::Kept,
@@ -159,8 +156,6 @@ pub struct App {
     sign_dlg: dialogs::SignDialog,
     /// Signing jobs whose window is gone (#189).
     sign_left: dialogs::SignLeftovers,
-    /// The main window, for a PIN prompt (0 = not known).
-    window_handle: isize,
     split_dlg: dialogs::SplitDialog,
     merge_win: native_window::ToolWindow,
     merge_dlg: dialogs::MergeDialog,
@@ -181,7 +176,6 @@ pub struct App {
     ocr_dlg: dialogs::OcrDialog,
     enhance_win: native_window::ToolWindow,
     enhance_dlg: dialogs::EnhanceDialog,
-    quick: quicklaunch::QuickLaunch,
     scan_win: native_window::ToolWindow,
     scan_dlg: dialogs::ScanDialog,
     create_pdf_win: native_window::ToolWindow,
@@ -228,9 +222,10 @@ pub struct App {
     status_info: Option<(String, Instant)>,
     /// The PDF engine on its worker thread (documents are opened through it, see `engine.rs`).
     pdf: PdfService,
-    /// The document tabs and the index of the active one.
+    /// The document tabs of all windows; which one is shown is in `win`.
     tabs: Vec<DocTab>,
-    active: usize,
+    /// What belongs to the main window: its active tab, its bars (#130).
+    win: window_state::WindowState,
     /// This instance owns the session file (the only one that writes it) and the listener of
     /// the other processes that open files.
     owns_session: bool,
@@ -240,23 +235,10 @@ pub struct App {
     session_written: Instant,
     /// Tabs were reordered / closed: write the session at once.
     session_structure_changed: bool,
-    /// Bring the active tab into view in the tab strip (many tabs scroll).
-    scroll_to_active_tab: bool,
-    /// Text typed into the Show Sorted Tabs list to narrow it down.
-    tab_filter: String,
-    /// The tab being dragged in the strip, and where the tabs were when the drag began (#86).
-    tab_drag: Option<tabs::TabDrag>,
-    /// Where the tabs were drawn in the last frame.
-    tab_rects: Vec<egui::Rect>,
-    /// Text typed into the filter of the Recent Files list (cleared when the list closes).
-    recent_filter: String,
-    /// Which recent files are gone, and the last frame the list was shown in.
+    /// Which recent files are gone.
     recent_check: crate::recent::ExistCheck,
-    recent_shown: u64,
     /// Whether the files of the restored session still exist, while that is being found out.
     session_check: Option<crate::recent::ExistCheck>,
-    /// Text of the page number box in the status bar.
-    page_input: String,
     instance: Option<crate::instance::Server>,
     /// The typewriter: fonts, the style of new boxes, the editor on the page, running saves.
     typing: typewriter::TypeState,
@@ -295,12 +277,7 @@ pub struct App {
     tools: Vec<Box<dyn crate::tools::Tool>>,
     /// The side panes (Bookmarks, Thumbnails, ...); what they keep per document is in `DocView`.
     panes: Vec<Box<dyn crate::panes::SidePane>>,
-    /// The find bar: shown, the focus goes to its box, its text, and the id of the last search.
-    find_open: bool,
-    find_focus: bool,
-    find_input: String,
-    /// The last compiled find query: text, options and the matcher or the error of a pattern.
-    find_compiled: Option<(String, SearchOptions, Result<Arc<Matcher>, String>)>,
+    /// The id of the last search.
     next_search: u64,
     /// The copy of a selection whose pages are still being read, and the id of the last one.
     copy_job: Option<selection::CopyJob>,
@@ -311,8 +288,6 @@ pub struct App {
     find_all: findall::FindAll,
     folder_find: folderfind::FolderFind,
     find_results: native_window::ToolWindow,
-    /// The window title last sent.
-    title: String,
     /// Running as administrator: drag and drop from a normal Explorer window does not work.
     elevated: bool,
 }
@@ -337,8 +312,6 @@ impl App {
             shortcuts_dlg: Default::default(),
             snapshot: Default::default(),
             loupe: Default::default(),
-            full_screen: None,
-            ribbon_popup: None,
             stamps: Default::default(),
             clip: clipboard::Kept::Nothing,
             attaching: Default::default(),
@@ -356,7 +329,6 @@ impl App {
             sign_win: native_window::ToolWindow::new("sign"),
             sign_dlg: dialogs::SignDialog::default(),
             sign_left: dialogs::SignLeftovers::default(),
-            window_handle: 0,
             split_dlg: dialogs::SplitDialog::default(),
             merge_win: native_window::ToolWindow::new("merge"),
             merge_dlg: dialogs::MergeDialog::default(),
@@ -426,21 +398,14 @@ impl App {
             status_info: None,
             pdf,
             tabs: Vec::new(),
-            active: 0,
+            win: window_state::WindowState::new(),
             owns_session: false,
             session_saved: Session::default(),
             places: placesync::PlacesState::new(),
             session_written: Instant::now(),
             session_structure_changed: false,
-            scroll_to_active_tab: true,
-            tab_filter: String::new(),
-            tab_drag: None,
-            tab_rects: Vec::new(),
-            recent_filter: String::new(),
             recent_check: crate::recent::ExistCheck::default(),
-            recent_shown: 0,
             session_check: None,
-            page_input: String::new(),
             instance: None,
             typing: Default::default(),
             saving: Default::default(),
@@ -452,10 +417,6 @@ impl App {
             unsaved_win: native_window::ToolWindow::new("unsaved"),
             tools: crate::tools::all(),
             panes: crate::panes::all(),
-            find_open: false,
-            find_focus: false,
-            find_input: String::new(),
-            find_compiled: None,
             next_search: 0,
             copy_job: None,
             mark_job: None,
@@ -463,8 +424,6 @@ impl App {
             find_all: findall::FindAll::default(),
             folder_find: folderfind::FolderFind::default(),
             find_results: native_window::ToolWindow::new("find_results"),
-            quick: Default::default(),
-            title: String::new(),
             elevated: crate::elevation::is_elevated(),
         };
         egui_extras::install_image_loaders(&cc.egui_ctx);
@@ -475,7 +434,7 @@ impl App {
             if let Ok(handle) = cc.window_handle()
                 && let RawWindowHandle::Win32(h) = handle.as_raw()
             {
-                app.window_handle = h.hwnd.get();
+                app.win.window_handle = h.hwnd.get();
                 crate::endsession::install(
                     h.hwnd.get(),
                     cc.egui_ctx.clone(),
@@ -641,15 +600,6 @@ impl App {
             || !self.trashing.is_empty()
     }
 
-    /// The window title names the active document.
-    fn update_title(&mut self, ctx: &egui::Context) {
-        let title = window_title(self.tabs.get(self.active).map(|t| t.marked_name(t.name())));
-        if title != self.title {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
-            self.title = title;
-        }
-    }
-
     fn info(&mut self, s: String) {
         self.status_info = Some((s, Instant::now()));
     }
@@ -666,122 +616,13 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.poll_pdf(&ctx);
-        self.poll_saves();
-        self.poll_share();
-        self.close_missing_session_tabs();
-        self.handle_dropped_files(&ctx);
-        // Before everything that reads keys: those of the Quick Launch box are its own (#209).
-        self.quick.keys(&ctx, self.full_screen.is_some());
-        self.presentation_keys(&ctx);
-        self.handle_shortcuts(&ctx);
-        self.route_zoom(&ctx);
-        self.typewriter_frame(&ctx);
-        self.comments_frame(&ctx);
-        self.form_design_frame(&ctx);
-        self.bookmarks_frame();
-        self.link_urls_frame();
-        self.redact_frame();
-        self.clipboard_frame(&ctx);
-        self.open_active_tab();
-        self.prepare_for_tool();
-        self.update_title(&ctx);
-
-        if self.full_screen.is_none() {
-            egui::Panel::top("ribbon").show(ui, |ui| in_interface(ui, |ui| self.ribbon(ui)));
-            egui::Panel::top("tabs").show(ui, |ui| in_interface(ui, |ui| self.tab_strip(ui)));
-            if self.find_open {
-                egui::Panel::top("find").show(ui, |ui| in_interface(ui, |ui| self.find_bar(ui)));
-            }
-            if self.style_bar_shown() {
-                egui::Panel::top("style").show(ui, |ui| in_interface(ui, |ui| self.style_bar(ui)));
-            } else if let Some(kind) = self.shape_bar_kind() {
-                egui::Panel::top("shape_bar")
-                    .show(ui, |ui| in_interface(ui, |ui| self.shape_bar(ui, kind)));
-            } else if self.cfg.tool == "calibrate" && self.doc().is_some() {
-                egui::Panel::top("calibrate_bar")
-                    .show(ui, |ui| in_interface(ui, |ui| self.calibrate_bar(ui)));
-            } else if self.cfg.tool == "stamp" && self.doc().is_some() {
-                egui::Panel::top("stamp_bar")
-                    .show(ui, |ui| in_interface(ui, |ui| self.stamp_bar(ui)));
-            } else if self.cfg.tool == "attach" && self.doc().is_some() {
-                egui::Panel::top("attach_bar")
-                    .show(ui, |ui| in_interface(ui, |ui| self.attach_bar(ui)));
-            } else if self.cfg.tool == "redact" && self.doc().is_some() {
-                egui::Panel::top("redact_bar")
-                    .show(ui, |ui| in_interface(ui, |ui| self.redact_bar(ui)));
-            } else if let Some(tool) = self.color_tool() {
-                egui::Panel::top("color_bar")
-                    .show(ui, |ui| in_interface(ui, |ui| self.color_bar(ui, tool)));
-            }
-            egui::Panel::bottom("status").show(ui, |ui| in_interface(ui, |ui| self.status_bar(ui)));
-            self.side_panes(ui);
-        }
-        egui::CentralPanel::default()
-            .frame(self.central_frame(ui))
-            .show(ui, |ui| self.central_panel(ui));
-        self.full_screen_frame(&ctx);
-        // A click of the Attach File tool is answered in the same frame: none may follow it.
-        self.attach_frame(&ctx);
-        self.import_frame(&ctx);
-        self.form_frame(&ctx);
-        // What the pointer did on the page goes to the worker.
-        self.send_edits(&ctx);
-        self.advance_closing(&ctx);
-        self.unsaved_window(&ctx);
-        self.recovery_tick(&ctx);
-        self.recovery_window(&ctx);
-
-        self.about_window(&ctx);
-        self.report_window(&ctx);
-        self.shortcuts_window(&ctx);
-        self.snapshot_frame(&ctx);
-        self.loupe_window(&ctx);
-        self.stamp_frame(&ctx);
-        self.preferences_window(&ctx);
-        self.print_window(&ctx);
-        self.insert_window(&ctx);
-        self.split_window(&ctx);
-        self.signatures_window(&ctx);
-        self.signed_version_frame();
-        self.lost_signatures_frame();
-        self.sign_window(&ctx);
-        self.merge_window(&ctx);
-        self.replace_window(&ctx);
-        self.number_window(&ctx);
-        self.calibrate_window(&ctx);
-        self.crop_window(&ctx);
-        self.marks_window(&ctx);
-        self.redact_search_window(&ctx);
-        self.redact_apply_window(&ctx);
-        self.poll_page_copy(&ctx);
-        self.security_window(&ctx);
-        self.optimise_window(&ctx);
-        self.compare_window(&ctx);
-        self.word_window(&ctx);
-        self.sanitize_window(&ctx);
-        self.unlock_window(&ctx);
-        self.export_window(&ctx);
-        self.ocr_window(&ctx);
-        self.scan_window(&ctx);
-        self.create_pdf_window(&ctx);
-        self.enhance_window(&ctx);
-        self.assoc_window(&ctx);
-        self.rename_window(&ctx);
-        self.properties_window(&ctx);
-        self.bookmark_import_window(&ctx);
-        self.bookmark_gen_window(&ctx);
-        self.link_window(&ctx);
-        self.field_window(&ctx);
-        self.find_results_window(&ctx);
-        self.update_window(&ctx);
-        self.poll_update(&ctx);
-        self.poll_folder_find();
+        self.program_frame(&ctx);
+        self.window_frame(ui);
+        self.program_work(&ctx);
+        self.tool_windows(&ctx);
         self.save_config(false);
         let session_pending = self.sync_session() | self.sync_places();
-        self.full_screen_end(&ctx);
-        // The last word about the pointer: the bitmaps of the page tools (#141).
-        crate::cursors::apply(&ctx, self.cfg.pointer_size_percent);
+        self.window_end(&ctx);
         // Keep the status message timeout and the delayed settings write running while idle.
         let opening = self.tabs.iter().any(|t| t.opening.is_some());
         if self.cfg_dirty || self.status_info.is_some() || opening || session_pending {

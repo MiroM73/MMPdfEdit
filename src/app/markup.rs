@@ -48,7 +48,7 @@ impl App {
     pub(in crate::app) fn comments_frame(&mut self, ctx: &egui::Context) {
         let printing = self.printing_active();
         let tool_picks = COMMENT_TOOLS.contains(&self.cfg.tool.as_str());
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return;
         };
         // A comment is to be written in the pane: show it.
@@ -83,7 +83,7 @@ impl App {
         if want_list {
             self.want_comments();
         }
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return;
         };
         // Keys of the comment picked on the page (a text field keeps its own).
@@ -162,7 +162,7 @@ impl App {
     /// file is asked for and the click is resolved when it is there (`comments_frame`), so the
     /// file is not prepared for editing.
     pub(in crate::app) fn pick_listed(&mut self, at: PagePos) {
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return;
         };
         // Whether the page has comments at all is cheap to ask; the list reads the whole file.

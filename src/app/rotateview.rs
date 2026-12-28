@@ -15,7 +15,7 @@ use crate::pdf::links::ViewPlace;
 impl App {
     /// The turn of the active document (upright without one).
     pub(in crate::app) fn view_turn(&self) -> Turn {
-        self.tabs.get(self.active).map_or(Turn::R0, |t| t.turn)
+        self.active_tab().map_or(Turn::R0, |t| t.turn)
     }
 
     /// View → Rotate View: turns the active document's view to `turn`.
@@ -25,7 +25,7 @@ impl App {
         }
         // What is being typed is kept: it is finished while the editor can still be shown.
         self.finish_typing();
-        let Some(tab) = self.tabs.get_mut(self.active) else {
+        let Some(tab) = self.win.tab_mut(&mut self.tabs) else {
             return;
         };
         tab.turn = turn;

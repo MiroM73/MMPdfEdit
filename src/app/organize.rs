@@ -115,7 +115,7 @@ impl App {
             self.info(t!("edit.error.printing"));
             return false;
         }
-        let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return false;
         };
         // A perimeter or an area being placed would end up on the wrong page (#125).
@@ -192,7 +192,7 @@ impl App {
         self.redact_search_pages_changed(id);
         // A search over all documents must not wait for this one.
         self.find_all_closed(id);
-        if active && searching && self.find_open {
+        if active && searching && self.win.find_open {
             self.start_find();
         }
     }

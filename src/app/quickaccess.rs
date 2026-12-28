@@ -128,7 +128,7 @@ impl App {
                     }
                 });
             }
-            run = run.or(self.quick.show(ui, state));
+            run = run.or(self.win.quick.show(ui, state));
         });
         if let Some(id) = remove {
             self.toggle_quick_access(id);

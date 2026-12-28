@@ -540,8 +540,7 @@ impl App {
             prefix_len: usize::try_from(header.prefix_len).unwrap_or(usize::MAX),
             temp,
         });
-        self.tabs.push(tab);
-        let index = self.tabs.len() - 1;
+        let index = self.push_tab(tab);
         self.activate_tab(index);
         self.start_opening(index);
         self.session_structure_changed = true;

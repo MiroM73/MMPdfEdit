@@ -124,7 +124,7 @@ impl App {
         self.snapshot.job = Some(job);
         // The text of the page is asked for while the picture renders.
         if cfg!(windows)
-            && let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut())
+            && let Some(doc) = self.win.doc_mut(&mut self.tabs)
         {
             crate::app::search::want_text(doc, &self.pdf, page);
         }
@@ -237,7 +237,7 @@ impl App {
             .set_title(t!("snapshot.save_title"))
             .add_filter(t!("filter.png"), &["png"])
             .set_file_name("snapshot.png");
-        if let Some(dir) = self.tabs.get(self.active).and_then(|t| t.path.parent()) {
+        if let Some(dir) = self.active_tab().and_then(|t| t.path.parent()) {
             dialog = dialog.set_directory(dir);
         }
         let Some(path) = self.save_target(dialog) else {

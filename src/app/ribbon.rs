@@ -36,7 +36,7 @@ impl App {
             for tab in Tab::ALL {
                 // A minimised ribbon marks the tab whose content is shown over the document.
                 let selected = if minimized {
-                    self.ribbon_popup == Some(tab)
+                    self.win.ribbon_popup == Some(tab)
                 } else {
                     tab == current
                 };
@@ -51,7 +51,7 @@ impl App {
                     self.cfg_dirty = true;
                     if minimized {
                         // One click shows the tab over the document; the next one hides it.
-                        self.ribbon_popup = (self.ribbon_popup != Some(tab)).then_some(tab);
+                        self.win.ribbon_popup = (self.win.ribbon_popup != Some(tab)).then_some(tab);
                     }
                 }
             }
@@ -73,18 +73,18 @@ impl App {
             });
         });
         if minimized {
-            if let Some(tab) = self.ribbon_popup {
+            if let Some(tab) = self.win.ribbon_popup {
                 let action =
                     self.ribbon_overlay(ui, tab, &state, tab_row.response.rect, tab_clicked);
                 run = run.or(action);
             }
         } else {
-            self.ribbon_popup = None;
+            self.win.ribbon_popup = None;
             ui.separator();
             run = run.or(self.ribbon_content(ui, current, &state));
         }
         if let Some(action) = run {
-            self.ribbon_popup = None;
+            self.win.ribbon_popup = None;
             self.run_action(ui.ctx(), action);
         }
     }
@@ -92,7 +92,7 @@ impl App {
     /// Minimise the ribbon to the tab names, or show it whole again.
     pub(in crate::app) fn toggle_ribbon(&mut self) {
         self.cfg.ribbon_collapsed = !self.cfg.ribbon_collapsed;
-        self.ribbon_popup = None;
+        self.win.ribbon_popup = None;
         self.cfg_dirty = true;
     }
 
@@ -133,7 +133,7 @@ impl App {
                         .is_none_or(|l| l.order <= egui::Order::Middle)
             });
         if escape || outside {
-            self.ribbon_popup = None;
+            self.win.ribbon_popup = None;
         }
         area.inner
     }
@@ -210,7 +210,7 @@ impl App {
                                             )
                                             .show(|ui| self.recent_list(ui));
                                         if list.is_none() {
-                                            self.recent_filter.clear();
+                                            self.win.recent_filter.clear();
                                         }
                                     } else if clicked {
                                         run = Some(c.action);

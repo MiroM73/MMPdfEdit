@@ -111,7 +111,7 @@ impl App {
         let (doc, job_name, annotations) = match &self.print_summary {
             Some(s) => (s.file.id(), t!("print.summary.job", name = s.name), false),
             None => {
-                let Some(tab) = self.tabs.get(self.active) else {
+                let Some(tab) = self.active_tab() else {
                     return;
                 };
                 let Some(doc) = tab.doc.as_ref().map(|d| d.id) else {

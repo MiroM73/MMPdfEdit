@@ -92,7 +92,7 @@ impl App {
     /// history; the session is prepared first when it is not there yet.
     pub(in crate::app) fn reset_form(&mut self) {
         let font = self.cfg.type_font.clone();
-        if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
+        if let Some(doc) = self.win.doc_mut(&mut self.tabs) {
             doc.edit.reset_form(&font);
         }
     }

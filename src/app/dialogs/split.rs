@@ -95,7 +95,7 @@ impl App {
         if !self.split_win.is_open() {
             return;
         }
-        let Some((id, shown, folder, allowed)) = self.tabs.get(self.active).and_then(|tab| {
+        let Some((id, shown, folder, allowed)) = self.active_tab().and_then(|tab| {
             let doc = tab.doc.as_ref()?;
             let shown = Shown {
                 stem: splitmerge::stem(&tab.path),

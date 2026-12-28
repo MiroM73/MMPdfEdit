@@ -465,7 +465,7 @@ impl App {
             return false;
         };
         // Not over a document that is open (its own file included).
-        if self.open_elsewhere(&target) || self.is_tab_file(self.active, &target) {
+        if self.open_elsewhere(&target) || self.is_active_file(&target) {
             self.info(t!("save.error.open"));
             return false;
         }
@@ -488,7 +488,7 @@ impl App {
     /// otherwise).
     pub(super) fn copy_source(&mut self) -> Option<(DocId, PathBuf)> {
         self.finish_typing();
-        let tab = self.tabs.get(self.active)?;
+        let tab = self.active_tab()?;
         let doc = tab.doc.as_ref()?;
         let (id, phase) = (doc.id, doc.edit.phase);
         if phase == Phase::Preparing || self.saving.busy(id) {
@@ -503,7 +503,7 @@ impl App {
         if derive.changes_document() && self.refuse_read_only() {
             return;
         }
-        if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
+        if let Some(doc) = self.win.doc_mut(&mut self.tabs) {
             doc.edit.finish_all();
         }
         self.saving.jobs.push(Job {
@@ -547,13 +547,13 @@ impl App {
         spec: SplitSpec,
     ) -> Option<(DocId, Arc<Progress>)> {
         self.finish_typing();
-        let doc = self.tabs.get(self.active).and_then(|t| t.doc.as_ref())?;
+        let doc = self.win.doc(&self.tabs)?;
         let id = doc.id;
         if doc.edit.phase == Phase::Preparing || self.saving.busy(id) {
             self.info(t!("save.busy"));
             return None;
         }
-        if let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
+        if let Some(doc) = self.win.doc_mut(&mut self.tabs) {
             doc.edit.finish_all();
         }
         let progress = Arc::new(Progress::default());

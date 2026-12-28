@@ -30,20 +30,20 @@ impl App {
         }
         // Ask which files are gone when the list opens (not in every frame, never on this thread).
         let frame = ui.ctx().cumulative_frame_nr();
-        if self.cfg.recent_hide_missing && frame > self.recent_shown + 1 {
+        if self.cfg.recent_hide_missing && frame > self.win.recent_shown + 1 {
             let ctx = ui.ctx().clone();
             self.recent_check
                 .start(&self.cfg.recent_files, move || ctx.request_repaint());
         }
-        self.recent_shown = frame;
+        self.win.recent_shown = frame;
         self.recent_check.poll();
         ui.set_min_width(uizoom::px(ui.ctx(), 320.0));
         let edit = ui.add(
-            egui::TextEdit::singleline(&mut self.recent_filter)
+            egui::TextEdit::singleline(&mut self.win.recent_filter)
                 .hint_text(t!("tab.filter"))
                 .desired_width(uizoom::px(ui.ctx(), 220.0)),
         );
-        if !edit.has_focus() && self.recent_filter.is_empty() {
+        if !edit.has_focus() && self.win.recent_filter.is_empty() {
             edit.request_focus();
         }
         // Enter opens the first match.
@@ -58,7 +58,7 @@ impl App {
         let shown: Vec<&String> = existing
             .iter()
             .copied()
-            .filter(|p| text_matches(p, &self.recent_filter))
+            .filter(|p| text_matches(p, &self.win.recent_filter))
             .collect();
         if existing.is_empty() {
             ui.weak(t!("menu.file.recent_all_missing"));
@@ -120,7 +120,7 @@ impl App {
                     }
                 })
                 .collect(),
-            active: remembered_active(&self.tabs, self.active),
+            active: remembered_active(&self.tabs, self.active().unwrap_or(0)),
             running,
         }
     }
@@ -147,15 +147,16 @@ impl App {
             tab.turn = Turn::from_config(e.view_turn);
             tab.rtl = e.rtl;
             tab.from_session = true;
-            self.tabs.push(tab);
+            self.push_tab(tab);
         }
         let wanted = last
             .tabs
             .get(last.active)
             .map(|e| lexical_key(&PathBuf::from(&e.path)));
-        self.active = wanted
-            .and_then(|k| self.tabs.iter().position(|t| t.matches(&k)))
-            .unwrap_or(0);
+        self.win.active = wanted
+            .and_then(|k| self.tabs.iter().find(|t| t.matches(&k)))
+            .or(self.tabs.first())
+            .map(|t| t.key);
         if !self.tabs.is_empty() {
             let files: Vec<String> = self
                 .tabs
@@ -167,7 +168,7 @@ impl App {
             check.start(&files, move || ctx.request_repaint());
             self.session_check = Some(check);
         }
-        if crashed && let Some(tab) = self.tabs.get_mut(self.active) {
+        if crashed && let Some(tab) = self.win.tab_mut(&mut self.tabs) {
             // A document that crashed the program is not opened again by itself (a crash loop).
             tab.error = Some(t!("tab.crashed"));
         }

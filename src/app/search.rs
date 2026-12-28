@@ -391,12 +391,12 @@ impl App {
 
     /// Ctrl+F: shows the find bar with the focus in the box.
     pub(in crate::app) fn open_find(&mut self) {
-        self.find_open = true;
-        self.find_focus = true;
+        self.win.find_open = true;
+        self.win.find_focus = true;
     }
 
     pub(in crate::app) fn close_find(&mut self) {
-        self.find_open = false;
+        self.win.find_open = false;
         self.stop_find_everywhere();
     }
 
@@ -412,9 +412,9 @@ impl App {
     /// The text of the find box as it is searched for: a regular expression is taken as typed.
     pub(in crate::app) fn find_query(&self) -> &str {
         if self.cfg.find_regex {
-            &self.find_input
+            &self.win.find_input
         } else {
-            self.find_input.trim()
+            self.win.find_input.trim()
         }
     }
 
@@ -423,7 +423,7 @@ impl App {
     pub(in crate::app) fn find_matcher(&mut self) -> Result<Arc<Matcher>, String> {
         let options = self.find_options();
         let query = self.find_query();
-        if let Some((q, o, result)) = &self.find_compiled
+        if let Some((q, o, result)) = &self.win.find_compiled
             && q == query
             && *o == options
         {
@@ -433,7 +433,7 @@ impl App {
         let result = Matcher::new(&query, options)
             .map(Arc::new)
             .map_err(|e| e.to_string());
-        self.find_compiled = Some((query, options, result.clone()));
+        self.win.find_compiled = Some((query, options, result.clone()));
         result
     }
 
@@ -449,7 +449,9 @@ impl App {
         };
         match self.cfg.find_scope {
             FindScope::Document => {
-                self.begin_find(self.active, matcher, None, 0);
+                if let Some(index) = self.active() {
+                    self.begin_find(index, matcher, None, 0);
+                }
             }
             FindScope::AllOpen => self.start_find_all(matcher),
             // A folder is searched on Enter / the Search button (`start_folder_find`), not on
@@ -494,7 +496,7 @@ impl App {
     /// F3 / Shift+F3 and the buttons of the bar: the next or the previous hit. Without a search
     /// for the current text the search is started (the first hit is shown when it arrives).
     pub(in crate::app) fn find_step(&mut self, forward: bool) {
-        if !self.find_open {
+        if !self.win.find_open {
             self.open_find();
             return;
         }

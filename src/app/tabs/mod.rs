@@ -108,22 +108,22 @@ impl App {
 
     /// Shows the tab `index`; the tab left frees its textures.
     pub(in crate::app) fn activate_tab(&mut self, index: usize) {
-        if index >= self.tabs.len() || index == self.active {
+        if index >= self.tabs.len() || Some(index) == self.active() {
             return;
         }
-        if let Some(old) = self.tabs.get_mut(self.active) {
+        if let Some(old) = self.win.tab_mut(&mut self.tabs) {
             old.release_tiles();
         }
-        self.active = index;
-        self.scroll_to_active_tab = true;
+        self.win.active = Some(self.tabs[index].key);
+        self.win.scroll_to_active_tab = true;
     }
 
     /// Opens the document of the active tab when that has not happened yet (restored session).
     pub(in crate::app) fn open_active_tab(&mut self) {
-        let index = self.active;
-        let Some(tab) = self.tabs.get(index) else {
+        let Some(index) = self.active() else {
             return;
         };
+        let tab = &self.tabs[index];
         if tab.doc.is_none()
             && tab.opening.is_none()
             && tab.error.is_none()
@@ -138,6 +138,7 @@ impl App {
             return;
         }
         let tab = self.tabs.remove(index);
+        self.win.tab_closed(&self.tabs, tab.key, index);
         self.places_closed(&tab);
         Self::forget_restored(tab.restored);
         if let Some(mut doc) = tab.doc {
@@ -156,20 +157,19 @@ impl App {
         if let Some(id) = tab.opening {
             self.pdf.close(id);
         }
-        if index < self.active || self.active >= self.tabs.len() {
-            self.active = self.active.saturating_sub(1);
-        }
         self.session_structure_changed = true;
-        self.scroll_to_active_tab = true;
+        self.win.scroll_to_active_tab = true;
     }
 
     pub(in crate::app) fn switch_tab(&mut self, forward: bool) {
         let n = self.tabs.len();
-        if n > 1 {
+        if n > 1
+            && let Some(active) = self.active()
+        {
             let next = if forward {
-                (self.active + 1) % n
+                (active + 1) % n
             } else {
-                (self.active + n - 1) % n
+                (active + n - 1) % n
             };
             self.activate_tab(next);
         }

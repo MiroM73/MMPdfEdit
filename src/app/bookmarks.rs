@@ -267,8 +267,7 @@ impl App {
             return;
         };
         let name = self
-            .tabs
-            .get(self.active)
+            .active_tab()
             .and_then(|t| t.path.file_stem())
             .map(|s| {
                 format!(
@@ -282,7 +281,7 @@ impl App {
             .set_title(t!("bookmarks.export"))
             .add_filter(t!("filter.txt"), &["txt"])
             .set_file_name(name);
-        if let Some(dir) = self.tabs.get(self.active).and_then(|t| t.path.parent()) {
+        if let Some(dir) = self.active_tab().and_then(|t| t.path.parent()) {
             dialog = dialog.set_directory(dir);
         }
         let Some(path) = self.save_target(dialog) else {

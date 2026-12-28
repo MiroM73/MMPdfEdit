@@ -76,10 +76,10 @@ impl App {
         self.apply_choice(ctx);
 
         // Typing ends when its document or the tool is left.
-        let active = self.active;
+        let active = self.active();
         for (index, tab) in self.tabs.iter_mut().enumerate() {
             if let Some(doc) = tab.doc.as_mut()
-                && (index != active || !active_tool)
+                && (Some(index) != active || !active_tool)
             {
                 doc.edit.end_typing();
                 doc.edit.deselect();
@@ -91,7 +91,7 @@ impl App {
         if self.run_queued(style.as_ref(), blocked) || !active_tool {
             return;
         }
-        let Some(doc) = self.tabs.get_mut(active).and_then(|t| t.doc.as_mut()) else {
+        let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return;
         };
 
@@ -223,7 +223,7 @@ impl App {
         }
         self.cfg_dirty = true;
         self.refresh_style(ctx);
-        if current && let Some(doc) = self.tabs.get_mut(self.active).and_then(|t| t.doc.as_mut()) {
+        if current && let Some(doc) = self.win.doc_mut(&mut self.tabs) {
             doc.edit.restyle(change);
         }
         ctx.request_repaint();

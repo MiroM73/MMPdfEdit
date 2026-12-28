@@ -12,7 +12,7 @@ impl App {
         if self.presenting() {
             return ZoomMode::FitPage;
         }
-        self.tabs.get(self.active).map_or_else(
+        self.active_tab().map_or_else(
             || ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent),
             |t| t.zoom(),
         )
@@ -24,8 +24,7 @@ impl App {
         if self.presenting() {
             return ViewMode::Single;
         }
-        self.tabs
-            .get(self.active)
+        self.active_tab()
             .map_or_else(|| self.default_view_mode(), |t| t.view)
     }
 
@@ -50,7 +49,7 @@ impl App {
         self.cfg.zoom_mode = name.to_owned();
         self.cfg.zoom_percent = percent;
         self.cfg_dirty = true;
-        if let Some(tab) = self.tabs.get_mut(self.active) {
+        if let Some(tab) = self.win.tab_mut(&mut self.tabs) {
             tab.set_zoom(mode);
         }
     }
@@ -95,7 +94,7 @@ impl App {
             self.cfg.view_two_pages = mode.two_pages();
             self.cfg_dirty = true;
         }
-        let Some(tab) = self.tabs.get_mut(self.active) else {
+        let Some(tab) = self.win.tab_mut(&mut self.tabs) else {
             return;
         };
         if tab.view == mode {
@@ -131,8 +130,7 @@ impl App {
     /// Whether the two-page modes of the active document read right to left (#158): the choice
     /// of the user or what the document asks for.
     pub(in crate::app) fn right_to_left(&self) -> bool {
-        self.tabs
-            .get(self.active)
+        self.active_tab()
             .is_some_and(|t| t.rtl.unwrap_or(t.doc_right_to_left))
     }
 
@@ -142,7 +140,7 @@ impl App {
             return;
         }
         let now = self.right_to_left();
-        let Some(tab) = self.tabs.get_mut(self.active) else {
+        let Some(tab) = self.win.tab_mut(&mut self.tabs) else {
             return;
         };
         tab.rtl = Some(!now);
@@ -153,14 +151,14 @@ impl App {
 
     /// View -> Dark Pages: night reading of the active document on / off.
     pub(in crate::app) fn toggle_dark_pages(&mut self) {
-        if let Some(tab) = self.tabs.get(self.active) {
+        if let Some(tab) = self.active_tab() {
             self.set_dark(tab.dark.toggled(self.cfg.dark_keep_images));
         }
     }
 
     /// View -> Keep Pictures: with night reading on, the pictures keep their colours.
     pub(in crate::app) fn toggle_dark_keep_images(&mut self) {
-        if let Some(tab) = self.tabs.get(self.active) {
+        if let Some(tab) = self.active_tab() {
             self.set_dark(tab.dark.toggled_images());
         }
     }
@@ -174,7 +172,7 @@ impl App {
             self.cfg.dark_keep_images = dark == Dark::KeepImages;
         }
         self.cfg_dirty = true;
-        if let Some(tab) = self.tabs.get_mut(self.active) {
+        if let Some(tab) = self.win.tab_mut(&mut self.tabs) {
             tab.dark = dark;
             tab.release_tiles();
         }

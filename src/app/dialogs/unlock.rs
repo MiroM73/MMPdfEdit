@@ -148,7 +148,7 @@ impl App {
             return;
         }
         // The window belongs to its document: another tab, a closed one or an unlocked one ends it.
-        let shown = self.tabs.get(self.active).and_then(|t| {
+        let shown = self.active_tab().and_then(|t| {
             let doc = t.doc.as_ref()?;
             (Some(doc.id) == self.unlock_dlg.doc && !doc.rights.all())
                 .then(|| (doc.id, file_name(&t.path), doc.rights.denied()))
