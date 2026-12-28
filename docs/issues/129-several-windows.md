@@ -34,7 +34,7 @@ The request, the background and the acceptance criteria are in the GitHub issue.
   `find_input`, `find_compiled`, `quick`. Check every other field of `App`: does it describe one window or the program? Jobs,
   dialogs, clipboard, tools and settings are of the program.
 - `TabKey` and `App::active()`; about 90 places use `self.active`. Closing the active tab activates the same neighbour as
-  before (the tab before it, for the first tab the next one).
+  before (the tab after it, for the last tab the one before).
 - Split `App::ui` into the work of the program (answers of the worker, saves, share, session check), `window_frame(ui)` (keys,
   zoom, ribbon, strip, bars, panes, page) and the tool windows. The order inside a frame matters (comments in
   `App::ui`): keep it for one window exactly as it is.
