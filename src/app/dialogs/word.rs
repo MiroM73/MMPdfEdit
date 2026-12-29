@@ -79,7 +79,7 @@ impl App {
     pub(in crate::app) fn open_word_dialog(&mut self) {
         self.word_dlg.error = None;
         let busy = self.word_dlg.job.is_some();
-        self.word_win.open_from(self.win.id, busy);
+        self.word_win.open_for(self.here(), busy);
     }
 
     pub(in crate::app) fn word_window(&mut self, ctx: &egui::Context) {
@@ -141,6 +141,10 @@ impl App {
     }
 
     fn word_start(&mut self, ctx: &egui::Context) {
+        if let Some(error) = self.other_document(&self.word_win) {
+            self.word_dlg.error = Some(error);
+            return;
+        }
         let Some(tab) = self.active_tab() else {
             return;
         };

@@ -260,7 +260,8 @@ mod tests {
     fn before_the_session_is_there_everything_waits() {
         let mut edit = DocEdit::default();
         edit.add_redactions(vec![mark(rect(10.0, 10.0, 30.0, 20.0))]);
-        assert!(edit.has_queued() && !edit.has_outbox());
+        assert!(edit.has_queued() && edit.unsaved());
+        assert!(edit.take_outbox(|_| None).is_empty(), "nothing is sent");
         edit.ready(EditInfo::default());
         edit.run_queued_ops();
         assert_eq!(sent(&mut edit).len(), 1);

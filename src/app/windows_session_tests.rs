@@ -279,3 +279,48 @@ fn a_window_with_signed_versions_only_is_not_remembered() {
     drop(h);
     let _ = std::fs::remove_dir_all(root);
 }
+
+thread_local! {
+    /// What was written instead of the file of the user.
+    static WRITTEN: RefCell<Vec<Session>> = const { RefCell::new(Vec::new()) };
+}
+
+fn written() -> usize {
+    WRITTEN.with_borrow(Vec::len)
+}
+
+#[test]
+fn the_session_is_written_when_it_changed() {
+    let mut h = Harness::new(&["a", "b", "c"]);
+    h.app.session_store = |session| {
+        WRITTEN.with_borrow_mut(|w| w.push(session.clone()));
+        Ok(())
+    };
+    h.app.owns_session = true;
+    h.frame();
+    assert_eq!(written(), 1);
+    h.frames(10);
+    assert_eq!(written(), 1, "nothing at rest");
+
+    // The page and the place of a window: at most every two seconds.
+    h.doc("a").view.current = 1;
+    h.frames(3);
+    assert_eq!(written(), 1);
+    h.app.session_written = Instant::now().checked_sub(SAVE_INTERVAL).unwrap();
+    h.frames(3);
+    assert_eq!(written(), 2);
+
+    // Another tab, another window: at once.
+    let id = h.in_new_window("b");
+    let now = written();
+    assert!(now > 2);
+    h.frames(10);
+    assert_eq!(written(), now, "nothing at rest with two windows");
+    let last = WRITTEN.with_borrow(|w| w.last().cloned()).unwrap();
+    assert_eq!(last.windows.len(), 2);
+    let index = h.index("c");
+    h.app.move_tab_to_window(index, Some(id));
+    h.frame();
+    h.frame();
+    assert_eq!(written(), now + 1);
+}

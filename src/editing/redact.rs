@@ -168,7 +168,7 @@ impl DocEdit {
     pub fn remove_redactions(&mut self) {
         if self.phase != Phase::Ready {
             self.queued.retain(|q| !matches!(q, Queued::NoRedactions));
-            self.queued.push(Queued::NoRedactions);
+            self.wait(Queued::NoRedactions);
             return;
         }
         self.finish_typing();

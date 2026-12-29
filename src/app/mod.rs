@@ -234,6 +234,8 @@ pub struct App {
     /// the other processes that open files.
     owns_session: bool,
     session_saved: Session,
+    /// Writes it (the tests have no file).
+    session_store: fn(&Session) -> std::io::Result<()>,
     /// The remembered positions of the documents (#175).
     places: placesync::PlacesState,
     session_written: Instant,
@@ -496,6 +498,7 @@ impl App {
             windows: windows::Windows::new(),
             owns_session: false,
             session_saved: Session::default(),
+            session_store: Session::save,
             places,
             session_written: Instant::now(),
             session_structure_changed: false,

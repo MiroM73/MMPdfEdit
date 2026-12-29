@@ -580,10 +580,9 @@ impl App {
             _ => return,
         };
         let mut tab = self.tabs.remove(index);
-        if let Some(window) = self.window(from)
-            && window.active == Some(key)
-            && let Some(doc) = tab.doc.as_mut()
-        {
+        let shown = self.window(from).is_some_and(|w| w.active == Some(key));
+        self.dialogs_follow((from, to), tab.doc.as_ref().map(|d| d.id), shown);
+        if shown && let Some(doc) = tab.doc.as_mut() {
             // What is being typed or drawn ends as when the tab is left.
             doc.edit.finish_all();
         }

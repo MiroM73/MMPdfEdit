@@ -102,7 +102,10 @@ impl App {
             copies: 1,
             ..PrintDialog::default()
         };
-        self.print_win.open_from(self.win.id, false);
+        // The summary is a file of its own.
+        let about = self.doc().map(|d| d.id);
+        let about = about.filter(|_| self.print_summary.is_none());
+        self.print_win.open_for((self.win.id, about), false);
     }
 
     /// Starts the job for `pages` (0-based, in print order) of the active document.

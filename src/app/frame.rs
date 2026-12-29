@@ -9,31 +9,31 @@ use crate::app::*;
 
 /// A tool window and what draws it (and moves its job on, also while it is closed).
 struct Dialog {
-    window: fn(&mut App) -> &mut ToolWindow,
-    show: fn(&mut App, &egui::Context),
+    window: Window,
+    show: Show,
     /// It goes on when the main window it was opened from closes: it has a list of files of its own.
     stays: bool,
+    /// It works with the document shown in its main window, and goes where the tab of it goes.
+    follows: bool,
 }
 
-const fn dialog(
-    window: fn(&mut App) -> &mut ToolWindow,
-    show: fn(&mut App, &egui::Context),
-) -> Dialog {
+type Window = fn(&mut App) -> &mut ToolWindow;
+type Show = fn(&mut App, &egui::Context);
+
+const fn dialog(window: Window, show: Show) -> Dialog {
     Dialog {
         window,
         show,
         stays: false,
+        follows: true,
     }
 }
 
-const fn staying(
-    window: fn(&mut App) -> &mut ToolWindow,
-    show: fn(&mut App, &egui::Context),
-) -> Dialog {
+const fn staying(window: Window, show: Show) -> Dialog {
     Dialog {
-        window,
-        show,
         stays: true,
+        follows: false,
+        ..dialog(window, show)
     }
 }
 
@@ -67,7 +67,11 @@ const DIALOGS: &[Dialog] = &[
     dialog(|a| &mut a.unlock_win, App::unlock_window),
     dialog(|a| &mut a.export_win, App::export_window),
     dialog(|a| &mut a.ocr_win, App::ocr_window),
-    staying(|a| &mut a.scan_win, App::scan_window),
+    // Its pages may be for the document.
+    Dialog {
+        follows: true,
+        ..staying(|a| &mut a.scan_win, App::scan_window)
+    },
     staying(|a| &mut a.create_pdf_win, App::create_pdf_window),
     dialog(|a| &mut a.enhance_win, App::enhance_window),
     staying(|a| &mut a.assoc_win, App::assoc_window),
@@ -77,7 +81,11 @@ const DIALOGS: &[Dialog] = &[
     dialog(|a| &mut a.bookmark_gen_win, App::bookmark_gen_window),
     dialog(|a| &mut a.link_win, App::link_window),
     dialog(|a| &mut a.field_win, App::field_window),
-    dialog(|a| &mut a.find_results, App::find_results_window),
+    // The search is that of a find bar.
+    Dialog {
+        follows: false,
+        ..dialog(|a| &mut a.find_results, App::find_results_window)
+    },
     staying(|a| &mut a.update_win, App::update_window),
 ];
 
@@ -214,6 +222,39 @@ impl App {
                 }
             }
         }
+    }
+
+    /// The tab of the document `doc` goes from a main window to another one, and with it the dialogs
+    /// that work with it. `shown`: it was the active one, so those that name no document work with
+    /// it too.
+    pub(in crate::app) fn dialogs_follow(
+        &mut self,
+        (from, to): (WinId, WinId),
+        doc: Option<DocId>,
+        shown: bool,
+    ) {
+        for dialog in DIALOGS.iter().filter(|d| d.follows) {
+            let window = (dialog.window)(self);
+            let its = match window.doc() {
+                Some(id) => doc == Some(id),
+                None => shown,
+            };
+            if its && window.owner() == Some(from) {
+                window.set_owner(Some(to));
+            }
+        }
+    }
+
+    /// The current main window and its document: what a dialog is opened for.
+    pub(in crate::app) fn here(&self) -> (WinId, Option<DocId>) {
+        (self.win.id, self.doc().map(|d| d.id))
+    }
+
+    /// Why the button of a dialog does nothing: another document is shown than the one its fields
+    /// were filled in for.
+    pub(in crate::app) fn other_document(&self, window: &ToolWindow) -> Option<String> {
+        let meant = window.doc()?;
+        (self.doc().map(|d| d.id) != Some(meant)).then(|| t!("dialog.err.other_document"))
     }
 
     /// The main window `from` is called `to` now (`take_over`).

@@ -280,13 +280,10 @@ impl App {
             return;
         }
         self.finish_typing();
-        // The window is open for this document with a job running: nothing to start over.
-        if self.sign_win.is_open()
-            && self.sign_dlg.doc.is_some()
-            && self.sign_dlg.doc == self.doc().map(|d| d.id)
-            && matches!(self.sign_dlg.job, Job::Running(..))
-        {
-            self.sign_win.open_from(self.win.id, false);
+        // A document is being signed, maybe that of another main window: starting over would cancel
+        // it.
+        if self.sign_win.is_open() && matches!(self.sign_dlg.job, Job::Running(..)) {
+            self.sign_win.open();
             return;
         }
         // Certifying is asked for each time, never carried over to another document.

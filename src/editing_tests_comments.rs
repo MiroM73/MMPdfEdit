@@ -192,7 +192,8 @@ fn an_action_on_the_list_waits_for_a_session_of_the_same_file() {
         let mut edit = DocEdit::default();
         edit.request(CommentOp::Delete(note), Some(stamp));
         assert!(edit.has_queued() && edit.has_queued_op());
-        assert!(!edit.has_outbox(), "nothing before the session");
+        assert!(edit.outbox.is_empty(), "nothing before the session");
+        assert!(edit.unsaved(), "closing asks about it");
         edit.ready(EditInfo {
             annots: listed.clone(),
             stamp: read,
@@ -298,7 +299,7 @@ fn marks_wait_for_the_session_and_a_refusal_copies_nothing() {
         )
     };
     edit.mark(marks());
-    assert!(edit.has_queued() && !edit.has_outbox());
+    assert!(edit.has_queued() && edit.outbox.is_empty() && edit.unsaved());
     assert!(!edit.has_queued_op(), "the pane is not held up");
     edit.ready(EditInfo::default());
     assert_eq!(edit.run_queued_ops(), 0);
@@ -515,7 +516,7 @@ fn an_empty_signature_field_is_removed_as_one_step_once_the_session_is_ready() {
     // Not there yet: it waits, the window may offer the button once.
     assert!(edit.can_remove_signature_field(id));
     edit.remove_signature_field(id);
-    assert!(edit.has_queued() && !edit.has_outbox());
+    assert!(edit.has_queued() && edit.outbox.is_empty() && edit.unsaved());
     assert!(!edit.can_remove_signature_field(id), "asked for already");
     edit.ready(EditInfo {
         annots: session.annotations(),

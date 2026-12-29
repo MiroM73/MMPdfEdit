@@ -53,6 +53,13 @@ enum Request {
 impl App {
     /// Convert → Optimise…
     pub(in crate::app) fn open_optimise_dialog(&mut self) {
+        let dlg = &self.optimise_dlg;
+        let running = dlg.run.is_some() && dlg.doc.is_some_and(|id| self.saving.busy(id));
+        if self.optimise_win.is_open() && running {
+            // The copy goes on, with its progress and Cancel.
+            self.optimise_win.open();
+            return;
+        }
         self.finish_typing();
         self.optimise_dlg = OptimiseDialog {
             doc: self.doc().map(|d| d.id),

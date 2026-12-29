@@ -285,8 +285,8 @@ pub struct DocEdit {
     swallow_click: bool,
     /// Answers of the worker that changed the document: a new value means the recovery copy is old (#62).
     pub revision: u64,
-    /// Requests the worker refused.
-    refusals: u64,
+    /// How many changes were ever asked for (see [`requests`](Self::requests)).
+    requested: u64,
     /// The document was recovered (#62): it differs from its file until it is saved, whatever the
     /// session says.
     pub restored: bool,
@@ -350,7 +350,7 @@ impl Default for DocEdit {
             swallow_note: false,
             swallow_click: false,
             revision: 0,
-            refusals: 0,
+            requested: 0,
             restored: false,
         }
     }
@@ -474,14 +474,26 @@ impl DocEdit {
 
     /// There are changes that were not sent yet.
     pub fn has_outbox(&self) -> bool {
-        !self.outbox.is_empty() || self.field_waits()
+        !self.outbox.is_empty() || self.change_waits()
     }
 
-    /// A form field was filled before the session was there: its change is not made yet.
-    fn field_waits(&self) -> bool {
-        self.queued
-            .iter()
-            .any(|q| matches!(q, Queued::Field(..) | Queued::Fill(..) | Queued::Reset(..)))
+    /// A change was asked for before the session was there: it is not made yet.
+    fn change_waits(&self) -> bool {
+        // Nothing comes of it in a document that must not be changed.
+        !self.read_only && self.queued.iter().any(Queued::changes)
+    }
+
+    /// A change for the worker.
+    fn send(&mut self, out: Out, waiting: Waiting) {
+        // A hidden annotation is being edited, nothing has changed yet.
+        self.requested += u64::from(!matches!(waiting, Waiting::Hide));
+        self.outbox.push((out, waiting));
+    }
+
+    /// Something to do once the session is there.
+    fn wait(&mut self, what: Queued) {
+        self.requested += u64::from(what.changes());
+        self.queued.push(what);
     }
 
     pub fn note(&self, key: AnnotKey) -> Option<&FreeText> {
@@ -596,7 +608,7 @@ impl DocEdit {
         typed
             || self.comment_unsaved()
             || self.field_unsaved()
-            || self.field_waits()
+            || self.change_waits()
             || on_its_way
             || differs
     }
@@ -621,10 +633,13 @@ impl DocEdit {
         }
     }
 
-    /// Forgets everything that waited for the session (it could not be read).
-    pub fn drop_queued(&mut self) {
+    /// Forgets everything that waited for the session (it could not be read). `true`: a change was
+    /// among it.
+    pub fn drop_queued(&mut self) -> bool {
+        let lost = self.change_waits();
         self.queued.clear();
         self.field_draft = None;
+        lost
     }
 
     /// Something waits for the session.
@@ -636,7 +651,7 @@ impl DocEdit {
     /// Remembers a click for when the session is ready (the last one only).
     pub fn queue(&mut self, page: usize, x: f32, y: f32) {
         self.queued.retain(|q| !matches!(q, Queued::Click(..)));
-        self.queued.push(Queued::Click(page, x, y));
+        self.wait(Queued::Click(page, x, y));
     }
 
     fn change(&mut self, key: Option<AnnotKey>, after: Option<Annot>) {
@@ -684,7 +699,7 @@ impl DocEdit {
                 self.pending.insert(key, change.after.clone());
             }
         }
-        self.outbox.push((Out::Apply { changes }, waiting));
+        self.send(Out::Apply { changes }, waiting);
     }
 
     /// An annotation as the last change asked for it has it (also before the answer); `None`
@@ -711,16 +726,15 @@ impl DocEdit {
             return;
         }
         if self.phase != Phase::Ready {
-            self.queued.push(comments::Queued::Import(items));
+            self.wait(Queued::Import(items));
             return;
         }
         self.finish_all();
-        self.outbox
-            .push((Out::Import(items), Waiting::Change(None)));
+        self.send(Out::Import(items), Waiting::Change(None));
     }
 
     fn hide(&mut self, key: Option<AnnotKey>) {
-        self.outbox.push((Out::Hide(key), Waiting::Hide));
+        self.send(Out::Hide(key), Waiting::Hide);
     }
 
     /// An operation on the pages is queued or on its way.
@@ -743,7 +757,7 @@ impl DocEdit {
     pub fn request_pages(&mut self, op: PageOp) -> bool {
         if self.phase != Phase::Ready {
             self.queued.retain(|q| !matches!(q, Queued::Pages(_)));
-            self.queued.push(Queued::Pages(op));
+            self.wait(Queued::Pages(op));
             return true;
         }
         self.finish_all();
@@ -751,7 +765,7 @@ impl DocEdit {
         if !self.settled_but_typing() {
             return false;
         }
-        self.outbox.push((Out::Pages(op), Waiting::Pages));
+        self.send(Out::Pages(op), Waiting::Pages);
         true
     }
 
@@ -775,7 +789,7 @@ impl DocEdit {
         if self.phase != Phase::Ready || !self.settled_but_typing() {
             return false;
         }
-        self.outbox.push((Out::Info(fields), Waiting::Info));
+        self.send(Out::Info(fields), Waiting::Info);
         true
     }
 
@@ -785,7 +799,7 @@ impl DocEdit {
         if self.phase != Phase::Ready || !self.settled_but_typing() {
             return false;
         }
-        self.outbox.push((Out::Outline(tree), Waiting::Outline));
+        self.send(Out::Outline(tree), Waiting::Outline);
         true
     }
 
@@ -801,11 +815,10 @@ impl DocEdit {
         std::mem::take(&mut self.pages_answered)
     }
 
-    /// How many changes were ever asked for. An answer moves a request from one part of the sum to
-    /// another, so only a new request changes it.
+    /// How many changes were ever asked for. It only grows, and only with a new request: neither an
+    /// answer nor the session that lets the waiting ones go counts.
     pub fn requests(&self) -> u64 {
-        let on_their_way = self.waiting.len() + self.outbox.len() + usize::from(self.field_waits());
-        self.revision + self.refusals + on_their_way as u64
+        self.requested
     }
 
     /// Nothing is on its way except what the finished box and comment put into the outbox.
@@ -819,7 +832,7 @@ impl DocEdit {
 
     /// Nothing is on its way: the history is complete.
     pub fn settled(&self) -> bool {
-        self.waiting.is_empty() && self.outbox.is_empty() && !self.field_waits()
+        self.waiting.is_empty() && self.outbox.is_empty() && !self.change_waits()
     }
 
     /// How many bytes the history may keep (`Config::undo_budget_mb`).

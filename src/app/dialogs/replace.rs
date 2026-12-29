@@ -51,9 +51,9 @@ struct Reading {
 
 #[derive(Default)]
 pub(in crate::app) struct ReplaceDialog {
-    path: Option<PathBuf>,
+    pub(in crate::app) path: Option<PathBuf>,
     /// The pages of the document to replace; filled when the window opens.
-    target_text: String,
+    pub(in crate::app) target_text: String,
     /// The pages of the other file; empty: its first ones, as many as are replaced.
     source_text: String,
     error: Option<String>,
@@ -76,6 +76,21 @@ impl ReplaceDialog {
     }
 }
 
+impl ReplaceDialog {
+    /// The other file is read until the sender is dropped.
+    #[cfg(test)]
+    pub(in crate::app) fn pretend_reading(&mut self, doc: DocId) -> Box<dyn std::any::Any> {
+        let (tx, rx) = channel();
+        self.reading = Some(Reading {
+            doc,
+            slots: vec![1],
+            keep_comments: false,
+            rx,
+        });
+        Box::new(tx)
+    }
+}
+
 enum Request {
     Browse,
     Replace,
@@ -85,12 +100,16 @@ enum Request {
 impl App {
     /// Organize → Replace Pages…: the picked pages (else the page in view) are filled in.
     pub(in crate::app) fn open_replace_dialog(&mut self) {
+        if self.replace_dlg.reading.is_some() {
+            // The fields are those of the pages on their way.
+            self.replace_win.open();
+            return;
+        }
         let mut pages = self.page_targets();
         pages.sort_unstable();
         self.replace_dlg.target_text = range_of(&pages);
         self.replace_dlg.error = None;
-        let busy = self.replace_dlg.reading.is_some();
-        self.replace_win.open_from(self.win.id, busy);
+        self.replace_win.open_for(self.here(), false);
     }
 
     pub(in crate::app) fn replace_window(&mut self, ctx: &egui::Context) {
@@ -142,6 +161,10 @@ impl App {
     }
 
     fn start_replace(&mut self, ctx: &egui::Context, dlg: &mut ReplaceDialog) {
+        if let Some(error) = self.other_document(&self.replace_win) {
+            dlg.error = Some(error);
+            return;
+        }
         if !self.pages_may_change() {
             return;
         }

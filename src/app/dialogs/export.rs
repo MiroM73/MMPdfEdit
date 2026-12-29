@@ -68,6 +68,12 @@ impl ExportDialog {
     pub(in crate::app) fn running(&self) -> bool {
         self.job.is_some()
     }
+
+    /// The document that is exported.
+    #[cfg(test)]
+    pub(in crate::app) fn job_doc(&self) -> Option<DocId> {
+        self.job.as_ref().map(|j| j.doc)
+    }
 }
 
 enum Request {
@@ -93,7 +99,7 @@ impl App {
     pub(in crate::app) fn open_export_dialog(&mut self) {
         self.export_dlg.error = None;
         let busy = self.export_dlg.running();
-        self.export_win.open_from(self.win.id, busy);
+        self.export_win.open_for(self.here(), busy);
     }
 
     pub(in crate::app) fn export_window(&mut self, ctx: &egui::Context) {
@@ -163,6 +169,10 @@ impl App {
     }
 
     fn export_start(&mut self, ctx: &egui::Context) {
+        if let Some(error) = self.other_document(&self.export_win) {
+            self.export_dlg.error = Some(error);
+            return;
+        }
         let Some(tab) = self.win.tab(&self.tabs) else {
             return;
         };

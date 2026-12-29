@@ -160,7 +160,7 @@ impl App {
                 ocr::default_language(languages, &self.cfg.language).unwrap_or_default();
         }
         let busy = self.ocr_dlg.running();
-        self.ocr_win.open_from(self.win.id, busy);
+        self.ocr_win.open_for(self.here(), busy);
     }
 
     pub(in crate::app) fn ocr_window(&mut self, ctx: &egui::Context) {
@@ -207,6 +207,10 @@ impl App {
     }
 
     fn ocr_start(&mut self, ctx: &egui::Context) {
+        if let Some(error) = self.other_document(&self.ocr_win) {
+            self.ocr_dlg.error = Some(error);
+            return;
+        }
         let Some(doc) = self.win.doc(&self.tabs) else {
             return;
         };
@@ -395,6 +399,48 @@ impl App {
         ctx.request_repaint();
     }
 
+    /// The folder and the name offered for the text of the active document.
+    pub(in crate::app) fn ocr_text_place(&self) -> (Option<PathBuf>, String) {
+        let path = self.active_tab().map(|t| t.path.clone());
+        let path = path.unwrap_or_default();
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        (path.parent().map(Path::to_path_buf), format!("{stem}.txt"))
+    }
+
+    /// A run for the clipboard whose only page was read, without an engine; it ends when the
+    /// returned value is dropped.
+    #[cfg(test)]
+    pub(in crate::app) fn pretend_ocr(
+        &mut self,
+        doc: DocId,
+        total: usize,
+        page: OcrPage,
+    ) -> Box<dyn std::any::Any> {
+        let (to_engine, _) = channel();
+        let (answers, from_engine) = channel();
+        answers.send((0, Ok(page))).expect("the receiver is here");
+        self.ocr_dlg.job = Some(Job {
+            doc,
+            total,
+            pages: vec![0],
+            at: 1,
+            width: 0,
+            height: 0,
+            strips: Vec::new(),
+            strip: 0,
+            asked: false,
+            image: PageImage::new(1, 1),
+            dpi: ocr::OCR_DPI,
+            output: Output::Clipboard,
+            to_engine,
+            from_engine,
+            waiting: 1,
+            done: Vec::new(),
+            error: None,
+        });
+        Box::new(answers)
+    }
+
     /// Every page is read: the result goes where the user wanted it. Runs with the document that was
     /// read as the active one.
     fn ocr_finish(&mut self, ctx: &egui::Context) {
@@ -440,20 +486,14 @@ impl App {
             }
             Output::TextFile => {
                 let text = joined_text(&job.done);
-                let stem = self
-                    .active_tab()
-                    .map(|t| t.path.clone())
-                    .unwrap_or_default();
+                let (folder, name) = self.ocr_text_place();
                 let mut dialog = rfd::FileDialog::new()
                     .set_title(t!("ocr.save_text"))
                     .add_filter(t!("filter.txt"), &["txt"]);
-                if let Some(dir) = stem.parent() {
+                if let Some(dir) = folder {
                     dialog = dialog.set_directory(dir);
                 }
-                dialog = dialog.set_file_name(format!(
-                    "{}.txt",
-                    stem.file_stem().unwrap_or_default().to_string_lossy()
-                ));
+                dialog = dialog.set_file_name(name);
                 let Some(path) = self.save_target(dialog) else {
                     self.info(t!("ocr.cancelled"));
                     return;

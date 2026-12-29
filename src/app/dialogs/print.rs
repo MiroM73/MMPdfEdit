@@ -71,6 +71,9 @@ impl App {
         );
         self.cfg_dirty |= cfg_before != cfg_after;
         match request {
+            Some(Request::Print) if self.other_document(&self.print_win).is_some() => {
+                dlg.error = self.other_document(&self.print_win);
+            }
             Some(Request::Print) => {
                 let pages = match dlg.range {
                     RangeKind::All => Ok((0..page_count).collect()),

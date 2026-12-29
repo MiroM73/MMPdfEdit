@@ -200,7 +200,7 @@ impl App {
     pub(in crate::app) fn open_enhance_dialog(&mut self) {
         self.enhance_dlg.error = None;
         let busy = self.enhance_dlg.running();
-        self.enhance_win.open_from(self.win.id, busy);
+        self.enhance_win.open_for(self.here(), busy);
     }
 
     pub(in crate::app) fn enhance_window(&mut self, ctx: &egui::Context) {
@@ -256,6 +256,10 @@ impl App {
     }
 
     fn enhance_start(&mut self, ctx: &egui::Context, preview: bool) {
+        if let Some(error) = self.other_document(&self.enhance_win) {
+            self.enhance_dlg.error = Some(error);
+            return;
+        }
         if self.printing_active() {
             self.enhance_dlg.error = Some(t!("edit.error.printing"));
             return;

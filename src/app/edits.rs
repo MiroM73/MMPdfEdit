@@ -42,6 +42,14 @@ impl App {
             .is_some_and(|d| job.is_some_and(|j| j.doc() == d.id))
     }
 
+    /// Changes that waited for the session were dropped (`lost`): nothing is saved or closed as if
+    /// they were made.
+    fn queued_lost(&mut self, id: DocId, lost: bool) {
+        if lost {
+            self.change_refused(id);
+        }
+    }
+
     /// Starts reading the file for a click or an action of the Comments pane that waits, and does
     /// them once it is read. `style` is there while the typewriter is the tool: a click of another
     /// tool is dropped. `true`: the file has just been asked for, there is nothing else to do this
@@ -56,8 +64,9 @@ impl App {
             // A file that could not be prepared is not read again on every click.
             if let Some(error) = &doc.edit.failure {
                 let text = message(error);
-                doc.edit.drop_queued();
+                let (id, lost) = (doc.id, doc.edit.drop_queued());
                 self.info(text);
+                self.queued_lost(id, lost);
                 return true;
             }
             let id = doc.id;
@@ -69,8 +78,9 @@ impl App {
             return false;
         }
         if blocked {
-            doc.edit.drop_queued();
+            let (id, lost) = (doc.id, doc.edit.drop_queued());
             self.info(t!("edit.error.printing"));
+            self.queued_lost(id, lost);
             return false;
         }
         let dropped = doc.edit.run_queued_ops();
@@ -299,8 +309,9 @@ impl App {
                 doc.pane.comments = CommentList::Unknown;
                 // Marks and actions of the pane that waited, also in a tab that is not the active
                 // one (a typewriter click waits for its tool, see `run_queued`).
+                let mut lost = false;
                 let (dropped, blocked) = if printing && doc.edit.has_queued() {
-                    doc.edit.drop_queued();
+                    lost = doc.edit.drop_queued();
                     (0, true)
                 } else {
                     (doc.edit.run_queued_ops(), false)
@@ -315,13 +326,15 @@ impl App {
                 } else if dropped > 0 {
                     self.info(t!("comments.changed"));
                 }
+                self.queued_lost(id, lost);
             }
             Err(error) => {
                 doc.edit.phase = Phase::Off;
-                doc.edit.drop_queued();
+                let lost = doc.edit.drop_queued();
                 let text = message(&error);
                 doc.edit.fail(error);
                 self.info(text);
+                self.queued_lost(id, lost);
             }
         }
     }

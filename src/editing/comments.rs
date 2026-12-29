@@ -98,6 +98,24 @@ pub(super) enum Queued {
     RemoveSignature((u32, u16)),
 }
 
+impl Queued {
+    /// It changes the document (a click only picks something or starts a new, empty box or note).
+    pub(super) fn changes(&self) -> bool {
+        match self {
+            Self::Op(op, _) => !matches!(op, CommentOp::Edit(_) | CommentOp::Type(_)),
+            Self::Click(..) | Self::NoteClick(_) | Self::Pick(..) => false,
+            Self::Add(_)
+            | Self::Pages(_)
+            | Self::Field(..)
+            | Self::Import(_)
+            | Self::Fill(_)
+            | Self::Reset(_)
+            | Self::NoRedactions
+            | Self::RemoveSignature(_) => true,
+        }
+    }
+}
+
 /// A click of the Sticky Note tool.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NoteClick {
@@ -227,7 +245,7 @@ impl DocEdit {
             (_, Some(stamp)) => {
                 // One action of the pane waits at a time: the last one asked for.
                 self.queued.retain(|q| !matches!(q, Queued::Op(..)));
-                self.queued.push(Queued::Op(op, stamp));
+                self.wait(Queued::Op(op, stamp));
             }
         }
     }
@@ -241,6 +259,15 @@ impl DocEdit {
         let mut dropped = 0;
         let queued = std::mem::take(&mut self.queued);
         for q in queued {
+            // What is being typed into a field goes first, as a change of its own.
+            if matches!(
+                q,
+                Queued::Pages(_) | Queued::Import(_) | Queued::Fill(_) | Queued::Reset(_)
+            ) {
+                self.finish_field();
+            }
+            // Counted when it was asked for (a click was not: what it does is new).
+            let counted = q.changes().then_some(self.requested);
             match q {
                 Queued::Op(op, stamp) if stamp == self.stamp => self.run(op),
                 Queued::Op(..) => dropped += 1,
@@ -259,6 +286,7 @@ impl DocEdit {
                 }
                 click @ Queued::Click(..) => self.queued.push(click),
             }
+            self.requested = counted.unwrap_or(self.requested);
         }
         dropped
     }
@@ -444,7 +472,7 @@ impl DocEdit {
             return;
         }
         if self.phase != Phase::Ready {
-            self.queued.push(Queued::Add(annots));
+            self.wait(Queued::Add(annots));
             return;
         }
         // A box being typed is sent first (its change shows it again).
@@ -512,7 +540,7 @@ impl DocEdit {
             self.pick(self.hit_comment(page, x, y));
         } else {
             self.queued.retain(|q| !matches!(q, Queued::Pick(..)));
-            self.queued.push(Queued::Pick(page, x, y));
+            self.wait(Queued::Pick(page, x, y));
         }
     }
 
@@ -521,7 +549,7 @@ impl DocEdit {
     pub fn note_click(&mut self, click: NoteClick) {
         if self.phase != Phase::Ready {
             self.queued.retain(|q| !matches!(q, Queued::NoteClick(_)));
-            self.queued.push(Queued::NoteClick(click));
+            self.wait(Queued::NoteClick(click));
             return;
         }
         let swallow = std::mem::take(&mut self.swallow_note);

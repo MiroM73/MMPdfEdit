@@ -28,6 +28,8 @@ pub(in crate::app) struct ToolWindow {
     /// The main window it was opened from and works with (#130); `None`: it belongs to the program
     /// and goes with the main window used last.
     owner: Option<WinId>,
+    /// The document it was opened for, when its fields are about that one only.
+    doc: Option<DocId>,
     /// Bring the window to the front in the next frame.
     focus: bool,
     /// Position and size the native window was opened with. Fixed at its first frame: a builder
@@ -44,6 +46,7 @@ impl ToolWindow {
             key,
             open: false,
             owner: None,
+            doc: None,
             focus: false,
             opened_at: None,
             #[cfg(windows)]
@@ -58,10 +61,21 @@ impl ToolWindow {
     /// Opens the window for the main window `from`, whose document it works with from now on.
     /// `busy`: it is in the middle of a job, which stays with the main window it was started in.
     pub(in crate::app) fn open_from(&mut self, from: WinId, busy: bool) {
+        self.open_for((from, None), busy);
+    }
+
+    /// `open_from` for one document (`App::here`): the window goes where its tab goes
+    /// (`dialogs_follow`), and its button works while it is shown (`other_document`).
+    pub(in crate::app) fn open_for(&mut self, from: (WinId, Option<DocId>), busy: bool) {
         if self.owner.is_none() || !busy {
-            self.owner = Some(from);
+            self.owner = Some(from.0);
+            self.doc = from.1;
         }
         self.open();
+    }
+
+    pub(in crate::app) fn doc(&self) -> Option<DocId> {
+        self.doc
     }
 
     pub(in crate::app) fn owner(&self) -> Option<WinId> {

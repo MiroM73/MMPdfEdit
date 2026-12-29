@@ -21,17 +21,17 @@ impl DocEdit {
             self.deselect();
             if let Some(change) = &step.info {
                 let out = Out::Info(change.before.clone());
-                self.outbox.push((out, Waiting::Undo(step)));
+                self.send(out, Waiting::Undo(step));
                 return;
             }
             if let Some(change) = &step.outline {
                 let out = Out::Outline(change.before.clone());
-                self.outbox.push((out, Waiting::Undo(step)));
+                self.send(out, Waiting::Undo(step));
                 return;
             }
             if let Some(change) = &step.pages {
                 let op = PageOp::Set(change.before.clone());
-                self.outbox.push((Out::Pages(op), Waiting::Undo(step)));
+                self.send(Out::Pages(op), Waiting::Undo(step));
                 return;
             }
             let changes = step.changes.iter().rev();
@@ -55,17 +55,17 @@ impl DocEdit {
             self.deselect();
             if let Some(change) = &step.info {
                 let out = Out::Info(change.after.clone());
-                self.outbox.push((out, Waiting::Redo(step)));
+                self.send(out, Waiting::Redo(step));
                 return;
             }
             if let Some(change) = &step.outline {
                 let out = Out::Outline(change.after.clone());
-                self.outbox.push((out, Waiting::Redo(step)));
+                self.send(out, Waiting::Redo(step));
                 return;
             }
             if let Some(change) = &step.pages {
                 let op = PageOp::Set(change.after.clone());
-                self.outbox.push((Out::Pages(op), Waiting::Redo(step)));
+                self.send(Out::Pages(op), Waiting::Redo(step));
                 return;
             }
             let changes = step
@@ -95,7 +95,6 @@ impl DocEdit {
         self.pages_answered |= matches!(&waiting, Some(Waiting::Pages))
             || matches!(&waiting, Some(Waiting::Undo(s) | Waiting::Redo(s)) if s.pages.is_some());
         let Ok(edited) = result else {
-            self.refusals += 1;
             // A refused paste must not pick whatever is added next.
             self.pick_next = false;
             self.form.refused();

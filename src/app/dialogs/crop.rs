@@ -214,7 +214,7 @@ impl App {
         self.crop_dlg.forget_pictures();
         self.set_tool("crop");
         self.prepare_session(id);
-        self.crop_win.open_from(self.win.id, false);
+        self.crop_win.open_for(self.here(), false);
     }
 
     /// A rectangle was dragged on `page` with the Crop tool.

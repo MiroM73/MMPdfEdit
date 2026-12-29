@@ -247,7 +247,7 @@ impl App {
     }
 
     pub(in crate::app) fn write_session(&mut self, session: Session) {
-        if let Err(e) = session.save() {
+        if let Err(e) = (self.session_store)(&session) {
             self.info(t!("error.session_save", error = e));
         }
         self.session_saved = session;

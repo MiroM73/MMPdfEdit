@@ -10,9 +10,12 @@ use super::*;
 use crate::app::document::DocView;
 use crate::pdf::PageSize;
 use crate::pdf::backend::PdfiumBackend;
+use crate::pdf::edit::PageOp;
 use crate::view::{ViewMode, ZoomMode};
 use egui::{Rect, ViewportCommand as Cmd, ViewportId, pos2, vec2};
 
+#[path = "windows_dialog_tests.rs"]
+mod dialog_tests;
 #[path = "windows_session_tests.rs"]
 mod session_tests;
 
@@ -27,6 +30,9 @@ struct Screen {
     focused: Option<WinId>,
     /// The viewports drawn in the last frame.
     drawn: Vec<ViewportId>,
+    /// What tool windows get in their next frame, and what they told a screen reader.
+    tool_events: Vec<(ViewportId, egui::Event)>,
+    trees: Vec<(ViewportId, egui::accesskit::TreeUpdate)>,
     /// Inner rectangle and scale of a window; without an entry it is where all the others are.
     places: BTreeMap<WinId, (Rect, f32)>,
     maximized: Option<WinId>,
@@ -69,12 +75,15 @@ impl Screen {
         self.closing
             .retain(|id| *id == WinId::ROOT || Some(id) != name);
         let events = name.and_then(|id| self.events.remove(id));
+        let own = |e: &mut (ViewportId, egui::Event)| e.0 == viewport;
+        let tool = self.tool_events.extract_if(.., own).map(|e| e.1);
+        let events: Vec<_> = events.into_iter().flatten().chain(tool).collect();
         self.drawn.push(viewport);
         egui::RawInput {
             viewport_id: viewport,
             viewports,
             screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), rect.size())),
-            events: events.unwrap_or_default(),
+            events,
             focused: name.copied() == self.focused,
             ..Default::default()
         }
@@ -106,8 +115,13 @@ impl Harness {
         }));
         let windows = screen.clone();
         egui::Context::set_immediate_viewport_renderer(move |ctx, mut shown| {
-            let input = windows.borrow_mut().input(shown.ids.this);
-            let output = ctx.run_ui(input, |ui| (shown.viewport_ui_cb)(ui));
+            let viewport = shown.ids.this;
+            let input = windows.borrow_mut().input(viewport);
+            let mut output = ctx.run_ui(input, |ui| (shown.viewport_ui_cb)(ui));
+            let tree = output.platform_output.accesskit_update.take();
+            let mut screen = windows.borrow_mut();
+            screen.trees.extend(tree.map(|t| (viewport, t)));
+            drop(screen);
             output.drop_without_applying_deltas();
         });
         let cfg = Config {
@@ -152,6 +166,7 @@ impl Harness {
         let input = {
             let mut screen = self.screen.borrow_mut();
             screen.drawn.clear();
+            screen.trees.clear();
             screen.windows = self.app.window_ids();
             screen.input(ViewportId::ROOT)
         };
@@ -562,80 +577,6 @@ fn a_second_window_at_rest_asks_for_no_frames() {
 }
 
 #[test]
-fn a_dialog_works_with_the_window_it_was_opened_from() {
-    let mut h = Harness::new(&["a", "b", "c"]);
-    let id = h.in_new_window("b");
-    h.focus(WinId::ROOT);
-    // Those that end when another document is shown, and one that takes whatever is active.
-    h.app.open_optimise_dialog();
-    h.app.open_sanitize_dialog();
-    h.app.open_insert_dialog();
-    h.app.open_merge_dialog();
-    h.app.preferences.open();
-    h.frame();
-    h.focus(id);
-    h.frames(3);
-    assert!(h.app.optimise_win.is_open() && h.app.sanitize_win.is_open());
-    let ctx = h.ctx.clone();
-    assert_eq!(h.app.insert_win.owner(), Some(WinId::ROOT));
-    h.app.cfg.separate_windows = false;
-    let hosted = |app: &mut App, w| app.in_window(w, |app| app.hosts(&ctx, &app.insert_win));
-    assert_eq!(hosted(&mut h.app, WinId::ROOT), Some(true));
-    assert_eq!(hosted(&mut h.app, id), Some(false));
-    assert!(h.app.hosts(&ctx, &h.app.preferences));
-    h.app.cfg.separate_windows = true;
-
-    // Another tab of its own window ends them, as before.
-    let index = h.index("c");
-    h.app.in_window(WinId::ROOT, |app| app.show_tab(index));
-    h.frames(2);
-    assert!(!h.app.optimise_win.is_open() && !h.app.sanitize_win.is_open());
-    assert!(h.app.insert_win.is_open());
-
-    // The first window closes: its dialogs end, those of the one that takes its place stay.
-    h.app.open_number_dialog();
-    assert_eq!(h.app.number_win.owner(), Some(id));
-    h.close(WinId::ROOT);
-    h.frames(2);
-    assert!(h.app.windows.single());
-    assert!(!h.app.insert_win.is_open());
-    assert!(h.app.number_win.is_open());
-    assert_eq!(h.app.number_win.owner(), Some(WinId::ROOT));
-    assert!(
-        h.app.merge_win.is_open(),
-        "it has a list of files of its own"
-    );
-    assert!(h.app.preferences.is_open());
-}
-
-#[test]
-fn an_embedded_dialog_is_inside_its_window() {
-    let mut h = Harness::new(&["a", "b"]);
-    h.app.cfg.separate_windows = false;
-    let id = h.in_new_window("b");
-    h.app.open_insert_dialog();
-    h.frames(2);
-    h.focus(WinId::ROOT);
-    h.press(WinId::ROOT, egui::Key::Escape);
-    h.frame();
-    assert!(h.app.insert_win.is_open(), "Esc of the other window");
-    h.press(id, egui::Key::Escape);
-    h.frame();
-    assert!(!h.app.insert_win.is_open());
-}
-
-#[test]
-fn enter_is_that_of_the_window_of_the_dialog() {
-    let mut h = Harness::new(&["a", "b"]);
-    let id = h.in_new_window("b");
-    h.press(id, egui::Key::Enter);
-    assert!(h.app.window(id).unwrap().enter);
-    assert!(!h.app.window(WinId::ROOT).unwrap().enter);
-    h.frame();
-    assert!(!h.app.window(id).unwrap().enter);
-}
-
-#[test]
 fn windows_closed_together_are_asked_about_once() {
     let mut h = Harness::new(&["A", "b", "C"]);
     let b = h.in_new_window("b");
@@ -733,8 +674,12 @@ fn a_change_after_dont_save_is_asked_about_again() {
     h.discard();
     let second = h.asked().unwrap();
     assert_ne!(first, second);
-    // As when the worker answered a change.
-    h.doc(&first).edit.revision += 1;
+    // It waits for the session, which is not there yet.
+    let turn = PageOp::Rotate {
+        pages: vec![0],
+        quarters: 1,
+    };
+    assert!(h.doc(&first).edit.request_pages(turn));
     h.frame();
     assert_eq!(h.asked().as_ref(), Some(&second), "one after the other");
     h.discard();
@@ -775,20 +720,6 @@ fn closing_a_tab_does_not_take_the_place_of_a_question() {
     assert_eq!(h.asked().as_deref(), Some("C"));
     assert_eq!(h.strip(WinId::ROOT), "[A]b");
     assert!(h.app.status_info.is_some());
-}
-
-#[test]
-fn work_for_a_document_does_not_need_it_shown() {
-    let mut h = Harness::new(&["a", "b", "c"]);
-    h.in_new_window("c");
-    let doc = h.doc("b").id;
-    let seen = h
-        .app
-        .with_doc(doc, |app| (app.win.id, app.active_tab().map(DocTab::name)));
-    assert_eq!(seen, Some((WinId::ROOT, Some("b".into()))));
-    assert_eq!(h.strip(WinId::ROOT), "[a]b");
-    assert_eq!(h.app.active_tab().map(DocTab::name).as_deref(), Some("c"));
-    assert_eq!(h.app.with_doc(7, |_| ()), None);
 }
 
 #[test]

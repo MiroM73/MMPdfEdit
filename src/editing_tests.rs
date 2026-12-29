@@ -71,19 +71,58 @@ fn session_of(pages: usize) -> EditSession {
 
 #[test]
 fn only_a_new_change_is_a_new_request() {
+    let mut session = session();
     let mut edit = DocEdit::default();
-    let before = edit.requests();
+    let turn = || PageOp::Rotate {
+        pages: vec![0],
+        quarters: 1,
+    };
+    // Before the session is there; the last page operation takes the place of the one before.
+    assert!(edit.settled() && !edit.unsaved());
+    edit.queue(0, 10.0, 10.0);
+    assert!(edit.settled() && !edit.unsaved(), "a click changes nothing");
+    assert_eq!(edit.requests(), 0);
+    edit.request_pages(turn());
+    assert!(edit.unsaved() && !edit.settled() && edit.has_outbox());
+    assert_eq!(edit.requests(), 1);
+    edit.request_pages(turn());
+    assert_eq!(edit.requests(), 2);
+    // Two entries of a form are two changes.
+    for key in [1, 2] {
+        let op = FieldOp::Set {
+            key,
+            value: "x".into(),
+            font: String::new(),
+        };
+        edit.request_field(op, Some(None));
+    }
+    assert_eq!(edit.requests(), 4);
+    edit.queued.retain(|q| matches!(q, Queued::Pages(_)));
+
+    // The session, sending and the answer are no changes.
+    edit.ready(EditInfo {
+        pages_allowed: true,
+        ..EditInfo::default()
+    });
+    edit.run_queued_ops();
+    assert_eq!((edit.requests(), edit.outbox.len()), (4, 1));
+    run(&mut edit, &mut session);
+    assert_eq!(edit.requests(), 4);
+    assert!(edit.unsaved() && edit.settled());
+    // Neither is a refusal; the same change asked for again is one.
     let info = crate::pdf::edit::InfoFields::default;
-    edit.outbox.push((Out::Info(info()), Waiting::Info));
-    let asked = edit.requests();
-    assert_ne!(asked, before);
-    // Sent and answered: the same one, also when it is refused.
+    assert!(edit.request_info(info()));
     edit.take_outbox(|_| None);
-    assert_eq!(edit.requests(), asked);
     edit.answered(&Err(EditError::PagesForbidden));
-    assert_eq!(edit.requests(), asked);
-    edit.outbox.push((Out::Info(info()), Waiting::Info));
-    assert_ne!(edit.requests(), asked);
+    assert_eq!(edit.requests(), 5);
+    assert!(edit.request_info(info()));
+    assert_eq!(edit.requests(), 6);
+    // What waited and cannot be done is told.
+    let mut edit = DocEdit::default();
+    edit.queue(0, 10.0, 10.0);
+    assert!(!edit.drop_queued());
+    edit.request_pages(turn());
+    assert!(edit.drop_queued() && !edit.unsaved());
 }
 
 /// Sends the outbox to the session and answers, as the worker would.

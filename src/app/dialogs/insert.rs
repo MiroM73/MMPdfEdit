@@ -49,7 +49,7 @@ struct Reading {
 
 #[derive(Default)]
 pub(in crate::app) struct InsertDialog {
-    path: Option<PathBuf>,
+    pub(in crate::app) path: Option<PathBuf>,
     range_text: String,
     place: Place,
     error: Option<String>,
@@ -127,7 +127,7 @@ impl App {
     pub(in crate::app) fn open_insert_dialog(&mut self) {
         self.insert_dlg.error = None;
         let busy = self.insert_dlg.reading.is_some();
-        self.insert_win.open_from(self.win.id, busy);
+        self.insert_win.open_for(self.here(), busy);
     }
 
     pub(in crate::app) fn insert_window(&mut self, ctx: &egui::Context) {
@@ -180,6 +180,10 @@ impl App {
     }
 
     fn start_reading(&mut self, ctx: &egui::Context, dlg: &mut InsertDialog) {
+        if let Some(error) = self.other_document(&self.insert_win) {
+            dlg.error = Some(error);
+            return;
+        }
         let (Some(path), Some(doc)) = (dlg.path.clone(), self.doc().map(|d| d.id)) else {
             return;
         };

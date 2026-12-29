@@ -39,7 +39,7 @@ impl DocEdit {
     /// sets `signature_refused`.
     pub fn remove_signature_field(&mut self, id: (u32, u16)) {
         if self.phase != Phase::Ready {
-            self.queued.push(Queued::RemoveSignature(id));
+            self.wait(Queued::RemoveSignature(id));
             return;
         }
         // A box being typed is sent first.

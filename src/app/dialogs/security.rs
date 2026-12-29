@@ -126,7 +126,7 @@ impl App {
     /// Protect → Security Properties…
     pub(in crate::app) fn open_security_dialog(&mut self) {
         self.security_dlg.error = None;
-        self.security_win.open_from(self.win.id, false);
+        self.security_win.open_for(self.here(), false);
     }
 
     /// The copy could not be made because of the owner password: the window is shown again.
@@ -163,6 +163,9 @@ impl App {
         }
         self.cfg.security_window = state;
         match request {
+            Some(Request::Apply) if self.other_document(&self.security_win).is_some() => {
+                dlg.error = self.other_document(&self.security_win);
+            }
             Some(Request::Apply) => match dlg.security() {
                 Err(error) => dlg.error = Some(error),
                 Ok(security) => {

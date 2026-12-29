@@ -98,7 +98,7 @@ impl App {
         self.marks_dlg.scope = if picked { Scope::Selected } else { Scope::All };
         self.load_mark_settings(kind);
         self.prepare_session(id);
-        self.marks_win.open_from(self.win.id, false);
+        self.marks_win.open_for(self.here(), false);
     }
 
     fn load_mark_settings(&mut self, kind: MarkKind) {

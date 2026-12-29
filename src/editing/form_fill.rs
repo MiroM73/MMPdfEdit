@@ -315,7 +315,7 @@ impl DocEdit {
     /// until the session is ready. The result is told by [`take_form_report`](Self::take_form_report).
     pub fn fill_form(&mut self, fill: FormFill) {
         if self.phase != Phase::Ready {
-            self.queued.push(Queued::Fill(fill));
+            self.wait(Queued::Fill(fill));
             return;
         }
         // The text being typed into a field is part of the document first.
@@ -345,7 +345,7 @@ impl DocEdit {
     /// empty, off, nothing selected. One step of the history.
     pub fn reset_form(&mut self, font: &str) {
         if self.phase != Phase::Ready {
-            self.queued.push(Queued::Reset(font.to_owned()));
+            self.wait(Queued::Reset(font.to_owned()));
             return;
         }
         self.finish_field();

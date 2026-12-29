@@ -64,7 +64,7 @@ impl DocEdit {
                         |q| !matches!(q, Queued::Field(FieldOp::Set { key: k, .. }, _) if k == key),
                     );
                 }
-                self.queued.push(Queued::Field(op, stamp));
+                self.wait(Queued::Field(op, stamp));
             }
         }
     }
