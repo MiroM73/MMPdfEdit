@@ -10,6 +10,8 @@
 use crate::app::window_state::{TabKey, WinId, WindowState, tabs_of};
 use crate::app::*;
 
+mod session;
+
 /// A new window is this far right of and below the one it came from.
 const STEP: egui::Vec2 = egui::vec2(40.0, 40.0);
 /// The size of a new window when the one it came from is maximized or on the whole screen.
@@ -32,6 +34,9 @@ pub(in crate::app) struct Windows {
     raise: Option<WinId>,
     last_id: u32,
     uses: u64,
+    /// Windows of the last session are being made: the one used last comes to the front when all
+    /// of them are shown.
+    restoring: bool,
 }
 
 impl Windows {
@@ -45,6 +50,7 @@ impl Windows {
             raise: None,
             last_id: 0,
             uses: 0,
+            restoring: false,
         }
     }
 
@@ -69,10 +75,12 @@ pub(in crate::app) struct NativeState {
     opened_at: Option<(Option<egui::Pos2>, egui::Vec2)>,
     /// It was made (hidden) and shown.
     shown: bool,
+    /// Of the last session and not made yet: it goes to `normal`.
+    restoring: bool,
     /// Where it is and how large, when neither maximized nor on the whole screen.
     normal: Option<(Option<[f32; 2]>, [f32; 2])>,
     maximized: bool,
-    /// Physical pixels per logical one on its monitor.
+    /// Physical pixels per logical one on its monitor, when `normal` was noted.
     scale: Option<f32>,
     /// Its controls for screen readers (#144).
     #[cfg(windows)]
@@ -384,6 +392,7 @@ impl App {
             access.before_frame(ctx, viewport);
         }
         let mut done = false;
+        let mut info = egui::ViewportInfo::default();
         // egui may run it more than once for a frame, like the frame of the root.
         ctx.show_viewport_immediate(viewport, builder, |ui, _class| {
             let ctx = ui.ctx().clone();
@@ -399,6 +408,7 @@ impl App {
             }
             self.window_end(&ctx);
             self.note_native(&ctx);
+            info = ctx.input(|i| i.viewport().clone());
         });
         #[cfg(windows)]
         if let Some(before) = before {
@@ -410,8 +420,11 @@ impl App {
         }
         if first {
             self.win.native.shown = true;
+            let restored = self.place_restored(ctx, &info);
             ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Focus);
+            if !restored {
+                ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Focus);
+            }
         }
         done
     }
@@ -421,15 +434,17 @@ impl App {
         let native = &mut self.win.native;
         let close = ctx.input(|i| {
             let info = i.viewport();
-            if info.minimized != Some(true) {
+            // One of the last session is not in its place in its first frame.
+            if info.minimized != Some(true) && !native.restoring {
                 native.maximized = info.maximized == Some(true);
             }
             if info.fullscreen != Some(true)
+                && !native.restoring
                 && let Some(at) = native_window::window_geometry(info, 1.0)
             {
                 native.normal = Some(at);
+                native.scale = info.native_pixels_per_point;
             }
-            native.scale = info.native_pixels_per_point.or(native.scale);
             info.close_requested()
         });
         if close {
@@ -458,6 +473,7 @@ impl App {
         }
         self.settle_windows(ctx);
         self.show_raised(ctx);
+        self.raise_restored(ctx);
     }
 
     fn move_tab_now(&mut self, ctx: &egui::Context, key: TabKey, to: Option<WinId>) {

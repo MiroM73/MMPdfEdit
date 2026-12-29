@@ -16,7 +16,6 @@ fn text_matches(text: &str, filter: &str) -> bool {
 mod remember;
 mod strip;
 
-#[cfg(test)]
 pub(in crate::app) use remember::remembered_active;
 pub(in crate::app) use strip::TabDrag;
 

@@ -1,23 +1,30 @@
 //! Remembering the open tabs: the Recent Files list and the session (written while the program
 //! runs, restored at start, see `session.rs`).
 
+use std::path::Path;
+
 use super::*;
 
-/// The index of the active tab among those the session remembers, which has no signed versions
-/// (#173); for one of these the tab of its original.
+/// The index the tab `active` has among those the session remembers, which has no signed versions
+/// (#173); for one of these the tab of its original in the same window, else a neighbour there.
 pub(in crate::app) fn remembered_active(tabs: &[DocTab], active: usize) -> usize {
-    let kept = |t: &&DocTab| t.signed.is_none();
-    if let Some(signed) = tabs.get(active).and_then(|t| t.signed.as_ref())
-        && let Some(original) = tabs
-            .iter()
-            .filter(kept)
-            .position(|t| t.matches(&signed.original_key))
+    let Some(shown) = tabs.get(active) else {
+        return 0;
+    };
+    // The remembered tabs of the window: their index in the list of all remembered ones.
+    let kept = tabs.iter().enumerate().filter(|(_, t)| t.signed.is_none());
+    let own: Vec<(usize, usize, &DocTab)> = kept
+        .enumerate()
+        .filter(|(_, (_, t))| t.window == shown.window)
+        .map(|(place, (index, t))| (place, index, t))
+        .collect();
+    if let Some(signed) = &shown.signed
+        && let Some((place, ..)) = own.iter().find(|(.., t)| t.matches(&signed.original_key))
     {
-        return original;
+        return *place;
     }
-    let before = tabs.iter().take(active).filter(kept).count();
-    let all = tabs.iter().filter(kept).count();
-    before.min(all.saturating_sub(1))
+    let after = own.iter().find(|(_, index, _)| *index >= active);
+    after.or(own.last()).map_or(0, |(place, ..)| *place)
 }
 
 impl App {
@@ -101,6 +108,9 @@ impl App {
     // ---- session ---------------------------------------------------------------------------
 
     pub(in crate::app) fn current_session(&self, running: bool) -> Session {
+        let ids = self.remembered_windows();
+        let window_of = |t: &DocTab| ids.iter().position(|id| *id == t.window).unwrap_or(0);
+        let windows: Vec<_> = ids.iter().map(|id| self.session_window(*id)).collect();
         Session {
             tabs: self
                 .tabs
@@ -117,46 +127,60 @@ impl App {
                         view_mode: t.view.to_config().to_owned(),
                         view_turn: t.turn.to_config(),
                         rtl: t.rtl,
+                        window: window_of(t),
                     }
                 })
                 .collect(),
-            active: remembered_active(&self.tabs, self.active().unwrap_or(0)),
+            active: windows.first().map_or(0, |w| w.active),
+            windows,
+            last_window: self.last_used_of(&ids),
             running,
         }
     }
 
-    /// Builds the tabs of the last session (none of them is opened yet; the active one is opened
-    /// by `open_active_tab`). Returns `true` when the last run ended abnormally.
+    /// Builds the windows and tabs of the last session (none of them is opened yet; the active one
+    /// of each window is opened by `open_active_tab`). Returns `true` when the last run ended
+    /// abnormally.
     ///
     /// The file system is not asked here (a tab on a share that does not answer would hold up the
     /// start for about 20 s, #57): whether the files still exist is found out in the background
     /// (`session_check`), and the tabs of files that are gone are closed when the answer arrives.
     pub(in crate::app) fn restore_session(&mut self, ctx: &egui::Context) -> bool {
-        let last = Session::load();
-        let crashed = last.running;
-        for e in &last.tabs {
-            let path = PathBuf::from(&e.path);
-            let key = lexical_key(&path);
-            if self.tabs.iter().any(|t| t.matches(&key)) {
-                continue;
-            }
-            let zoom = ZoomMode::from_config(&e.zoom_mode, e.zoom_percent);
-            let view = ViewMode::from_config(&e.view_mode).unwrap_or(self.default_view_mode());
-            let mut tab = DocTab::new(path, zoom, view, e.page);
-            tab.dark = Dark::from_config(&e.dark);
-            tab.turn = Turn::from_config(e.view_turn);
-            tab.rtl = e.rtl;
-            tab.from_session = true;
-            self.push_tab(tab);
+        self.restore_from(ctx, &Session::load(), monitor::nearest)
+    }
+
+    /// `restore_session` with the session and the monitors (`monitor::nearest`) given.
+    pub(in crate::app) fn restore_from(
+        &mut self,
+        ctx: &egui::Context,
+        last: &Session,
+        monitor: impl Fn(egui::Rect) -> Option<monitor::Monitor>,
+    ) -> bool {
+        let mut windows = last.layout(|path| lexical_key(Path::new(path)));
+        // A document that crashed the program is not opened again by itself (a crash loop), and
+        // which of those that were shown did is not known.
+        let crashed: Vec<usize> = match last.running {
+            true => windows.iter().map(|w| w.active).collect(),
+            false => Vec::new(),
+        };
+        if ctx.embed_viewports() {
+            windows = crate::session::in_one_window(&windows);
         }
-        let wanted = last
-            .tabs
-            .get(last.active)
-            .map(|e| lexical_key(&PathBuf::from(&e.path)));
-        self.win.active = wanted
-            .and_then(|k| self.tabs.iter().find(|t| t.matches(&k)))
-            .or(self.tabs.first())
-            .map(|t| t.key);
+        let ids = self.restored_windows(last, &windows, monitor);
+        for (i, entry) in last.tabs.iter().enumerate() {
+            let Some(at) = windows.iter().position(|w| w.tabs.contains(&i)) else {
+                continue;
+            };
+            let mut tab = self.tab_of_entry(entry);
+            tab.window = ids[at];
+            if crashed.contains(&i) {
+                tab.error = Some(t!("tab.crashed"));
+            }
+            if windows[at].active == i {
+                self.in_window(ids[at], |app| app.win.active = Some(tab.key));
+            }
+            self.tabs.push(tab);
+        }
         if !self.tabs.is_empty() {
             let files: Vec<String> = self
                 .tabs
@@ -168,11 +192,18 @@ impl App {
             check.start(&files, move || ctx.request_repaint());
             self.session_check = Some(check);
         }
-        if crashed && let Some(tab) = self.win.tab_mut(&mut self.tabs) {
-            // A document that crashed the program is not opened again by itself (a crash loop).
-            tab.error = Some(t!("tab.crashed"));
-        }
-        crashed
+        last.running
+    }
+
+    fn tab_of_entry(&self, e: &SessionEntry) -> DocTab {
+        let zoom = ZoomMode::from_config(&e.zoom_mode, e.zoom_percent);
+        let view = ViewMode::from_config(&e.view_mode).unwrap_or(self.default_view_mode());
+        let mut tab = DocTab::new(PathBuf::from(&e.path), zoom, view, e.page);
+        tab.dark = Dark::from_config(&e.dark);
+        tab.turn = Turn::from_config(e.view_turn);
+        tab.rtl = e.rtl;
+        tab.from_session = true;
+        tab
     }
 
     /// Closes the restored tabs whose files are gone, once the background check answered. A tab
@@ -197,8 +228,8 @@ impl App {
         }
     }
 
-    /// Writes the session when it changed: at once when tabs were opened, closed or moved,
-    /// otherwise (page, zoom) at most every `SAVE_INTERVAL`. `true` = a write is still pending.
+    /// Writes the session when it changed: at once when tabs were opened, closed or moved
+    /// (also to another window), otherwise (page, zoom, place of a window) at most every `SAVE_INTERVAL`. `true` = a write is still pending.
     pub(in crate::app) fn sync_session(&mut self) -> bool {
         if !self.owns_session {
             return false;
@@ -207,14 +238,8 @@ impl App {
         if now == self.session_saved {
             return false;
         }
-        let opened_or_closed = now.tabs.len() != self.session_saved.tabs.len()
-            || now
-                .tabs
-                .iter()
-                .zip(&self.session_saved.tabs)
-                .any(|(a, b)| a.path != b.path)
-            || self.session_structure_changed;
-        if !opened_or_closed && self.session_written.elapsed() < SAVE_INTERVAL {
+        let moved = now.moved_since(&self.session_saved) || self.session_structure_changed;
+        if !moved && self.session_written.elapsed() < SAVE_INTERVAL {
             return true;
         }
         self.write_session(now);

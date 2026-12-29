@@ -268,7 +268,7 @@ pub(in crate::app) fn is_original(tab: &DocTab, path: &Path) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::app) mod tests {
     use super::*;
 
     fn version(root: &Path, bytes: &[u8]) -> SignedVersion {
@@ -289,7 +289,7 @@ mod tests {
         dir
     }
 
-    fn tab(root: &Path, bytes: &[u8]) -> DocTab {
+    pub(in crate::app) fn tab(root: &Path, bytes: &[u8]) -> DocTab {
         signed_tab(version(root, bytes), ZoomMode::FitWidth, ViewMode::Single)
     }
 
@@ -346,6 +346,14 @@ mod tests {
         let tabs = vec![signed, plain("a.pdf"), plain("contract.pdf")];
         let active = |i| tabs::remembered_active(&tabs, i);
         assert_eq!((active(0), active(1), active(2)), (1, 0, 1));
+        // In another window than its original: a neighbour of its own window.
+        let mut two = tabs;
+        two.push(plain("d.pdf"));
+        two[0].window = window_state::WinId(1);
+        two[3].window = window_state::WinId(1);
+        let active = |i| tabs::remembered_active(&two, i);
+        assert_eq!((active(0), active(1), active(3)), (2, 0, 2));
+        let tabs = two;
         let alone = [tab(&root, b"a")];
         assert_eq!(tabs::remembered_active(&alone, 0), 0);
         drop((tabs, alone));

@@ -29,16 +29,65 @@ fn guessed(at: egui::Pos2, size: egui::Vec2) -> Option<egui::Rect> {
 /// Left, top, right and bottom in physical pixels; `None` without a window.
 #[cfg(windows)]
 fn work_area(window: isize) -> Option<[i32; 4]> {
+    if window == 0 {
+        return None;
+    }
+    // SAFETY: a handle of a window that is gone gives the nearest monitor or null.
+    let monitor = unsafe { win::MonitorFromWindow(window as _, win::MONITOR_DEFAULTTONEAREST) };
+    win::work_area_of(monitor)
+}
+
+#[cfg(not(windows))]
+fn work_area(_window: isize) -> Option<[i32; 4]> {
+    None
+}
+
+/// A monitor in the physical pixels of the whole desktop.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) struct Monitor {
+    /// Without the taskbar.
+    pub area: egui::Rect,
+    /// Physical pixels per logical one.
+    pub scale: f32,
+}
+
+/// The monitor that has most of `rect` (physical pixels), or the one nearest to it. `None` where
+/// the system is not asked.
+#[cfg(windows)]
+pub(in crate::app) fn nearest(rect: egui::Rect) -> Option<Monitor> {
+    let rect = win::Rect {
+        left: rect.min.x as i32,
+        top: rect.min.y as i32,
+        right: rect.max.x as i32,
+        bottom: rect.max.y as i32,
+    };
+    // SAFETY: `rect` is a RECT that outlives the call.
+    let monitor = unsafe { win::MonitorFromRect(&raw const rect, win::MONITOR_DEFAULTTONEAREST) };
+    let [left, top, right, bottom] = win::work_area_of(monitor)?;
+    let at = |x: i32, y: i32| egui::pos2(x as f32, y as f32);
+    Some(Monitor {
+        area: egui::Rect::from_min_max(at(left, top), at(right, bottom)),
+        scale: win::scale_of(monitor),
+    })
+}
+
+#[cfg(not(windows))]
+pub(in crate::app) fn nearest(_rect: egui::Rect) -> Option<Monitor> {
+    None
+}
+
+#[cfg(windows)]
+mod win {
     use std::ffi::c_void;
 
     /// `RECT` of windef.h.
     #[repr(C)]
     #[derive(Clone, Copy, Default)]
-    struct Rect {
-        left: i32,
-        top: i32,
-        right: i32,
-        bottom: i32,
+    pub struct Rect {
+        pub left: i32,
+        pub top: i32,
+        pub right: i32,
+        pub bottom: i32,
     }
     /// `MONITORINFO` of winuser.h.
     #[repr(C)]
@@ -49,34 +98,45 @@ fn work_area(window: isize) -> Option<[i32; 4]> {
         work: Rect,
         flags: u32,
     }
-    const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    pub const MONITOR_DEFAULTTONEAREST: u32 = 2;
+    const MDT_EFFECTIVE_DPI: i32 = 0;
 
     #[link(name = "user32")]
     unsafe extern "system" {
-        fn MonitorFromWindow(window: *mut c_void, flags: u32) -> *mut c_void;
+        pub fn MonitorFromWindow(window: *mut c_void, flags: u32) -> *mut c_void;
+        pub fn MonitorFromRect(rect: *const Rect, flags: u32) -> *mut c_void;
         fn GetMonitorInfoW(monitor: *mut c_void, info: *mut MonitorInfo) -> i32;
     }
-
-    if window == 0 {
-        return None;
+    #[link(name = "shcore")]
+    unsafe extern "system" {
+        fn GetDpiForMonitor(monitor: *mut c_void, kind: i32, x: *mut u32, y: *mut u32) -> i32;
     }
-    let mut info = MonitorInfo {
-        size: size_of::<MonitorInfo>() as u32,
-        ..Default::default()
-    };
-    // SAFETY: a handle of a window that is gone gives the nearest monitor or null, which the second
-    // call refuses; `info` is a MONITORINFO that says its own size and outlives the call.
-    let known = unsafe {
-        let monitor = MonitorFromWindow(window as *mut c_void, MONITOR_DEFAULTTONEAREST);
-        GetMonitorInfoW(monitor, &raw mut info) != 0
-    };
-    let w = info.work;
-    (known && w.right > w.left && w.bottom > w.top).then_some([w.left, w.top, w.right, w.bottom])
-}
 
-#[cfg(not(windows))]
-fn work_area(_window: isize) -> Option<[i32; 4]> {
-    None
+    /// Left, top, right and bottom of the part without the taskbar.
+    pub fn work_area_of(monitor: *mut c_void) -> Option<[i32; 4]> {
+        let mut info = MonitorInfo {
+            size: size_of::<MonitorInfo>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: null or a monitor that is gone is refused; `info` is a MONITORINFO that says its
+        // own size and outlives the call.
+        let known = unsafe { GetMonitorInfoW(monitor, &raw mut info) != 0 };
+        let w = info.work;
+        (known && w.right > w.left && w.bottom > w.top)
+            .then_some([w.left, w.top, w.right, w.bottom])
+    }
+
+    pub fn scale_of(monitor: *mut c_void) -> f32 {
+        let (mut x, mut y) = (0, 0);
+        // SAFETY: null or a monitor that is gone is refused; both numbers outlive the call.
+        let result =
+            unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &raw mut x, &raw mut y) };
+        if result == 0 && x > 0 {
+            x as f32 / 96.0
+        } else {
+            1.0
+        }
+    }
 }
 
 #[cfg(test)]
@@ -105,5 +165,16 @@ mod tests {
         let expected = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
         assert_eq!(area(&info, 0), Some(expected));
         assert_eq!(area(&egui::ViewportInfo::default(), 0), None);
+    }
+
+    /// Whatever is asked for, the answer is a monitor that exists.
+    #[test]
+    fn the_nearest_monitor_is_a_real_one() {
+        for x in [0.0, -99_000.0, 99_000.0, f32::NAN, f32::INFINITY] {
+            let rect = Rect::from_min_size(pos2(x, 0.0), vec2(800.0, 32.0));
+            if let Some(monitor) = nearest(rect) {
+                assert!(monitor.area.is_positive() && monitor.scale >= 0.5);
+            }
+        }
     }
 }

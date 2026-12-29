@@ -13,6 +13,9 @@ use crate::pdf::backend::PdfiumBackend;
 use crate::view::{ViewMode, ZoomMode};
 use egui::{Rect, ViewportCommand as Cmd, ViewportId, pos2, vec2};
 
+#[path = "windows_session_tests.rs"]
+mod session_tests;
+
 /// The OS windows of the test.
 #[derive(Default)]
 struct Screen {
