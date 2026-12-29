@@ -114,6 +114,17 @@ pub(super) const BOOKMARKS_HELP: &[Command] = &[
         Action::NextTab,
     ),
     cmd(
+        "nav.tab_new_window",
+        "menu.view.tab_new_window",
+        "open_default",
+        Tab::View,
+        "group.navigate",
+        None,
+        can_move_tab,
+        None,
+        Action::TabToNewWindow,
+    ),
+    cmd(
         "help.about",
         "menu.help.about",
         "info",

@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::AtomicUsize;
 
 use crate::app::document::DocView;
+use crate::app::window_state::WinId;
 use crate::app::*;
 use crate::pageview::{PageTransform, Turn};
 use crate::pdf::service::CancelToken;
@@ -49,6 +50,9 @@ pub(in crate::app) struct FindState {
     pub search: u64,
     /// What is searched for (`None` = no search yet).
     pub matcher: Option<Arc<Matcher>>,
+    /// The window whose find bar the search is of (#130). A search in all documents or in a folder
+    /// also searches documents of other windows.
+    pub by: WinId,
     /// The search starts at the current page; `sent` pages were asked for so far.
     started_at: usize,
     sent: usize,
@@ -76,6 +80,12 @@ pub(in crate::app) struct FindState {
 }
 
 impl FindState {
+    /// Whether the hits go when the window `me` stops searching: those of its own documents
+    /// (`window` is the one the document is in), and those it found elsewhere.
+    fn ends_with(&self, me: WinId, window: WinId) -> bool {
+        window == me || (self.matcher.is_some() && self.by == me)
+    }
+
     pub fn total(&self) -> usize {
         self.hits.values().map(Vec::len).sum()
     }
@@ -370,21 +380,21 @@ impl App {
             let is_form = crate::tools::form_design::is_form_tool(id);
             self.cfg.tool = id.to_owned();
             self.cfg_dirty = true;
-            // The Delete key of a form tool belongs to the fields: no comment stays picked, and
-            // the fields are let go when the mode ends (#122).
-            if let Some(doc) = self.doc_mut() {
+            let is_shape = ShapeKind::from_id(id).is_some();
+            // The tool is the one of every window.
+            for doc in self.shown_docs() {
+                // The Delete key of a form tool belongs to the fields: no comment stays picked, and
+                // the fields are let go when the mode ends (#122).
                 if is_form {
                     doc.edit.pick(None);
                 } else if was_form {
                     doc.edit.form_clear();
                 }
-            }
-            // A shape tool starts with nothing picked: its bar is for what it draws next, not
-            // for the shape drawn before (#97).
-            if ShapeKind::from_id(id).is_some()
-                && let Some(doc) = self.doc_mut()
-            {
-                doc.edit.pick(None);
+                // A shape tool starts with nothing picked: its bar is for what it draws next, not
+                // for the shape drawn before (#97).
+                if is_shape {
+                    doc.edit.pick(None);
+                }
             }
         }
     }
@@ -397,7 +407,7 @@ impl App {
 
     pub(in crate::app) fn close_find(&mut self) {
         self.win.find_open = false;
-        self.stop_find_everywhere();
+        self.stop_find();
     }
 
     /// The options of the find bar.
@@ -439,7 +449,7 @@ impl App {
 
     /// Starts a search for the text of the find box in the active document (at its current page).
     pub(in crate::app) fn start_find(&mut self) {
-        self.stop_find_everywhere();
+        self.stop_find();
         if self.find_query().is_empty() || self.doc().is_none() {
             return;
         }
@@ -450,7 +460,7 @@ impl App {
         match self.cfg.find_scope {
             FindScope::Document => {
                 if let Some(index) = self.active() {
-                    self.begin_find(index, matcher, None, 0);
+                    self.begin_find(self.win.id, index, matcher, None, 0);
                 }
             }
             FindScope::AllOpen => self.start_find_all(matcher),
@@ -460,20 +470,49 @@ impl App {
         }
     }
 
-    /// Forgets the hits of every document and ends the search in all documents.
-    pub(in crate::app) fn stop_find_everywhere(&mut self) {
-        for doc in self.tabs.iter_mut().filter_map(|t| t.doc.as_mut()) {
-            doc.clear_find();
+    /// Forgets the hits of the documents of the window, and ends the searches of its find bar in all
+    /// documents and in a folder with everything they found. What another window searches for
+    /// goes on.
+    pub(in crate::app) fn stop_find(&mut self) {
+        let me = self.win.id;
+        let mut cleared = Vec::new();
+        for tab in &mut self.tabs {
+            if let Some(doc) = tab.doc.as_mut()
+                && doc.find.ends_with(me, tab.window)
+            {
+                doc.clear_find();
+                cleared.push(doc.id);
+            }
         }
-        self.find_all.reset();
-        self.reset_folder_find();
+        if self.find_all.by == me {
+            self.find_all.reset();
+        } else {
+            for id in cleared {
+                self.find_all_closed(id);
+            }
+        }
+        if self.folder_find.by == me {
+            self.reset_folder_find();
+        }
+    }
+
+    /// The window `from` is called `to` now (`take_over`): its searches stay its own.
+    pub(in crate::app) fn find_window_renamed(&mut self, from: WinId, to: WinId) {
+        let docs = self.tabs.iter_mut().filter_map(|t| t.doc.as_mut());
+        let owners = docs
+            .map(|d| &mut d.find.by)
+            .chain([&mut self.find_all.by, &mut self.folder_find.by]);
+        for by in owners.filter(|by| **by == from) {
+            *by = to;
+        }
     }
 
     /// Starts the search of the document of tab `index` at page `from` (else its current page);
-    /// the answers are chained in `found_received`. `kept` as in `FindState::new`. Returns false
-    /// when there is nothing to search.
+    /// the answers are chained in `found_received`. `by` is the window it is of, `kept` as in
+    /// `FindState::new`. Returns false when there is nothing to search.
     pub(in crate::app) fn begin_find(
         &mut self,
+        by: WinId,
         index: usize,
         matcher: Arc<Matcher>,
         from: Option<usize>,
@@ -489,6 +528,7 @@ impl App {
             return false;
         }
         doc.find = FindState::new(id, matcher, from.unwrap_or(doc.view.current), kept);
+        doc.find.by = by;
         doc.find.fill_window(doc.id, doc.pages.len(), &self.pdf);
         true
     }
@@ -524,9 +564,13 @@ impl App {
         search: u64,
         result: Result<PageFound, PdfError>,
     ) {
-        // Only the shown document jumps to its first hit; the others of a search in all
-        // documents just collect theirs (the view would move behind the user's back).
-        let active_id = self.doc().map(|d| d.id);
+        let Some(by) = self.doc_by_id(doc_id).map(|d| d.find.by) else {
+            return;
+        };
+        // Only the document shown in the window that searches jumps to its first hit; the others of
+        // a search in all documents just collect theirs (the view would move behind the user's
+        // back).
+        let shown = self.window_showing(doc_id) == Some(by);
         let Some(doc) = self
             .tabs
             .iter_mut()
@@ -553,10 +597,7 @@ impl App {
                 let i = hits.iter().position(|h| h.start == start).unwrap_or(0);
                 doc.find.want = None;
                 doc.show_hit((page, i));
-            } else if doc.find.current.is_none()
-                && doc.find.want.is_none()
-                && active_id == Some(doc_id)
-            {
+            } else if doc.find.current.is_none() && doc.find.want.is_none() && shown {
                 doc.show_hit((page, 0));
             }
         }
@@ -688,6 +729,22 @@ mod tests {
         assert!(f.limited);
         assert_eq!(f.total(), 3);
         assert!(!f.hits.contains_key(&2) && !f.snippets.contains_key(&2));
+    }
+
+    #[test]
+    fn a_window_ends_only_its_own_searches() {
+        let [me, other] = [WinId(1), WinId(2)];
+        let mut f = FindState::default();
+        assert!(f.ends_with(me, me));
+        assert!(!f.ends_with(WinId::ROOT, other), "nothing was searched");
+        f.matcher = Matcher::new("a", SearchOptions::default())
+            .ok()
+            .map(Arc::new);
+        f.by = other;
+        assert!(!f.ends_with(me, other), "the search of the other window");
+        assert!(f.ends_with(me, me), "its own document, whoever searched it");
+        f.by = me;
+        assert!(f.ends_with(me, other), "found by a search in all documents");
     }
 
     #[test]

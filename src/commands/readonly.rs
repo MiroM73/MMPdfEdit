@@ -117,6 +117,7 @@ impl Action {
             | Action::ExportBookmarks
             | Action::NextTab
             | Action::PrevTab
+            | Action::TabToNewWindow
             | Action::ToggleSidePane
             | Action::ToggleRibbon
             | Action::ToggleFullScreen

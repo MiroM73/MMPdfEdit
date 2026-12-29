@@ -19,6 +19,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
 use crate::app::document::{lexical_key, path_key};
+use crate::app::window_state::{TabKey, WinId};
 use crate::app::*;
 use crate::editing::{Phase, Saved};
 use crate::ocr::OcrPage;
@@ -119,7 +120,10 @@ pub(in crate::app) enum Then {
         ids: Vec<DocId>,
         keep: Option<String>,
     },
-    CloseWindow,
+    /// The program ends; every window is asked about.
+    Exit,
+    /// One window closes with its tabs (#130).
+    CloseWindow(WinId),
     /// An update was installed: start it and close the window.
     Restart(PathBuf),
 }
@@ -131,6 +135,10 @@ pub(in crate::app) struct Closing {
     pub discarded: HashSet<DocId>,
     /// The document the question is about.
     pub asking: Option<DocId>,
+    /// The question goes to the front again in the next frame: a window came there for it.
+    front: bool,
+    /// The tab the window to close showed: Cancel shows it again (`CloseWindow`).
+    shown: Option<TabKey>,
 }
 
 #[derive(Default)]

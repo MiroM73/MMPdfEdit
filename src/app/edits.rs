@@ -109,12 +109,12 @@ impl App {
     /// perimeter or area being placed is dropped when the tool or the document is another.
     pub(in crate::app) fn prepare_for_tool(&mut self) {
         let unit = self.cfg.measure_unit;
-        let active = self.active();
+        let (window, active) = (self.win.id, self.win.active);
         let tool = self.cfg.tool.clone();
-        for (at, tab) in self.tabs.iter_mut().enumerate() {
+        for tab in self.tabs.iter_mut().filter(|t| t.window == window) {
             if let Some(doc) = tab.doc.as_mut() {
                 doc.edit.set_measure_unit(unit);
-                let here = Some(at) == active;
+                let here = Some(tab.key) == active;
                 let wanted = doc.edit.placing_kind().is_some_and(|k| k.id() == tool);
                 if !here || !wanted {
                     doc.edit.cancel_placing();

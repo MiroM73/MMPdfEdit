@@ -1,6 +1,7 @@
 //! The tab strip: drawing the tabs, the sorted tab list, moving a tab and dragging it to a new place.
 
 use super::*;
+use crate::app::window_state::{WinId, tabs_of};
 
 /// The tabs whose name contains `filter`.
 fn filter_tabs<'a>(sorted: &'a [(usize, String)], filter: &str) -> Vec<&'a (usize, String)> {
@@ -10,7 +11,7 @@ fn filter_tabs<'a>(sorted: &'a [(usize, String)], filter: &str) -> Vec<&'a (usiz
         .collect()
 }
 
-/// A tab being dragged in the strip (#86).
+/// A tab being dragged in the strip (#86). Its places are counted among the tabs of the window.
 pub(in crate::app) struct TabDrag {
     pub from: usize,
     /// Left and right edge of every tab when the drag began (nothing is shifted yet).
@@ -29,28 +30,41 @@ fn drag_target(edges: &[(f32, f32)], from: usize, x: f32) -> usize {
         .count()
 }
 
-/// Moves the tab `from` so that its index is `to`; `false` when there is nothing to move.
-fn reorder(tabs: &mut Vec<DocTab>, from: usize, to: usize) -> bool {
-    if from == to || from >= tabs.len() || to >= tabs.len() {
+/// Moves the tab `from` of a window so that it is the tab `to` of it; both count the tabs of the
+/// window only, and the order of the others does not change. `false` when there is nothing to move.
+fn reorder(tabs: &mut Vec<DocTab>, window: WinId, from: usize, to: usize) -> bool {
+    let own = tabs_of(tabs, window);
+    let (Some(&source), Some(_)) = (own.get(from), own.get(to)) else {
+        return false;
+    };
+    if from == to {
         return false;
     }
-    let tab = tabs.remove(from);
-    tabs.insert(to, tab);
+    let tab = tabs.remove(source);
+    let left = tabs_of(tabs, window);
+    // Before the tab that has the place now, at the end after the last one.
+    let at = match left.get(to) {
+        Some(&next) => next,
+        None => left.last().map_or(0, |last| last + 1),
+    };
+    tabs.insert(at, tab);
     true
 }
 
 impl App {
     fn move_tab(&mut self, from: usize, to: usize) {
-        if !reorder(&mut self.tabs, from, to) {
+        if !reorder(&mut self.tabs, self.win.id, from, to) {
             return;
         }
         self.win.scroll_to_active_tab = true;
         self.session_structure_changed = true;
     }
 
-    /// The strip of tabs at the top (not shown without tabs).
+    /// The strip of the tabs of the window at the top (not shown without tabs).
     pub(in crate::app) fn tab_strip(&mut self, ui: &mut egui::Ui) {
-        if self.tabs.is_empty() {
+        // In the strip a tab has a place (`k`), in the list of all tabs an index (`i`).
+        let own = self.own_tabs();
+        if own.is_empty() {
             return;
         }
         let mut select = None;
@@ -58,12 +72,8 @@ impl App {
         let mut moved = None;
         let mut menu = None;
         // All tabs in alphabetical order (the strip itself keeps the opening order).
-        let mut sorted: Vec<(usize, String)> = self
-            .tabs
-            .iter()
-            .enumerate()
-            .map(|(i, _)| (i, self.tab_label_of(i)))
-            .collect();
+        let mut sorted: Vec<(usize, String)> =
+            own.iter().map(|&i| (i, self.tab_label_of(i))).collect();
         sorted.sort_by_cached_key(|(_, name)| name.to_lowercase());
         // The scroll bar takes its own row instead of floating over the tab names.
         let mut solid = egui::style::ScrollStyle::solid();
@@ -132,7 +142,7 @@ impl App {
                         {
                             target = Some(drag_target(&d.edges, d.from, x));
                         }
-                        // The index of the tab the gap stands before (`tabs.len()`: at the end).
+                        // The place of the tab the gap stands before (`own.len()`: at the end).
                         let slot = match (&self.win.tab_drag, target) {
                             (Some(d), Some(g)) => Some(if g < d.from { g } else { g + 1 }),
                             _ => None,
@@ -144,10 +154,11 @@ impl App {
                             .and_then(|d| d.edges.get(d.from))
                             .map_or(0.0, |&(l, r)| r - l + 4.0);
                         let mut stopped = None;
-                        for (i, tab) in self.tabs.iter().enumerate() {
+                        for (k, &i) in own.iter().enumerate() {
+                            let tab = &self.tabs[i];
                             if self.win.tab_drag.is_some() {
-                                let open = if slot == Some(i) { gap_width } else { 0.0 };
-                                let w = gap_of(ui, i, open);
+                                let open = if slot == Some(k) { gap_width } else { 0.0 };
+                                let w = gap_of(ui, k, open);
                                 if w > 0.5 {
                                     ui.add_space(w);
                                 }
@@ -161,7 +172,7 @@ impl App {
                                 .win
                                 .tab_drag
                                 .as_ref()
-                                .is_some_and(|d| d.from == i && !d.cancelled);
+                                .is_some_and(|d| d.from == k && !d.cancelled);
                             let label = egui::Button::new(tab.marked_name(name.clone()))
                                 .selected(Some(i) == active)
                                 .sense(egui::Sense::click_and_drag());
@@ -214,9 +225,9 @@ impl App {
                                     .iter()
                                     .map(|r| (r.left(), r.right()))
                                     .collect::<Vec<_>>();
-                                if edges.len() == self.tabs.len() {
+                                if edges.len() == own.len() {
                                     self.win.tab_drag = Some(TabDrag {
-                                        from: i,
+                                        from: k,
                                         edges,
                                         cancelled: false,
                                     });
@@ -241,7 +252,7 @@ impl App {
                                 }
                             });
                             if r.drag_stopped() {
-                                stopped = Some(i);
+                                stopped = Some(k);
                             }
                             rects.push(r.rect);
                             let x = ui
@@ -252,8 +263,8 @@ impl App {
                             }
                             ui.add_space(uizoom::px(ui.ctx(), 4.0));
                         }
-                        if self.win.tab_drag.is_some() && slot == Some(self.tabs.len()) {
-                            let w = gap_of(ui, self.tabs.len(), gap_width);
+                        if self.win.tab_drag.is_some() && slot == Some(own.len()) {
+                            let w = gap_of(ui, own.len(), gap_width);
                             ui.add_space(w);
                         }
                         // Escape takes the tab back to its place (only while one is held).
@@ -272,7 +283,7 @@ impl App {
                             }
                             self.win.tab_drag = None;
                             // No gap is left behind for the next drag.
-                            for k in 0..=self.tabs.len() {
+                            for k in 0..=own.len() {
                                 let id = ui.scope_id().with(("tab_gap", k));
                                 ui.ctx().animate_value_with_time(id, 0.0, 0.0);
                             }
@@ -320,16 +331,48 @@ mod tests {
                     .into_iter()
                     .map(|n| DocTab::new(n.into(), ZoomMode::FitWidth, ViewMode::Single, 0))
                     .collect();
-                let mut win = window_state::WindowState::new();
+                let mut win = window_state::WindowState::new(window_state::WinId::ROOT);
                 win.active = Some(tabs[2].key);
                 let moved = tabs[from].name();
-                assert_eq!(reorder(&mut tabs, from, to), from != to);
+                assert_eq!(reorder(&mut tabs, WinId::ROOT, from, to), from != to);
                 assert_eq!(tabs[to].name(), moved, "move {from} -> {to}");
                 let shown = win.tab(&tabs).map(DocTab::name);
                 assert_eq!(shown.as_deref(), Some("c"), "move {from} -> {to}");
             }
         }
-        assert!(!reorder(&mut Vec::new(), 0, 1));
+        assert!(!reorder(&mut Vec::new(), WinId::ROOT, 0, 1));
+    }
+
+    #[test]
+    fn moving_a_tab_keeps_the_order_in_the_other_windows() {
+        let names = |tabs: &[DocTab], w| -> String {
+            let own = tabs_of(tabs, WinId(w));
+            own.into_iter().map(|i| tabs[i].name()).collect()
+        };
+        // The capitals are in window 1; mixed in all ways the list can have them.
+        for list in ["aAbBcC", "ABCabc", "abcABC", "aABbCc", "AabBCc"] {
+            for from in 0..3 {
+                for to in 0..3 {
+                    let mut tabs: Vec<DocTab> = list
+                        .chars()
+                        .map(|c| {
+                            let name = c.to_string();
+                            let mut t =
+                                DocTab::new(name.into(), ZoomMode::FitWidth, ViewMode::Single, 0);
+                            t.window = WinId(u32::from(c.is_uppercase()));
+                            t
+                        })
+                        .collect();
+                    let mut expected: Vec<char> = names(&tabs, 0).chars().collect();
+                    let tab = expected.remove(from);
+                    expected.insert(to, tab);
+                    assert_eq!(reorder(&mut tabs, WinId::ROOT, from, to), from != to);
+                    let expected: String = expected.into_iter().collect();
+                    assert_eq!(names(&tabs, 0), expected, "{list}: {from} -> {to}");
+                    assert_eq!(names(&tabs, 1), "ABC", "{list}: {from} -> {to}");
+                }
+            }
+        }
     }
 
     #[test]

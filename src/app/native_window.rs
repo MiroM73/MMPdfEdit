@@ -266,7 +266,8 @@ fn native_under(ctx: &egui::Context) -> uizoom::Under {
     }
 }
 
-/// Which embedded window has the keyboard (Esc), kept in the egui context (#168).
+/// Which embedded window has the keyboard (Esc), kept in the egui context (#168) for every main
+/// window (#130).
 #[derive(Clone, Default)]
 struct EmbeddedFocus {
     /// Opened or pressed last; a press on the page or a pane takes it away.
@@ -282,9 +283,8 @@ struct EmbeddedFocus {
 }
 
 fn with_focus<R>(ctx: &egui::Context, f: impl FnOnce(&mut EmbeddedFocus) -> R) -> R {
-    ctx.data_mut(|d| {
-        f(d.get_temp_mut_or_default::<EmbeddedFocus>(egui::Id::unique("embedded_focus")))
-    })
+    let id = window_state::window_id(ctx, "embedded_focus");
+    ctx.data_mut(|d| f(d.get_temp_mut_or_default::<EmbeddedFocus>(id)))
 }
 
 /// The start of the frame, before anything reads Esc: a press moves the focus (to the embedded
@@ -343,24 +343,29 @@ pub(in crate::app) fn is_window_layer(ctx: &egui::Context, layer: egui::LayerId)
     })
 }
 
-fn esc_flag() -> egui::Id {
-    egui::Id::unique("esc_closes_embedded_windows")
+fn esc_flag(ctx: &egui::Context) -> egui::Id {
+    window_state::window_id(ctx, "esc_closes_embedded_windows")
 }
 
-/// Whether Esc closes an embedded window; set every frame before the windows are shown
+/// Whether Esc closes an embedded window of this main window; set every frame before the windows are shown
 /// (`App::presentation_keys`).
 pub(in crate::app) fn set_esc_closes_windows(ctx: &egui::Context, on: bool) {
-    ctx.data_mut(|d| d.insert_temp(esc_flag(), on));
+    let id = esc_flag(ctx);
+    ctx.data_mut(|d| d.insert_temp(id, on));
 }
 
 fn esc_closes_windows(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp(esc_flag())).unwrap_or(false)
+    let id = esc_flag(ctx);
+    ctx.data(|d| d.get_temp(id)).unwrap_or(false)
 }
 
 /// The position and size of a native window in logical pixels (egui points include the zoom);
 /// `None` while minimized / maximized or before the size is known (a maximized window keeps the
 /// last normal geometry).
-fn window_geometry(vp: &egui::ViewportInfo, zoom: f32) -> Option<(Option<[f32; 2]>, [f32; 2])> {
+pub(in crate::app) fn window_geometry(
+    vp: &egui::ViewportInfo,
+    zoom: f32,
+) -> Option<(Option<[f32; 2]>, [f32; 2])> {
     if vp.minimized == Some(true) || vp.maximized == Some(true) {
         return None;
     }

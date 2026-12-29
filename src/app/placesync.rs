@@ -40,6 +40,18 @@ impl PlacesState {
             written: Instant::now(),
         }
     }
+
+    /// Without the file of the user.
+    #[cfg(test)]
+    pub fn unsaved() -> Self {
+        Self {
+            store: Places::default(),
+            writer: Writer::start(None),
+            baseline: HashMap::new(),
+            dirty: false,
+            written: Instant::now(),
+        }
+    }
 }
 
 impl App {

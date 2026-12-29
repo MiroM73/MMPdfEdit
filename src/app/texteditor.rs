@@ -164,13 +164,14 @@ impl PageEditor {
         };
         let inner = outline.shrink(draft.note.inset() * scale);
         let cursor = on_paper(draft.note.color, dark);
+        let editor = window_state::window_id(ui.ctx(), "typewriter_editor");
         let response = ui
             .scope(|ui| {
                 ui.visuals_mut().text_cursor.stroke.color = cursor;
                 ui.put(
                     inner,
                     egui::TextEdit::multiline(&mut draft.note.text)
-                        .id(egui::Id::unique("typewriter_editor"))
+                        .id(editor)
                         .frame(egui::Frame::NONE)
                         .margin(egui::Margin::ZERO)
                         .desired_width(inner.width())

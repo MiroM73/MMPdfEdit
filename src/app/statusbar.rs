@@ -253,7 +253,7 @@ impl App {
 
     /// The box with the page number: type a number and press Enter to go there.
     fn page_box(&mut self, ui: &mut egui::Ui, page: usize, labelled: bool) {
-        let id = egui::Id::unique("page_box");
+        let id = window_state::window_id(ui.ctx(), "page_box");
         let editing = ui.memory(|m| m.has_focus(id));
         if !editing {
             self.win.page_input = match self.doc() {

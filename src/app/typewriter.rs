@@ -76,10 +76,10 @@ impl App {
         self.apply_choice(ctx);
 
         // Typing ends when its document or the tool is left.
-        let active = self.active();
-        for (index, tab) in self.tabs.iter_mut().enumerate() {
+        let (window, active) = (self.win.id, self.win.active);
+        for tab in self.tabs.iter_mut().filter(|t| t.window == window) {
             if let Some(doc) = tab.doc.as_mut()
-                && (Some(index) != active || !active_tool)
+                && (Some(tab.key) != active || !active_tool)
             {
                 doc.edit.end_typing();
                 doc.edit.deselect();
@@ -201,6 +201,12 @@ impl App {
         let Some(choice) = self.typing.choosing.take() else {
             return;
         };
+        // Picked in another window: that one takes it.
+        let shown = self.window_showing(choice.on.0);
+        if shown.is_some_and(|w| w != self.win.id) {
+            self.typing.choosing = Some(choice);
+            return;
+        }
         match self.typing.font(ctx, &choice.name) {
             Loaded::Pending => self.typing.choosing = Some(choice),
             Loaded::Failed => self.info(t!("type.font_failed")),

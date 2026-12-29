@@ -31,6 +31,7 @@ mod lock_text;
 mod lost_signatures;
 mod loupe;
 mod markup;
+mod monitor;
 mod native_window;
 mod opening;
 mod organize;
@@ -67,6 +68,7 @@ mod viewstate;
 #[cfg(windows)]
 mod window_access;
 mod window_state;
+mod windows;
 mod zoomparts;
 mod zoomtool;
 
@@ -222,10 +224,11 @@ pub struct App {
     status_info: Option<(String, Instant)>,
     /// The PDF engine on its worker thread (documents are opened through it, see `engine.rs`).
     pdf: PdfService,
-    /// The document tabs of all windows; which one is shown is in `win`.
+    /// The document tabs of all windows (`DocTab::window`); which one is shown is in `win`.
     tabs: Vec<DocTab>,
-    /// What belongs to the main window: its active tab, its bars (#130).
+    /// The current main window: its active tab, its bars (#130), and all the others.
     win: window_state::WindowState,
+    windows: windows::Windows,
     /// This instance owns the session file (the only one that writes it) and the listener of
     /// the other processes that open files.
     owns_session: bool,
@@ -273,8 +276,6 @@ pub struct App {
     recovery: recover::RecoverState,
     recovery_win: native_window::ToolWindow,
     unsaved_win: native_window::ToolWindow,
-    /// The mouse tools of the page canvas; `Config::tool` names the active one.
-    tools: Vec<Box<dyn crate::tools::Tool>>,
     /// The side panes (Bookmarks, Thumbnails, ...); what they keep per document is in `DocView`.
     panes: Vec<Box<dyn crate::panes::SidePane>>,
     /// The id of the last search.
@@ -300,8 +301,90 @@ impl App {
         let mut pdf = PdfService::start_engine(move || repaint.request_repaint(), None);
         // A file on a server that does not answer must not hold up the worker for ~20 s (#58).
         pdf.check_before_open(std::path::Path::try_exists);
-        let mut app = Self {
-            lang_code: i18n::set_language(startup.lang.as_deref().unwrap_or(&cfg.language)),
+        let lang = i18n::set_language(startup.lang.as_deref().unwrap_or(&cfg.language));
+        let places = placesync::PlacesState::new();
+        let mut app = Self::with(&cc.egui_ctx, cfg, lang, pdf, places);
+        egui_extras::install_image_loaders(&cc.egui_ctx);
+        app.apply_theme(&cc.egui_ctx);
+        #[cfg(windows)]
+        {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(handle) = cc.window_handle()
+                && let RawWindowHandle::Win32(h) = handle.as_raw()
+            {
+                app.win.window_handle = h.hwnd.get();
+                crate::endsession::install(
+                    h.hwnd.get(),
+                    cc.egui_ctx.clone(),
+                    &t!("recovery.block_reason"),
+                );
+            }
+        }
+        // The zoom of the parts is the program's own (`uizoom.rs`), not egui's.
+        cc.egui_ctx.set_zoom_factor(1.0);
+        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+        app.apply_zoom_settings(&cc.egui_ctx);
+        crate::diag::info(
+            "start",
+            format!(
+                "{} ({}), {}, language {}",
+                base_title(),
+                dialogs::build_info(),
+                crate::diag::windows_version(),
+                app.lang_code
+            ),
+        );
+        // Only the instance that listens for the other processes owns the session (with
+        // `single_instance` off, several windows would overwrite each other's session).
+        if app.cfg.single_instance
+            && crate::instance::is_owner()
+            && let Some(dir) = Config::dir()
+        {
+            let repaint = cc.egui_ctx.clone();
+            app.instance = crate::instance::Server::start(&dir, move || repaint.request_repaint());
+            app.owns_session = app.instance.is_some();
+        }
+        if app.owns_session && Session::load().running {
+            crate::diag::warn(
+                "start",
+                "the previous run did not end properly (the session was still marked as running)",
+            );
+        }
+        let restore = app.cfg.restore_session || startup.after_update;
+        if app.owns_session && restore && app.restore_session(&cc.egui_ctx) {
+            app.info(t!("status.restored_after_crash"));
+        }
+        // A portable copy on a read-only place keeps no settings: say so once, no fallback to
+        // `%APPDATA%` (it would break the promise that nothing is written there, #127).
+        if let Some(dir) = crate::portable::dir()
+            && let Err(e) = crate::portable::check_writable(dir)
+        {
+            crate::diag::warn("start", format!("portable data folder not writable: {e}"));
+            app.info(t!("status.portable_unwritable", path = dir.display()));
+        }
+        // `mmpdfedit a.pdf b.pdf --page 3`: the files (`--page` counts from 1, for the first file).
+        app.open_files_at(startup.files, startup.page.map(|p| p.saturating_sub(1)));
+        app.recovery_start(&cc.egui_ctx);
+        app.clean_mail_folders();
+        app.clean_signed_versions();
+        let session = app.current_session(true);
+        app.write_session(session);
+        if !startup.after_update {
+            app.auto_update_check(&cc.egui_ctx);
+        }
+        app
+    }
+
+    /// The program with nothing open yet. Reads and writes no file, so that tests can have one.
+    fn with(
+        ctx: &egui::Context,
+        cfg: Config,
+        lang_code: String,
+        pdf: PdfService,
+        places: placesync::PlacesState,
+    ) -> Self {
+        Self {
+            lang_code,
             cfg,
             cfg_dirty: false,
             last_save: Instant::now(),
@@ -398,10 +481,11 @@ impl App {
             status_info: None,
             pdf,
             tabs: Vec::new(),
-            win: window_state::WindowState::new(),
+            win: window_state::WindowState::new(window_state::WinId::ROOT),
+            windows: windows::Windows::new(),
             owns_session: false,
             session_saved: Session::default(),
-            places: placesync::PlacesState::new(),
+            places,
             session_written: Instant::now(),
             session_structure_changed: false,
             recent_check: crate::recent::ExistCheck::default(),
@@ -409,13 +493,12 @@ impl App {
             instance: None,
             typing: Default::default(),
             saving: Default::default(),
-            share: share::ShareState::new(&cc.egui_ctx),
+            share: share::ShareState::new(ctx),
             cutting: None,
             lost_signatures: Default::default(),
             recovery: Default::default(),
             recovery_win: native_window::ToolWindow::new("recovery"),
             unsaved_win: native_window::ToolWindow::new("unsaved"),
-            tools: crate::tools::all(),
             panes: crate::panes::all(),
             next_search: 0,
             copy_job: None,
@@ -425,76 +508,7 @@ impl App {
             folder_find: folderfind::FolderFind::default(),
             find_results: native_window::ToolWindow::new("find_results"),
             elevated: crate::elevation::is_elevated(),
-        };
-        egui_extras::install_image_loaders(&cc.egui_ctx);
-        app.apply_theme(&cc.egui_ctx);
-        #[cfg(windows)]
-        {
-            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-            if let Ok(handle) = cc.window_handle()
-                && let RawWindowHandle::Win32(h) = handle.as_raw()
-            {
-                app.win.window_handle = h.hwnd.get();
-                crate::endsession::install(
-                    h.hwnd.get(),
-                    cc.egui_ctx.clone(),
-                    &t!("recovery.block_reason"),
-                );
-            }
         }
-        // The zoom of the parts is the program's own (`uizoom.rs`), not egui's.
-        cc.egui_ctx.set_zoom_factor(1.0);
-        cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-        app.apply_zoom_settings(&cc.egui_ctx);
-        crate::diag::info(
-            "start",
-            format!(
-                "{} ({}), {}, language {}",
-                base_title(),
-                dialogs::build_info(),
-                crate::diag::windows_version(),
-                app.lang_code
-            ),
-        );
-        // Only the instance that listens for the other processes owns the session (with
-        // `single_instance` off, several windows would overwrite each other's session).
-        if app.cfg.single_instance
-            && crate::instance::is_owner()
-            && let Some(dir) = Config::dir()
-        {
-            let repaint = cc.egui_ctx.clone();
-            app.instance = crate::instance::Server::start(&dir, move || repaint.request_repaint());
-            app.owns_session = app.instance.is_some();
-        }
-        if app.owns_session && Session::load().running {
-            crate::diag::warn(
-                "start",
-                "the previous run did not end properly (the session was still marked as running)",
-            );
-        }
-        let restore = app.cfg.restore_session || startup.after_update;
-        if app.owns_session && restore && app.restore_session(&cc.egui_ctx) {
-            app.info(t!("status.restored_after_crash"));
-        }
-        // A portable copy on a read-only place keeps no settings: say so once, no fallback to
-        // `%APPDATA%` (it would break the promise that nothing is written there, #127).
-        if let Some(dir) = crate::portable::dir()
-            && let Err(e) = crate::portable::check_writable(dir)
-        {
-            crate::diag::warn("start", format!("portable data folder not writable: {e}"));
-            app.info(t!("status.portable_unwritable", path = dir.display()));
-        }
-        // `mmpdfedit a.pdf b.pdf --page 3`: the files (`--page` counts from 1, for the first file).
-        app.open_files_at(startup.files, startup.page.map(|p| p.saturating_sub(1)));
-        app.recovery_start(&cc.egui_ctx);
-        app.clean_mail_folders();
-        app.clean_signed_versions();
-        let session = app.current_session(true);
-        app.write_session(session);
-        if !startup.after_update {
-            app.auto_update_check(&cc.egui_ctx);
-        }
-        app
     }
 
     fn apply_theme(&self, ctx: &egui::Context) {
@@ -536,8 +550,9 @@ impl App {
         for handover in batches {
             let files: Vec<PathBuf> = handover.paths.into_iter().filter(|p| p.is_file()).collect();
             self.open_files_at(files, handover.page.map(|p| p.saturating_sub(1)));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            // The window worked with last, or the one a file is open in already.
+            self.raise_window(self.win.id);
+            self.show_raised(ctx);
         }
     }
 
@@ -570,7 +585,8 @@ impl App {
             || due == Some(Duration::ZERO)
             || job_moved;
         if waiting {
-            ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+            let paint = egui::ViewportCommand::RequestPaintWhileHidden;
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, paint);
         } else if let Some(after) = due {
             // Asked for again: a logic-only pass takes the pending request with it.
             ctx.request_repaint_after(after);
@@ -609,6 +625,7 @@ impl eframe::App for App {
     /// Runs before every `ui`, and alone while the window is hidden (minimized): eframe calls no
     /// `ui` then, so what must not wait for the window to be shown belongs here.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.follow_focus(ctx);
         self.guard_window_close(ctx);
         self.handle_other_instances(ctx);
         self.work_while_hidden(ctx);
@@ -617,12 +634,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.program_frame(&ctx);
-        self.window_frame(ui);
-        self.program_work(&ctx);
-        self.tool_windows(&ctx);
+        self.draw_windows(ui);
         self.save_config(false);
         let session_pending = self.sync_session() | self.sync_places();
-        self.window_end(&ctx);
         // Keep the status message timeout and the delayed settings write running while idle.
         let opening = self.tabs.iter().any(|t| t.opening.is_some());
         if self.cfg_dirty || self.status_info.is_some() || opening || session_pending {

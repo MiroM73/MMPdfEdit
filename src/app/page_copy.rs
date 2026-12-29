@@ -233,9 +233,17 @@ impl App {
                 return;
             }
         };
-        // The document may be gone, or another one is shown.
-        let Some(doc) = self.doc().filter(|d| d.id == id) else {
+        // The document may be gone, or its window shows another one.
+        let Some(window) = self.window_showing(id) else {
             self.info(t!("organize.error.moved"));
+            return;
+        };
+        self.in_window(window, |app| app.finish_page_copy(ready));
+    }
+
+    /// The pages are ready: they replace those of the active document they were made for.
+    fn finish_page_copy(&mut self, ready: Ready) {
+        let Some(doc) = self.doc() else {
             return;
         };
         let Ready::Replace { set, .. } = &ready;

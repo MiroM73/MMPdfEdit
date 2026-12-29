@@ -163,8 +163,10 @@ impl App {
             if ui.color_edit_button_srgb(&mut custom).changed() {
                 self.typing.picking = Some(custom);
             }
-            // One change when the pointer lets go, not one per move in the picker.
-            if !ui.input(|i| i.pointer.any_down())
+            // One change when the pointer lets go, not one per move in the picker (which is in the
+            // window with the focus; the others know nothing of the pointer).
+            if self.win.id == self.windows.focused
+                && !ui.input(|i| i.pointer.any_down())
                 && let Some(picked) = self.typing.picking.take()
             {
                 change = Some(Restyle::Color(picked));

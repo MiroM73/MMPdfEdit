@@ -113,8 +113,7 @@ impl App {
                 }
                 // Inside the main window the Create PDF window gets a pasted picture.
                 egui::Event::PasteImage(image)
-                    if self.create_pdf_win.is_open()
-                        && !(self.cfg.separate_windows && !ctx.embed_viewports()) =>
+                    if self.create_pdf_win.is_open() && self.hosts_tool_windows(ctx) =>
                 {
                     self.create_pdf_dlg.pasted.push(image);
                 }
@@ -136,6 +135,7 @@ impl App {
     /// Selected text wins while a tool that works with text is chosen.
     fn selection_wins(&self) -> bool {
         let uses_text = self
+            .win
             .tools
             .iter()
             .any(|t| t.id() == self.cfg.tool && t.uses_text());
@@ -308,7 +308,10 @@ impl App {
         let Some(pending) = self.pending_text.take() else {
             return;
         };
-        let Some(doc) = self.doc_mut().filter(|d| d.id == pending.doc) else {
+        if self.window_showing(pending.doc).is_none() {
+            return; // Its tab was left.
+        }
+        let Some(doc) = self.doc_by_id(pending.doc) else {
             return;
         };
         let Some(&size) = doc.pages.get(pending.at.page) else {

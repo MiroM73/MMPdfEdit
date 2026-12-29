@@ -68,6 +68,14 @@ pub(in crate::app) fn tab_label(style: TitleStyle, file: &str, title: &str) -> S
     }
 }
 
+/// The tab after or before `active` among those of its window (`own`), around the ends.
+fn neighbour(own: &[usize], active: usize, forward: bool) -> Option<usize> {
+    let at = own.iter().position(|&i| i == active)?;
+    let n = own.len();
+    let next = if forward { at + 1 } else { at + n - 1 };
+    (n > 1).then(|| own[next % n])
+}
+
 /// Which tabs a menu command closes, as indices of the strip order (not the sorted list).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum CloseSet {
@@ -75,10 +83,15 @@ pub(in crate::app) enum CloseSet {
     Right,
 }
 
-pub(in crate::app) fn tabs_to_close(set: CloseSet, count: usize, clicked: usize) -> Vec<usize> {
+/// `own` are the tabs of the window in the order of the strip, `clicked` one of them.
+pub(in crate::app) fn tabs_to_close(set: CloseSet, own: &[usize], clicked: usize) -> Vec<usize> {
+    let mut own = own.iter().copied();
     match set {
-        CloseSet::Others => (0..count).filter(|&i| i != clicked).collect(),
-        CloseSet::Right => (clicked + 1..count).collect(),
+        CloseSet::Others => own.filter(|&i| i != clicked).collect(),
+        CloseSet::Right => {
+            own.find(|&i| i == clicked);
+            own.collect()
+        }
     }
 }
 
@@ -106,16 +119,16 @@ impl App {
         tab_label(style, &file, title)
     }
 
-    /// Shows the tab `index`; the tab left frees its textures.
+    /// Shows the tab `index` in its window, and brings that one to the front when it is not the
+    /// current one.
     pub(in crate::app) fn activate_tab(&mut self, index: usize) {
-        if index >= self.tabs.len() || Some(index) == self.active() {
+        let Some(window) = self.tabs.get(index).map(|t| t.window) else {
             return;
+        };
+        self.show_tab(index);
+        if window != self.win.id {
+            self.raise_window(window);
         }
-        if let Some(old) = self.win.tab_mut(&mut self.tabs) {
-            old.release_tiles();
-        }
-        self.win.active = Some(self.tabs[index].key);
-        self.win.scroll_to_active_tab = true;
     }
 
     /// Opens the document of the active tab when that has not happened yet (restored session).
@@ -138,7 +151,7 @@ impl App {
             return;
         }
         let tab = self.tabs.remove(index);
-        self.win.tab_closed(&self.tabs, tab.key, index);
+        self.tab_removed(tab.window, tab.key, index);
         self.places_closed(&tab);
         Self::forget_restored(tab.restored);
         if let Some(mut doc) = tab.doc {
@@ -158,19 +171,14 @@ impl App {
             self.pdf.close(id);
         }
         self.session_structure_changed = true;
-        self.win.scroll_to_active_tab = true;
     }
 
+    /// The next or the previous tab of the current window.
     pub(in crate::app) fn switch_tab(&mut self, forward: bool) {
-        let n = self.tabs.len();
-        if n > 1
-            && let Some(active) = self.active()
+        let own = self.own_tabs();
+        if let Some(active) = self.active()
+            && let Some(next) = neighbour(&own, active, forward)
         {
-            let next = if forward {
-                (active + 1) % n
-            } else {
-                (active + n - 1) % n
-            };
             self.activate_tab(next);
         }
     }
@@ -202,10 +210,25 @@ mod tests {
 
     #[test]
     fn the_menu_closes_tabs_by_strip_order() {
-        assert_eq!(tabs_to_close(CloseSet::Others, 4, 1), [0, 2, 3]);
-        assert_eq!(tabs_to_close(CloseSet::Right, 4, 1), [2, 3]);
-        assert!(tabs_to_close(CloseSet::Right, 4, 3).is_empty());
-        assert!(tabs_to_close(CloseSet::Others, 1, 0).is_empty());
+        let all = [0, 1, 2, 3];
+        assert_eq!(tabs_to_close(CloseSet::Others, &all, 1), [0, 2, 3]);
+        assert_eq!(tabs_to_close(CloseSet::Right, &all, 1), [2, 3]);
+        assert!(tabs_to_close(CloseSet::Right, &all, 3).is_empty());
+        assert!(tabs_to_close(CloseSet::Others, &[0], 0).is_empty());
+        // Only the tabs of the window of the clicked one.
+        assert_eq!(tabs_to_close(CloseSet::Others, &[1, 4, 6], 4), [1, 6]);
+        assert_eq!(tabs_to_close(CloseSet::Right, &[1, 4, 6], 4), [6]);
+    }
+
+    #[test]
+    fn ctrl_tab_goes_around_the_tabs_of_the_window() {
+        let own = [1, 4, 6];
+        assert_eq!(neighbour(&own, 1, true), Some(4));
+        assert_eq!(neighbour(&own, 6, true), Some(1));
+        assert_eq!(neighbour(&own, 1, false), Some(6));
+        assert_eq!(neighbour(&own, 4, false), Some(1));
+        assert_eq!(neighbour(&[4], 4, true), None);
+        assert_eq!(neighbour(&own, 2, true), None);
     }
 
     #[test]

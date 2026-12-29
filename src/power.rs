@@ -40,16 +40,23 @@ mod sys {
     pub fn set(_flags: u32) {}
 }
 
+thread_local! {
+    /// The guards of this thread that live.
+    static GUARDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// While it lives, the display and the system are not put to sleep. The state belongs to the
 /// thread that created the guard, so it has to be dropped on the same thread (the UI thread,
 /// where it lives in the full screen state of the `App`; dropping the `App` drops it too, and
 /// Windows forgets the state when the thread ends anyway).
+/// Several windows may show a presentation at once (#130): the last guard gives the control back.
 pub struct AwakeGuard {
     _not_send: std::marker::PhantomData<*const ()>,
 }
 
 impl AwakeGuard {
     pub fn new() -> Self {
+        GUARDS.set(GUARDS.get() + 1);
         sys::set(awake_flags());
         Self {
             _not_send: std::marker::PhantomData,
@@ -59,7 +66,10 @@ impl AwakeGuard {
 
 impl Drop for AwakeGuard {
     fn drop(&mut self) {
-        sys::set(release_flags());
+        GUARDS.set(GUARDS.get() - 1);
+        if GUARDS.get() == 0 {
+            sys::set(release_flags());
+        }
     }
 }
 
@@ -79,6 +89,11 @@ mod tests {
     #[test]
     fn guard_can_be_made_and_dropped() {
         let guard = AwakeGuard::new();
+        let other = AwakeGuard::new();
+        assert_eq!(GUARDS.get(), 2);
         drop(guard);
+        assert_eq!(GUARDS.get(), 1, "the other window still presents");
+        drop(other);
+        assert_eq!(GUARDS.get(), 0);
     }
 }

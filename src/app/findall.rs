@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 
+use crate::app::window_state::WinId;
 use crate::app::*;
 use crate::pdf::DocId;
 use crate::pdf::text::Matcher;
@@ -12,6 +13,8 @@ use crate::pdf::text::Matcher;
 /// The state of a search over all open documents.
 #[derive(Default)]
 pub(in crate::app) struct FindAll {
+    /// The window whose find bar the search is of (#130).
+    pub by: WinId,
     /// Documents still to search, in order.
     queue: VecDeque<DocId>,
     /// What is searched for.
@@ -36,6 +39,19 @@ impl FindAll {
         self.started && self.done < self.total
     }
 
+    /// The document is not to be searched any more; `true` when it is the one searched now.
+    fn forget(&mut self, doc: DocId) -> bool {
+        if self.current == Some(doc) {
+            self.total -= 1;
+            return true;
+        }
+        if let Some(at) = self.queue.iter().position(|d| *d == doc) {
+            self.queue.remove(at);
+            self.total -= 1;
+        }
+        false
+    }
+
     /// The 1-based number of the document searched now.
     pub fn number(&self) -> usize {
         (self.done + 1).min(self.total)
@@ -54,6 +70,7 @@ impl App {
             .filter_map(|i| self.tabs[i].doc.as_ref().map(|d| d.id))
             .collect();
         self.find_all = FindAll {
+            by: self.win.id,
             started: true,
             total: ids.len(),
             queue: ids,
@@ -79,7 +96,7 @@ impl App {
                 continue;
             };
             let kept = self.open_hits();
-            if self.begin_find(index, matcher.clone(), None, kept) {
+            if self.begin_find(self.find_all.by, index, matcher.clone(), None, kept) {
                 self.find_all.current = Some(id);
                 return;
             }
@@ -87,13 +104,20 @@ impl App {
         }
     }
 
+    /// The document has hits of this search (another window may have searched it for something
+    /// else).
+    pub(in crate::app) fn found_by_all(&self, doc: &document::DocView) -> bool {
+        doc.find.by == self.find_all.by && doc.find.total() > 0
+    }
+
+    fn found_docs(&self) -> impl Iterator<Item = &document::DocView> {
+        let docs = self.tabs.iter().filter_map(|t| t.doc.as_ref());
+        docs.filter(|d| self.found_by_all(d))
+    }
+
     /// The hits of all open documents.
     fn open_hits(&self) -> usize {
-        self.tabs
-            .iter()
-            .filter_map(|t| t.doc.as_ref())
-            .map(|d| d.find.total())
-            .sum()
+        self.found_docs().map(|d| d.find.total()).sum()
     }
 
     /// The search of a document ended: go on with the next one, unless it reached the limit.
@@ -117,27 +141,23 @@ impl App {
         }
     }
 
-    /// A tab was closed: when its document was the one searched, the search must not wait for it.
+    /// A tab was closed, or its window searches it for something else: the search must not wait for
+    /// the document, nor come to it later.
     pub(in crate::app) fn find_all_closed(&mut self, doc: DocId) {
-        if self.find_all.current == Some(doc) {
-            self.find_all.total -= 1;
+        if self.find_all.forget(doc) {
             self.find_all_next();
         }
     }
 
     /// "12 hits in 3 documents" and, while the search runs, "document 2 of 5".
     pub(in crate::app) fn find_all_summary(&self) -> String {
-        let docs = self
-            .tabs
-            .iter()
-            .filter_map(|t| t.doc.as_ref())
-            .filter(|d| d.find.total() > 0)
-            .count();
+        let docs = self.found_docs().count();
         let total = self.open_hits();
         let cut_pages = self
             .tabs
             .iter()
             .filter_map(|t| t.doc.as_ref())
+            .filter(|d| d.find.by == self.find_all.by)
             .map(|d| d.find.cut_pages)
             .sum();
         let mut text = if total == 0 && !self.find_all.running() {
@@ -171,6 +191,23 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_document_searched_for_something_else_is_left_out() {
+        let [now, next, last] = [1, 2, 3];
+        let mut f = FindAll {
+            started: true,
+            total: 3,
+            queue: [next, last].into(),
+            current: Some(now),
+            ..FindAll::default()
+        };
+        assert!(!f.forget(next), "a waiting one needs no other to start");
+        assert_eq!((f.total, f.queue.len()), (2, 1));
+        assert!(!f.forget(next), "only once");
+        assert!(f.forget(now));
+        assert_eq!((f.total, f.queue.front()), (1, Some(&last)));
+    }
 
     #[test]
     fn progress_counts_documents() {

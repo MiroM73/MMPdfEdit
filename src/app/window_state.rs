@@ -1,8 +1,11 @@
 //! What belongs to one main window of the program (#130): its active tab, its tab strip, ribbon,
-//! find bar and status bar. Jobs, dialogs, tools, the clipboard and the settings are of the program
-//! and stay in `App`, and so does the one list of all tabs (`App::tabs`).
+//! find bar and status bar, and what a mouse tool is in the middle of. Jobs, dialogs, the clipboard
+//! and the settings (the chosen tool too) are of the program and stay in `App`, and so does the one
+//! list of all tabs (`App::tabs`): a tab says which window it is in (`DocTab::window`), and the
+//! order of the tabs of a window is their order in that list.
 //!
-//! `App::win` is the window being drawn or worked with. Nothing here may refer to a tab by its index
+//! `App::win` is the window being drawn or worked with, the others wait in `App::windows`
+//! (`windows.rs`). Nothing here may refer to a tab by its index
 //! for longer than a frame or a drag: the active tab is a [`TabKey`], which stays right when other
 //! tabs are closed or moved.
 
@@ -23,10 +26,41 @@ impl TabKey {
     }
 }
 
+/// Names a main window for as long as the program runs. The first one is the root viewport, whose
+/// end is the end of the program; there is always one with that name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+pub(in crate::app) struct WinId(pub u32);
+
+impl WinId {
+    pub const ROOT: Self = Self(0);
+
+    pub fn viewport(self) -> egui::ViewportId {
+        if self == Self::ROOT {
+            egui::ViewportId::ROOT
+        } else {
+            egui::ViewportId::from_hash_of(("main_window", self.0))
+        }
+    }
+}
+
+/// An id for something every main window has one of: what is kept under a fixed id in
+/// `Context::data` is shared by all windows.
+pub(crate) fn window_id(ctx: &egui::Context, name: &'static str) -> egui::Id {
+    egui::Id::unique((name, ctx.viewport_id()))
+}
+
 /// The last compiled find query: text, options and the matcher or the error of a pattern.
 type CompiledFind = (String, SearchOptions, Result<Arc<Matcher>, String>);
 
 pub(in crate::app) struct WindowState {
+    pub id: WinId,
+    /// Its OS window; for the root window the program made it.
+    pub native: windows::NativeState,
+    /// When it had the focus last, as a number that only grows (`Windows::follow_focus`).
+    pub used: u64,
+    /// The mouse tools, with the drags they are in the middle of; `Config::tool` names the active
+    /// one, the same in every window.
+    pub tools: Vec<Box<dyn crate::tools::Tool>>,
     /// The tab shown; `None` only while the window has no tab.
     pub active: Option<TabKey>,
     /// The window title last sent.
@@ -61,8 +95,12 @@ pub(in crate::app) struct WindowState {
 }
 
 impl WindowState {
-    pub fn new() -> Self {
+    pub fn new(id: WinId) -> Self {
         Self {
+            id,
+            native: Default::default(),
+            used: 0,
+            tools: crate::tools::all(),
             active: None,
             title: String::new(),
             window_handle: 0,
@@ -117,12 +155,25 @@ impl WindowState {
     }
 
     /// The tab `closed` was taken out of the list at `index`; `left` are the tabs that remain. When
-    /// it was the active one, the tab after it takes its place, for the last tab the one before.
+    /// it was the active one, the tab of this window after it takes its place, for the last tab the
+    /// one before.
     pub fn tab_closed(&mut self, left: &[DocTab], closed: TabKey, index: usize) {
         if self.active == Some(closed) {
-            self.active = left.get(index).or(left.last()).map(|t| t.key);
+            let (before, after) = left.split_at(index.min(left.len()));
+            self.active = after
+                .iter()
+                .chain(before.iter().rev())
+                .find(|t| t.window == self.id)
+                .map(|t| t.key);
         }
     }
+}
+
+/// The tabs of a window as indices of the list of all tabs, in the order of its strip.
+pub(in crate::app) fn tabs_of(tabs: &[DocTab], window: WinId) -> Vec<usize> {
+    (0..tabs.len())
+        .filter(|&i| tabs[i].window == window)
+        .collect()
 }
 
 impl App {
@@ -135,9 +186,10 @@ impl App {
         self.win.tab(&self.tabs)
     }
 
-    /// Adds a tab at the end and returns its index. It is shown only when it is the first one
-    /// (`activate_tab` shows it otherwise).
-    pub(in crate::app) fn push_tab(&mut self, tab: DocTab) -> usize {
+    /// Adds a tab at the end of the current window and returns its index. It is shown only when it
+    /// is the first one (`activate_tab` shows it otherwise).
+    pub(in crate::app) fn push_tab(&mut self, mut tab: DocTab) -> usize {
+        tab.window = self.win.id;
         self.win.tab_added(tab.key);
         self.tabs.push(tab);
         self.tabs.len() - 1
@@ -156,7 +208,7 @@ mod tests {
     /// A window with the tabs `names`, the one at `active` shown.
     fn window(names: &[&str], active: usize) -> (WindowState, Vec<DocTab>) {
         let tabs: Vec<DocTab> = names.iter().map(|n| tab(n)).collect();
-        let mut win = WindowState::new();
+        let mut win = WindowState::new(WinId::ROOT);
         win.active = Some(tabs[active].key);
         (win, tabs)
     }
@@ -164,6 +216,58 @@ mod tests {
     fn close(win: &mut WindowState, tabs: &mut Vec<DocTab>, index: usize) {
         let closed = tabs.remove(index);
         win.tab_closed(tabs, closed.key, index);
+    }
+
+    /// Tabs `a0 b1 c0 d1`: the number is the window.
+    fn two_windows() -> Vec<DocTab> {
+        ["a0", "b1", "c0", "d1"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let mut t = tab(name);
+                t.window = WinId(i as u32 % 2);
+                t
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_window_has_its_own_tabs_in_the_order_of_the_list() {
+        let tabs = two_windows();
+        assert_eq!(tabs_of(&tabs, WinId::ROOT), [0, 2]);
+        assert_eq!(tabs_of(&tabs, WinId(1)), [1, 3]);
+        assert!(tabs_of(&tabs, WinId(2)).is_empty());
+    }
+
+    #[test]
+    fn a_closed_tab_is_followed_by_one_of_the_same_window() {
+        for (closed, shown) in [
+            (0, Some("c0")),
+            (1, Some("d1")),
+            (2, Some("a0")),
+            (3, Some("b1")),
+        ] {
+            let mut tabs = two_windows();
+            let mut win = WindowState::new(tabs[closed].window);
+            win.active = Some(tabs[closed].key);
+            close(&mut win, &mut tabs, closed);
+            let name = win.tab(&tabs).map(DocTab::name);
+            assert_eq!(name.as_deref(), shown, "closed {closed}");
+        }
+        // The last tab of the window: the tabs of the other one are not taken.
+        let mut tabs = two_windows();
+        tabs[3].window = WinId::ROOT;
+        let mut win = WindowState::new(WinId(1));
+        win.active = Some(tabs[1].key);
+        close(&mut win, &mut tabs, 1);
+        assert_eq!(win.active, None);
+    }
+
+    #[test]
+    fn every_window_has_its_own_viewport() {
+        assert_eq!(WinId::ROOT.viewport(), egui::ViewportId::ROOT);
+        assert_ne!(WinId(1).viewport(), egui::ViewportId::ROOT);
+        assert_ne!(WinId(1).viewport(), WinId(2).viewport());
     }
 
     #[test]
@@ -174,7 +278,7 @@ mod tests {
 
     #[test]
     fn without_tabs_nothing_is_active_and_the_first_tab_is_at_once() {
-        let mut win = WindowState::new();
+        let mut win = WindowState::new(WinId::ROOT);
         let mut tabs = Vec::new();
         assert_eq!(win.active_index(&tabs), None);
         assert!(win.tab(&tabs).is_none() && win.tab_mut(&mut tabs).is_none());

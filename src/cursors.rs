@@ -592,8 +592,9 @@ struct Wish {
     pass: u64,
 }
 
-fn wish_id() -> egui::Id {
-    egui::Id::unique("mmpdfedit_cursor_wish")
+/// The wish of one window: the passes are counted for each of them.
+fn wish_id(ctx: &egui::Context) -> egui::Id {
+    egui::Id::unique(("mmpdfedit_cursor_wish", ctx.viewport_id()))
 }
 
 /// Asks for the picture of `kind` over the page: sets its system pointer (the fallback) and
@@ -606,7 +607,8 @@ pub fn request(ctx: &egui::Context, kind: CursorKind) {
         icon,
         pass: ctx.cumulative_pass_nr(),
     };
-    ctx.data_mut(|d| d.insert_temp(wish_id(), wish));
+    let id = wish_id(ctx);
+    ctx.data_mut(|d| d.insert_temp(id, wish));
 }
 
 /// Whether the wish of `pass` is granted: the pointer the frame ended with is still its fallback.
@@ -629,8 +631,15 @@ fn current_scale(ctx: &egui::Context, percent: u32) -> f32 {
 /// Cheap (a lookup and an `Arc` clone). `percent` is `Config::pointer_size_percent`; the pointer
 /// size of Windows is read again when the window gets the focus.
 pub fn apply(ctx: &egui::Context, percent: u32) {
-    refresh_on_focus(ctx.input(|i| i.viewport().focused).unwrap_or(true));
-    let wish = ctx.data(|d| d.get_temp::<Wish>(wish_id()));
+    // Any window of the program: with several of them only one has the focus, and the registry must
+    // not be read in every frame of the others.
+    let focused = |i: &egui::InputState| {
+        let mut windows = i.raw.viewports.values();
+        windows.any(|v| v.focused.unwrap_or(true))
+    };
+    refresh_on_focus(ctx.input(focused));
+    let id = wish_id(ctx);
+    let wish = ctx.data(|d| d.get_temp::<Wish>(id));
     let final_icon = ctx.output(|o| o.cursor_icon);
     if let Some(kind) = granted(wish, ctx.cumulative_pass_nr(), final_icon) {
         ctx.set_cursor_image(Some(image(kind, current_scale(ctx, percent))));

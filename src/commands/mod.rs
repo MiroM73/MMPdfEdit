@@ -202,6 +202,8 @@ pub enum Action {
     ExportBookmarks,
     DeleteAllBookmarks,
     NextTab,
+    /// View → Move Tab to New Window (#130).
+    TabToNewWindow,
     PrevTab,
     ToggleSidePane,
     /// Only the tab names of the ribbon are shown (#117).
@@ -291,8 +293,10 @@ pub struct CommandState {
     /// Number of the page shown (0-based) and the number of pages.
     pub page: usize,
     pub page_count: usize,
-    /// Number of document tabs.
+    /// Number of document tabs in the window.
     pub tab_count: usize,
+    /// The system can open further main windows (#130).
+    pub new_window: bool,
     /// The side pane (Bookmarks / Thumbnails / ...) is shown.
     pub side_pane_visible: bool,
     /// The ribbon is minimised to the tab names (#117).

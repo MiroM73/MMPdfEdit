@@ -149,7 +149,8 @@ impl App {
     fn update_title(&mut self, ctx: &egui::Context) {
         let title = window_title(self.active_tab().map(|t| t.marked_name(t.name())));
         if title != self.win.title {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            let command = egui::ViewportCommand::Title(title.clone());
+            ctx.send_viewport_cmd_to(self.win.id.viewport(), command);
             self.win.title = title;
         }
     }

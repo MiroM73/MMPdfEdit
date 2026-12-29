@@ -28,13 +28,14 @@ const TEXT_SIZE: f32 = 12.0;
 
 /// Where `layer` notes the pass in which a check box or radio button of a form had the keyboard
 /// focus: Space belongs to it then, not to the page scroll of the viewer.
-pub(in crate::app) fn button_focus_id() -> egui::Id {
-    egui::Id::unique("form-button-focus")
+pub(in crate::app) fn button_focus_id(ctx: &egui::Context) -> egui::Id {
+    window_state::window_id(ctx, "form-button-focus")
 }
 
 /// Whether a check box or radio button of a form has the keyboard focus (as of the last passes).
 pub(in crate::app) fn button_has_focus(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<u64>(button_focus_id()))
+    let id = button_focus_id(ctx);
+    ctx.data(|d| d.get_temp::<u64>(id))
         .is_some_and(|pass| ctx.cumulative_pass_nr() <= pass + 2)
 }
 
@@ -534,7 +535,8 @@ pub(in crate::app) fn layer(
                     }
                     if response.has_focus() {
                         let pass = ui.ctx().cumulative_pass_nr();
-                        ui.data_mut(|d| d.insert_temp(button_focus_id(), pass));
+                        let id = button_focus_id(ui.ctx());
+                        ui.data_mut(|d| d.insert_temp(id, pass));
                         // Space (or Enter) is a click for egui; Tab is ours, so it follows `tab_order`.
                         ui.memory_mut(|m| {
                             m.set_focus_lock_filter(

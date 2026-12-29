@@ -290,7 +290,7 @@ impl App {
         }
 
         // The mouse tool says whether a drag scrolls the pages or is its own.
-        let tool = tools::find(&mut self.tools, &self.cfg.tool);
+        let tool = tools::find(&mut self.win.tools, &self.cfg.tool);
         let drag = if tool.drag_scrolls() {
             egui::scroll_area::DragScroll::Always
         } else {

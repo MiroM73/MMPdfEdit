@@ -20,6 +20,47 @@ fn pane_width_range(zoom: f32, window: f32) -> (f32, f32) {
     let max = (PANE_WIDTH_RANGE.end() * zoom).min(window * 0.7).max(min);
     (min, max)
 }
+
+/// The panel of the shown pane. Its width is kept unzoomed in the settings (`setting`); it is as
+/// wide as that times its zoom, as far as the window allows. Returns the width for the settings.
+fn pane_panel(
+    ui: &mut egui::Ui,
+    zoom: f32,
+    setting: f32,
+    content: impl FnOnce(&mut egui::Ui),
+) -> f32 {
+    let ctx = ui.ctx().clone();
+    let (min, max) = pane_width_range(zoom, ctx.content_rect().width());
+    let wanted = (setting * zoom).clamp(min, max);
+    // A new id per zoom gives it the new width at once.
+    let salt = ("side_pane", (zoom * 100.0).round() as i32);
+    // Each main window keeps the width its pane had, the setting is one for all of them (#130).
+    // When it was changed in another window, this pane follows instead of writing its old width
+    // back.
+    let id = ui.scope_id().with(salt);
+    let seen_id = window_state::window_id(&ctx, "pane_width_seen");
+    let seen = ctx.data(|d| d.get_temp::<(f32, f32)>(seen_id));
+    if seen.is_some_and(|(z, width)| z == zoom && width != setting)
+        && let Some(mut state) = egui::PanelState::load(&ctx, id)
+    {
+        state.outer_rect.set_width(wanted);
+        ctx.data_mut(|d| d.insert_persisted(id, state));
+    }
+    let shown = egui::Panel::left(salt)
+        .resizable(true)
+        .default_size(wanted)
+        .size_range(min..=max)
+        .show(ui, content);
+    // Remember the width, but only when the user changed it (a setting that is "changed" every
+    // frame would keep the program repainting): not in the frame the zoom changed in, and not
+    // while the window holds it at another width than the wanted one.
+    let width = shown.response.rect.width();
+    let changed = seen.is_some_and(|(z, _)| z == zoom) && (width - wanted).abs() > 0.5;
+    let setting = if changed { width / zoom } else { setting };
+    ctx.data_mut(|d| d.insert_temp(seen_id, (zoom, setting)));
+    setting
+}
+
 /// How many thumbnail requests may be waiting in the worker at once.
 const MAX_PENDING_THUMBS: usize = 16;
 
@@ -46,29 +87,11 @@ impl App {
             }
             return;
         }
-        // The width is kept unzoomed in the settings; the pane is as wide as that times its zoom,
-        // as far as the window allows. A new id per zoom gives it the new width at once.
-        let (min, max) = pane_width_range(zoom, ui.ctx().content_rect().width());
-        let wanted = (self.cfg.side_pane_width * zoom).clamp(min, max);
-        let shown = egui::Panel::left(egui::Id::unique((
-            "side_pane",
-            (zoom * 100.0).round() as i32,
-        )))
-        .resizable(true)
-        .default_size(wanted)
-        .size_range(min..=max)
-        .show(ui, |ui| {
-            uizoom::with_zoom(ui, uizoom::Part::Pane, |ui| self.pane_content(ui))
+        let width = pane_panel(ui, zoom, self.cfg.side_pane_width, |ui| {
+            uizoom::with_zoom(ui, uizoom::Part::Pane, |ui| self.pane_content(ui));
         });
-        // Remember the width, but only when the user changed it (a setting that is "changed" every
-        // frame would keep the program repainting): not in the frame the zoom changed in, and not
-        // while the window holds it at another width than the wanted one.
-        let width = shown.response.rect.width();
-        let seen_id = egui::Id::unique("pane_zoom_seen");
-        let seen = ctx.data(|d| d.get_temp::<f32>(seen_id)).unwrap_or(0.0);
-        ctx.data_mut(|d| d.insert_temp(seen_id, zoom));
-        if seen == zoom && (width - wanted).abs() > 0.5 {
-            self.cfg.side_pane_width = width / zoom;
+        if width != self.cfg.side_pane_width {
+            self.cfg.side_pane_width = width;
             self.cfg_dirty = true;
         }
     }
@@ -181,6 +204,53 @@ impl App {
             Some(PaneAction::CropPages) => self.open_crop_dialog(),
             Some(PaneAction::DuplicatePages) => self.duplicate_pages(),
             None => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::window_state::WinId;
+
+    /// A frame of a window with the pane; returns the setting and the width of the pane.
+    fn frame(ctx: &egui::Context, window: u32, setting: f32) -> (f32, f32) {
+        let viewport = WinId(window).viewport();
+        let input = egui::RawInput {
+            viewport_id: viewport,
+            viewports: std::iter::once((viewport, egui::ViewportInfo::default())).collect(),
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1200.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = (0.0, 0.0);
+        let output = ctx.run_ui(input, |ui| {
+            let before = ui.available_width();
+            let setting = pane_panel(ui, 1.0, setting, |ui| {
+                ui.take_available_space();
+            });
+            out = (setting, before - ui.available_width());
+        });
+        output.drop_without_applying_deltas();
+        out
+    }
+
+    #[test]
+    fn the_pane_of_every_window_follows_the_width_of_the_settings() {
+        let ctx = egui::Context::default();
+        for window in [0, 1, 0, 1] {
+            let (setting, width) = frame(&ctx, window, 220.0);
+            assert_eq!(setting, 220.0);
+            assert!((width - 220.0).abs() < 1.0, "{width}");
+        }
+        // It was dragged wider in one window: the other one takes it over, and neither writes its
+        // old width back.
+        for window in [1, 0, 1, 0] {
+            let (setting, width) = frame(&ctx, window, 300.0);
+            assert_eq!(setting, 300.0, "window {window}");
+            assert!((width - 300.0).abs() < 1.0, "window {window}: {width}");
         }
     }
 }

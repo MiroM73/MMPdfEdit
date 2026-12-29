@@ -174,14 +174,14 @@ impl App {
     /// and the keys of the selected fields work while a form tool is the tool.
     pub(in crate::app) fn form_design_frame(&mut self, ctx: &egui::Context) {
         let font = self.cfg.type_font.clone();
-        let active = self.active();
-        for (index, tab) in self.tabs.iter_mut().enumerate() {
+        let (window, active) = (self.win.id, self.win.active);
+        for tab in self.tabs.iter_mut().filter(|t| t.window == window) {
             let Some(doc) = tab.doc.as_mut() else {
                 continue;
             };
             doc.edit.set_form_font(&font);
             // Fields moved by the arrow keys when the tab was left.
-            if Some(index) != active {
+            if Some(tab.key) != active {
                 doc.edit.finish_form_nudge();
             }
         }

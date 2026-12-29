@@ -4,6 +4,7 @@
 
 use crate::app::document::{lexical_key, path_key};
 use crate::app::tabs::{CloseSet, TitleStyle, tabs_to_close};
+use crate::app::window_state::{WinId, tabs_of};
 use crate::app::*;
 use crate::pdf::DocProperties;
 use crate::pdf::fileinfo;
@@ -19,6 +20,9 @@ pub(in crate::app) enum TabCmd {
     CloseOthers,
     CloseRight,
     Duplicate,
+    /// Move to New Window / Move to Window (#130).
+    NewWindow,
+    ToWindow(WinId),
     /// Tab Title Style: the choice made.
     TitleStyle(TitleStyle),
     CopyName,
@@ -82,8 +86,11 @@ impl App {
         let unsaved = tab
             .and_then(|t| t.doc.as_ref())
             .is_some_and(|d| d.edit.unsaved());
-        let others = self.tabs.len() > 1;
-        let right = index + 1 < self.tabs.len();
+        // The other tabs are those of the same window.
+        let window = tab.map_or(self.win.id, |t| t.window);
+        let own = tabs_of(&self.tabs, window);
+        let others = own.len() > 1;
+        let right = own.last().is_some_and(|&last| last != index);
         let not_open = Some(t!("tabmenu.not_open"));
         let windows_only = (!crate::shellfile::SUPPORTED).then(|| t!("tabmenu.windows_only"));
         // The file of a document that is not open is not asked for on this thread (#57). The rule
@@ -147,6 +154,31 @@ impl App {
             &(if has_doc { None } else { not_open.clone() }),
         ));
         ui.separator();
+        let no_window = match (self.windows.native, others) {
+            (false, _) => Some(t!("tabmenu.no_windows")),
+            (_, false) => Some(t!("tabmenu.only_tab")),
+            _ => None,
+        };
+        pick(item(
+            ui,
+            TabCmd::NewWindow,
+            "tabmenu.new_window",
+            &no_window,
+        ));
+        let windows = self.other_windows(window);
+        if !windows.is_empty() {
+            let mut to = None;
+            ui.menu_button(t!("tabmenu.to_window"), |ui| {
+                for (id, name) in windows {
+                    if ui.button(name).clicked() {
+                        to = Some(TabCmd::ToWindow(id));
+                        ui.close();
+                    }
+                }
+            });
+            pick(to);
+        }
+        ui.separator();
         let current = TitleStyle::from_id(&self.cfg.tab_title);
         let mut style = None;
         ui.menu_button(t!("tabmenu.title_style"), |ui| {
@@ -199,13 +231,17 @@ impl App {
         match cmd {
             TabCmd::Close => self.request_close_tab(index),
             TabCmd::CloseOthers => {
-                let set = tabs_to_close(CloseSet::Others, self.tabs.len(), index);
+                let own = tabs_of(&self.tabs, tab.window);
+                let set = tabs_to_close(CloseSet::Others, &own, index);
                 self.request_close_tabs(&set, Some(index));
             }
             TabCmd::CloseRight => {
-                let set = tabs_to_close(CloseSet::Right, self.tabs.len(), index);
+                let own = tabs_of(&self.tabs, tab.window);
+                let set = tabs_to_close(CloseSet::Right, &own, index);
                 self.request_close_tabs(&set, Some(index));
             }
+            TabCmd::NewWindow => self.move_tab_to_window(index, None),
+            TabCmd::ToWindow(window) => self.move_tab_to_window(index, Some(window)),
             TabCmd::TitleStyle(style) => {
                 self.cfg.tab_title = style.id().to_owned();
                 self.cfg_dirty = true;

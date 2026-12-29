@@ -112,7 +112,8 @@ impl Rig {
     }
 
     fn has_focus(&self) -> bool {
-        self.ctx.memory(|m| m.has_focus(box_id()))
+        let id = box_id(&self.ctx);
+        self.ctx.memory(|m| m.has_focus(id))
     }
 
     fn found(&self) -> Vec<&'static str> {

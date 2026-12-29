@@ -131,7 +131,8 @@ impl App {
     }
 
     fn enter_full_screen(&mut self, ctx: &egui::Context, presentation: bool) {
-        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+        let command = egui::ViewportCommand::Fullscreen(true);
+        ctx.send_viewport_cmd_to(self.win.id.viewport(), command);
         self.win.ribbon_popup = None;
         self.win.full_screen = Some(FullScreen::new(
             presentation,
@@ -144,7 +145,8 @@ impl App {
     /// Back to the window as it was: winit remembers whether it was maximised.
     fn leave_full_screen(&mut self, ctx: &egui::Context) {
         if self.win.full_screen.take().is_some() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            let command = egui::ViewportCommand::Fullscreen(false);
+            ctx.send_viewport_cmd_to(self.win.id.viewport(), command);
             self.show_current_page();
         }
     }
@@ -313,8 +315,8 @@ impl App {
         if self.win.full_screen.is_none() {
             return;
         }
-        // The last document was closed: nothing to show on the whole screen.
-        if self.tabs.is_empty() {
+        // The last document of the window was closed: nothing to show on the whole screen.
+        if self.win.active.is_none() {
             self.leave_full_screen(ctx);
             return;
         }

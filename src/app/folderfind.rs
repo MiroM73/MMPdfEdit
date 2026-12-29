@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use crate::app::document::lexical_key;
 use crate::app::search::FindState;
+use crate::app::window_state::WinId;
 use crate::app::*;
 use crate::folderscan::{self, Scan};
 use crate::pdf::service::{PdfService, SLOW};
@@ -65,6 +66,8 @@ struct PendingHit {
 
 #[derive(Default)]
 pub(in crate::app) struct FolderFind {
+    /// The window whose find bar the search is of (#130).
+    pub by: WinId,
     pub phase: Phase,
     pub root: PathBuf,
     /// What is searched for.
@@ -274,7 +277,9 @@ impl App {
     /// Starts the search of the folder of the settings for the text of the find box. Needs the
     /// context so the walking thread can wake the UI.
     pub(in crate::app) fn start_folder_find(&mut self, ctx: &egui::Context) {
-        self.stop_find_everywhere();
+        self.stop_find();
+        // Of another window: there is one search in a folder.
+        self.reset_folder_find();
         if self.find_query().is_empty() {
             return;
         }
@@ -296,6 +301,7 @@ impl App {
             ctx.request_repaint();
         });
         self.folder_find = FolderFind {
+            by: self.win.id,
             phase: Phase::Walking,
             root,
             matcher: Some(matcher),
@@ -479,7 +485,7 @@ impl App {
             return;
         };
         // From the page of the hit, so that the hit limit cannot end the search before it.
-        if self.begin_find(index, matcher, Some(page), 0)
+        if self.begin_find(self.folder_find.by, index, matcher, Some(page), 0)
             && let Some(doc) = self.tabs[index].doc.as_mut()
         {
             doc.find.want = Some((page, start));

@@ -258,8 +258,9 @@ impl App {
                 let opacity = self.cfg.stamp_opacity.clamp(0.05, 1.0);
                 // The tool that shows the handles of the new picture.
                 self.set_tool("stamp");
-                if let Some(doc) = self.doc_mut()
-                    && doc.id == id
+                // The document it was pasted into, in whichever window it is shown.
+                if self.window_showing(id).is_some()
+                    && let Some(doc) = self.doc_by_id(id)
                 {
                     let centre = doc.view.view_centre;
                     let page = centre.map_or(doc.view.current, |c| c.page);

@@ -46,6 +46,7 @@ fn take(requests: &Requests) -> Vec<ActionRequest> {
 
 /// The controls of one open tool window as the system sees them.
 pub(in crate::app) struct WindowAccess {
+    window: RawWindow,
     adapter: SubclassingAdapter,
     requests: Requests,
 }
@@ -71,7 +72,16 @@ impl WindowAccess {
         };
         // `HiddenWindows` lists only windows that are not visible: the adapter panics otherwise.
         let adapter = SubclassingAdapter::new(HWND(window), handler.clone(), handler);
-        Some(Self { adapter, requests })
+        Some(Self {
+            window,
+            adapter,
+            requests,
+        })
+    }
+
+    /// The handle of the window.
+    pub(in crate::app) fn window(&self) -> isize {
+        self.window as isize
     }
 
     /// Right before the window is drawn: hands over what was asked for and says that its tree is

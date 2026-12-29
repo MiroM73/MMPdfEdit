@@ -196,7 +196,8 @@ impl App {
             on_top: false,
         };
         // Inside the window the context reports the pixels per point of that window.
-        let ppp = ctx.pixels_per_point();
+        // The main window it magnifies may be on another monitor than the root.
+        let ppp = ctx.input_for(self.win.id.viewport(), |i| i.pixels_per_point());
         let mut window = std::mem::replace(&mut self.loupe.win, ToolWindow::new("loupe"));
         let mut state = std::mem::take(&mut self.cfg.loupe_window);
         let before = state.clone();

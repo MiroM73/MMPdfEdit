@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::app::viewstate::{Split, ViewState};
-use crate::app::window_state::TabKey;
+use crate::app::window_state::{TabKey, WinId};
 use crate::app::*;
 use crate::panes::PaneState;
 use crate::pdf::service::CancelToken;
@@ -110,6 +110,8 @@ impl DocView {
 pub(in crate::app) struct DocTab {
     /// Names the tab, also after others were closed or moved.
     pub key: TabKey,
+    /// The main window it is in (#130).
+    pub window: WinId,
     pub path: PathBuf,
     /// `lexical_key` of `path`: found without touching the file system (#57).
     pub lexical: String,
@@ -168,6 +170,7 @@ impl DocTab {
     pub fn new(path: PathBuf, zoom: ZoomMode, view: ViewMode, page: usize) -> Self {
         Self {
             key: TabKey::next(),
+            window: WinId::ROOT,
             lexical: lexical_key(&path),
             canonical: None,
             path,

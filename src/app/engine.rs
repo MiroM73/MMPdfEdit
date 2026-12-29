@@ -24,7 +24,8 @@ impl App {
             split: self.doc().and_then(|d| d.split_dir()),
             page: self.doc().map_or(0, |d| d.view.current),
             page_count: self.doc().map_or(0, |d| d.pages.len()),
-            tab_count: self.tabs.len(),
+            tab_count: self.own_tabs().len(),
+            new_window: self.windows.native,
             side_pane_visible: self.cfg.side_pane_visible,
             ribbon_minimized: self.cfg.ribbon_collapsed,
             full_screen: self.win.full_screen.is_some(),
@@ -150,7 +151,7 @@ impl App {
                     self.request_close_tab(index);
                 }
             }
-            Action::Exit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Action::Exit => self.request_exit(ctx),
             Action::About => self.about.open(),
             Action::Shortcuts => self.shortcuts_win.open(),
             Action::QuickLaunch => {
@@ -229,6 +230,11 @@ impl App {
             ),
             Action::NextTab => self.switch_tab(true),
             Action::PrevTab => self.switch_tab(false),
+            Action::TabToNewWindow => {
+                if let Some(index) = self.active() {
+                    self.move_tab_to_window(index, None);
+                }
+            }
             Action::HandTool => self.set_tool("hand"),
             Action::SelectTextTool => self.set_tool("select_text"),
             Action::SelectAll => self.select_all(),

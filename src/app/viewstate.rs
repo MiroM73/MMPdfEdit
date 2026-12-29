@@ -190,6 +190,17 @@ impl DocView {
         std::iter::once(&mut self.view).chain(self.split.as_mut().map(|s| &mut s.other))
     }
 
+    /// The document goes to another main window (#130): its scroll areas are new ones there, so they
+    /// are told the offset to start at.
+    pub fn other_window(&mut self) {
+        for view in self.views_mut() {
+            view.jump = view.jump.or(Some(view.scroll));
+            // The passes are counted for each window.
+            view.hover = None;
+            view.hover_pass = 0;
+        }
+    }
+
     pub fn views(&self) -> impl Iterator<Item = &ViewState> {
         std::iter::once(&self.view).chain(self.split.as_ref().map(|s| &s.other))
     }

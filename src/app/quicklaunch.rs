@@ -27,8 +27,8 @@ const PAD: egui::Vec2 = egui::vec2(6.0, 4.0);
 /// The list opens from this many characters.
 const MIN_QUERY: usize = 2;
 
-fn box_id() -> egui::Id {
-    egui::Id::unique("quick_launch_box")
+fn box_id(ctx: &egui::Context) -> egui::Id {
+    window_state::window_id(ctx, "quick_launch_box")
 }
 
 /// The commands in the order of the ribbon: by tab, within a tab by group.
@@ -131,7 +131,8 @@ impl QuickLaunch {
         self.close();
         self.text.clear();
         self.selected = 0;
-        ctx.memory_mut(|m| m.surrender_focus(box_id()));
+        let id = box_id(ctx);
+        ctx.memory_mut(|m| m.surrender_focus(id));
     }
 
     /// Takes the keys of the box out of the frame before the handlers of the page and the windows
@@ -146,7 +147,8 @@ impl QuickLaunch {
             return;
         }
         // On Esc egui has already taken the focus off the box, so nobody having it counts too.
-        let ours = self.focused && ctx.memory(|m| m.focused().is_none_or(|f| f == box_id()));
+        let id = box_id(ctx);
+        let ours = self.focused && ctx.memory(|m| m.focused().is_none_or(|f| f == id));
         if !ours {
             return;
         }
@@ -214,7 +216,8 @@ impl QuickLaunch {
         if pressed && !in_list && pos.is_some_and(|p| !rect.contains(p)) {
             self.open = false;
             self.compact = false;
-            ctx.memory_mut(|m| m.surrender_focus(box_id()));
+            let id = box_id(&ctx);
+            ctx.memory_mut(|m| m.surrender_focus(id));
         } else if in_list && (pressed || released) {
             // A press on the list takes the focus off the box: give it back.
             self.focus = true;
@@ -289,7 +292,7 @@ impl QuickLaunch {
         };
         let field = ui.add(
             egui::TextEdit::singleline(&mut self.text)
-                .id(box_id())
+                .id(box_id(ui.ctx()))
                 .hint_text(hint)
                 .desired_width(width),
         );
@@ -328,7 +331,8 @@ impl QuickLaunch {
                 }
             }
         }
-        (rect, ctx.memory(|m| m.has_focus(box_id())))
+        let id = box_id(&ctx);
+        (rect, ctx.memory(|m| m.has_focus(id)))
     }
 
     /// The list under the box; returns the command that was chosen.

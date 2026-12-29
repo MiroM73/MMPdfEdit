@@ -51,9 +51,16 @@ impl App {
             }
             return rows;
         }
+        let all = self.cfg.find_scope == FindScope::AllOpen && self.find_all.started;
         for (tab, t) in self.tabs.iter().enumerate() {
             let Some(doc) = &t.doc else { continue };
-            if doc.find.total() == 0 {
+            // Without a search in all documents those of the window: another one has its own (#130).
+            let listed = if all {
+                self.found_by_all(doc)
+            } else {
+                t.window == self.win.id && doc.find.total() > 0
+            };
+            if !listed {
                 continue;
             }
             rows.push(Row::Document(tab, doc.find.total()));
@@ -61,7 +68,7 @@ impl App {
                 rows.extend((0..hits.len()).map(|i| Row::Hit(tab, *page, i)));
             }
         }
-        if self.cfg.find_scope == FindScope::AllOpen && self.find_all.started {
+        if all {
             let closed = || (0..self.tabs.len()).filter(|i| self.tabs[*i].doc.is_none());
             let failed = |i: &usize| self.tabs[*i].error.is_some();
             rows.extend(closed().filter(failed).map(Row::NotSearched));

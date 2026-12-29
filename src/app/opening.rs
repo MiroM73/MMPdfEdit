@@ -113,7 +113,7 @@ impl App {
     pub(in crate::app) fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         // Inside the main window the Merge window takes what is dropped while it is open (the
         // system does not tell where the drop landed). A window of its own gets its own drops.
-        if self.merge_win.is_open() && !(self.cfg.separate_windows && !ctx.embed_viewports()) {
+        if self.merge_win.is_open() && self.hosts_tool_windows(ctx) {
             return;
         }
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
@@ -124,7 +124,7 @@ impl App {
         self.open_files(pdfs);
         // Pictures (found by their first bytes, not by their name) go to the Create PDF window,
         // which inside the main window takes its own drops while it is open.
-        if self.create_pdf_win.is_open() && !(self.cfg.separate_windows && !ctx.embed_viewports()) {
+        if self.create_pdf_win.is_open() && self.hosts_tool_windows(ctx) {
             return;
         }
         let pictures: Vec<PathBuf> = others
@@ -347,7 +347,11 @@ impl App {
     /// (8.3 short name, mapped drive and share, link): it is closed and `other` takes its place –
     /// what `open_file_at` does for a name it recognises at once.
     fn merge_into(&mut self, index: usize, other: usize) {
-        let (was_active, page) = (self.active() == Some(index), self.tabs[index].page);
+        let tab = &self.tabs[index];
+        let page = tab.page;
+        let was_active = self
+            .window(tab.window)
+            .is_some_and(|w| w.active == Some(tab.key));
         let from = self.tabs[index].lexical.clone();
         self.close_tab(index);
         let other = if other > index { other - 1 } else { other };

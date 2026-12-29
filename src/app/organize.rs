@@ -152,7 +152,7 @@ impl App {
     /// it waited for, the outline is read again (its destinations are page numbers) and a search
     /// is run again.
     pub(in crate::app) fn pages_answered(&mut self, id: DocId, reorganised: Option<&Reorganised>) {
-        let active = self.doc().is_some_and(|d| d.id == id);
+        let shown_in = self.window_showing(id);
         let Some(doc) = self.doc_by_id(id) else {
             return;
         };
@@ -192,8 +192,12 @@ impl App {
         self.redact_search_pages_changed(id);
         // A search over all documents must not wait for this one.
         self.find_all_closed(id);
-        if active && searching && self.win.find_open {
-            self.start_find();
+        if let Some(window) = shown_in.filter(|_| searching) {
+            self.in_window(window, |app| {
+                if app.win.find_open {
+                    app.start_find();
+                }
+            });
         }
     }
 }

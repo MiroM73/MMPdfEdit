@@ -40,15 +40,20 @@ pub enum Under {
     Nobody,
 }
 
-/// What the zoom of the frame is based on.
+/// What the zoom of the frame is based on, the same for all windows.
 #[derive(Clone, Default)]
 struct State {
     zooms: [Option<f32>; 3],
     /// The factor of the part drawn now.
     current: Option<f32>,
-    target: Option<Option<Part>>,
     /// A shortcut is being typed: the zoom keys are left alone.
     capturing: bool,
+}
+
+/// What lies where in one OS window (the data of the context is shared by all of them).
+#[derive(Clone, Default)]
+struct Layout {
+    target: Option<Option<Part>>,
     /// The rectangles of the panels of this and of the previous frame.
     rects: Vec<(Part, egui::Rect)>,
     rects_prev: Vec<(Part, egui::Rect)>,
@@ -60,6 +65,11 @@ fn id() -> egui::Id {
 
 fn with_state<R>(ctx: &egui::Context, f: impl FnOnce(&mut State) -> R) -> R {
     ctx.data_mut(|d| f(d.get_temp_mut_or_default::<State>(id())))
+}
+
+fn with_layout<R>(ctx: &egui::Context, f: impl FnOnce(&mut Layout) -> R) -> R {
+    let id = egui::Id::unique(("uizoom_layout", ctx.viewport_id()));
+    ctx.data_mut(|d| f(d.get_temp_mut_or_default::<Layout>(id)))
 }
 
 fn slot(part: Part) -> Option<usize> {
@@ -211,7 +221,7 @@ pub fn with_zoom<R>(ui: &mut egui::Ui, part: Part, f: impl FnOnce(&mut egui::Ui)
 
 /// A panel of `part` takes this rectangle (the decision of the next frame uses it).
 pub fn note_rect(ctx: &egui::Context, part: Part, rect: egui::Rect) {
-    with_state(ctx, |st| st.rects.push((part, rect)));
+    with_layout(ctx, |l| l.rects.push((part, rect)));
 }
 
 /// Set by the main window every frame: the keys are being captured for a shortcut, so the zoom
@@ -220,12 +230,12 @@ pub fn set_keys_captured(ctx: &egui::Context, on: bool) {
     with_state(ctx, |st| st.capturing = on);
 }
 
-/// The start of a frame of the main window: what was noted last frame is what lies under the
+/// The start of a frame of a main window: what was noted last frame is what lies under the
 /// pointer now.
 pub fn begin_frame(ctx: &egui::Context) {
-    with_state(ctx, |st| {
-        st.rects_prev = std::mem::take(&mut st.rects);
-        st.target = None;
+    with_layout(ctx, |l| {
+        l.rects_prev = std::mem::take(&mut l.rects);
+        l.target = None;
     });
 }
 
@@ -318,15 +328,17 @@ pub fn take_input(
     capturing: bool,
 ) -> DocumentZoom {
     let pos = if native_window {
+        // Its rectangles decide nothing; they must not pile up.
+        begin_frame(ctx);
         // Inside a window of its own the pointer position of the keys does not matter.
         Some(egui::Pos2::ZERO)
     } else {
         ctx.input(|i| i.pointer.hover_pos())
     };
-    let rects = with_state(ctx, |st| st.rects_prev.clone());
+    let rects = with_layout(ctx, |l| l.rects_prev.clone());
     let target = decide(pos, under, &rects);
     if !native_window {
-        with_state(ctx, |st| st.target = Some(target));
+        with_layout(ctx, |l| l.target = Some(target));
     }
     let delta = ctx.input(|i| i.zoom_delta());
     let capturing = capturing || with_state(ctx, |st| st.capturing);
@@ -363,7 +375,7 @@ pub fn take_input(
 
 /// Whether the zoom events of this frame belong to the document (decided by `take_input`).
 pub fn document_is_target(ctx: &egui::Context) -> bool {
-    with_state(ctx, |st| st.target) == Some(Some(Part::Document))
+    with_layout(ctx, |l| l.target) == Some(Some(Part::Document))
 }
 
 /// `content` in a scroll area that has `min` as its least size: a window narrower than its

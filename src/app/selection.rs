@@ -309,7 +309,8 @@ impl App {
         start: usize,
         rects: &[(usize, Vec<TextLine>)],
     ) {
-        let Some(view) = self.doc().filter(|d| d.id == doc) else {
+        // Made in the window that shows the document; the answer comes in any of them.
+        let Some(view) = self.window_showing(doc).and_then(|_| self.doc_by_id(doc)) else {
             return;
         };
         let (page, y) = rects
@@ -324,7 +325,9 @@ impl App {
             y: y.clamp(0.0, height),
         };
         self.status_info = None;
-        self.bookmark_request(ctx, request);
+        if let Some(window) = self.window_showing(doc) {
+            self.in_window(window, |app| app.bookmark_request(ctx, request));
+        }
     }
 
     /// Marks the selected text of the active document (Highlight, Underline, Strikeout): at once
