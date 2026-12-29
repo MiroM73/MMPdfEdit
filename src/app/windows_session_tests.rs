@@ -167,6 +167,8 @@ fn without_windows_of_its_own_everything_is_in_one() {
     assert_eq!(strips(&h), ["abc[d]"]);
     let closed = h.app.tabs.iter().filter(|t| t.error.is_some());
     assert_eq!(closed.map(DocTab::name).collect::<String>(), "cd");
+    // The files do not exist: their tabs would be closed as soon as the check says so.
+    h.app.session_check = None;
     h.frame();
     assert!(h.app.windows.single());
     assert!(h.app.current_session(true).windows.len() == 1);
