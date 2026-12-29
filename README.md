@@ -9,11 +9,33 @@
 > The code was compiled and tested (unit tests and checks in the running application) during
 > generation. Review it like any other third-party code before using it in production.
 
-A desktop application in Rust (egui/eframe). A PDF reader and editor with the look of the MM family (RusTrace, MM PortLens). It is built modularly so features can be added one by one. _Work in progress – see [requirements and open questions](docs/requirements-questions.md)._
+**MM PdfEdit is a free program for Windows that reads and edits PDF files.** Write into documents and comment on them, fill in and
+create forms, move, add and remove pages, sign, protect and redact, scan and recognise text, export to Word. No account, no
+advertising, no watermarks, and [your documents stay on your computer](docs/privacy.md).
+
+![The main window with a report, its thumbnails and the Home tab](docs/images/main-window.png)
+
+### [⬇ Download the latest version](https://github.com/MiroM73/MMPdfEdit/releases/latest)
+
+Take the file that ends with `-setup.exe`. It installs for your user account, without administrator rights; there is also a ZIP that
+needs no installation ([more about installing](docs/installing.md)).
+
+| Comments | Pages, dark theme | Forms |
+|---|---|---|
+| [![Comments on a page and their list](docs/images/comments.png)](docs/images/comments.png) | [![Two pages side by side in the dark theme with the Organize tab](docs/images/organize.png)](docs/images/organize.png) | [![A form being filled in, with the Form tab](docs/images/form.png)](docs/images/form.png) |
+
+**Good to know**
+
+- Windows 10 and 11, 64-bit. Linux and macOS are [planned](docs/roadmap.md).
+- The text that is already on a page cannot be rewritten. You can write over it, comment on it, redact it or export it to Word.
+- The setup is not signed yet, so Windows SmartScreen may warn about an unknown publisher:
+  [what to do and how to check the file](docs/installing.md#installing).
+- The interface is in English and Slovak; [a translation](docs/languages.md) needs no programming.
+- Something does not work, or you have an idea? [Open an issue](https://github.com/MiroM73/MMPdfEdit/issues/new/choose).
 
 [![CI](https://github.com/MiroM73/MMPdfEdit/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/MiroM73/MMPdfEdit/actions/workflows/ci.yml)
 
-## At a glance
+## All features
 
 - open and read PDFs (Home → Open, drag and drop, `mmpdfedit file.pdf`): single page or continuous
   scrolling, zoom (fit page / width, 10–800 %, Ctrl + mouse wheel), pages rendered in the background
@@ -113,6 +135,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [Privacy: what leaves your computer](docs/privacy.md)
 - [Development: tests, checks, CI](docs/development.md)
 - [Making a release](docs/releasing.md)
+- [Requirements and decisions](docs/requirements-questions.md)
 - [Contributing: bugs, ideas, pull requests](CONTRIBUTING.md)
 - [Reporting a security problem](SECURITY.md)
 - [Parallel agents](docs/parallel-agents.md) – how several Claude agents work on issues at once
@@ -121,6 +144,8 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [Architecture](docs/architecture.md) · [History](docs/history.md) · [Roadmap](docs/roadmap.md) ([finished phases](docs/roadmap-done.md))
 
 ## Build
+
+A desktop application in Rust (egui/eframe) with the look of the MM family (RusTrace, MM PortLens), built modularly.
 
 ```
 cargo build --release      # target\release\mmpdfedit.exe

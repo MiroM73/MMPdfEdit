@@ -1,0 +1,27 @@
+name: Idea
+description: Something the program could do, or do better
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Issues are public.** Do not attach PDFs or screenshots with private data.
+        What is planned already is in the [roadmap](https://github.com/MiroM73/MMPdfEdit/blob/master/docs/roadmap.md).
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to do?
+      description: The task, not only the solution, so that a better way can be found
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could the program help?
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: How you do it today, or another program that does it well

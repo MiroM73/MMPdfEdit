@@ -42,4 +42,6 @@ body:
     id: more
     attributes:
       label: Anything else
-      description: Screenshots, or a small PDF without private data that shows the problem
+      description: |
+        Screenshots, or a small PDF without private data that shows the problem. The text of Help → Report a Problem…
+        (versions and the end of the log, no document content) often helps; read it before you paste it.
