@@ -37,7 +37,7 @@ $identifier = 'MiroM73.MMPdfEdit'
 $repository = 'https://github.com/MiroM73/MMPdfEdit'
 # AppId of installer\mmpdfedit.iss; Inno Setup appends "_is1" to the name of the registry key.
 $productCode = '{F90F1130-1D01-4196-921A-75ABAEAA756C}_is1'
-$schema = '1.10.0'
+$schema = '1.28.0'
 $release = "$repository/releases/download/v$Version"
 $zipName = "MMPdfEdit-v$Version-windows-x64.zip"
 $setupName = "MMPdfEdit-v$Version-windows-x64-setup.exe"

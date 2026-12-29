@@ -56,11 +56,22 @@ user: [installing](installing.md)). Rules:
 
 ## winget and Scoop
 
-After a release is published, `scripts\manifests.ps1 <version>` reads its `.sha256` files and writes
-the manifests into `target\manifests\<version>` (`winget\`, checked with `winget validate` when
-winget is there, and `scoop\mmpdfedit.json`). `-Dist dist` takes the sums of locally built files
-instead. Nothing is uploaded: the pull request to `microsoft/winget-pkgs` or a Scoop bucket is the
-owner's step. winget installs the setup, Scoop the ZIP.
+winget installs the setup, Scoop the ZIP. After a release is published:
+
+1. `scripts\winget-submit.ps1 <version> -DryRun` checks that the version is neither in the catalogue nor in an
+   open pull request, writes and validates the manifests and shows the pull request.
+2. Try the manifest: `winget install --manifest target\manifests\<version>\winget`, start the program, then
+   `winget uninstall --name "MM PdfEdit"`. Local manifests must be allowed once, in a terminal run as administrator:
+   `winget settings --enable LocalManifestFiles`.
+3. `scripts\winget-submit.ps1 <version> -Tested` sends the pull request to `microsoft/winget-pkgs` from the fork of
+   the logged-in `gh` account (without a clone, no stored token). Leave `-Tested` out when step 2 was skipped.
+4. Follow the pull request: automatic checks, then a moderator. With the first one a bot asks the owner to accept
+   the contributor licence agreement.
+
+`scripts\manifests.ps1 <version>` alone writes the manifests into `target\manifests\<version>` (`winget\`, and
+`scoop\mmpdfedit.json`); it reads the published `.sha256` files, with `-Dist dist` those of locally built files.
+The version of the manifest schema is `$schema` there; the template of the pull requests in `winget-pkgs` names the
+current one. There is no Scoop bucket (owner's decision, 2026-12-29): its manifest is only generated.
 
 The archives contain `mmpdfedit.exe`, `pdfium.dll`, `lang\`, `licenses\` (PDFium and the libraries inside
 it, the icon set), `LICENSE` and `THIRD-PARTY-NOTICES.txt`. `package.ps1` downloads PDFium on its first run (network needed, cached in `target\pdfium`). `pdfium.dll` comes from
