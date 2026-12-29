@@ -188,3 +188,26 @@ the page keys to the presentation, only Esc closes it first. A click or the whee
 
 Preferences → Page Display: *Presentation turns the page every N seconds* (0 = off; stops at the
 last page).
+
+## Several windows
+
+A document can be moved into a window of its own, or shown in two windows at once. All windows belong to one program:
+the settings, the clipboard and the unsaved changes are common.
+
+| What | How |
+|------|-----|
+| move a tab to a new window | right-click the tab → *Move Tab to New Window*, *View → Move Tab to New Window*, or drag the tab out of the strip |
+| move it to another window | right-click → *Move to Window*, or drag it onto the strip of that window; the gap shows where it goes |
+| give up dragging | Esc |
+| the same document in two windows | *View → New Window*; the tabs say `:1` and `:2` |
+
+- **Two views of one document** have their own page, zoom, page display, rotation, dark pages and Split View. A change made in one
+  is seen in the other at once, and there is one Undo. Closing one of them asks nothing; the last one asks about unsaved changes.
+  A window has at most one view of a document: a view moved to the window of the other one joins it.
+- **Closing a window** (×, Alt+F4) asks about the unsaved documents of that window only. *Home → Exit* closes the whole program.
+- **A dialog belongs to the window it was opened from** (Print, Insert Pages, Sign …), also when another window is clicked meanwhile,
+  and it follows its document when the tab is moved. With another document shown its button does nothing and says why.
+- The mouse tool, the left pane's width and the zoom of the interface are the same in all windows; the find bar, the full screen
+  and the presentation are of one window.
+- At the next start all windows come back with their tabs, places and sizes (*Preferences → Documents → restore the last session*). The first window
+  opens at the usual place. Of two views of a document one comes back. A window whose monitor is gone is moved to one that is there.

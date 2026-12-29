@@ -431,6 +431,9 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-28: **Encrypted files: view only when an update does not name the encryption, or when the table of the file is damaged**: comments and other changes would be shown garbled by other programs, so the program refuses them and says why.
 - 2026-12-28: **Damaged files**: stricter checks when a file is opened.
 - 2026-12-28: **release v0.16.16**: stricter checks of encrypted and damaged files.
+- 2026-12-29: **Several windows** (#130; Opus workers in five steps, two independent reviews so far): a tab moves into a window of its own (menu, View, dragging) and back, one document can be
+  shown in two windows, the windows come back at the next start. One process with one list of tabs; the state of a window is swapped in while it is drawn. The reviews found that a dialog
+  could act on the document of another window and that edits after *Don't Save* were lost without a question; both closed. New issue #244 (bookmarks and properties changed before the document is ready).
 
 ## Open ideas
 

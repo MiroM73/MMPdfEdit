@@ -254,7 +254,7 @@ HDC printing and page handles).
 
 ## Document tabs, session, single instance (issue #4)
 
-- **Tabs** (`app/document.rs`, `app/tabs/`): `App::tabs: Vec<DocTab>` + `active`. A `DocTab` holds the path,
+- **Tabs** (`app/document.rs`, `app/tabs/`): `App::tabs: Vec<DocTab>`; the active one is `WindowState::active` (*Several windows*). A `DocTab` holds the path,
   the zoom of that document, the page to go to, and `doc: Option<DocView>`; without a `doc` the tab is being
   opened (`opening`), waits for its first activation (restored session) or has an `error` (the viewer then
   shows the message and an *Open again* button). The strip: click selects, middle click / x closes, drag
@@ -2691,6 +2691,40 @@ For the user `docs/optimise.md`.
 - Pure rules in `src/splitview.rs` (toggle, halves, divider drag 10–90 %, focus choice). Organize renumbering clamps
   both views; view mode / cover / turn changes keep both on their pages (`stay_on_shown_pages`). Full screen and
   presentation show the focused view. The split is not stored in the session.
+
+## Several windows (issue #130)
+
+- **One process, one `App`, one list of tabs.** The first window is the root viewport of eframe, every further one an immediate
+  viewport drawn from the frame of the root (`app/windows.rs`, `draw_windows`). `App::tabs` holds the tabs of all windows,
+  `DocTab::window` says where one is; so everything that finds a document by its `DocId` or path (worker answers, saving, recovery) knows
+  nothing of windows. The active tab is a `TabKey`, not an index.
+- **`WindowState`** (`app/window_state.rs`): what belongs to one main window (active tab, strip, ribbon popup, find bar, page box, full screen, mouse
+  tools). `App::win` is the *current* window: the one being drawn, otherwise the main window focused last. `App::in_window(id, ..)` is the
+  one way to work with another one; it swaps the state in and back. A new field of `App` that describes a window goes there.
+- **While windows are drawn nothing about them changes**: a moved tab is a `Request`, `raise_window` is noted; `after_drawing` carries them out,
+  then `settle_windows` lets go of windows without tabs.
+- **The end of the root viewport is the end of the program.** When the first window closes while others exist, `take_over` gives it the state,
+  place and size of the one used last, and that OS window goes instead. The root's id stays `WinId::ROOT`.
+- **Closing** (`app/saving/closing.rs`): the close requests of all main viewports are read together in `App::logic`, also while everything is
+  minimised (no `ui` then). All windows at once = Exit. Edits made after *Don't Save* are asked about again (`DocEdit::requests`).
+- **Dialogs** (`frame.rs`): a tool window that works with a document has an owner (`ToolWindow::open_from`) and runs with that window as the current
+  one; `dialogs_follow` gives it a new owner when the tab of its document moves. Those that keep values of a document keep its `DocId` and refuse
+  another one (`dialog.err.other_document`). Preferences, About and the like have no owner. A new dialog goes into the table there.
+- **One document in several windows** (`app/second_view.rs`): every view is a tab, the views of a document have the same `DocTab::of`. The `DocView` is in
+  exactly one of them and **travels**: the active tab of the current window always has it (`claim_document`); the others are `parked` and their
+  `ViewState`, split and pane state wait in `DocView::seats`. Whatever looks for a tab without a document must mind `parked` (`holder_of`). Requests for tiles,
+  previews and thumbnails are cancelled against the union of all views (`Shown`), as for the halves of Split View.
+- **Dragging** (`app/tabs/drag.rs`, `drag_native.rs`): within 40 points of the strip a tab is reordered, farther away torn off. Positions go through physical
+  pixels, because every monitor has its scale; the window under the pointer comes from `WindowFromPoint`. The small window at the pointer is drawn by egui
+  but shown and moved by `SetWindowPos`: winit would give it a taskbar button.
+- **Placing** (`app/placing.rs`, `monitor.rs`): a new window is made hidden, then moved by commands in physical pixels (`place_made`), for new, torn off and
+  restored windows alike.
+- **Session**: `Session::tabs` stays one flat list (an older version reads it), `SessionEntry::window` and `Session::windows` add the windows; broken values
+  fall back so that no tab is lost (`Session::layout`). After a crash the active document of every window stays closed. The place of the first window is not kept.
+- **Traps**: `Context::data` is common to all viewports (only focus, areas and popups are per viewport), so an id for something of one window contains its
+  `WinId`; `send_viewport_cmd` goes to the viewport drawn now, use `send_viewport_cmd_to`.
+- **Tests**: `windows_app_tests.rs` runs the whole `App` (`logic` and `ui`) with several windows in a headless egui context; after every frame it checks that
+  each document is in exactly one tab.
 
 ## Status bar view-mode button (issue #157)
 
