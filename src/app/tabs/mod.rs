@@ -13,11 +13,14 @@ fn text_matches(text: &str, filter: &str) -> bool {
     text.to_lowercase().contains(&filter.trim().to_lowercase())
 }
 
+mod drag;
+mod drag_native;
 mod remember;
 mod strip;
 
+pub(in crate::app) use drag::{Carried, TabDrag};
 pub(in crate::app) use remember::remembered_active;
-pub(in crate::app) use strip::TabDrag;
+pub(in crate::app) use strip::index_of_place;
 
 /// What a tab shows as its name (tab menu → Tab Title Style, #92).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

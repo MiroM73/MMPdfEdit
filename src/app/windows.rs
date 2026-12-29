@@ -13,9 +13,9 @@ use crate::app::*;
 mod session;
 
 /// A new window is this far right of and below the one it came from.
-const STEP: egui::Vec2 = egui::vec2(40.0, 40.0);
+pub(in crate::app) const STEP: egui::Vec2 = egui::vec2(40.0, 40.0);
 /// The size of a new window when the one it came from is maximized or on the whole screen.
-const DEFAULT_SIZE: egui::Vec2 = egui::vec2(1000.0, 650.0);
+pub(in crate::app) const DEFAULT_SIZE: egui::Vec2 = egui::vec2(1000.0, 650.0);
 /// The least size, the same as of the first window (`main.rs`).
 const MIN_SIZE: egui::Vec2 = egui::vec2(500.0, 300.0);
 
@@ -32,6 +32,8 @@ pub(in crate::app) struct Windows {
     requests: Vec<Request>,
     /// Bring this window to the front.
     raise: Option<WinId>,
+    /// The tab being dragged, for the windows it is dragged over.
+    pub carried: Option<tabs::Carried>,
     last_id: u32,
     uses: u64,
     /// Windows of the last session are being made: the one used last comes to the front when all
@@ -48,6 +50,7 @@ impl Windows {
             native: false,
             requests: Vec::new(),
             raise: None,
+            carried: None,
             last_id: 0,
             uses: 0,
             restoring: false,
@@ -62,21 +65,32 @@ impl Windows {
 
 /// What a window asked for while it was drawn.
 enum Request {
-    /// The tab goes to another window, `None`: to a new one.
-    Move(TabKey, Option<WinId>),
+    Move(TabKey, Goal),
     Close(WinId),
+}
+
+/// Where a tab goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::app) enum Goal {
+    /// A new window next to the one the tab is in.
+    NewWindow,
+    /// A new window with its title bar at this point of the screen (physical pixels; `None`: not
+    /// known). The only tab of a window takes its window there.
+    Under(Option<egui::Pos2>),
+    /// This window: the tab becomes the one with this number in its strip, `None`: the last one.
+    Window(WinId, Option<usize>),
 }
 
 /// The OS window of a main window.
 #[derive(Default)]
 pub(in crate::app) struct NativeState {
-    /// Position and inner size it was opened with. Fixed: a builder that changes between frames
-    /// moves the open window.
-    opened_at: Option<(Option<egui::Pos2>, egui::Vec2)>,
+    /// The inner size it was opened with. Fixed: a builder that changes between frames changes the
+    /// open window.
+    opened_at: Option<egui::Vec2>,
     /// It was made (hidden) and shown.
     shown: bool,
-    /// Of the last session and not made yet: it goes to `normal`.
-    restoring: bool,
+    /// Not made yet, or made just now: it goes to `normal`.
+    to_place: bool,
     /// Where it is and how large, when neither maximized nor on the whole screen.
     normal: Option<(Option<[f32; 2]>, [f32; 2])>,
     maximized: bool,
@@ -85,6 +99,29 @@ pub(in crate::app) struct NativeState {
     /// Its controls for screen readers (#144).
     #[cfg(windows)]
     access: Option<window_access::WindowAccess>,
+}
+
+impl NativeState {
+    /// A window to be made with its corner at `pos` in physical pixels (`None`: the system chooses)
+    /// and with an inner size in logical ones. The system makes it hidden where it likes, then it is
+    /// moved ([`App::place_made`]): only then the scale is known that positions are reckoned with.
+    fn to_be_made(pos: Option<egui::Pos2>, size: egui::Vec2, maximized: bool) -> Self {
+        Self {
+            opened_at: Some(size),
+            normal: Some((pos.map(Into::into), size.into())),
+            // The position is in physical pixels.
+            scale: Some(1.0),
+            maximized,
+            to_place: true,
+            ..Default::default()
+        }
+    }
+
+    /// Its corner in physical pixels, also before it is made.
+    pub fn corner(&self) -> Option<egui::Pos2> {
+        let pos = self.normal?.0?;
+        Some(egui::Pos2::from(pos) * self.scale.unwrap_or(1.0))
+    }
 }
 
 /// What has to happen with windows without tabs.
@@ -119,7 +156,7 @@ fn settle(windows: &[(WinId, usize, u64)]) -> Option<Settle> {
 /// Where a new window goes and how large it is: `from` is the outer rectangle of the window it came
 /// from, `size` the wanted inner size, `frame` what the borders and the title bar add to it. It does
 /// not leave `monitor`: it is made smaller a little, or moved back.
-fn placed(
+pub(in crate::app) fn placed(
     from: egui::Rect,
     size: egui::Vec2,
     frame: egui::Vec2,
@@ -218,7 +255,7 @@ impl App {
     // ---- looking windows up ----------------------------------------------------------------
 
     /// Every main window, the current one included.
-    fn all_windows(&self) -> impl Iterator<Item = &WindowState> {
+    pub(in crate::app) fn all_windows(&self) -> impl Iterator<Item = &WindowState> {
         std::iter::once(&self.win).chain(&self.windows.others)
     }
 
@@ -355,6 +392,7 @@ impl App {
             self.tool_windows(&ctx);
         }
         self.in_window(WinId::ROOT, |app| app.window_end(&ctx));
+        self.carry_tab(&ctx);
         self.after_drawing(&ctx);
     }
 
@@ -365,7 +403,7 @@ impl App {
         let viewport = id.viewport();
         // The title it is made with; the document is named by a command (`update_title`).
         let title = base_title();
-        let (pos, size) = self.win.native.opened_at.unwrap_or((None, DEFAULT_SIZE));
+        let size = self.win.native.opened_at.unwrap_or(DEFAULT_SIZE);
         let mut builder = egui::ViewportBuilder::default()
             .with_title(&title)
             .with_icon(Arc::new(egui::IconData {
@@ -376,9 +414,6 @@ impl App {
             .with_inner_size(size)
             .with_min_inner_size(MIN_SIZE)
             .with_drag_and_drop(true);
-        if let Some(pos) = pos {
-            builder = builder.with_position(pos);
-        }
         // The first frame makes the window, hidden: its controls have to be announced to the system
         // before it is shown (#144), as for the tool windows.
         let first = !self.win.native.shown;
@@ -420,13 +455,24 @@ impl App {
         }
         if first {
             self.win.native.shown = true;
-            let restored = self.place_restored(ctx, &info);
+            self.place_made(ctx, &info);
             ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Visible(true));
-            if !restored {
+            // Of those of the last session the one used last gets it (`raise_restored`).
+            if !self.windows.restoring {
                 ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Focus);
             }
         }
         done
+    }
+
+    /// The current window was just made, hidden: it goes to its place now that the scale of the
+    /// monitor it was made on is known (`info`).
+    fn place_made(&mut self, ctx: &egui::Context, info: &egui::ViewportInfo) {
+        if std::mem::take(&mut self.win.native.to_place) {
+            for command in become_commands(&self.win.native, info, false, false) {
+                ctx.send_viewport_cmd_to(self.win.id.viewport(), command);
+            }
+        }
     }
 
     /// The end of the frame of a further window: where it is, and whether it is to close.
@@ -434,12 +480,12 @@ impl App {
         let native = &mut self.win.native;
         let close = ctx.input(|i| {
             let info = i.viewport();
-            // One of the last session is not in its place in its first frame.
-            if info.minimized != Some(true) && !native.restoring {
+            // It is not in its place in its first frame.
+            if info.minimized != Some(true) && !native.to_place {
                 native.maximized = info.maximized == Some(true);
             }
             if info.fullscreen != Some(true)
-                && !native.restoring
+                && !native.to_place
                 && let Some(at) = native_window::window_geometry(info, 1.0)
             {
                 native.normal = Some(at);
@@ -456,16 +502,22 @@ impl App {
 
     /// Tab menu and View → Move to New Window (`to` = `None`) / Move to Window.
     pub(in crate::app) fn move_tab_to_window(&mut self, index: usize, to: Option<WinId>) {
+        let goal = to.map_or(Goal::NewWindow, |id| Goal::Window(id, None));
         if let Some(tab) = self.tabs.get(index) {
-            self.windows.requests.push(Request::Move(tab.key, to));
+            self.send_tab(tab.key, goal);
         }
+    }
+
+    /// The tab goes to `goal` as soon as the windows are drawn.
+    pub(in crate::app) fn send_tab(&mut self, tab: TabKey, goal: Goal) {
+        self.windows.requests.push(Request::Move(tab, goal));
     }
 
     /// Carries out what the windows asked for while they were drawn.
     fn after_drawing(&mut self, ctx: &egui::Context) {
         for request in std::mem::take(&mut self.windows.requests) {
             match request {
-                Request::Move(tab, to) => self.move_tab_now(ctx, tab, to),
+                Request::Move(tab, goal) => self.move_tab_now(ctx, tab, goal),
                 Request::Close(window) => self.request_close_window(ctx, window),
             }
             // The state of another window is drawn in the next frame.
@@ -476,17 +528,22 @@ impl App {
         self.raise_restored(ctx);
     }
 
-    fn move_tab_now(&mut self, ctx: &egui::Context, key: TabKey, to: Option<WinId>) {
+    fn move_tab_now(&mut self, ctx: &egui::Context, key: TabKey, goal: Goal) {
         let Some(index) = self.tabs.iter().position(|t| t.key == key) else {
             return;
         };
         let from = self.tabs[index].window;
-        let to = match to {
-            Some(to) if to != from && self.window(to).is_some() => to,
+        let only = tabs_of(&self.tabs, from).len() < 2;
+        let (to, place) = match goal {
+            Goal::Window(to, place) if to != from && self.window(to).is_some() => (to, place),
             // The only tab of a window has nowhere new to go.
-            None if self.windows.native && tabs_of(&self.tabs, from).len() > 1 => {
-                self.new_window(ctx, from)
+            Goal::NewWindow if self.windows.native && !only => {
+                (self.new_window(ctx, from, None), None)
             }
+            Goal::Under(at) if self.windows.native && !only => {
+                (self.new_window(ctx, from, at), None)
+            }
+            Goal::Under(Some(at)) => return self.move_window_under(ctx, from, at),
             _ => return,
         };
         let mut tab = self.tabs.remove(index);
@@ -502,35 +559,24 @@ impl App {
         if let Some(doc) = tab.doc.as_mut() {
             doc.other_window();
         }
-        // The last one in its new window.
-        self.tabs.push(tab);
-        self.show_tab(self.tabs.len() - 1);
+        let at = match place {
+            Some(place) => tabs::index_of_place(&self.tabs, to, place),
+            None => self.tabs.len(),
+        };
+        self.tabs.insert(at, tab);
+        self.show_tab(at);
         self.session_structure_changed = true;
         self.raise_window(to);
     }
 
-    /// Adds the state of a new window next to `from`; its OS window is made when it is drawn.
-    fn new_window(&mut self, ctx: &egui::Context, from: WinId) -> WinId {
+    /// Adds the state of a new window: next to `from`, or with its title bar at the point `at` of
+    /// the screen. Its OS window is made when it is drawn.
+    fn new_window(&mut self, ctx: &egui::Context, from: WinId, at: Option<egui::Pos2>) -> WinId {
+        let place = self.place_for_new(ctx, from, at);
         self.windows.last_id += 1;
         let id = WinId(self.windows.last_id);
         let mut state = WindowState::new(id);
-        let info = ctx.input(|i| i.raw.viewports.get(&from.viewport()).cloned());
-        let handle = self.window(from).map_or(0, |w| w.window_handle);
-        state.native.opened_at = Some(info.map_or((None, DEFAULT_SIZE), |info| {
-            let monitor = monitor::area(&info, handle);
-            let (Some(outer), Some(inner)) = (info.outer_rect, info.inner_rect) else {
-                return (None, DEFAULT_SIZE);
-            };
-            let whole = info.maximized == Some(true) || info.fullscreen == Some(true);
-            let size = if whole { DEFAULT_SIZE } else { inner.size() };
-            let frame = if whole {
-                egui::vec2(16.0, 40.0)
-            } else {
-                (outer.size() - inner.size()).max(egui::Vec2::ZERO)
-            };
-            let (pos, size) = placed(outer, size, frame, monitor);
-            (Some(pos), size)
-        }));
+        state.native = NativeState::to_be_made(place.pos, place.size, false);
         self.windows.others.push(state);
         id
     }

@@ -59,10 +59,7 @@ impl WindowAccess {
         before: &HiddenWindows,
         title: &str,
     ) -> Option<Self> {
-        let window = HiddenWindows::list()
-            .0
-            .into_iter()
-            .find(|w| !before.0.contains(w) && title_of(*w) == title)?;
+        let window = before.made_since(title)?;
         // Does nothing when it is there already.
         ctx.add_plugin(Exchange::default());
         let requests = Requests::default();
@@ -188,6 +185,17 @@ impl HiddenWindows {
             EnumThreadWindows(GetCurrentThreadId(), collect, (&raw mut windows) as isize);
         }
         Self(windows)
+    }
+
+    /// The window with the title `title` that is not in this list yet, still not shown.
+    fn made_since(&self, title: &str) -> Option<RawWindow> {
+        let mut now = Self::list().0.into_iter();
+        now.find(|w| !self.0.contains(w) && title_of(*w) == title)
+    }
+
+    /// The same as a handle.
+    pub(in crate::app) fn handle_made_since(&self, title: &str) -> Option<isize> {
+        self.made_since(title).map(|w| w as isize)
     }
 }
 

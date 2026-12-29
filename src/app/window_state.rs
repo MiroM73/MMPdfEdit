@@ -79,8 +79,12 @@ pub(in crate::app) struct WindowState {
     pub tab_filter: String,
     /// The tab being dragged in the strip, and where the tabs were when the drag began (#86).
     pub tab_drag: Option<tabs::TabDrag>,
-    /// Where the tabs were drawn in the last frame.
+    /// Where the tabs were drawn in the last frame, without the gap for a dragged tab.
     pub tab_rects: Vec<egui::Rect>,
+    /// The whole tab strip in the last frame.
+    pub strip_rect: Option<egui::Rect>,
+    /// A gap for a dragged tab is open in the strip, or is closing.
+    pub gap_open: bool,
     /// Text typed into the filter of the Recent Files list (cleared when the list closes).
     pub recent_filter: String,
     /// The last frame of this window the Recent Files list was shown in.
@@ -111,6 +115,8 @@ impl WindowState {
             tab_filter: String::new(),
             tab_drag: None,
             tab_rects: Vec::new(),
+            strip_rect: None,
+            gap_open: false,
             recent_filter: String::new(),
             recent_shown: 0,
             page_input: String::new(),

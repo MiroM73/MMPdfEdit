@@ -37,6 +37,7 @@ mod opening;
 mod organize;
 mod page_copy;
 mod placesync;
+mod placing;
 mod printing;
 mod quickaccess;
 mod quicklaunch;

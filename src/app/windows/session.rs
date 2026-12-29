@@ -56,16 +56,8 @@ fn restored(
         }
         None => (None, size),
     };
-    NativeState {
-        // Made hidden where the system likes, then moved (`place_restored`).
-        opened_at: Some((None, place.1.into())),
-        normal: Some(place),
-        // The position is in physical pixels.
-        scale: Some(1.0),
-        maximized: window.maximized,
-        restoring: true,
-        ..Default::default()
-    }
+    let (pos, size) = place;
+    NativeState::to_be_made(pos.map(Into::into), size.into(), window.maximized)
 }
 
 impl App {
@@ -143,23 +135,6 @@ impl App {
             }
         }
         ids
-    }
-
-    /// The current window was just made, hidden: one of the last session goes to its place now that
-    /// the scale of the monitor it was made on is known (`info`). `false`: it is not one.
-    pub(super) fn place_restored(
-        &mut self,
-        ctx: &egui::Context,
-        info: &egui::ViewportInfo,
-    ) -> bool {
-        if !std::mem::take(&mut self.win.native.restoring) {
-            return false;
-        }
-        let viewport = self.win.id.viewport();
-        for command in become_commands(&self.win.native, info, false, false) {
-            ctx.send_viewport_cmd_to(viewport, command);
-        }
-        true
     }
 
     /// The windows of the last session are shown at the end of this frame, in any order: in the next

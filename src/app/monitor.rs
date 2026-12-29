@@ -14,6 +14,28 @@ pub(in crate::app) fn area(info: &egui::ViewportInfo, window: isize) -> Option<e
     guessed(info.outer_rect?.center(), info.monitor_size?)
 }
 
+/// The monitor under the point `at` of the screen (physical pixels): the part windows can use, in
+/// its own logical pixels, and how many physical ones each of them has. `info` and `window` are of
+/// the window the point comes from; they answer where the system is not asked.
+pub(in crate::app) fn under(
+    at: egui::Pos2,
+    info: &egui::ViewportInfo,
+    window: isize,
+) -> (Option<egui::Rect>, f32) {
+    // Without a handle (not Windows, or no window at all) the system is not asked.
+    let point = egui::Rect::from_min_size(at.floor(), egui::Vec2::splat(1.0));
+    if window != 0
+        && let Some(Monitor { area, scale }) = nearest(point)
+    {
+        let area = egui::Rect::from_min_max(area.min / scale, area.max / scale);
+        return (Some(area), scale);
+    }
+    let scale = info.native_pixels_per_point.filter(|s| *s > 0.0);
+    let scale = scale.unwrap_or(1.0);
+    let area = info.monitor_size.and_then(|size| guessed(at / scale, size));
+    (area, scale)
+}
+
 /// The monitor `at` lies on when every monitor has `size` and the first one starts at zero.
 fn guessed(at: egui::Pos2, size: egui::Vec2) -> Option<egui::Rect> {
     if size.x < 1.0 || size.y < 1.0 {
@@ -176,5 +198,19 @@ mod tests {
                 assert!(monitor.area.is_positive() && monitor.scale >= 0.5);
             }
         }
+    }
+
+    #[test]
+    fn a_point_of_the_screen_is_on_the_monitor_under_it() {
+        // Two monitors of 1920 x 1080 physical pixels at 150 %.
+        let info = egui::ViewportInfo {
+            monitor_size: Some(vec2(1280.0, 720.0)),
+            native_pixels_per_point: Some(1.5),
+            ..Default::default()
+        };
+        let second = Rect::from_min_size(pos2(1280.0, 0.0), vec2(1280.0, 720.0));
+        assert_eq!(under(pos2(2000.0, 100.0), &info, 0), (Some(second), 1.5));
+        let unknown = egui::ViewportInfo::default();
+        assert_eq!(under(pos2(5.0, 5.0), &unknown, 0), (None, 1.0));
     }
 }

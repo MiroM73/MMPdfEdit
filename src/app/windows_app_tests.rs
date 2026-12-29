@@ -26,17 +26,24 @@ struct Screen {
     focused: Option<WinId>,
     /// The viewports drawn in the last frame.
     drawn: Vec<ViewportId>,
+    /// Inner rectangle and scale of a window; without an entry it is where all the others are.
+    places: BTreeMap<WinId, (Rect, f32)>,
+    maximized: Option<WinId>,
 }
 
 const NAMES: [WinId; 4] = [WinId::ROOT, WinId(1), WinId(2), WinId(3)];
 
 impl Screen {
     fn input(&mut self, viewport: ViewportId) -> egui::RawInput {
-        let rect = Rect::from_min_size(pos2(100.0, 100.0), vec2(1000.0, 650.0));
+        let usual = Rect::from_min_size(pos2(100.0, 100.0), vec2(1000.0, 650.0));
+        let place = |id: &WinId| self.places.get(id).copied().unwrap_or((usual, 1.0));
         let mut viewports: egui::ViewportIdMap<_> = NAMES
             .iter()
             .map(|id| {
+                let (rect, scale) = place(id);
                 let mut info = egui::ViewportInfo {
+                    native_pixels_per_point: Some(scale),
+                    maximized: Some(self.maximized == Some(*id)),
                     focused: Some(self.focused == Some(*id)),
                     inner_rect: Some(rect),
                     outer_rect: Some(rect.expand(8.0)),
@@ -52,6 +59,7 @@ impl Screen {
         // A tool window.
         viewports.entry(viewport).or_default();
         let name = NAMES.iter().find(|id| id.viewport() == viewport);
+        let rect = name.map_or(usual, |id| place(id).0);
         let events = name.and_then(|id| self.events.remove(id));
         self.drawn.push(viewport);
         egui::RawInput {
@@ -71,6 +79,8 @@ struct Harness {
     screen: Rc<RefCell<Screen>>,
     /// The commands for the first window in the last frame.
     commands: Vec<Cmd>,
+    /// Those for the others.
+    further_commands: Vec<(ViewportId, Cmd)>,
 }
 
 impl Harness {
@@ -112,6 +122,7 @@ impl Harness {
             ctx,
             screen,
             commands: Vec::new(),
+            further_commands: Vec::new(),
         };
         harness.frame();
         harness
@@ -132,6 +143,10 @@ impl Harness {
         });
         let root = output.viewport_output.remove(&ViewportId::ROOT);
         self.commands = root.map(|v| v.commands).unwrap_or_default();
+        let further = output.viewport_output.iter();
+        self.further_commands = further
+            .flat_map(|(id, v)| v.commands.iter().map(|c| (*id, c.clone())))
+            .collect();
         output.drop_without_applying_deltas();
         self.screen.borrow_mut().closing = None;
         // The current window is the focused one whenever nothing is drawn.
@@ -487,3 +502,6 @@ fn a_second_window_at_rest_asks_for_no_frames() {
     }
     assert!(quiet > 20, "{:?}", ctx.repaint_causes());
 }
+
+#[path = "tabs/drag_app_tests.rs"]
+mod drag;

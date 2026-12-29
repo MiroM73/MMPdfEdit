@@ -1,5 +1,6 @@
 //! The tab strip: drawing the tabs, the sorted tab list, moving a tab and dragging it to a new place.
 
+use super::drag::{Spot, drag_target, shut_gaps};
 use super::*;
 use crate::app::window_state::{WinId, tabs_of};
 
@@ -11,23 +12,14 @@ fn filter_tabs<'a>(sorted: &'a [(usize, String)], filter: &str) -> Vec<&'a (usiz
         .collect()
 }
 
-/// A tab being dragged in the strip (#86). Its places are counted among the tabs of the window.
-pub(in crate::app) struct TabDrag {
-    pub from: usize,
-    /// Left and right edge of every tab when the drag began (nothing is shifted yet).
-    edges: Vec<(f32, f32)>,
-    /// Escape was pressed: the drop changes nothing.
-    cancelled: bool,
-}
-
-/// Where the dragged tab `from` goes when released at `x`: its index among the tabs after the
-/// move, i.e. the number of the other tabs whose middle is left of the pointer.
-fn drag_target(edges: &[(f32, f32)], from: usize, x: f32) -> usize {
-    edges
-        .iter()
-        .enumerate()
-        .filter(|&(i, &(left, right))| i != from && (left + right) / 2.0 < x)
-        .count()
+/// Where in the list of all tabs one has to be put to become the tab `place` of the window.
+pub(in crate::app) fn index_of_place(tabs: &[DocTab], window: WinId, place: usize) -> usize {
+    let own = tabs_of(tabs, window);
+    // Before the tab that has the place now, at the end after the last one.
+    match own.get(place) {
+        Some(&next) => next,
+        None => own.last().map_or(0, |last| last + 1),
+    }
 }
 
 /// Moves the tab `from` of a window so that it is the tab `to` of it; both count the tabs of the
@@ -41,12 +33,7 @@ fn reorder(tabs: &mut Vec<DocTab>, window: WinId, from: usize, to: usize) -> boo
         return false;
     }
     let tab = tabs.remove(source);
-    let left = tabs_of(tabs, window);
-    // Before the tab that has the place now, at the end after the last one.
-    let at = match left.get(to) {
-        Some(&next) => next,
-        None => left.last().map_or(0, |last| last + 1),
-    };
+    let at = index_of_place(tabs, window, to);
     tabs.insert(at, tab);
     true
 }
@@ -81,7 +68,9 @@ impl App {
         ui.style_mut().spacing.scroll = solid;
         let active = self.active();
         let to_active = std::mem::take(&mut self.win.scroll_to_active_tab);
-        ui.horizontal(|ui| {
+        // Where the dragged tab of this window would go now (#86, #130).
+        let spot = self.follow_drag(ui, &own);
+        let row = ui.horizontal(|ui| {
             let list = ui.menu_button("≡", |ui| {
                 ui.set_min_width(uizoom::px(ui.ctx(), 320.0));
                 let edit = ui.add(
@@ -127,40 +116,40 @@ impl App {
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let mut rects = Vec::new();
-                        // Where the dragged tab would go (the gap opens there), #86.
-                        let mut target = None;
                         let animate =
                             self.cfg.animations && !crate::motion::system_reduces_motion();
+                        let window = self.win.id;
                         let gap_of = |ui: &egui::Ui, k: usize, open: f32| {
-                            let id = ui.scope_id().with(("tab_gap", k));
+                            let id = drag::gap_id(window, k);
                             let time = if animate { 0.12 } else { 0.0 };
                             ui.ctx().animate_value_with_time(id, open, time)
                         };
-                        let dragging = self.win.tab_drag.as_ref().filter(|d| !d.cancelled);
-                        if let Some(d) = dragging
-                            && let Some(x) = ui.input(|i| i.pointer.interact_pos()).map(|p| p.x)
+                        let pointer = ui.input(|i| i.pointer.interact_pos());
+                        // Its place among the tabs of this window, and where the gap opens: the
+                        // number of the tab it stands before (`own.len()`: at the end).
+                        let mut target = None;
+                        let mut gap = self.gap_for_carried();
+                        if let (Some(Spot::Home), Some(d), Some(p)) =
+                            (spot, &self.win.tab_drag, pointer)
                         {
-                            target = Some(drag_target(&d.edges, d.from, x));
+                            let to = drag_target(&d.edges, d.from, p.x);
+                            target = Some(to);
+                            let slot = if to < d.from { to } else { to + 1 };
+                            gap = Some((slot, d.width()));
                         }
-                        // The place of the tab the gap stands before (`own.len()`: at the end).
-                        let slot = match (&self.win.tab_drag, target) {
-                            (Some(d), Some(g)) => Some(if g < d.from { g } else { g + 1 }),
-                            _ => None,
-                        };
-                        let gap_width = self
-                            .win
-                            .tab_drag
-                            .as_ref()
-                            .and_then(|d| d.edges.get(d.from))
-                            .map_or(0.0, |&(l, r)| r - l + 4.0);
-                        let mut stopped = None;
+                        let show_gaps = gap.is_some() || self.win.gap_open;
+                        self.win.gap_open = gap.is_some();
+                        let mut shift = 0.0;
+                        let mut stopped = false;
                         for (k, &i) in own.iter().enumerate() {
                             let tab = &self.tabs[i];
-                            if self.win.tab_drag.is_some() {
-                                let open = if slot == Some(k) { gap_width } else { 0.0 };
+                            if show_gaps {
+                                let open = gap.filter(|g| g.0 == k).map_or(0.0, |g| g.1);
                                 let w = gap_of(ui, k, open);
+                                self.win.gap_open |= w > 0.0;
                                 if w > 0.5 {
                                     ui.add_space(w);
+                                    shift += w;
                                 }
                             }
                             let mut name = self.plain_label_of(i);
@@ -186,9 +175,15 @@ impl App {
                                 })
                                 .inner
                                 .on_hover_text(tab.shown_path().to_string_lossy().as_ref());
-                            if held && let Some(pos) = ui.input(|i| i.pointer.interact_pos()) {
+                            // Away from the strip a small window follows it, if there can be one.
+                            let home = spot == Some(Spot::Home);
+                            if held
+                                && (home || !drag_native::GHOST)
+                                && let Some(pos) = pointer
+                            {
+                                let y = if home { r.rect.center().y } else { pos.y };
                                 let ghost = egui::Rect::from_center_size(
-                                    egui::pos2(pos.x, r.rect.center().y),
+                                    egui::pos2(pos.x, y),
                                     r.rect.size(),
                                 );
                                 let painter = ui.ctx().layer_painter(egui::LayerId::new(
@@ -219,21 +214,9 @@ impl App {
                                 );
                             }
                             if r.drag_started() {
-                                let edges = self
-                                    .win
-                                    .tab_rects
-                                    .iter()
-                                    .map(|r| (r.left(), r.right()))
-                                    .collect::<Vec<_>>();
-                                if edges.len() == own.len() {
-                                    self.win.tab_drag = Some(TabDrag {
-                                        from: k,
-                                        edges,
-                                        cancelled: false,
-                                    });
-                                }
+                                self.start_drag(ui, &own, k, &name);
                             }
-                            if r.dragged() {
+                            if r.dragged() && spot != Some(Spot::Nowhere) {
                                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                             }
                             if to_active && Some(i) == active {
@@ -252,9 +235,9 @@ impl App {
                                 }
                             });
                             if r.drag_stopped() {
-                                stopped = Some(k);
+                                stopped = true;
                             }
-                            rects.push(r.rect);
+                            rects.push(r.rect.translate(egui::vec2(-shift, 0.0)));
                             let x = ui
                                 .add(egui::Button::new("×").small().frame(false))
                                 .on_hover_text(t!("tab.close"));
@@ -263,8 +246,10 @@ impl App {
                             }
                             ui.add_space(uizoom::px(ui.ctx(), 4.0));
                         }
-                        if self.win.tab_drag.is_some() && slot == Some(own.len()) {
-                            let w = gap_of(ui, own.len(), gap_width);
+                        if show_gaps {
+                            let open = gap.filter(|g| g.0 == own.len()).map_or(0.0, |g| g.1);
+                            let w = gap_of(ui, own.len(), open);
+                            self.win.gap_open |= w > 0.0;
                             ui.add_space(w);
                         }
                         // Escape takes the tab back to its place (only while one is held).
@@ -276,22 +261,30 @@ impl App {
                         {
                             d.cancelled = true;
                         }
-                        if let Some(from) = stopped {
-                            let cancelled = self.win.tab_drag.as_ref().is_none_or(|d| d.cancelled);
-                            if let (false, Some(to)) = (cancelled, target) {
-                                moved = Some((from, to));
+                        // Something else than letting the button go may end the drag of egui (another
+                        // button, Esc read by something else): that is no drop.
+                        let dropped = !ui.input(|i| i.pointer.primary_down());
+                        if stopped
+                            && let Some(d) = self.win.tab_drag.take()
+                            && dropped
+                            && !d.cancelled
+                        {
+                            match (spot, target) {
+                                (Some(Spot::Home), Some(to)) => moved = Some((d.from, to)),
+                                (Some(spot), _) => self.drop_carried(d.key, spot),
+                                _ => {}
                             }
-                            self.win.tab_drag = None;
+                        }
+                        if stopped {
                             // No gap is left behind for the next drag.
-                            for k in 0..=own.len() {
-                                let id = ui.scope_id().with(("tab_gap", k));
-                                ui.ctx().animate_value_with_time(id, 0.0, 0.0);
-                            }
+                            shut_gaps(ui.ctx(), window, own.len());
+                            self.win.gap_open = false;
                         }
                         self.win.tab_rects = rects;
                     });
                 });
         });
+        self.win.strip_rect = Some(row.response.rect);
         if let Some((i, cmd)) = menu {
             self.run_tab_command(ui.ctx(), i, cmd);
         } else if let Some(i) = close {
@@ -307,20 +300,6 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_dragged_tab_goes_before_the_first_tab_whose_middle_is_right_of_the_pointer() {
-        let edges = [(0.0, 100.0), (104.0, 204.0), (208.0, 308.0), (312.0, 412.0)];
-        // Tab 1 is held: the others are 0, 2, 3 and the result counts those left of the pointer.
-        assert_eq!(drag_target(&edges, 1, 10.0), 0);
-        assert_eq!(drag_target(&edges, 1, 40.0), 0);
-        assert_eq!(drag_target(&edges, 1, 120.0), 1);
-        assert_eq!(drag_target(&edges, 1, 300.0), 2);
-        assert_eq!(drag_target(&edges, 1, 900.0), 3);
-        // Over its own place: it stays.
-        assert_eq!(drag_target(&edges, 0, 40.0), 0);
-        assert_eq!(drag_target(&edges, 3, 400.0), 3);
-    }
 
     #[test]
     fn the_active_tab_follows_its_document_when_tabs_move() {
