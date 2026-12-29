@@ -37,6 +37,7 @@ The files of `src/` and the conventions of the code.
 | `src/quicksearch.rs`, `src/app/quicklaunch.rs`, `src/app/quicklaunch_tests.rs` | Quick Launch (#209): the search that ignores case and diacritics and keeps the positions for the highlight (pure, tested); the box in the quick access toolbar, its list and keys |
 | `src/view.rs`, `src/view_tests.rs` | zoom, view modes, spreads, page layout, visible tiles (pure, tested; #3, #112) |
 | `src/tools/snapshot.rs`, `src/tools/zoom.rs`, `src/app/loupe.rs` | Snapshot and Zoom tools, the loupe window (#115) |
+| `src/openedcopy.rs`, `src/app/attach.rs` | attached files (#100): the dialogs and threads; the copies opened with their program and the removal of old unchanged ones (#249) |
 | `src/mail.rs`, `src/app/share.rs` | the Share tab (#118): MAPI / `xdg-email`, temporary copies, the commands |
 | `src/pageview.rs`, `src/app/rotateview.rs` | Rotate View (#113): `Turn`, the page↔screen transform; turn state, typing only upright, turned textures |
 | `src/presentation.rs`, `src/power.rs`, `src/app/fullscreen.rs` | full screen and presentation (#116): keys, timers, `SetThreadExecutionState` guard, hidden chrome and the thin toolbar |

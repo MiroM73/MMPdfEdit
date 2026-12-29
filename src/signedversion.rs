@@ -68,14 +68,19 @@ pub fn digest(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
 
-/// The folder of all signed versions. The temporary files of Windows are the user's own; elsewhere
-/// all users share one folder, so each gets one with its number.
+/// The folder of all signed versions.
 pub fn root() -> PathBuf {
+    temp_base().join("signed")
+}
+
+/// The folder of the program among the temporary files. Those of Windows are the user's own; elsewhere
+/// all users share one folder, so each gets one with its number.
+pub(crate) fn temp_base() -> PathBuf {
     #[cfg(unix)]
     let own = format!("MMPdfEdit-{}", user());
     #[cfg(not(unix))]
     let own = "MMPdfEdit";
-    std::env::temp_dir().join(own).join("signed")
+    std::env::temp_dir().join(own)
 }
 
 #[cfg(unix)]
@@ -88,7 +93,7 @@ fn user() -> u32 {
 }
 
 /// Whether this is a folder and no link to one, and on Unix only this user's.
-fn own_folder(folder: &Path) -> io::Result<()> {
+pub(crate) fn own_folder(folder: &Path) -> io::Result<()> {
     let found = std::fs::symlink_metadata(folder)?;
     #[cfg(windows)]
     let link = {
@@ -104,19 +109,21 @@ fn own_folder(folder: &Path) -> io::Result<()> {
     #[cfg(not(any(windows, unix)))]
     let link = false;
     if link || !found.is_dir() {
-        return Err(io::Error::other("the folder for signed versions is a link"));
+        return Err(io::Error::other(
+            "the temporary folder of the program is a link",
+        ));
     }
     Ok(())
 }
 
 /// Checks `root` and the folder it is in: behind a link everything would happen somewhere else.
-fn own_root(root: &Path) -> io::Result<()> {
+pub(crate) fn own_root(root: &Path) -> io::Result<()> {
     root.parent().map_or(Ok(()), own_folder)?;
     own_folder(root)
 }
 
 /// Makes `root` and the folder it is in where they are missing.
-fn make_root(root: &Path) -> io::Result<()> {
+pub(crate) fn make_root(root: &Path) -> io::Result<()> {
     for folder in root.parent().into_iter().chain([root]) {
         match private_folder(folder) {
             Err(e) if e.kind() != io::ErrorKind::AlreadyExists => return Err(e),
@@ -228,7 +235,7 @@ impl Drop for TempFile {
 }
 
 /// A new folder that only this user may open (the temporary files of Windows are the user's own).
-fn private_folder(folder: &Path) -> io::Result<()> {
+pub(crate) fn private_folder(folder: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::DirBuilderExt as _;
@@ -258,7 +265,7 @@ pub fn remove_unused(root: &Path, now: SystemTime) -> usize {
 }
 
 /// `<process>-<time>`, the names [`TempFile::create`] gives.
-fn is_version(name: &str) -> bool {
+pub(crate) fn is_version(name: &str) -> bool {
     let number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
     name.split_once('-')
         .is_some_and(|(process, time)| number(process) && number(time))

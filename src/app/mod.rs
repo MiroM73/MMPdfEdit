@@ -387,6 +387,7 @@ impl App {
         app.open_files_at(startup.files, startup.page.map(|p| p.saturating_sub(1)));
         app.recovery_start(&cc.egui_ctx);
         app.clean_mail_folders();
+        app.clean_opened_attachments();
         app.clean_signed_versions();
         let session = app.current_session(true);
         app.write_session(session);

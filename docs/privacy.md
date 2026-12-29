@@ -60,8 +60,9 @@ In `%TEMP%\MMPdfEdit`:
 
 - `mail\`: copies of documents with unsaved changes sent by e-mail; removed at a start of the program after a day,
 - `signed\`: a signed version opened from the *Signatures* window; removed when it is closed,
-- `attachments\`: attached files you opened from a document. The program **does not remove them**, because you may have
-  changed them in the other program. Delete the folder when you do not need them any more.
+- `attachments\`: attached files you opened from a document. After 30 days a start of the program removes those that were
+  **not changed**. One you changed and saved in the other program stays until you delete it, because it is the only copy with
+  your changes. (Version 0.17.2 and older remove none, and copies made by them stay too.)
 
 **Passwords are never stored.** Names in your documents: a comment carries an author only when you entered one in the
 preferences, a signature carries the name in your certificate.

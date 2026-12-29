@@ -445,6 +445,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
   `microsoft/winget-pkgs`, run after each release (owner's decision; no Scoop bucket). Manifest schema 1.28.
 - 2026-12-29: **Privacy statement** (#247): `docs/privacy.md` says when the program connects, what it sends and stores and how to
   turn it off; compared with the real connections of v0.17.2.
+- 2026-12-29: **Old copies of opened attachments are removed** (#249): after 30 days at the start, only when nobody changed them.
 
 ## Open ideas
 

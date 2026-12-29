@@ -57,6 +57,7 @@ mod motion;
 mod ocr;
 #[cfg(windows)]
 mod ocr_windows;
+mod openedcopy;
 mod outline_gen;
 mod outline_text;
 mod pagelabels;

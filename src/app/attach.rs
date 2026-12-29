@@ -4,12 +4,13 @@
 //! (`pdf::attach::safe_name`), a file that runs code is never opened from here, any other only
 //! after asking.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::SystemTime;
 
 use crate::app::*;
+use crate::openedcopy;
 use crate::pdf::annot::Annot;
 use crate::pdf::attach::{
     AttachedFile, Attachment, ICON_SIZE, Icon, MAX_FILE, is_executable, safe_name,
@@ -65,27 +66,13 @@ fn mark_as_foreign(path: &Path) {
     }
 }
 
-/// A new empty folder for one opened file.
-fn temp_folder() -> std::io::Result<PathBuf> {
-    let base = std::env::temp_dir().join("MMPdfEdit").join("attachments");
-    std::fs::create_dir_all(&base)?;
-    let time = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let folder = base.join(format!("{}-{time}", std::process::id()));
-    std::fs::create_dir(&folder)?;
-    Ok(folder)
-}
-
 /// Writes the file and says what happened.
 fn deliver(data: &[u8], target: Target) -> String {
     let written = match &target {
         Target::Save(path) => std::fs::write(path, data).map(|()| path.clone()),
-        Target::Open(name) => temp_folder().and_then(|folder| {
-            let path = folder.join(name);
-            std::fs::File::create_new(&path)?.write_all(data)?;
-            Ok(path)
-        }),
+        Target::Open(name) => {
+            openedcopy::create(&openedcopy::root(), name, data, SystemTime::now())
+        }
     };
     let path = match written {
         Ok(path) => path,
@@ -102,6 +89,13 @@ fn deliver(data: &[u8], target: Target) -> String {
 }
 
 impl App {
+    /// At the start: old copies of opened files that nobody has changed (on a thread).
+    pub(in crate::app) fn clean_opened_attachments(&self) {
+        let _ = std::thread::Builder::new()
+            .name("attach-clean".into())
+            .spawn(|| openedcopy::remove_old(&openedcopy::root(), SystemTime::now()));
+    }
+
     /// Every frame: a click of the tool, a file that was read, writers that are done.
     pub(in crate::app) fn attach_frame(&mut self, ctx: &egui::Context) {
         self.pick_attachment(ctx);
@@ -313,7 +307,8 @@ mod tests {
     #[test]
     fn a_saved_file_is_byte_identical() {
         let data: Vec<u8> = (0..70_000).map(|i| (i % 256) as u8).collect();
-        let folder = temp_folder().unwrap();
+        let folder = std::env::temp_dir().join(format!("mmpdfedit-attach-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
         let path = folder.join("data.bin");
         deliver(&data, Target::Save(path.clone()));
         assert_eq!(std::fs::read(&path).unwrap(), data);

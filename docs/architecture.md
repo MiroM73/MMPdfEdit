@@ -1988,6 +1988,11 @@ For the user, with the entries of the file: `docs/measure.md`.
   (`is_executable`); `app/attach.rs` does the dialogs and writes on threads. The tool is
   `NoteTool { attach: true }`: a click sets `DocEdit::attach_at`, answered by `attach_frame` **after** the
   central panel (no further frame may follow a click).
+- **Opened copies** (`openedcopy.rs`, #249): *Open* writes into `%TEMP%\MMPdfEdit\attachments\<pid>-<time>\<name>` (Unix: below
+  `MMPdfEdit-<uid>`, 0700) and a record `<pid>-<time>.json` beside the folder (name, length, SHA-256, time). `remove_old` (thread at the
+  start) removes a copy older than 30 days when length and hash still fit; Windows then holds it so that no other program can write,
+  and one that is open waits for the next start. A changed copy loses its record and is never looked at again; a copy without a record
+  (0.17.2 and older), other files in the folder and anything behind a link stay. The time of the file is not used: programs set it.
 
 ## Filter, sort, XFDF, flatten (issue #102)
 
