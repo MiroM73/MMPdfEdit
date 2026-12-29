@@ -142,7 +142,8 @@ impl App {
                         let mut shift = 0.0;
                         let mut stopped = false;
                         for (k, &i) in own.iter().enumerate() {
-                            let tab = &self.tabs[i];
+                            // What is known of the file is where the document is (#130).
+                            let tab = &self.tabs[self.holder(i)];
                             if show_gaps {
                                 let open = gap.filter(|g| g.0 == k).map_or(0.0, |g| g.1);
                                 let w = gap_of(ui, k, open);
@@ -154,6 +155,7 @@ impl App {
                             }
                             let mut name = self.plain_label_of(i);
                             name = signed_tab::short_label(&name, tab.signed.is_some(), 28);
+                            name = self.numbered(i, name);
                             if tab.error.is_some() {
                                 name = format!("⚠ {name}");
                             }

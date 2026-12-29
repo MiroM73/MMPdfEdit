@@ -61,6 +61,16 @@ pub struct PaneState {
     pub open: HashSet<usize>,
     /// Text typed into the Bookmarks find box.
     pub filter: String,
+    /// What the panes of the other windows that show the document want: their thumbnails and the
+    /// width of these (#130).
+    pub others_want: HashSet<RenderSpec>,
+    pub others_width: Vec<u32>,
+    /// The thumbnails this pane shows.
+    pub wanted: HashSet<RenderSpec>,
+    /// The comment whose field gets the keyboard once it is shown (Edit), and the one picked in the
+    /// last frame: a new one is scrolled into view.
+    pub comment_focus: Option<AnnotKey>,
+    pub last_picked: Option<AnnotKey>,
     /// The page the Thumbnails pane last scrolled to (it follows the view).
     pub last_current: Option<usize>,
     /// The width (pixels) the thumbnails have now; another width frees the old thumbnails.
@@ -80,7 +90,30 @@ pub struct PaneState {
     pub marks: bookmarks_edit::BookmarkEdit,
 }
 
+/// What the panes of one window keep: where they are, not what they know. It takes the place of the
+/// same fields of [`PaneState`] while its window is the current one (#130).
+#[derive(Default)]
+pub struct PaneView {
+    pub last_current: Option<usize>,
+    pub thumb_width_px: u32,
+    pub follow: bookmarks::BookmarkFollow,
+    pub drag: Option<Vec<usize>>,
+    pub wanted: HashSet<RenderSpec>,
+    pub comment_focus: Option<AnnotKey>,
+    pub last_picked: Option<AnnotKey>,
+}
+
 impl PaneState {
+    pub fn swap_view(&mut self, other: &mut PaneView) {
+        std::mem::swap(&mut self.last_current, &mut other.last_current);
+        std::mem::swap(&mut self.thumb_width_px, &mut other.thumb_width_px);
+        std::mem::swap(&mut self.follow, &mut other.follow);
+        std::mem::swap(&mut self.drag, &mut other.drag);
+        std::mem::swap(&mut self.wanted, &mut other.wanted);
+        std::mem::swap(&mut self.comment_focus, &mut other.comment_focus);
+        std::mem::swap(&mut self.last_picked, &mut other.last_picked);
+    }
+
     pub fn new(thumb_cache_bytes: usize) -> Self {
         Self {
             thumbs: TileCache::new(thumb_cache_bytes),
@@ -89,6 +122,11 @@ impl PaneState {
             outline: OutlineState::default(),
             open: HashSet::new(),
             filter: String::new(),
+            others_want: HashSet::new(),
+            others_width: Vec::new(),
+            wanted: HashSet::new(),
+            comment_focus: None,
+            last_picked: None,
             last_current: None,
             thumb_width_px: 0,
             follow: bookmarks::BookmarkFollow::default(),
@@ -121,10 +159,12 @@ impl PaneState {
     }
 
     /// Cancels the requests nobody wants any more (`wanted`: what the pane shows now). An empty
-    /// list - the pane is hidden or another one is shown - cancels all of them.
+    /// list - the pane is hidden or another one is shown - cancels all of them, but not those another
+    /// window shows.
     pub fn cancel_unwanted_thumbs(&mut self, wanted: &[RenderSpec]) {
+        self.wanted = wanted.iter().copied().collect();
         self.thumb_pending.retain(|spec, token| {
-            let keep = wanted.contains(spec);
+            let keep = self.wanted.contains(spec) || self.others_want.contains(spec);
             if !keep {
                 token.cancel();
             }
@@ -165,6 +205,9 @@ pub struct PaneContext<'a> {
     pub state: &'a mut PaneState,
     /// The annotations and what is done with them (the Comments pane).
     pub edit: &'a mut DocEdit,
+    /// The window is the one the document is typed into; another one that shows it too has no
+    /// editors (#130).
+    pub live: bool,
     /// The document is being printed: it must not change.
     pub printing: bool,
     /// Output: the thumbnails the pane shows now (the shell requests the missing ones and cancels

@@ -48,6 +48,7 @@ mod rotateview;
 mod saving;
 mod scrolltrack;
 mod search;
+mod second_view;
 mod selection;
 mod shapebar;
 mod share;

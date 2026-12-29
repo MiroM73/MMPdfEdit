@@ -148,6 +148,11 @@ pub fn disabled_reason(c: &Command, s: &CommandState) -> Option<&'static str> {
         } else {
             "tabmenu.no_windows"
         }),
+        Action::NewWindow => Some(if s.has_document {
+            "tabmenu.no_windows"
+        } else {
+            "command.no_document"
+        }),
         Action::Print | Action::PrintSummary if !windows => Some("tabmenu.windows_only"),
         Action::Print | Action::PrintSummary if s.has_document && s.print_denied => {
             Some("print.err.denied")
@@ -238,6 +243,11 @@ pub(super) fn has_tabs_to_switch(s: &CommandState) -> bool {
 /// The active tab can go to a window of its own: it is not the only one of this window.
 pub(super) fn can_move_tab(s: &CommandState) -> bool {
     s.new_window && s.tab_count > 1
+}
+
+/// The document can be shown in one more window.
+pub(super) fn can_show_twice(s: &CommandState) -> bool {
+    s.new_window && s.has_document
 }
 
 /// The page (or spread, in the two-page modes) `delta` away is another one.

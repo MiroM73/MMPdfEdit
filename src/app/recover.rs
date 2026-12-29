@@ -529,7 +529,7 @@ impl App {
                 self.info(t!("recovery.error.open", file = name));
                 return;
             }
-            self.close_tab(index);
+            self.close_document(index);
         }
         let zoom = ZoomMode::from_config(&self.cfg.zoom_mode, self.cfg.zoom_percent);
         let mut tab = DocTab::new(path, zoom, self.default_view_mode(), 0);

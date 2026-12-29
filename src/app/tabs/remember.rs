@@ -4,22 +4,27 @@
 use std::path::Path;
 
 use super::*;
+use crate::app::second_view::{holder_of, is_remembered};
 
 /// The index the tab `active` has among those the session remembers, which has no signed versions
-/// (#173); for one of these the tab of its original in the same window, else a neighbour there.
+/// (#173) and a document in several windows once; for one of these the tab of its original in the same window, else a neighbour there.
 pub(in crate::app) fn remembered_active(tabs: &[DocTab], active: usize) -> usize {
     let Some(shown) = tabs.get(active) else {
         return 0;
     };
     // The remembered tabs of the window: their index in the list of all remembered ones.
-    let kept = tabs.iter().enumerate().filter(|(_, t)| t.signed.is_none());
+    let kept = tabs.iter().enumerate();
+    let kept = kept.filter(|(i, _)| is_remembered(tabs, *i));
     let own: Vec<(usize, usize, &DocTab)> = kept
         .enumerate()
         .filter(|(_, (_, t))| t.window == shown.window)
         .map(|(place, (index, t))| (place, index, t))
         .collect();
-    if let Some(signed) = &shown.signed
-        && let Some((place, ..)) = own.iter().find(|(.., t)| t.matches(&signed.original_key))
+    let signed = tabs[holder_of(tabs, active)].signed.as_ref();
+    if let Some(signed) = signed
+        && let Some((place, ..)) = own
+            .iter()
+            .find(|(_, i, _)| tabs[holder_of(tabs, *i)].matches(&signed.original_key))
     {
         return *place;
     }
@@ -112,15 +117,16 @@ impl App {
         let window_of = |t: &DocTab| ids.iter().position(|id| *id == t.window).unwrap_or(0);
         let windows: Vec<_> = ids.iter().map(|id| self.session_window(*id)).collect();
         Session {
-            tabs: self
-                .tabs
-                .iter()
-                .filter(|t| t.signed.is_none())
-                .map(|t| {
-                    let (zoom_mode, zoom_percent) = t.zoom().to_config();
+            tabs: (0..self.tabs.len())
+                .filter(|&i| is_remembered(&self.tabs, i))
+                .map(|i| {
+                    let t = &self.tabs[i];
+                    let (page, zoom) = self.place_of(i);
+                    let (zoom_mode, zoom_percent) = zoom.to_config();
+                    let path = &self.tabs[self.holder(i)].path;
                     SessionEntry {
-                        path: t.path.to_string_lossy().into_owned(),
-                        page: t.page(),
+                        path: path.to_string_lossy().into_owned(),
+                        page,
                         zoom_mode: zoom_mode.to_owned(),
                         zoom_percent,
                         dark: t.dark.to_config().to_owned(),
@@ -214,7 +220,9 @@ impl App {
             return;
         };
         check.poll();
-        let gone = |t: &DocTab| t.doc.is_none() && check.is_missing(&t.path.to_string_lossy());
+        let gone = |t: &DocTab| {
+            t.doc.is_none() && !t.parked && check.is_missing(&t.path.to_string_lossy())
+        };
         // The tab of a missing file that is being opened (the active one) waits for its error.
         let close: Vec<usize> = (0..self.tabs.len())
             .filter(|&i| gone(&self.tabs[i]) && self.tabs[i].opening.is_none())

@@ -181,7 +181,7 @@ impl App {
         let mut tab = signed_tab(version, zoom, self.default_view_mode());
         if let Some(open) = self.tabs.iter().position(|t| t.lexical == tab.lexical) {
             // The file just made goes with `tab`.
-            return self.activate_tab(open);
+            return self.activate_tab(self.view_here(open));
         }
         tab.dark = Dark::new(self.cfg.dark_start, self.cfg.dark_keep_images);
         let index = self.push_tab(tab);

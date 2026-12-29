@@ -71,6 +71,10 @@ impl DocView {
         self.pane.thumb_failed.clear();
         self.pane.labels.clone_from(&done.labels);
         self.pane.last_current = None;
+        for seat in &mut self.seats {
+            seat.shown = Default::default();
+            seat.pane = Default::default();
+        }
         self.pane.selected.clear();
         self.pane.anchor = None;
 
@@ -152,7 +156,9 @@ impl App {
     /// it waited for, the outline is read again (its destinations are page numbers) and a search
     /// is run again.
     pub(in crate::app) fn pages_answered(&mut self, id: DocId, reorganised: Option<&Reorganised>) {
-        let shown_in = self.window_showing(id);
+        let by = self.doc_by_id(id).map(|d| d.find.by);
+        let by = by.filter(|w| self.shows(*w, id));
+        let shown_in = by.or_else(|| self.window_showing(id));
         let Some(doc) = self.doc_by_id(id) else {
             return;
         };

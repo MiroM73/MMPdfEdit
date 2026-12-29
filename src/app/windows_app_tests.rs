@@ -220,6 +220,7 @@ impl Harness {
             let shown = w.tab(&self.app.tabs).map(|t| t.window);
             assert!(shown.is_none_or(|id| id == w.id));
         }
+        self.check_views();
     }
 
     fn frames(&mut self, count: usize) {
@@ -736,3 +737,5 @@ fn a_find_bar_does_not_show_the_search_of_another_window() {
 }
 #[path = "tabs/drag_app_tests.rs"]
 mod drag;
+#[path = "second_view_tests.rs"]
+mod second_view;

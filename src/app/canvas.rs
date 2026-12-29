@@ -60,6 +60,8 @@ pub(in crate::app) struct ToolSettings<'a> {
     pub stamp: Option<&'a crate::tools::stamps::StampChoice>,
     /// The document is being printed.
     pub locked: bool,
+    /// The view is the one that is worked with (#130: another window may show the document too).
+    pub live: bool,
     /// What the commands of the registry may look at (for the page menu).
     pub commands: &'a crate::commands::CommandState,
     /// The resolution of the Snapshot tool (#115).
@@ -207,7 +209,9 @@ pub(in crate::app) fn tool_layer(
     if tool.wants_hover() && !blocked {
         match hover_of(ui, response, pages) {
             Some(hover) => tool.hover(&hover, &mut ctx),
-            None if !ui.input(|i| i.pointer.any_down()) => tool.hover_gone(&mut ctx),
+            None if settings.live && !ui.input(|i| i.pointer.any_down()) => {
+                tool.hover_gone(&mut ctx)
+            }
             None => {}
         }
     }

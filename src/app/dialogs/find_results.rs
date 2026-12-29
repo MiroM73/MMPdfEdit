@@ -72,7 +72,10 @@ impl App {
             }
         }
         if all {
-            let closed = || (0..self.tabs.len()).filter(|i| self.tabs[*i].doc.is_none());
+            let closed = || {
+                (0..self.tabs.len())
+                    .filter(|i| self.tabs[*i].doc.is_none() && !self.tabs[*i].parked)
+            };
             let failed = |i: &usize| self.tabs[*i].error.is_some();
             rows.extend(closed().filter(failed).map(Row::NotSearched));
             let waiting = closed().filter(|i| !failed(i)).count();

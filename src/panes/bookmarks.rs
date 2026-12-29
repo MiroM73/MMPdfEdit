@@ -255,6 +255,7 @@ impl SidePane for Bookmarks {
         // The outline can be changed: the permissions allow it, the file can be edited and it
         // is not being printed (#94).
         let editable = ctx.edit.pages_allowed && ctx.edit.failure.is_none() && !ctx.printing;
+        let live = ctx.live;
         let PaneState {
             outline,
             open,
@@ -396,7 +397,7 @@ impl SidePane for Bookmarks {
                     } else {
                         ui.add_space(ARROW * zoom + ui.spacing().button_padding.x * 2.0);
                     }
-                    if let Some(r) = rename.as_mut().filter(|r| r.id == row.id) {
+                    if let Some(r) = rename.as_mut().filter(|r| live && r.id == row.id) {
                         let mut output = egui::TextEdit::singleline(&mut r.text)
                             .desired_width(f32::INFINITY)
                             .show(ui);
@@ -543,12 +544,8 @@ impl SidePane for Bookmarks {
             marks.request = Some(edit::BookmarkRequest::Tree(TreeOp::MoveTo { from, to }));
         }
         if let Some(done) = renamed {
-            if let (Some(title), Some(r)) = (done, marks.rename.as_ref())
-                && let Some(path) = edit::path_of(items, r.id)
-                && edit::item_at(items, &path).is_some_and(|i| i.title != title.trim())
-                && !title.trim().is_empty()
-            {
-                marks.request = Some(edit::BookmarkRequest::Tree(TreeOp::Rename { path, title }));
+            if done.is_some() {
+                marks.finish_rename(items);
             }
             marks.rename = None;
         }

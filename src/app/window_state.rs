@@ -14,8 +14,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::app::document::DocView;
 use crate::app::*;
 
-/// Names a tab for as long as it exists; never used again for another one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Names a tab for as long as it exists; never used again for another one. The keys grow: a tab made
+/// later has a larger one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(in crate::app) struct TabKey(u64);
 
 impl TabKey {
@@ -210,6 +211,7 @@ impl App {
             // Not when `f` itself showed another tab.
             if app.win.active == Some(key) {
                 app.win.active = shown;
+                app.claim_document();
             }
             out
         })

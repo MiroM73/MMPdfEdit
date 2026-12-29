@@ -81,6 +81,20 @@ pub struct BookmarkEdit {
     pub reveal: Option<usize>,
 }
 
+impl BookmarkEdit {
+    /// The title being typed is taken, if it is another one.
+    pub fn finish_rename(&mut self, items: &[OutlineItem]) {
+        if let Some(Rename { id, text, .. }) = self.rename.take()
+            && let Some(path) = path_of(items, id)
+            && item_at(items, &path).is_some_and(|i| i.title != text.trim())
+            && !text.trim().is_empty()
+        {
+            let rename = TreeOp::Rename { path, title: text };
+            self.request = Some(BookmarkRequest::Tree(rename));
+        }
+    }
+}
+
 /// The path of the bookmark with the pre-order id `id`.
 pub fn path_of(items: &[OutlineItem], id: usize) -> Option<Vec<usize>> {
     fn go(items: &[OutlineItem], id: usize, counter: &mut usize, path: &mut Vec<usize>) -> bool {

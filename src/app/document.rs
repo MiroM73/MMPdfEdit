@@ -6,6 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::app::second_view::{Seat, Shown};
 use crate::app::viewstate::{Split, ViewState};
 use crate::app::window_state::{TabKey, WinId};
 use crate::app::*;
@@ -28,6 +29,12 @@ pub(in crate::app) struct DocView {
     pub view: ViewState,
     /// Split View (#114): the second view beside the focused one.
     pub split: Option<Split>,
+    /// The views of the other windows that show the document (#130, `second_view.rs`).
+    pub seats: Vec<Seat>,
+    /// What the view showed in its last frame, for the frames of the other windows.
+    pub shown: Shown,
+    /// The tab (view) that is typed into.
+    pub typing_in: Option<TabKey>,
     /// Rendered tiles as textures, bounded by `Config::tile_cache_mb`.
     pub tiles: TileCache<RenderSpec, egui::TextureHandle>,
     /// Tiles asked for and not delivered yet.
@@ -46,6 +53,8 @@ pub(in crate::app) struct DocView {
     pub caret: Option<TextPos>,
     pub find: search::FindState,
     pub reveal: Option<search::Reveal>,
+    /// The window that searched for it.
+    pub reveal_in: Option<WinId>,
     /// How often each page was changed (editing, #12); pages that were not are not listed.
     pub revisions: HashMap<usize, u32>,
     /// The text annotations and what the typewriter is doing with them.
@@ -110,6 +119,12 @@ impl DocView {
 pub(in crate::app) struct DocTab {
     /// Names the tab, also after others were closed or moved.
     pub key: TabKey,
+    /// The document it shows, named by its first tab: several windows can show the same one (#130,
+    /// `second_view.rs`).
+    pub of: TabKey,
+    /// Another view of the document has it now, and all that is known of the file: `doc`, `path`,
+    /// `error` ... are empty here.
+    pub parked: bool,
     /// The main window it is in (#130).
     pub window: WinId,
     pub path: PathBuf,
@@ -168,8 +183,11 @@ pub(in crate::app) struct PasswordPrompt {
 
 impl DocTab {
     pub fn new(path: PathBuf, zoom: ZoomMode, view: ViewMode, page: usize) -> Self {
+        let key = TabKey::next();
         Self {
-            key: TabKey::next(),
+            key,
+            of: key,
+            parked: false,
             window: WinId::ROOT,
             lexical: lexical_key(&path),
             canonical: None,
@@ -193,9 +211,10 @@ impl DocTab {
         }
     }
 
-    /// Whether `key` (a `lexical_key` or a `path_key`) names the file of this tab.
+    /// Whether `key` (a `lexical_key` or a `path_key`) names the file of this tab. Of several views
+    /// of a document only the one that has it matches.
     pub fn matches(&self, key: &str) -> bool {
-        self.lexical == key || self.canonical.as_deref() == Some(key)
+        !self.parked && (self.lexical == key || self.canonical.as_deref() == Some(key))
     }
 
     /// The worker says the file needs a password (none was sent, or a wrong one): shows the form,
@@ -262,6 +281,7 @@ impl DocTab {
             doc.tiles.retain(|_| false);
             doc.previews.release();
             doc.pane.release_thumbs();
+            doc.shown = Shown::default();
         }
     }
 }
@@ -359,6 +379,9 @@ impl DocView {
             pages,
             view: ViewState::new(zoom),
             split: None,
+            seats: Vec::new(),
+            shown: Shown::default(),
+            typing_in: None,
             tiles: TileCache::new(cache_bytes),
             pending: HashMap::new(),
             failed_pages: HashMap::new(),
@@ -369,6 +392,7 @@ impl DocView {
             caret: None,
             find: search::FindState::default(),
             reveal: None,
+            reveal_in: None,
             revisions: HashMap::new(),
             edit: Default::default(),
             pick_waiting: None,

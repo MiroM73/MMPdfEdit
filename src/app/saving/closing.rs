@@ -6,6 +6,10 @@ use super::*;
 impl App {
     /// Closes a tab at the user's request: asks first when it has unsaved changes.
     pub(in crate::app) fn request_close_tab(&mut self, index: usize) {
+        // The document goes on in another window (#130): nothing is lost.
+        if self.has_other_views(index) {
+            return self.close_tab(index);
+        }
         let Some(doc) = self.tabs.get_mut(index).and_then(|t| t.doc.as_mut()) else {
             self.close_tab(index);
             return;
@@ -43,10 +47,14 @@ impl App {
             return;
         }
         let keep = keep
-            .and_then(|i| self.tabs.get(i))
+            .and_then(|i| self.tabs.get(self.holder(i)))
             .map(|t| t.lexical.clone());
         let (mut docless, mut ids) = (Vec::new(), Vec::new());
         for &index in indices {
+            if self.has_other_views(index) {
+                docless.push(index);
+                continue;
+            }
             let Some(tab) = self.tabs.get_mut(index) else {
                 continue;
             };
@@ -80,7 +88,7 @@ impl App {
     /// Shows the tab whose `DocTab::lexical` is `key`.
     fn show_tab_of(&mut self, key: Option<&str>) {
         if let Some(index) = key.and_then(|k| self.tabs.iter().position(|t| t.matches(k))) {
-            self.activate_tab(index);
+            self.activate_tab(self.view_here(index));
         }
     }
 
@@ -147,6 +155,7 @@ impl App {
         let mut lossy = false;
         for index in 0..self.tabs.len() {
             if ids.contains(&self.tabs[index].window)
+                && !self.lives_outside(index, &ids)
                 && let Some(doc) = self.tabs[index].doc.as_mut()
             {
                 doc.edit.finish_all();
@@ -319,10 +328,10 @@ impl App {
             Then::CloseTabs { ids, .. } => Some(ids.clone()),
             // Also those opened in it or moved to it since.
             Then::CloseWindows(windows) => Some(
-                self.tabs
-                    .iter()
-                    .filter(|t| windows.contains(&t.window))
-                    .filter_map(|t| t.doc.as_ref().map(|d| d.id))
+                (0..self.tabs.len())
+                    .filter(|&i| windows.contains(&self.tabs[i].window))
+                    .filter(|&i| !self.lives_outside(i, windows))
+                    .filter_map(|i| self.tabs[i].doc.as_ref().map(|d| d.id))
                     .collect(),
             ),
             Then::Exit | Then::Restart(_) => None,

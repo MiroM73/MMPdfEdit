@@ -64,11 +64,11 @@ impl App {
     // ---- writing ---------------------------------------------------------------------------
 
     /// The windows the session keeps, the first one first: those with a document it remembers
-    /// (signed versions are not, #173).
+    /// (signed versions are not, #173, and a document in several windows is one of its first view).
     pub(in crate::app) fn remembered_windows(&self) -> Vec<WinId> {
         let kept = |id: &WinId| {
-            let mut tabs = self.tabs.iter();
-            tabs.any(|t| t.window == *id && t.signed.is_none())
+            let mut tabs = tabs_of(&self.tabs, *id).into_iter();
+            tabs.any(|i| second_view::is_remembered(&self.tabs, i))
         };
         self.window_ids().into_iter().filter(kept).collect()
     }

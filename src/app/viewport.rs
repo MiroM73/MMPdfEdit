@@ -9,7 +9,7 @@ use std::ops::Range;
 
 use crate::app::document::MAX_PENDING_TILES;
 use crate::app::rotateview::{centre_page, paint_turned, view_place};
-use crate::app::viewer::{paint_texture, thumbnail_of};
+use crate::app::viewer::{paint_message, paint_texture, thumbnail_of};
 use crate::app::*;
 use crate::pageview::{PageTransform, turned_sizes};
 use crate::pdf::service::Priority;
@@ -103,6 +103,9 @@ impl App {
         let rtl = self.right_to_left();
         let two_pages = view_mode.two_pages();
         let turn = self.view_turn();
+        // Of several windows that show the document one is typed into, and one shows a hit (#130).
+        let types = focused && self.types_here();
+        let reveals = focused && self.reveals_here();
         // Not in a presentation.
         let compare_overlay = if presenting {
             None
@@ -132,7 +135,7 @@ impl App {
         };
         // A hit to show: its page and position are known once the text of the page is here.
         // The hit of Find is shown by the focused view (#114).
-        let reveal = focused
+        let reveal = reveals
             .then(|| doc.take_reveal())
             .flatten()
             .or_else(|| doc.view.goto_point.take());
@@ -150,7 +153,7 @@ impl App {
             doc.view.goto = Some(page);
         } else if let Some(p) = place {
             doc.view.goto = Some(p.page.min(doc.pages.len().saturating_sub(1)));
-        } else if focused && let Some(r) = doc.reveal {
+        } else if reveals && let Some(r) = doc.reveal {
             search::want_text(doc, &self.pdf, r.page);
         }
         let jumped_to = doc.view.goto.take();
@@ -329,7 +332,7 @@ impl App {
             // Typed into in the focused view only (#114): one editor of a field at a time; the other
             // view holds passive widgets (#170).
             enabled: (tool.drag_scrolls() || tool.id() == "select_text") && !locked,
-            focused,
+            focused: types,
             slot,
         };
         // A press on the track beside the handle turns a page (#174): the bar must look the same
@@ -476,6 +479,7 @@ impl App {
                         shape_style,
                         stamp: stamp.as_ref(),
                         locked,
+                        live: types,
                         commands: &commands,
                         snapshot_dpi,
                     },
@@ -517,7 +521,7 @@ impl App {
                 self.crop_dlg.paint(ui, &on_screen_pages, doc);
             }
             // The text box being typed is edited in the focused view only (#114).
-            if tool.edits_text_boxes() && focused {
+            if tool.edits_text_boxes() && types {
                 editor.show(ui, &mut doc.edit, &on_screen_pages, dark);
             }
             doc.view.view_centre =
@@ -687,24 +691,6 @@ impl App {
 fn jump_to(ui: &mut egui::Ui, area: egui::ScrollArea, offset: egui::Vec2) -> egui::ScrollArea {
     ui.spacing_mut().scroll.kinetic.rubber_band = false;
     area.scroll_offset(offset)
-}
-
-/// Writes `message` on a page that cannot be drawn, in the middle of its part in view.
-fn paint_message(ui: &egui::Ui, page: egui::Rect, paper: egui::Color32, message: &str) {
-    let seen = page.intersect(ui.clip_rect());
-    if !seen.is_positive() {
-        return;
-    }
-    let ink = if paper.intensity() > 0.5 {
-        egui::Color32::from_rgb(150, 40, 20)
-    } else {
-        egui::Color32::from_rgb(255, 160, 130)
-    };
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let width = (seen.width() - 24.0).max(40.0);
-    let text = ui.painter().layout(message.to_owned(), font, ink, width);
-    let at = seen.center() - text.size() / 2.0;
-    ui.painter().with_clip_rect(seen).galley(at, text, ink);
 }
 
 #[cfg(test)]

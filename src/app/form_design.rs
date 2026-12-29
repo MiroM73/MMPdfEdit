@@ -185,6 +185,10 @@ impl App {
                 doc.edit.finish_form_nudge();
             }
         }
+        // Buttons and keys belong to the window that is worked with, when several show the document.
+        if !self.types_here() {
+            return;
+        }
         self.push_button_pressed();
         self.locked_field_pressed();
         // A text field of a window keeps its keys (Backspace, Enter ...).

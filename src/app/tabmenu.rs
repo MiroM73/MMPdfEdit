@@ -23,6 +23,8 @@ pub(in crate::app) enum TabCmd {
     /// Move to New Window / Move to Window (#130).
     NewWindow,
     ToWindow(WinId),
+    /// New Window: the document in one more window.
+    SecondView,
     /// Tab Title Style: the choice made.
     TitleStyle(TitleStyle),
     CopyName,
@@ -59,7 +61,7 @@ pub(in crate::app) struct PropertiesState {
 impl App {
     /// Why the file of the tab cannot be renamed or moved now (`None`: it can).
     fn relocate_blocked(&self, index: usize) -> Option<String> {
-        let tab = self.tabs.get(index)?;
+        let tab = self.tabs.get(self.holder(index))?;
         let Some(doc) = tab.doc.as_ref() else {
             return Some(t!("tabmenu.not_open"));
         };
@@ -81,13 +83,14 @@ impl App {
     /// The entries of the menu of the tab `index`.
     pub(in crate::app) fn tab_menu(&self, ui: &mut egui::Ui, index: usize) -> Option<TabCmd> {
         let blocked = self.relocate_blocked(index);
-        let tab = self.tabs.get(index);
+        // The window is that of the clicked tab, the document may be in another view (#130).
+        let window = self.tabs.get(index).map_or(self.win.id, |t| t.window);
+        let tab = self.tabs.get(self.holder(index));
         let has_doc = tab.is_some_and(|t| t.doc.is_some());
         let unsaved = tab
             .and_then(|t| t.doc.as_ref())
             .is_some_and(|d| d.edit.unsaved());
         // The other tabs are those of the same window.
-        let window = tab.map_or(self.win.id, |t| t.window);
         let own = tabs_of(&self.tabs, window);
         let others = own.len() > 1;
         let right = own.last().is_some_and(|&last| last != index);
@@ -165,6 +168,17 @@ impl App {
             "tabmenu.new_window",
             &no_window,
         ));
+        let no_view = match (self.windows.native, has_doc) {
+            (false, _) => Some(t!("tabmenu.no_windows")),
+            (_, false) => not_open.clone(),
+            _ => None,
+        };
+        pick(item(
+            ui,
+            TabCmd::SecondView,
+            "tabmenu.second_view",
+            &no_view,
+        ));
         let windows = self.other_windows(window);
         if !windows.is_empty() {
             let mut to = None;
@@ -215,6 +229,7 @@ impl App {
         index: usize,
         cmd: TabCmd,
     ) {
+        self.bring_document(index);
         let Some(tab) = self.tabs.get(index) else {
             return;
         };
@@ -241,6 +256,7 @@ impl App {
                 self.request_close_tabs(&set, Some(index));
             }
             TabCmd::NewWindow => self.move_tab_to_window(index, None),
+            TabCmd::SecondView => self.show_in_new_window(index),
             TabCmd::ToWindow(window) => self.move_tab_to_window(index, Some(window)),
             TabCmd::TitleStyle(style) => {
                 self.cfg.tab_title = style.id().to_owned();
@@ -334,7 +350,7 @@ impl App {
         if !go {
             return;
         }
-        self.close_tab(index);
+        self.close_document(index);
         self.trashing.push((id, path));
         self.pdf.release(id);
     }

@@ -87,6 +87,8 @@ pub(in crate::app) enum Goal {
     Under(Option<egui::Pos2>),
     /// This window: the tab becomes the one with this number in its strip, `None`: the last one.
     Window(WinId, Option<usize>),
+    /// The tab stays and a new window shows its document too (`second_view.rs`).
+    SecondView,
 }
 
 /// The OS window of a main window.
@@ -294,13 +296,6 @@ impl App {
         ids.map(|id| (id, name(id))).collect()
     }
 
-    /// The window that shows the document (its tab is the active one there).
-    pub(in crate::app) fn window_showing(&self, doc: DocId) -> Option<WinId> {
-        let tab = &self.tabs[self.tab_of(doc)?];
-        let window = self.window(tab.window)?;
-        (window.active == Some(tab.key)).then_some(window.id)
-    }
-
     /// The tabs of the current window.
     pub(in crate::app) fn own_tabs(&self) -> Vec<usize> {
         tabs_of(&self.tabs, self.win.id)
@@ -341,7 +336,9 @@ impl App {
 
     /// Makes `id` the current window by swapping its state in; `false`: there is no such window.
     fn make_current(&mut self, id: WinId) -> bool {
-        swap_in(&mut self.win, &mut self.windows.others, id)
+        let there = swap_in(&mut self.win, &mut self.windows.others, id);
+        self.claim_document();
+        there
     }
 
     /// Runs `f` with `id` as the current window and puts the one before back. `None`: there is no
@@ -381,6 +378,7 @@ impl App {
             })
         });
         self.set_focused(now.unwrap_or(self.windows.focused));
+        self.settle_typing();
         self.note_wake(ctx);
     }
 
@@ -416,6 +414,10 @@ impl App {
         let focused = self.windows.focused;
         let inside = !self.cfg.separate_windows || !self.windows.native;
         self.windows.gone = false;
+        for doc in self.tabs.iter_mut().filter_map(|t| t.doc.as_mut()) {
+            // The views say again which pages they show.
+            doc.text.clear_shown();
+        }
         self.windows.drawing = true;
         self.in_window(WinId::ROOT, |app| app.window_frame(ui));
         let mut done = false;
@@ -566,6 +568,11 @@ impl App {
             return;
         };
         let from = self.tabs[index].window;
+        match goal {
+            Goal::SecondView => return self.add_view(ctx, index),
+            Goal::Window(to, _) if to != from && self.join_views(index, to) => return,
+            _ => {}
+        }
         let only = tabs_of(&self.tabs, from).len() < 2;
         let (to, place) = match goal {
             Goal::Window(to, place) if to != from && self.window(to).is_some() => (to, place),
@@ -579,23 +586,16 @@ impl App {
             Goal::Under(Some(at)) => return self.move_window_under(ctx, from, at),
             _ => return,
         };
+        self.view_goes(index, to);
         let mut tab = self.tabs.remove(index);
-        let shown = self.window(from).is_some_and(|w| w.active == Some(key));
-        self.dialogs_follow((from, to), tab.doc.as_ref().map(|d| d.id), shown);
-        if shown && let Some(doc) = tab.doc.as_mut() {
-            // What is being typed or drawn ends as when the tab is left.
-            doc.edit.finish_all();
-        }
         self.tab_removed(from, key, index);
         tab.window = to;
-        if let Some(doc) = tab.doc.as_mut() {
-            doc.other_window();
-        }
         let at = match place {
             Some(place) => tabs::index_of_place(&self.tabs, to, place),
             None => self.tabs.len(),
         };
         self.tabs.insert(at, tab);
+        self.view_moved(key);
         self.show_tab(at);
         self.session_structure_changed = true;
         self.raise_window(to);
@@ -603,7 +603,12 @@ impl App {
 
     /// Adds the state of a new window: next to `from`, or with its title bar at the point `at` of
     /// the screen. Its OS window is made when it is drawn.
-    fn new_window(&mut self, ctx: &egui::Context, from: WinId, at: Option<egui::Pos2>) -> WinId {
+    pub(in crate::app) fn new_window(
+        &mut self,
+        ctx: &egui::Context,
+        from: WinId,
+        at: Option<egui::Pos2>,
+    ) -> WinId {
         let place = self.place_for_new(ctx, from, at);
         self.windows.last_id += 1;
         let id = WinId(self.windows.last_id);
@@ -691,13 +696,9 @@ impl App {
         self.win.scroll_to_active_tab = true;
         // The frames are counted for each window.
         self.win.recent_shown = 0;
-        for tab in self.tabs.iter_mut() {
-            if tab.window == from {
-                tab.window = WinId::ROOT;
-                if let Some(doc) = tab.doc.as_mut() {
-                    doc.other_window();
-                }
-            }
+        for index in tabs_of(&self.tabs, from) {
+            self.tabs[index].window = WinId::ROOT;
+            self.view_moved(self.tabs[index].key);
         }
         self.find_window_renamed(from, WinId::ROOT);
         self.closing_window_renamed(from, WinId::ROOT);
@@ -705,7 +706,8 @@ impl App {
         self.raise_window(WinId::ROOT);
     }
 
-    /// Makes the tab `index` the active one of its window; the tab left there frees its textures.
+    /// Makes the tab `index` the active one of its window; the tab left there frees its textures
+    /// (`view_left`).
     pub(in crate::app) fn show_tab(&mut self, index: usize) {
         let Some(tab) = self.tabs.get(index) else {
             return;
@@ -715,11 +717,12 @@ impl App {
         let Some(window) = window.filter(|w| w.active != Some(key)) else {
             return;
         };
-        if let Some(old) = window.tab_mut(&mut self.tabs) {
-            old.release_tiles();
-        }
-        window.active = Some(key);
+        let left = window.active.replace(key);
         window.scroll_to_active_tab = true;
+        if let Some(left) = left {
+            self.view_left(left);
+        }
+        self.claim_document();
     }
 
     /// The tab `index` was taken out of the list (`closed`, of the window `id`).
@@ -728,15 +731,7 @@ impl App {
             window.tab_closed(&self.tabs, closed, index);
             window.scroll_to_active_tab = true;
         }
-    }
-
-    /// Every window's shown document.
-    pub(in crate::app) fn shown_docs(&mut self) -> impl Iterator<Item = &mut document::DocView> {
-        let shown: Vec<TabKey> = self.all_windows().filter_map(|w| w.active).collect();
-        self.tabs
-            .iter_mut()
-            .filter(move |t| shown.contains(&t.key))
-            .filter_map(|t| t.doc.as_mut())
+        self.claim_document();
     }
 }
 

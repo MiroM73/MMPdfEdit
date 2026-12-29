@@ -414,11 +414,15 @@ fn ask(edit: &mut DocEdit, op: PageOp) {
     edit.request_pages(op);
 }
 
-/// Thumbnails of another width are of no use (the pane was resized): free them.
+/// Thumbnails of another width are of no use (the pane was resized): free them, unless another
+/// window shows them.
 fn keep_one_size(state: &mut PaneState, width_px: u32) {
     if state.thumb_width_px != width_px {
         state.thumb_width_px = width_px;
-        state.thumbs.retain(|k| k.width == width_px);
+        let others = &state.others_width;
+        state
+            .thumbs
+            .retain(|k| k.width == width_px || others.contains(&k.width));
         state.thumb_failed.clear();
     }
 }

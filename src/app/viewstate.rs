@@ -123,6 +123,14 @@ impl ViewState {
         }
     }
 
+    /// The view goes to another main window (`DocView::other_window`).
+    pub fn other_window(&mut self) {
+        self.jump = self.jump.or(Some(self.scroll));
+        // The passes are counted for each window.
+        self.hover = None;
+        self.hover_pass = 0;
+    }
+
     /// The pages were renumbered (#16): `page` gives the new number of a page. The view stays on
     /// the page it was on (wherever it went); the places remembered for Back mean nothing now.
     pub fn renumbered(&mut self, page: impl Fn(usize) -> Option<usize>, count: usize) {
@@ -185,24 +193,26 @@ impl DocView {
         self.record_jump_from(self.view.top);
     }
 
-    /// Both views (the focused one first).
-    pub fn views_mut(&mut self) -> impl Iterator<Item = &mut ViewState> {
+    /// Both views of the window (the focused one first).
+    pub fn own_views_mut(&mut self) -> impl Iterator<Item = &mut ViewState> {
         std::iter::once(&mut self.view).chain(self.split.as_mut().map(|s| &mut s.other))
+    }
+
+    /// All views of the document, those of other windows (#130) at the end.
+    pub fn views_mut(&mut self) -> impl Iterator<Item = &mut ViewState> {
+        let own = std::iter::once(&mut self.view).chain(self.split.as_mut().map(|s| &mut s.other));
+        own.chain(self.seats.iter_mut().flat_map(|s| s.views_mut()))
     }
 
     /// The document goes to another main window (#130): its scroll areas are new ones there, so they
     /// are told the offset to start at.
     pub fn other_window(&mut self) {
-        for view in self.views_mut() {
-            view.jump = view.jump.or(Some(view.scroll));
-            // The passes are counted for each window.
-            view.hover = None;
-            view.hover_pass = 0;
-        }
+        self.own_views_mut().for_each(ViewState::other_window);
     }
 
     pub fn views(&self) -> impl Iterator<Item = &ViewState> {
-        std::iter::once(&self.view).chain(self.split.as_ref().map(|s| &s.other))
+        let own = std::iter::once(&self.view).chain(self.split.as_ref().map(|s| &s.other));
+        own.chain(self.seats.iter().flat_map(|s| s.views()))
     }
 
     /// The page point under the pointer and the zoom (percent) of the view hovered last: the
@@ -221,10 +231,10 @@ impl DocView {
         Some((view.hover?, view.percent))
     }
 
-    /// The layout changes (view mode, cover page, Rotate View): every view shows the page it
-    /// shows now again.
+    /// The layout changes (view mode, cover page, Rotate View): every view of the window shows
+    /// the page it shows now again.
     pub fn stay_on_shown_pages(&mut self) {
-        for view in self.views_mut() {
+        for view in self.own_views_mut() {
             view.goto = Some(view.current);
         }
     }

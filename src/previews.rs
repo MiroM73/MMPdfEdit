@@ -20,7 +20,7 @@ const MAX_HEIGHT: f32 = 192.0;
 const REACH: usize = 10;
 /// The most pages prepared at once (zoomed far out, very many pages are in view). Together they
 /// must be well below `BUDGET`, or previews would drop each other and be rendered for ever.
-const MAX_WANTED: usize = 48;
+pub const MAX_WANTED: usize = 48;
 /// The memory for the previews of one document.
 const BUDGET: usize = 8 * 1024 * 1024;
 
@@ -124,9 +124,11 @@ impl<T> Previews<T> {
     }
 
     /// Cancels the waiting request when its page is not wanted any more (the view moved on, or
-    /// the night reading changed).
-    pub fn cancel_unwanted(&mut self, wanted: &[usize], dark: Dark) {
+    /// the night reading changed). `others`: the night reading of other windows (#130), whose
+    /// requests are not judged here.
+    pub fn cancel_unwanted(&mut self, wanted: &[usize], dark: Dark, others: &[Dark]) {
         if let Some((spec, token)) = &self.pending
+            && !others.contains(&spec.dark)
             && (spec.dark != dark || !wanted.contains(&spec.page))
         {
             token.cancel();
@@ -156,6 +158,12 @@ impl<T> Previews<T> {
     /// The request for `spec` was sent.
     pub fn asked(&mut self, spec: RenderSpec, token: CancelToken) {
         self.pending = Some((spec, token));
+    }
+
+    /// The request on its way.
+    #[cfg(test)]
+    pub fn waiting(&self) -> Option<&(RenderSpec, CancelToken)> {
+        self.pending.as_ref()
     }
 
     /// Whether the answer for `spec` belongs to the previews.
@@ -307,9 +315,9 @@ mod tests {
         let mut p: Previews<u8> = Previews::default();
         let token = CancelToken::default();
         p.asked(a4(4), token.clone());
-        p.cancel_unwanted(&[3, 4], Dark::Off);
+        p.cancel_unwanted(&[3, 4], Dark::Off, &[]);
         assert!(!token.is_cancelled());
-        p.cancel_unwanted(&[30], Dark::Off);
+        p.cancel_unwanted(&[30], Dark::Off, &[]);
         assert!(token.is_cancelled() && !p.is_waiting_for(&a4(4)));
     }
 }

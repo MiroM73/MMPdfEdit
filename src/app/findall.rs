@@ -200,7 +200,10 @@ impl App {
 
     /// Shows a hit of the results list: its tab, its page, highlighted.
     pub(in crate::app) fn show_result(&mut self, tab: usize, at: (usize, usize)) {
+        let tab = self.view_here(tab);
         self.activate_tab(tab);
+        // It may be in a window that is not the current one yet.
+        self.bring_document(tab);
         if let Some(doc) = self.tabs.get_mut(tab).and_then(|t| t.doc.as_mut()) {
             doc.show_hit(at);
         }

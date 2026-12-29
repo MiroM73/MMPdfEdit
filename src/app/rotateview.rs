@@ -39,7 +39,8 @@ impl App {
     /// form field (also one reached with Tab) is cancelled, a text box finished (a new, empty one
     /// is dropped by that). Called every frame after the pages are shown.
     pub(in crate::app) fn upright_typing_only(&mut self) {
-        if self.view_turn() == Turn::R0 {
+        // Typed in another window, it is that one's view that counts (#130).
+        if self.view_turn() == Turn::R0 || !self.types_here() {
             return;
         }
         let Some(doc) = self.doc_mut() else { return };

@@ -270,13 +270,15 @@ impl App {
     /// The end of the frame of a main window, after everything that may be drawn inside it.
     pub(in crate::app) fn window_end(&mut self, ctx: &egui::Context) {
         self.full_screen_end(ctx);
+        self.wake_other_views(ctx);
         // The last word about the pointer: the bitmaps of the page tools (#141).
         crate::cursors::apply(ctx, self.cfg.pointer_size_percent);
     }
 
     /// The window title names the active document.
     fn update_title(&mut self, ctx: &egui::Context) {
-        let title = window_title(self.active_tab().map(|t| t.marked_name(t.name())));
+        let name = |i: usize| self.tabs[i].marked_name(self.numbered(i, self.tabs[i].name()));
+        let title = window_title(self.active().map(name));
         if title != self.win.title {
             let command = egui::ViewportCommand::Title(title.clone());
             ctx.send_viewport_cmd_to(self.win.id.viewport(), command);

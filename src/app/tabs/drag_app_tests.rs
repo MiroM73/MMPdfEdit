@@ -6,19 +6,19 @@ use super::*;
 const PAGE: egui::Pos2 = pos2(500.0, 450.0);
 
 impl Harness {
-    fn send(&mut self, id: WinId, events: Vec<egui::Event>) {
+    pub(super) fn send(&mut self, id: WinId, events: Vec<egui::Event>) {
         self.screen.borrow_mut().events.insert(id, events);
         self.frame();
     }
 
     /// The pointer moves to a point in the coordinates of the window `id`, which has the mouse.
-    fn point(&mut self, id: WinId, to: egui::Pos2) {
+    pub(super) fn point(&mut self, id: WinId, to: egui::Pos2) {
         self.send(id, vec![egui::Event::PointerMoved(to)]);
         // The windows drawn before `id` show it now.
         self.frame();
     }
 
-    fn button(&mut self, id: WinId, pos: egui::Pos2, pressed: bool) {
+    pub(super) fn button(&mut self, id: WinId, pos: egui::Pos2, pressed: bool) {
         let event = egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,

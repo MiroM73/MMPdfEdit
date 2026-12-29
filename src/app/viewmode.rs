@@ -174,7 +174,10 @@ impl App {
         self.cfg_dirty = true;
         if let Some(tab) = self.win.tab_mut(&mut self.tabs) {
             tab.dark = dark;
-            tab.release_tiles();
+            // Another window goes on with its own (#130).
+            if tab.doc.as_ref().is_some_and(|d| d.seats.is_empty()) {
+                tab.release_tiles();
+            }
         }
     }
 

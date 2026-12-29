@@ -16,6 +16,8 @@ pub struct TileCache<K, V> {
     map: HashMap<K, Entry<V>>,
     bytes: usize,
     budget: usize,
+    /// How many windows show the document (#130): each has the budget.
+    shares: usize,
     clock: u64,
 }
 
@@ -25,8 +27,15 @@ impl<K: Hash + Eq + Copy, V> TileCache<K, V> {
             map: HashMap::new(),
             bytes: 0,
             budget,
+            shares: 1,
             clock: 0,
         }
+    }
+
+    /// `windows` use the cache at once. With the budget of one they could drop each other's entries
+    /// for ever.
+    pub fn share(&mut self, windows: usize) {
+        self.shares = windows.max(1);
     }
 
     /// Returns the entry and marks it as just used.
@@ -77,7 +86,7 @@ impl<K: Hash + Eq + Copy, V> TileCache<K, V> {
             self.bytes -= old.bytes;
         }
         self.bytes += bytes;
-        while self.bytes > self.budget && self.map.len() > 1 {
+        while self.bytes > self.budget * self.shares && self.map.len() > 1 {
             let Some(oldest) = self
                 .map
                 .iter()
@@ -123,6 +132,19 @@ mod tests {
         c.insert(3, "c", 40);
         assert!(c.contains(&1) && c.contains(&3) && !c.contains(&2));
         assert_eq!(c.bytes(), 80);
+    }
+
+    #[test]
+    fn each_window_has_the_budget() {
+        let mut c = TileCache::new(100);
+        c.share(2);
+        for key in 1..=5 {
+            c.insert(key, "a", 40);
+        }
+        assert_eq!(c.bytes(), 200);
+        c.share(1);
+        c.insert(6, "b", 40);
+        assert!(c.bytes() == 80 && c.contains(&6));
     }
 
     #[test]

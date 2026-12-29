@@ -144,6 +144,7 @@ impl App {
             self.want_comments();
         }
         let printing = self.printing_active();
+        let live = self.types_here();
         let Some(doc) = self.win.doc_mut(&mut self.tabs) else {
             return;
         };
@@ -154,6 +155,7 @@ impl App {
             revisions: &doc.revisions,
             state: &mut doc.pane,
             edit: &mut doc.edit,
+            live,
             printing,
             thumbs_wanted: Vec::new(),
         };

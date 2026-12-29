@@ -5,6 +5,7 @@
 //! requests that no view wants any more are cancelled, rendered tiles are cached as textures with
 //! a memory limit. The whole document is never rendered.
 
+use crate::app::second_view::Shown;
 use crate::app::viewport::{FramesDone, ViewFrame, merge_frames};
 use crate::app::*;
 use crate::panes::PaneState;
@@ -131,10 +132,6 @@ impl App {
             return;
         }
         self.want_form_fields();
-        if let Some(doc) = self.doc_mut() {
-            // The views say again which pages they show.
-            doc.text.clear_shown();
-        }
         // Full screen and a presentation (#116) show only the focused view (in the scroll area of
         // its half, which knows where it is).
         let split = self.doc().and_then(|d| d.split.as_ref());
@@ -271,16 +268,22 @@ impl App {
                 pdf.page_snap_points(doc.id, page);
             }
             // What is no longer in view is not rendered any more.
+            let seats = &doc.seats;
             doc.pending.retain(|spec, token| {
-                let keep = wanted.contains(spec);
+                let elsewhere = || seats.iter().any(|s| s.shown.wanted.contains(spec));
+                let keep = wanted.contains(spec) || elsewhere();
                 if !keep {
                     token.cancel();
                 }
                 keep
             });
+            let others = doc.seats.iter().filter(|s| !s.shown.in_view.is_empty());
+            let windows = 1 + others.count();
+            doc.tiles.share(windows);
+            doc.pane.thumbs.share(windows);
             // With no tile waiting, prepare the previews of the pages around the views.
-            let around = previews::order_of_views(&in_view, doc.pages.len());
-            doc.previews.cancel_unwanted(&around, dark);
+            let (around, others) = doc.previews_wanted(&in_view, dark);
+            doc.previews.cancel_unwanted(&around, dark, &others);
             if doc.pending.is_empty() {
                 let (id, pages, pane) = (doc.id, &doc.pages, &doc.pane);
                 let revisions = &doc.revisions;
@@ -297,6 +300,11 @@ impl App {
                     doc.previews.asked(spec, pdf.thumbnail(spec));
                 }
             }
+            doc.shown = Shown {
+                wanted,
+                in_view,
+                dark,
+            };
         }
         if let Some(action) = action {
             self.run_tool_action(ctx, action);
@@ -332,6 +340,29 @@ impl App {
             tools::ToolAction::FormEdit => self.set_tool(tools::form_design::EDIT_TOOL),
         }
     }
+}
+
+/// Writes `message` on a page that cannot be drawn, in the middle of its part in view.
+pub(in crate::app) fn paint_message(
+    ui: &egui::Ui,
+    page: egui::Rect,
+    paper: egui::Color32,
+    message: &str,
+) {
+    let seen = page.intersect(ui.clip_rect());
+    if !seen.is_positive() {
+        return;
+    }
+    let ink = if paper.intensity() > 0.5 {
+        egui::Color32::from_rgb(150, 40, 20)
+    } else {
+        egui::Color32::from_rgb(255, 160, 130)
+    };
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let width = (seen.width() - 24.0).max(40.0);
+    let text = ui.painter().layout(message.to_owned(), font, ink, width);
+    let at = seen.center() - text.size() / 2.0;
+    ui.painter().with_clip_rect(seen).galley(at, text, ink);
 }
 
 /// The thumbnail the pane has of a page, usable as its preview. The thumbnails show the paper as

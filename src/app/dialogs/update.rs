@@ -164,7 +164,7 @@ impl App {
         } else {
             self.tabs
                 .iter()
-                .filter(|t| t.signed.is_none())
+                .filter(|t| t.signed.is_none() && !t.parked)
                 .map(|t| t.path.clone())
                 .collect()
         };

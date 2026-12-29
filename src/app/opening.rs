@@ -27,6 +27,7 @@ impl App {
         // that is open already is found once the worker opened it (`document_opened`).
         let key = lexical_key(&path);
         if let Some(i) = self.tabs.iter().position(|t| t.matches(&key)) {
+            let i = self.view_here(i);
             if activate {
                 self.activate_tab(i);
             }
@@ -54,6 +55,7 @@ impl App {
     /// Shows the page `page` (0-based) of the tab `index`: at once when its document is open,
     /// otherwise as soon as it is (`document_opened`).
     fn show_page_of_tab(&mut self, index: usize, page: usize) {
+        self.bring_document(index);
         let Some(tab) = self.tabs.get_mut(index) else {
             return;
         };
@@ -353,8 +355,11 @@ impl App {
             .window(tab.window)
             .is_some_and(|w| w.active == Some(tab.key));
         let from = self.tabs[index].lexical.clone();
-        self.close_tab(index);
-        let other = if other > index { other - 1 } else { other };
+        let key = self.tabs[other].key;
+        self.close_document(index);
+        let Some(other) = self.tabs.iter().position(|t| t.key == key) else {
+            return;
+        };
         if was_active {
             self.activate_tab(other);
         }
@@ -365,7 +370,7 @@ impl App {
         self.folder_find.tab_merged(&from, &to);
     }
 
-    fn tile_rendered(
+    pub(in crate::app) fn tile_rendered(
         &mut self,
         ctx: &egui::Context,
         spec: RenderSpec,
@@ -416,7 +421,7 @@ impl App {
 
     /// A thumbnail or a page preview arrived. It is routed apart
     /// from the tiles of the view (its own request and answer type), and whatever happens to it, the document is never failed because of it.
-    fn thumb_rendered(
+    pub(in crate::app) fn thumb_rendered(
         &mut self,
         ctx: &egui::Context,
         spec: RenderSpec,
@@ -473,6 +478,9 @@ impl App {
             return;
         };
         crate::panes::bookmarks_edit::outline_replaced(&mut doc.pane, &items);
+        for seat in &mut doc.seats {
+            seat.pane.follow.reset();
+        }
         doc.pane.outline = OutlineState::Loaded(items);
     }
 
@@ -495,8 +503,11 @@ impl App {
             doc.previews.release();
             doc.pane.release_thumbs();
             self.pdf.close(doc.id);
+            tab.error = Some(message.clone());
+            self.keep_places(&doc);
+        } else {
+            tab.error = Some(message.clone());
         }
-        tab.error = Some(message.clone());
         self.info(message);
     }
 }

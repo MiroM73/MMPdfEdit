@@ -476,9 +476,17 @@ impl App {
     pub(in crate::app) fn stop_find(&mut self) {
         let me = self.win.id;
         let mut cleared = Vec::new();
+        // A document that another window shows too keeps what that one found (#130).
+        let views: Vec<_> = self.tabs.iter().map(|t| (t.of, t.window)).collect();
         for tab in &mut self.tabs {
             if let Some(doc) = tab.doc.as_mut()
-                && doc.find.ends_with(me, tab.window)
+                && doc.find.ends_with(
+                    me,
+                    match views.contains(&(tab.of, doc.find.by)) {
+                        true => doc.find.by,
+                        false => tab.window,
+                    },
+                )
             {
                 doc.clear_find();
                 cleared.push(doc.id);
@@ -549,10 +557,12 @@ impl App {
             self.start_find();
             return;
         }
+        let window = self.win.id;
         if let Some(doc) = self.doc_mut()
             && let Some(at) = doc.find.step(forward)
         {
             doc.show_hit(at);
+            doc.reveal_in = Some(window);
         }
     }
 
@@ -570,7 +580,7 @@ impl App {
         // Only the document shown in the window that searches jumps to its first hit; the others of
         // a search in all documents just collect theirs (the view would move behind the user's
         // back).
-        let shown = self.window_showing(doc_id) == Some(by);
+        let shown = self.shows(by, doc_id);
         let Some(doc) = self
             .tabs
             .iter_mut()
@@ -597,8 +607,10 @@ impl App {
                 let i = hits.iter().position(|h| h.start == start).unwrap_or(0);
                 doc.find.want = None;
                 doc.show_hit((page, i));
+                doc.reveal_in = Some(by);
             } else if doc.find.current.is_none() && doc.find.want.is_none() && shown {
                 doc.show_hit((page, 0));
+                doc.reveal_in = Some(by);
             }
         }
         if !doc.find.running {
@@ -666,6 +678,7 @@ impl DocView {
     pub(in crate::app) fn show_hit(&mut self, at: (usize, usize)) {
         if let Some(hit) = self.find.hit(at) {
             self.find.current = Some(at);
+            self.reveal_in = None;
             self.reveal = Some(Reveal {
                 page: at.0,
                 start: hit.start,

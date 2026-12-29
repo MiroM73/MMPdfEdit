@@ -118,6 +118,7 @@ impl Action {
             | Action::NextTab
             | Action::PrevTab
             | Action::TabToNewWindow
+            | Action::NewWindow
             | Action::ToggleSidePane
             | Action::ToggleRibbon
             | Action::ToggleFullScreen

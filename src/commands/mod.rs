@@ -204,6 +204,8 @@ pub enum Action {
     NextTab,
     /// View → Move Tab to New Window (#130).
     TabToNewWindow,
+    /// View → New Window: the document in one more window (#130).
+    NewWindow,
     PrevTab,
     ToggleSidePane,
     /// Only the tab names of the ribbon are shown (#117).

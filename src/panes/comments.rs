@@ -28,10 +28,6 @@ fn uizoom_px(ui: &egui::Ui, v: f32) -> f32 {
 }
 
 pub struct Comments {
-    /// The comment field of this annotation was asked for (Edit): focus it once it is shown.
-    focus: Option<AnnotKey>,
-    /// The comment picked in the last frame: a new one is scrolled into view.
-    last_picked: Option<AnnotKey>,
     filter: Filter,
     sort: Sort,
 }
@@ -39,8 +35,6 @@ pub struct Comments {
 impl Comments {
     pub fn new() -> Self {
         Self {
-            focus: None,
-            last_picked: None,
             filter: Filter::default(),
             sort: Sort::default(),
         }
@@ -321,23 +315,28 @@ impl SidePane for Comments {
         let locked = ctx.printing || (!ready && ctx.edit.failure.is_some());
         let waiting = !ready && ctx.edit.has_queued_op();
         // A note placed on the page, or Edit comment in its menu.
-        if let Some(key) = ctx.edit.focus_comment.take() {
-            self.focus = Some(key);
+        if ctx.live
+            && let Some(key) = ctx.edit.focus_comment.take()
+        {
+            ctx.state.comment_focus = Some(key);
         }
         comment_filter::bar(ui, &rows, &mut self.filter, &mut self.sort);
         let picked_now = ctx.edit.picked();
-        let keep: Vec<AnnotKey> = picked_now.into_iter().chain(self.focus).collect();
+        let keep: Vec<AnnotKey> = picked_now
+            .into_iter()
+            .chain(ctx.state.comment_focus)
+            .collect();
         let rows = comment_filter::apply(rows, &self.filter, self.sort, &keep);
         if rows.is_empty() {
             ui.weak(t!("filter.comments.nothing"));
         }
-        let scroll = (picked_now != self.last_picked)
+        let scroll = (picked_now != ctx.state.last_picked)
             .then_some(picked_now)
             .flatten();
-        self.last_picked = picked_now;
+        ctx.state.last_picked = picked_now;
         // An Edit that waited was dropped (another file): no field to focus.
-        if ready && self.focus.is_some_and(|k| !has_draft(ctx, k)) {
-            self.focus = None;
+        if ready && ctx.state.comment_focus.is_some_and(|k| !has_draft(ctx, k)) {
+            ctx.state.comment_focus = None;
         }
         let mut action = None;
         let mut op = None;
@@ -476,11 +475,13 @@ impl Comments {
                     .desired_width(f32::INFINITY)
                     .hint_text(t!("comments.hint")),
             );
-            if self.focus == Some(row.key) {
-                self.focus = None;
+            if ctx.state.comment_focus == Some(row.key) {
+                ctx.state.comment_focus = None;
                 response.request_focus();
             }
-            if response.gained_focus() || (response.has_focus() && !has_draft(ctx, row.key)) {
+            if ctx.live
+                && (response.gained_focus() || (response.has_focus() && !has_draft(ctx, row.key)))
+            {
                 ctx.edit.begin_comment(row.key);
             }
             if response.lost_focus() {
@@ -505,7 +506,7 @@ impl Comments {
                 && !ready
                 && ui.button(t!("comments.edit")).clicked()
             {
-                self.focus = Some(row.key);
+                ctx.state.comment_focus = Some(row.key);
                 op = Some(CommentOp::Edit(row.key));
             }
             if matches!(row.annot, Annot::Text(_))

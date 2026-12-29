@@ -235,6 +235,11 @@ impl App {
                     self.move_tab_to_window(index, None);
                 }
             }
+            Action::NewWindow => {
+                if let Some(index) = self.active() {
+                    self.show_in_new_window(index);
+                }
+            }
             Action::HandTool => self.set_tool("hand"),
             Action::SelectTextTool => self.set_tool("select_text"),
             Action::SelectAll => self.select_all(),

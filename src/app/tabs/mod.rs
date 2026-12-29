@@ -100,17 +100,18 @@ pub(in crate::app) fn tabs_to_close(set: CloseSet, own: &[usize], clicked: usize
 impl App {
     /// The name the tab `index` shows in the strip and in the sorted list.
     pub(in crate::app) fn tab_label_of(&self, index: usize) -> String {
-        let label = self.plain_label_of(index);
-        if self.tabs.get(index).is_some_and(|t| t.signed.is_some()) {
-            return t!("signed.tab", name = label);
+        let mut label = self.plain_label_of(index);
+        let holder = self.holder(index);
+        if self.tabs.get(holder).is_some_and(|t| t.signed.is_some()) {
+            label = t!("signed.tab", name = label);
         }
-        label
+        self.numbered(index, label)
     }
 
-    /// `tab_label_of` without the words that mark a signed version (#173).
+    /// `tab_label_of` without the words that mark a signed version (#173) and the number of the view.
     fn plain_label_of(&self, index: usize) -> String {
         let style = TitleStyle::from_id(&self.cfg.tab_title);
-        let Some(tab) = self.tabs.get(index) else {
+        let Some(tab) = self.tabs.get(self.holder(index)) else {
             return String::new();
         };
         let title = tab.doc.as_ref().map_or("", |d| d.title.as_str());
@@ -151,6 +152,9 @@ impl App {
     pub(in crate::app) fn close_tab(&mut self, index: usize) {
         if index >= self.tabs.len() {
             return;
+        }
+        if self.has_other_views(index) {
+            return self.close_view(index);
         }
         let tab = self.tabs.remove(index);
         self.tab_removed(tab.window, tab.key, index);
