@@ -32,6 +32,7 @@ How the Windows release files are built and published (maintainer information).
   deleted and the tag cannot move; the title and the notes can still be edited. Check the draft before
   publishing it. A mistake in the files means a new version.
 - Rulesets on GitHub forbid moving or deleting a tag `v*`, and force-pushing or deleting `master`.
+  When the workflow of a tag fails for a reason in the code, correct it and release the next patch number (v0.17.0 → v0.17.1).
 - The release workflow **attests** the three files. Anyone can check that a download was built by it:
   `gh attestation verify <file> --repo MiroM73/MMPdfEdit` (releases made after 2026-12-28).
 - The actions in the workflows are pinned to a commit, with the version in a comment. To upgrade one,

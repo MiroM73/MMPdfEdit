@@ -437,6 +437,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-29: **The first window remembers its place** (#130, owner's wish): position, size and maximized are in the settings, so it also comes back without a document. Dragging tabs
   checked with the real mouse; scrolling one document in two windows runs at 56-59 pictures per second. New issue #245 (a change in the same frame as the close request).
 - 2026-12-29: **Changes made before a document is ready** (#244): bookmarks and document properties wait in the same queue as the other changes, so closing asks about them and Save waits for them.
+- 2026-12-29: **release v0.17.1**: phase 14 (Several windows) – #130, #244. There is no release v0.17.0: its build stopped at two tests that depended on the speed of the computer, and a tag `v*`
+  cannot be moved or deleted (ruleset), so the corrected commit got the next number. The tests of windows now write waiting settings before every frame; a new test that waits for rest is to be run alone too.
 
 ## Open ideas
 

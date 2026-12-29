@@ -281,7 +281,7 @@ Follow-ups: #191 (Export Images DPI, done), #192 (PDF/A-1 and object streams, do
 | 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | done (2026-12-22) |
 | 6 | #128 | Installer and winget / Scoop manifests | Inno Setup, per user without administrator rights, so the updater (#42) keeps working (owner, 2026-12-23) | decided | done (2026-12-24) |
 
-## Phase 14 – Several windows (done, released in v0.17.0)
+## Phase 14 – Several windows (done, released in v0.17.1)
 Moved here from phase 10 by the owner (2026-12-17): the program is built for one window, so this is the largest refactoring so far; it gets its own plan with the advisor first.
 
 | Order | Issue | What | Approach | Advisor | Status |
