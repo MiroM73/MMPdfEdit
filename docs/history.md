@@ -440,6 +440,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-29: **release v0.17.1**: phase 14 (Several windows) – #130, #244. There is no release v0.17.0: its build stopped at two tests that depended on the speed of the computer, and a tag `v*`
   cannot be moved or deleted (ruleset), so the corrected commit got the next number. The tests of windows now write waiting settings before every frame; a new test that waits for rest is to be run alone too.
 - 2026-12-29: **A change right before closing is not lost** (#245): a request to close that comes in one frame with a click or a key waits until that input is handled, so the question about unsaved changes comes.
+- 2026-12-29: **release v0.17.2**: a change right before closing is not lost (#245).
 
 ## Open ideas
 
