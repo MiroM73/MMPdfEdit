@@ -57,6 +57,8 @@ impl App {
             return;
         };
         let name = self.tabs[index].name();
+        // The document may ask in two windows: the keys belong to the one worked with (#130).
+        let here = self.types_here();
         let Some(prompt) = self.tabs[index].password.as_mut() else {
             return;
         };
@@ -75,7 +77,7 @@ impl App {
                     .hint_text(t!("password.label"))
                     .desired_width(240.0),
             );
-            if std::mem::take(&mut prompt.focus) {
+            if here && std::mem::take(&mut prompt.focus) {
                 edit.request_focus();
             }
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));

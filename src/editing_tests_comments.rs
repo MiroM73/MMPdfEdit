@@ -122,6 +122,49 @@ fn a_comment_goes_with_its_replies_and_comes_back_with_them() {
     assert!(!edit.has_outbox());
 }
 
+/// What waits for the session was asked for on the pages as the file has them: an operation on the
+/// pages goes last, and after an import only when that is answered.
+#[test]
+fn a_page_operation_that_waited_goes_last() {
+    let turn = PageOp::Rotate {
+        pages: vec![0],
+        quarters: 1,
+    };
+    let file = r#"<xfdf xmlns="http://ns.adobe.com/xfdf/"><annots>
+        <text page="0" rect="10,10,30,30" name="new"/></annots></xfdf>"#;
+    let items = crate::pdf::xfdf::read(file.as_bytes()).unwrap().items;
+    for import in [false, true] {
+        let mut session = comments();
+        let listed = session.annotations();
+        let before = listed.len();
+        let mut edit = DocEdit::default();
+        assert!(edit.request_pages(turn.clone()));
+        edit.request(CommentOp::Delete(listed[0].key), Some(None));
+        if import {
+            edit.import(items.clone());
+        }
+        let requests = edit.requests();
+        edit.ready(EditInfo {
+            annots: listed,
+            pages: session.page_state().clone(),
+            pages_allowed: true,
+            ..EditInfo::default()
+        });
+        assert_eq!(edit.run_queued_ops(), Dropped::default());
+        assert_eq!(edit.pages_pending(), !import);
+        assert!(!edit.settled() && edit.has_outbox());
+        run(&mut edit, &mut session);
+        assert_eq!(edit.has_outbox(), import, "it waits for the answer");
+        assert_eq!(edit.run_queued_ops(), Dropped::default());
+        run(&mut edit, &mut session);
+        assert!(edit.settled() && !edit.has_queued());
+        assert_eq!(edit.requests(), requests);
+        assert_ne!(edit.pages, edit.saved.pages, "turned");
+        let left = before - 1 + usize::from(import);
+        assert_eq!(session.annotations().len(), left);
+    }
+}
+
 #[test]
 fn a_comment_is_written_as_one_change() {
     let (mut edit, mut session, [highlight, _, reply, _, ink]) = ready_with_comments();
@@ -188,7 +231,7 @@ fn an_action_on_the_list_waits_for_a_session_of_the_same_file() {
     let note = listed[1].key;
     let stamp = Some((10, std::time::UNIX_EPOCH));
     let other = Some((11, std::time::UNIX_EPOCH));
-    for (read, dropped) in [(stamp, 0), (other, 1)] {
+    for (read, dropped) in [(stamp, false), (other, true)] {
         let mut edit = DocEdit::default();
         edit.request(CommentOp::Delete(note), Some(stamp));
         assert!(edit.has_queued() && edit.has_queued_op());
@@ -199,9 +242,10 @@ fn an_action_on_the_list_waits_for_a_session_of_the_same_file() {
             stamp: read,
             ..EditInfo::default()
         });
-        assert_eq!(edit.run_queued_ops(), dropped);
+        let told = edit.run_queued_ops();
+        assert_eq!((told.any, told.changes), (dropped, dropped));
         assert!(!edit.has_queued());
-        assert_eq!(edit.has_outbox(), dropped == 0);
+        assert_eq!(edit.has_outbox(), !dropped);
     }
     // A click and an action wait side by side; the last action wins.
     let mut edit = DocEdit::default();
@@ -302,7 +346,7 @@ fn marks_wait_for_the_session_and_a_refusal_copies_nothing() {
     assert!(edit.has_queued() && edit.outbox.is_empty() && edit.unsaved());
     assert!(!edit.has_queued_op(), "the pane is not held up");
     edit.ready(EditInfo::default());
-    assert_eq!(edit.run_queued_ops(), 0);
+    assert_eq!(edit.run_queued_ops(), Dropped::default());
     let sent = edit.take_outbox(|_| None);
     let [Out::Apply { changes }] = &sent[..] else {
         panic!("{sent:?}");
@@ -524,7 +568,7 @@ fn an_empty_signature_field_is_removed_as_one_step_once_the_session_is_ready() {
     });
     assert!(!edit.can_remove_signature_field((8, 0)));
     assert!(edit.can_remove_signature_field(id));
-    assert_eq!(edit.run_queued_ops(), 0);
+    assert_eq!(edit.run_queued_ops(), Dropped::default());
     assert!(edit.has_outbox(), "one change on its way");
     assert!(!edit.can_remove_signature_field(id), "being removed");
     assert_eq!(edit.take_signature_removed(), None, "not before the answer");

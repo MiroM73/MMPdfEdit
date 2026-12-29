@@ -60,6 +60,22 @@ pub enum CommentOp {
     SetState(AnnotKey, &'static str),
 }
 
+impl CommentOp {
+    /// Not only something to write into is opened.
+    fn changes(&self) -> bool {
+        !matches!(self, Self::Edit(_) | Self::Type(_))
+    }
+}
+
+/// What became of the things that waited for the session.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Dropped {
+    /// Something was dropped because the session was read from another file than its list.
+    pub any: bool,
+    /// A change will not be made: nothing may be saved or closed as if it were.
+    pub changes: bool,
+}
+
 /// A comment being written in the pane. It becomes one change when the field is left.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommentDraft {
@@ -102,7 +118,7 @@ impl Queued {
     /// It changes the document (a click only picks something or starts a new, empty box or note).
     pub(super) fn changes(&self) -> bool {
         match self {
-            Self::Op(op, _) => !matches!(op, CommentOp::Edit(_) | CommentOp::Type(_)),
+            Self::Op(op, _) => op.changes(),
             Self::Click(..) | Self::NoteClick(_) | Self::Pick(..) => false,
             Self::Add(_)
             | Self::Pages(_)
@@ -250,15 +266,21 @@ impl DocEdit {
         }
     }
 
-    /// Does the actions of the pane that waited for the session. Returns how many were dropped
-    /// because the session was read from another file than their list.
-    pub fn run_queued_ops(&mut self) -> usize {
+    /// Does what waited for the session. All of it was asked for on the pages as the file has them,
+    /// so an operation on the pages goes last; while something else is on its way it waits on, until
+    /// this is called after the answer.
+    pub fn run_queued_ops(&mut self) -> Dropped {
+        let mut dropped = Dropped::default();
         if self.phase != Phase::Ready {
-            return 0;
+            return dropped;
         }
-        let mut dropped = 0;
-        let queued = std::mem::take(&mut self.queued);
+        let mut queued = std::mem::take(&mut self.queued);
+        queued.sort_by_key(|q| matches!(q, Queued::Pages(_)));
         for q in queued {
+            if matches!(q, Queued::Pages(_)) && !self.settled_but_typing() {
+                self.queued.push(q);
+                continue;
+            }
             // What is being typed into a field goes first, as a change of its own.
             if matches!(
                 q,
@@ -270,20 +292,24 @@ impl DocEdit {
             let counted = q.changes().then_some(self.requested);
             match q {
                 Queued::Op(op, stamp) if stamp == self.stamp => self.run(op),
-                Queued::Op(..) => dropped += 1,
+                Queued::Op(op, _) => {
+                    dropped.any = true;
+                    dropped.changes |= op.changes();
+                }
                 Queued::Add(annots) => self.add(annots),
                 Queued::Import(items) => self.import(items),
                 Queued::Fill(fill) => self.fill_form(fill),
                 Queued::Reset(font) => self.reset_form(&font),
                 Queued::NoRedactions => self.remove_redactions(),
-                Queued::RemoveSignature(id) => self.remove_signature_field(id),
+                Queued::RemoveSignature(id) => {
+                    self.remove_signature_field(id);
+                    dropped.changes |= self.signature_refused;
+                }
                 Queued::NoteClick(click) => self.note_click(click),
                 Queued::Pick(page, x, y) => self.pick(self.hit_comment(page, x, y)),
                 Queued::Field(op, stamp) if stamp == self.stamp => self.run_field(op),
-                Queued::Field(..) => dropped += 1,
-                Queued::Pages(op) => {
-                    self.request_pages(op);
-                }
+                Queued::Field(..) => (dropped.any, dropped.changes) = (true, true),
+                Queued::Pages(op) => dropped.changes |= !self.request_pages(op),
                 click @ Queued::Click(..) => self.queued.push(click),
             }
             self.requested = counted.unwrap_or(self.requested);

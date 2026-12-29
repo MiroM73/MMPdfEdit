@@ -8,6 +8,9 @@ use crate::pdf::service::CancelToken;
 use crate::pdf::{Bitmap, RenderSpec};
 use crate::tilecache::TileCache;
 
+#[path = "view_loss_tests.rs"]
+mod loss;
+
 const ROOT: WinId = WinId::ROOT;
 
 impl Harness {
@@ -652,6 +655,27 @@ fn a_split_belongs_to_the_view_that_made_it() {
     assert_eq!(h.seen(ROOT, |d| d.views().count()), 3);
 }
 
+/// What the worker says about an opened file with `count` pages.
+fn info(count: usize) -> crate::pdf::DocInfo {
+    let page = PageSize {
+        width: 300.0,
+        height: 400.0,
+    };
+    crate::pdf::DocInfo {
+        pages: vec![page; count],
+        has_form: false,
+        xfa: false,
+        signature_fields: 0,
+        signatures: 0,
+        may_print: true,
+        may_copy: true,
+        rights: crate::pdf::Rights::ALL,
+        labels: Vec::new(),
+        title: String::new(),
+        right_to_left: false,
+    }
+}
+
 /// The document is read again, or cannot be: every view comes back where it was.
 #[test]
 fn views_outlive_the_document() {
@@ -659,24 +683,20 @@ fn views_outlive_the_document() {
     let two = h.show_twice();
     h.go(two, 2);
     h.go(ROOT, 1);
-    let holder = holder_of(&h.app.tabs, 0);
-    let doc = h.app.tabs[holder].doc.take().unwrap();
-    h.app.keep_places(&doc);
-    h.app.tabs[holder].page = doc.view.current;
-    h.app.tabs[holder].error = Some("broken".into());
+    let ctx = h.ctx.clone();
+    let (spec, _) = h.requests()[0].clone();
+    let failed = PdfError::Failed("broken".into());
+    h.app.tile_rendered(&ctx, spec, Err(failed));
     h.frames(2);
     let error = |app: &mut App| app.active_tab().unwrap().error.is_some();
     assert_eq!(h.app.in_window(ROOT, error), Some(true));
     assert_eq!(h.app.in_window(two, error), Some(true));
     let holder = holder_of(&h.app.tabs, 0);
-    let mut again = DocView::for_test();
-    again.pages = doc.pages.clone();
-    again.view.goto = Some(h.app.tabs[holder].page);
-    h.app.tabs[holder].error = None;
-    h.app.tabs[holder].doc = Some(again);
-    h.app.claim_document();
+    h.app.start_opening(holder);
+    let id = h.app.tabs[holder].opening.expect("being opened");
+    let path = h.app.tabs[holder].path.clone();
+    h.app.document_opened(id, path, Ok(info(3)));
     // The other one takes its seat when its window is drawn.
-    h.app.in_window(ROOT, |_| ());
     h.frames(2);
     assert_eq!((h.page(ROOT), h.page(two)), (1, 2));
 }

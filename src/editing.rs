@@ -35,7 +35,8 @@ pub(crate) mod snap;
 mod stamps;
 mod textbox;
 pub use comments::{
-    COLORS, CommentDraft, CommentOp, CommentRef, NoteClick, commentable, markups, recolorable,
+    COLORS, CommentDraft, CommentOp, CommentRef, Dropped, NoteClick, commentable, markups,
+    recolorable,
 };
 use comments::{Moving, Queued};
 pub use field_props::{

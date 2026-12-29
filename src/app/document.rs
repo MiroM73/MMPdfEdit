@@ -99,6 +99,17 @@ pub(in crate::app) struct DocView {
 }
 
 impl DocView {
+    /// Ends everything typed into the document: a field, a text box, a comment and the name of a
+    /// bookmark, which becomes a request of the pane (`App::end_typing_in` carries it out).
+    pub fn finish_typed(&mut self) {
+        self.typing_in = None;
+        self.edit.finish_all();
+        self.edit.finish_form_nudge();
+        if let crate::panes::OutlineState::Loaded(items) = &self.pane.outline {
+            self.pane.marks.finish_rename(items);
+        }
+    }
+
     /// The `revision` of the render jobs of a page.
     pub fn revision(&self, page: usize) -> u32 {
         self.revisions.get(&page).copied().unwrap_or(0)

@@ -112,6 +112,11 @@ impl App {
             }
             other => other,
         };
+        self.change_bookmarks(request);
+    }
+
+    /// Changes the outline of the active document.
+    pub(in crate::app) fn change_bookmarks(&mut self, request: BookmarkRequest) {
         if self.printing_active() {
             self.info(t!("edit.error.printing"));
             return;

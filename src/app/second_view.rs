@@ -238,8 +238,13 @@ impl App {
 
     /// The view of the document of the tab `index` in the current window, else that tab.
     pub(in crate::app) fn view_here(&self, index: usize) -> usize {
+        self.view_in(self.win.id, index)
+    }
+
+    /// The same for the window `id`.
+    pub(in crate::app) fn view_in(&self, id: WinId, index: usize) -> usize {
         let views = std::iter::once(index).chain(self.other_views(index));
-        let mut views = views.filter(|&i| self.tabs[i].window == self.win.id);
+        let mut views = views.filter(|&i| self.tabs[i].window == id);
         views.next().unwrap_or(index)
     }
 
@@ -321,15 +326,39 @@ impl App {
             return;
         };
         let key = tab.key;
-        if let Some(doc) = tab.doc.as_mut().filter(|_| here)
-            && doc.typing_in != Some(key)
-            && doc.typing_in.replace(key).is_some()
-        {
-            doc.edit.finish_all();
-            doc.edit.finish_form_nudge();
-            if let crate::panes::OutlineState::Loaded(items) = &doc.pane.outline {
-                doc.pane.marks.finish_rename(items);
-            }
+        let Some(doc) = tab.doc.as_ref().filter(|_| here) else {
+            return;
+        };
+        let (id, before) = (doc.id, doc.typing_in);
+        if before == Some(key) {
+            return;
+        }
+        if before.is_some() {
+            self.end_typing_in(id);
+        }
+        if let Some(doc) = self.doc_by_id(id) {
+            doc.typing_in = Some(key);
+        }
+    }
+
+    /// What is being typed into the document is taken, before another view gets it.
+    fn end_typing_in(&mut self, id: DocId) {
+        let Some(doc) = self.doc_by_id(id) else {
+            return;
+        };
+        doc.finish_typed();
+        // The pane that would hand it on may not be shown any more.
+        if let Some(request) = doc.pane.marks.request.take() {
+            self.with_doc(id, |app| app.change_bookmarks(request));
+        }
+    }
+
+    /// The same when it is typed into in the tab `key`, which is left or closed.
+    fn end_typing_of(&mut self, key: TabKey) {
+        let typed = |d: &&DocView| d.typing_in == Some(key);
+        let mut docs = self.tabs.iter().filter_map(|t| t.doc.as_ref());
+        if let Some(id) = docs.find(typed).map(|d| d.id) {
+            self.end_typing_in(id);
         }
     }
 
@@ -397,6 +426,9 @@ impl App {
 
     /// Closes a view of a document that has others: the document goes on in them with everything.
     pub(in crate::app) fn close_view(&mut self, index: usize) {
+        let (window, key) = (self.tabs[index].window, self.tabs[index].key);
+        let shown = self.window(window).is_some_and(|w| w.active == Some(key));
+        self.end_typing_of(key);
         if let Some(doc) = self.tabs[index].doc.as_mut() {
             // What is being typed or drawn ends as when the tab is left.
             doc.edit.finish_all();
@@ -408,9 +440,11 @@ impl App {
         };
         let others = self.other_views(index).into_iter();
         if let Some(to) = others.max_by_key(used) {
-            // The dialogs opened for the document go on where it is shown.
-            let windows = (self.tabs[index].window, self.tabs[to].window);
-            self.dialogs_follow(windows, self.doc_of(index).map(|d| d.id), false);
+            // The dialogs of the document go on where it is shown.
+            let windows = (window, self.tabs[to].window);
+            // Those that work with whatever is shown stay when the other view is not shown.
+            let shown = shown && used(&to).is_some_and(|(active, _)| active);
+            self.dialogs_follow(windows, self.doc_of(index).map(|d| d.id), shown);
             if !self.tabs[index].parked {
                 hand_over(&mut self.tabs, index, to);
             }
@@ -480,12 +514,13 @@ impl App {
         }
     }
 
-    /// The tab `key` is not the active one of its window any more: its textures are freed, unless
-    /// another window shows the document.
+    /// The tab `key` is not the active one of its window any more: what was typed in it is taken, and
+    /// its textures are freed, unless another window shows the document.
     pub(in crate::app) fn view_left(&mut self, key: TabKey) {
         let Some(index) = self.tabs.iter().position(|t| t.key == key) else {
             return;
         };
+        self.end_typing_of(key);
         let holder = self.holder(index);
         if let Some(doc) = self.tabs[holder].doc.as_mut() {
             doc.view_left(key);

@@ -3,7 +3,7 @@
 
 use crate::app::typewriter::Fonts;
 use crate::app::*;
-use crate::editing::{Out, Phase, Style, cover_missing_letters};
+use crate::editing::{Dropped, Out, Phase, Style, cover_missing_letters};
 use crate::fonts::{self, FontEntry, Loaded};
 use crate::panes::CommentList;
 use crate::pdf::appearance::Font;
@@ -40,6 +40,14 @@ impl App {
         let job = self.print_job.as_ref();
         self.doc()
             .is_some_and(|d| job.is_some_and(|j| j.doc() == d.id))
+    }
+
+    /// What waited for the session could not all be done.
+    fn tell_dropped(&mut self, id: DocId, dropped: Dropped) {
+        if dropped.any {
+            self.info(t!("comments.changed"));
+        }
+        self.queued_lost(id, dropped.changes);
     }
 
     /// Changes that waited for the session were dropped (`lost`): nothing is saved or closed as if
@@ -83,7 +91,7 @@ impl App {
             self.queued_lost(id, lost);
             return false;
         }
-        let dropped = doc.edit.run_queued_ops();
+        let (id, dropped) = (doc.id, doc.edit.run_queued_ops());
         if let Some((page, x, y)) = doc.edit.take_click()
             && let Some(style) = style
             && let Some(&size) = doc.pages.get(page)
@@ -91,9 +99,7 @@ impl App {
             doc.edit.press(page, x, y, 0.0);
             doc.edit.click(page, x, y, style, size);
         }
-        if dropped > 0 {
-            self.info(t!("comments.changed"));
-        }
+        self.tell_dropped(id, dropped);
         false
     }
 
@@ -309,12 +315,14 @@ impl App {
                 doc.pane.comments = CommentList::Unknown;
                 // Marks and actions of the pane that waited, also in a tab that is not the active
                 // one (a typewriter click waits for its tool, see `run_queued`).
-                let mut lost = false;
-                let (dropped, blocked) = if printing && doc.edit.has_queued() {
-                    lost = doc.edit.drop_queued();
-                    (0, true)
+                let blocked = printing && doc.edit.has_queued();
+                let dropped = if blocked {
+                    Dropped {
+                        any: false,
+                        changes: doc.edit.drop_queued(),
+                    }
                 } else {
-                    (doc.edit.run_queued_ops(), false)
+                    doc.edit.run_queued_ops()
                 };
                 let preparing = t!("edit.preparing");
                 self.status_info.take_if(|(text, _)| *text == preparing);
@@ -323,10 +331,8 @@ impl App {
                 }
                 if blocked {
                     self.info(t!("edit.error.printing"));
-                } else if dropped > 0 {
-                    self.info(t!("comments.changed"));
                 }
-                self.queued_lost(id, lost);
+                self.tell_dropped(id, dropped);
             }
             Err(error) => {
                 doc.edit.phase = Phase::Off;
@@ -416,6 +422,12 @@ impl App {
             let done = result.as_ref().ok().and_then(|e| e.reorganised.as_deref());
             self.pages_answered(id, done);
         }
+        let Some(doc) = self.doc_by_id(id) else {
+            return;
+        };
+        // An operation on the pages that waited for this answer goes now, whatever tab is shown.
+        let dropped = doc.edit.run_queued_ops();
+        self.tell_dropped(id, dropped);
         let Some(doc) = self.doc_by_id(id) else {
             return;
         };

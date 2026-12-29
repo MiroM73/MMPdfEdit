@@ -251,7 +251,7 @@ impl App {
         }
     }
 
-    fn document_opened(
+    pub(in crate::app) fn document_opened(
         &mut self,
         id: DocId,
         path: PathBuf,
@@ -350,7 +350,7 @@ impl App {
     /// what `open_file_at` does for a name it recognises at once.
     fn merge_into(&mut self, index: usize, other: usize) {
         let tab = &self.tabs[index];
-        let page = tab.page;
+        let (page, window) = (tab.page, tab.window);
         let was_active = self
             .window(tab.window)
             .is_some_and(|w| w.active == Some(tab.key));
@@ -360,12 +360,15 @@ impl App {
         let Some(other) = self.tabs.iter().position(|t| t.key == key) else {
             return;
         };
+        // The view of the window the file was opened in, as when its name is known (`open_file_at`).
+        let other = self.view_in(window, other);
         if was_active {
             self.activate_tab(other);
         }
         if page > 0 {
             self.show_page_of_tab(other, page);
         }
+        let other = self.holder(other);
         let to = self.tabs[other].lexical.clone();
         self.folder_find.tab_merged(&from, &to);
     }
