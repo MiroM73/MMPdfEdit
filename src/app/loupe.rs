@@ -32,7 +32,7 @@ const MAX_TILE_PIXELS: f32 = 6_000_000.0;
 const ZOOMS: [f32; 4] = [2.0, 3.0, 4.0, 6.0];
 
 pub(in crate::app) struct LoupeState {
-    win: ToolWindow,
+    pub(in crate::app) win: ToolWindow,
     sharp: Sharp,
 }
 

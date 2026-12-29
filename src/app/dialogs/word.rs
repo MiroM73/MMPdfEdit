@@ -78,7 +78,8 @@ impl App {
     /// Convert → Export to Word…
     pub(in crate::app) fn open_word_dialog(&mut self) {
         self.word_dlg.error = None;
-        self.word_win.open();
+        let busy = self.word_dlg.job.is_some();
+        self.word_win.open_from(self.win.id, busy);
     }
 
     pub(in crate::app) fn word_window(&mut self, ctx: &egui::Context) {

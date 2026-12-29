@@ -102,7 +102,7 @@ impl App {
             copies: 1,
             ..PrintDialog::default()
         };
-        self.print_win.open();
+        self.print_win.open_from(self.win.id, false);
     }
 
     /// Starts the job for `pages` (0-based, in print order) of the active document.

@@ -126,7 +126,8 @@ impl App {
     /// Organize → Insert Pages…
     pub(in crate::app) fn open_insert_dialog(&mut self) {
         self.insert_dlg.error = None;
-        self.insert_win.open();
+        let busy = self.insert_dlg.reading.is_some();
+        self.insert_win.open_from(self.win.id, busy);
     }
 
     pub(in crate::app) fn insert_window(&mut self, ctx: &egui::Context) {

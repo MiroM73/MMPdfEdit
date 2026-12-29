@@ -80,7 +80,7 @@ impl App {
                 }
             }
             if folder {
-                if self.folder_find.active() {
+                if self.folder_find.active() && self.folder_find.by == self.win.id {
                     if ui.button(t!("find.stop")).clicked() {
                         self.stop_folder_find();
                     }
@@ -89,7 +89,7 @@ impl App {
                 }
             }
             if ui.button(t!("find.results")).clicked() {
-                self.find_results.open();
+                self.find_results.open_from(self.win.id, false);
             }
             self.find_count_label(ui);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -135,7 +135,7 @@ impl App {
                         self.cfg_dirty = true;
                         *restart = true; // ends a search of another scope
                         if scope != FindScope::Document {
-                            self.find_results.open();
+                            self.find_results.open_from(self.win.id, false);
                         }
                     }
                 }
@@ -184,14 +184,14 @@ impl App {
             return;
         }
         match self.cfg.find_scope {
-            FindScope::AllOpen if self.find_all.started => {
+            FindScope::AllOpen if self.finds_in_all() => {
                 ui.label(self.find_all_summary());
                 if self.find_all.running() {
                     ui.add(egui::Spinner::new().size(uizoom::px(ui.ctx(), 14.0)));
                 }
                 return;
             }
-            FindScope::Folder if self.folder_find.phase != crate::app::folderfind::Phase::Idle => {
+            FindScope::Folder if self.finds_in_folder() => {
                 ui.label(self.folder_summary());
                 if self.folder_find.active() {
                     ui.add(egui::Spinner::new().size(uizoom::px(ui.ctx(), 14.0)));

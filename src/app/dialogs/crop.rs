@@ -214,7 +214,7 @@ impl App {
         self.crop_dlg.forget_pictures();
         self.set_tool("crop");
         self.prepare_session(id);
-        self.crop_win.open();
+        self.crop_win.open_from(self.win.id, false);
     }
 
     /// A rectangle was dragged on `page` with the Crop tool.
@@ -235,7 +235,7 @@ impl App {
         self.crop_dlg.drawn_on = Some(slot);
     }
 
-    fn close_crop(&mut self) {
+    pub(in crate::app) fn close_crop(&mut self) {
         self.crop_win.close();
         self.crop_dlg.forget_pictures();
         self.crop_dlg.applying = None;
@@ -317,10 +317,9 @@ impl App {
             ctx.request_repaint_of(egui::ViewportId::ROOT);
         }
         self.crop_dlg = dlg;
-        // Enter in the main window applies too.
+        // Enter in its main window applies too.
         if request.is_none()
-            && !ctx.egui_wants_keyboard_input()
-            && ctx.input(|i| i.key_pressed(egui::Key::Enter))
+            && self.win.enter
             && (self.crop_dlg.white || !self.crop_dlg.margins.is_zero())
         {
             request = Some(Request::Apply);

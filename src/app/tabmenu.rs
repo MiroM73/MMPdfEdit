@@ -274,7 +274,7 @@ impl App {
                     error: None,
                     focus: true,
                 });
-                self.rename_win.open();
+                self.rename_win.open_from(self.win.id, false);
             }
             TabCmd::Move => {
                 if self.relocate_blocked(index).is_some() {
@@ -306,7 +306,7 @@ impl App {
                     queued: None,
                 });
                 self.pdf.properties(id);
-                self.properties_win.open();
+                self.properties_win.open_from(self.win.id, false);
             }
         }
     }

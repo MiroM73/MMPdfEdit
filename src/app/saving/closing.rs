@@ -2,7 +2,6 @@
 //! document is saved or given up.
 
 use super::*;
-use crate::app::window_state::tabs_of;
 
 impl App {
     /// Closes a tab at the user's request: asks first when it has unsaved changes.
@@ -15,8 +14,21 @@ impl App {
         let id = doc.id;
         if !self.would_lose(id) {
             self.close_tab(index);
-        } else if !self.exiting() {
+        } else if let Some(closing) = &self.saving.closing {
+            // A question is open: it would be replaced and what it is about forgotten.
+            if !matches!(closing.then, Then::CloseTab(asked) if asked == id) {
+                self.info(t!("tabmenu.closing_busy"));
+            }
+            self.show_question();
+        } else {
             self.start_closing(Then::CloseTab(id));
+        }
+    }
+
+    /// The question that is open comes to the front.
+    fn show_question(&mut self) {
+        if self.unsaved_win.is_open() {
+            self.unsaved_win.open();
         }
     }
 
@@ -79,67 +91,99 @@ impl App {
     }
 
     fn start_closing(&mut self, then: Then) {
-        let shown = match then {
-            Then::CloseWindow(id) => self.window(id).and_then(|w| w.active),
-            _ => None,
+        let shown = match &then {
+            Then::CloseWindows(ids) => self.shown_in(ids),
+            _ => Vec::new(),
         };
         self.saving.closing = Some(Closing {
             then,
-            discarded: HashSet::new(),
+            discarded: HashMap::new(),
             asking: None,
             front: false,
             shown,
         });
     }
 
-    /// × or Alt+F4 of a window while there are others: asks about its documents only and closes
-    /// it with its tabs. When it is the first one, another one takes its place then
+    /// The active tabs of the windows.
+    fn shown_in(&self, ids: &[WinId]) -> Vec<TabKey> {
+        let windows = ids.iter().filter_map(|id| self.window(*id));
+        windows.filter_map(|w| w.active).collect()
+    }
+
+    /// The user chose Don't Save for the document.
+    pub(in crate::app) fn give_up(&mut self, id: DocId) {
+        let Some(doc) = self.doc_by_id(id) else {
+            return;
+        };
+        doc.edit.finish_all();
+        let requests = doc.edit.requests();
+        if let Some(closing) = &mut self.saving.closing {
+            closing.discarded.insert(id, requests);
+        }
+        self.recovery_discarded(id);
+    }
+
+    /// × or Alt+F4 of windows while there are others: asks about their documents only and closes
+    /// them with their tabs. When the first one is among them, another one takes its place then
     /// (`settle_windows`).
-    pub(in crate::app) fn request_close_window(&mut self, ctx: &egui::Context, id: WinId) {
-        if let Some(closing) = &self.saving.closing {
-            // The question that is open comes first.
-            if !matches!(closing.then, Then::CloseWindow(asked) if asked == id) {
+    fn request_close_windows(&mut self, ctx: &egui::Context, ids: Vec<WinId>) {
+        let shown = self.shown_in(&ids);
+        if let Some(closing) = &mut self.saving.closing {
+            if let Then::CloseWindows(asked) = &mut closing.then {
+                // One question for all of them.
+                if ids.iter().any(|id| !asked.contains(id)) {
+                    closing.shown.extend(shown);
+                    asked.extend(ids);
+                    asked.sort_unstable();
+                    asked.dedup();
+                }
+            } else {
+                // The question that is open comes first.
                 self.info(t!("tabmenu.closing_busy"));
             }
-            if self.unsaved_win.is_open() {
-                self.unsaved_win.open();
-            }
+            self.show_question();
             return;
         }
         let mut lossy = false;
-        for index in tabs_of(&self.tabs, id) {
-            if let Some(doc) = self.tabs[index].doc.as_mut() {
+        for index in 0..self.tabs.len() {
+            if ids.contains(&self.tabs[index].window)
+                && let Some(doc) = self.tabs[index].doc.as_mut()
+            {
                 doc.edit.finish_all();
                 let doc = doc.id;
                 lossy |= self.would_lose(doc);
             }
         }
         if lossy {
-            self.start_closing(Then::CloseWindow(id));
+            self.start_closing(Then::CloseWindows(ids));
         } else {
-            self.close_window(ctx, id);
+            self.close_windows(ctx, &ids);
         }
-        ctx.request_repaint();
     }
 
-    /// Nothing in the window is left to ask about.
-    fn close_window(&mut self, ctx: &egui::Context, id: WinId) {
-        if id == WinId::ROOT && self.windows.single() {
+    /// Nothing in the windows is left to ask about.
+    fn close_windows(&mut self, ctx: &egui::Context, ids: &[WinId]) {
+        if self.window_ids().iter().all(|id| ids.contains(id)) {
             // The others were closed meanwhile: the last window ends the program, which keeps its
             // tabs for the next start.
             self.exit_now(ctx);
         } else {
-            self.close_tabs_of_window(id);
+            for id in ids {
+                self.close_tabs_of_window(*id);
+            }
         }
     }
 
     /// The first window is called by the name of the one whose place it took.
     pub(in crate::app) fn closing_window_renamed(&mut self, from: WinId, to: WinId) {
         if let Some(closing) = &mut self.saving.closing
-            && let Then::CloseWindow(id) = &mut closing.then
-            && *id == from
+            && let Then::CloseWindows(ids) = &mut closing.then
         {
-            *id = to;
+            // The first window itself is gone with that.
+            ids.retain(|id| *id != to);
+            for id in ids.iter_mut().filter(|id| **id == from) {
+                *id = to;
+            }
         }
     }
 
@@ -149,6 +193,12 @@ impl App {
             self.exit_now(ctx);
         } else if self.exiting() {
             self.unsaved_win.open();
+        } else if let Some(closing) = &mut self.saving.closing
+            && matches!(closing.then, Then::CloseWindows(_))
+        {
+            // The rest is asked about as well; what was given up stays so.
+            closing.then = Then::Exit;
+            self.show_question();
         } else {
             self.start_closing(Then::Exit);
         }
@@ -169,37 +219,46 @@ impl App {
             || self
                 .tabs
                 .iter()
-                .filter_map(|t| t.doc.as_ref())
-                .any(|d| d.edit.unsaved())
+                .any(|t| t.relocating || t.doc.as_ref().is_some_and(|d| d.edit.unsaved()))
     }
 
-    /// The first window is asked to close (×, Alt+F4): held back while something is unsaved, or
-    /// while there are other windows, which go on without it. Called in `logic`, where the root is
-    /// the current viewport.
+    /// Main windows are asked to close (×, Alt+F4, all of them from the taskbar): held back while
+    /// something is unsaved. While others stay they go on without these; when none stays it is the
+    /// end of the program. Called in `logic`, which also runs while every window is minimized.
     pub(in crate::app) fn guard_window_close(&mut self, ctx: &egui::Context) {
-        if !ctx.input(|i| i.viewport().close_requested()) || self.saving.allow_close {
+        let asked = self.close_requests(ctx);
+        if asked.is_empty() || self.saving.allow_close {
             return;
+        }
+        let root = asked.contains(&WinId::ROOT);
+        let mut closing = asked.clone();
+        if let Some(Then::CloseWindows(ids)) = self.saving.closing.as_ref().map(|c| &c.then) {
+            closing.extend(ids);
         }
         // The end of the Windows session is about all of them.
-        let one_window = !self.windows.single() && !crate::endsession::ending();
-        if !one_window && !self.anything_unsaved() {
+        let all =
+            crate::endsession::ending() || self.window_ids().iter().all(|id| closing.contains(id));
+        if all && root && !self.anything_unsaved() {
             return;
         }
-        ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-        if one_window {
-            self.request_close_window(ctx, WinId::ROOT);
+        if root {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+        if all {
+            self.request_exit(ctx);
+        } else {
+            self.request_close_windows(ctx, asked.clone());
             self.settle_windows(ctx);
             self.show_raised(ctx);
-            if self.saving.closing.is_none() {
-                return;
-            }
-        } else if self.exiting() {
-            self.unsaved_win.open();
-        } else {
-            self.start_closing(Then::Exit);
         }
-        // No focus for the main window: it would cover the question.
-        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.request_repaint();
+        // The question needs a main window that is shown (`work_while_hidden`). No focus for it: it
+        // would cover the question.
+        if self.saving.closing.is_some() && (root || !self.any_window_shown(ctx)) {
+            let show = if root { WinId::ROOT } else { asked[0] };
+            let restore = egui::ViewportCommand::Minimized(false);
+            ctx.send_viewport_cmd_to(show.viewport(), restore);
+        }
     }
 
     /// An update is installed: restart into it, after asking about unsaved changes.
@@ -224,13 +283,29 @@ impl App {
             if matches!(closing.then, Then::Restart(_)) {
                 self.info(t!("update.installed_later"));
             }
-            // The window stays as it was, not at the document asked about last.
-            if let Some(shown) = closing.shown
-                && let Some(index) = self.tabs.iter().position(|t| t.key == shown)
-            {
-                self.show_tab(index);
+            // The windows stay as they were, not at the document asked about last.
+            for shown in closing.shown {
+                if let Some(index) = self.tabs.iter().position(|t| t.key == shown) {
+                    self.show_tab(index);
+                }
             }
         }
+    }
+
+    /// The document to ask about: the one asked about now until it is answered, then the next with
+    /// something to lose. `only`: the documents the closing is about.
+    fn next_to_ask(&self, only: Option<&[DocId]>, asked: Option<DocId>) -> Option<DocId> {
+        let closing = self.saving.closing.as_ref()?;
+        let open: Vec<DocId> = self
+            .tabs
+            .iter()
+            .filter_map(|t| t.doc.as_ref())
+            .filter(|d| only.is_none_or(|ids| ids.contains(&d.id)))
+            .filter(|d| !closing.given_up(d) && d.edit.unsaved())
+            .map(|d| d.id)
+            .collect();
+        let same = asked.filter(|id| open.contains(id) && !closing.discarded.contains_key(id));
+        same.or(open.first().copied())
     }
 
     /// Moves the closing on: asks about the next unsaved document, or closes.
@@ -243,27 +318,31 @@ impl App {
             Then::CloseTab(id) => Some(vec![*id]),
             Then::CloseTabs { ids, .. } => Some(ids.clone()),
             // Also those opened in it or moved to it since.
-            Then::CloseWindow(id) => Some(
-                tabs_of(&self.tabs, *id)
-                    .into_iter()
-                    .filter_map(|i| self.tabs[i].doc.as_ref().map(|d| d.id))
+            Then::CloseWindows(windows) => Some(
+                self.tabs
+                    .iter()
+                    .filter(|t| windows.contains(&t.window))
+                    .filter_map(|t| t.doc.as_ref().map(|d| d.id))
                     .collect(),
             ),
             Then::Exit | Then::Restart(_) => None,
         };
         let waiting = match &only {
-            Some(ids) => ids.iter().any(|id| self.saving.busy(*id)),
-            None => !self.saving.jobs.is_empty(),
+            Some(ids) => ids.iter().any(|id| self.working_on(*id)),
+            None => !self.saving.jobs.is_empty() || self.tabs.iter().any(|t| t.relocating),
         };
-        let next = self
-            .tabs
-            .iter()
-            .filter_map(|t| t.doc.as_ref())
-            .filter(|d| only.as_ref().is_none_or(|ids| ids.contains(&d.id)))
-            .find(|d| !closing.discarded.contains(&d.id) && d.edit.unsaved())
-            .map(|d| d.id);
         let asked = closing.asking;
         let then = closing.then.clone();
+        let mut next = self.next_to_ask(only.as_deref(), asked);
+        if next.is_none() && !waiting {
+            // What was typed after its document was given up is a change too.
+            for doc in self.tabs.iter_mut().filter_map(|t| t.doc.as_mut()) {
+                if only.as_ref().is_none_or(|ids| ids.contains(&doc.id)) {
+                    doc.edit.finish_all();
+                }
+            }
+            next = self.next_to_ask(only.as_deref(), asked);
+        }
         if waiting {
             self.unsaved_win.close();
             if let Some(closing) = &mut self.saving.closing {
@@ -311,7 +390,7 @@ impl App {
                 self.show_tab_of(keep.as_deref());
             }
             Then::Exit => self.exit_now(ctx),
-            Then::CloseWindow(id) => self.close_window(ctx, id),
+            Then::CloseWindows(ids) => self.close_windows(ctx, &ids),
             Then::Restart(exe) => self.restart_now(ctx, &exe),
         }
         ctx.request_repaint();

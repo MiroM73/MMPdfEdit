@@ -69,6 +69,10 @@ impl App {
             .chain(others)
             .filter_map(|i| self.tabs[i].doc.as_ref().map(|d| d.id))
             .collect();
+        // The list of results follows the search.
+        if self.find_results.is_open() {
+            self.find_results.set_owner(Some(self.win.id));
+        }
         self.find_all = FindAll {
             by: self.win.id,
             started: true,
@@ -102,6 +106,21 @@ impl App {
             }
             self.find_all.done += 1; // a document without pages
         }
+    }
+
+    /// The find bar of the current window searches all open documents (that of another window may
+    /// do so as well).
+    pub(in crate::app) fn finds_in_all(&self) -> bool {
+        self.cfg.find_scope == FindScope::AllOpen
+            && self.find_all.started
+            && self.find_all.by == self.win.id
+    }
+
+    /// The find bar of the current window searches a folder, or did.
+    pub(in crate::app) fn finds_in_folder(&self) -> bool {
+        self.cfg.find_scope == FindScope::Folder
+            && self.folder_find.phase != folderfind::Phase::Idle
+            && self.folder_find.by == self.win.id
     }
 
     /// The document has hits of this search (another window may have searched it for something

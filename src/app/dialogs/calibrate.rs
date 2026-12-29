@@ -90,7 +90,7 @@ impl App {
             whole: false,
             focus: true,
         };
-        self.calibrate_win.open();
+        self.calibrate_win.open_from(self.win.id, false);
     }
 
     /// *Scale…* of the style bar: the window for the page in view, without a line; the ratio is
@@ -116,7 +116,7 @@ impl App {
             focus: true,
             ..CalibrateDialog::default()
         };
-        self.calibrate_win.open();
+        self.calibrate_win.open_from(self.win.id, false);
     }
 
     pub(in crate::app) fn calibrate_window(&mut self, ctx: &egui::Context) {

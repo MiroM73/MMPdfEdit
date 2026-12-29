@@ -58,7 +58,7 @@ impl App {
             doc: self.doc().map(|d| d.id),
             ..OptimiseDialog::default()
         };
-        self.optimise_win.open();
+        self.optimise_win.open_from(self.win.id, false);
     }
 
     pub(in crate::app) fn optimise_window(&mut self, ctx: &egui::Context) {

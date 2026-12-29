@@ -429,7 +429,7 @@ impl App {
         };
         self.prepare_session(id);
         self.field_dialog = None;
-        self.field_win.open();
+        self.field_win.open_from(self.win.id, false);
     }
 
     /// The window follows the selection: it is made again when the selection or the fields changed.

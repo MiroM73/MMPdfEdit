@@ -285,6 +285,8 @@ pub struct DocEdit {
     swallow_click: bool,
     /// Answers of the worker that changed the document: a new value means the recovery copy is old (#62).
     pub revision: u64,
+    /// Requests the worker refused.
+    refusals: u64,
     /// The document was recovered (#62): it differs from its file until it is saved, whatever the
     /// session says.
     pub restored: bool,
@@ -348,6 +350,7 @@ impl Default for DocEdit {
             swallow_note: false,
             swallow_click: false,
             revision: 0,
+            refusals: 0,
             restored: false,
         }
     }
@@ -796,6 +799,13 @@ impl DocEdit {
     /// requests that named pages are of no use. Reading it resets it.
     pub fn take_pages_answered(&mut self) -> bool {
         std::mem::take(&mut self.pages_answered)
+    }
+
+    /// How many changes were ever asked for. An answer moves a request from one part of the sum to
+    /// another, so only a new request changes it.
+    pub fn requests(&self) -> u64 {
+        let on_their_way = self.waiting.len() + self.outbox.len() + usize::from(self.field_waits());
+        self.revision + self.refusals + on_their_way as u64
     }
 
     /// Nothing is on its way except what the finished box and comment put into the outbox.

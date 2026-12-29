@@ -179,7 +179,7 @@ impl App {
                 ..CompareDialog::default()
             };
         }
-        self.compare_win.open();
+        self.compare_win.open_from(self.win.id, false);
     }
 
     fn compare_doc(&self, id: DocId) -> Option<&document::DocView> {

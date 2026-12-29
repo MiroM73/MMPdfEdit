@@ -41,6 +41,8 @@ fn started(last: &Session) -> Harness {
     h.screen.borrow_mut().focused = None;
     let ctx = h.ctx.clone();
     h.app.restore_from(&ctx, last, monitor);
+    // The files do not exist: their tabs would be closed as soon as the check says so.
+    h.app.session_check = None;
     h
 }
 

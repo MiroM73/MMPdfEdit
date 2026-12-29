@@ -46,7 +46,7 @@ enum Purpose {
 type Read = (String, Result<EncodedImage, String>, Purpose);
 
 pub(in crate::app) struct StampState {
-    window: native_window::ToolWindow,
+    pub(in crate::app) window: native_window::ToolWindow,
     chosen: Option<Chosen>,
     reading: Option<Receiver<Read>>,
     /// The pictures of the stamps folder (read when the window opens).

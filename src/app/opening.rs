@@ -113,7 +113,7 @@ impl App {
     pub(in crate::app) fn handle_dropped_files(&mut self, ctx: &egui::Context) {
         // Inside the main window the Merge window takes what is dropped while it is open (the
         // system does not tell where the drop landed). A window of its own gets its own drops.
-        if self.merge_win.is_open() && self.hosts_tool_windows(ctx) {
+        if self.merge_win.is_open() && self.hosts(ctx, &self.merge_win) {
             return;
         }
         let dropped = ctx.input(|i| i.raw.dropped_files.clone());
@@ -124,7 +124,7 @@ impl App {
         self.open_files(pdfs);
         // Pictures (found by their first bytes, not by their name) go to the Create PDF window,
         // which inside the main window takes its own drops while it is open.
-        if self.create_pdf_win.is_open() && self.hosts_tool_windows(ctx) {
+        if self.create_pdf_win.is_open() && self.hosts(ctx, &self.create_pdf_win) {
             return;
         }
         let pictures: Vec<PathBuf> = others

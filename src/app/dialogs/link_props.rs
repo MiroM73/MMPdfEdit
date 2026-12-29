@@ -93,7 +93,7 @@ impl App {
         let id = doc.id;
         self.prepare_session(id);
         self.link_dialog = Some(dialog);
-        self.link_win.open();
+        self.link_win.open_from(self.win.id, false);
     }
 
     pub(in crate::app) fn link_window(&mut self, ctx: &egui::Context) {

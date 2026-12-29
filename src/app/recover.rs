@@ -163,7 +163,7 @@ impl App {
                 .saving
                 .closing
                 .as_ref()
-                .is_some_and(|c| c.discarded.contains(&id));
+                .is_some_and(|c| c.given_up(doc));
             let name = recovery::file_name(&tab.lexical);
             let t = self.recovery.docs.entry(id).or_insert_with(|| Tracked {
                 seen: rev,

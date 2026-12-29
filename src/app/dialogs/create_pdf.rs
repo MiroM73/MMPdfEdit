@@ -299,7 +299,8 @@ impl App {
     /// Convert → Create PDF…
     pub(in crate::app) fn open_create_pdf_dialog(&mut self) {
         self.create_pdf_dlg.error = None;
-        self.create_pdf_win.open();
+        let busy = self.create_pdf_dlg.running();
+        self.create_pdf_win.open_from(self.win.id, busy);
     }
 
     /// Pictures dropped on the main window or given in another way: the window opens with them.

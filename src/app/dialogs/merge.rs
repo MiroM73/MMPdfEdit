@@ -204,7 +204,8 @@ fn start(
 impl App {
     /// Organize / Convert → Merge Files…
     pub(in crate::app) fn open_merge_dialog(&mut self) {
-        self.merge_win.open();
+        let busy = self.merge_dlg.running();
+        self.merge_win.open_from(self.win.id, busy);
     }
 
     /// Closing forgets the list with its passwords and stops a merge on its way.

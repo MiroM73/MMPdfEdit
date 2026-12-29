@@ -689,7 +689,6 @@ ocr.err.no_language = Vyberte jazyk.
 ocr.err.thread = Rozpoznávanie sa nepodarilo spustiť.
 ocr.err.engine = Rozpoznávanie zlyhalo: {error}
 ocr.err.nothing = Na stránkach sa nenašiel žiadny text.
-ocr.err.tab = Dokument už nie je aktívny: prepnite naň a spustite rozpoznávanie znova.
 ocr.err.write = Súbor sa nepodarilo zapísať: {error}
 cli.opt.ocr_lang = jazyk pre --convert ocr (značka nainštalovaného jazyka OCR, napr. sk alebo en-US)
 cli.convert.no_ocr = Nie je nainštalovaný žiadny jazyk OCR.

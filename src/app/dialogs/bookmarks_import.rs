@@ -60,7 +60,7 @@ impl App {
     pub(in crate::app) fn open_bookmark_import(&mut self) {
         let Some(doc) = self.doc() else { return };
         self.bookmark_import = Some(ImportDialog::new(doc.id, doc.pages.len()));
-        self.bookmark_import_win.open();
+        self.bookmark_import_win.open_from(self.win.id, false);
     }
 
     pub(in crate::app) fn bookmark_import_window(&mut self, ctx: &egui::Context) {

@@ -95,6 +95,7 @@ impl DocEdit {
         self.pages_answered |= matches!(&waiting, Some(Waiting::Pages))
             || matches!(&waiting, Some(Waiting::Undo(s) | Waiting::Redo(s)) if s.pages.is_some());
         let Ok(edited) = result else {
+            self.refusals += 1;
             // A refused paste must not pick whatever is added next.
             self.pick_next = false;
             self.form.refused();

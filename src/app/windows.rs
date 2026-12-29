@@ -9,6 +9,7 @@
 
 use crate::app::window_state::{TabKey, WinId, WindowState, tabs_of};
 use crate::app::*;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 mod session;
 
@@ -34,6 +35,13 @@ pub(in crate::app) struct Windows {
     raise: Option<WinId>,
     /// The tab being dragged, for the windows it is dragged over.
     pub carried: Option<tabs::Carried>,
+    /// The further windows whose request to close was seen in the last frame. It stays in the input
+    /// until the window is drawn, which a minimized one is not.
+    close_seen: Vec<WinId>,
+    /// A window went; its OS window ends with the next frame that is drawn.
+    pub gone: bool,
+    /// The window the threads of the worker wake (`note_wake`).
+    pub wake: Arc<AtomicU32>,
     last_id: u32,
     uses: u64,
     /// Windows of the last session are being made: the one used last comes to the front when all
@@ -51,6 +59,9 @@ impl Windows {
             requests: Vec::new(),
             raise: None,
             carried: None,
+            close_seen: Vec::new(),
+            gone: false,
+            wake: Arc::default(),
             last_id: 0,
             uses: 0,
             restoring: false,
@@ -63,11 +74,8 @@ impl Windows {
     }
 }
 
-/// What a window asked for while it was drawn.
-enum Request {
-    Move(TabKey, Goal),
-    Close(WinId),
-}
+/// What a window asked for while it was drawn: the tab goes to another place.
+struct Request(TabKey, Goal);
 
 /// Where a tab goes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -230,6 +238,13 @@ fn focused_now(
     windows.find(|id| has_focus(id.viewport()))
 }
 
+fn minimized(ctx: &egui::Context, id: WinId) -> bool {
+    ctx.input(|i| {
+        let info = i.raw.viewports.get(&id.viewport());
+        info.is_some_and(|v| v.minimized == Some(true))
+    })
+}
+
 /// The window `id` among the current one and the others (borrows only these two fields of `App`).
 fn find_window<'a>(
     win: &'a mut WindowState,
@@ -263,7 +278,7 @@ impl App {
         self.all_windows().find(|w| w.id == id)
     }
 
-    fn window_ids(&self) -> Vec<WinId> {
+    pub(in crate::app) fn window_ids(&self) -> Vec<WinId> {
         let mut ids: Vec<WinId> = self.all_windows().map(|w| w.id).collect();
         ids.sort_unstable();
         ids
@@ -291,11 +306,35 @@ impl App {
         tabs_of(&self.tabs, self.win.id)
     }
 
-    /// The tool windows are drawn inside the current main window: it gets what is dropped or
-    /// pasted for them too.
-    pub(in crate::app) fn hosts_tool_windows(&self, ctx: &egui::Context) -> bool {
-        let native = self.cfg.separate_windows && !ctx.embed_viewports();
-        !native && self.win.id == self.windows.focused
+    /// The main windows that are asked to close; a request is told once.
+    pub(in crate::app) fn close_requests(&mut self, ctx: &egui::Context) -> Vec<WinId> {
+        let mut ids = self.window_ids();
+        ctx.input(|i| {
+            ids.retain(|id| {
+                let info = i.raw.viewports.get(&id.viewport());
+                info.is_some_and(egui::ViewportInfo::close_requested)
+            });
+        });
+        let before = std::mem::replace(&mut self.windows.close_seen, ids.clone());
+        // The one of the root does not stay.
+        ids.retain(|id| *id == WinId::ROOT || !before.contains(id));
+        ids
+    }
+
+    /// Whether a main window can be seen (not minimized).
+    pub(in crate::app) fn any_window_shown(&self, ctx: &egui::Context) -> bool {
+        !self.window_ids().into_iter().all(|id| minimized(ctx, id))
+    }
+
+    /// Which window the threads of the worker wake: eframe draws a minimized root at most every
+    /// 100 ms, but at once when a further window that is shown asks for it.
+    fn note_wake(&self, ctx: &egui::Context) {
+        let mut id = WinId::ROOT;
+        if !self.windows.single() && minimized(ctx, id) {
+            let ids = self.window_ids().into_iter();
+            id = ids.rev().find(|id| !minimized(ctx, *id)).unwrap_or(id);
+        }
+        self.windows.wake.store(id.0, Ordering::Relaxed);
     }
 
     // ---- the current window ----------------------------------------------------------------
@@ -342,6 +381,7 @@ impl App {
             })
         });
         self.set_focused(now.unwrap_or(self.windows.focused));
+        self.note_wake(ctx);
     }
 
     /// Brings a window to the front and makes it the one the program works with. While windows are
@@ -369,36 +409,39 @@ impl App {
 
     // ---- drawing ---------------------------------------------------------------------------
 
-    /// Draws all main windows, and the tool windows: from the root, so that the window they belong
-    /// to does not change, or inside the focused main window when they are not windows of their
-    /// own.
+    /// Draws all main windows, and the tool windows: from the root, so that their parent does not
+    /// change, or inside the main window they belong to when they are not windows of their own.
     pub(in crate::app) fn draw_windows(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let focused = self.windows.focused;
-        let inside = !self.cfg.separate_windows && focused != WinId::ROOT;
+        let inside = !self.cfg.separate_windows || !self.windows.native;
+        self.windows.gone = false;
         self.windows.drawing = true;
         self.in_window(WinId::ROOT, |app| app.window_frame(ui));
         let mut done = false;
         for id in self.window_ids() {
             if id != WinId::ROOT {
-                let with_tools = inside && id == focused;
-                self.in_window(id, |app| done |= app.draw_further(&ctx, with_tools));
+                self.in_window(id, |app| app.draw_further(&ctx, inside, id == focused));
+                done |= inside && id == focused;
             }
         }
         self.windows.drawing = false;
         if !done {
             self.set_focused(focused);
             self.program_work(&ctx);
-            self.tool_windows(&ctx);
+            self.program_polls(&ctx);
         }
+        self.tool_windows(&ctx, inside.then_some(WinId::ROOT));
+        // They may have brought another window to the front.
+        self.set_focused(self.windows.focused);
         self.in_window(WinId::ROOT, |app| app.window_end(&ctx));
         self.carry_tab(&ctx);
         self.after_drawing(&ctx);
     }
 
-    /// Draws the current window, which is not the root. `with_tools`: the tool windows go into it;
-    /// returns whether they were drawn.
-    fn draw_further(&mut self, ctx: &egui::Context, with_tools: bool) -> bool {
+    /// Draws the current window, which is not the root. `inside`: with the tool windows that belong
+    /// to it, and, when it is the `focused` one, those of the program.
+    fn draw_further(&mut self, ctx: &egui::Context, inside: bool, focused: bool) {
         let id = self.win.id;
         let viewport = id.viewport();
         // The title it is made with; the document is named by a command (`update_title`).
@@ -406,11 +449,7 @@ impl App {
         let size = self.win.native.opened_at.unwrap_or(DEFAULT_SIZE);
         let mut builder = egui::ViewportBuilder::default()
             .with_title(&title)
-            .with_icon(Arc::new(egui::IconData {
-                rgba: crate::icon::rgba(64),
-                width: 64,
-                height: 64,
-            }))
+            .with_icon(native_window::window_icon())
             .with_inner_size(size)
             .with_min_inner_size(MIN_SIZE)
             .with_drag_and_drop(true);
@@ -426,20 +465,22 @@ impl App {
         if let Some(access) = &self.win.native.access {
             access.before_frame(ctx, viewport);
         }
-        let mut done = false;
         let mut info = egui::ViewportInfo::default();
         // egui may run it more than once for a frame, like the frame of the root.
         ctx.show_viewport_immediate(viewport, builder, |ui, _class| {
             let ctx = ui.ctx().clone();
             self.window_frame(ui);
-            if with_tools {
+            if inside {
                 self.windows.drawing = false;
-                self.program_work(&ctx);
-                self.tool_windows(&ctx);
+                if focused {
+                    self.program_work(&ctx);
+                    self.program_polls(&ctx);
+                }
+                self.make_current(id);
+                self.tool_windows(&ctx, Some(id));
                 // They may have brought another window to the front.
                 self.make_current(id);
                 self.windows.drawing = true;
-                done = true;
             }
             self.window_end(&ctx);
             self.note_native(&ctx);
@@ -462,7 +503,6 @@ impl App {
                 ctx.send_viewport_cmd_to(viewport, egui::ViewportCommand::Focus);
             }
         }
-        done
     }
 
     /// The current window was just made, hidden: it goes to its place now that the scale of the
@@ -475,10 +515,10 @@ impl App {
         }
     }
 
-    /// The end of the frame of a further window: where it is, and whether it is to close.
+    /// The end of the frame of a further window: where it is.
     fn note_native(&mut self, ctx: &egui::Context) {
         let native = &mut self.win.native;
-        let close = ctx.input(|i| {
+        ctx.input(|i| {
             let info = i.viewport();
             // It is not in its place in its first frame.
             if info.minimized != Some(true) && !native.to_place {
@@ -491,11 +531,7 @@ impl App {
                 native.normal = Some(at);
                 native.scale = info.native_pixels_per_point;
             }
-            info.close_requested()
         });
-        if close {
-            self.windows.requests.push(Request::Close(self.win.id));
-        }
     }
 
     // ---- what is done after the drawing ----------------------------------------------------
@@ -510,16 +546,13 @@ impl App {
 
     /// The tab goes to `goal` as soon as the windows are drawn.
     pub(in crate::app) fn send_tab(&mut self, tab: TabKey, goal: Goal) {
-        self.windows.requests.push(Request::Move(tab, goal));
+        self.windows.requests.push(Request(tab, goal));
     }
 
     /// Carries out what the windows asked for while they were drawn.
     fn after_drawing(&mut self, ctx: &egui::Context) {
-        for request in std::mem::take(&mut self.windows.requests) {
-            match request {
-                Request::Move(tab, goal) => self.move_tab_now(ctx, tab, goal),
-                Request::Close(window) => self.request_close_window(ctx, window),
-            }
+        for Request(tab, goal) in std::mem::take(&mut self.windows.requests) {
+            self.move_tab_now(ctx, tab, goal);
             // The state of another window is drawn in the next frame.
             ctx.request_repaint();
         }
@@ -609,6 +642,8 @@ impl App {
     /// more.
     fn remove_window(&mut self, id: WinId) {
         self.in_window(id, |app| app.stop_find());
+        self.end_dialogs_of(id);
+        self.windows.gone = true;
         let next = self
             .all_windows()
             .filter(|w| w.id != id)
@@ -629,6 +664,8 @@ impl App {
     /// and size. The OS window of `from` ends.
     fn take_over(&mut self, ctx: &egui::Context, from: WinId) {
         self.in_window(WinId::ROOT, |app| app.stop_find());
+        self.end_dialogs_of(WinId::ROOT);
+        self.windows.gone = true;
         if !self.make_current(from) {
             return;
         }
@@ -665,6 +702,7 @@ impl App {
         }
         self.find_window_renamed(from, WinId::ROOT);
         self.closing_window_renamed(from, WinId::ROOT);
+        self.dialogs_renamed(from, WinId::ROOT);
         self.raise_window(WinId::ROOT);
     }
 

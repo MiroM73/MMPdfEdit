@@ -14,7 +14,7 @@ pub(in crate::app) use summary::SummaryRun;
 use summary::start_summary;
 
 use crate::app::comment_files::{CopyOutput, comment_file};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
@@ -122,8 +122,8 @@ pub(in crate::app) enum Then {
     },
     /// The program ends; every window is asked about.
     Exit,
-    /// One window closes with its tabs (#130).
-    CloseWindow(WinId),
+    /// These windows close with their tabs, others go on (#130).
+    CloseWindows(Vec<WinId>),
     /// An update was installed: start it and close the window.
     Restart(PathBuf),
 }
@@ -132,13 +132,22 @@ pub(in crate::app) enum Then {
 pub(in crate::app) struct Closing {
     pub then: Then,
     /// The documents whose changes the user gave up.
-    pub discarded: HashSet<DocId>,
+    /// Each with what it had been asked for then (`DocEdit::requests`): what is changed later is not
+    /// given up.
+    pub discarded: HashMap<DocId, u64>,
     /// The document the question is about.
     pub asking: Option<DocId>,
     /// The question goes to the front again in the next frame: a window came there for it.
     front: bool,
-    /// The tab the window to close showed: Cancel shows it again (`CloseWindow`).
-    shown: Option<TabKey>,
+    /// The tabs the windows to close showed: Cancel shows them again (`CloseWindows`).
+    shown: Vec<TabKey>,
+}
+
+impl Closing {
+    /// The user chose Don't Save, and nothing was changed since.
+    pub fn given_up(&self, doc: &document::DocView) -> bool {
+        self.discarded.get(&doc.id) == Some(&doc.edit.requests())
+    }
 }
 
 #[derive(Default)]
@@ -246,12 +255,36 @@ impl App {
 
     /// Whether closing the tab with the document `id` would lose something.
     pub(in crate::app) fn would_lose(&self, id: DocId) -> bool {
-        self.saving.busy(id)
+        self.working_on(id)
             || self
                 .tabs
                 .iter()
                 .filter_map(|t| t.doc.as_ref())
                 .any(|d| d.id == id && d.edit.unsaved())
+    }
+
+    /// A save of the document that ends when the sender says so.
+    #[cfg(test)]
+    pub(in crate::app) fn pretend_saving(
+        &mut self,
+        doc: DocId,
+    ) -> Sender<Result<Stamp, SaveError>> {
+        let (tx, rx) = channel();
+        self.saving.jobs.push(Job {
+            doc,
+            target: PathBuf::from("/saved"),
+            save_as: false,
+            stage: Stage::Writing(rx, None),
+            derive: None,
+        });
+        tx
+    }
+
+    /// The file of the document is being written, or moved: its tab has to wait for the end, or
+    /// Recent Files would keep the old path.
+    fn working_on(&self, id: DocId) -> bool {
+        let moving = |t: &DocTab| t.relocating && t.doc.as_ref().is_some_and(|d| d.id == id);
+        self.saving.busy(id) || self.tabs.iter().any(moving)
     }
 
     /// File → Save: writes the changes into the file of the document.

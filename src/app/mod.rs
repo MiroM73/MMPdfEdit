@@ -299,12 +299,22 @@ impl App {
         let (cfg, _first_run) = Config::load();
         crate::shortcuts::install(&cfg.shortcuts);
         let repaint = cc.egui_ctx.clone();
-        let mut pdf = PdfService::start_engine(move || repaint.request_repaint(), None);
+        let wake = Arc::<std::sync::atomic::AtomicU32>::default();
+        let target = wake.clone();
+        let wake_up = move || {
+            repaint.request_repaint_of(egui::ViewportId::ROOT);
+            let id = window_state::WinId(target.load(std::sync::atomic::Ordering::Relaxed));
+            if id != window_state::WinId::ROOT {
+                repaint.request_repaint_of(id.viewport());
+            }
+        };
+        let mut pdf = PdfService::start_engine(wake_up, None);
         // A file on a server that does not answer must not hold up the worker for ~20 s (#58).
         pdf.check_before_open(std::path::Path::try_exists);
         let lang = i18n::set_language(startup.lang.as_deref().unwrap_or(&cfg.language));
         let places = placesync::PlacesState::new();
         let mut app = Self::with(&cc.egui_ctx, cfg, lang, pdf, places);
+        app.windows.wake = wake;
         egui_extras::install_image_loaders(&cc.egui_ctx);
         app.apply_theme(&cc.egui_ctx);
         #[cfg(windows)]
@@ -537,6 +547,11 @@ impl App {
         if !self.cfg_dirty || (!force && self.last_save.elapsed() < SAVE_INTERVAL) {
             return;
         }
+        if cfg!(test) {
+            // The settings of the user are not for the tests.
+            self.cfg_dirty = false;
+            return;
+        }
         match self.cfg.save() {
             Ok(()) => self.cfg_dirty = false,
             Err(e) => self.info(t!("error.save_settings", error = e)),
@@ -576,6 +591,8 @@ impl App {
         let job_moved = self.jobs_running() && ctx.repaint_causes().iter().any(ours);
         let due = self.recovery_due_in();
         let waiting = crate::endsession::ending()
+            // The OS window of a main window that was closed ends only in `ui`.
+            || self.windows.gone
             || self.saving.active()
             || self
                 .tabs

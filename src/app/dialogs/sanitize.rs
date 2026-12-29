@@ -102,7 +102,7 @@ impl App {
             doc: self.doc().map(|d| d.id),
             ..SanitizeDialog::default()
         };
-        self.sanitize_win.open();
+        self.sanitize_win.open_from(self.win.id, false);
     }
 
     pub(in crate::app) fn sanitize_window(&mut self, ctx: &egui::Context) {

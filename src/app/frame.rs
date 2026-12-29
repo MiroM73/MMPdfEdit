@@ -3,7 +3,83 @@
 //! taken by the first one that wants them, and what the pointer did on the page goes to the worker
 //! in the same frame.
 
+use crate::app::native_window::ToolWindow;
+use crate::app::window_state::WinId;
 use crate::app::*;
+
+/// A tool window and what draws it (and moves its job on, also while it is closed).
+struct Dialog {
+    window: fn(&mut App) -> &mut ToolWindow,
+    show: fn(&mut App, &egui::Context),
+    /// It goes on when the main window it was opened from closes: it has a list of files of its own.
+    stays: bool,
+}
+
+const fn dialog(
+    window: fn(&mut App) -> &mut ToolWindow,
+    show: fn(&mut App, &egui::Context),
+) -> Dialog {
+    Dialog {
+        window,
+        show,
+        stays: false,
+    }
+}
+
+const fn staying(
+    window: fn(&mut App) -> &mut ToolWindow,
+    show: fn(&mut App, &egui::Context),
+) -> Dialog {
+    Dialog {
+        window,
+        show,
+        stays: true,
+    }
+}
+
+/// In the order they are drawn. Which main window one belongs to is said when it is opened
+/// (`ToolWindow::open_from`); About, Preferences and the like belong to none.
+const DIALOGS: &[Dialog] = &[
+    staying(|a| &mut a.about, App::about_window),
+    staying(|a| &mut a.report_win, App::report_window),
+    staying(|a| &mut a.shortcuts_win, App::shortcuts_window),
+    staying(|a| &mut a.loupe.win, App::loupe_window),
+    staying(|a| &mut a.stamps.window, App::stamp_frame),
+    staying(|a| &mut a.preferences, App::preferences_window),
+    dialog(|a| &mut a.print_win, App::print_window),
+    dialog(|a| &mut a.insert_win, App::insert_window),
+    dialog(|a| &mut a.split_win, App::split_window),
+    dialog(|a| &mut a.signatures_win, App::signatures_window),
+    dialog(|a| &mut a.sign_win, App::sign_window),
+    staying(|a| &mut a.merge_win, App::merge_window),
+    dialog(|a| &mut a.replace_win, App::replace_window),
+    dialog(|a| &mut a.number_win, App::number_window),
+    dialog(|a| &mut a.calibrate_win, App::calibrate_window),
+    dialog(|a| &mut a.crop_win, App::crop_window),
+    dialog(|a| &mut a.marks_win, App::marks_window),
+    dialog(|a| &mut a.redact_search_win, App::redact_search_window),
+    dialog(|a| &mut a.redact_apply_win, App::redact_apply_window),
+    dialog(|a| &mut a.security_win, App::security_window),
+    dialog(|a| &mut a.optimise_win, App::optimise_window),
+    staying(|a| &mut a.compare_win, App::compare_window),
+    dialog(|a| &mut a.word_win, App::word_window),
+    dialog(|a| &mut a.sanitize_win, App::sanitize_window),
+    dialog(|a| &mut a.unlock_win, App::unlock_window),
+    dialog(|a| &mut a.export_win, App::export_window),
+    dialog(|a| &mut a.ocr_win, App::ocr_window),
+    staying(|a| &mut a.scan_win, App::scan_window),
+    staying(|a| &mut a.create_pdf_win, App::create_pdf_window),
+    dialog(|a| &mut a.enhance_win, App::enhance_window),
+    staying(|a| &mut a.assoc_win, App::assoc_window),
+    dialog(|a| &mut a.rename_win, App::rename_window),
+    dialog(|a| &mut a.properties_win, App::properties_window),
+    dialog(|a| &mut a.bookmark_import_win, App::bookmark_import_window),
+    dialog(|a| &mut a.bookmark_gen_win, App::bookmark_gen_window),
+    dialog(|a| &mut a.link_win, App::link_window),
+    dialog(|a| &mut a.field_win, App::field_window),
+    dialog(|a| &mut a.find_results, App::find_results_window),
+    staying(|a| &mut a.update_win, App::update_window),
+];
 
 impl App {
     /// The work of the program before anything is drawn: the answers of the worker and of threads.
@@ -44,6 +120,8 @@ impl App {
         self.full_screen_frame(&ctx);
         // A click of the Attach File tool is answered in the same frame: none may follow it.
         self.attach_frame(&ctx);
+        self.win.enter =
+            !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(egui::Key::Enter));
     }
 
     /// The bars above and below the document.
@@ -89,53 +167,63 @@ impl App {
         self.recovery_window(ctx);
     }
 
-    /// The tool windows and dialogs, with the polls of their jobs.
-    pub(in crate::app) fn tool_windows(&mut self, ctx: &egui::Context) {
-        self.about_window(ctx);
-        self.report_window(ctx);
-        self.shortcuts_window(ctx);
+    /// The rest of the work of the program that is no window: once in a frame.
+    pub(in crate::app) fn program_polls(&mut self, ctx: &egui::Context) {
         self.snapshot_frame(ctx);
-        self.loupe_window(ctx);
-        self.stamp_frame(ctx);
-        self.preferences_window(ctx);
-        self.print_window(ctx);
-        self.insert_window(ctx);
-        self.split_window(ctx);
-        self.signatures_window(ctx);
         self.signed_version_frame();
         self.lost_signatures_frame();
-        self.sign_window(ctx);
-        self.merge_window(ctx);
-        self.replace_window(ctx);
-        self.number_window(ctx);
-        self.calibrate_window(ctx);
-        self.crop_window(ctx);
-        self.marks_window(ctx);
-        self.redact_search_window(ctx);
-        self.redact_apply_window(ctx);
         self.poll_page_copy(ctx);
-        self.security_window(ctx);
-        self.optimise_window(ctx);
-        self.compare_window(ctx);
-        self.word_window(ctx);
-        self.sanitize_window(ctx);
-        self.unlock_window(ctx);
-        self.export_window(ctx);
-        self.ocr_window(ctx);
-        self.scan_window(ctx);
-        self.create_pdf_window(ctx);
-        self.enhance_window(ctx);
-        self.assoc_window(ctx);
-        self.rename_window(ctx);
-        self.properties_window(ctx);
-        self.bookmark_import_window(ctx);
-        self.bookmark_gen_window(ctx);
-        self.link_window(ctx);
-        self.field_window(ctx);
-        self.find_results_window(ctx);
-        self.update_window(ctx);
         self.poll_update(ctx);
         self.poll_folder_find();
+    }
+
+    /// The tool windows and dialogs, with the polls of their jobs. Each runs with the main window
+    /// it belongs to as the current one. `inside`: only those of this main window (they are drawn
+    /// inside it).
+    pub(in crate::app) fn tool_windows(&mut self, ctx: &egui::Context, inside: Option<WinId>) {
+        for dialog in DIALOGS {
+            let window = (dialog.window)(self);
+            let host = window.owner();
+            let host = host.unwrap_or(self.windows.focused);
+            if inside.is_none_or(|id| id == host) {
+                self.in_window(host, |app| (dialog.show)(app, ctx));
+            }
+        }
+    }
+
+    /// Whether the tool window is drawn inside the current main window: that one gets what is
+    /// dropped or pasted for it too.
+    pub(in crate::app) fn hosts(&self, ctx: &egui::Context, window: &ToolWindow) -> bool {
+        let native = self.cfg.separate_windows && !ctx.embed_viewports();
+        let host = window.owner().unwrap_or(self.windows.focused);
+        !native && host == self.win.id
+    }
+
+    /// The main window `id` closes: its dialogs end, as if closed by the user. Those that work with
+    /// no document of it go on in another main window.
+    pub(in crate::app) fn end_dialogs_of(&mut self, id: WinId) {
+        if self.crop_win.owner() == Some(id) && self.crop_win.is_open() {
+            self.close_crop();
+        }
+        for dialog in DIALOGS {
+            let window = (dialog.window)(self);
+            if window.owner() == Some(id) {
+                window.set_owner(None);
+                if !dialog.stays {
+                    window.close();
+                }
+            }
+        }
+    }
+
+    /// The main window `from` is called `to` now (`take_over`).
+    pub(in crate::app) fn dialogs_renamed(&mut self, from: WinId, to: WinId) {
+        for dialog in DIALOGS {
+            let window = (dialog.window)(self);
+            if window.owner() == Some(from) {
+                window.set_owner(Some(to));
+            }
+        }
     }
 
     /// The end of the frame of a main window, after everything that may be drawn inside it.

@@ -286,7 +286,7 @@ impl App {
             && self.sign_dlg.doc == self.doc().map(|d| d.id)
             && matches!(self.sign_dlg.job, Job::Running(..))
         {
-            self.sign_win.open();
+            self.sign_win.open_from(self.win.id, false);
             return;
         }
         // Certifying is asked for each time, never carried over to another document.
@@ -301,7 +301,7 @@ impl App {
             },
         );
         self.sign_left.adopt(old.job);
-        self.sign_win.open();
+        self.sign_win.open_from(self.win.id, false);
     }
 
     pub(in crate::app) fn sign_window(&mut self, ctx: &egui::Context) {

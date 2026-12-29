@@ -87,7 +87,7 @@ impl App {
         }
         dlg.doc = Some(id);
         dlg.focus = true;
-        self.unlock_win.open();
+        self.unlock_win.open_from(self.win.id, false);
     }
 
     /// Sends the password; the field is emptied at once.

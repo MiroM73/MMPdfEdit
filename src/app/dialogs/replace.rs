@@ -89,7 +89,8 @@ impl App {
         pages.sort_unstable();
         self.replace_dlg.target_text = range_of(&pages);
         self.replace_dlg.error = None;
-        self.replace_win.open();
+        let busy = self.replace_dlg.reading.is_some();
+        self.replace_win.open_from(self.win.id, busy);
     }
 
     pub(in crate::app) fn replace_window(&mut self, ctx: &egui::Context) {

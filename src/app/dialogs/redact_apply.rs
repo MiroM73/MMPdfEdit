@@ -109,14 +109,15 @@ impl App {
     /// Protect → Apply Redactions…
     pub(in crate::app) fn open_redact_apply(&mut self) {
         // What runs goes on; the window comes to the front.
-        if !matches!(self.redact_apply.phase, Phase::Working(..)) {
+        let busy = matches!(self.redact_apply.phase, Phase::Working(..));
+        if !busy {
             self.finish_typing();
             self.redact_apply = RedactApply {
                 doc: self.doc().map(|d| d.id),
                 ..RedactApply::default()
             };
         }
-        self.redact_apply_win.open();
+        self.redact_apply_win.open_from(self.win.id, busy);
     }
 
     pub(in crate::app) fn redact_apply_window(&mut self, ctx: &egui::Context) {

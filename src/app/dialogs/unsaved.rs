@@ -65,10 +65,7 @@ impl App {
         match answer {
             Some(Answer::Save) => self.save(id),
             Some(Answer::Discard) => {
-                if let Some(closing) = &mut self.saving.closing {
-                    closing.discarded.insert(id);
-                }
-                self.recovery_discarded(id);
+                self.give_up(id);
             }
             Some(Answer::Cancel) => self.cancel_closing(),
             None => return,

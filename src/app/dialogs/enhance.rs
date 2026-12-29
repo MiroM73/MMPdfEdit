@@ -199,7 +199,8 @@ impl App {
     /// Convert → Enhance Scans…
     pub(in crate::app) fn open_enhance_dialog(&mut self) {
         self.enhance_dlg.error = None;
-        self.enhance_win.open();
+        let busy = self.enhance_dlg.running();
+        self.enhance_win.open_from(self.win.id, busy);
     }
 
     pub(in crate::app) fn enhance_window(&mut self, ctx: &egui::Context) {

@@ -96,6 +96,8 @@ pub(in crate::app) struct WindowState {
     pub find_focus: bool,
     pub find_input: String,
     pub find_compiled: Option<CompiledFind>,
+    /// Enter was pressed in this frame, and no text field has the keyboard (the Crop window).
+    pub enter: bool,
 }
 
 impl WindowState {
@@ -124,6 +126,7 @@ impl WindowState {
             find_focus: false,
             find_input: String::new(),
             find_compiled: None,
+            enter: false,
         }
     }
 
@@ -190,6 +193,26 @@ impl App {
 
     pub(in crate::app) fn active_tab(&self) -> Option<&DocTab> {
         self.win.tab(&self.tabs)
+    }
+
+    /// Runs `f` with the document as the active one, in its window, whatever is shown there. `None`:
+    /// it is not open any more.
+    pub(in crate::app) fn with_doc<R>(
+        &mut self,
+        doc: DocId,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> Option<R> {
+        let tab = &self.tabs[self.tab_of(doc)?];
+        let (key, window) = (tab.key, tab.window);
+        self.in_window(window, |app| {
+            let shown = app.win.active.replace(key);
+            let out = f(app);
+            // Not when `f` itself showed another tab.
+            if app.win.active == Some(key) {
+                app.win.active = shown;
+            }
+            out
+        })
     }
 
     /// Adds a tab at the end of the current window and returns its index. It is shown only when it

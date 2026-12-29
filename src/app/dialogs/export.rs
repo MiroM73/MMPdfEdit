@@ -92,7 +92,8 @@ impl App {
     /// Convert → Export Images…
     pub(in crate::app) fn open_export_dialog(&mut self) {
         self.export_dlg.error = None;
-        self.export_win.open();
+        let busy = self.export_dlg.running();
+        self.export_win.open_from(self.win.id, busy);
     }
 
     pub(in crate::app) fn export_window(&mut self, ctx: &egui::Context) {

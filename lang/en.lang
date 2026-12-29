@@ -689,7 +689,6 @@ ocr.err.no_language = Pick a language.
 ocr.err.thread = The recognition could not be started.
 ocr.err.engine = The recognition failed: {error}
 ocr.err.nothing = No text was found on the pages.
-ocr.err.tab = The document is not the active one any more: switch back to it and run the recognition again.
 ocr.err.write = The file could not be written: {error}
 cli.opt.ocr_lang = language of --convert ocr (the tag of an installed OCR language, e.g. sk or en-US)
 cli.convert.no_ocr = No OCR language is installed.

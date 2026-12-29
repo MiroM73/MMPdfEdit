@@ -150,7 +150,7 @@ impl App {
         };
         dialog.fill(&self.pdf);
         self.bookmark_gen = Some(dialog);
-        self.bookmark_gen_win.open();
+        self.bookmark_gen_win.open_from(self.win.id, false);
     }
 
     pub(in crate::app) fn styles_received(

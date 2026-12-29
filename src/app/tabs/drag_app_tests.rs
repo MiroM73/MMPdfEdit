@@ -133,7 +133,7 @@ fn a_tab_released_away_from_the_strip_gets_a_window_under_the_pointer() {
         ("[a]c".into(), "[B]".into())
     );
     let moved = (id.viewport(), Cmd::OuterPosition(pos2(480.0, 534.0)));
-    assert!(h.further_commands.contains(&moved));
+    assert!(h.others.contains(&moved));
     let doc = h.app.tabs[h.index("B")].doc.as_ref().unwrap();
     assert!(doc.edit.restored, "its changes travel along");
     h.focus(id);

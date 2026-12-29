@@ -309,7 +309,7 @@ impl App {
             cancel,
             ..FolderFind::default()
         };
-        self.find_results.open();
+        self.find_results.open_from(self.win.id, false);
     }
 
     /// Ends the folder search and forgets its results.
@@ -382,7 +382,8 @@ impl App {
     /// gives the file up; returns its document when the button was clicked. Also asks for the
     /// frames that show the line and count its seconds.
     pub(in crate::app) fn folder_slow_line(&self, ui: &mut egui::Ui) -> Option<DocId> {
-        let cur = self.folder_find.current.as_ref()?;
+        let find = &self.folder_find;
+        let cur = find.current.as_ref().filter(|_| find.by == self.win.id)?;
         let busy = self.pdf.waiting(cur.doc)?;
         ui.ctx().request_repaint_after(look_again(busy));
         if busy < SLOW {

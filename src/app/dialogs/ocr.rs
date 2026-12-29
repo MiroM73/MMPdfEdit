@@ -159,7 +159,8 @@ impl App {
             self.cfg.ocr_language =
                 ocr::default_language(languages, &self.cfg.language).unwrap_or_default();
         }
-        self.ocr_win.open();
+        let busy = self.ocr_dlg.running();
+        self.ocr_win.open_from(self.win.id, busy);
     }
 
     pub(in crate::app) fn ocr_window(&mut self, ctx: &egui::Context) {
@@ -284,7 +285,12 @@ impl App {
         }
         if job.at >= job.pages.len() {
             if job.waiting == 0 {
-                self.ocr_finish(ctx);
+                // The result is of the document that was read, whatever is shown now.
+                let doc = job.doc;
+                if self.with_doc(doc, |app| app.ocr_finish(ctx)).is_none() {
+                    self.ocr_dlg.job = None;
+                    self.ocr_dlg.error = Some(t!("export.err.moved"));
+                }
             } else {
                 ctx.request_repaint_after(Duration::from_millis(100));
             }
@@ -389,7 +395,8 @@ impl App {
         ctx.request_repaint();
     }
 
-    /// Every page is read: the result goes where the user wanted it.
+    /// Every page is read: the result goes where the user wanted it. Runs with the document that was
+    /// read as the active one.
     fn ocr_finish(&mut self, ctx: &egui::Context) {
         let Some(mut job) = self.ocr_dlg.job.take() else {
             return;
@@ -411,12 +418,6 @@ impl App {
         }
         match job.output {
             Output::Searchable => {
-                // The document may have been switched to another tab: the copy is of the active
-                // one, so it has to be the one that was read.
-                if self.doc().map(|d| d.id) != Some(job.doc) {
-                    self.ocr_dlg.error = Some(t!("ocr.err.tab"));
-                    return;
-                }
                 let pdf = crate::app::comment_files::CopyOutput::Pdf {
                     flatten: crate::pdf::edit::Flatten::NOTHING,
                 };

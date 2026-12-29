@@ -110,7 +110,7 @@ impl App {
             ..NumberDialog::default()
         };
         self.prepare_session(id);
-        self.number_win.open();
+        self.number_win.open_from(self.win.id, false);
     }
 
     pub(in crate::app) fn number_window(&mut self, ctx: &egui::Context) {

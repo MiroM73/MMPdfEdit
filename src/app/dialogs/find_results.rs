@@ -39,6 +39,9 @@ impl App {
     fn result_rows(&self) -> Vec<Row> {
         let mut rows = Vec::new();
         if self.cfg.find_scope == FindScope::Folder {
+            if !self.finds_in_folder() {
+                return rows;
+            }
             for (i, r) in self.folder_find.results.iter().enumerate() {
                 if r.skipped.is_some() {
                     rows.push(Row::FileSkipped(i));
@@ -51,7 +54,7 @@ impl App {
             }
             return rows;
         }
-        let all = self.cfg.find_scope == FindScope::AllOpen && self.find_all.started;
+        let all = self.finds_in_all();
         for (tab, t) in self.tabs.iter().enumerate() {
             let Some(doc) = &t.doc else { continue };
             // Without a search in all documents those of the window: another one has its own (#130).
@@ -98,13 +101,13 @@ impl App {
                 t!("results.empty")
             } else if self.find_matcher().is_err() {
                 t!("find.bad_regex")
-            } else if self.cfg.find_scope == FindScope::AllOpen && self.find_all.started {
+            } else if self.finds_in_all() {
                 self.find_all_summary()
             } else if self.cfg.find_scope == FindScope::Folder {
-                if self.folder_find.phase == crate::app::folderfind::Phase::Idle {
-                    t!("results.folder_idle")
-                } else {
+                if self.finds_in_folder() {
                     self.folder_summary()
+                } else {
+                    t!("results.folder_idle")
                 }
             } else if let Some(doc) = self.doc() {
                 let count = if doc.find.total() == 0 && !doc.find.running {

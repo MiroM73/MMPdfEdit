@@ -63,7 +63,7 @@ impl App {
             // A window that was closed starts a new check.
             self.signatures_dlg.doc = None;
         }
-        self.signatures_win.open();
+        self.signatures_win.open_from(self.win.id, false);
     }
 
     pub(in crate::app) fn signatures_window(&mut self, ctx: &egui::Context) {

@@ -78,7 +78,7 @@ impl App {
             self.redact_search.options = self.find_options();
         }
         self.redact_search.focus = true;
-        self.redact_search_win.open();
+        self.redact_search_win.open_from(self.win.id, false);
     }
 
     /// The pages of a document were changed: hits name pages by number.

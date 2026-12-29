@@ -113,7 +113,7 @@ impl App {
                 }
                 // Inside the main window the Create PDF window gets a pasted picture.
                 egui::Event::PasteImage(image)
-                    if self.create_pdf_win.is_open() && self.hosts_tool_windows(ctx) =>
+                    if self.create_pdf_win.is_open() && self.hosts(ctx, &self.create_pdf_win) =>
                 {
                     self.create_pdf_dlg.pasted.push(image);
                 }

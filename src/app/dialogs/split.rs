@@ -83,7 +83,7 @@ impl SplitDialog {
 impl App {
     /// Organize → Split Document…
     pub(in crate::app) fn open_split_dialog(&mut self) {
-        self.split_win.open();
+        self.split_win.open_from(self.win.id, false);
     }
 
     pub(in crate::app) fn split_window(&mut self, ctx: &egui::Context) {

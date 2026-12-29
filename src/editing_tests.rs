@@ -69,6 +69,23 @@ fn session_of(pages: usize) -> EditSession {
     session
 }
 
+#[test]
+fn only_a_new_change_is_a_new_request() {
+    let mut edit = DocEdit::default();
+    let before = edit.requests();
+    let info = crate::pdf::edit::InfoFields::default;
+    edit.outbox.push((Out::Info(info()), Waiting::Info));
+    let asked = edit.requests();
+    assert_ne!(asked, before);
+    // Sent and answered: the same one, also when it is refused.
+    edit.take_outbox(|_| None);
+    assert_eq!(edit.requests(), asked);
+    edit.answered(&Err(EditError::PagesForbidden));
+    assert_eq!(edit.requests(), asked);
+    edit.outbox.push((Out::Info(info()), Waiting::Info));
+    assert_ne!(edit.requests(), asked);
+}
+
 /// Sends the outbox to the session and answers, as the worker would.
 fn run(edit: &mut DocEdit, session: &mut EditSession) {
     for one in edit.take_outbox(|_| None) {

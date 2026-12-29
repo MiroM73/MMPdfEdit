@@ -102,7 +102,8 @@ impl App {
     /// Convert → Scan…
     pub(in crate::app) fn open_scan_dialog(&mut self) {
         self.scan_dlg.error = None;
-        self.scan_win.open();
+        let busy = self.scan_dlg.running();
+        self.scan_win.open_from(self.win.id, busy);
         self.scan_dlg.want_list = self.scan_dlg.devices.is_none();
     }
 
