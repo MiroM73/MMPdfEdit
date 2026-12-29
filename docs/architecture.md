@@ -2707,6 +2707,9 @@ For the user `docs/optimise.md`.
   place and size of the one used last, and that OS window goes instead. The root's id stays `WinId::ROOT`.
 - **Closing** (`app/saving/closing.rs`): the close requests of all main viewports are read together in `App::logic`, also while everything is
   minimised (no `ui` then). All windows at once = Exit. Edits made after *Don't Save* are asked about again (`DocEdit::requests`).
+- **Changes that wait for the edit session** (`editing/waiting.rs`, `App::waiting_frame`): comments, fields, page operations, bookmarks and properties asked for
+  before the session is ready are in one queue of `DocEdit` and count as unsaved; Save and closing wait for them. Page operations go last, because the others were
+  asked for on the pages as the file has them. A change that cannot be carried out stops a waiting save or close (`queued_lost`) and is told.
 - **Dialogs** (`frame.rs`): a tool window that works with a document has an owner (`ToolWindow::open_from`) and runs with that window as the current
   one; `dialogs_follow` gives it a new owner when the tab of its document moves. Those that keep values of a document keep its `DocId` and refuse
   another one (`dialog.err.other_document`). Preferences, About and the like have no owner. A new dialog goes into the table there.
