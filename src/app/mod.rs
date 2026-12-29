@@ -589,9 +589,7 @@ impl App {
     /// counts while something asks for a repaint), or a minimized window would paint all the
     /// time.
     fn work_while_hidden(&mut self, ctx: &egui::Context) {
-        // While any window of the program is shown, eframe runs `ui` itself (the same rule).
-        let shown = |v: &egui::ViewportInfo| v.visible().unwrap_or(true);
-        if ctx.input(|i| i.raw.viewports.values().any(shown)) {
+        if ui_follows(ctx) {
             return;
         }
         // A job whose answer never comes (the worker drops requests for pages that changed
@@ -650,7 +648,19 @@ impl App {
     }
 }
 
+/// While any window of the program is shown, eframe runs `ui` itself (the same rule).
+fn ui_follows(ctx: &egui::Context) -> bool {
+    let shown = |v: &egui::ViewportInfo| v.visible().unwrap_or(true);
+    ctx.input(|i| i.raw.viewports.values().any(shown))
+}
+
 impl eframe::App for App {
+    /// Runs before every `logic`. Only here is the input known that waits for the next `ui` when
+    /// eframe runs `logic` alone.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        self.note_input(raw_input);
+    }
+
     /// Runs before every `ui`, and alone while the window is hidden (minimized): eframe calls no
     /// `ui` then, so what must not wait for the window to be shown belongs here.
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -664,6 +674,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.program_frame(&ctx);
         self.draw_windows(ui);
+        self.input_handled();
         self.save_config(false);
         let session_pending = self.sync_session() | self.sync_places();
         // Keep the status message timeout and the delayed settings write running while idle.

@@ -2707,6 +2707,10 @@ For the user `docs/optimise.md`.
   place and size of the one used last, and that OS window goes instead. The root's id stays `WinId::ROOT`.
 - **Closing** (`app/saving/closing.rs`): the close requests of all main viewports are read together in `App::logic`, also while everything is
   minimised (no `ui` then). All windows at once = Exit. Edits made after *Don't Save* are asked about again (`DocEdit::requests`).
+- **A close request that comes with input waits** (#245, `close_to_judge`): `logic` runs before `ui`, so what the input of the same frame changes is not known yet.
+  The request is held (`SaveState::held`) until `ui` has run, then judged. The waiting input is read in `raw_input_hook`, because eframe may run `logic` alone (an overdue redraw)
+  and egui does not show it there. The input of other viewports cannot be seen before they are drawn, so with several windows or an open dialog every request waits one frame.
+  Not held at the end of the Windows session or while everything is hidden; after three passes without `ui` it is judged anyway.
 - **Changes that wait for the edit session** (`editing/waiting.rs`, `App::waiting_frame`): comments, fields, page operations, bookmarks and properties asked for
   before the session is ready are in one queue of `DocEdit` and count as unsaved; Save and closing wait for them. Page operations go last, because the others were
   asked for on the pages as the file has them. A change that cannot be carried out stops a waiting save or close (`queued_lost`) and is told.

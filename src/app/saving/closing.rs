@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// How often `logic` may run without `ui` before a held request to close is judged all the same: a
+/// window the system never lets draw has to close too.
+const HELD_PASSES: u32 = 3;
+
 impl App {
     /// Closes a tab at the user's request: asks first when it has unsaved changes.
     pub(in crate::app) fn request_close_tab(&mut self, index: usize) {
@@ -194,6 +198,12 @@ impl App {
                 *id = to;
             }
         }
+        if let Some(held) = &mut self.saving.held {
+            held.ids.retain(|id| *id != to);
+            for id in held.ids.iter_mut().filter(|id| **id == from) {
+                *id = to;
+            }
+        }
     }
 
     /// Home → Exit: closes the program with all its windows.
@@ -231,12 +241,63 @@ impl App {
                 .any(|t| t.relocating || t.doc.as_ref().is_some_and(|d| d.edit.unsaved()))
     }
 
+    /// The input of this frame, before `logic`. That of the root is known; what waits for the other
+    /// windows (main windows, dialogs) is seen only when they are drawn.
+    pub(in crate::app) fn note_input(&mut self, input: &egui::RawInput) {
+        self.saving.input_waits = !input.events.is_empty() || input.viewports.len() > 1;
+    }
+
+    /// `ui` has handled the input of this frame.
+    pub(in crate::app) fn input_handled(&mut self) {
+        if let Some(held) = &mut self.saving.held {
+            held.drawn = true;
+        }
+    }
+
+    /// The windows whose request to close is to be judged now, and whether it was held back before.
+    /// `logic` runs before `ui`: a change asked for by input of the same frame is not known yet, so
+    /// a request that comes with input waits until `ui` has run (#245). Not at the end of the
+    /// Windows session, and not while everything is hidden, where no `ui` follows.
+    fn close_to_judge(&mut self, ctx: &egui::Context) -> (Vec<WinId>, bool) {
+        let mut asked = self.close_requests(ctx);
+        let root_asked = asked.contains(&WinId::ROOT);
+        let held = self.saving.held.take();
+        let was_held = held.is_some();
+        let (drawn, passes) = held.as_ref().map_or((false, 0), |h| (h.drawn, h.passes));
+        asked.extend(held.into_iter().flat_map(|h| h.ids));
+        // A window may have gone meanwhile.
+        asked.retain(|id| self.window(*id).is_some());
+        asked.sort_unstable();
+        asked.dedup();
+        let wait = if was_held {
+            !drawn && passes < HELD_PASSES
+        } else {
+            self.saving.input_waits
+        };
+        if asked.is_empty() || !wait || crate::endsession::ending() || !ui_follows(ctx) {
+            return (asked, was_held);
+        }
+        if root_asked {
+            ctx.send_viewport_cmd_to(egui::ViewportId::ROOT, egui::ViewportCommand::CancelClose);
+        }
+        self.saving.held = Some(HeldClose {
+            ids: asked,
+            drawn: false,
+            passes: passes + 1,
+        });
+        ctx.request_repaint();
+        (Vec::new(), false)
+    }
+
     /// Main windows are asked to close (×, Alt+F4, all of them from the taskbar): held back while
     /// something is unsaved. While others stay they go on without these; when none stays it is the
     /// end of the program. Called in `logic`, which also runs while every window is minimized.
     pub(in crate::app) fn guard_window_close(&mut self, ctx: &egui::Context) {
-        let asked = self.close_requests(ctx);
-        if asked.is_empty() || self.saving.allow_close {
+        if self.saving.allow_close {
+            return;
+        }
+        let (asked, was_held) = self.close_to_judge(ctx);
+        if asked.is_empty() {
             return;
         }
         let root = asked.contains(&WinId::ROOT);
@@ -248,6 +309,10 @@ impl App {
         let all =
             crate::endsession::ending() || self.window_ids().iter().all(|id| closing.contains(id));
         if all && root && !self.anything_unsaved() {
+            if was_held {
+                // The request itself was cancelled.
+                self.exit_now(ctx);
+            }
             return;
         }
         if root {

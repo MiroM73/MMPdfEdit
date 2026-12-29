@@ -14,6 +14,8 @@ use crate::pdf::edit::PageOp;
 use crate::view::{ViewMode, ZoomMode};
 use egui::{Rect, ViewportCommand as Cmd, ViewportId, pos2, vec2};
 
+#[path = "windows_close_tests.rs"]
+mod close_tests;
 #[path = "windows_dialog_tests.rs"]
 mod dialog_tests;
 #[path = "windows_session_tests.rs"]
@@ -166,7 +168,7 @@ impl Harness {
         // Settings that wait to be written (the place of the first window) ask for frames for two
         // seconds, more or fewer of them by the speed of the computer.
         self.app.save_config(true);
-        let input = {
+        let mut input = {
             let mut screen = self.screen.borrow_mut();
             screen.drawn.clear();
             screen.trees.clear();
@@ -175,6 +177,7 @@ impl Harness {
         };
         let app = &mut self.app;
         let mut frame = eframe::Frame::_new_kittest();
+        eframe::App::raw_input_hook(app, &self.ctx, &mut input);
         let mut twice = std::mem::take(&mut self.twice);
         // eframe runs no `ui` while nothing of the program is shown.
         let hidden = |v: &egui::ViewportInfo| v.minimized == Some(true);
@@ -195,6 +198,10 @@ impl Harness {
                 eframe::App::logic(app, ui.ctx(), &mut frame);
                 eframe::App::ui(app, ui, &mut frame);
             });
+            let tree = output.platform_output.accesskit_update.take();
+            let mut screen = self.screen.borrow_mut();
+            screen.trees.extend(tree.map(|t| (ViewportId::ROOT, t)));
+            drop(screen);
             let commands = std::mem::take(&mut output.viewport_output);
             output.drop_without_applying_deltas();
             let commands = commands.into_iter();
@@ -617,10 +624,9 @@ fn closing_all_windows_is_the_end_of_the_program() {
     let mut h = Harness::new(&["a", "b"]);
     let id = h.in_new_window("b");
     h.close_all(&[WinId::ROOT, id]);
-    assert!(
-        !h.commands.contains(&Cmd::CancelClose),
-        "the root may close"
-    );
+    // What the other window was told before is known a frame later (#245).
+    h.frame();
+    assert!(h.commands.contains(&Cmd::Close), "the root may close");
     assert_eq!(h.app.tabs.len(), 2, "the session keeps the tabs");
 
     let mut h = Harness::new(&["a", "B"]);

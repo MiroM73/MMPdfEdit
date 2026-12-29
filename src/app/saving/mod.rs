@@ -150,12 +150,25 @@ impl Closing {
     }
 }
 
+/// Main windows that were asked to close together with input (#245).
+struct HeldClose {
+    ids: Vec<WinId>,
+    /// `ui` ran since: what the input changed is known.
+    drawn: bool,
+    /// How many times `logic` ran without it.
+    passes: u32,
+}
+
 #[derive(Default)]
 pub(in crate::app) struct SaveState {
     jobs: Vec<Job>,
     pub closing: Option<Closing>,
     /// The next request to close the window is ours: let it through.
     allow_close: bool,
+    /// Requests to close that wait until `ui` has handled the input that came with them (#245).
+    held: Option<HeldClose>,
+    /// This frame brings input that `ui` has not seen, or may do so (`note_input`).
+    input_waits: bool,
     /// The comments an XFDF export wrote without their data, by the file it wrote (#135).
     data_left_out: HashMap<PathBuf, usize>,
 }
