@@ -92,6 +92,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [zoom of the document, the interface, the left pane or the windows](docs/views.md#zoom-of-the-interface-the-left-pane-and-the-windows-issue-176):
   Ctrl + wheel over the part; every document keeps its zoom and its [last positions](docs/links-and-bookmarks.md#back-and-forward)
 - [translatable user interface](docs/languages.md) (English, Slovenčina) – no recompiling
+- [private](docs/privacy.md): your documents stay on your computer, no account, no usage statistics
 - [installer](docs/installing.md) for your user account, without administrator rights, or a ZIP to unpack
 - settings in `%APPDATA%\MMPdfEdit\config.json`, or next to the program ([portable copy](docs/settings.md): put a file `portable.txt` beside the exe); export and import of the settings
 
@@ -109,6 +110,7 @@ A desktop application in Rust (egui/eframe). A PDF reader and editor with the lo
 - [Command line and file association](docs/command-line.md)
 - [Installing, updating and uninstalling](docs/installing.md)
 - [Settings: portable copy, export and import](docs/settings.md)
+- [Privacy: what leaves your computer](docs/privacy.md)
 - [Development: tests, checks, CI](docs/development.md)
 - [Making a release](docs/releasing.md)
 - [Contributing: bugs, ideas, pull requests](CONTRIBUTING.md)

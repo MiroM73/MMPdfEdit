@@ -443,6 +443,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-29: **release v0.17.2**: a change right before closing is not lost (#245).
 - 2026-12-29: **winget prepared** (#214): `scripts/winget-submit.ps1` sends the manifests of a release as a pull request to
   `microsoft/winget-pkgs`, run after each release (owner's decision; no Scoop bucket). Manifest schema 1.28.
+- 2026-12-29: **Privacy statement** (#247): `docs/privacy.md` says when the program connects, what it sends and stores and how to
+  turn it off; compared with the real connections of v0.17.2.
 
 ## Open ideas
 

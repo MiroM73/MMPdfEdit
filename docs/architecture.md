@@ -775,6 +775,15 @@ HDC printing and page handles).
   PdfEdit* is a wrapping label on its own line under the grid (path also in the tooltip) – a wrapping label inside a
   `Grid` cell gets almost no wrap width, because a grid column is measured from the previous frame (#153).
 
+## Network access and privacy (issue #247)
+
+`docs/privacy.md` tells the user about every connection and everything that is stored. **A new network access, a new file with
+data of the user or a new kind of temporary copy must be added there in the same commit**, with the way to turn it off. Internet
+connections go only through `http.rs`: `http::get` (updates) and `http::post_time_stamp`. `instance.rs` listens on 127.0.0.1 only.
+Certificate chains are built with `crypt32::CHAIN_FLAGS`, which forbid Windows to download anything; every new call of
+`CertGetCertificateChain` has to use them. Checked on 2026-12-29 by polling the TCP and UDP tables for the processes of a released
+portable copy (on a separate desktop) and of the tests of signatures and time stamps.
+
 ## Updates (issue #42)
 
 Taken from RusTrace (`update.rs`, `http.rs`) with the window of MM PortLens (`app/dialogs/update.rs`).
