@@ -280,3 +280,12 @@ Follow-ups: #191 (Export Images DPI, done), #192 (PDF/A-1 and object streams, do
 | 4 | #55 | Find: quadratic regular expressions, long pages searched in part | word-boundary rule inside the matcher (`regex-automata`) | yes | done (2026-12-23) |
 | 5 | #127 | Portable mode, export / import settings | `Config::dir()` next to the exe | no | done (2026-12-22) |
 | 6 | #128 | Installer and winget / Scoop manifests | Inno Setup, per user without administrator rights, so the updater (#42) keeps working (owner, 2026-12-23) | decided | done (2026-12-24) |
+
+## Phase 14 – Several windows (done, released in v0.17.0)
+Moved here from phase 10 by the owner (2026-12-17): the program is built for one window, so this is the largest refactoring so far; it gets its own plan with the advisor first.
+
+| Order | Issue | What | Approach | Advisor | Status |
+|-------|-------|------|----------|---------|--------|
+| 1 | #130 | Move a tab into its own window (detach / attach, Move to New Window) and New Window for the same document (from #114) | one process with several OS windows: per-window state in a `WindowState` (one instance first, no behaviour change), then Move to New Window, then drag out / in; keys per window; session per window | **yes – process model, step 1 estimate** | done ([plan](issues/129-several-windows.md)) |
+
+Follow-ups of phase 8: #143 (Duplicate Pages shares the page content instead of copying it; done), #145 (Merge carries links, form fields and page labels; done), #146 (Insert / Replace Pages ignore the permissions of the source file; done 2026-12-18), #166 (offer the owner password of such a source file; done).

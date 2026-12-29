@@ -42,7 +42,7 @@ fn brought_back(pos: [f32; 2], size: [f32; 2], monitor: Option<Monitor>) -> ([f3
 }
 
 /// The OS window to be made for `window`.
-fn restored(
+pub(super) fn restored(
     window: &SessionWindow,
     monitor: impl Fn(egui::Rect) -> Option<Monitor>,
 ) -> NativeState {
@@ -80,6 +80,13 @@ impl App {
         let active = window
             .active_index(&self.tabs)
             .or_else(|| tabs_of(&self.tabs, id).first().copied());
+        if id == WinId::ROOT {
+            // Its place is in the settings (`first.rs`).
+            return SessionWindow {
+                active: active.map_or(0, |i| tabs::remembered_active(&self.tabs, i)),
+                ..Default::default()
+            };
+        }
         let native = &window.native;
         let scale = native.scale.unwrap_or(1.0);
         let pos = native.normal.and_then(|(pos, _)| pos);
@@ -106,8 +113,8 @@ impl App {
     // ---- making them again -----------------------------------------------------------------
 
     /// Adds the windows of the last session, without their tabs, and makes the one used last the
-    /// current one. The first of them is the root window, which is there already and stays where the
-    /// system put it. Returns their names.
+    /// current one. The first of them is the root window, which is there already (its place:
+    /// `first.rs`). Returns their names.
     pub(in crate::app) fn restored_windows(
         &mut self,
         last: &Session,

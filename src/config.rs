@@ -40,6 +40,17 @@ pub struct ToolWindowState {
     pub size: Option<[f32; 2]>,
 }
 
+/// Where the first main window was (#130); without a size it was never noted.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MainWindowState {
+    /// The upper left corner in physical pixels of the whole desktop.
+    pub pos: Option<[f32; 2]>,
+    /// The size inside the borders in logical pixels, when not maximized.
+    pub size: Option<[f32; 2]>,
+    pub maximized: bool,
+}
+
 /// What Convert → Enhance Scans… does (#18).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -298,6 +309,8 @@ pub struct Config {
     pub separate_windows: bool,
     /// Animate the move of a tab and the like (#86); the Windows "reduce motion" setting wins.
     pub animations: bool,
+    /// The place and the size of the first main window.
+    pub main_window: MainWindowState,
     pub preferences_window: ToolWindowState,
     /// When to look for a new version, the time of the last check (Unix seconds) and the version
     /// the user does not want to be told about.
@@ -537,6 +550,7 @@ impl Default for Config {
             single_instance: true,
             separate_windows: true,
             animations: true,
+            main_window: MainWindowState::default(),
             preferences_window: ToolWindowState::default(),
             update_when: UpdateCheck::Start,
             update_last_check: 0,

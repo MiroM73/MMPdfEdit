@@ -210,4 +210,4 @@ the settings, the clipboard and the unsaved changes are common.
 - The mouse tool, the left pane's width and the zoom of the interface are the same in all windows; the find bar, the full screen
   and the presentation are of one window.
 - At the next start all windows come back with their tabs, places and sizes (*Preferences → Documents → restore the last session*). The first window
-  opens at the usual place. Of two views of a document one comes back. A window whose monitor is gone is moved to one that is there.
+  comes back to its place also without a document or with that setting off. Of two views of a document one comes back. A window whose monitor is gone is moved to one that is there.

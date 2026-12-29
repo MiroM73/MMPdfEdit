@@ -11,6 +11,7 @@ use crate::app::window_state::{TabKey, WinId, WindowState, tabs_of};
 use crate::app::*;
 use std::sync::atomic::{AtomicU32, Ordering};
 
+mod first;
 mod session;
 
 /// A new window is this far right of and below the one it came from.
@@ -436,7 +437,10 @@ impl App {
         self.tool_windows(&ctx, inside.then_some(WinId::ROOT));
         // They may have brought another window to the front.
         self.set_focused(self.windows.focused);
-        self.in_window(WinId::ROOT, |app| app.window_end(&ctx));
+        self.in_window(WinId::ROOT, |app| {
+            app.window_end(&ctx);
+            app.first_window_end(&ctx);
+        });
         self.carry_tab(&ctx);
         self.after_drawing(&ctx);
     }
@@ -517,16 +521,17 @@ impl App {
         }
     }
 
-    /// The end of the frame of a further window: where it is.
+    /// The end of the frame of a window: where it is.
     fn note_native(&mut self, ctx: &egui::Context) {
         let native = &mut self.win.native;
         ctx.input(|i| {
             let info = i.viewport();
             // It is not in its place in its first frame.
-            if info.minimized != Some(true) && !native.to_place {
+            let whole = info.fullscreen == Some(true);
+            if info.minimized != Some(true) && !whole && !native.to_place {
                 native.maximized = info.maximized == Some(true);
             }
-            if info.fullscreen != Some(true)
+            if !whole
                 && !native.to_place
                 && let Some(at) = native_window::window_geometry(info, 1.0)
             {

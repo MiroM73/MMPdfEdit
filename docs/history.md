@@ -434,6 +434,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-29: **Several windows** (#130; Opus workers in five steps, three independent reviews): a tab moves into a window of its own (menu, View, dragging) and back, one document can be
   shown in two windows, the windows come back at the next start. One process with one list of tabs; the state of a window is swapped in while it is drawn. The reviews found that a dialog
   could act on the document of another window and that edits after *Don't Save* were lost without a question; both closed, as were text and signatures lost when one of two views was left.
+- 2026-12-29: **The first window remembers its place** (#130, owner's wish): position, size and maximized are in the settings, so it also comes back without a document. Dragging tabs
+  checked with the real mouse; scrolling one document in two windows runs at 56-59 pictures per second. New issue #245 (a change in the same frame as the close request).
 - 2026-12-29: **Changes made before a document is ready** (#244): bookmarks and document properties wait in the same queue as the other changes, so closing asks about them and Save waits for them.
 
 ## Open ideas

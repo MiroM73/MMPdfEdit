@@ -327,6 +327,11 @@ impl App {
                 && let RawWindowHandle::Win32(h) = handle.as_raw()
             {
                 app.win.window_handle = h.hwnd.get();
+                // eframe shows the window before it carries out the commands of the first frame, so
+                // the window is moved while it is still hidden.
+                if let Some((pos, size, scale)) = app.restore_first_window(monitor::nearest) {
+                    monitor::put(h.hwnd.get(), pos, size * scale);
+                }
                 crate::endsession::install(
                     h.hwnd.get(),
                     cc.egui_ctx.clone(),
@@ -334,6 +339,8 @@ impl App {
                 );
             }
         }
+        #[cfg(not(windows))]
+        app.restore_first_window(monitor::nearest);
         // The zoom of the parts is the program's own (`uizoom.rs`), not egui's.
         cc.egui_ctx.set_zoom_factor(1.0);
         cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);

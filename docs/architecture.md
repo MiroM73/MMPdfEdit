@@ -2723,7 +2723,9 @@ For the user `docs/optimise.md`.
 - **Placing** (`app/placing.rs`, `monitor.rs`): a new window is made hidden, then moved by commands in physical pixels (`place_made`), for new, torn off and
   restored windows alike.
 - **Session**: `Session::tabs` stays one flat list (an older version reads it), `SessionEntry::window` and `Session::windows` add the windows; broken values
-  fall back so that no tab is lost (`Session::layout`). After a crash the active document of every window stays closed. The place of the first window is not kept.
+  fall back so that no tab is lost (`Session::layout`). After a crash the active document of every window stays closed. The place of the first
+  window is in the settings (`Config::main_window`, `windows/first.rs`), so it comes back without a session too; on Windows it is moved while still hidden (`monitor::put`),
+  because eframe shows it before it carries out the commands of the first frame.
 - **Traps**: `Context::data` is common to all viewports (only focus, areas and popups are per viewport), so an id for something of one window contains its
   `WinId`; `send_viewport_cmd` goes to the viewport drawn now, use `send_viewport_cmd_to`.
 - **Tests**: `windows_app_tests.rs` runs the whole `App` (`logic` and `ui`) with several windows in a headless egui context; after every frame it checks that

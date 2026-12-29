@@ -98,6 +98,31 @@ pub(in crate::app) fn nearest(_rect: egui::Rect) -> Option<Monitor> {
     None
 }
 
+/// Moves a window of this thread that is not shown yet: its corner to `pos`, its inside to `size`,
+/// both in physical pixels. It stays hidden and in its place among the others.
+#[cfg(windows)]
+pub(in crate::app) fn put(window: isize, pos: egui::Pos2, size: egui::Vec2) {
+    let (mut outer, mut inner) = (win::Rect::default(), win::Rect::default());
+    // SAFETY: a handle that is no window is refused; both RECTs outlive the calls.
+    unsafe {
+        if win::GetWindowRect(window as _, &raw mut outer) == 0
+            || win::GetClientRect(window as _, &raw mut inner) == 0
+        {
+            return;
+        }
+        let border = |outer: i32, inner: i32| (outer - inner).max(0);
+        win::SetWindowPos(
+            window,
+            0,
+            pos.x.round() as i32,
+            pos.y.round() as i32,
+            size.x.round() as i32 + border(outer.right - outer.left, inner.right),
+            size.y.round() as i32 + border(outer.bottom - outer.top, inner.bottom),
+            win::SWP_NOZORDER | win::SWP_NOACTIVATE,
+        );
+    }
+}
+
 #[cfg(windows)]
 mod win {
     use std::ffi::c_void;
@@ -120,6 +145,8 @@ mod win {
         work: Rect,
         flags: u32,
     }
+    pub const SWP_NOZORDER: u32 = 0x0004;
+    pub const SWP_NOACTIVATE: u32 = 0x0010;
     pub const MONITOR_DEFAULTTONEAREST: u32 = 2;
     const MDT_EFFECTIVE_DPI: i32 = 0;
 
@@ -127,6 +154,17 @@ mod win {
     unsafe extern "system" {
         pub fn MonitorFromWindow(window: *mut c_void, flags: u32) -> *mut c_void;
         pub fn MonitorFromRect(rect: *const Rect, flags: u32) -> *mut c_void;
+        pub fn GetWindowRect(window: *mut c_void, rect: *mut Rect) -> i32;
+        pub fn GetClientRect(window: *mut c_void, rect: *mut Rect) -> i32;
+        pub fn SetWindowPos(
+            window: isize,
+            after: isize,
+            x: i32,
+            y: i32,
+            width: i32,
+            height: i32,
+            flags: u32,
+        ) -> i32;
         fn GetMonitorInfoW(monitor: *mut c_void, info: *mut MonitorInfo) -> i32;
     }
     #[link(name = "shcore")]

@@ -324,3 +324,73 @@ fn the_session_is_written_when_it_changed() {
     h.frame();
     assert_eq!(written(), now + 1);
 }
+
+/// What the first window is told in its first frame when it was at `pos` the last time.
+fn first_window(pos: [f32; 2], maximized: bool) -> Vec<Cmd> {
+    let mut h = Harness::new(&["a"]);
+    h.app.cfg.main_window = crate::config::MainWindowState {
+        pos: Some(pos),
+        size: Some([800.0, 600.0]),
+        maximized,
+    };
+    h.app.restore_first_window(monitor);
+    h.frame();
+    let place = |c: &Cmd| {
+        matches!(
+            c,
+            Cmd::OuterPosition(_) | Cmd::InnerSize(_) | Cmd::Maximized(_)
+        )
+    };
+    h.commands.retain(place);
+    std::mem::take(&mut h.commands)
+}
+
+#[test]
+fn the_first_window_comes_back_where_it_was() {
+    let size = Cmd::InnerSize(vec2(800.0, 600.0));
+    let at = |x, y| Cmd::OuterPosition(pos2(x, y));
+    assert_eq!(
+        first_window([300.0, 200.0], false),
+        [at(300.0, 200.0), size.clone()]
+    );
+    assert_eq!(
+        first_window([300.0, 200.0], true),
+        [at(300.0, 200.0), size.clone(), Cmd::Maximized(true)]
+    );
+    // Its monitor is gone.
+    assert_eq!(
+        first_window([2500.0, 100.0], false),
+        [at(1104.0, 100.0), size]
+    );
+    // Never noted: the system chooses.
+    let mut h = Harness::new(&["a"]);
+    h.app.cfg.main_window = Default::default();
+    assert!(h.app.restore_first_window(monitor).is_none());
+}
+
+/// Also without a document; a maximized window keeps the place it goes back to.
+#[test]
+fn the_place_of_the_first_window_is_noted() {
+    let mut h = Harness::new(&[]);
+    let rect = Rect::from_min_size(pos2(208.0, 108.0), vec2(700.0, 500.0));
+    let place = |h: &Harness, rect| {
+        h.screen
+            .borrow_mut()
+            .places
+            .insert(WinId::ROOT, (rect, 1.5))
+    };
+    place(&h, rect);
+    h.frame();
+    let normal = h.app.cfg.main_window.clone();
+    assert_eq!(normal.pos, Some([300.0, 150.0]));
+    assert_eq!(normal.size, Some([700.0, 500.0]));
+    assert!(!normal.maximized && h.app.cfg_dirty);
+    h.app.cfg_dirty = false;
+    h.frame();
+    assert!(!h.app.cfg_dirty, "nothing changed");
+    h.screen.borrow_mut().maximized = Some(WinId::ROOT);
+    place(&h, rect.translate(vec2(-200.0, -100.0)));
+    h.frame();
+    let now = h.app.cfg.main_window.clone();
+    assert!(now.maximized && (now.pos, now.size) == (normal.pos, normal.size));
+}

@@ -87,6 +87,8 @@ impl Harness {
     }
 
     fn rest(&mut self) {
+        // The place of the first window waits to be written, which wakes the program once more.
+        self.app.save_config(true);
         let mut quiet = 0;
         for _ in 0..100 {
             self.frame();

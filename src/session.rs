@@ -55,7 +55,7 @@ impl Default for SessionEntry {
     }
 }
 
-/// One main window (#130). The place of the first window is left to the system, so it has none.
+/// One main window (#130). The place of the first window is in the settings (`Config::main_window`).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionWindow {
