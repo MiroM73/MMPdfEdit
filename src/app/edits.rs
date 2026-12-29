@@ -1,6 +1,7 @@
 //! The way of the changes of a document to the PDF worker and back (#12): reading the file on the
 //! first use, sending the outbox, the answers, and undo / redo. Saving is in `saving/`.
 
+use crate::app::bookmarks::Sent;
 use crate::app::typewriter::Fonts;
 use crate::app::*;
 use crate::editing::{Dropped, Out, Phase, Style, cover_missing_letters};
@@ -67,17 +68,48 @@ impl App {
             return false;
         };
 
+        let id = doc.id;
+        if self.begin_queued(id, blocked) {
+            return true;
+        }
+        if let Some(doc) = self.win.doc_mut(&mut self.tabs)
+            && doc.edit.phase == Phase::Ready
+            && let Some((page, x, y)) = doc.edit.take_click()
+            && let Some(style) = style
+            && let Some(&size) = doc.pages.get(page)
+        {
+            doc.edit.press(page, x, y, 0.0);
+            doc.edit.click(page, x, y, style, size);
+        }
+        false
+    }
+
+    /// The changes that wait in any document, also in one that is not shown: asked for each frame.
+    pub(in crate::app) fn waiting_frame(&mut self) {
+        let docs = self.tabs.iter().filter_map(|t| t.doc.as_ref());
+        let waits = docs.filter(|d| d.edit.change_waits()).map(|d| d.id);
+        for id in waits.collect::<Vec<_>>() {
+            let printing = self.print_job.as_ref().is_some_and(|j| j.doc() == id);
+            self.begin_queued(id, printing);
+        }
+    }
+
+    /// Reads the file for what waits in a document, or does it when it is read. `true`: the session
+    /// is not there.
+    fn begin_queued(&mut self, id: DocId, blocked: bool) -> bool {
+        let Some(doc) = self.doc_by_id(id) else {
+            return false;
+        };
         // The first click on a document reads its file; the click is done afterwards.
         if doc.edit.phase == Phase::Off && doc.edit.has_queued() {
             // A file that could not be prepared is not read again on every click.
             if let Some(error) = &doc.edit.failure {
                 let text = message(error);
-                let (id, lost) = (doc.id, doc.edit.drop_queued());
+                let lost = doc.edit.drop_queued();
                 self.info(text);
                 self.queued_lost(id, lost);
                 return true;
             }
-            let id = doc.id;
             self.prepare_session(id);
             self.info(t!("edit.preparing"));
             return true;
@@ -86,21 +118,40 @@ impl App {
             return false;
         }
         if blocked {
-            let (id, lost) = (doc.id, doc.edit.drop_queued());
+            let lost = doc.edit.drop_queued();
             self.info(t!("edit.error.printing"));
             self.queued_lost(id, lost);
             return false;
         }
-        let (id, dropped) = (doc.id, doc.edit.run_queued_ops());
-        if let Some((page, x, y)) = doc.edit.take_click()
-            && let Some(style) = style
-            && let Some(&size) = doc.pages.get(page)
-        {
-            doc.edit.press(page, x, y, 0.0);
-            doc.edit.click(page, x, y, style, size);
-        }
-        self.tell_dropped(id, dropped);
+        self.do_queued(id);
         false
+    }
+
+    /// Does what waited for the session or for the last answer, as far as it can be done now.
+    fn do_queued(&mut self, id: DocId) {
+        loop {
+            let Some(doc) = self.doc_by_id(id) else {
+                return;
+            };
+            let dropped = doc.edit.run_queued_ops();
+            let outline = doc.edit.take_outline();
+            self.tell_dropped(id, dropped);
+            let Some(wait) = outline else {
+                return;
+            };
+            // Before the new bookmark is remembered as the one to select in the next outline.
+            self.read_changed_outline(id);
+            match self.send_bookmark(id, wait) {
+                Sent::Yes => {
+                    if let Some(doc) = self.doc_by_id(id) {
+                        doc.edit.waited_outline_sent();
+                    }
+                    return;
+                }
+                Sent::Nothing => {}
+                Sent::Refused => self.queued_lost(id, true),
+            }
+        }
     }
 
     /// Starts reading the file of a document for editing, unless it is read or being read, or
@@ -316,14 +367,7 @@ impl App {
                 // Marks and actions of the pane that waited, also in a tab that is not the active
                 // one (a typewriter click waits for its tool, see `run_queued`).
                 let blocked = printing && doc.edit.has_queued();
-                let dropped = if blocked {
-                    Dropped {
-                        any: false,
-                        changes: doc.edit.drop_queued(),
-                    }
-                } else {
-                    doc.edit.run_queued_ops()
-                };
+                let lost = blocked && doc.edit.drop_queued();
                 let preparing = t!("edit.preparing");
                 self.status_info.take_if(|(text, _)| *text == preparing);
                 if certified {
@@ -331,8 +375,10 @@ impl App {
                 }
                 if blocked {
                     self.info(t!("edit.error.printing"));
+                    self.queued_lost(id, lost);
+                } else {
+                    self.do_queued(id);
                 }
-                self.tell_dropped(id, dropped);
             }
             Err(error) => {
                 doc.edit.phase = Phase::Off;
@@ -422,12 +468,8 @@ impl App {
             let done = result.as_ref().ok().and_then(|e| e.reorganised.as_deref());
             self.pages_answered(id, done);
         }
-        let Some(doc) = self.doc_by_id(id) else {
-            return;
-        };
-        // An operation on the pages that waited for this answer goes now, whatever tab is shown.
-        let dropped = doc.edit.run_queued_ops();
-        self.tell_dropped(id, dropped);
+        // What waited for this answer goes now, whatever tab is shown.
+        self.do_queued(id);
         let Some(doc) = self.doc_by_id(id) else {
             return;
         };

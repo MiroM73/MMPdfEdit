@@ -93,6 +93,7 @@ impl App {
     /// The work of the program before anything is drawn: the answers of the worker and of threads.
     pub(in crate::app) fn program_frame(&mut self, ctx: &egui::Context) {
         self.poll_pdf(ctx);
+        self.waiting_frame();
         self.poll_saves();
         self.poll_share();
         self.close_missing_session_tabs();

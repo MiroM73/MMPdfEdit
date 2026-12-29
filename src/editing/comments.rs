@@ -2,10 +2,11 @@
 //! the comment text being written, deleting with the replies and changing the colour. Actions asked
 //! before the edit session is ready wait for it (see [`DocEdit::request`]).
 
+use super::waiting::Queued;
 use super::{DocEdit, Phase};
 use crate::pdf::PageSize;
 use crate::pdf::annot::{Access, Annot, Markup, MarkupKind, StickyNote};
-use crate::pdf::edit::{AnnotKey, Change, Listing, Meta, PageOp, Stamp};
+use crate::pdf::edit::{AnnotKey, Change, Listing, Meta, Stamp};
 use crate::pdf::markup::NOTE_SIZE;
 use crate::pdf::stamp::{Stamp as PageStamp, StampLook};
 use crate::pdf::text::{TextLine, TextRect};
@@ -62,18 +63,9 @@ pub enum CommentOp {
 
 impl CommentOp {
     /// Not only something to write into is opened.
-    fn changes(&self) -> bool {
+    pub(super) fn changes(&self) -> bool {
         !matches!(self, Self::Edit(_) | Self::Type(_))
     }
-}
-
-/// What became of the things that waited for the session.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Dropped {
-    /// Something was dropped because the session was read from another file than its list.
-    pub any: bool,
-    /// A change will not be made: nothing may be saved or closed as if it were.
-    pub changes: bool,
 }
 
 /// A comment being written in the pane. It becomes one change when the field is left.
@@ -83,53 +75,6 @@ pub struct CommentDraft {
     pub text: String,
     /// What was sent last while the field stayed open (its answer may not be there yet).
     committed: Option<String>,
-}
-
-/// Something done once the session is ready.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) enum Queued {
-    /// A click of the typewriter.
-    Click(usize, f32, f32),
-    /// An action of the pane on the list read from the file `stamp`.
-    Op(CommentOp, Stamp),
-    /// Annotations to add (marked text) as one step.
-    Add(Vec<Annot>),
-    /// A click of the Sticky Note tool: picks the comment there or places a note.
-    NoteClick(NoteClick),
-    /// A click of a markup tool: picks the comment there.
-    Pick(usize, f32, f32),
-    /// An operation on the pages (#16).
-    Pages(PageOp),
-    /// Filling a form field (#15), on the list read from the file `stamp`.
-    Field(super::FieldOp, Stamp),
-    /// Comments of an XFDF file (#102).
-    Import(Vec<crate::pdf::xfdf::Item>),
-    /// The values of a form data file (#123).
-    Fill(super::FormFill),
-    /// Reset Form (#123), with the font the values are drawn with.
-    Reset(String),
-    /// Remove All Marks of the redaction (#108).
-    NoRedactions,
-    /// Take out the empty signature field with this widget (#187).
-    RemoveSignature((u32, u16)),
-}
-
-impl Queued {
-    /// It changes the document (a click only picks something or starts a new, empty box or note).
-    pub(super) fn changes(&self) -> bool {
-        match self {
-            Self::Op(op, _) => op.changes(),
-            Self::Click(..) | Self::NoteClick(_) | Self::Pick(..) => false,
-            Self::Add(_)
-            | Self::Pages(_)
-            | Self::Field(..)
-            | Self::Import(_)
-            | Self::Fill(_)
-            | Self::Reset(_)
-            | Self::NoRedactions
-            | Self::RemoveSignature(_) => true,
-        }
-    }
 }
 
 /// A click of the Sticky Note tool.
@@ -257,69 +202,14 @@ impl DocEdit {
         match (self.phase, stamp) {
             (Phase::Ready, None) => self.run(op),
             (Phase::Ready, Some(stamp)) if stamp == self.stamp => self.run(op),
-            (Phase::Ready, Some(_)) | (_, None) => {}
+            (_, None) => {}
+            // (There already and of another file: `run_queued_ops` drops it and says so.)
             (_, Some(stamp)) => {
                 // One action of the pane waits at a time: the last one asked for.
                 self.queued.retain(|q| !matches!(q, Queued::Op(..)));
                 self.wait(Queued::Op(op, stamp));
             }
         }
-    }
-
-    /// Does what waited for the session. All of it was asked for on the pages as the file has them,
-    /// so an operation on the pages goes last; while something else is on its way it waits on, until
-    /// this is called after the answer.
-    pub fn run_queued_ops(&mut self) -> Dropped {
-        let mut dropped = Dropped::default();
-        if self.phase != Phase::Ready {
-            return dropped;
-        }
-        let mut queued = std::mem::take(&mut self.queued);
-        queued.sort_by_key(|q| matches!(q, Queued::Pages(_)));
-        for q in queued {
-            if matches!(q, Queued::Pages(_)) && !self.settled_but_typing() {
-                self.queued.push(q);
-                continue;
-            }
-            // What is being typed into a field goes first, as a change of its own.
-            if matches!(
-                q,
-                Queued::Pages(_) | Queued::Import(_) | Queued::Fill(_) | Queued::Reset(_)
-            ) {
-                self.finish_field();
-            }
-            // Counted when it was asked for (a click was not: what it does is new).
-            let counted = q.changes().then_some(self.requested);
-            match q {
-                Queued::Op(op, stamp) if stamp == self.stamp => self.run(op),
-                Queued::Op(op, _) => {
-                    dropped.any = true;
-                    dropped.changes |= op.changes();
-                }
-                Queued::Add(annots) => self.add(annots),
-                Queued::Import(items) => self.import(items),
-                Queued::Fill(fill) => self.fill_form(fill),
-                Queued::Reset(font) => self.reset_form(&font),
-                Queued::NoRedactions => self.remove_redactions(),
-                Queued::RemoveSignature(id) => {
-                    self.remove_signature_field(id);
-                    dropped.changes |= self.signature_refused;
-                }
-                Queued::NoteClick(click) => self.note_click(click),
-                Queued::Pick(page, x, y) => self.pick(self.hit_comment(page, x, y)),
-                Queued::Field(op, stamp) if stamp == self.stamp => self.run_field(op),
-                Queued::Field(..) => (dropped.any, dropped.changes) = (true, true),
-                Queued::Pages(op) => dropped.changes |= !self.request_pages(op),
-                click @ Queued::Click(..) => self.queued.push(click),
-            }
-            self.requested = counted.unwrap_or(self.requested);
-        }
-        dropped
-    }
-
-    /// An action of the pane waits for the session.
-    pub fn has_queued_op(&self) -> bool {
-        self.queued.iter().any(|q| matches!(q, Queued::Op(..)))
     }
 
     /// Does an action of the pane; nothing when the session is not ready.

@@ -3,7 +3,7 @@
 //! redo, unsaved state).
 
 use crate::editing::DocEdit;
-use crate::editing::comments::Queued;
+use crate::editing::waiting::Queued;
 use crate::pdf::annot::{Access, Annot};
 use crate::pdf::edit::AnnotKey;
 

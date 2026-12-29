@@ -4,10 +4,9 @@
 //! pane showed (a damaged outline may be read differently by the engine and by the session).
 
 use crate::app::*;
-use crate::editing::Phase;
+use crate::editing::{OutlineWait, Phase};
 use crate::panes::OutlineState;
 use crate::panes::bookmarks_edit::{self, BookmarkRequest};
-use crate::pdf::OutlineItem;
 use crate::pdf::edit::outline::{self, OutlineNode, OutlineTarget, TreeOp};
 
 /// Generated bookmarks (#85) as nodes of the outline: each goes to its place on its page.
@@ -50,6 +49,16 @@ fn imported(
             }
         })
         .collect()
+}
+
+/// What became of a request for the outline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum Sent {
+    Yes,
+    /// It changes nothing (the first bookmark moved up).
+    Nothing,
+    /// It is not made; the user was told why.
+    Refused,
 }
 
 impl App {
@@ -134,38 +143,47 @@ impl App {
         let OutlineState::Loaded(shown) = &doc.pane.outline else {
             return;
         };
-        let shown = shown.clone();
-        if doc.edit.phase != Phase::Ready {
-            let id = doc.id;
-            doc.outline_queued = Some((request, shown));
+        let wait = OutlineWait {
+            request,
+            shown: shown.clone(),
+            here: (doc.view.top.page, doc.view.top.y.max(0.0)),
+        };
+        let id = doc.id;
+        if doc.edit.phase == Phase::Ready {
+            self.send_bookmark(id, wait);
+        } else if doc.edit.wait_outline(wait) {
             self.prepare_session(id);
             self.info(t!("edit.preparing"));
-            return;
+        } else {
+            self.info(t!("edit.error.busy"));
         }
-        self.send_bookmark(request, &shown);
     }
 
     /// Turns a request into the new tree and sends it.
-    fn send_bookmark(&mut self, request: BookmarkRequest, shown: &[OutlineItem]) {
-        let Some(doc) = self.doc_mut() else { return };
+    pub(in crate::app) fn send_bookmark(&mut self, id: DocId, wait: OutlineWait) -> Sent {
+        let visible = self.window_showing(id).is_some();
+        let Some(doc) = self.doc_by_id(id) else {
+            return Sent::Refused;
+        };
+        let OutlineWait {
+            request,
+            shown,
+            here: (page, y),
+        } = wait;
+        let shown = shown.as_slice();
         if !bookmarks_edit::same_shape(&doc.edit.outline, shown) {
             // The pane showed another tree than the session has: read it again, do nothing.
-            let id = doc.id;
             self.pdf.outline(id);
             self.info(t!("bookmarks.changed"));
-            return;
+            return Sent::Refused;
         }
         let order = &doc.edit.pages.order;
-        let page = doc.view.top.page;
         let slot = if order.is_empty() {
             page
         } else {
             order.get(page).copied().unwrap_or(page)
         };
-        let here = OutlineTarget::At {
-            slot,
-            y: doc.view.top.y.max(0.0),
-        };
+        let here = OutlineTarget::At { slot, y };
         let rename = matches!(
             request,
             BookmarkRequest::AddHere { .. } | BookmarkRequest::AddAt { .. }
@@ -230,21 +248,23 @@ impl App {
             | BookmarkRequest::OpenImport
             | BookmarkRequest::OpenGenerate
             | BookmarkRequest::CopyText
-            | BookmarkRequest::ExportFile => return,
+            | BookmarkRequest::ExportFile => return Sent::Nothing,
         };
         let Some((tree, path)) = outline::apply(&doc.edit.outline, &op) else {
-            return;
+            return Sent::Nothing;
         };
         if doc.edit.request_outline(tree) {
             doc.pane.marks.pending_select = Some((path, rename));
-            if from_text {
+            if from_text && visible {
                 // The new bookmark is to be seen and its title changed: show the pane.
                 self.cfg.side_pane_visible = true;
                 "bookmarks".clone_into(&mut self.cfg.side_pane_active);
                 self.cfg_dirty = true;
             }
+            Sent::Yes
         } else {
             self.info(t!("edit.error.busy"));
+            Sent::Refused
         }
     }
 
@@ -298,34 +318,25 @@ impl App {
         }
     }
 
-    /// Every frame: the outline is read again after the session changed it, and a request that
-    /// waited for the session is carried out once it is ready.
+    /// Every frame: the outlines are read again after the sessions changed them.
     pub(in crate::app) fn bookmarks_frame(&mut self) {
-        let mut reread = Vec::new();
-        for doc in self.tabs.iter_mut().filter_map(|t| t.doc.as_mut()) {
-            if doc.edit.take_outline_answered() {
-                // Every outline answer from now on is the changed tree (the worker answers in
-                // the order it works).
-                let marks = &mut doc.pane.marks;
-                marks.select_after = marks.pending_select.take().or(marks.select_after.take());
-                reread.push(doc.id);
-            }
+        let docs = self.tabs.iter().filter_map(|t| t.doc.as_ref());
+        for id in docs.map(|d| d.id).collect::<Vec<_>>() {
+            self.read_changed_outline(id);
         }
-        for id in reread {
+    }
+
+    /// Reads the outline of the document again if its session changed it.
+    pub(in crate::app) fn read_changed_outline(&mut self, id: DocId) {
+        let Some(doc) = self.doc_by_id(id) else {
+            return;
+        };
+        if doc.edit.take_outline_answered() {
+            // Every outline answer from now on is the changed tree (the worker answers in the
+            // order it works).
+            let marks = &mut doc.pane.marks;
+            marks.select_after = marks.pending_select.take().or(marks.select_after.take());
             self.pdf.outline(id);
-        }
-        let Some(doc) = self.doc_mut() else { return };
-        if doc.outline_queued.is_none() {
-            return;
-        }
-        if doc.edit.failure.is_some() || doc.edit.phase == Phase::Off {
-            doc.outline_queued = None;
-            return;
-        }
-        if doc.edit.phase == Phase::Ready
-            && let Some((request, shown)) = doc.outline_queued.take()
-        {
-            self.send_bookmark(request, &shown);
         }
     }
 }

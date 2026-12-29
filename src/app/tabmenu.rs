@@ -54,8 +54,6 @@ pub(in crate::app) struct PropertiesState {
     pub result: Option<Result<DocProperties, String>>,
     /// The four entries as typed (#91); filled when the answer arrives.
     pub fields: Option<crate::pdf::edit::InfoFields>,
-    /// Apply was pressed before the document was ready for editing: sent when it is.
-    pub queued: Option<crate::pdf::edit::InfoFields>,
 }
 
 impl App {
@@ -319,7 +317,6 @@ impl App {
                     page_size: doc.pages.first().map(|p| (p.width, p.height)),
                     result: None,
                     fields: None,
-                    queued: None,
                 });
                 self.pdf.properties(id);
                 self.properties_win.open_for((self.win.id, Some(id)), false);

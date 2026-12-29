@@ -2,7 +2,7 @@
 //! resizing it, adding the marks of a text and taking all of them away. They are annotations like
 //! the others, so undo, saving and the Comments pane need nothing of their own.
 
-use super::comments::Queued;
+use super::waiting::Queued;
 use super::{DocEdit, Phase};
 use crate::pdf::PageSize;
 use crate::pdf::annot::{Access, Annot};

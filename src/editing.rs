@@ -34,11 +34,11 @@ mod signature;
 pub(crate) mod snap;
 mod stamps;
 mod textbox;
+mod waiting;
+use comments::Moving;
 pub use comments::{
-    COLORS, CommentDraft, CommentOp, CommentRef, Dropped, NoteClick, commentable, markups,
-    recolorable,
+    COLORS, CommentDraft, CommentOp, CommentRef, NoteClick, commentable, markups, recolorable,
 };
-use comments::{Moving, Queued};
 pub use field_props::{
     ActionProps, ChoiceRow, KindProps, MarkStyle, Props, PropsError, props_changes,
 };
@@ -49,6 +49,8 @@ pub use form_fill::{Expected, FormFill, FormReport, groups_of, plan_fill};
 pub use form_font::{cover_missing_letters, form_font_name};
 pub use snap::SNAP_REACH;
 pub use textbox::{Active, Handle, Restyle, Style};
+use waiting::Queued;
+pub use waiting::{Dropped, OutlineWait};
 
 /// A change to ask of the worker.
 #[derive(Clone, Debug, PartialEq)]
@@ -478,23 +480,11 @@ impl DocEdit {
         !self.outbox.is_empty() || self.change_waits()
     }
 
-    /// A change was asked for before the session was there: it is not made yet.
-    fn change_waits(&self) -> bool {
-        // Nothing comes of it in a document that must not be changed.
-        !self.read_only && self.queued.iter().any(Queued::changes)
-    }
-
     /// A change for the worker.
     fn send(&mut self, out: Out, waiting: Waiting) {
         // A hidden annotation is being edited, nothing has changed yet.
         self.requested += u64::from(!matches!(waiting, Waiting::Hide));
         self.outbox.push((out, waiting));
-    }
-
-    /// Something to do once the session is there.
-    fn wait(&mut self, what: Queued) {
-        self.requested += u64::from(what.changes());
-        self.queued.push(what);
     }
 
     pub fn note(&self, key: AnnotKey) -> Option<&FreeText> {
@@ -620,39 +610,6 @@ impl DocEdit {
         self.finish_typing();
         self.finish_field();
         self.commit_comment();
-    }
-
-    /// The click that waited for the session, if any.
-    pub fn take_click(&mut self) -> Option<(usize, f32, f32)> {
-        let at = self
-            .queued
-            .iter()
-            .position(|q| matches!(q, Queued::Click(..)))?;
-        match self.queued.remove(at) {
-            Queued::Click(page, x, y) => Some((page, x, y)),
-            _ => None,
-        }
-    }
-
-    /// Forgets everything that waited for the session (it could not be read). `true`: a change was
-    /// among it.
-    pub fn drop_queued(&mut self) -> bool {
-        let lost = self.change_waits();
-        self.queued.clear();
-        self.field_draft = None;
-        lost
-    }
-
-    /// Something waits for the session.
-    pub fn has_queued(&self) -> bool {
-        // A text typed into a field needs the session as much as a click does (#15).
-        !self.queued.is_empty() || (self.phase != Phase::Ready && self.field_draft.is_some())
-    }
-
-    /// Remembers a click for when the session is ready (the last one only).
-    pub fn queue(&mut self, page: usize, x: f32, y: f32) {
-        self.queued.retain(|q| !matches!(q, Queued::Click(..)));
-        self.wait(Queued::Click(page, x, y));
     }
 
     fn change(&mut self, key: Option<AnnotKey>, after: Option<Annot>) {
@@ -784,10 +741,16 @@ impl DocEdit {
         self.pages.order.iter().position(|&s| s == slot)
     }
 
-    /// Asks for new document information (#91). `false`: refused, something is on its way.
+    /// Asks for new document information (#91). It waits for the session when there is none yet.
+    /// `false`: refused, something is on its way.
     pub fn request_info(&mut self, fields: InfoFields) -> bool {
+        if self.phase != Phase::Ready {
+            self.queued.retain(|q| !matches!(q, Queued::Info(_)));
+            self.wait(Queued::Info(fields));
+            return true;
+        }
         self.finish_all();
-        if self.phase != Phase::Ready || !self.settled_but_typing() {
+        if !self.settled_but_typing() {
             return false;
         }
         self.send(Out::Info(fields), Waiting::Info);

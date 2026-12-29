@@ -90,12 +90,6 @@ pub(in crate::app) struct DocView {
     pub rights: crate::pdf::Rights,
     /// The links of the pages near the view (#93).
     pub links: crate::app::links::LinkCache,
-    /// A change of the outline asked for before the session was ready, with the outline the
-    /// pane showed then (#94).
-    pub outline_queued: Option<(
-        crate::panes::bookmarks_edit::BookmarkRequest,
-        Vec<crate::pdf::OutlineItem>,
-    )>,
 }
 
 impl DocView {
@@ -421,7 +415,6 @@ impl DocView {
             copy_denied: false,
             rights: crate::pdf::Rights::ALL,
             links: Default::default(),
-            outline_queued: None,
         }
     }
 }

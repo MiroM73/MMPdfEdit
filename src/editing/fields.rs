@@ -56,7 +56,8 @@ impl DocEdit {
         match (self.phase, stamp) {
             (Phase::Ready, None) => self.run_field(op),
             (Phase::Ready, Some(stamp)) if stamp == self.stamp => self.run_field(op),
-            (Phase::Ready, Some(_)) | (_, None) => {}
+            (_, None) => {}
+            // (There already and of another file: `run_queued_ops` drops it and says so.)
             (_, Some(stamp)) => {
                 // The last value typed into a field is the one that counts.
                 if let FieldOp::Set { key, .. } = &op {

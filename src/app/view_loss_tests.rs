@@ -2,10 +2,11 @@
 //! and when a change waits for the edit session.
 
 use super::*;
-use crate::editing::{CommentOp, Phase};
+use crate::editing::{CommentOp, Out, Phase};
 use crate::panes::OutlineState;
 use crate::panes::bookmarks_edit::Rename;
-use crate::pdf::edit::{EditError, EditInfo, Edited};
+use crate::pdf::edit::outline::{OutlineNode, OutlineTarget};
+use crate::pdf::edit::{EditError, EditInfo, Edited, InfoFields};
 
 const OTHER_FILE: crate::pdf::edit::Stamp = Some((7, std::time::UNIX_EPOCH));
 
@@ -94,7 +95,7 @@ fn a_text_is_taken_when_its_tab_is_left() {
             assert!(doc.edit.field_draft().is_none(), "still typed: {turned}");
             assert!(doc.edit.unsaved() && doc.edit.has_queued());
             assert!(doc.pane.marks.rename.is_none());
-            assert!(doc.outline_queued.is_some(), "the name of the bookmark");
+            assert!(doc.edit.outline_waits(), "the name of the bookmark");
         });
         assert!(doc.is_some());
         assert_ne!(h.told(), t!("view.rotate.upright_to_type"));
@@ -114,7 +115,7 @@ fn closing_a_view_ends_the_typing_in_that_one_only() {
         h.frames(2);
         let doc = h.doc("a");
         assert_eq!(doc.edit.field_draft().is_none(), typed_is_closed);
-        assert_eq!(doc.outline_queued.is_some(), typed_is_closed);
+        assert_eq!(doc.edit.outline_waits(), typed_is_closed);
         assert!(doc.edit.unsaved());
     }
 }
@@ -208,6 +209,185 @@ fn a_page_operation_waits_for_an_import_in_any_tab() {
         assert!(edit.pages_pending() && !edit.has_queued());
         assert_eq!(edit.requests(), requests);
         assert!(h.app.saving.busy(id), "the save waits for it");
+    }
+}
+
+/// #244: what the Bookmarks pane and the Properties window ask for before the session is there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Wanted {
+    Bookmark,
+    Info,
+}
+
+impl Harness {
+    /// Asks for the change in the active document, whose file is not read for editing yet.
+    fn want(&mut self, what: Wanted) -> DocId {
+        let doc = self.app.doc_mut().unwrap();
+        let id = doc.id;
+        doc.pane.outline = OutlineState::Loaded(vec![bookmark("old")]);
+        match what {
+            Wanted::Bookmark => {
+                let ctx = self.ctx.clone();
+                self.app.add_bookmark(&ctx);
+            }
+            Wanted::Info => {
+                let fields = InfoFields {
+                    title: "new".into(),
+                    ..InfoFields::default()
+                };
+                self.app.apply_info(id, fields);
+            }
+        }
+        id
+    }
+
+    /// The session is there, with the outline the pane showed (`same`) or another one.
+    fn ready_with_outline(&mut self, id: DocId, same: bool) {
+        let title = if same { "old" } else { "other" };
+        let node = OutlineNode::new(title, OutlineTarget::None);
+        let info = EditInfo {
+            pages_allowed: true,
+            outline: vec![node],
+            ..EditInfo::default()
+        };
+        self.app.edit_ready(id, Ok(info));
+    }
+
+    fn sent(&mut self, name: &str) -> Vec<Out> {
+        self.doc(name).edit.take_outbox(|_| None)
+    }
+}
+
+#[test]
+fn a_waiting_bookmark_or_property_is_unsaved_and_asked_about() {
+    for what in [Wanted::Bookmark, Wanted::Info] {
+        for shown in [true, false] {
+            let mut h = Harness::new(&["a", "b"]);
+            let id = h.want(what);
+            let edit = &h.doc("a").edit;
+            assert!(edit.unsaved() && !edit.settled(), "{what:?}");
+            assert_eq!((edit.requests(), edit.phase), (1, Phase::Preparing));
+            if !shown {
+                h.app.show_tab(h.index("b"));
+            }
+            h.app.request_close_tab(h.index("a"));
+            h.frame();
+            assert_eq!(h.asked().as_deref(), Some("a"), "{what:?}");
+            // It is made in whatever tab, and is still the change that was given up.
+            h.give_up();
+            h.ready_with_outline(id, true);
+            assert_eq!(h.doc("a").edit.requests(), 1);
+            h.frames(3);
+            let left = h.app.tabs.iter().any(|t| t.name() == "a");
+            assert!(!left, "closed without another question");
+        }
+    }
+}
+
+#[test]
+fn a_save_waits_for_a_waiting_bookmark_or_property() {
+    for what in [Wanted::Bookmark, Wanted::Info] {
+        for shown in [true, false] {
+            let mut h = Harness::new(&["a", "b"]);
+            let id = h.want(what);
+            if !shown {
+                h.app.show_tab(h.index("b"));
+            }
+            h.app.save(id);
+            h.frames(2);
+            assert!(h.app.saving.busy(id) && h.doc("a").edit.has_outbox());
+            h.ready_with_outline(id, true);
+            let sent = h.sent("a");
+            match what {
+                Wanted::Bookmark => assert!(matches!(&sent[..], [Out::Outline(t)] if t.len() == 2)),
+                Wanted::Info => assert!(matches!(&sent[..], [Out::Info(f)] if f.title == "new")),
+            }
+            let edit = &h.doc("a").edit;
+            assert!(!edit.has_outbox() && edit.unsaved());
+            assert!(h.app.saving.busy(id), "the file gets it");
+        }
+    }
+}
+
+#[test]
+fn a_waiting_bookmark_or_property_that_is_lost_stops_the_save() {
+    for what in [Wanted::Bookmark, Wanted::Info] {
+        // The session cannot be read; the outline is another one than the pane showed.
+        for other_outline in [false, true] {
+            let mut h = Harness::new(&["a", "b"]);
+            let id = h.want(what);
+            h.app.show_tab(h.index("b"));
+            h.app.save(id);
+            h.app.request_close_tab(h.index("a"));
+            h.frame();
+            assert!(h.app.saving.busy(id) && h.app.saving.closing.is_some());
+            if other_outline {
+                h.ready_with_outline(id, false);
+            } else {
+                h.app.edit_ready(id, Err(EditError::Damaged));
+            }
+            let made = other_outline && what == Wanted::Info;
+            assert_eq!(h.app.saving.busy(id), made, "{what:?}");
+            assert_eq!(h.app.saving.closing.is_some(), made);
+            assert_eq!(h.doc("a").edit.unsaved(), made);
+            assert!(made || !h.told().is_empty());
+        }
+    }
+}
+
+/// #244: a bookmark, the properties and the pages wait together; each goes after the answer to the
+/// one before, the bookmark with the page as it was numbered when it was asked for.
+#[test]
+fn everything_that_waits_goes_one_after_the_other() {
+    let mut h = Harness::new(&["a", "b"]);
+    h.app.doc_mut().unwrap().view.top.page = 2;
+    let first = PageOp::Delete { pages: vec![0] };
+    assert!(h.app.doc_mut().unwrap().edit.request_pages(first));
+    let id = h.want(Wanted::Info);
+    h.want(Wanted::Bookmark);
+    // A second bookmark cannot wait: its place in the outline is not known.
+    h.want(Wanted::Bookmark);
+    assert_eq!(h.told(), t!("edit.error.busy"));
+    let requests = h.doc("a").edit.requests();
+    assert_eq!(requests, 3);
+    h.app.show_tab(h.index("b"));
+    // The reader goes on before it is made.
+    h.doc("a").view.top.page = 0;
+    h.ready_with_outline(id, true);
+    let sent = h.sent("a");
+    let [Out::Outline(tree)] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    let at = tree.iter().map(|n| &n.target);
+    assert!(
+        at.clone()
+            .any(|t| matches!(t, OutlineTarget::At { slot: 2, .. }))
+    );
+    h.answer(id);
+    assert!(matches!(&h.sent("a")[..], [Out::Info(_)]));
+    h.answer(id);
+    assert!(matches!(&h.sent("a")[..], [Out::Pages(_)]));
+    let edit = &h.doc("a").edit;
+    assert!(!edit.has_queued() && edit.requests() == requests);
+}
+
+/// A change on a list from another file is told also when the session is there already.
+#[test]
+fn a_change_of_an_old_list_is_told() {
+    for shown in [true, false] {
+        let mut h = Harness::new(&["a", "b"]);
+        let id = h.doc("a").id;
+        h.app.prepare_session(id);
+        h.ready(id);
+        let edit = &mut h.doc("a").edit;
+        edit.begin_field(7, "text".into(), "Arial", Some(OTHER_FILE));
+        edit.finish_field();
+        if !shown {
+            h.app.show_tab(h.index("b"));
+        }
+        h.frames(2);
+        assert_eq!(h.told(), t!("comments.changed"));
+        assert!(!h.doc("a").edit.unsaved());
     }
 }
 

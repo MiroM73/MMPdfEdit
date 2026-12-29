@@ -2,7 +2,6 @@
 
 use crate::app::edits::message;
 use crate::app::native_window::{ToolSpec, ToolWindow};
-use crate::app::tabmenu::PropertiesState;
 use crate::app::*;
 use crate::editing::Phase;
 use crate::pdf::fileinfo;
@@ -70,6 +69,8 @@ impl App {
             min_size: [380.0, 300.0],
             on_top: false,
         };
+        let waits = self.doc_by_id(state.doc);
+        let waits = waits.is_some_and(|d| d.edit.info_waits());
         let mut window = std::mem::replace(&mut self.properties_win, ToolWindow::new("props"));
         let mut geometry = std::mem::take(&mut self.cfg.properties_window);
         let before = geometry.clone();
@@ -143,10 +144,7 @@ impl App {
                     };
                 ui.add_space(6.0);
                 apply = ui
-                    .add_enabled(
-                        !same && state.queued.is_none(),
-                        egui::Button::new(t!("props.apply")),
-                    )
+                    .add_enabled(!same && !waits, egui::Button::new(t!("props.apply")))
                     .on_disabled_hover_text(t!("props.apply_hint"))
                     .clicked();
             }
@@ -161,9 +159,8 @@ impl App {
             self.open_unlock_dialog();
         }
         if apply && let Some(fields) = state.fields.clone() {
-            self.apply_info(&mut state, fields);
+            self.apply_info(state.doc, fields);
         }
-        self.send_queued_info(&mut state);
         if open_folder
             && let Some(dir) = state.path.parent()
             && let Err(e) = open::that_detached(dir)
@@ -182,8 +179,7 @@ impl App {
 impl App {
     /// Properties → Apply: asks for the new entries; a document that is not prepared for editing
     /// yet is prepared first (the request goes when it is ready).
-    fn apply_info(&mut self, state: &mut PropertiesState, fields: crate::pdf::edit::InfoFields) {
-        let id = state.doc;
+    pub(in crate::app) fn apply_info(&mut self, id: DocId, fields: crate::pdf::edit::InfoFields) {
         let Some(doc) = self.doc_by_id(id) else {
             return;
         };
@@ -196,32 +192,12 @@ impl App {
             self.info(t!("edit.error.pages_forbidden"));
             return;
         }
-        if doc.edit.phase == Phase::Ready {
-            if !doc.edit.request_info(fields) {
-                self.info(t!("edit.error.busy"));
-            }
-        } else {
-            state.queued = Some(fields);
+        let there = doc.edit.phase == Phase::Ready;
+        if !doc.edit.request_info(fields) {
+            self.info(t!("edit.error.busy"));
+        } else if !there {
             self.prepare_session(id);
-        }
-    }
-
-    fn send_queued_info(&mut self, state: &mut PropertiesState) {
-        if state.queued.is_none() {
-            return;
-        }
-        let Some(doc) = self.doc_by_id(state.doc) else {
-            state.queued = None;
-            return;
-        };
-        if let Some(error) = doc.edit.failure.as_ref() {
-            let text = message(error);
-            state.queued = None;
-            self.info(text);
-        } else if doc.edit.phase == Phase::Ready
-            && let Some(fields) = state.queued.take()
-        {
-            doc.edit.request_info(fields);
+            self.info(t!("edit.preparing"));
         }
     }
 }
