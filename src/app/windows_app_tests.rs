@@ -163,6 +163,9 @@ impl Harness {
     }
 
     fn frame(&mut self) {
+        // Settings that wait to be written (the place of the first window) ask for frames for two
+        // seconds, more or fewer of them by the speed of the computer.
+        self.app.save_config(true);
         let input = {
             let mut screen = self.screen.borrow_mut();
             screen.drawn.clear();
