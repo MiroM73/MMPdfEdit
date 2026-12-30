@@ -74,7 +74,10 @@ The version of the manifest schema is `$schema` there; the template of the pull 
 current one. There is no Scoop bucket (owner's decision, 2026-12-29): its manifest is only generated.
 
 The ZIP and the setup contain `mmpdfedit.exe`, `pdfium.dll`, `lang\`, `licenses\` (PDFium and the libraries inside
-it, the icon set), `LICENSE` and `THIRD-PARTY-NOTICES.txt`. `package.ps1` downloads PDFium on its first run (network needed, cached in `target\pdfium`). `pdfium.dll` comes from
+it, the icon set, the Rust crates and the fonts), `LICENSE` and `THIRD-PARTY-NOTICES.txt`.
+`scripts\licenses.ps1` collects the texts of the crates and fonts and stops at a crate with a licence that is not allowed
+there or without a text (`assets\licenses\README.md`); CI runs it too.
+`package.ps1` downloads PDFium on its first run (network needed, cached in `target\pdfium`). `pdfium.dll` comes from
 `scripts\get-pdfium.ps1`: a **pinned** `bblanchon/pdfium-binaries` release verified by SHA-256 (the build must
 match the `pdfium_latest` API feature of the vendored `pdfium-render`). To upgrade PDFium change `$Tag` and
 `$Sha256` there, run the tests and update `docs/development.md`.

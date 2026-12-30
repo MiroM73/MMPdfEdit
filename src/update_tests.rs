@@ -378,6 +378,8 @@ fn packaged_archive_installs() {
         "LICENSE",
         "THIRD-PARTY-NOTICES.txt",
         "licenses/icons-LICENSE.txt",
+        "licenses/Rust-crates.txt",
+        "licenses/font-UFL.txt",
     ] {
         assert!(dir.join(file).is_file(), "{file}");
     }

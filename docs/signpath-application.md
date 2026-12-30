@@ -9,14 +9,14 @@ Working notes for the application: the state of the [conditions](https://signpat
 |---|---|
 | No malware | Yes. To be mentioned openly: heuristic detections of the unsigned setup of v0.17.2 on VirusTotal (4 of the 68 engines that gave a result); the ZIP with the same program has none |
 | OSI-approved licence, no dual licensing | Yes, the Unlicense |
-| All components open source | Yes. PDFium: BSD-3-Clause / Apache-2.0. Rust crates: MIT, Apache-2.0, BSD, ISC, Zlib, BSL-1.0, MPL-2.0, Unicode-3.0. **To mention:** the font Ubuntu Light in the interface has the Ubuntu Font Licence, a free licence that is not on the OSI list |
+| All components open source | Yes. PDFium: BSD-3-Clause / Apache-2.0. Rust crates: MIT, Apache-2.0, BSD, ISC, Zlib, BSL-1.0, MPL-2.0, Unicode-3.0. **To mention:** the font Ubuntu Light in the interface has the Ubuntu Font Licence, a free licence that is not on the OSI list. All licence texts are in the folder `licenses` of a release (#251) |
 | Maintained, released in the form to be signed, documented | Yes |
 | **Reputation** (judged by SignPath) | **The weak point:** the repository exists since 2026-12-06, no stars, few users |
 | Only own binaries are signed | Yes; `pdfium.dll` stays unsigned, which is allowed inside a package |
 | No hacking tools | Yes |
 | Privacy | [Privacy](privacy.md). Open: whether the check for updates at start needs a choice in the setup |
 | System changes are announced, uninstaller | Yes: `.pdf` files only when ticked; the uninstaller removes everything |
-| Multi-factor authentication | **The owner checks it** on GitHub (Settings → Password and authentication) and turns it on at SignPath |
+| Multi-factor authentication | On for GitHub (confirmed by the owner on 2026-12-30); the owner turns it on at SignPath too |
 | Roles, code signing policy on the home page | [Code signing policy](code-signing-policy.md), linked from the README |
 | Product name and version in the signed files | Yes, in `mmpdfedit.exe` and the setup |
 | Verifiable automated build, approval by hand | Release workflow on GitHub runners; the step for SignPath is added after the approval |

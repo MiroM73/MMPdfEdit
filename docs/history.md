@@ -450,6 +450,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-30: **No self-extracting archive any more** (#250): from v0.17.3 a release has the setup and the ZIP; the third file only repeated the ZIP
   and was suspicious to an antivirus.
 - 2026-12-30: **Signing prepared** (#248): the [code signing policy](code-signing-policy.md) and the texts of the [application to SignPath](signpath-application.md).
+- 2026-12-30: **Licence texts of the Rust crates and fonts** (#251) in `licenses\` of a release, collected by `scripts/licenses.ps1`; CI stops at a
+  licence that was not allowed before.
 
 ## Open ideas
 

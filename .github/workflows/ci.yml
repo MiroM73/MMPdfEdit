@@ -45,6 +45,10 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      - name: Licences of the crates (a new one has to be allowed and has to have a text)
+        shell: pwsh
+        run: ./scripts/licenses.ps1
+
       - name: Build
         run: cargo build --release --locked
 

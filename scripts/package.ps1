@@ -10,7 +10,7 @@
             mmpdfedit.exe
             lang\*.lang
             pdfium.dll
-            licenses\*          (PDFium and the libraries inside it, the icon set)
+            licenses\*          (PDFium and the libraries inside it, the Rust crates, fonts, the icon set)
             LICENSE
             THIRD-PARTY-NOTICES.txt
 
@@ -83,6 +83,8 @@ Copy-Item (Join-Path $pdfiumDir 'bin\pdfium.dll') $appDir
 Copy-Item (Join-Path $pdfiumDir 'licenses') (Join-Path $appDir 'licenses') -Recurse
 Copy-Item (Join-Path $pdfiumDir 'LICENSE') (Join-Path $appDir 'licenses\PDFium-binaries-LICENSE')
 Copy-Item (Join-Path $root 'assets\icons\LICENSE.txt') (Join-Path $appDir 'licenses\icons-LICENSE.txt')
+# The Rust crates and the fonts of the interface; stops at a licence that was not allowed before.
+& (Join-Path $PSScriptRoot 'licenses.ps1') -Out (Join-Path $appDir 'licenses')
 
 # The ZIP holds the MMPdfEdit folder itself, so everything extracts into <destination>\MMPdfEdit.
 $zip = Join-Path $dist "MMPdfEdit-$Version-windows-x64.zip"
