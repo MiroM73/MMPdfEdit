@@ -1,12 +1,10 @@
 <#
 .SYNOPSIS
-    Packages MM PdfEdit as a self-extracting archive, a ZIP and a setup for Windows.
+    Packages MM PdfEdit as a ZIP and a setup for Windows.
 
 .DESCRIPTION
     Takes the release build of mmpdfedit.exe, the built-in language files and the license and
-    produces dist\MMPdfEdit-<version>-windows-x64.exe - a 7-Zip self-extracting archive (7z.sfx) -
-    and dist\MMPdfEdit-<version>-windows-x64.zip with the same content, each with a .sha256 file.
-    Running the .exe asks for a destination folder and extracts:
+    produces dist\MMPdfEdit-<version>-windows-x64.zip with a .sha256 file. It holds the folder:
 
         MMPdfEdit\
             mmpdfedit.exe
@@ -22,8 +20,8 @@
     The same folder is packed into dist\MMPdfEdit-<version>-windows-x64-setup.exe, a per-user setup
     (installer\mmpdfedit.iss), also with a .sha256 file.
 
-    Requires 7-Zip (7z.exe and the 7z.sfx module), found in PATH or in "Program Files\7-Zip", and
-    for the setup Inno Setup 6 (ISCC.exe), found in PATH, "Program Files (x86)\Inno Setup 6",
+    Requires 7-Zip (7z.exe), found in PATH or in "Program Files\7-Zip", and for the setup
+    Inno Setup 6 (ISCC.exe), found in PATH, "Program Files (x86)\Inno Setup 6",
     "%LOCALAPPDATA%\Programs\Inno Setup 6" or target\innosetup.
     Build first with: cargo build --release
 
@@ -31,7 +29,7 @@
     Version used in the file name, e.g. "v0.1.0". Default: "v" + version from Cargo.toml.
 
 .PARAMETER NoInstaller
-    Only the archives, without the setup (Inno Setup is not needed then).
+    Only the ZIP, without the setup (Inno Setup is not needed then).
 #>
 param(
     [string]$Version = "",
@@ -50,14 +48,11 @@ if (-not $Version) {
 $exe = Join-Path $root 'target\release\mmpdfedit.exe'
 if (-not (Test-Path $exe)) { throw "$exe not found - run 'cargo build --release' first." }
 
-# Locate 7-Zip and its GUI self-extractor module. The installation folder is preferred, because a
-# 7z.exe in PATH may be a shim (e.g. Chocolatey) without 7z.sfx next to it.
+# Locate 7-Zip.
 $candidates = @(Join-Path $env:ProgramFiles '7-Zip\7z.exe')
 $candidates += Get-Command 7z.exe -All -ErrorAction SilentlyContinue | ForEach-Object Source
-$sevenZip = $candidates | Where-Object { $_ -and (Test-Path (Join-Path (Split-Path $_) '7z.sfx')) } |
-    Select-Object -First 1
-if (-not $sevenZip) { throw '7-Zip with the 7z.sfx module not found (install 7-Zip).' }
-$sfxModule = Join-Path (Split-Path $sevenZip) '7z.sfx'
+$sevenZip = $candidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
+if (-not $sevenZip) { throw '7-Zip not found (install 7-Zip).' }
 
 # Locate the Inno Setup compiler before anything is built.
 $iscc = $null
@@ -89,31 +84,7 @@ Copy-Item (Join-Path $pdfiumDir 'licenses') (Join-Path $appDir 'licenses') -Recu
 Copy-Item (Join-Path $pdfiumDir 'LICENSE') (Join-Path $appDir 'licenses\PDFium-binaries-LICENSE')
 Copy-Item (Join-Path $root 'assets\icons\LICENSE.txt') (Join-Path $appDir 'licenses\icons-LICENSE.txt')
 
-# Archive the MMPdfEdit folder itself, so everything extracts into <destination>\MMPdfEdit.
-$archive = Join-Path $dist 'MMPdfEdit.7z'
-if (Test-Path $archive) { Remove-Item $archive -Force }
-Push-Location $stage
-try {
-    & $sevenZip a -t7z -mx=9 $archive 'MMPdfEdit' | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "7-Zip failed with exit code $LASTEXITCODE" }
-} finally {
-    Pop-Location
-}
-
-# A 7-Zip SFX is the SFX module followed directly by the 7z archive.
-$output = Join-Path $dist "MMPdfEdit-$Version-windows-x64.exe"
-$out = [System.IO.File]::Create($output)
-try {
-    foreach ($part in @($sfxModule, $archive)) {
-        $in = [System.IO.File]::OpenRead($part)
-        try { $in.CopyTo($out) } finally { $in.Dispose() }
-    }
-} finally {
-    $out.Dispose()
-}
-Remove-Item $archive -Force
-
-# Plain ZIP with the same MMPdfEdit folder, for people who prefer to extract it themselves.
+# The ZIP holds the MMPdfEdit folder itself, so everything extracts into <destination>\MMPdfEdit.
 $zip = Join-Path $dist "MMPdfEdit-$Version-windows-x64.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Push-Location $stage
@@ -123,7 +94,7 @@ try {
 } finally {
     Pop-Location
 }
-$packages = @($output, $zip)
+$packages = @($zip)
 
 # The setup, from the same folder.
 if ($iscc) {

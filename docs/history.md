@@ -447,6 +447,8 @@ What was done when (one line per issue / release) and the open ideas of the owne
   turn it off; compared with the real connections of v0.17.2.
 - 2026-12-29: **Old copies of opened attachments are removed** (#249): after 30 days at the start, only when nobody changed them.
 - 2026-12-29: **README for users** (#246): screenshots (`docs/images/`), introduction, download and known limits first; a form for ideas on GitHub.
+- 2026-12-30: **No self-extracting archive any more** (#250): from v0.17.3 a release has the setup and the ZIP; the third file only repeated the ZIP
+  and was suspicious to an antivirus.
 
 ## Open ideas
 

@@ -5,10 +5,10 @@ How the Windows release files are built and published (maintainer information).
 [← Back to README](../README.md)
 
 - Locally: `cargo build --release`, then `scripts\package.ps1` (needs 7-Zip and
-  [Inno Setup 6](https://jrsoftware.org/isinfo.php)) → `dist\MMPdfEdit-v<version>-windows-x64.exe`
-  (self-extracting), `.zip` and `-setup.exe`, each with a `.sha256`. `ISCC.exe` is looked for in
+  [Inno Setup 6](https://jrsoftware.org/isinfo.php)) → `dist\MMPdfEdit-v<version>-windows-x64.zip`
+  and `-setup.exe`, each with a `.sha256`. `ISCC.exe` is looked for in
   `PATH`, `Program Files (x86)\Inno Setup 6`, `%LOCALAPPDATA%\Programs\Inno Setup 6` and
-  `target\innosetup`; `-NoInstaller` builds only the archives. The workflow installs Inno Setup with
+  `target\innosetup`; `-NoInstaller` builds only the ZIP. The workflow installs Inno Setup with
   Chocolatey when the runner has none.
 - On GitHub, in one step: `scripts\release.ps1 0.2.0` (add `-Publish` to publish right after the
   build, `-DryRun` to only run the checks and tests, `-SkipTests` when the local tests cannot pass
@@ -19,8 +19,8 @@ How the Windows release files are built and published (maintainer information).
   `Get-Help scripts\release.ps1 -Full` for the details.
 - On GitHub by hand: bump `version` in `Cargo.toml`, commit, then push a tag, e.g.
   `git tag v0.1.0 && git push origin v0.1.0`. The workflow `.github/workflows/release.yml` runs the
-  tests, builds, packages and creates a **draft** release with the archives attached; review it and
-  publish. A manual run of the workflow (Actions → Release → Run workflow) only builds the archives as
+  tests, builds, packages and creates a **draft** release with the files attached; review it and
+  publish. A manual run of the workflow (Actions → Release → Run workflow) only builds the files as
   a downloadable artifact.
 - **Release notes** are written by hand for every release (sections *What's new*, *What's changed*,
   *What's fixed*, *Removed*, then the *Full Changelog* link) from `docs/history.md` and
@@ -33,7 +33,7 @@ How the Windows release files are built and published (maintainer information).
   publishing it. A mistake in the files means a new version.
 - Rulesets on GitHub forbid moving or deleting a tag `v*`, and force-pushing or deleting `master`.
   When the workflow of a tag fails for a reason in the code, correct it and release the next patch number (v0.17.0 → v0.17.1).
-- The release workflow **attests** the three files. Anyone can check that a download was built by it:
+- The release workflow **attests** both files. Anyone can check that a download was built by it:
   `gh attestation verify <file> --repo MiroM73/MMPdfEdit` (releases made after 2026-12-28).
 - The actions in the workflows are pinned to a commit, with the version in a comment. To upgrade one,
   change both: `gh api repos/<owner>/<action>/commits/<tag> --jq .sha`.
@@ -73,7 +73,7 @@ winget installs the setup, Scoop the ZIP. After a release is published:
 The version of the manifest schema is `$schema` there; the template of the pull requests in `winget-pkgs` names the
 current one. There is no Scoop bucket (owner's decision, 2026-12-29): its manifest is only generated.
 
-The archives contain `mmpdfedit.exe`, `pdfium.dll`, `lang\`, `licenses\` (PDFium and the libraries inside
+The ZIP and the setup contain `mmpdfedit.exe`, `pdfium.dll`, `lang\`, `licenses\` (PDFium and the libraries inside
 it, the icon set), `LICENSE` and `THIRD-PARTY-NOTICES.txt`. `package.ps1` downloads PDFium on its first run (network needed, cached in `target\pdfium`). `pdfium.dll` comes from
 `scripts\get-pdfium.ps1`: a **pinned** `bblanchon/pdfium-binaries` release verified by SHA-256 (the build must
 match the `pdfium_latest` API feature of the vendored `pdfium-render`). To upgrade PDFium change `$Tag` and

@@ -15,7 +15,7 @@
       4. Asks for confirmation, then commits Cargo.toml + Cargo.lock ("Release v<version>") and
          pushes master to GitHub.
       5. Creates the annotated tag v<version> and pushes it. The push starts the GitHub Actions
-         workflow .github/workflows/release.yml, which tests, builds, packages (.exe SFX + .zip,
+         workflow .github/workflows/release.yml, which tests, builds, packages (.zip + setup,
          each with .sha256) and creates a DRAFT release.
       6. Waits for the workflow and shows the draft (skipped with -NoWatch).
       7. With -Publish, publishes the draft and marks it as the latest release. Without it the

@@ -1,5 +1,5 @@
-# Builds the Windows release and packages it as a self-extracting archive, a plain ZIP and a setup.
-# - push of a tag "v*"  -> creates a draft GitHub release with the three files and their .sha256
+# Builds the Windows release and packages it as a ZIP and a setup.
+# - push of a tag "v*"  -> creates a draft GitHub release with the two files and their .sha256
 # - manual run          -> only uploads the files as a workflow artifact (for testing)
 name: Release
 

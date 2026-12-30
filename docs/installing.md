@@ -2,13 +2,14 @@
 
 [← Back to README](../README.md)
 
-Every release on GitHub has three downloads, each with a `.sha256` file:
+Every release on GitHub has two downloads, each with a `.sha256` file:
 
 | File | What it is |
 |---|---|
 | `MMPdfEdit-v<version>-windows-x64-setup.exe` | the setup: Start menu entry, *Installed apps* entry, uninstaller |
 | `MMPdfEdit-v<version>-windows-x64.zip` | the program folder, to extract anywhere (also as a [portable copy](settings.md)) |
-| `MMPdfEdit-v<version>-windows-x64.exe` | the same folder as a self-extracting archive |
+
+(Version 0.17.2 and older also have a self-extracting archive with the content of the ZIP, `…-windows-x64.exe`.)
 
 ## Installing
 
