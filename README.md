@@ -134,6 +134,7 @@ needs no installation ([more about installing](docs/installing.md)).
 - [Settings: portable copy, export and import](docs/settings.md)
 - [Privacy: what leaves your computer](docs/privacy.md)
 - [Development: tests, checks, CI](docs/development.md)
+- [Code signing policy](docs/code-signing-policy.md)
 - [Making a release](docs/releasing.md)
 - [Requirements and decisions](docs/requirements-questions.md)
 - [Contributing: bugs, ideas, pull requests](CONTRIBUTING.md)

@@ -449,6 +449,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2026-12-29: **README for users** (#246): screenshots (`docs/images/`), introduction, download and known limits first; a form for ideas on GitHub.
 - 2026-12-30: **No self-extracting archive any more** (#250): from v0.17.3 a release has the setup and the ZIP; the third file only repeated the ZIP
   and was suspicious to an antivirus.
+- 2026-12-30: **Signing prepared** (#248): the [code signing policy](code-signing-policy.md) and the texts of the [application to SignPath](signpath-application.md).
 
 ## Open ideas
 
