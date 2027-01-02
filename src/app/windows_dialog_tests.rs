@@ -148,9 +148,10 @@ fn export_draws_the_document_it_was_opened_for() {
 #[test]
 fn a_dialog_refuses_another_document() {
     type Case = (fn(&mut App), &'static str);
-    let cases: [Case; 6] = [
+    let cases: [Case; 7] = [
         (App::open_export_dialog, "export.start"),
         (App::open_word_dialog, "word.start"),
+        (App::open_tables_dialog, "tables.start"),
         (App::open_enhance_dialog, "enhance.start"),
         (App::open_security_dialog, "security.apply"),
         (

@@ -65,6 +65,7 @@ const DIALOGS: &[Dialog] = &[
     dialog(|a| &mut a.optimise_win, App::optimise_window),
     staying(|a| &mut a.compare_win, App::compare_window),
     dialog(|a| &mut a.word_win, App::word_window),
+    dialog(|a| &mut a.tables_win, App::tables_window),
     dialog(|a| &mut a.sanitize_win, App::sanitize_window),
     dialog(|a| &mut a.unlock_win, App::unlock_window),
     dialog(|a| &mut a.export_win, App::export_window),

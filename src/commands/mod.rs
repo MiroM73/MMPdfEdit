@@ -251,6 +251,8 @@ pub enum Action {
     CompareDocuments,
     /// Convert → Export to Word… (#121).
     ExportWord,
+    /// Convert → Export Tables… (#258).
+    ExportTables,
     /// Protect → Enter Owner Password…: unlocks the restrictions of the open document (#172).
     EnterOwnerPassword,
     Signatures,

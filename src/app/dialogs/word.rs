@@ -6,24 +6,15 @@
 use std::path::Path;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
-use super::export::range_message;
+use super::pages::{Which, chosen_pages, page_choice};
 use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::*;
 use crate::pdf::PagePicture;
 use crate::pdf::links::PageLink;
 use crate::pdf::text::{PageText, TextRect};
-use crate::print::parse_range;
 use crate::textflow::{EncodedPicture, FlowBuilder};
 use crate::textflow_pictures::{MAX_TOTAL_BYTES, encode_page};
 use crate::textflow_write::WordFormat;
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum Which {
-    #[default]
-    All,
-    Current,
-    Range,
-}
 
 /// What the writing thread tells: the pages without text, or the error.
 type Written = Result<usize, String>;
@@ -152,16 +143,12 @@ impl App {
             return;
         };
         let dlg = &self.word_dlg;
-        let pages = match dlg.which {
-            Which::All => (0..doc.pages.len()).collect(),
-            Which::Current => vec![doc.view.current],
-            Which::Range => match parse_range(&dlg.range_text, doc.pages.len()) {
-                Ok(pages) => pages,
-                Err(e) => {
-                    self.word_dlg.error = Some(range_message(&e));
-                    return;
-                }
-            },
+        let pages = match chosen_pages(dlg.which, &dlg.range_text, doc) {
+            Ok(pages) => pages,
+            Err(e) => {
+                self.word_dlg.error = Some(e);
+                return;
+            }
         };
         let format = self.cfg.word_format;
         let mut builder = FlowBuilder::new();
@@ -475,27 +462,14 @@ fn word_ui(
         .spacing([14.0, 10.0])
         .show(ui, |ui| {
             ui.label(t!("export.pages"));
-            ui.add_enabled_ui(!busy, |ui| {
-                ui.vertical(|ui| {
-                    ui.radio_value(&mut dlg.which, Which::All, t!("export.all", count = pages));
-                    ui.radio_value(
-                        &mut dlg.which,
-                        Which::Current,
-                        t!("export.current", page = current + 1),
-                    );
-                    ui.horizontal(|ui| {
-                        ui.radio_value(&mut dlg.which, Which::Range, t!("export.range"));
-                        let edit = ui.add(
-                            egui::TextEdit::singleline(&mut dlg.range_text)
-                                .hint_text(t!("insert.pages.hint"))
-                                .desired_width(uizoom::px(ui.ctx(), 150.0)),
-                        );
-                        if edit.changed() {
-                            dlg.which = Which::Range;
-                        }
-                    });
-                });
-            });
+            page_choice(
+                ui,
+                busy,
+                &mut dlg.which,
+                &mut dlg.range_text,
+                pages,
+                current,
+            );
             ui.end_row();
 
             ui.label(t!("export.format"));

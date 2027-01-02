@@ -551,6 +551,9 @@ mod stamp_turns;
 #[path = "stamp_tests.rs"]
 mod stamps;
 #[cfg(test)]
+#[path = "edit_tables_export_tests.rs"]
+mod tables_export_tests;
+#[cfg(test)]
 #[path = "edit_textflow_pictures_tests.rs"]
 mod textflow_pictures_tests;
 #[cfg(test)]

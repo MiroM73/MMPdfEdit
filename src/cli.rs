@@ -412,7 +412,7 @@ pub fn help_text(languages: &str, tabs: bool) -> String {
         ("--page <N>".into(), t!("cli.opt.page")),
         ("--print".into(), t!("cli.opt.print")),
         (
-            "--convert <png|jpg|txt|docx|rtf|html|ocr|formdata|fillform|split|merge|images>".into(),
+            "--convert <png|jpg|txt|docx|rtf|html|xlsx|csv|ocr|formdata|fillform|split|merge|images>".into(),
             t!("cli.opt.convert"),
         ),
         ("--split-every <N>".into(), t!("cli.opt.split_every")),
@@ -630,6 +630,20 @@ mod tests {
         // The help knows both.
         let help = help_text("en, sk", false);
         assert!(help.contains("--page-size <own|a4|letter>") && help.contains("images"));
+    }
+
+    #[test]
+    fn convert_takes_the_table_formats() {
+        use crate::export::Target;
+        use crate::tables_sheet::TableFormat;
+        for (name, format) in [("xlsx", TableFormat::Xlsx), ("CSV", TableFormat::Csv)] {
+            let o = p(&["a.pdf", "--convert", name, "--page", "2", "--output", "t"]).unwrap();
+            assert_eq!(o.convert, Some(Target::Tables(format)));
+            // The options of the Word export do not belong to it.
+            assert!(p(&["a.pdf", "--convert", name, "--keep-headers"]).is_err());
+            assert!(p(&["a.pdf", "--convert", name, "--no-pictures"]).is_err());
+        }
+        assert!(help_text("en, sk", false).contains("xlsx|csv"));
     }
 
     #[test]

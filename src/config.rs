@@ -390,6 +390,11 @@ pub struct Config {
     pub word_leave_out_edges: bool,
     /// Export to Word: keep the pictures of the pages (#193).
     pub word_pictures: bool,
+    /// Export Tables (#258): its window, the format, one sheet or many and the CSV separator.
+    pub tables_window: ToolWindowState,
+    pub tables_format: crate::tables_sheet::TableFormat,
+    pub tables_one_sheet: bool,
+    pub tables_separator: crate::tables_sheet::Separator,
     pub export_window: ToolWindowState,
     /// Export Images (#21): PNG (else JPEG), the resolution and the JPEG quality.
     pub export_png: bool,
@@ -608,6 +613,10 @@ impl Default for Config {
             word_format: Default::default(),
             word_leave_out_edges: true,
             word_pictures: true,
+            tables_window: ToolWindowState::default(),
+            tables_format: Default::default(),
+            tables_one_sheet: false,
+            tables_separator: Default::default(),
             export_window: ToolWindowState::default(),
             export_png: true,
             export_dpi: 150,

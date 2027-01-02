@@ -99,6 +99,10 @@ mod splitview;
 #[cfg(windows)]
 mod stamping_win;
 mod summary_pdf;
+mod tables_csv;
+mod tables_number;
+mod tables_sheet;
+mod tables_xlsx;
 mod textflow;
 mod textflow_edges;
 mod textflow_order;

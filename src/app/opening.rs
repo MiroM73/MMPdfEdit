@@ -200,13 +200,17 @@ impl App {
                 Response::Released { doc } => self.released(doc),
                 Response::PageText { doc, page, result } => self.text_received(doc, page, result),
                 Response::StyledText { doc, page, result } => {
-                    self.word_text_received(doc, page, result)
+                    if !self.tables_text_received(doc, page, &result) {
+                        self.word_text_received(doc, page, result)
+                    }
                 }
                 Response::PagePictures { doc, page, result } => {
                     self.word_pictures_received(ctx, doc, page, result)
                 }
                 Response::PageRules { doc, page, result } => {
-                    self.word_rules_received(ctx, doc, page, result)
+                    if !self.tables_rules_received(ctx, doc, page, &result) {
+                        self.word_rules_received(ctx, doc, page, result)
+                    }
                 }
                 Response::PageSnapPoints { doc, page, result } => {
                     if let Some(doc) = self.doc_by_id(doc) {

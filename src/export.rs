@@ -4,6 +4,7 @@
 //! line (`cliconvert.rs`) drive the same pieces.
 
 use crate::pdf::{Bitmap, Tile};
+use crate::tables_sheet::TableFormat;
 use crate::textflow_write::WordFormat;
 
 /// The most pixels of one exported page. A4 at 600 dpi is 35 megapixels, A0 at 300 dpi 140.
@@ -57,6 +58,8 @@ pub enum Target {
     Images,
     /// The text flow of the pages as a Word, RTF or HTML file (#121).
     Word(crate::textflow_write::WordFormat),
+    /// The tables of the pages as an XLSX or CSV file (#258).
+    Tables(crate::tables_sheet::TableFormat),
     /// The values of the form fields as XFDF, FDF or CSV (#123).
     FormData,
     /// One copy of a form per row of a CSV file (#197).
@@ -64,7 +67,8 @@ pub enum Target {
 }
 
 impl Target {
-    /// `png`, `jpg`, `jpeg`, `txt`, `ocr`, `split`, `merge`, `images`, `docx`, `rtf`, `html` in any case.
+    /// `png`, `jpg`, `jpeg`, `txt`, `ocr`, `split`, `merge`, `images`, `docx`, `rtf`, `html`,
+    /// `xlsx`, `csv` in any case.
     pub fn parse(name: &str) -> Option<Target> {
         match name.trim().to_ascii_lowercase().as_str() {
             "txt" | "text" => Some(Target::Text),
@@ -75,6 +79,8 @@ impl Target {
             "docx" | "word" => Some(Target::Word(WordFormat::Docx)),
             "rtf" => Some(Target::Word(WordFormat::Rtf)),
             "html" | "htm" => Some(Target::Word(WordFormat::Html)),
+            "xlsx" | "excel" => Some(Target::Tables(TableFormat::Xlsx)),
+            "csv" => Some(Target::Tables(TableFormat::Csv)),
             "formdata" | "form" => Some(Target::FormData),
             "fillform" | "fill" => Some(Target::FillForm),
             other => Format::parse(other).map(Target::Image),

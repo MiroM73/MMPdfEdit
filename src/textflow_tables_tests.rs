@@ -453,6 +453,7 @@ fn cell(text: &str, col_span: usize, row_span: usize) -> Cell {
     Cell {
         col_span,
         row_span,
+        several_lines: false,
         blocks: if row_span == 0 || text.is_empty() {
             Vec::new()
         } else {

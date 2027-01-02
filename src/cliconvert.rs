@@ -16,6 +16,7 @@ use crate::splitmerge::{
     self, InputError, MergeError, MergeInput, MergeOptions, Progress, SplitSpec,
 };
 use crate::t;
+use crate::tables_sheet::{self, Options, TableFormat};
 
 /// What to write and where.
 pub struct Job {
@@ -319,6 +320,7 @@ fn convert_file(pdf: &mut PdfService, file: &Path, job: &Job) -> Result<usize, S
         Target::Text => write_text(pdf, doc, &pages, &stem, file, job),
         Target::Ocr => write_ocr(pdf, doc, &info, &pages, &stem, file, job),
         Target::Word(format) => write_word(pdf, doc, &info, &pages, &stem, file, job, format),
+        Target::Tables(format) => write_tables(pdf, doc, &info, &pages, &stem, file, job, format),
         Target::Split | Target::Merge | Target::Images | Target::FormData | Target::FillForm => {
             Err("not a page format".to_owned())
         }
@@ -516,6 +518,72 @@ fn write_word(
     let bytes = format.write(&flow, stem)?;
     std::fs::write(&target, bytes).map_err(|e| e.to_string())?;
     Ok(1)
+}
+
+/// `--convert xlsx|csv`: the tables of the pages (#258). XLSX has a sheet per table, CSV all of
+/// them below each other with semicolons.
+#[allow(clippy::too_many_arguments)]
+fn write_tables(
+    pdf: &PdfService,
+    doc: u64,
+    info: &DocInfo,
+    pages: &[usize],
+    stem: &str,
+    file: &Path,
+    job: &Job,
+    format: TableFormat,
+) -> Result<usize, String> {
+    let mut builder = crate::textflow::FlowBuilder::new();
+    for &page in pages {
+        pdf.page_text_styled(doc, page);
+        let page_text = loop {
+            match next(pdf)? {
+                Response::StyledText {
+                    doc: d,
+                    page: p,
+                    result,
+                } if d == doc && p == page => break result.map_err(failed)?,
+                _ => {}
+            }
+        };
+        pdf.page_rules(doc, page);
+        let rules = loop {
+            match next(pdf)? {
+                Response::PageRules {
+                    doc: d,
+                    page: p,
+                    result,
+                } if d == doc && p == page => break result.unwrap_or_default(),
+                _ => {}
+            }
+        };
+        let size = info.pages.get(page).map(|s| (s.width, s.height));
+        builder.add_page_ruled(&page_text, &[], size, &rules);
+    }
+    let options = Options {
+        format,
+        one_sheet: format == TableFormat::Csv,
+        separator: Default::default(),
+    };
+    let target = job.output.clone().unwrap_or_else(|| {
+        file.parent()
+            .unwrap_or_else(|| Path::new(""))
+            .join(format!("{stem}.{}", format.extension()))
+    });
+    if same_file(&target, file) {
+        return Err(t!("cli.convert.input_file"));
+    }
+    let outputs =
+        tables_sheet::export(&builder.finish(), options).map_err(tables_sheet::message)?;
+    for output in &outputs {
+        save::write(
+            &tables_sheet::part_path(&target, output.part),
+            &Content::Bytes(output.bytes.clone()),
+            None,
+        )
+        .map_err(|e| splitmerge::save_message(&e))?;
+    }
+    Ok(outputs.len())
 }
 
 /// Recognises the pages and writes a copy of the file with their text as an invisible layer.

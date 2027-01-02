@@ -74,6 +74,7 @@ impl Action {
             | Action::SummariseComments
             | Action::PrintSummary
             | Action::ExportFormData
+            | Action::ExportTables
             | Action::HighlightRequired
             | Action::Copy
             | Action::RecentFiles

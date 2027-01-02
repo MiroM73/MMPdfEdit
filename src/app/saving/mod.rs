@@ -421,7 +421,7 @@ impl App {
 
     /// The keys of the files that are never written over: those of the tabs and the originals of
     /// signed versions. For a thread that works out its targets itself.
-    fn kept_files(&self) -> Vec<String> {
+    pub(in crate::app) fn kept_files(&self) -> Vec<String> {
         let own = self.tabs.iter().filter(|t| t.signed.is_none());
         let own = own.flat_map(|t| t.canonical.iter().chain([&t.lexical]).cloned());
         let signed = self.tabs.iter().filter_map(|t| t.signed.as_ref());

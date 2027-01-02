@@ -29,6 +29,7 @@ fn the_commands_keep_their_order() {
         "convert.ocr",
         "convert.optimise",
         "convert.word",
+        "convert.tables",
         "convert.scan",
         "convert.enhance",
         "file.print",

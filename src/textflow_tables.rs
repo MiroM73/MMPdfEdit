@@ -32,6 +32,9 @@ pub struct Cell {
     pub row_span: usize,
     /// The paragraphs of the cell (kind `Paragraph` only); none for an empty cell.
     pub blocks: Vec<Block>,
+    /// The text came as more than one line (below each other, or far apart in one row) that
+    /// `blocks` may have put together with a space: `100` above `200` is not one number.
+    pub several_lines: bool,
 }
 
 /// A cell before its lines are made into paragraphs.
@@ -84,6 +87,7 @@ impl RawTable {
                         .map(|c| Cell {
                             col_span: c.col_span,
                             row_span: c.row_span,
+                            several_lines: c.lines.len() > 1,
                             blocks: cell_blocks(c.lines),
                         })
                         .collect()

@@ -260,6 +260,17 @@ pub(super) const FILE: &[Command] = &[
         Action::ExportWord,
     ),
     cmd(
+        "convert.tables",
+        "convert.tables",
+        "tables",
+        Tab::Convert,
+        "group.export",
+        None,
+        can_export,
+        None,
+        Action::ExportTables,
+    ),
+    cmd(
         "convert.scan",
         "convert.scan",
         "scan",
