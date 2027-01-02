@@ -246,7 +246,7 @@ impl Lanes {
             | Request::Properties { doc }
             | Request::Relocate { doc, .. } => uses(doc),
             // The end stays known: an abort may still overtake it.
-            Request::PrintPage { id, .. } | Request::PrintEnd { id } => {
+            Request::PrintSide { id, .. } | Request::PrintEnd { id } => {
                 self.prints.get(id).and_then(uses)
             }
             Request::PrintAbort { id } => self.prints.remove(id).as_ref().and_then(uses),

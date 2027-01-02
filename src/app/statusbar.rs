@@ -17,7 +17,10 @@ impl App {
         let page_state = self
             .doc()
             .map(|d| (d.view.current, d.pages.len(), d.view.percent));
-        let print_progress = self.print_job.as_ref().map(|j| j.progress());
+        let print_progress = self
+            .print_job
+            .as_ref()
+            .map(|j| (j.progress(), j.counts_sides()));
         // The controls on the right are laid out first; the messages get the width that is left.
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -35,13 +38,22 @@ impl App {
 
     /// Print progress, update button, info message and warnings. Long texts end with "…" and
     /// show the whole text in a tooltip.
-    fn status_messages(&mut self, ui: &mut egui::Ui, print_progress: Option<(usize, usize)>) {
-        if let Some((done, total)) = print_progress {
+    fn status_messages(
+        &mut self,
+        ui: &mut egui::Ui,
+        print_progress: Option<((usize, usize), bool)>,
+    ) {
+        if let Some(((done, total), sides)) = print_progress {
             // The button comes first, so a narrow window cuts the text and not the button.
             if ui.small_button(t!("print.cancel_job")).clicked() {
                 self.cancel_print();
             }
-            ui.add(egui::Label::new(t!("print.progress", done = done, total = total)).truncate());
+            let text = if sides {
+                t!("print.progress.sides", done = done, total = total)
+            } else {
+                t!("print.progress", done = done, total = total)
+            };
+            ui.add(egui::Label::new(text).truncate());
             ui.separator();
         }
         if let Some(version) = &self.update_available

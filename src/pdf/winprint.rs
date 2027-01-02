@@ -12,6 +12,7 @@ use std::ffi::c_void;
 use std::path::Path;
 
 use crate::print::devmode::{self, Sides};
+use crate::print::layout::{self, Layout, Rect, Side};
 use crate::print::{Paper, PrintSettings, place_page};
 
 use super::{PdfError, PrinterSupport};
@@ -56,6 +57,9 @@ unsafe extern "system" {
     fn StartPage(hdc: Handle) -> i32;
     fn EndPage(hdc: Handle) -> i32;
     fn GetDeviceCaps(hdc: Handle, index: i32) -> i32;
+    fn SelectClipRgn(hdc: Handle, region: Handle) -> i32;
+    fn IntersectClipRect(hdc: Handle, left: i32, top: i32, right: i32, bottom: i32) -> i32;
+    fn GetStockObject(object: i32) -> Handle;
     fn SetViewportOrgEx(hdc: Handle, x: i32, y: i32, previous: *mut c_void) -> i32;
 }
 
@@ -104,6 +108,32 @@ const ERROR_CANCELLED: u32 = 1223;
 #[link(name = "user32")]
 unsafe extern "system" {
     fn GetActiveWindow() -> Handle;
+    fn FillRect(hdc: Handle, rect: *const GdiRect, brush: Handle) -> i32;
+}
+
+/// `RECT`.
+#[repr(C)]
+struct GdiRect {
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+}
+
+/// `GetStockObject(BLACK_BRUSH)`.
+const BLACK_BRUSH: i32 = 4;
+/// The width of the border around a page of a grid (points).
+const BORDER: f32 = 0.5;
+
+/// Where a page of a side with several pages goes.
+#[derive(Clone, Copy, Debug)]
+pub struct Cell {
+    /// In the reading frame of the layout (points).
+    rect: Rect,
+    /// The frame is turned on the sheet.
+    turned: bool,
+    /// The side is turned by 180 degrees: the back of a booklet printed over the long edge.
+    flip: bool,
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -470,11 +500,76 @@ impl PrintSession {
         Ok(())
     }
 
-    /// Prints one page. `handle` is the `FPDF_PAGE`, `width` / `height` its size in points.
+    /// The places of the pages of `side`, in their order; `None` for the one page of
+    /// [`Layout::Single`], which is placed by the page scaling.
+    pub fn cells(&self, side: &Side) -> Result<Vec<Option<Cell>>, PdfError> {
+        let setup = self.settings.sheet;
+        let cells = if setup.layout == Layout::Single {
+            vec![None]
+        } else {
+            let sheet = layout::Sheet::of_paper(&self.paper);
+            let frame = layout::frame(&sheet, setup.layout, setup.reference);
+            let flip = layout::flipped(setup.layout, side, self.sides);
+            let cell = |rect| {
+                Some(Cell {
+                    rect,
+                    turned: frame.turned,
+                    flip,
+                })
+            };
+            frame.cells.iter().copied().map(cell).collect()
+        };
+        if side.pages.len() > cells.len() {
+            return Err(PdfError::Failed(
+                "more pages than the side has places".into(),
+            ));
+        }
+        Ok(cells)
+    }
+
+    /// Starts a side of a sheet.
+    pub fn begin_side(&mut self) -> Result<(), PdfError> {
+        self.start_page()
+    }
+
+    /// Ends the side that was started: it goes to the spooler.
+    pub fn end_side(&mut self) -> Result<(), PdfError> {
+        self.end_page()
+    }
+
+    fn flags(&self) -> i32 {
+        let on = |set: bool, flag| if set { flag } else { 0 };
+        FPDF_PRINTING
+            | on(self.settings.annotations, FPDF_ANNOT)
+            | on(self.settings.grey, FPDF_GRAYSCALE)
+    }
+
+    /// Draws one page of the started side. `handle` is the `FPDF_PAGE`, `width` / `height` its
+    /// size in points, `cell` one of [`Self::cells`].
     ///
     /// # Safety
     /// `handle` must be a valid `FPDF_PAGE` of the library `render` belongs to, on its worker.
-    pub unsafe fn print_page(
+    pub unsafe fn draw_page(
+        &mut self,
+        handle: *mut c_void,
+        width: f32,
+        height: f32,
+        cell: Option<Cell>,
+    ) -> Result<(), PdfError> {
+        // SAFETY: the caller's promise.
+        unsafe {
+            match cell {
+                None => self.draw_alone(handle, width, height),
+                Some(cell) => self.draw_in_cell(handle, width, height, cell),
+            }
+        }
+    }
+
+    /// The one page of a side, placed on the paper.
+    ///
+    /// # Safety
+    /// As [`Self::draw_page`].
+    unsafe fn draw_alone(
         &mut self,
         handle: *mut c_void,
         width: f32,
@@ -487,11 +582,7 @@ impl PrintSession {
             self.settings.scaling,
             self.settings.auto_rotate,
         );
-        let on = |set: bool, flag| if set { flag } else { 0 };
-        let flags = FPDF_PRINTING
-            | on(self.settings.annotations, FPDF_ANNOT)
-            | on(self.settings.grey, FPDF_GRAYSCALE);
-        self.start_page()?;
+        let flags = self.flags();
         // The origin is moved to the corner of the page and PDFium draws at 0, 0: a page with an
         // image mask goes through a bitmap as large as the page, and with a start position PDFium
         // draws that far inside the bitmap, so the right and the bottom part were cut off (#257).
@@ -509,8 +600,112 @@ impl PrintSession {
                 flags,
             );
         }
+        self.set_origin(0, 0)
+    }
+
+    /// A page fitted into its cell and clipped to it, with the border of a grid around it.
+    ///
+    /// # Safety
+    /// As [`Self::draw_page`].
+    unsafe fn draw_in_cell(
+        &mut self,
+        handle: *mut c_void,
+        width: f32,
+        height: f32,
+        cell: Cell,
+    ) -> Result<(), PdfError> {
+        let sheet = layout::Sheet::of_paper(&self.paper);
+        let (read, page_turned) =
+            layout::place((width, height), cell.rect, self.settings.auto_rotate);
+        let (dpi_x, dpi_y) = (self.paper.dpi_x as f32, self.paper.dpi_y as f32);
+        let pixels = |rect: Rect| {
+            let to = layout::to_device(rect, &sheet, cell.turned, cell.flip);
+            let x = |v: f32| (v * dpi_x / 72.0).round() as i32;
+            let y = |v: f32| (v * dpi_y / 72.0).round() as i32;
+            GdiRect {
+                left: x(to.x),
+                top: y(to.y),
+                right: x(to.x + to.w).max(x(to.x) + 1),
+                bottom: y(to.y + to.h).max(y(to.y) + 1),
+            }
+        };
+        let (place, clip) = (pixels(read), pixels(cell.rect));
+        let rotate = layout::rotation(cell.turned, page_turned, cell.flip);
+        let flags = self.flags();
+        // As in `draw_alone`: the origin at the corner of the page (#257).
+        self.set_origin(place.left, place.top)?;
+        // No `SaveDC` / `RestoreDC` around the page: `FPDF_RenderPage` restores one state more
+        // than it saves, which would take ours away. Clip and origin are reset by hand instead.
+        // SAFETY: `hdc` is valid and a page is started. The clip is given relative to the origin.
+        let clipped = unsafe {
+            IntersectClipRect(
+                self.hdc,
+                clip.left - place.left,
+                clip.top - place.top,
+                clip.right - place.left,
+                clip.bottom - place.top,
+            )
+        };
+        if clipped != 0 {
+            // SAFETY: `hdc` is valid; `handle` is valid (the caller's promise).
+            unsafe {
+                (self.render)(
+                    self.hdc,
+                    handle,
+                    0,
+                    0,
+                    place.right - place.left,
+                    place.bottom - place.top,
+                    rotate,
+                    flags,
+                );
+            }
+        }
+        // SAFETY: `hdc` is valid; a null region takes the clipping away.
+        let unclipped = unsafe { SelectClipRgn(self.hdc, std::ptr::null_mut()) };
         self.set_origin(0, 0)?;
-        self.end_page()
+        if clipped == 0 || unclipped == 0 {
+            return Err(PdfError::Failed("the page could not be clipped".into()));
+        }
+        if matches!(
+            self.settings.sheet.layout,
+            Layout::Grid { border: true, .. }
+        ) {
+            self.border(&place)?;
+        }
+        Ok(())
+    }
+
+    /// A thin black line along the inside of `rect` (device pixels). Filled rectangles with a
+    /// stock brush: nothing is selected into the device context.
+    fn border(&mut self, rect: &GdiRect) -> Result<(), PdfError> {
+        let wide = |dpi: i32| ((BORDER * dpi as f32 / 72.0).round() as i32).max(1);
+        let (x, y) = (wide(self.paper.dpi_x), wide(self.paper.dpi_y));
+        let GdiRect {
+            left,
+            top,
+            right,
+            bottom,
+        } = *rect;
+        let lines = [
+            (left, top, right, top + y),
+            (left, bottom - y, right, bottom),
+            (left, top, left + x, bottom),
+            (right - x, top, right, bottom),
+        ];
+        for (left, top, right, bottom) in lines {
+            let line = GdiRect {
+                left,
+                top,
+                right,
+                bottom,
+            };
+            // SAFETY: `hdc` is valid, `line` lives for the call, a stock brush is never deleted.
+            if unsafe { FillRect(self.hdc, &line, GetStockObject(BLACK_BRUSH)) } == 0 {
+                return Err(PdfError::Failed("the border could not be drawn".into()));
+            }
+        }
+        Ok(())
     }
 
     /// Moves the origin of the device context (device pixels from the corner of the printable area).

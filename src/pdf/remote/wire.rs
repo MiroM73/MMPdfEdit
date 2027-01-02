@@ -19,7 +19,7 @@ use crate::pdf::{
     Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PagePicture, PdfError, PrintId,
     PrinterSupport, RenderSpec,
 };
-use crate::print::{PrintSettings, devmode::Sides};
+use crate::print::{PrintSettings, devmode::Sides, layout::Side};
 
 /// The helper writes this first; whatever a library printed before it is skipped.
 pub(super) const MAGIC: [u8; 16] = *b"\x02MMPdfEngine-1\x03\n";
@@ -83,8 +83,7 @@ pub(super) enum Call {
     PrintOpen(DocId, PrintSettings),
     /// Starts the job with the printer that was opened by [`Call::PrintOpen`].
     PrintStart(PrintId, DocId, PrintSettings),
-    /// Without a page: a blank side.
-    PrintPage(PrintId, Option<usize>),
+    PrintSide(PrintId, Side),
     PrintEnd(PrintId),
     PrintAbort(PrintId),
     Close(DocId),
@@ -227,6 +226,30 @@ mod tests {
         let got: PageFacts = read(&mut &sent[..]).unwrap();
         assert!(got.width.is_nan() && got.height.is_infinite());
         assert_eq!(got.annots, usize::MAX);
+    }
+
+    #[test]
+    fn a_side_of_a_sheet_and_its_layout_survive() {
+        use crate::print::layout::{Layout, Order, SheetSetup};
+        let side = Side {
+            pages: vec![Some(7), None, Some(0)],
+            back: true,
+        };
+        let sent = encode(&Call::PrintSide(3, side.clone())).unwrap();
+        let Call::PrintSide(3, got) = read(&mut &sent[..]).unwrap() else {
+            panic!("another call");
+        };
+        assert_eq!(got, side);
+        let setup = SheetSetup {
+            layout: Layout::Grid {
+                count: 6,
+                order: Order::Down,
+                border: true,
+            },
+            reference: (595.0, 842.0),
+        };
+        let sent = encode(&setup).unwrap();
+        assert_eq!(read::<SheetSetup>(&mut &sent[..]).unwrap(), setup);
     }
 
     #[test]

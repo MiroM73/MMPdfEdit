@@ -1,9 +1,10 @@
 //! Duplex and colour in the Print window (#253). Both controls show and change the `DEVMODE` of the
 //! dialog, the same one the driver's property box edits, so the two always agree.
 
-use super::PrintDialog;
+use super::{Kind, PrintDialog};
 use crate::app::*;
 use crate::print::devmode::{self, Sides};
+use crate::print::layout::Part;
 
 /// Why none of the settings of the printer can be changed now (a translation key).
 fn blocked(dlg: &PrintDialog) -> Option<&'static str> {
@@ -47,6 +48,27 @@ fn sides(dlg: &PrintDialog) -> Sides {
     devmode::printed_sides(dlg.mode(), duplex)
 }
 
+/// The sides a booklet job is set to, whatever the window had: over the short edge when both are
+/// printed, one for the front or the back sides alone (a printer with duplex as its default would
+/// put two fronts on one sheet). `None`: the printer cannot print on both sides, the settings stay.
+pub(in crate::app) fn booklet_sides(dlg: &PrintDialog, part: Part) -> Option<Sides> {
+    match part {
+        Part::Both => {
+            let duplex = dlg.device.support()?.duplex;
+            (duplex == Some(true)).then_some(Sides::ShortEdge)
+        }
+        Part::Front | Part::Back => Some(Sides::One),
+    }
+}
+
+/// The sides of the job, as far as they are known.
+pub(super) fn job_sides(dlg: &PrintDialog) -> Sides {
+    let booklet = (dlg.kind == Kind::Booklet)
+        .then(|| booklet_sides(dlg, dlg.part))
+        .flatten();
+    booklet.unwrap_or_else(|| sides(dlg))
+}
+
 /// A control that is off for the reason `why`.
 fn add(ui: &mut egui::Ui, why: Option<&str>, widget: impl egui::Widget) -> egui::Response {
     let response = ui.add_enabled(why.is_none(), widget);
@@ -62,8 +84,9 @@ pub(super) fn rows(ui: &mut egui::Ui, dlg: &mut PrintDialog) {
 
     ui.label(t!("print.sides"));
     ui.horizontal(|ui| {
-        let why = duplex_blocked(dlg);
-        let sides = sides(dlg);
+        let booklet = (dlg.kind == Kind::Booklet).then_some("print.duplex.booklet");
+        let why = booklet.or_else(|| duplex_blocked(dlg));
+        let sides = job_sides(dlg);
         let mut wanted = sides;
         let mut duplex = sides.two();
         if add(

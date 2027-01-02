@@ -463,6 +463,9 @@ pub struct Config {
     pub print_annotations: bool,
     pub print_auto_rotate: bool,
     pub print_collate: bool,
+    /// Several pages per sheet (#260): the order of the cells and the line around the pages.
+    pub print_order: crate::print::layout::Order,
+    pub print_border: bool,
 }
 
 /// When the program looks for a new version by itself.
@@ -665,6 +668,8 @@ impl Default for Config {
             print_annotations: true,
             print_auto_rotate: true,
             print_collate: true,
+            print_order: Default::default(),
+            print_border: false,
         }
     }
 }

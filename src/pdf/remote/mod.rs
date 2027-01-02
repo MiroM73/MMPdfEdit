@@ -32,7 +32,7 @@ use super::{
     Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PagePicture, PdfError, PrintId,
     PrintOpened, PrinterSupport, RenderSpec,
 };
-use crate::print::{PrintSettings, devmode::Sides};
+use crate::print::{PrintSettings, devmode::Sides, layout::Side};
 
 /// After so many crashes a document gets no new process until it is opened again.
 const MAX_CRASHES: u32 = 10;
@@ -572,8 +572,8 @@ impl RawEngine for RemoteEngine {
         Ok(sides)
     }
 
-    fn print_page(&mut self, id: PrintId, page: Option<usize>) -> Result<(), PdfError> {
-        self.print(id, &Call::PrintPage(id, page))
+    fn print_side(&mut self, id: PrintId, side: &Side) -> Result<(), PdfError> {
+        self.print(id, &Call::PrintSide(id, side.clone()))
     }
 
     fn print_end(&mut self, id: PrintId) -> Result<(), PdfError> {

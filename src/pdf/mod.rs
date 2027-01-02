@@ -137,7 +137,7 @@ use std::path::Path;
 
 pub use fileinfo::DocProperties;
 
-use crate::print::{PrintSettings, devmode::Sides};
+use crate::print::{PrintSettings, devmode::Sides, layout::Side};
 
 /// Identifies an open document for the whole run of the program (handed out by the service).
 pub type DocId = u64;
@@ -466,7 +466,7 @@ pub trait PdfBackend {
     }
 
     /// Takes the opened printer of a print job of an open document (the second half, on the
-    /// worker). The pages follow with [`print_page`](Self::print_page), the end with
+    /// worker). The pages follow with [`print_side`](Self::print_side), the end with
     /// [`print_end`](Self::print_end) (or [`print_abort`](Self::print_abort)). The answer says how
     /// the sheets are printed: the order of the copies depends on it.
     fn print_start(
@@ -479,8 +479,9 @@ pub trait PdfBackend {
         Err(PdfError::Failed("printing is not supported here".into()))
     }
 
-    /// Prints one page (0-based) of the document of the job; `None` = a blank side.
-    fn print_page(&mut self, _id: PrintId, _page: Option<usize>) -> Result<(), PdfError> {
+    /// Prints one side of a sheet with the pages (0-based) of the document of the job, placed by
+    /// the layout of its settings; a side without a page is blank.
+    fn print_side(&mut self, _id: PrintId, _side: &Side) -> Result<(), PdfError> {
         Err(PdfError::NoSuchTarget)
     }
 

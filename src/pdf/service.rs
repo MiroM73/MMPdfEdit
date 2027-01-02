@@ -26,7 +26,7 @@ use super::remote::{RemoteEngine, Watch};
 use super::router::{Alone, End, Lane, LaneEnd, Router, Shared, closing, opening};
 use super::text::Matcher;
 use super::{DocId, PdfBackend, PdfError, PrintId, PrintOpened, RenderSpec};
-use crate::print::PrintSettings;
+use crate::print::{PrintSettings, layout::Side};
 
 const INTERNAL_ERROR: &str = "internal error in the PDF engine";
 
@@ -506,9 +506,9 @@ impl PdfService {
         }
     }
 
-    /// Prints one page (`None` = a blank side) of a started job (answer: [`Response::PrintedPage`]).
-    pub fn print_page(&self, id: PrintId, page: Option<usize>) {
-        let request = Request::PrintPage { id, page };
+    /// Prints one side of a sheet of a started job (answer: [`Response::PrintedSide`]).
+    pub fn print_side(&self, id: PrintId, side: Side) {
+        let request = Request::PrintSide { id, side };
         self.send(request, Priority::Normal, CancelToken::default());
     }
 
@@ -833,7 +833,7 @@ fn take_print_steps(queue: &mut Vec<Job>, id: PrintId) -> Vec<Request> {
         matches!(
             j.request,
             Request::PrintOpened { id: i, .. }
-                | Request::PrintPage { id: i, .. }
+                | Request::PrintSide { id: i, .. }
                 | Request::PrintEnd { id: i } if i == id
         )
     });
@@ -1009,9 +1009,9 @@ fn run<B: PdfBackend>(backend: &mut Result<B, PdfError>, request: Request) -> Op
             })
         }
         Request::PrintOpened { .. } => None,
-        Request::PrintPage { id, page } => Some(Response::PrintedPage {
+        Request::PrintSide { id, side } => Some(Response::PrintedSide {
             id: *id,
-            result: b.print_page(*id, *page),
+            result: b.print_side(*id, side),
         }),
         Request::PrintEnd { id } => Some(Response::PrintFinished {
             id: *id,

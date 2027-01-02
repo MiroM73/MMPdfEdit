@@ -231,7 +231,7 @@ impl Server {
                 e.print_start(id, doc, &settings, opened)
                     .map(Reply::PrintStarted)
             }
-            Call::PrintPage(id, page) => e.print_page(id, page).map(|()| Reply::Done),
+            Call::PrintSide(id, side) => e.print_side(id, &side).map(|()| Reply::Done),
             Call::PrintEnd(id) => e.print_end(id).map(|()| Reply::Done),
             Call::PrintAbort(id) => {
                 self.printer = PrintOpened::Nothing;

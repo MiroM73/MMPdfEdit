@@ -249,7 +249,7 @@ impl App {
                     }
                 }
                 Response::PrintStarted { id, result } => self.print_started(id, result),
-                Response::PrintedPage { id, result } => self.print_page_done(id, result),
+                Response::PrintedSide { id, result } => self.print_side_done(id, result),
                 Response::PrintFinished { id, result } => self.print_finished(id, result),
             }
         }

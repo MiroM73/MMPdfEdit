@@ -3,6 +3,8 @@
 use super::tests::{MINIMAL_PDF, TempPdf, write_temp};
 use super::*;
 use crate::pdf::Tile;
+#[cfg(windows)]
+use crate::print::layout::Side;
 
 /// The whole print path into a file through the "Microsoft Print to PDF" driver: two pages in,
 /// two pages out, the red half of the page really drawn. Needs `pdfium.dll` and that driver
@@ -35,6 +37,7 @@ fn prints_into_a_pdf_through_the_print_driver() {
         printer: DRIVER.into(),
         devmode: Vec::new(),
         scaling: Scaling::Fit,
+        sheet: Default::default(),
         annotations: true,
         auto_rotate: true,
         grey: false,
@@ -43,8 +46,8 @@ fn prints_into_a_pdf_through_the_print_driver() {
         output: Some(out.to_path_buf()),
     };
     backend.print_start_threaded(7, 1, &settings).unwrap();
-    backend.print_page(7, Some(0)).unwrap();
-    backend.print_page(7, Some(1)).unwrap();
+    backend.print_side(7, &Side::single(Some(0))).unwrap();
+    backend.print_side(7, &Side::single(Some(1))).unwrap();
     backend.print_end(7).unwrap();
     assert!(backend.engine.prints.is_empty());
     let info = backend.open(2, &out, None).unwrap();
@@ -79,7 +82,7 @@ fn prints_into_a_pdf_through_the_print_driver() {
         ..settings
     };
     backend.print_start_threaded(8, 1, &settings).unwrap();
-    backend.print_page(8, Some(0)).unwrap();
+    backend.print_side(8, &Side::single(Some(0))).unwrap();
     backend.print_abort(8);
     assert!(backend.engine.prints.is_empty());
 }
@@ -127,6 +130,7 @@ trailer<</Root 1 0 R/Size 9>>
             printer: DRIVER.into(),
             devmode: Vec::new(),
             scaling: Scaling::Fit,
+            sheet: Default::default(),
             annotations,
             auto_rotate: true,
             grey: false,
@@ -135,7 +139,7 @@ trailer<</Root 1 0 R/Size 9>>
             output: Some(out.to_path_buf()),
         };
         backend.print_start_threaded(9, 1, &settings).unwrap();
-        backend.print_page(9, Some(0)).unwrap();
+        backend.print_side(9, &Side::single(Some(0))).unwrap();
         backend.print_end(9).unwrap();
         assert!(backend.engine.print_copies.is_empty());
         let info = backend.open(2, &out, None).unwrap();
@@ -203,6 +207,7 @@ fn prints_with_a_devmode_from_the_driver() {
         printer: DRIVER.into(),
         devmode,
         scaling: Scaling::Actual,
+        sheet: Default::default(),
         annotations: true,
         auto_rotate: false,
         grey: false,
@@ -212,7 +217,7 @@ fn prints_with_a_devmode_from_the_driver() {
     };
     backend.print_start_threaded(9, 1, &settings).unwrap();
     // Page 2 of the sample file is the landscape page turned by 90 degrees: portrait.
-    backend.print_page(9, Some(1)).unwrap();
+    backend.print_side(9, &Side::single(Some(1))).unwrap();
     backend.print_end(9).unwrap();
     let info = backend.open(2, &out, None).unwrap();
     let page = info.pages[0];
@@ -278,6 +283,7 @@ fn a_document_in_memory_prints_through_the_print_driver() {
         printer: DRIVER.into(),
         devmode: Vec::new(),
         scaling: Scaling::Fit,
+        sheet: Default::default(),
         annotations: false,
         auto_rotate: true,
         grey: false,
@@ -287,7 +293,7 @@ fn a_document_in_memory_prints_through_the_print_driver() {
     };
     backend.print_start_threaded(11, id, &settings).unwrap();
     for page in 0..pages {
-        backend.print_page(11, Some(page)).unwrap();
+        backend.print_side(11, &Side::single(Some(page))).unwrap();
     }
     backend.print_end(11).unwrap();
     assert!(backend.engine.prints.is_empty());
@@ -445,6 +451,7 @@ fn black_and_white_prints_no_colour() {
                 printer: DRIVER.into(),
                 devmode: Vec::new(),
                 scaling: Scaling::Fit,
+                sheet: Default::default(),
                 annotations: true,
                 auto_rotate: true,
                 grey,
@@ -453,7 +460,7 @@ fn black_and_white_prints_no_colour() {
                 output: Some(out.to_path_buf()),
             };
             backend.print_start_threaded(9, 1, &settings).unwrap();
-            backend.print_page(9, Some(0)).unwrap();
+            backend.print_side(9, &Side::single(Some(0))).unwrap();
             backend.print_end(9).unwrap();
             let page = backend.open(2, &out, None).unwrap().pages[0];
             let (w, h) = (page.width as u32, page.height as u32);
@@ -535,6 +542,7 @@ fn a_blank_side_is_an_empty_page() {
             printer: DRIVER.into(),
             devmode,
             scaling: Scaling::Fit,
+            sheet: Default::default(),
             annotations: true,
             auto_rotate: true,
             grey: false,
@@ -545,7 +553,7 @@ fn a_blank_side_is_an_empty_page() {
         let sides = backend.print_start_threaded(9, 1, &settings).unwrap();
         assert_eq!(sides, Sides::One);
         for page in [Some(0), None, Some(0)] {
-            backend.print_page(9, page).unwrap();
+            backend.print_side(9, &Side::single(page)).unwrap();
         }
         backend.print_end(9).unwrap();
         let info = backend.open(2, &out, None).unwrap();
@@ -577,6 +585,7 @@ fn a_blank_side_is_an_empty_page() {
         printer: DRIVER.into(),
         devmode: Vec::new(),
         scaling: Scaling::Fit,
+        sheet: Default::default(),
         annotations: true,
         auto_rotate: true,
         grey: false,
@@ -585,10 +594,10 @@ fn a_blank_side_is_an_empty_page() {
         output: Some(out.to_path_buf()),
     };
     backend.print_start_threaded(10, 1, &settings).unwrap();
-    backend.print_page(10, None).unwrap();
+    backend.print_side(10, &Side::single(None)).unwrap();
     backend.print_abort(10);
     assert!(backend.engine.prints.is_empty());
-    assert!(backend.print_page(10, None).is_err());
+    assert!(backend.print_side(10, &Side::single(None)).is_err());
     settings.devmode = vec![0; 80];
     assert!(backend.print_start_threaded(11, 1, &settings).is_err());
 }
@@ -596,7 +605,7 @@ fn a_blank_side_is_an_empty_page() {
 /// What is on a page of [`chequered_page`] besides the plain cells.
 #[cfg(windows)]
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Extra {
+pub(super) enum Extra {
     Nothing,
     ImageMask,
     SoftMask,
@@ -606,14 +615,14 @@ enum Extra {
 
 /// The colour of a cell of [`chequered_page`] (column from the left, row from the top).
 #[cfg(windows)]
-fn cell_colour(column: usize, row: usize) -> [u8; 3] {
+pub(super) fn cell_colour(column: usize, row: usize) -> [u8; 3] {
     [[255, 0, 0], [0, 255, 0], [0, 0, 255]][(column + 2 * row + row / 3) % 3]
 }
 
 /// A page full of coloured cells, 8 x 8. With masks the cell in the bottom right corner is an
 /// image mask, the one in the top right corner an image with a soft mask.
 #[cfg(windows)]
-fn chequered_page(width: usize, height: usize, extra: Extra) -> Vec<u8> {
+pub(super) fn chequered_page(width: usize, height: usize, extra: Extra) -> Vec<u8> {
     let (w, h) = (width as f32 / 8.0, height as f32 / 8.0);
     let mut content = String::new();
     for row in 0..8 {
@@ -706,6 +715,7 @@ fn check_printed_whole(
             printer: DRIVER.into(),
             devmode: Vec::new(),
             scaling,
+            sheet: Default::default(),
             annotations: true,
             auto_rotate: turned,
             grey: false,
@@ -716,7 +726,7 @@ fn check_printed_whole(
         backend.print_start_threaded(9, 1, &settings).unwrap();
         // The second page shows that the first one and a blank side leave nothing behind.
         for page in [Some(0), None, Some(0)] {
-            backend.print_page(9, page).unwrap();
+            backend.print_side(9, &Side::single(page)).unwrap();
         }
         backend.print_end(9).unwrap();
         let pages = backend.open(2, &out, None).unwrap().pages;

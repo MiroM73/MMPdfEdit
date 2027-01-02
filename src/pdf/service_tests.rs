@@ -4,6 +4,7 @@ use super::*;
 use crate::pdf::Tile;
 use crate::pdf::mock::MockBackend;
 use crate::print::devmode::Sides;
+use crate::print::layout::Side;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -160,6 +161,7 @@ fn print_settings(printer: &str) -> PrintSettings {
         printer: printer.into(),
         devmode: Vec::new(),
         scaling: crate::print::Scaling::Fit,
+        sheet: Default::default(),
         annotations: true,
         auto_rotate: true,
         grey: false,
@@ -191,16 +193,23 @@ fn print_job_runs_page_by_page() {
         }
     ));
     for page in [Some(2), None, Some(0)] {
-        svc.print_page(5, page);
-        let r = wait_for(&svc, |r| matches!(r, Response::PrintedPage { .. }));
+        svc.print_side(5, Side::single(page));
+        let r = wait_for(&svc, |r| matches!(r, Response::PrintedSide { .. }));
         assert!(matches!(
             r,
-            Response::PrintedPage {
+            Response::PrintedSide {
                 id: 5,
                 result: Ok(())
             }
         ));
     }
+    // A side with several pages goes through as it is.
+    let side = Side {
+        pages: vec![Some(7), None],
+        back: true,
+    };
+    svc.print_side(5, side);
+    wait_for(&svc, |r| matches!(r, Response::PrintedSide { .. }));
     svc.print_end(5);
     let r = wait_for(&svc, |r| matches!(r, Response::PrintFinished { .. }));
     assert!(matches!(
@@ -226,7 +235,14 @@ fn print_job_runs_page_by_page() {
     assert_eq!(
         log,
         [
-            "start", "page 2", "blank", "page 0", "end", "start", "abort"
+            "start",
+            "page 2",
+            "blank",
+            "page 0",
+            "side 7 - back",
+            "end",
+            "start",
+            "abort"
         ]
     );
 }

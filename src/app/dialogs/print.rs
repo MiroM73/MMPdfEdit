@@ -1,22 +1,28 @@
 //! The Print window (Home -> Print, Ctrl+P): printer with its driver properties, page range,
-//! copies, sides, colour, scaling and annotations, beside a preview of the chosen pages (`preview.rs`).
-//! A tool window (`native_window.rs`); the job itself is `app/printing.rs`.
+//! copies, layout of the sheets (`layout.rs`), sides, colour, scaling and annotations, beside a
+//! preview of the chosen pages (`preview.rs`) or of the finished sheets (`sheets.rs`). A tool
+//! window (`native_window.rs`); the job itself is `app/printing.rs`.
 
 mod device;
+mod layout;
 mod preview;
+mod sheets;
 
 use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::printing::{Device, PrintDialog};
 use crate::app::*;
 use crate::pdf::winprint;
+use crate::print::layout::{Layout, Order};
 use crate::print::{RangeError, RangeKind, Scaling, devmode};
+pub(in crate::app) use device::booklet_sides;
+pub(in crate::app) use layout::Kind;
 use preview::Paper;
 pub(in crate::app) use preview::Preview;
 
 /// The width of the column of the settings; the preview takes the rest.
 const SETTINGS: f32 = 430.0;
-const DEFAULT_SIZE: [f32; 2] = [860.0, 520.0];
-const MIN_SIZE: [f32; 2] = [720.0, 440.0];
+const DEFAULT_SIZE: [f32; 2] = [860.0, 600.0];
+const MIN_SIZE: [f32; 2] = [720.0, 540.0];
 
 /// What the buttons of the window asked for.
 enum Request {
@@ -31,6 +37,8 @@ struct Options {
     annotations: bool,
     auto_rotate: bool,
     collate: bool,
+    order: Order,
+    border: bool,
 }
 
 /// What the window shows of the document it prints.
@@ -74,6 +82,8 @@ impl App {
             annotations: self.cfg.print_annotations,
             auto_rotate: self.cfg.print_auto_rotate,
             collate: self.cfg.print_collate,
+            order: self.cfg.print_order,
+            border: self.cfg.print_border,
         };
         let mut options = options_before;
         // The comment summary is a file of its own (#136): its pages, not those of the tab.
@@ -115,6 +125,8 @@ impl App {
             self.cfg.print_annotations = options.annotations;
             self.cfg.print_auto_rotate = options.auto_rotate;
             self.cfg.print_collate = options.collate;
+            self.cfg.print_order = options.order;
+            self.cfg.print_border = options.border;
             self.cfg_dirty = true;
         }
         match request {
@@ -208,7 +220,14 @@ fn print_ui(
         }))
         .show(ui, |ui| {
             if let Some(paper) = &shown.paper {
-                dlg.preview.ui(ui, paper);
+                let layout = dlg.layout(options.order, options.border);
+                let look = (layout != Layout::Single).then(|| sheets::Look {
+                    layout,
+                    auto_rotate: options.auto_rotate,
+                    paper: devmode::paper_points(dlg.mode()),
+                    two_sides: device::job_sides(dlg).two(),
+                });
+                dlg.preview.ui(ui, paper, look);
             }
         });
     request
@@ -318,16 +337,23 @@ fn settings_ui(
             });
             ui.end_row();
 
+            layout::rows(ui, dlg, &mut options.order, &mut options.border);
+
             device::rows(ui, dlg);
 
             ui.label(t!("print.scaling"));
-            egui::ComboBox::from_id_salt("print_scaling")
-                .selected_text(t!(options.scaling.label()))
-                .show_ui(ui, |ui| {
-                    for s in Scaling::ALL {
-                        ui.selectable_value(&mut options.scaling, s, t!(s.label()));
-                    }
-                });
+            // A page in a cell of a sheet is always fitted.
+            ui.add_enabled_ui(dlg.kind == Kind::Single, |ui| {
+                egui::ComboBox::from_id_salt("print_scaling")
+                    .selected_text(t!(options.scaling.label()))
+                    .show_ui(ui, |ui| {
+                        for s in Scaling::ALL {
+                            ui.selectable_value(&mut options.scaling, s, t!(s.label()));
+                        }
+                    })
+                    .response
+                    .on_disabled_hover_text(t!("print.scaling.off"));
+            });
             ui.end_row();
 
             ui.label("");
@@ -351,10 +377,20 @@ fn settings_ui(
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
         ui.horizontal(|ui| {
             let print = egui::Button::new(t!("print.print"));
-            if ui
-                .add_enabled(!dlg.printer.is_empty() && dlg.properties.is_none(), print)
-                .clicked()
-            {
+            // A booklet sets the sides from what the driver says: wait for it.
+            let asking = dlg.kind == Kind::Booklet && dlg.device.support().is_none();
+            let blocked = if dlg.printer.is_empty() {
+                Some("print.no_printer")
+            } else if dlg.properties.is_some() {
+                Some("print.device.box_open")
+            } else {
+                asking.then_some("print.device.asking")
+            };
+            let mut response = ui.add_enabled(blocked.is_none(), print);
+            if let Some(why) = blocked {
+                response = response.on_disabled_hover_text(t!(why));
+            }
+            if response.clicked() {
                 request = Some(Request::Print);
             }
             if ui.button(t!("print.cancel")).clicked() {
@@ -368,17 +404,37 @@ fn settings_ui(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::printing::Device;
+    use crate::print::layout::Part;
 
     #[test]
     fn the_error_and_the_buttons_fit_the_smallest_window() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, MIN_SIZE.into());
-        for text in ["9999", "1-2, page five and six", "2-9"] {
+        let [width, height] = MIN_SIZE.map(f64::from);
+        // The layouts with the most rows: the hint of a booklet is the longest.
+        let cases = [
+            ("9999", Kind::Single, Part::Both),
+            ("1-2, page five and six", Kind::Grid(16), Part::Both),
+            ("2-9", Kind::Booklet, Part::Both),
+            ("2-9", Kind::Booklet, Part::Front),
+            ("9999", Kind::Booklet, Part::Back),
+        ];
+        for (text, kind, part) in cases {
+            let printer = "Microsoft Print to PDF (a rather long printer name)";
+            let support = crate::pdf::PrinterSupport {
+                duplex: Some(false),
+                color: Some(true),
+                defaults: devmode::tests::sample(),
+            };
             let mut dlg = PrintDialog {
-                printer: "Microsoft Print to PDF (a rather long printer name)".into(),
+                printer: printer.into(),
+                device: Device::pretend(printer, support),
                 range: RangeKind::Custom,
                 range_text: text.into(),
+                kind,
+                part,
                 ..Default::default()
             };
             let mut options = Options {
@@ -386,6 +442,8 @@ mod tests {
                 annotations: true,
                 auto_rotate: true,
                 collate: true,
+                order: Order::Across,
+                border: true,
             };
             let shown = Shown {
                 count: 5000,
@@ -416,14 +474,18 @@ mod tests {
             let mut buttons = f64::MAX;
             let mut settings = 0.0f64;
             for (name, b) in bounds {
-                assert!(b.x1 <= 720.0 && b.y1 <= 440.0, "{text}: {name} {b:?}");
+                let case = format!("{text} {kind:?} {part:?}: {name} {b:?}");
+                assert!(b.x1 <= width && b.y1 <= height, "{case}");
                 if name == t!("print.print") {
                     buttons = b.y0;
                 } else if b.x0 < 100.0 && name != t!("print.cancel") {
                     settings = settings.max(b.y1);
                 }
             }
-            assert!(settings <= buttons && buttons < 440.0, "{text}");
+            assert!(
+                settings <= buttons && buttons < height,
+                "{text} {kind:?} {part:?}: {settings} {buttons}"
+            );
         }
     }
 }

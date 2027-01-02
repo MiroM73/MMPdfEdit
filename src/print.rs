@@ -6,12 +6,14 @@
 //! device context is created and used by the PDF worker only), so [`PrintSettings`] is plain data.
 
 pub mod devmode;
+pub mod layout;
 
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
 use devmode::Sides;
+use layout::SheetSetup;
 
 /// How the page is scaled onto the paper.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -229,6 +231,8 @@ pub struct PrintSettings {
     /// the defaults of the printer.
     pub devmode: Vec<u8>,
     pub scaling: Scaling,
+    /// Several pages on a side of a sheet (#260).
+    pub sheet: SheetSetup,
     /// Draw the annotations (only those with the Print flag, see `docs/architecture.md`).
     pub annotations: bool,
     /// Turn a page whose orientation differs from the paper.

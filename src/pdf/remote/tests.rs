@@ -10,6 +10,8 @@ use super::*;
 use crate::pdf::backend::Backend;
 use crate::pdf::service::{CancelToken, PdfService, Priority, Response};
 use crate::pdf::{PageSize, PdfBackend, Tile, edit};
+#[cfg(windows)]
+use crate::print::layout::Side;
 
 /// How long anything is waited for: a fault of the tested mechanism fails the test and says which
 /// wait it was, instead of hanging the run. Generous, as processes are started and tests run in
@@ -522,6 +524,7 @@ fn an_abort_overtakes_the_end_of_a_job() {
         printer: "mock".into(),
         devmode: Vec::new(),
         scaling: Default::default(),
+        sheet: Default::default(),
         annotations: true,
         auto_rotate: true,
         grey: false,
@@ -605,6 +608,7 @@ fn prints_from_a_process_of_its_own() {
         printer: DRIVER.into(),
         devmode: Vec::new(),
         scaling: Scaling::Fit,
+        sheet: Default::default(),
         annotations: true,
         auto_rotate: true,
         grey: false,
@@ -617,9 +621,9 @@ fn prints_from_a_process_of_its_own() {
     assert!(backend.engine.is_printing(1));
     // The view goes on from the process of the document.
     assert_eq!(color(&backend.render(&spec(1, 1)).unwrap()), GREEN);
-    backend.print_page(5, Some(0)).unwrap();
-    backend.print_page(5, None).unwrap();
-    backend.print_page(5, Some(2)).unwrap();
+    backend.print_side(5, &Side::single(Some(0))).unwrap();
+    backend.print_side(5, &Side::single(None)).unwrap();
+    backend.print_side(5, &Side::single(Some(2))).unwrap();
     backend.print_end(5).unwrap();
     assert!(!backend.engine.is_printing(1));
     assert_eq!(backend.open(2, &out.0, None).unwrap().pages.len(), 3);

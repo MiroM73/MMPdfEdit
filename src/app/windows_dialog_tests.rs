@@ -271,7 +271,7 @@ fn print_on_both_sides_without_colour() {
     h.app.print_started(id, Ok(Sides::ShortEdge));
     let mut shown = vec![progress(&h)];
     for _ in 0..7 {
-        h.app.print_page_done(id, Ok(()));
+        h.app.print_side_done(id, Ok(()));
         shown.push(progress(&h));
     }
     let pages: Vec<usize> = shown.iter().map(|(page, _)| *page).collect();

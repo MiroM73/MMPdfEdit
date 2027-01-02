@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use crate::config::Config;
 use crate::pdf::service::{PdfService, Response};
 use crate::pdf::{PdfError, PrintId, winprint};
-use crate::print::{PrintSettings, devmode::Sides, print_sequence};
+use crate::print::{PrintSettings, devmode::Sides, layout::Side, print_sequence};
 use crate::t;
 
 /// What to print and where.
@@ -45,6 +45,8 @@ pub fn run(job: &Job, cfg: &Config) -> Result<String, String> {
             printer: printer.clone(),
             devmode: Vec::new(),
             scaling: cfg.print_scaling,
+            // Always one page per sheet.
+            sheet: Default::default(),
             annotations: cfg.print_annotations,
             auto_rotate: cfg.print_auto_rotate,
             grey: false,
@@ -117,7 +119,7 @@ fn print_pages(
                 }
                 send_next(pdf, id, sequence, sent);
             }
-            Response::PrintedPage { id: i, result } if i == id => {
+            Response::PrintedSide { id: i, result } if i == id => {
                 if let Err(e) = result {
                     pdf.print_abort(id);
                     return Err(e);
@@ -134,7 +136,7 @@ fn print_pages(
 /// The next page of the job, or the end after the last one.
 fn send_next(pdf: &PdfService, id: PrintId, sequence: &[Option<usize>], sent: usize) {
     match sequence.get(sent) {
-        Some(&page) => pdf.print_page(id, page),
+        Some(&page) => pdf.print_side(id, Side::single(page)),
         None => pdf.print_end(id),
     }
 }

@@ -11,12 +11,21 @@ const SIZE: usize = 68;
 #[cfg(any(windows, test))]
 const DRIVER_EXTRA: usize = 70;
 const FIELDS: usize = 72;
+const ORIENTATION: usize = 76;
+const PAPER_SIZE: usize = 78;
+const PAPER_LENGTH: usize = 80;
+const PAPER_WIDTH: usize = 82;
 const COLOR: usize = 92;
 const DUPLEX: usize = 94;
 
+const DM_ORIENTATION: u32 = 0x0001;
+const DM_PAPERSIZE: u32 = 0x0002;
+const DM_PAPERLENGTH: u32 = 0x0004;
+const DM_PAPERWIDTH: u32 = 0x0008;
 const DM_COLOR: u32 = 0x0800;
 const DM_DUPLEX: u32 = 0x1000;
 
+const DMORIENT_LANDSCAPE: u16 = 2;
 const DMCOLOR_MONOCHROME: u16 = 1;
 const DMCOLOR_COLOR: u16 = 2;
 const DMDUP_SIMPLEX: u16 = 1;
@@ -75,6 +84,37 @@ fn set(mode: &mut [u8], at: usize, bit: u32, value: u16) -> bool {
 pub fn declared_len(mode: &[u8]) -> usize {
     let part = |at| usize::from(word(mode, at).unwrap_or(0));
     part(SIZE) + part(DRIVER_EXTRA)
+}
+
+/// The size of the paper (width, height in points) as the sheet comes out, for the preview of the
+/// Print window (#260); A4 when the settings do not say. Paper length and width (tenths of a
+/// millimetre) override the paper code.
+pub fn paper_points(mode: &[u8]) -> (f32, f32) {
+    // Millimetres of the usual paper codes: Letter, Legal, A3, A4, A5, B4 and B5 (JIS).
+    let code = |size| match size {
+        1 => Some((215.9, 279.4)),
+        5 => Some((215.9, 355.6)),
+        8 => Some((297.0, 420.0)),
+        9 => Some((210.0, 297.0)),
+        11 => Some((148.0, 210.0)),
+        12 => Some((257.0, 364.0)),
+        13 => Some((182.0, 257.0)),
+        _ => None,
+    };
+    let tenths = |at, bit| {
+        let value = get(mode, at, bit).filter(|&v| v > 0 && v < 0x8000)?;
+        Some(f32::from(value) / 10.0)
+    };
+    let (width, height) = tenths(PAPER_WIDTH, DM_PAPERWIDTH)
+        .zip(tenths(PAPER_LENGTH, DM_PAPERLENGTH))
+        .or_else(|| get(mode, PAPER_SIZE, DM_PAPERSIZE).and_then(code))
+        .unwrap_or((210.0, 297.0));
+    let points = |mm: f32| mm * 72.0 / 25.4;
+    if get(mode, ORIENTATION, DM_ORIENTATION) == Some(DMORIENT_LANDSCAPE) {
+        (points(height), points(width))
+    } else {
+        (points(width), points(height))
+    }
 }
 
 /// `None` = the driver does not use the field, or it holds an unknown value.
@@ -257,6 +297,56 @@ pub(crate) mod tests {
         assert_eq!(after_box(&colour, Some(&colour), grey.clone()), grey);
         assert_eq!(after_box(&[], None, grey.clone()), grey);
         assert_eq!(after_box(&colour, Some(&colour), answer.clone()), answer);
+    }
+
+    #[test]
+    fn the_paper_of_the_settings() {
+        let a4 = (595.3, 841.9);
+        let near = |mode: &[u8], (w, h): (f32, f32)| {
+            let (pw, ph) = paper_points(mode);
+            assert!((pw - w).abs() < 0.2 && (ph - h).abs() < 0.2, "{pw} {ph}");
+        };
+        let word = |mode: &mut [u8], at: usize, value: u16| {
+            mode[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        };
+        let mut mode = sample();
+        near(&[], a4);
+        // Fields the driver does not use are not read.
+        word(&mut mode, ORIENTATION, 2);
+        word(&mut mode, PAPER_SIZE, 1);
+        near(&mode, a4);
+        mode[FIELDS] = 0x03;
+        near(&mode, (792.0, 612.0));
+        word(&mut mode, ORIENTATION, 1);
+        for (code, size) in [
+            (1, (612.0, 792.0)),
+            (5, (612.0, 1008.0)),
+            (8, (841.9, 1190.6)),
+            (9, a4),
+            (11, (419.5, 595.3)),
+            (12, (728.5, 1031.8)),
+            (13, (515.9, 728.5)),
+            (200, a4),
+        ] {
+            word(&mut mode, PAPER_SIZE, code);
+            near(&mode, size);
+        }
+        // A size of its own wins, when both sides of it are there.
+        word(&mut mode, PAPER_SIZE, 1);
+        word(&mut mode, PAPER_WIDTH, 1000);
+        word(&mut mode, PAPER_LENGTH, 2000);
+        mode[FIELDS] = 0x0b;
+        near(&mode, (612.0, 792.0));
+        mode[FIELDS] = 0x0f;
+        near(&mode, (283.5, 566.9));
+        word(&mut mode, PAPER_WIDTH, 0);
+        near(&mode, (612.0, 792.0));
+        // Short and damaged buffers: no panic.
+        for len in 0..=mode.len() {
+            paper_points(&mode[..len]);
+        }
+        word(&mut mode, SIZE, 40);
+        near(&mode, a4);
     }
 
     #[test]

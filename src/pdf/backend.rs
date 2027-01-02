@@ -14,7 +14,7 @@ use super::{
     Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PagePicture, PdfBackend, PdfError, PrintId,
     PrintOpened, RenderSpec, Rights, fileinfo, links::PageLink, styles::PageStyles,
 };
-use crate::print::{PrintSettings, devmode::Sides};
+use crate::print::{PrintSettings, devmode::Sides, layout::Side};
 
 #[path = "backend_edit.rs"]
 mod editing;
@@ -159,8 +159,8 @@ impl<E: RawEngine> PdfBackend for Backend<E> {
         self.engine.print_start(id, doc, settings, opened)
     }
 
-    fn print_page(&mut self, id: PrintId, page: Option<usize>) -> Result<(), PdfError> {
-        self.engine.print_page(id, page)
+    fn print_side(&mut self, id: PrintId, side: &Side) -> Result<(), PdfError> {
+        self.engine.print_side(id, side)
     }
 
     fn print_end(&mut self, id: PrintId) -> Result<(), PdfError> {

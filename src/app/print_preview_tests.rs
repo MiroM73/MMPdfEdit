@@ -1,6 +1,7 @@
 //! The preview in the Print window (#254), in the program that is drawn without a screen.
 
 use super::*;
+use crate::app::dialogs::print::Kind;
 use crate::pdf::inmemory::InMemory;
 use crate::pdf::service::CancelToken;
 use crate::pdf::{Bitmap, RenderSpec};
@@ -212,4 +213,102 @@ fn thousands_of_pages_are_listed_once_and_one_picture_is_asked_for() {
     assert_eq!(h.preview_asked().map(|a| a.0), Some(spec));
     assert!(!token.is_cancelled());
     assert_eq!(h.preview_listed().map(|l| l.len()), Some(5000));
+}
+
+/// Answers requests until the preview asks for nothing more.
+fn answer_all(h: &mut Harness) -> Vec<usize> {
+    let mut pages = Vec::new();
+    while h.preview_asked().is_some() {
+        pages.push(h.preview_answer().page);
+        assert!(pages.len() < 40, "asked without end: {pages:?}");
+    }
+    pages.sort_unstable();
+    pages
+}
+
+#[test]
+fn the_sheets_ask_for_their_pictures_once() {
+    let mut h = Harness::new(&["a"]);
+    h.open_print();
+    h.app.print_dlg.kind = Kind::Grid(4);
+    h.frames(2);
+    // The three pages of the one side, and then nothing.
+    answer_all(&mut h);
+    assert!(h.app.print_dlg.preview.view.pictures() >= 3);
+    assert_eq!(h.app.print_dlg.preview.view.wanted().len(), 3);
+    assert!(h.window_says(&t!("preview.sheet", sheet = 1, at = 1, count = 1)));
+    h.frames(3);
+    assert!(h.preview_asked().is_none());
+    // A booklet of three pages: two sides; the arrows go to the back.
+    h.app.print_dlg.kind = Kind::Booklet;
+    h.frames(2);
+    let front = t!("preview.sheet.front", sheet = 1, at = 1, count = 2);
+    assert!(h.window_says(&front));
+    answer_all(&mut h);
+    // The front: an empty place and page 1; the back: pages 2 and 3.
+    assert_eq!(h.app.print_dlg.preview.view.wanted().len(), 1);
+    h.click("preview.next_sheet");
+    let back = t!("preview.sheet.back", sheet = 1, at = 2, count = 2);
+    assert!(h.window_says(&back));
+    assert_eq!(h.app.print_dlg.preview.view.wanted().len(), 2);
+    // Back to one page per sheet: the preview of pages as before.
+    h.app.print_dlg.kind = Kind::Single;
+    h.frames(2);
+    answer_all(&mut h);
+    assert_eq!(h.preview_page(), Some(0));
+}
+
+#[test]
+fn a_request_no_longer_wanted_is_cancelled_with_the_layout() {
+    let mut h = Harness::new(&["a"]);
+    h.open_print();
+    let single = h.preview_asked().expect("the page").1;
+    h.app.print_dlg.kind = Kind::Grid(16);
+    h.frames(2);
+    assert!(single.is_cancelled());
+    assert!(h.preview_asked().is_some());
+}
+
+#[test]
+fn a_booklet_job_has_sheets_and_leaves_the_settings_alone() {
+    use crate::app::printing::Device;
+    use crate::print::devmode::{self, Sides, tests::sample};
+    use crate::print::layout::{Layout, Part};
+    for (part, sides, total) in [
+        (Part::Both, Sides::ShortEdge, 2),
+        (Part::Front, Sides::One, 1),
+        (Part::Back, Sides::One, 1),
+    ] {
+        let mut h = Harness::new(&["a"]);
+        h.open_print();
+        let mut defaults = sample();
+        devmode::set_sides(&mut defaults, Sides::LongEdge);
+        let support = crate::pdf::PrinterSupport {
+            duplex: Some(true),
+            color: Some(true),
+            defaults,
+        };
+        h.app.print_dlg.device = Device::pretend("none", support);
+        h.app.print_dlg.kind = Kind::Booklet;
+        h.app.print_dlg.part = part;
+        h.frames(2);
+        h.click("print.print");
+        let job = h.app.print_job.as_ref().expect("a job");
+        let sent = &job.settings;
+        assert_eq!(devmode::sides(&sent.devmode), Some(sides), "{part:?}");
+        assert!(sent.ask_sides && !sent.grey);
+        assert_eq!(sent.sheet.layout, Layout::Booklet { part });
+        assert!(sent.sheet.reference.0 > 0.0);
+        assert!(h.app.print_dlg.devmode.is_empty(), "{part:?}");
+        assert!(job.counts_sides());
+        assert_eq!(job.progress(), (1, total), "{part:?}");
+    }
+    // While the driver has not answered, a booklet cannot be started.
+    let mut h = Harness::new(&["a"]);
+    h.open_print();
+    h.app.print_dlg.kind = Kind::Booklet;
+    h.app.print_dlg.device = Device::asking("none");
+    h.frames(2);
+    assert!(h.node(&t!("print.print"), Role::Button).is_none());
+    assert!(h.app.print_job.is_none());
 }

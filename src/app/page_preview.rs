@@ -5,6 +5,9 @@
 //! like (`PreviewSource`), so a file that is only in memory can be previewed too. A frame goes:
 //! `ui` draws and notes which pictures are wanted, `ask` requests one of them, and the answer comes
 //! back through `is_waiting_for` and `accept` (`App::page_previews`).
+//!
+//! The fetching of the pictures is [`Pictures`], which the preview of whole sheets in the Print
+//! window uses too (#260).
 
 use std::collections::HashSet;
 
@@ -17,7 +20,7 @@ use crate::tilecache::TileCache;
 /// The longer side of a picture is a multiple of this (pixels): a resize does not render anew at
 /// every pixel.
 const STEP: f32 = 64.0;
-const MAX_SIDE: f32 = 1024.0;
+pub(in crate::app) const MAX_SIDE: f32 = 1024.0;
 /// The shown page and both neighbours fit even at `MAX_SIDE` squared, so they never push each
 /// other out (and be rendered for ever).
 const BUDGET: usize = 16 * 1024 * 1024;
@@ -32,38 +35,148 @@ pub(in crate::app) struct PreviewSource<'a> {
     pub revision: &'a dyn Fn(usize) -> u32,
 }
 
+/// The pictures of pages of a preview: a cache, one request at a time, and the pictures the last
+/// frame wanted.
+pub(in crate::app) struct Pictures {
+    cache: TileCache<RenderSpec, egui::TextureHandle>,
+    pending: Option<(RenderSpec, CancelToken)>,
+    /// Pages (with their revision) that could not be rendered: no new tries.
+    failed: HashSet<(usize, u32)>,
+    /// The pictures the last frame asked for, the most wanted first. All of them have to fit the
+    /// budget together, or they would push each other out and be rendered for ever.
+    wanted: Vec<RenderSpec>,
+}
+
+impl Default for Pictures {
+    fn default() -> Self {
+        Self {
+            cache: TileCache::new(BUDGET),
+            pending: None,
+            failed: HashSet::new(),
+            wanted: Vec::new(),
+        }
+    }
+}
+
+impl Pictures {
+    /// A new frame: what it wants follows with `want`.
+    pub fn clear_wanted(&mut self) {
+        self.wanted.clear();
+    }
+
+    pub fn want(&mut self, spec: RenderSpec) {
+        if !self.wanted.contains(&spec) {
+            self.wanted.push(spec);
+        }
+    }
+
+    /// The picture of `spec`, marked as used.
+    pub fn get(&mut self, spec: &RenderSpec) -> Option<&egui::TextureHandle> {
+        self.cache.get(spec)
+    }
+
+    /// Another picture of the same page, to stand in while `spec` is rendered.
+    pub fn stand_in(&self, spec: &RenderSpec) -> Option<RenderSpec> {
+        let same = |s: &&RenderSpec| (s.page, s.revision) == (spec.page, spec.revision);
+        self.cache.keys().find(same).copied()
+    }
+
+    pub fn has_failed(&self, spec: &RenderSpec) -> bool {
+        self.failed.contains(&(spec.page, spec.revision))
+    }
+
+    /// Requests the next picture wanted, one at a time; `send` is `PdfService::thumbnail`.
+    pub fn ask(&mut self, send: impl FnOnce(RenderSpec) -> CancelToken) {
+        if let Some((spec, token)) = &self.pending
+            && !self.wanted.contains(spec)
+        {
+            token.cancel();
+            self.pending = None;
+        }
+        if self.pending.is_some() {
+            return;
+        }
+        let (cache, failed) = (&mut self.cache, &self.failed);
+        let next = self.wanted.iter().find(|s| {
+            // `get`, not `contains`: what is still wanted counts as used.
+            !failed.contains(&(s.page, s.revision)) && cache.get(s).is_none()
+        });
+        if let Some(&spec) = next {
+            self.pending = Some((spec, send(spec)));
+        }
+    }
+
+    /// Whether the answer for `spec` belongs to this preview.
+    pub fn is_waiting_for(&self, spec: &RenderSpec) -> bool {
+        self.pending.as_ref().is_some_and(|(s, _)| s == spec)
+    }
+
+    /// Takes the answer waited for; a failure only marks the page.
+    pub fn accept(
+        &mut self,
+        ctx: &egui::Context,
+        spec: RenderSpec,
+        result: Result<Bitmap, PdfError>,
+    ) {
+        if !self.is_waiting_for(&spec) {
+            return;
+        }
+        self.pending = None;
+        let Ok(bmp) = result else {
+            self.failed.insert((spec.page, spec.revision));
+            return;
+        };
+        let size = [bmp.width as usize, bmp.height as usize];
+        let image = egui::ColorImage::from_rgba_unmultiplied(size, &bmp.rgba);
+        let name = format!("page preview {} {} {}", spec.doc, spec.page, spec.width);
+        let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
+        self.cache.insert(spec, texture, bmp.rgba.len());
+    }
+
+    /// Cancels the request and frees the pictures.
+    pub fn release(&mut self) {
+        if let Some((_, token)) = self.pending.take() {
+            token.cancel();
+        }
+        self.cache.retain(|_| false);
+        self.failed.clear();
+        self.wanted.clear();
+    }
+
+    #[cfg(test)]
+    pub fn waiting(&self) -> Option<&(RenderSpec, CancelToken)> {
+        self.pending.as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn wanted(&self) -> &[RenderSpec] {
+        &self.wanted
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.cache.len()
+    }
+}
+
+/// The longer side of a picture may be at most this when `pictures` of them are shown at once, so
+/// that they fit the budget together.
+pub(in crate::app) fn side_limit(pictures: usize) -> f32 {
+    let fits = (BUDGET as f32 / 4.0 / pictures.max(1) as f32).sqrt();
+    ((fits / STEP).floor() * STEP).clamp(STEP, MAX_SIDE)
+}
+
+#[derive(Default)]
 pub(in crate::app) struct PagePreview {
     doc: Option<DocId>,
     pages: Vec<usize>,
     /// The position in `pages`, and the page there (kept while the list is empty).
     at: usize,
     page: Option<usize>,
-    cache: TileCache<RenderSpec, egui::TextureHandle>,
-    pending: Option<(RenderSpec, CancelToken)>,
-    /// Pages (with their revision) that could not be rendered: no new tries.
-    failed: HashSet<(usize, u32)>,
-    /// The pictures the last frame asked for, the shown one first.
-    wanted: Vec<RenderSpec>,
+    pictures: Pictures,
     /// The last picture painted: it stands in while the same page is rendered at another size.
     painted: Option<RenderSpec>,
     ready: bool,
-}
-
-impl Default for PagePreview {
-    fn default() -> Self {
-        Self {
-            doc: None,
-            pages: Vec::new(),
-            at: 0,
-            page: None,
-            cache: TileCache::new(BUDGET),
-            pending: None,
-            failed: HashSet::new(),
-            wanted: Vec::new(),
-            painted: None,
-            ready: false,
-        }
-    }
 }
 
 impl Drop for PagePreview {
@@ -82,29 +195,44 @@ fn kept(pages: &[usize], at: usize, page: Option<usize>) -> usize {
     found.unwrap_or_else(|| at.min(pages.len().saturating_sub(1)))
 }
 
-/// The request for the picture of a page shown in a space of `space` pixels.
-fn picture_spec(
+/// The request for the picture of a page shown in a space of `space` pixels, its longer side at
+/// most `limit`.
+pub(in crate::app) fn picture_spec(
     doc: DocId,
     page: usize,
     size: PageSize,
     space: egui::Vec2,
     revision: u32,
+    limit: f32,
 ) -> RenderSpec {
     let (w, h) = (size.width.max(1.0), size.height.max(1.0));
     let side = w.max(h) * (space.x / w).min(space.y / h);
-    let side = ((side / STEP).ceil() * STEP).clamp(STEP, MAX_SIDE);
+    let side = ((side / STEP).ceil() * STEP).clamp(STEP, limit);
     crate::previews::spec_in([side, side], doc, page, size, Dark::Off, revision)
 }
 
 impl PagePreview {
-    /// Takes the list of the frame.
-    fn follow(&mut self, doc: DocId, pages: &[usize]) {
+    /// Pictures of another document are no use.
+    fn follow_doc(&mut self, doc: DocId) {
         if self.doc != Some(doc) {
             self.release();
             self.doc = Some(doc);
             (self.at, self.page) = (0, None);
             self.pages.clear();
         }
+    }
+
+    /// The pictures, for a preview that draws `doc` in its own way (the sheets of the Print
+    /// window): it then calls `clear_wanted` and `want`, and the rest goes as for this one.
+    pub fn pictures_of(&mut self, doc: DocId) -> &mut Pictures {
+        self.follow_doc(doc);
+        self.ready = false;
+        &mut self.pictures
+    }
+
+    /// Takes the list of the frame.
+    fn follow(&mut self, doc: DocId, pages: &[usize]) {
+        self.follow_doc(doc);
         if self.pages != pages {
             self.pages = pages.to_vec();
             if !pages.is_empty() {
@@ -147,7 +275,7 @@ impl PagePreview {
     /// Fills the rest of `ui`. Call `ask` afterwards.
     pub fn ui(&mut self, ui: &mut egui::Ui, source: &PreviewSource) {
         self.follow(source.doc, source.pages);
-        self.wanted.clear();
+        self.pictures.clear_wanted();
         self.ready = false;
         if self.pages.is_empty() {
             self.ready = true;
@@ -209,32 +337,30 @@ impl PagePreview {
         let pixels = area.size() * ui.ctx().pixels_per_point();
         let spec_of = |page: usize| {
             let (size, revision) = ((source.size)(page), (source.revision)(page));
-            picture_spec(source.doc, page, size, pixels, revision)
+            picture_spec(source.doc, page, size, pixels, revision, MAX_SIDE)
         };
         let at = self.at;
         let near = [Some(at), Some(at + 1), at.checked_sub(1)];
         for page in near.into_iter().flatten().filter_map(|i| self.pages.get(i)) {
             let spec = spec_of(*page);
-            if !self.wanted.contains(&spec) {
-                self.wanted.push(spec);
-            }
+            self.pictures.want(spec);
         }
-        let Some(&spec) = self.wanted.first() else {
+        let Some(&spec) = self.pictures.wanted.first() else {
             return;
         };
         let dest = place(Some(&spec.page));
         let paper = egui::Color32::WHITE;
         ui.painter().rect_filled(dest, 0.0, paper);
-        if self.cache.get(&spec).is_some() {
+        if self.pictures.get(&spec).is_some() {
             self.painted = Some(spec);
             self.ready = true;
         }
         let same = |s: &RenderSpec| (s.page, s.revision) == (spec.page, spec.revision);
         if let Some(painted) = self.painted.filter(same)
-            && let Some(texture) = self.cache.get(&painted)
+            && let Some(texture) = self.pictures.get(&painted)
         {
             paint_texture(ui, texture, dest);
-        } else if self.failed.contains(&(spec.page, spec.revision)) {
+        } else if self.pictures.has_failed(&spec) {
             self.ready = true;
             ui.painter().text(
                 dest.center(),
@@ -251,28 +377,12 @@ impl PagePreview {
 
     /// Requests the next picture wanted, one at a time; `send` is `PdfService::thumbnail`.
     pub fn ask(&mut self, send: impl FnOnce(RenderSpec) -> CancelToken) {
-        if let Some((spec, token)) = &self.pending
-            && !self.wanted.contains(spec)
-        {
-            token.cancel();
-            self.pending = None;
-        }
-        if self.pending.is_some() {
-            return;
-        }
-        let (cache, failed) = (&mut self.cache, &self.failed);
-        let next = self.wanted.iter().find(|s| {
-            // `get`, not `contains`: what is still wanted counts as used.
-            !failed.contains(&(s.page, s.revision)) && cache.get(s).is_none()
-        });
-        if let Some(&spec) = next {
-            self.pending = Some((spec, send(spec)));
-        }
+        self.pictures.ask(send);
     }
 
     /// Whether the answer for `spec` belongs to this preview.
     pub fn is_waiting_for(&self, spec: &RenderSpec) -> bool {
-        self.pending.as_ref().is_some_and(|(s, _)| s == spec)
+        self.pictures.is_waiting_for(spec)
     }
 
     /// Takes the answer waited for; a failure only marks the page.
@@ -282,19 +392,7 @@ impl PagePreview {
         spec: RenderSpec,
         result: Result<Bitmap, PdfError>,
     ) {
-        if !self.is_waiting_for(&spec) {
-            return;
-        }
-        self.pending = None;
-        let Ok(bmp) = result else {
-            self.failed.insert((spec.page, spec.revision));
-            return;
-        };
-        let size = [bmp.width as usize, bmp.height as usize];
-        let image = egui::ColorImage::from_rgba_unmultiplied(size, &bmp.rgba);
-        let name = format!("page preview {} {} {}", spec.doc, spec.page, spec.width);
-        let texture = ctx.load_texture(name, image, egui::TextureOptions::LINEAR);
-        self.cache.insert(spec, texture, bmp.rgba.len());
+        self.pictures.accept(ctx, spec, result);
     }
 
     /// The pages of `doc` changed (or an operation on them was refused): the worker drops what was
@@ -307,29 +405,29 @@ impl PagePreview {
 
     /// Cancels the request and frees the pictures; the list and the position stay.
     pub fn release(&mut self) {
-        if let Some((_, token)) = self.pending.take() {
-            token.cancel();
-        }
-        self.cache.retain(|_| false);
-        self.failed.clear();
-        self.wanted.clear();
+        self.pictures.release();
         self.painted = None;
         self.ready = false;
     }
 
     #[cfg(test)]
     pub fn waiting(&self) -> Option<&(RenderSpec, CancelToken)> {
-        self.pending.as_ref()
+        self.pictures.waiting()
+    }
+
+    #[cfg(test)]
+    pub fn wanted(&self) -> &[RenderSpec] {
+        self.pictures.wanted()
     }
 
     #[cfg(test)]
     pub fn pictures(&self) -> usize {
-        self.cache.len()
+        self.pictures.len()
     }
 }
 
 /// An arrow button with a name for screen readers and a tooltip; `true` when clicked.
-fn arrow(ui: &mut egui::Ui, icon: &str, key: &str, enabled: bool) -> bool {
+pub(in crate::app) fn arrow(ui: &mut egui::Ui, icon: &str, key: &str, enabled: bool) -> bool {
     let tint = if enabled {
         ui.visuals().text_color()
     } else {
@@ -405,7 +503,7 @@ mod tests {
 
     #[test]
     fn the_picture_fits_the_space_in_steps() {
-        let spec = |w, h| picture_spec(1, 0, A4, egui::vec2(w, h), 0);
+        let spec = |w, h| picture_spec(1, 0, A4, egui::vec2(w, h), 0, MAX_SIDE);
         let s = spec(300.0, 400.0);
         assert_eq!(s.height, 448);
         assert_eq!(s.width, 317);
@@ -414,6 +512,12 @@ mod tests {
         assert_eq!(spec(9000.0, 9000.0).height, 1024);
         assert_eq!(spec(0.0, 0.0).height, 64);
         assert!(3 * 4 * (MAX_SIDE * MAX_SIDE) as usize <= BUDGET);
+        // Any number of pages of a side fit together.
+        for count in 1..=16 {
+            let side = side_limit(count) as usize;
+            assert!(count * 4 * side * side <= BUDGET, "{count}");
+        }
+        assert_eq!((side_limit(2), side_limit(16)), (MAX_SIDE, 512.0));
     }
 
     #[test]
@@ -459,14 +563,14 @@ mod tests {
 
     #[test]
     fn one_request_at_a_time_and_an_unwanted_one_is_cancelled() {
-        let spec = |page| picture_spec(1, page, A4, egui::vec2(100.0, 100.0), 0);
+        let spec = |page| picture_spec(1, page, A4, egui::vec2(100.0, 100.0), 0, MAX_SIDE);
         let mut p = PagePreview::default();
-        p.wanted = vec![spec(0), spec(1)];
+        p.pictures.wanted = vec![spec(0), spec(1)];
         let token = CancelToken::default();
         p.ask(|_| token.clone());
         assert!(p.is_waiting_for(&spec(0)));
         p.ask(|_| panic!("one is on the way"));
-        p.wanted = vec![spec(5)];
+        p.pictures.wanted = vec![spec(5)];
         p.ask(|_| CancelToken::default());
         assert!(token.is_cancelled() && p.is_waiting_for(&spec(5)));
         // A failed page is not asked for again.

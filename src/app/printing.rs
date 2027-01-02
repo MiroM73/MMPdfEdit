@@ -5,13 +5,15 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use crate::app::dialogs::print::Preview;
+use crate::app::dialogs::print::{Kind, Preview, booklet_sides};
 use crate::app::*;
 use crate::pdf::PrintId;
 use crate::pdf::inmemory::InMemory;
 use crate::pdf::remote::{self, Watch};
 use crate::pdf::{PrinterSupport, winprint};
+use crate::print::layout::{self, Layout, Part, SheetSetup, Side};
 use crate::print::{PrintSettings, RangeKind, devmode, devmode::Sides, print_sequence};
+use crate::summary_pdf;
 
 /// What the Print dialog edits.
 #[derive(Default)]
@@ -26,6 +28,10 @@ pub(in crate::app) struct PrintDialog {
     pub range: RangeKind,
     pub range_text: String,
     pub copies: u32,
+    /// Pages per sheet (#260); not remembered, like the sides.
+    pub kind: Kind,
+    /// Which sides of a booklet are printed.
+    pub part: Part,
     /// The chosen pages and their preview (#254).
     pub preview: Preview,
     /// The property box of the driver is open on a thread of its own (it blocks its thread, and
@@ -99,6 +105,17 @@ impl Device {
         }
     }
 
+    /// A driver that has not answered yet.
+    #[cfg(test)]
+    pub fn asking(printer: &str) -> Self {
+        Self {
+            printer: printer.to_owned(),
+            support: None,
+            answer: None,
+            watch: Watch::default(),
+        }
+    }
+
     #[cfg(test)]
     pub fn watch(&self) -> Watch {
         self.watch.clone()
@@ -112,6 +129,19 @@ impl PrintDialog {
         match self.device.support() {
             Some(support) if self.devmode.is_empty() => &support.defaults,
             _ => &self.devmode,
+        }
+    }
+
+    /// The layout of the sheets; `order` and `border` are those of a grid.
+    pub fn layout(&self, order: layout::Order, border: bool) -> Layout {
+        match self.kind {
+            Kind::Single => Layout::Single,
+            Kind::Grid(count) => Layout::Grid {
+                count,
+                order,
+                border,
+            },
+            Kind::Booklet => Layout::Booklet { part: self.part },
         }
     }
 
@@ -141,7 +171,9 @@ pub(in crate::app) struct PrintJob {
     pub settings: PrintSettings,
     /// The pages in print order, the copies and whether they are collated.
     order: (Vec<usize>, u32, bool),
-    /// What to send, `None` = a blank side: known when the printer has said how many sides it
+    /// What one copy prints: the sides of the sheets with their pages.
+    sides: Vec<Side>,
+    /// What to send, as indices into `sides`, `None` = a blank side between copies: known when the printer has said how many sides it
     /// prints. And how much of it was sent.
     sequence: Vec<Option<usize>>,
     sent: usize,
@@ -158,12 +190,18 @@ impl PrintJob {
         &self.order.0
     }
 
-    /// The pages to print, without the blank sides.
-    fn total(&self) -> usize {
-        self.order.0.len() * self.order.1.max(1) as usize
+    /// Several pages per sheet: what is counted are sides of sheets, not pages.
+    pub fn counts_sides(&self) -> bool {
+        self.settings.sheet.layout != Layout::Single
     }
 
-    /// The page being printed (1-based) and the number of pages to print.
+    /// What there is to print (pages, or sides of sheets), without the blank sides added between
+    /// copies.
+    fn total(&self) -> usize {
+        self.sides.len() * self.order.1.max(1) as usize
+    }
+
+    /// The page or side being printed (1-based) and how many there are.
     pub fn progress(&self) -> (usize, usize) {
         let total = self.total();
         let printed = self.sequence[..self.sent].iter().flatten().count();
@@ -237,17 +275,40 @@ impl App {
                 (doc, tab.name(), self.cfg.print_annotations)
             }
         };
+        // The first chosen page turns the layout on the sheet for the whole job.
+        let first = pages.first().copied().unwrap_or(0);
+        let reference = match &self.print_summary {
+            Some(_) => summary_pdf::PAGE,
+            None => {
+                let doc = self.doc().and_then(|d| d.pages.get(first));
+                doc.map_or((0.0, 0.0), |s| (s.width, s.height))
+            }
+        };
         let dlg = &self.print_dlg;
+        let layout = dlg.layout(self.cfg.print_order, self.cfg.print_border);
+        // A booklet decides about the sides by itself, on a copy: the settings of the window
+        // stay as they are for another layout.
+        let mut mode = dlg.devmode.clone();
+        if let Layout::Booklet { part } = layout
+            && let Some(sides) = booklet_sides(dlg, part)
+        {
+            let mut wanted = dlg.mode().to_vec();
+            if devmode::set_sides(&mut wanted, sides) {
+                mode = wanted;
+            }
+        }
         let settings = PrintSettings {
             printer: dlg.printer.clone(),
-            devmode: dlg.devmode.clone(),
+            devmode: mode,
             scaling: self.cfg.print_scaling,
+            sheet: SheetSetup { layout, reference },
             annotations,
             auto_rotate: self.cfg.print_auto_rotate,
             // Only what was chosen here or in the property box: a printer whose default is black
             // and white gets the page as ever.
             grey: devmode::color(&dlg.devmode) == Some(false),
-            ask_sides: dlg.copies > 1,
+            // The back sides of a booklet are turned according to what is printed.
+            ask_sides: dlg.copies > 1 || matches!(layout, Layout::Booklet { .. }),
             job_name,
             output: None,
         };
@@ -261,11 +322,13 @@ impl App {
     fn begin_print(&mut self, doc: DocId, settings: PrintSettings, order: (Vec<usize>, u32, bool)) {
         let id = self.next_print;
         self.next_print += 1;
+        let sides = layout::sides(&order.0, settings.sheet.layout);
         self.print_job = Some(PrintJob {
             id,
             doc,
             settings: settings.clone(),
             order,
+            sides,
             sequence: Vec::new(),
             sent: 0,
         });
@@ -281,11 +344,15 @@ impl App {
         }
     }
 
-    /// Sends the next page of the job, or the end when all pages were sent.
+    /// Sends the next side of the job, or the end when all were sent.
     fn print_next(&mut self) {
         let Some(job) = &self.print_job else { return };
         match job.sequence.get(job.sent) {
-            Some(&page) => self.pdf.print_page(job.id, page),
+            Some(&index) => {
+                let side = index.and_then(|i| job.sides.get(i).cloned());
+                let side = side.unwrap_or_else(|| Side::single(None));
+                self.pdf.print_side(job.id, side);
+            }
             None => self.pdf.print_end(job.id),
         }
     }
@@ -313,15 +380,16 @@ impl App {
         };
         match result {
             Ok(sides) => {
-                let (pages, copies, collate) = &job.order;
-                job.sequence = print_sequence(pages, *copies, *collate, sides);
+                let (_, copies, collate) = &job.order;
+                let indices: Vec<usize> = (0..job.sides.len()).collect();
+                job.sequence = print_sequence(&indices, *copies, *collate, sides);
                 self.print_next();
             }
             Err(e) => self.print_failed(id, e),
         }
     }
 
-    pub(in crate::app) fn print_page_done(&mut self, id: PrintId, result: Result<(), PdfError>) {
+    pub(in crate::app) fn print_side_done(&mut self, id: PrintId, result: Result<(), PdfError>) {
         let Some(job) = self.print_job.as_mut().filter(|j| j.id == id) else {
             return;
         };
@@ -340,6 +408,11 @@ impl App {
         };
         self.print_summary = None;
         match result {
+            Ok(()) if job.counts_sides() => self.info(t!(
+                "print.done.sides",
+                sides = job.total(),
+                printer = job.settings.printer
+            )),
             Ok(()) => self.info(t!(
                 "print.done",
                 pages = job.total(),

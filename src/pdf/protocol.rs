@@ -15,7 +15,7 @@ use super::{
     Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PdfError, PrintId, PrintOpened, RenderSpec,
     Rights, UnlockError,
 };
-use crate::print::{PrintSettings, devmode::Sides};
+use crate::print::{PrintSettings, devmode::Sides, layout::Side};
 
 /// Cancels a queued job: the worker skips it when it is cancelled before it started.
 #[derive(Clone, Debug, Default)]
@@ -144,7 +144,7 @@ pub enum Request {
     },
     /// The printer of a print job was opened on a thread of its own (`PdfBackend::open_print`;
     /// `PdfService::print_start` starts it): the worker takes it over (`PdfBackend::print_start`)
-    /// and answers [`Response::PrintStarted`]. The UI then sends one [`Request::PrintPage`] at a
+    /// and answers [`Response::PrintStarted`]. The UI then sends one [`Request::PrintSide`] at a
     /// time, so a long job never blocks the view and can be cancelled between pages.
     PrintOpened {
         id: PrintId,
@@ -152,10 +152,9 @@ pub enum Request {
         settings: PrintSettings,
         result: Result<PrintOpened, PdfError>,
     },
-    PrintPage {
+    PrintSide {
         id: PrintId,
-        /// `None` = a blank side.
-        page: Option<usize>,
+        side: Side,
     },
     PrintEnd {
         id: PrintId,
@@ -374,7 +373,7 @@ pub enum Response {
         id: PrintId,
         result: Result<Sides, PdfError>,
     },
-    PrintedPage {
+    PrintedSide {
         id: PrintId,
         result: Result<(), PdfError>,
     },
@@ -503,7 +502,7 @@ pub(super) fn failure(request: &Request, error: PdfError) -> Option<Response> {
             id: *id,
             result: Err(error),
         }),
-        Request::PrintPage { id, .. } => Some(Response::PrintedPage {
+        Request::PrintSide { id, .. } => Some(Response::PrintedSide {
             id: *id,
             result: Err(error),
         }),

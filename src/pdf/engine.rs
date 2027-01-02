@@ -18,7 +18,7 @@ use super::{
     Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PagePicture, PdfError, PrintId,
     PrintOpened, RenderSpec, Rights,
 };
-use crate::print::{PrintSettings, devmode::Sides};
+use crate::print::{PrintSettings, devmode::Sides, layout::Side};
 
 /// Where the bytes of a document come from; enough to open it again.
 #[derive(Clone)]
@@ -131,7 +131,7 @@ pub trait RawEngine {
         settings: &PrintSettings,
         opened: PrintOpened,
     ) -> Result<Sides, PdfError>;
-    fn print_page(&mut self, id: PrintId, page: Option<usize>) -> Result<(), PdfError>;
+    fn print_side(&mut self, id: PrintId, side: &Side) -> Result<(), PdfError>;
     fn print_end(&mut self, id: PrintId) -> Result<(), PdfError>;
     fn print_abort(&mut self, id: PrintId);
     /// A print job uses the document.

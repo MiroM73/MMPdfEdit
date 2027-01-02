@@ -618,7 +618,11 @@ impl RawEngine for LocalEngine {
     }
 
     #[cfg(not(windows))]
-    fn print_page(&mut self, _id: PrintId, _page: Option<usize>) -> Result<(), PdfError> {
+    fn print_side(
+        &mut self,
+        _id: PrintId,
+        _side: &crate::print::layout::Side,
+    ) -> Result<(), PdfError> {
         Err(PdfError::NoSuchTarget)
     }
 
@@ -688,35 +692,48 @@ impl RawEngine for LocalEngine {
     }
 
     #[cfg(windows)]
-    fn print_page(&mut self, id: PrintId, page: Option<usize>) -> Result<(), PdfError> {
+    fn print_side(
+        &mut self,
+        id: PrintId,
+        side: &crate::print::layout::Side,
+    ) -> Result<(), PdfError> {
         let session = self.prints.get_mut(&id).ok_or(PdfError::NoSuchTarget)?;
-        let Some(page) = page else {
+        if side.is_blank() {
             return session.blank_side();
-        };
+        }
+        let cells = session.cells(side)?;
         let document = match self.print_copies.get(&id) {
             Some((copy, _)) => copy,
             None => self.docs.get(&session.doc).ok_or(PdfError::NoSuchTarget)?,
         };
-        let mut page = document
-            .pages()
-            .get(i32::try_from(page).map_err(|_| PdfError::NoSuchTarget)?)
-            .map_err(|_| PdfError::NoSuchTarget)?;
-        if let Some((_, annotations)) = self.print_copies.get(&id) {
-            if !annotations {
-                keep_widgets(&mut page);
+        // A page that fails leaves the side open: the job is aborted then.
+        session.begin_side()?;
+        for (page, cell) in side.pages.iter().zip(cells) {
+            let Some(page) = *page else { continue };
+            let mut page = document
+                .pages()
+                .get(i32::try_from(page).map_err(|_| PdfError::NoSuchTarget)?)
+                .map_err(|_| PdfError::NoSuchTarget)?;
+            if let Some((_, annotations)) = self.print_copies.get(&id) {
+                if !annotations {
+                    keep_widgets(&mut page);
+                }
+                page.flatten().map_err(|e| {
+                    PdfError::Failed(format!("the form fields cannot be printed: {e}"))
+                })?;
             }
-            page.flatten()
-                .map_err(|e| PdfError::Failed(format!("the form fields cannot be printed: {e}")))?;
+            // SAFETY: the handle belongs to `page`, which is alive, of the library this session's
+            // render function comes from; we are on the worker thread.
+            unsafe {
+                session.draw_page(
+                    page.page_handle() as *mut std::ffi::c_void,
+                    page.width().value,
+                    page.height().value,
+                    cell,
+                )
+            }?;
         }
-        // SAFETY: the handle belongs to `page`, which is alive, of the library this session's
-        // render function comes from; we are on the worker thread.
-        unsafe {
-            session.print_page(
-                page.page_handle() as *mut std::ffi::c_void,
-                page.width().value,
-                page.height().value,
-            )
-        }
+        session.end_side()
     }
 
     #[cfg(windows)]
@@ -901,6 +918,10 @@ mod tests;
 #[cfg(all(test, windows))]
 #[path = "pdfium_print_tests.rs"]
 mod print_tests;
+
+#[cfg(all(test, windows))]
+#[path = "pdfium_layout_tests.rs"]
+mod layout_tests;
 
 #[cfg(test)]
 #[path = "pdfium_reopen_tests.rs"]

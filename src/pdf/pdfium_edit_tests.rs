@@ -220,7 +220,7 @@ fn a_listing_is_checked_against_the_document() {
 #[test]
 fn marked_text_is_printed_with_the_annotations() {
     use crate::pdf::annot::{Markup, MarkupKind};
-    use crate::print::{PrintSettings, Scaling};
+    use crate::print::{PrintSettings, Scaling, layout::Side};
     const DRIVER: &str = "Microsoft Print to PDF";
     let _engine = lock_engine();
     let Some(mut backend) = backend() else {
@@ -266,6 +266,7 @@ fn marked_text_is_printed_with_the_annotations() {
             printer: DRIVER.into(),
             devmode: Vec::new(),
             scaling: Scaling::Fit,
+            sheet: Default::default(),
             annotations,
             auto_rotate: true,
             grey: false,
@@ -274,7 +275,7 @@ fn marked_text_is_printed_with_the_annotations() {
             output: Some(out.clone()),
         };
         backend.print_start_threaded(id, 5, &settings).unwrap();
-        backend.print_page(id, Some(0)).unwrap();
+        backend.print_side(id, &Side::single(Some(0))).unwrap();
         backend.print_end(id).unwrap();
         let doc = id + 100;
         let info = backend.open(doc, &out, None).unwrap();

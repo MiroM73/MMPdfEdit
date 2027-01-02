@@ -181,8 +181,22 @@ impl PdfBackend for MockBackend {
         Ok(crate::print::devmode::sides(&settings.devmode).unwrap_or_default())
     }
 
-    fn print_page(&mut self, _id: super::PrintId, page: Option<usize>) -> Result<(), PdfError> {
-        let what = page.map_or("blank".into(), |page| format!("page {page}"));
+    fn print_side(
+        &mut self,
+        _id: super::PrintId,
+        side: &crate::print::layout::Side,
+    ) -> Result<(), PdfError> {
+        let what = match side.pages.as_slice() {
+            _ if side.is_blank() => "blank".into(),
+            [Some(page)] => format!("page {page}"),
+            pages => {
+                let shown = pages
+                    .iter()
+                    .map(|p| p.map_or("-".into(), |p| p.to_string()));
+                let back = if side.back { " back" } else { "" };
+                format!("side {}{back}", shown.collect::<Vec<_>>().join(" "))
+            }
+        };
         self.prints.lock().unwrap().push(what);
         Ok(())
     }

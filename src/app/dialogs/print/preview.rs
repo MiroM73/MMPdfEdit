@@ -1,6 +1,7 @@
 //! The pages chosen under *Pages* in the Print window and their preview (#254). The preview and the
 //! Print button ask the same function, so they cannot differ.
 
+use super::sheets::{self, Look};
 use crate::app::document::DocView;
 use crate::app::page_preview::{PagePreview, PreviewSource};
 use crate::app::*;
@@ -42,6 +43,8 @@ pub(super) enum Paper<'a> {
 #[derive(Default)]
 pub(in crate::app) struct Preview {
     pub view: PagePreview,
+    /// The side of the sheets shown (#260).
+    pub sheet: usize,
     chosen: Option<Chosen>,
 }
 
@@ -64,6 +67,7 @@ impl Preview {
                 let pages = chosen_pages((range, text), count, current);
                 if old.is_some_and(|c| (c.range != range || c.text != text) && c.pages != pages) {
                     self.view.rewind();
+                    self.sheet = 0;
                 }
                 Chosen {
                     range,
@@ -77,8 +81,9 @@ impl Preview {
         self.chosen.insert(chosen).pages.as_deref()
     }
 
-    /// Fills the rest of `ui` with the pages of the last `pages`; `view.ask` comes afterwards.
-    pub(super) fn ui(&mut self, ui: &mut egui::Ui, paper: &Paper) {
+    /// Fills the rest of `ui` with the pages of the last `pages`, or with the sheets they make
+    /// (`look`); `view.ask` comes afterwards.
+    pub(super) fn ui(&mut self, ui: &mut egui::Ui, paper: &Paper, look: Option<Look>) {
         let pages = match &self.chosen {
             Some(Chosen {
                 pages: Ok(pages), ..
@@ -106,7 +111,10 @@ impl Preview {
             size: &size,
             revision: &revision,
         };
-        self.view.ui(ui, &source);
+        match look {
+            Some(look) => sheets::ui(ui, &mut self.view, &mut self.sheet, &look, &source),
+            None => self.view.ui(ui, &source),
+        }
     }
 
     #[cfg(test)]
