@@ -56,6 +56,7 @@ unsafe extern "system" {
     fn StartPage(hdc: Handle) -> i32;
     fn EndPage(hdc: Handle) -> i32;
     fn GetDeviceCaps(hdc: Handle, index: i32) -> i32;
+    fn SetViewportOrgEx(hdc: Handle, x: i32, y: i32, previous: *mut c_void) -> i32;
 }
 
 #[link(name = "winspool")]
@@ -491,20 +492,34 @@ impl PrintSession {
             | on(self.settings.annotations, FPDF_ANNOT)
             | on(self.settings.grey, FPDF_GRAYSCALE);
         self.start_page()?;
+        // The origin is moved to the corner of the page and PDFium draws at 0, 0: a page with an
+        // image mask goes through a bitmap as large as the page, and with a start position PDFium
+        // draws that far inside the bitmap, so the right and the bottom part were cut off (#257).
+        self.set_origin(place.x, place.y)?;
         // SAFETY: `hdc` is valid and a page is started; `handle` is valid (the caller's promise).
         unsafe {
             (self.render)(
                 self.hdc,
                 handle,
-                place.x,
-                place.y,
+                0,
+                0,
                 place.w,
                 place.h,
                 i32::from(place.rotated),
                 flags,
             );
         }
+        self.set_origin(0, 0)?;
         self.end_page()
+    }
+
+    /// Moves the origin of the device context (device pixels from the corner of the printable area).
+    fn set_origin(&mut self, x: i32, y: i32) -> Result<(), PdfError> {
+        // SAFETY: `hdc` is valid; the previous origin is not asked for (null).
+        if unsafe { SetViewportOrgEx(self.hdc, x, y, std::ptr::null_mut()) } == 0 {
+            return Err(PdfError::Failed("the page could not be placed".into()));
+        }
+        Ok(())
     }
 
     /// Ends the document normally: the spooler prints it.

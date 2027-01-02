@@ -592,3 +592,216 @@ fn a_blank_side_is_an_empty_page() {
     settings.devmode = vec![0; 80];
     assert!(backend.print_start_threaded(11, 1, &settings).is_err());
 }
+
+/// What is on a page of [`chequered_page`] besides the plain cells.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Extra {
+    Nothing,
+    ImageMask,
+    SoftMask,
+    BothMasks,
+    Blending,
+}
+
+/// The colour of a cell of [`chequered_page`] (column from the left, row from the top).
+#[cfg(windows)]
+fn cell_colour(column: usize, row: usize) -> [u8; 3] {
+    [[255, 0, 0], [0, 255, 0], [0, 0, 255]][(column + 2 * row + row / 3) % 3]
+}
+
+/// A page full of coloured cells, 8 x 8. With masks the cell in the bottom right corner is an
+/// image mask, the one in the top right corner an image with a soft mask.
+#[cfg(windows)]
+fn chequered_page(width: usize, height: usize, extra: Extra) -> Vec<u8> {
+    let (w, h) = (width as f32 / 8.0, height as f32 / 8.0);
+    let mut content = String::new();
+    for row in 0..8 {
+        for column in 0..8 {
+            let [r, g, b] = cell_colour(column, row).map(|v| v / 255);
+            let (x, y) = (column as f32 * w, (7 - row) as f32 * h);
+            let what = match (column, row, extra) {
+                (7, 7, Extra::ImageMask | Extra::BothMasks) => {
+                    format!("{w} 0 0 {h} {x} {y} cm /M Do")
+                }
+                (7, 0, Extra::SoftMask | Extra::BothMasks) => {
+                    format!("{w} 0 0 {h} {x} {y} cm /S Do")
+                }
+                _ => format!("{x} {y} {w} {h} re f"),
+            };
+            content += &format!("q {r} {g} {b} rg {what} Q\n");
+        }
+    }
+    if extra == Extra::Blending {
+        content += "q /G gs 1 1 1 rg 0 0 5 5 re f Q\n";
+    }
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let image = hex(&cell_colour(7, 0).repeat(64));
+    format!(
+        "%PDF-1.7
+1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 {width} {height}]/Contents 4 0 R/Resources<<\
+/XObject<</M 5 0 R/S 6 0 R>>/ExtGState<</G<</ca 0.5/BM/Multiply>>>>>>>>endobj
+4 0 obj<</Length {}>>stream
+{content}
+endstream endobj
+5 0 obj<</Type/XObject/Subtype/Image/ImageMask true/Width 8/Height 8/BitsPerComponent 1\
+/Filter/ASCIIHexDecode/Length 17>>stream
+0000000000000000>
+endstream endobj
+6 0 obj<</Type/XObject/Subtype/Image/Width 8/Height 8/BitsPerComponent 8/ColorSpace/DeviceRGB\
+/SMask 7 0 R/Filter/ASCIIHexDecode/Length {}>>stream
+{image}>
+endstream endobj
+7 0 obj<</Type/XObject/Subtype/Image/Width 8/Height 8/BitsPerComponent 8/ColorSpace/DeviceGray\
+/Filter/ASCIIHexDecode/Length 129>>stream
+{}>
+endstream endobj
+trailer<</Root 1 0 R/Size 8>>
+",
+        content.len(),
+        image.len() + 1,
+        "ff".repeat(64),
+    )
+    .into_bytes()
+}
+
+/// A page that does not start in the corner of the paper is printed whole, whatever is on it
+/// (#257: with an image mask PDFium cut off the right and the bottom part). The page is looked at
+/// after another page and a blank side too. Skipped without the driver or `pdfium.dll`.
+#[cfg(windows)]
+fn check_printed_whole(
+    (width, height): (usize, usize),
+    scaling: crate::print::Scaling,
+    turned: bool,
+) {
+    use crate::print::{PrintSettings, Scaling};
+    const DRIVER: &str = "Microsoft Print to PDF";
+    let _engine = lock_engine();
+    let Ok(mut backend) = PdfiumBackend::load() else {
+        return;
+    };
+    if !crate::pdf::winprint::list_printers()
+        .iter()
+        .any(|p| p == DRIVER)
+    {
+        eprintln!("skipped, no {DRIVER}");
+        return;
+    }
+    let mut wrong = Vec::new();
+    for extra in [
+        Extra::Nothing,
+        Extra::ImageMask,
+        Extra::SoftMask,
+        Extra::BothMasks,
+        Extra::Blending,
+    ] {
+        let case = format!("{width} x {height}, {scaling:?}, turned {turned}, {extra:?}");
+        let path = TempPdf::new("print-centred-in");
+        std::fs::write(&path, chequered_page(width, height, extra)).unwrap();
+        backend.open(1, &path, None).unwrap();
+        let out = TempPdf::new("print-centred-out");
+        let settings = PrintSettings {
+            printer: DRIVER.into(),
+            devmode: Vec::new(),
+            scaling,
+            annotations: true,
+            auto_rotate: turned,
+            grey: false,
+            ask_sides: false,
+            job_name: "MM PdfEdit test".into(),
+            output: Some(out.to_path_buf()),
+        };
+        backend.print_start_threaded(9, 1, &settings).unwrap();
+        // The second page shows that the first one and a blank side leave nothing behind.
+        for page in [Some(0), None, Some(0)] {
+            backend.print_page(9, page).unwrap();
+        }
+        backend.print_end(9).unwrap();
+        let pages = backend.open(2, &out, None).unwrap().pages;
+        assert_eq!(pages.len(), 3, "{case}");
+        for page in [0, 2] {
+            let (w, h) = (pages[page].width as u32, pages[page].height as u32);
+            let bitmap = backend
+                .render(&RenderSpec {
+                    doc: 2,
+                    page,
+                    width: w,
+                    height: h,
+                    tile: Tile { x: 0, y: 0, w, h },
+                    dark: Default::default(),
+                    revision: 0,
+                    turn: crate::pageview::Turn::R0,
+                })
+                .unwrap();
+            let (pw, ph) = (width as f32, height as f32);
+            let (shown_w, shown_h) = if turned { (ph, pw) } else { (pw, ph) };
+            let fit = (w as f32 / shown_w).min(h as f32 / shown_h);
+            let scale = if scaling == Scaling::Fit { fit } else { 1.0 };
+            let mut missing = Vec::new();
+            for row in 0..8 {
+                for column in 0..8 {
+                    // The middle of the cell from the top left corner of the page.
+                    let x = (column as f32 + 0.5) * pw / 8.0;
+                    let y = (row as f32 + 0.5) * ph / 8.0;
+                    let (x, y) = if turned { (ph - y, x) } else { (x, y) };
+                    let x = (w as f32 - shown_w * scale) / 2.0 + x * scale;
+                    let y = (h as f32 - shown_h * scale) / 2.0 + y * scale;
+                    if x < 2.0 || y < 2.0 || x > w as f32 - 3.0 || y > h as f32 - 3.0 {
+                        continue;
+                    }
+                    let at = (y as usize * w as usize + x as usize) * 4;
+                    let pixel = &bitmap.rgba[at..at + 3];
+                    let near = |(a, b): (&u8, &u8)| a.abs_diff(*b) < 60;
+                    if !pixel.iter().zip(&cell_colour(column, row)).all(near) {
+                        missing.push((column, row));
+                    }
+                }
+            }
+            if !missing.is_empty() {
+                wrong.push(format!("{case}, page {page}: {missing:?}"));
+            }
+        }
+        backend.close(2);
+        backend.close(1);
+    }
+    assert!(wrong.is_empty(), "cells are missing:\n{}", wrong.join("\n"));
+}
+
+/// A test of its own for every placement, so that they can run side by side in processes.
+#[cfg(windows)]
+mod printed_whole {
+    use super::check_printed_whole;
+    use crate::print::Scaling;
+
+    #[test]
+    fn on_wider_paper() {
+        check_printed_whole((200, 400), Scaling::Fit, false);
+    }
+
+    #[test]
+    fn on_higher_paper() {
+        check_printed_whole((400, 200), Scaling::Fit, false);
+    }
+
+    #[test]
+    fn turned() {
+        check_printed_whole((400, 200), Scaling::Fit, true);
+    }
+
+    #[test]
+    fn smaller_than_the_paper() {
+        check_printed_whole((240, 320), Scaling::Shrink, false);
+    }
+
+    #[test]
+    fn actual_size() {
+        check_printed_whole((240, 320), Scaling::Actual, false);
+    }
+
+    #[test]
+    fn larger_than_the_paper() {
+        check_printed_whole((1000, 1200), Scaling::Actual, false);
+    }
+}

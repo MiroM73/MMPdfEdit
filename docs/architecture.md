@@ -725,7 +725,9 @@ HDC printing and page handles).
 - **Placement** (`print::place_page`, pure): from `GetDeviceCaps` (printable size, physical size and offset, dpi) –
   Fit / Shrink centre on the printable area, Actual size centres on the sheet (minus the physical offset, because the
   DC origin is the printable area's corner); a page whose orientation differs from the sheet is drawn with
-  `rotate = 1`.
+  `rotate = 1`. The place is set with `SetViewportOrgEx` and PDFium draws at 0, 0 (#257): a page with an image mask goes
+  through a bitmap of the size of the page, and a start position given to `FPDF_RenderPage` moves the page inside
+  that bitmap too, so its right and bottom part were cut off.
 - **Dialog / state:** `app/dialogs/print.rs` (tool window), `app/printing.rs` (`PrintDialog`, `PrintJob`, answers). The
   printer, scaling and flags are kept in `Config` (`print_*`). Copies are expanded by `print::print_sequence`
   (not `dmCopies`, which not every driver honours). Win32 declarations (`gdi32`, `winspool`) have `// SAFETY:` comments.
