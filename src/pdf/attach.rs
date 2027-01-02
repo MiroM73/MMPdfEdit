@@ -85,6 +85,19 @@ pub struct Attachment {
     pub file: AttachedFile,
 }
 
+/// `COM1`, `LPT9` ...: the device name and one digit (Windows takes the raised ones too).
+fn numbered_device(stem: &str, device: &str) -> bool {
+    stem.split_at_checked(device.len())
+        .is_some_and(|(name, number)| {
+            let mut rest = number.chars();
+            name.eq_ignore_ascii_case(device)
+                && rest
+                    .next()
+                    .is_some_and(|c| c.is_ascii_digit() || "¹²³".contains(c))
+                && rest.next().is_none()
+        })
+}
+
 /// The name as a plain file name that is safe to write: no folders, no characters Windows treats
 /// specially (a colon would name a hidden stream), no device name, no dots or spaces at the end.
 pub fn safe_name(raw: &str) -> String {
@@ -106,10 +119,7 @@ pub fn safe_name(raw: &str) -> String {
     let device = ["CON", "PRN", "AUX", "NUL"]
         .iter()
         .any(|d| stem.eq_ignore_ascii_case(d))
-        || (stem.len() == 4
-            && (stem[..3.min(stem.len())].eq_ignore_ascii_case("COM")
-                || stem[..3.min(stem.len())].eq_ignore_ascii_case("LPT"))
-            && stem.ends_with(|c: char| c.is_ascii_digit()));
+        || ["COM", "LPT"].iter().any(|d| numbered_device(stem, d));
     let name: String = cleaned.chars().take(180).collect();
     if device { format!("_{name}") } else { name }
 }
@@ -296,6 +306,12 @@ mod tests {
             ("in\u{202e}fdp.exe", "infdp.exe"),
             ("a<b>|c?*\"d\u{7}", "abcd"),
             ("Zmluva č. 1.docx", "Zmluva č. 1.docx"),
+            ("abč.pdf", "abč.pdf"),
+            ("😀.pdf", "😀.pdf"),
+            ("com¹.txt", "_com¹.txt"),
+            ("com", "com"),
+            ("com12", "com12"),
+            ("coma", "coma"),
         ] {
             assert_eq!(safe_name(raw), safe, "{raw:?}");
         }
