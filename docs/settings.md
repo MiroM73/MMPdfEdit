@@ -7,6 +7,7 @@
 | `%APPDATA%\MMPdfEdit` | `data\` next to `mmpdfedit.exe` |
 
 The folder holds `config.json`, `session.json`, `places.json`, the recovery folder, the stamps, the
+saved handwritten signatures (`handwriting\`, not part of the settings export), the
 log folder, the single-instance lock and the user `lang\` folder. `Config::dir()` is the only place
 that decides (`src/config.rs`, a test checks that no other source file derives the per-user folder).
 

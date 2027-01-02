@@ -141,6 +141,7 @@ pub struct App {
     snapshot: snapshot::SnapshotState,
     loupe: loupe::LoupeState,
     stamps: stamps::StampState,
+    handwriting: dialogs::HandwritingDialog,
     /// The comment that was cut or copied (#101), or the form fields that were copied (#122).
     clip: clipboard::Kept,
     attaching: attach::AttachState,
@@ -422,6 +423,7 @@ impl App {
             snapshot: Default::default(),
             loupe: Default::default(),
             stamps: Default::default(),
+            handwriting: Default::default(),
             clip: clipboard::Kept::Nothing,
             attaching: Default::default(),
             importing: None,

@@ -250,3 +250,62 @@ fn a_copied_stamp_of_the_file_shares_its_appearance() {
         assert_eq!(names, ['r', 'g', 'b', 'w']);
     }
 }
+
+/// #259: a handwritten signature is an image stamp with its ink as the mask, printed, and the
+/// page shows around the ink: no white box.
+#[test]
+fn a_handwritten_signature_has_a_mask_is_printed_and_leaves_the_page_visible() {
+    use crate::handwriting::{self, strokes};
+    // A blue line across a green page.
+    let ink = strokes::rasterise(&[vec![(0.0, 0.0), (100.0, 40.0)]], 6.0).unwrap();
+    let image = Arc::new(ink.image(handwriting::colour(true)).unwrap());
+    let mut doc = document(1, 0);
+    for page in doc.get_pages().into_values() {
+        let content = doc.get_page_contents(page)[0];
+        let stream = doc
+            .get_object_mut(content)
+            .unwrap()
+            .as_stream_mut()
+            .unwrap();
+        stream.set_plain_content(b"0 0.8 0 rg 0 0 300 200 re f".to_vec());
+    }
+    let base = saved(doc);
+    let mut s = session(&base, None);
+    let (w, h) = handwriting::page_size(image.shown_size());
+    let area = rect(100.0, 80.0, 100.0 + w, 80.0 + h);
+    s.apply(None, Some(stamp(area, StampLook::Image(image))))
+        .unwrap();
+    let bytes = whole(&mut s);
+
+    let file = lopdf::Document::load_mem(&bytes).unwrap();
+    let dicts = || file.objects.values().filter_map(|o| o.as_dict().ok());
+    let annot = dicts()
+        .find(|d| d.get(b"Subtype").and_then(|s| s.as_name()).ok() == Some(b"Stamp"))
+        .expect("the stamp");
+    assert_eq!(annot.get(b"F").unwrap().as_i64().unwrap() & 4, 4, "Print");
+    assert!(
+        file.objects
+            .values()
+            .filter_map(|o| o.as_stream().ok())
+            .any(|s| s.dict.has(b"SMask")),
+        "the mask"
+    );
+
+    let Some(seen) = look(&bytes, None, 0) else {
+        return;
+    };
+    let pixels = Pixels::new(&seen.drawn, geometry(0).view_size().0);
+    let [r, g, b] = pixels.at((area.x0 + area.x1) / 2.0, (area.y0 + area.y1) / 2.0);
+    assert!(b > 120 && g < 100 && r < 100, "ink: {r} {g} {b}");
+    // The other two corners of the box are the page.
+    for (x, y) in [
+        (area.x1 - 3.0, area.y0 + 3.0),
+        (area.x0 + 3.0, area.y1 - 3.0),
+    ] {
+        let [r, g, b] = pixels.at(x, y);
+        assert!(
+            g > 150 && r < 80 && b < 80,
+            "the page at {x} {y}: {r} {g} {b}"
+        );
+    }
+}

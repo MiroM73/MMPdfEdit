@@ -66,7 +66,7 @@ english.AssocFailed=MM PdfEdit is installed, but it could not be registered for 
 english.PortableFolder=The folder %1 holds a portable copy of MM PdfEdit (portable.txt or data\config.json). Choose another folder: the setup does not install over a portable copy.
 english.Downgrade=Version %1 of MM PdfEdit is installed, which is newer than version %2 of this setup.%n%nInstall the older version anyway?
 english.DowngradeRefused=Nothing was changed: the newer version %1 stays installed.
-english.RemoveData=Remove your MM PdfEdit settings too?%n%nThis deletes %1 (settings, recent files, stamps, logs and unsaved documents kept for recovery) and the temporary copies of documents. Other copies of MM PdfEdit of your account that are not portable use the same settings.
+english.RemoveData=Remove your MM PdfEdit settings too?%n%nThis deletes %1 (settings, recent files, stamps, saved signatures, logs and unsaved documents kept for recovery) and the temporary copies of documents. Other copies of MM PdfEdit of your account that are not portable use the same settings.
 slovak.LangCode=sk
 slovak.Associate=Otvárať súbory .pdf programom MM PdfEdit
 slovak.FileTypes=Typy súborov:
@@ -74,7 +74,7 @@ slovak.AssocFailed=MM PdfEdit je nainštalovaný, ale nepodarilo sa ho zaregistr
 slovak.PortableFolder=V priečinku %1 je prenosná kópia MM PdfEdit (portable.txt alebo data\config.json). Vyber iný priečinok: inštalátor neinštaluje cez prenosnú kópiu.
 slovak.Downgrade=Nainštalovaná je verzia %1 programu MM PdfEdit, ktorá je novšia než verzia %2 tohto inštalátora.%n%nNainštalovať aj tak staršiu verziu?
 slovak.DowngradeRefused=Nič sa nezmenilo: zostáva nainštalovaná novšia verzia %1.
-slovak.RemoveData=Odstrániť aj tvoje nastavenia MM PdfEdit?%n%nZmaže sa %1 (nastavenia, nedávne súbory, pečiatky, záznamy a neuložené dokumenty odložené na obnovu) a dočasné kópie dokumentov. Rovnaké nastavenia používajú aj ostatné neprenosné kópie MM PdfEdit v tvojom účte.
+slovak.RemoveData=Odstrániť aj tvoje nastavenia MM PdfEdit?%n%nZmaže sa %1 (nastavenia, nedávne súbory, pečiatky, uložené podpisy, záznamy a neuložené dokumenty odložené na obnovu) a dočasné kópie dokumentov. Rovnaké nastavenia používajú aj ostatné neprenosné kópie MM PdfEdit v tvojom účte.
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

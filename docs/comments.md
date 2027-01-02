@@ -92,6 +92,32 @@ saving and opening the file again, keeps its look: it can be moved, resized and 
 see-through. The rotation (issue #132) is clockwise in degrees as the page is shown; the value in the bar is also used
 for the next stamps, a pasted picture starts upright. There are no handles for a stamp with the other tools.
 
+## Handwritten signature
+
+Comment → **Handwritten Signature…** (group *Stamps*) puts **a picture of your signature** on a page. It is not a
+digital signature with a certificate and proves nothing about the document; for that use
+[**Protect → Sign Document…**](signatures.md) (the window has a link to it).
+
+| To | do this |
+|----|---------|
+| draw one | **Draw…**, write in the white area with the mouse or a pen, **Save**. *Undo stroke*, *Clear* and the thickness of the line are above |
+| take one from a photo or scan | **From a picture…**, pick a PNG or JPEG; set the **Strength** until the preview shows the signature and nothing else, **Save** |
+| keep several | save each under its own name (the full one, initials); a name that exists gets a number |
+| place one | choose the colour, click the signature, then click the page; every further click places it again |
+| move, resize, turn, delete | as a stamp (see above), with the Stamp tool |
+| remove a saved one | **Delete** beside it, and confirm. What is already in documents stays |
+
+A placed signature is about 150 points wide (at most 60 high). It is an ordinary stamp annotation with a transparent
+background and the print flag, so other programs show and print it. The **colour** (black or blue) is for the
+signatures placed from then on; to change one that is on a page, delete it and place it again. The opacity of the
+Stamp bar does not apply.
+
+**Pictures:** sign on plain white paper and let the picture show only the paper: a table edge or lines printed on the
+paper count as ink. Uneven light is allowed for. A PNG that already has a transparent background is used as it is.
+
+Saved signatures are PNG files in the `handwriting` folder next to the settings. They are personal data: they are not
+part of the settings export and their names are not logged ([privacy](privacy.md)).
+
 ## Callout
 
 Comment → **Callout**, click the point the text speaks of and type. The box appears beside it with a

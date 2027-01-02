@@ -137,6 +137,8 @@ pub enum Action {
     CalibrateTool,
     Stamps,
     AddImage,
+    /// Comment → Handwritten Signature… (#259): a picture of one, not a digital signature.
+    Handwriting,
     Cut,
     Copy,
     Paste,

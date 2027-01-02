@@ -40,6 +40,7 @@ mod fileassoc;
 mod fillform;
 mod folderscan;
 mod fonts;
+mod handwriting;
 mod http;
 mod i18n;
 mod icon;

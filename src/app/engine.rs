@@ -142,6 +142,7 @@ impl App {
             Action::CalibrateTool => self.set_tool("calibrate"),
             Action::Stamps => self.open_stamps(),
             Action::AddImage => self.add_image(ctx),
+            Action::Handwriting => self.open_handwriting(ctx),
             Action::Cut => self.clip_cut(ctx),
             Action::Copy => self.clip_copy(ctx),
             Action::Paste => self.paste_clip(None),

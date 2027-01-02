@@ -69,27 +69,8 @@ impl EncodedImage {
             }
             return Ok(image.shrunk_jpeg(max_side).unwrap_or(image));
         }
-        let mut decoder = png::Decoder::new(Cursor::new(&bytes));
-        decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-        let mut reader = decoder.read_info().map_err(|_| PictureError::Unreadable)?;
-        let (width, height) = (reader.info().width, reader.info().height);
-        if u64::from(width) * u64::from(height) > MAX_PIXELS {
-            return Err(PictureError::TooBig);
-        }
-        let size = reader.output_buffer_size().ok_or(PictureError::TooBig)?;
-        let mut pixels = vec![0; size];
-        let frame = reader
-            .next_frame(&mut pixels)
-            .map_err(|_| PictureError::Unreadable)?;
-        pixels.truncate(frame.buffer_size());
-        let channels = match frame.color_type {
-            png::ColorType::Grayscale => 1,
-            png::ColorType::GrayscaleAlpha => 2,
-            png::ColorType::Rgb => 3,
-            png::ColorType::Rgba => 4,
-            png::ColorType::Indexed => return Err(PictureError::Unreadable),
-        };
-        Self::from_pixels(width, height, channels, pixels, max_side)
+        let png = decode_png(&bytes, MAX_PIXELS)?;
+        Self::from_pixels(png.width, png.height, png.channels, png.pixels, max_side)
     }
 
     /// Pixels of 1 (grey), 2 (grey, alpha), 3 (RGB) or 4 (RGBA, alpha not multiplied in) bytes.
@@ -186,28 +167,17 @@ impl EncodedImage {
 
     /// A JPEG picture decoded, made smaller and encoded again; `None` when that does not work.
     fn shrunk_jpeg(&self, max_side: u32) -> Option<Self> {
-        use zune_jpeg::zune_core::{
-            bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions,
-        };
-        if u64::from(self.width) * u64::from(self.height) > MAX_PIXELS {
-            return None;
-        }
-        let (space, channels, color) = if self.grey {
-            (ColorSpace::Luma, 1, jpeg_encoder::ColorType::Luma)
+        let Decoded {
+            width,
+            height,
+            channels,
+            pixels,
+        } = self.jpeg_pixels(MAX_PIXELS).ok()?;
+        let color = if self.grey {
+            jpeg_encoder::ColorType::Luma
         } else {
-            (ColorSpace::RGB, 3, jpeg_encoder::ColorType::Rgb)
+            jpeg_encoder::ColorType::Rgb
         };
-        let options = DecoderOptions::default().jpeg_set_out_colorspace(space);
-        let mut decoder =
-            zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(self.data.as_slice()), options);
-        let pixels = decoder.decode().ok()?;
-        let info = decoder.info()?;
-        let (width, height) = (u32::from(info.width), u32::from(info.height));
-        if (width, height) != (self.width, self.height)
-            || pixels.len() as u64 != u64::from(width) * u64::from(height) * channels as u64
-        {
-            return None;
-        }
         let (width, height, pixels) = shrunk(width, height, channels, pixels, max_side);
         let mut data = Vec::new();
         jpeg_encoder::Encoder::new(&mut data, SHRUNK_JPEG_QUALITY)
@@ -227,6 +197,42 @@ impl EncodedImage {
             jpeg: true,
             data,
             mask: None,
+        })
+    }
+
+    /// The pixels of a JPEG picture as stored (not turned by its orientation).
+    fn jpeg_pixels(&self, max_pixels: u64) -> Result<Decoded, PictureError> {
+        use zune_jpeg::zune_core::{
+            bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions,
+        };
+        if u64::from(self.width) * u64::from(self.height) > max_pixels {
+            return Err(PictureError::TooBig);
+        }
+        let (space, channels) = if self.grey {
+            (ColorSpace::Luma, 1)
+        } else {
+            (ColorSpace::RGB, 3)
+        };
+        // The size the header says.
+        let options = DecoderOptions::default()
+            .jpeg_set_out_colorspace(space)
+            .set_max_width(self.width as usize)
+            .set_max_height(self.height as usize);
+        let mut decoder =
+            zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(self.data.as_slice()), options);
+        let pixels = decoder.decode().map_err(|_| PictureError::Unreadable)?;
+        let info = decoder.info().ok_or(PictureError::Unreadable)?;
+        let (width, height) = (u32::from(info.width), u32::from(info.height));
+        if (width, height) != (self.width, self.height)
+            || pixels.len() as u64 != u64::from(width) * u64::from(height) * channels as u64
+        {
+            return Err(PictureError::Unreadable);
+        }
+        Ok(Decoded {
+            width,
+            height,
+            channels,
+            pixels,
         })
     }
 
@@ -261,6 +267,105 @@ impl EncodedImage {
             dict.set("SMask", Object::Reference(id));
         }
         doc.add_object(stream(dict, &self.data))
+    }
+}
+
+/// The pixels of a picture: 1 (grey), 2 (grey, alpha), 3 (RGB) or 4 (RGBA) bytes each.
+pub(crate) struct Decoded {
+    pub width: u32,
+    pub height: u32,
+    pub channels: usize,
+    pub pixels: Vec<u8>,
+}
+
+/// The pixels of a PNG or JPEG file, upright (the EXIF orientation applied) and with no side
+/// longer than `max_side`. A picture of more than `max_pixels` is refused before it is decoded.
+pub(crate) fn decode(
+    bytes: Vec<u8>,
+    max_pixels: u64,
+    max_side: u32,
+) -> Result<Decoded, PictureError> {
+    let max_pixels = max_pixels.min(MAX_PIXELS);
+    let (raw, orientation) = if bytes.starts_with(&[0xFF, 0xD8]) {
+        let jpeg = EncodedImage::jpeg(bytes)?;
+        (jpeg.jpeg_pixels(max_pixels)?, jpeg.orientation)
+    } else {
+        (decode_png(&bytes, max_pixels)?, 1)
+    };
+    let (width, height, pixels) = shrunk(raw.width, raw.height, raw.channels, raw.pixels, max_side);
+    Ok(upright(
+        Decoded {
+            width,
+            height,
+            channels: raw.channels,
+            pixels,
+        },
+        orientation,
+    ))
+}
+
+/// A PNG file as stored, 8 bits a channel and no palette.
+fn decode_png(bytes: &[u8], max_pixels: u64) -> Result<Decoded, PictureError> {
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
+    let mut reader = decoder.read_info().map_err(|_| PictureError::Unreadable)?;
+    let (width, height) = (reader.info().width, reader.info().height);
+    if u64::from(width) * u64::from(height) > max_pixels {
+        return Err(PictureError::TooBig);
+    }
+    let size = reader.output_buffer_size().ok_or(PictureError::TooBig)?;
+    let mut pixels = vec![0; size];
+    let frame = reader
+        .next_frame(&mut pixels)
+        .map_err(|_| PictureError::Unreadable)?;
+    pixels.truncate(frame.buffer_size());
+    let channels = match frame.color_type {
+        png::ColorType::Grayscale => 1,
+        png::ColorType::GrayscaleAlpha => 2,
+        png::ColorType::Rgb => 3,
+        png::ColorType::Rgba => 4,
+        png::ColorType::Indexed => return Err(PictureError::Unreadable),
+    };
+    if pixels.len() as u64 != u64::from(width) * u64::from(height) * channels as u64 {
+        return Err(PictureError::Unreadable);
+    }
+    Ok(Decoded {
+        width,
+        height,
+        channels,
+        pixels,
+    })
+}
+
+/// Stored pixels turned as their EXIF orientation says they are shown.
+fn upright(stored: Decoded, orientation: u8) -> Decoded {
+    if !(2..=8).contains(&orientation) {
+        return stored;
+    }
+    let (w, h) = (stored.width as usize, stored.height as usize);
+    let (width, height) = if orientation >= 5 { (h, w) } else { (w, h) };
+    let mut pixels = Vec::with_capacity(stored.pixels.len());
+    for y in 0..height {
+        for x in 0..width {
+            // The stored pixel that is shown at (x, y).
+            let (column, row) = match orientation {
+                2 => (w - 1 - x, y),
+                3 => (w - 1 - x, h - 1 - y),
+                4 => (x, h - 1 - y),
+                5 => (y, x),
+                6 => (y, h - 1 - x),
+                7 => (w - 1 - y, h - 1 - x),
+                _ => (w - 1 - y, x),
+            };
+            let at = (row * w + column) * stored.channels;
+            pixels.extend_from_slice(&stored.pixels[at..at + stored.channels]);
+        }
+    }
+    Decoded {
+        width: width as u32,
+        height: height as u32,
+        channels: stored.channels,
+        pixels,
     }
 }
 
@@ -323,7 +428,7 @@ fn exif_orientation(body: &[u8]) -> Option<u8> {
 
 /// The picture with no side longer than `max_side`: each new pixel is the mean of those it
 /// stands for (transparent ones do not count for the colour).
-fn shrunk(
+pub(crate) fn shrunk(
     width: u32,
     height: u32,
     channels: usize,
@@ -506,6 +611,44 @@ mod tests {
         let id = image.add_to(&mut doc);
         let dict = &doc.get_object(id).unwrap().as_stream().unwrap().dict;
         assert!(dict.has(b"SMask"));
+    }
+
+    #[test]
+    fn decoded_pixels_are_turned_as_the_orientation_says() {
+        // A 2 x 1 picture "ab" with every EXIF orientation.
+        let turned = |orientation| {
+            let stored = Decoded {
+                width: 2,
+                height: 1,
+                channels: 1,
+                pixels: vec![1, 2],
+            };
+            let shown = upright(stored, orientation);
+            (shown.width, shown.height, shown.pixels)
+        };
+        assert_eq!(turned(1), (2, 1, vec![1, 2]));
+        assert_eq!(turned(2), (2, 1, vec![2, 1]));
+        assert_eq!(turned(3), (2, 1, vec![2, 1]));
+        assert_eq!(turned(4), (2, 1, vec![1, 2]));
+        assert_eq!(turned(5), (1, 2, vec![1, 2]));
+        assert_eq!(turned(6), (1, 2, vec![1, 2]));
+        assert_eq!(turned(7), (1, 2, vec![2, 1]));
+        assert_eq!(turned(8), (1, 2, vec![2, 1]));
+    }
+
+    #[test]
+    fn a_decoded_jpeg_is_upright_and_a_picture_over_the_limit_is_refused() {
+        let decoded = decode(real_jpeg(60, 30, false, Some(6)), MAX_PIXELS, 20).unwrap();
+        assert_eq!(
+            (decoded.width, decoded.height, decoded.channels),
+            (10, 20, 3)
+        );
+        let small = png(3, 3, png::ColorType::Grayscale, &[0; 9]);
+        assert!(matches!(decode(small, 8, 0), Err(PictureError::TooBig)));
+        assert!(matches!(
+            decode(real_jpeg(60, 30, false, None), 100, 0),
+            Err(PictureError::TooBig)
+        ));
     }
 
     #[test]

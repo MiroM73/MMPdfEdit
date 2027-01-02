@@ -196,6 +196,7 @@ pub fn sanitize(c: &mut Config) {
     fin(&mut c.side_pane_width, d.side_pane_width, 100.0, 2000.0);
     fin(&mut c.stamp_opacity, d.stamp_opacity, 0.0, 1.0);
     fin(&mut c.stamp_angle, d.stamp_angle, -360.0, 360.0);
+    fin(&mut c.handwriting_width, d.handwriting_width, 1.0, 8.0);
     fin(&mut c.create_pdf_margin, d.create_pdf_margin, 0.0, 200.0);
     fin(&mut c.scan_custom_w, d.scan_custom_w, 1.0, 5000.0);
     fin(&mut c.scan_custom_h, d.scan_custom_h, 1.0, 5000.0);
@@ -220,8 +221,13 @@ pub fn sanitize(c: &mut Config) {
 
 /// Writes `text` through a temporary file next to `path`, so a half-written file never appears.
 pub fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    write_atomic_bytes(path, text.as_bytes())
+}
+
+/// [`write_atomic`] for a file that is not text.
+pub fn write_atomic_bytes(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    std::fs::write(&tmp, text)?;
+    std::fs::write(&tmp, bytes)?;
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);

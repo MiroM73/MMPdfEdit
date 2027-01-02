@@ -55,6 +55,7 @@ In the settings folder `%APPDATA%\MMPdfEdit`, or `data\` next to the program in 
 | `recovery\` | **content of your documents**: changes not saved yet, not encrypted | removed after saving, copies left by a crash after 30 days; *Preferences → Documents → Unsaved changes* turns it off ([details](saving.md#recovery-after-a-crash-or-a-shutdown)) |
 | `log\` | start, versions, errors, sizes of documents; no texts and no folders, file names only when you allow it ([details](diagnostics.md)) | delete the folder |
 | `stamps\` | pictures you added as stamps | delete them |
+| `handwriting\` | **your handwritten signatures** (pictures, not encrypted), named as you called them. Not part of *Export settings*; neither names nor paths are written to the log or `config.json` | *Comment → Handwritten Signature… → Delete*, or delete the folder |
 
 In `%TEMP%\MMPdfEdit`:
 

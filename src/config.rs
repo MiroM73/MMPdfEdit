@@ -334,6 +334,13 @@ pub struct Config {
     /// A PNG or a pasted picture with a longer side (pixels) is made smaller before it is put
     /// into a document; 0 = never. A JPEG goes in as it is.
     pub stamp_max_px: u32,
+    /// The window of the handwritten signatures (#259). Only these settings are kept about them:
+    /// the signatures themselves are files, never part of the settings.
+    pub handwriting_window: ToolWindowState,
+    /// Signatures are placed in blue ink instead of black.
+    pub handwriting_blue: bool,
+    /// The thickness of the drawn line, in points of the drawing area.
+    pub handwriting_width: f32,
     pub print_window: ToolWindowState,
     pub insert_window: ToolWindowState,
     pub split_window: ToolWindowState,
@@ -566,6 +573,9 @@ impl Default for Config {
             stamp_opacity: 1.0,
             stamp_angle: 0.0,
             stamp_max_px: 2000,
+            handwriting_window: ToolWindowState::default(),
+            handwriting_blue: false,
+            handwriting_width: 3.0,
             print_window: ToolWindowState::default(),
             insert_window: ToolWindowState::default(),
             split_window: ToolWindowState::default(),

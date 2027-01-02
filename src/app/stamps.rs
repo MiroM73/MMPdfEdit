@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, channel};
 
 use crate::app::*;
 use crate::config::Config;
+use crate::handwriting::{self, Ink};
 use crate::pdf::picture::{EncodedImage, PictureError};
 use crate::pdf::stamp::{StampLook, normalised, picture_size, same_angle, text_layout};
 use crate::tools::stamps::StampChoice;
@@ -31,6 +32,14 @@ enum Chosen {
     Text(usize),
     Picture {
         name: String,
+        image: Arc<EncodedImage>,
+    },
+    /// A saved handwritten signature (#259): placed like a picture, never see-through. `image`
+    /// is `ink` in the colour chosen.
+    Signature {
+        name: String,
+        path: PathBuf,
+        ink: Arc<Ink>,
         image: Arc<EncodedImage>,
     },
 }
@@ -63,6 +72,44 @@ impl Default for StampState {
             reading: None,
             library: Vec::new(),
             angle_edit: None,
+        }
+    }
+}
+
+impl StampState {
+    /// The next clicks of the Stamp tool place this signature.
+    pub(in crate::app) fn choose_signature(
+        &mut self,
+        name: String,
+        path: PathBuf,
+        ink: Arc<Ink>,
+        blue: bool,
+    ) -> Result<(), PictureError> {
+        let image = Arc::new(ink.image(handwriting::colour(blue))?);
+        // A picture still being read must not take its place.
+        self.reading = None;
+        self.chosen = Some(Chosen::Signature {
+            name,
+            path,
+            ink,
+            image,
+        });
+        Ok(())
+    }
+
+    /// The colour was changed: it holds for the chosen signature from now on.
+    pub(in crate::app) fn recolour_signature(&mut self, blue: bool) {
+        if let Some(Chosen::Signature { ink, image, .. }) = &mut self.chosen
+            && let Ok(made) = ink.image(handwriting::colour(blue))
+        {
+            *image = Arc::new(made);
+        }
+    }
+
+    /// The signature of this file was deleted.
+    pub(in crate::app) fn forget_signature(&mut self, deleted: &Path) {
+        if matches!(&self.chosen, Some(Chosen::Signature { path, .. }) if path == deleted) {
+            self.chosen = None;
         }
     }
 }
@@ -168,6 +215,13 @@ impl App {
                 look: StampLook::Image(image.clone()),
                 natural: picture_size(image.shown_size()),
                 opacity,
+                angle,
+            }),
+            // Whatever the bar says about opacity.
+            Chosen::Signature { image, .. } => Some(StampChoice {
+                look: StampLook::Image(image.clone()),
+                natural: handwriting::page_size(image.shown_size()),
+                opacity: 1.0,
                 angle,
             }),
             Chosen::Text(index) => {
@@ -288,16 +342,24 @@ impl App {
                 self.open_stamps();
             }
             ui.separator();
-            ui.label(t!("stamp.opacity"));
+            let signature = matches!(self.stamps.chosen, Some(Chosen::Signature { .. }));
+            ui.add_enabled_ui(!signature, |ui| ui.label(t!("stamp.opacity")));
             let percent = |v: f32| format!("{} %", (v * 100.0).round());
-            egui::ComboBox::from_id_salt("stamp.opacity")
-                .selected_text(percent(self.cfg.stamp_opacity))
-                .width(uizoom::px(ui.ctx(), 70.0))
-                .show_ui(ui, |ui| {
-                    for v in OPACITIES {
-                        ui.selectable_value(&mut self.cfg.stamp_opacity, v, percent(v));
-                    }
-                });
+            ui.add_enabled_ui(!signature, |ui| {
+                let shown = if signature {
+                    1.0
+                } else {
+                    self.cfg.stamp_opacity
+                };
+                egui::ComboBox::from_id_salt("stamp.opacity")
+                    .selected_text(percent(shown))
+                    .width(uizoom::px(ui.ctx(), 70.0))
+                    .show_ui(ui, |ui| {
+                        for v in OPACITIES {
+                            ui.selectable_value(&mut self.cfg.stamp_opacity, v, percent(v));
+                        }
+                    });
+            });
             ui.separator();
             self.angle_controls(ui);
             ui.separator();
@@ -306,7 +368,9 @@ impl App {
             let name = match &self.stamps.chosen {
                 _ if self.stamps.reading.is_some() => None,
                 Some(Chosen::Text(i)) => BUILT_IN.get(*i).map(|(key, _)| crate::i18n::tr(key)),
-                Some(Chosen::Picture { name, .. }) => Some(name.clone()),
+                Some(Chosen::Picture { name, .. } | Chosen::Signature { name, .. }) => {
+                    Some(name.clone())
+                }
                 None => None,
             };
             ui.weak(match name {

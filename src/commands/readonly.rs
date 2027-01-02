@@ -34,6 +34,7 @@ impl Action {
             | Action::CalibrateTool
             | Action::Stamps
             | Action::AddImage
+            | Action::Handwriting
             | Action::Cut
             | Action::Paste
             | Action::Delete

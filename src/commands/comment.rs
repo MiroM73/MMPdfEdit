@@ -235,6 +235,17 @@ pub(super) const COMMENT: &[Command] = &[
         Action::AddImage,
     ),
     cmd(
+        "comment.handwriting",
+        "comment.handwriting",
+        "handwriting",
+        Tab::Comment,
+        "group.stamps",
+        None,
+        has_document,
+        None,
+        Action::Handwriting,
+    ),
+    cmd(
         "comments.import",
         "comments.import",
         "import_comments",

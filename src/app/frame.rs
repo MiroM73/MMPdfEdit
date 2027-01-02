@@ -45,6 +45,7 @@ const DIALOGS: &[Dialog] = &[
     staying(|a| &mut a.shortcuts_win, App::shortcuts_window),
     staying(|a| &mut a.loupe.win, App::loupe_window),
     staying(|a| &mut a.stamps.window, App::stamp_frame),
+    staying(|a| &mut a.handwriting.window, App::handwriting_frame),
     staying(|a| &mut a.preferences, App::preferences_window),
     dialog(|a| &mut a.print_win, App::print_window),
     dialog(|a| &mut a.insert_win, App::insert_window),

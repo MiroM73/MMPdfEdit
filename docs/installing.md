@@ -43,5 +43,5 @@ and desktop icons, and the registration for `.pdf` files when it belongs to this
 own in the program folder stay.
 
 It asks whether to remove your settings too (`%APPDATA%\MMPdfEdit`: settings, recent files, stamps,
-logs, documents kept for recovery) and the temporary copies in `%TEMP%\MMPdfEdit`. The default is
+saved signatures, logs, documents kept for recovery) and the temporary copies in `%TEMP%\MMPdfEdit`. The default is
 **No**; a silent uninstall keeps them.
