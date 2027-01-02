@@ -20,6 +20,8 @@ mod close_tests;
 mod delete_pages_tests;
 #[path = "windows_dialog_tests.rs"]
 mod dialog_tests;
+#[path = "print_preview_tests.rs"]
+mod print_preview_tests;
 #[path = "windows_session_tests.rs"]
 mod session_tests;
 

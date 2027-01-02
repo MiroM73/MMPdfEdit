@@ -12,8 +12,8 @@ use lopdf::{Document, Object, dictionary};
 use crate::pdf::appearance::{Font, FontUse, number};
 use crate::pdf::xfdf::{self, Entry, Labels};
 
-/// A4 in points.
-const PAGE: (f32, f32) = (595.28, 841.89);
+/// A4 in points, every page of a summary.
+pub(crate) const PAGE: (f32, f32) = (595.28, 841.89);
 /// About 20 mm.
 const MARGIN: f32 = 56.7;
 const TITLE_SIZE: f32 = 16.0;

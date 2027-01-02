@@ -210,6 +210,12 @@ pub struct InMemory {
 }
 
 impl InMemory {
+    /// A file the engine was never asked to open.
+    #[cfg(test)]
+    pub fn pretend(engine: Engine, doc: DocId, pages: usize) -> Self {
+        Self { engine, doc, pages }
+    }
+
     /// The id the engine knows the file by (for a print job, #136).
     pub fn id(&self) -> DocId {
         self.doc

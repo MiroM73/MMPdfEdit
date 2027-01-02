@@ -5,6 +5,7 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 
+use crate::app::dialogs::print::Preview;
 use crate::app::*;
 use crate::pdf::PrintId;
 use crate::pdf::inmemory::InMemory;
@@ -25,8 +26,8 @@ pub(in crate::app) struct PrintDialog {
     pub range: RangeKind,
     pub range_text: String,
     pub copies: u32,
-    /// Why the last click on Print did nothing.
-    pub error: Option<String>,
+    /// The chosen pages and their preview (#254).
+    pub preview: Preview,
     /// The property box of the driver is open on a thread of its own (it blocks its thread, and
     /// the window must keep painting): the printer it was opened for and the answer to wait for.
     pub properties: Option<(String, std::sync::mpsc::Receiver<Option<Vec<u8>>>)>,
@@ -152,6 +153,11 @@ impl PrintJob {
         self.doc
     }
 
+    #[cfg(test)]
+    pub fn pages(&self) -> &[usize] {
+        &self.order.0
+    }
+
     /// The pages to print, without the blank sides.
     fn total(&self) -> usize {
         self.order.0.len() * self.order.1.max(1) as usize
@@ -191,6 +197,8 @@ impl App {
     /// Opens the window for the active document, or for `summary`. What an earlier summary held
     /// is closed.
     fn show_print_dialog(&mut self, summary: Option<SummaryDoc>) {
+        // Nothing is asked of a file that is about to be closed.
+        self.print_dlg.preview.view.release();
         self.print_summary = summary;
         let printers = winprint::list_printers();
         let wanted = [

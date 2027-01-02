@@ -114,6 +114,13 @@ impl PagePreview {
         }
     }
 
+    /// The next list starts at its first page.
+    pub fn rewind(&mut self) {
+        (self.at, self.page) = (0, None);
+        // Also the same list as before is then taken anew.
+        self.pages.clear();
+    }
+
     /// One page back or forth; the ends are not wrapped.
     fn step(&mut self, forward: bool) {
         let to = if forward {
@@ -341,8 +348,11 @@ fn arrow(ui: &mut egui::Ui, icon: &str, key: &str, enabled: bool) -> bool {
 impl App {
     /// Every page preview of the program: they get their answers before the documents do, and are
     /// told when pages change.
-    pub(in crate::app) fn page_previews(&mut self) -> [&mut PagePreview; 1] {
-        [&mut self.delete_dlg.preview]
+    pub(in crate::app) fn page_previews(&mut self) -> [&mut PagePreview; 2] {
+        [
+            &mut self.delete_dlg.preview,
+            &mut self.print_dlg.preview.view,
+        ]
     }
 }
 

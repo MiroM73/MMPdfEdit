@@ -1,14 +1,22 @@
 //! The Print window (Home -> Print, Ctrl+P): printer with its driver properties, page range,
-//! copies, sides, colour, scaling and annotations. A tool window (`native_window.rs`); the job itself is
-//! `app/printing.rs`.
+//! copies, sides, colour, scaling and annotations, beside a preview of the chosen pages (`preview.rs`).
+//! A tool window (`native_window.rs`); the job itself is `app/printing.rs`.
 
 mod device;
+mod preview;
 
 use crate::app::native_window::{ToolSpec, ToolWindow};
 use crate::app::printing::{Device, PrintDialog};
 use crate::app::*;
 use crate::pdf::winprint;
-use crate::print::{RangeError, RangeKind, Scaling, devmode, parse_range};
+use crate::print::{RangeError, RangeKind, Scaling, devmode};
+use preview::Paper;
+pub(in crate::app) use preview::Preview;
+
+/// The width of the column of the settings; the preview takes the rest.
+const SETTINGS: f32 = 430.0;
+const DEFAULT_SIZE: [f32; 2] = [860.0, 520.0];
+const MIN_SIZE: [f32; 2] = [720.0, 440.0];
 
 /// What the buttons of the window asked for.
 enum Request {
@@ -16,8 +24,35 @@ enum Request {
     Close,
 }
 
+/// The settings of the window that are kept in the configuration.
+#[derive(Clone, Copy, PartialEq)]
+struct Options {
+    scaling: Scaling,
+    annotations: bool,
+    auto_rotate: bool,
+    collate: bool,
+}
+
+/// What the window shows of the document it prints.
+struct Shown<'a> {
+    count: usize,
+    /// `None` for the comment summary (#136), which has no current page.
+    current: Option<usize>,
+    /// The name of the document the summary is about.
+    summary: Option<&'a str>,
+    /// `None`: nothing to preview.
+    paper: Option<Paper<'a>>,
+    /// Why Print cannot work at all.
+    blocked: Option<String>,
+}
+
 impl App {
     pub(in crate::app) fn print_window(&mut self, ctx: &egui::Context) {
+        if !self.print_win.is_open() {
+            // Also closed by Esc, its cross or with its main window.
+            self.end_print_dialog();
+            return;
+        }
         let native = self.cfg.separate_windows && !ctx.embed_viewports();
         let spec = ToolSpec {
             title: if self.print_summary.is_some() {
@@ -25,89 +60,93 @@ impl App {
             } else {
                 t!("print.title")
             },
-            default_size: [520.0, 460.0],
-            min_size: [440.0, 400.0],
+            default_size: DEFAULT_SIZE,
+            min_size: MIN_SIZE,
             on_top: false,
         };
-        // The comment summary is a file of its own (#136): its pages, not those of the tab.
-        let summary = self
-            .print_summary
-            .as_ref()
-            .map(|s| (s.file.pages, s.name.clone()));
-        let (page_count, current) = match &summary {
-            Some((pages, _)) => (*pages, 0),
-            None => self
-                .doc()
-                .map_or((0, 0), |d| (d.pages.len(), d.view.current)),
-        };
+        let moved = self.other_document(&self.print_win);
         let mut window = std::mem::replace(&mut self.print_win, ToolWindow::new("print"));
         let mut state = std::mem::take(&mut self.cfg.print_window);
         let before = state.clone();
         let mut dlg = std::mem::take(&mut self.print_dlg);
-        let cfg_before = (
-            self.cfg.print_scaling,
-            self.cfg.print_annotations,
-            self.cfg.print_auto_rotate,
-            self.cfg.print_collate,
-        );
-        let mut request = None;
-        let cfg = &mut self.cfg;
-        window.show(ctx, native, &spec, &mut state, |ui| {
-            request = print_ui(ui, &mut dlg, cfg, page_count, current, summary.as_ref());
-        });
-        self.print_win = window;
-        // Closed without printing (Cancel, Esc or the cross): the summary is not needed any more.
-        // A running job keeps it until it ends.
-        if !self.print_win.is_open() {
-            dlg.device = Device::default();
-            if self.print_job.is_none() {
-                self.print_summary = None;
+        let options_before = Options {
+            scaling: self.cfg.print_scaling,
+            annotations: self.cfg.print_annotations,
+            auto_rotate: self.cfg.print_auto_rotate,
+            collate: self.cfg.print_collate,
+        };
+        let mut options = options_before;
+        // The comment summary is a file of its own (#136): its pages, not those of the tab.
+        let shown = match &self.print_summary {
+            Some(s) => Shown {
+                count: s.file.pages,
+                current: None,
+                summary: Some(&s.name),
+                paper: Some(Paper::Summary(s.file.id())),
+                blocked: moved,
+            },
+            None => {
+                let doc = self.doc();
+                Shown {
+                    count: doc.map_or(0, |d| d.pages.len()),
+                    current: Some(doc.map_or(0, |d| d.view.current)),
+                    summary: None,
+                    paper: doc.filter(|_| moved.is_none()).map(Paper::Doc),
+                    blocked: moved,
+                }
             }
+        };
+        if shown.paper.is_none() {
+            dlg.preview.view.release();
         }
+        let mut request = None;
+        window.show(ctx, native, &spec, &mut state, |ui| {
+            request = print_ui(ui, &mut dlg, &mut options, &shown);
+        });
+        dlg.preview.view.ask(|spec| self.pdf.thumbnail(spec));
+        let (count, current, blocked) = (shown.count, shown.current, shown.blocked.is_some());
+        self.print_win = window;
         if state != before {
             self.cfg_dirty = true;
         }
         self.cfg.print_window = state;
-        let cfg_after = (
-            self.cfg.print_scaling,
-            self.cfg.print_annotations,
-            self.cfg.print_auto_rotate,
-            self.cfg.print_collate,
-        );
-        self.cfg_dirty |= cfg_before != cfg_after;
+        if options != options_before {
+            self.cfg.print_scaling = options.scaling;
+            self.cfg.print_annotations = options.annotations;
+            self.cfg.print_auto_rotate = options.auto_rotate;
+            self.cfg.print_collate = options.collate;
+            self.cfg_dirty = true;
+        }
         match request {
-            Some(Request::Print) if self.other_document(&self.print_win).is_some() => {
-                dlg.error = self.other_document(&self.print_win);
-            }
-            Some(Request::Print) => {
-                let pages = match dlg.range {
-                    RangeKind::All => Ok((0..page_count).collect()),
-                    // The summary has no current page: the choice is not offered.
-                    RangeKind::Current if summary.is_none() => Ok(vec![current]),
-                    RangeKind::Current => Ok((0..page_count).collect()),
-                    RangeKind::Custom => parse_range(&dlg.range_text, page_count),
-                };
-                match pages {
-                    Ok(pages) => {
-                        dlg.device = Device::default();
-                        self.print_dlg = dlg;
-                        self.start_print(&pages);
-                        self.print_win.close();
-                        return;
-                    }
-                    Err(e) => dlg.error = Some(range_error(&e)),
+            // Why not is already said in the window.
+            Some(Request::Print) if !blocked => {
+                let range = (dlg.range, dlg.range_text.as_str());
+                if let Ok(pages) = dlg.preview.pages(range, count, current) {
+                    let pages = pages.to_vec();
+                    self.print_dlg = dlg;
+                    self.start_print(&pages);
+                    self.print_win.close();
+                    self.end_print_dialog();
+                    return;
                 }
             }
-            Some(Request::Close) => {
-                dlg.device = Device::default();
-                self.print_win.close();
-                if self.print_job.is_none() {
-                    self.print_summary = None;
-                }
-            }
-            None => {}
+            Some(Request::Close) => self.print_win.close(),
+            _ => {}
         }
         self.print_dlg = dlg;
+        if !self.print_win.is_open() {
+            self.end_print_dialog();
+        }
+    }
+
+    /// What the closed window leaves: no process asks the driver, no picture is asked for, and the
+    /// summary is closed unless a running job prints it.
+    fn end_print_dialog(&mut self) {
+        self.print_dlg.device = Device::default();
+        self.print_dlg.preview.view.release();
+        if self.print_job.is_none() {
+            self.print_summary = None;
+        }
     }
 }
 
@@ -149,13 +188,40 @@ fn open_properties(
 fn print_ui(
     ui: &mut egui::Ui,
     dlg: &mut PrintDialog,
-    cfg: &mut Config,
-    page_count: usize,
-    current: usize,
-    summary: Option<&(usize, String)>,
+    options: &mut Options,
+    shown: &Shown,
 ) -> Option<Request> {
     let mut request = None;
-    if let Some((_, name)) = summary {
+    // The settings first: what is typed in this frame is previewed in it.
+    egui::Panel::left("print_settings")
+        .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+            right: 8,
+            ..Default::default()
+        }))
+        .resizable(false)
+        .exact_size(uizoom::px(ui.ctx(), SETTINGS))
+        .show(ui, |ui| request = settings_ui(ui, dlg, options, shown));
+    egui::CentralPanel::default()
+        .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+            left: 8,
+            ..Default::default()
+        }))
+        .show(ui, |ui| {
+            if let Some(paper) = &shown.paper {
+                dlg.preview.ui(ui, paper);
+            }
+        });
+    request
+}
+
+fn settings_ui(
+    ui: &mut egui::Ui,
+    dlg: &mut PrintDialog,
+    options: &mut Options,
+    shown: &Shown,
+) -> Option<Request> {
+    let mut request = None;
+    if let Some(name) = shown.summary {
         ui.label(t!("print.summary.about", name = name));
         ui.add_space(6.0);
     }
@@ -165,26 +231,31 @@ fn print_ui(
         .show(ui, |ui| {
             ui.label(t!("print.printer"));
             ui.horizontal(|ui| {
-                let none = t!("print.no_printer");
                 let shown = if dlg.printer.is_empty() {
-                    none.as_str()
+                    t!("print.no_printer")
                 } else {
-                    dlg.printer.as_str()
+                    dlg.printer.clone()
                 };
-                egui::ComboBox::from_id_salt("print_printer")
-                    .selected_text(shown)
-                    .width(uizoom::px(ui.ctx(), 250.0))
-                    .show_ui(ui, |ui| {
-                        for p in dlg.printers.clone() {
-                            if ui
-                                .selectable_value(&mut dlg.printer, p.clone(), &p)
-                                .changed()
-                            {
-                                // The settings of the property box belong to one printer.
-                                dlg.devmode.clear();
+                // Bounded, so a long name is cut and the button stays in the column.
+                let width = uizoom::px(ui.ctx(), 220.0);
+                ui.scope(|ui| {
+                    ui.set_max_width(width);
+                    egui::ComboBox::from_id_salt("print_printer")
+                        .selected_text(shown)
+                        .width(width)
+                        .truncate()
+                        .show_ui(ui, |ui| {
+                            for p in dlg.printers.clone() {
+                                if ui
+                                    .selectable_value(&mut dlg.printer, p.clone(), &p)
+                                    .changed()
+                                {
+                                    // The settings of the property box belong to one printer.
+                                    dlg.devmode.clear();
+                                }
                             }
-                        }
-                    });
+                        });
+                });
                 // The answer of the box, if it was closed meanwhile.
                 if let Some((printer, rx)) = &dlg.properties {
                     match rx.try_recv() {
@@ -214,9 +285,9 @@ fn print_ui(
                 ui.radio_value(
                     &mut dlg.range,
                     RangeKind::All,
-                    t!("print.range.all", count = page_count),
+                    t!("print.range.all", count = shown.count),
                 );
-                if summary.is_none() {
+                if let Some(current) = shown.current {
                     ui.radio_value(
                         &mut dlg.range,
                         RangeKind::Current,
@@ -242,7 +313,7 @@ fn print_ui(
                 ui.add(egui::DragValue::new(&mut dlg.copies).range(1..=999));
                 ui.add_enabled(
                     dlg.copies > 1,
-                    egui::Checkbox::new(&mut cfg.print_collate, t!("print.collate")),
+                    egui::Checkbox::new(&mut options.collate, t!("print.collate")),
                 );
             });
             ui.end_row();
@@ -251,26 +322,30 @@ fn print_ui(
 
             ui.label(t!("print.scaling"));
             egui::ComboBox::from_id_salt("print_scaling")
-                .selected_text(t!(cfg.print_scaling.label()))
+                .selected_text(t!(options.scaling.label()))
                 .show_ui(ui, |ui| {
                     for s in Scaling::ALL {
-                        ui.selectable_value(&mut cfg.print_scaling, s, t!(s.label()));
+                        ui.selectable_value(&mut options.scaling, s, t!(s.label()));
                     }
                 });
             ui.end_row();
 
             ui.label("");
             ui.vertical(|ui| {
-                if summary.is_none() {
-                    ui.checkbox(&mut cfg.print_annotations, t!("print.annotations"))
+                if shown.summary.is_none() {
+                    ui.checkbox(&mut options.annotations, t!("print.annotations"))
                         .on_hover_text(t!("print.annotations.hint"));
                 }
-                ui.checkbox(&mut cfg.print_auto_rotate, t!("print.auto_rotate"));
+                ui.checkbox(&mut options.auto_rotate, t!("print.auto_rotate"));
             });
             ui.end_row();
         });
     ui.add_space(8.0);
-    if let Some(error) = &dlg.error {
+    // After the fields: what is typed in this frame counts.
+    let range = (dlg.range, dlg.range_text.as_str());
+    let pages = dlg.preview.pages(range, shown.count, shown.current);
+    let wrong = || pages.err().map(range_error);
+    if let Some(error) = shown.blocked.clone().or_else(wrong) {
         ui.colored_label(ui.visuals().error_fg_color, error);
     }
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Max), |ui| {
@@ -288,4 +363,67 @@ fn print_ui(
         });
     });
     request
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_error_and_the_buttons_fit_the_smallest_window() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, MIN_SIZE.into());
+        for text in ["9999", "1-2, page five and six", "2-9"] {
+            let mut dlg = PrintDialog {
+                printer: "Microsoft Print to PDF (a rather long printer name)".into(),
+                range: RangeKind::Custom,
+                range_text: text.into(),
+                ..Default::default()
+            };
+            let mut options = Options {
+                scaling: Scaling::ALL[0],
+                annotations: true,
+                auto_rotate: true,
+                collate: true,
+            };
+            let shown = Shown {
+                count: 5000,
+                current: None,
+                summary: Some("a fairly long name of a document.pdf"),
+                paper: Some(Paper::Summary(7)),
+                blocked: None,
+            };
+            let mut tree = None;
+            for _ in 0..4 {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    egui::CentralPanel::default().show(ui, |ui| {
+                        print_ui(ui, &mut dlg, &mut options, &shown);
+                    });
+                });
+                tree = out.platform_output.accesskit_update.take().or(tree);
+                out.drop_without_applying_deltas();
+            }
+            let tree = tree.expect("the controls");
+            let bounds = tree
+                .nodes
+                .iter()
+                .filter_map(|(_, n)| Some((n.label().or(n.value()).unwrap_or(""), n.bounds()?)));
+            let mut buttons = f64::MAX;
+            let mut settings = 0.0f64;
+            for (name, b) in bounds {
+                assert!(b.x1 <= 720.0 && b.y1 <= 440.0, "{text}: {name} {b:?}");
+                if name == t!("print.print") {
+                    buttons = b.y0;
+                } else if b.x0 < 100.0 && name != t!("print.cancel") {
+                    settings = settings.max(b.y1);
+                }
+            }
+            assert!(settings <= buttons && buttons < 440.0, "{text}");
+        }
+    }
 }

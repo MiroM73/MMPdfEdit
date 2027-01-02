@@ -22,7 +22,7 @@ mod number_pages;
 mod ocr;
 mod optimise;
 mod preferences;
-mod print;
+pub(in crate::app) mod print;
 mod recovery;
 mod redact_apply;
 mod redact_search;
