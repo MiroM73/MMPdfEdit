@@ -465,6 +465,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2027-01-02: **Several pages per sheet and booklet** (#260), with a preview of the finished sheets. Tried with "Microsoft Print to PDF" only, duplex on
   a real printer not yet. Owner's decisions: front and back sides are two print jobs, the layout turns on the sheet by itself.
 - 2027-01-02: **Phases 16–20 planned** (#258 – #276): comfort and new tools, in batches for parallel agents ([roadmap](roadmap.md)).
+- 2027-01-02: **release v0.17.5**: batch P of phase 16, #258 – #260.
 
 ## Open ideas
 
