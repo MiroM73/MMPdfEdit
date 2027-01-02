@@ -49,7 +49,7 @@ The files, dependencies and traps of every issue are in its section *Checked aga
 - Workers run on Sonnet; #188, #186, #173, #215, #229, #230 and #130 on Opus. These and #208 get an independent review.
 - After each batch: merge, tests, a check in the running program, push and a release.
 - #130 touches most of `src/app/`, so nothing else runs next to it.
-- Next are the batches P–W of the phases 16–20 (below), then phase 15 (owner, 2027-01-02).
+- Next are the batches Q–W of the phases 16–20 (below), then phase 15 (owner, 2027-01-02).
 - Phase 15 (Linux and macOS) has no batches yet. Not planned: #82 (needs a scanner with a feeder).
 
 ## Phases 16–20 – comfort and new tools
@@ -59,7 +59,7 @@ the order of the batches is a proposal. **All of them come before phase 15** (ow
 
 | Batch | Phase | Worker 1 | Worker 2 | Worker 3 | Status |
 |-------|-------|----------|----------|----------|--------|
-| P | 16 | #258 Export tables to Excel (XLSX) and CSV | #259 Handwritten signature: drawn or from a picture | #260 Print: several pages per sheet, booklet | open |
+| P | 16 | #258 Export tables to Excel (XLSX) and CSV | #259 Handwritten signature: drawn or from a picture | #260 Print: several pages per sheet, booklet | done (v0.17.5) |
 | Q | 16 | #261 Comment tools: Polygon, Polyline, Cloud | #262 Start page with recent and pinned files | #263 Print: poster over several sheets | open |
 | R | 17 | #264 Layers pane | #265 Links: preview of the target | #266 Read aloud | open |
 | S | 17 | #267 Attachments pane | #268 Automatic scrolling | – | open |
@@ -79,9 +79,9 @@ Most useful for the least work: everything builds on parts that are finished.
 
 | Order | Issue | What | Approach | Plan first | Model | Batch | Needs | Status |
 |-------|-------|------|----------|------------|-------|-------|-------|--------|
-| 1 | #258 | Export tables to Excel (XLSX) and CSV | tables of the Word export, own small XLSX writer | no | Sonnet | P | – | open |
-| 2 | #259 | Handwritten signature: drawn or from a picture | on top of the stamps | no | Sonnet | P | – | open |
-| 3 | #260 | Print: several pages per sheet, booklet | pure layout of a sheet, several pages into one printed side | yes – order of the sheets | Sonnet | P | – | open |
+| 1 | #258 | Export tables to Excel (XLSX) and CSV | tables of the Word export, own small XLSX writer | no | Sonnet | P | – | done |
+| 2 | #259 | Handwritten signature: drawn or from a picture | on top of the stamps | no | Sonnet | P | – | done |
+| 3 | #260 | Print: several pages per sheet, booklet | pure layout of a sheet, several pages into one printed side | yes – order of the sheets | Sonnet | P | – | done |
 | 4 | #261 | Comment tools: Polygon, Polyline, Cloud | new kinds of shapes | no | Sonnet | Q | – | open |
 | 5 | #262 | Start page with recent and pinned files | replaces the empty view | no | Sonnet | Q | – | open |
 | 6 | #263 | Print: poster over several sheets | the layout of #260 | no | Sonnet | Q | #260 | open |

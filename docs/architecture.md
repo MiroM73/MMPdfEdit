@@ -712,9 +712,9 @@ HDC printing and page handles).
 - **Threads:** a device context is a raw handle and PDFium is single-threaded, so the **worker creates and owns
   the print session** (`pdf::winprint::PrintSession`, kept in `LocalEngine::prints`); the UI sends only plain data
   (`print::PrintSettings`: printer name, `DEVMODE` bytes, scaling, flags, optional output file). The job is not one
-  blocking request: `PrintStart` -> one `PrintPage` per page (the UI sends the next when the answer arrives) ->
+  blocking request: `PrintStart` -> one `PrintSide` per side of a sheet (the UI sends the next when the answer arrives) ->
   `PrintEnd`; `PrintAbort` (High priority) drops the session, whose `Drop` calls `AbortDoc`. When the worker picks an abort, it
-  first takes the still queued `PrintStart` / `PrintPage` / `PrintEnd` of that job out of the queue and answers them
+  first takes the still queued `PrintStart` / `PrintSide` / `PrintEnd` of that job out of the queue and answers them
   `Cancelled` (#56) – otherwise an abort that overtook the start would find no session, and the start would then open
   a spooler job (or a driver's Save dialog) that nobody ends. A page that fails (e.g.
   the tab was closed) aborts the job. The trait methods default to "not supported" (Linux); the mock records the calls.
@@ -760,9 +760,19 @@ HDC printing and page handles).
   `summary_pdf::PAGE`. `end_print_dialog` releases the pictures, the question to the driver and the summary, however the
   window was closed.
 - **Order with two sides** (#253): the answer `PrintStarted` carries the `Sides` the job really prints, and only then
-  `print_sequence` makes the order. `None` in it is a blank side (`print_page(id, None)`, an empty `StartPage` / `EndPage`);
+  `print_sequence` makes the order. `None` in it is a blank side (a `Side` without pages, an empty `StartPage` / `EndPage`);
   collated copies get one after an odd number of pages, others repeat whole sheets. Debug builds: `MMPDFEDIT_ENGINE_FAULT` =
   `crash-printer` / `hang-printer`.
+- **Several pages per sheet, booklet** (#260, `print/layout.rs`, pure, in points): `sides` makes the `Side`s of a job (pages of the cells, `None` =
+  empty), and `print_sequence` orders their indices, so copies and blank sides work with sheets. `frame` gives the cells in a **reading frame**, which
+  is the sheet or the sheet turned by 90° (the orientation of the printer is never changed): a grid takes what makes the first page
+  largest, judged by the paper because the preview does not know the margins; a booklet is always landscape and centred on the physical sheet.
+  Back sides of a booklet are turned by 180° when the job really prints over the long edge (`flipped`).
+- **Drawing in a cell:** origin at the corner of the page (#257), `IntersectClipRect`, render, `SelectClipRgn(NULL)`. **No `SaveDC` / `RestoreDC`:**
+  `FPDF_RenderPage` restores one state more than it saves and would take ours away. One page per sheet still goes through `place_page`, without a clip.
+- **Booklet and the sides:** `start_print` sets the sides on a copy of the `DEVMODE` (short edge, or one side for front / back only), so Print
+  waits for the answer of the driver. The preview of sheets (`dialogs/print/sheets.rs`) uses the same functions and shares the
+  fetching of pictures (`page_preview::Pictures`) with `PagePreview`; the paper comes from `devmode::paper_points`.
 - **Comment summary** (#136): `saving/summary.rs` takes the snapshot like the Summary copy, `summary_pdf.rs` (pure) lays the entries of
   `xfdf::entries` out on A4 pages, the in-memory engine opens the file and `App::print_summary` owns it; dropping it closes it. Its
   id is no tab's, so the ordinary checks of `PrintJob::doc()` leave the tabs alone.
@@ -784,7 +794,7 @@ HDC printing and page handles).
   `Server::poll` returns `Handover { paths, page }`.
 - **`--print` (`src/cliprint.rs`):** no `eframe`, no `instance::claim` (a printing process must not own the window lock
   nor the session). It starts its own `PdfService`, and drives the same worker protocol as the Print dialog
-  (`open` → `print_start` → `print_page`… → `print_end`) with blocking waits on `poll()`. All PDFium work stays on the
+  (`open` → `print_start` → `print_side`… → `print_end`) with blocking waits on `poll()`. All PDFium work stays on the
   worker. A password-protected file is an error (no prompt). Not Windows: a clean error.
 - **`src/fileassoc.rs`** (from RusTrace): pure registry-value builder + `classify` / `decide` (tested everywhere) and
   the `unsafe extern "system"` advapi32 / shell32 calls (`os` module, Windows); a stub `other` module keeps the UI
@@ -1993,6 +2003,18 @@ For the user, with the entries of the file: `docs/measure.md`.
 - UI: `tools/stamps.rs` (`StampTool`), `editing/stamps.rs` (drag and resize), `app/stamps.rs` (the window, the
   `stamps` folder, reading pictures on a thread, `Event::PasteImage`).
 
+### Handwritten signatures (issue #259)
+
+- A signature is `handwriting::Ink`, a mask of how much ink each pixel has, always with an empty border. It is coloured only when it is
+  chosen, so one file serves black and blue. `StampState::Chosen::Signature` places it as an ordinary image stamp (opacity 1, at
+  most 150 × 60 pt); moving, saving and printing are those of stamps.
+- `handwriting/paper.rs`: the paper is the brightness that 15 % of the pixels of a cell reach (median of the neighbours, interpolated), ink is
+  how much darker a pixel is than the paper there, in the channel where that shows best, on a soft ramp; specks are dropped.
+- `handwriting/strokes.rs` draws the strokes into the mask; the window reads every pointer event of a frame, not only the last position.
+- `handwriting/store.rs`: PNG files in `handwriting\` of the settings folder, decoded with limits; damaged, huge or opaque ones are skipped. No name
+  and no path goes into the log or `Config` (test `the_settings_export_holds_nothing_of_the_signatures`).
+- `pdf/picture.rs::decode` is the one decoder of PNG and JPEG files for stamps and signatures.
+
 ## Cut, copy, paste, duplicate (issue #101)
 
 - `editing/clipboard.rs` (pure): `copyable(annot, access, same_document)` is the one rule for the menus, the
@@ -2625,6 +2647,18 @@ For the user `docs/convert-to-word.md`.
 - Tests: synthetic pages (columns row by row, heading over columns, indent, short last line, lists, hyphen, boxes without a
   space), the writers (the DOCX is read back with `update::unzip`), and `pdf/edit_textflow_tests.rs` – a real two-column
   PDF whose stream alternates the columns, read by PDFium.
+
+## Export of tables (issue #258)
+
+For the user `docs/export-tables.md`.
+
+- The tables are those of `Flow::tables` (the same reading as Export to Word, without pictures). `tables_sheet::grid` puts the cells into columns;
+  a merged cell covers its places, so merged ranges never overlap. `Cell::several_lines` marks text joined from more lines: never a number.
+- `tables_number.rs`: `parse` says what a cell is by itself (`Number`, `Ambiguous` for `1,234`, `Spaced` for `421 905 123`), `Column` collects what
+  the column shows, `resolve` decides; without evidence it stays text. Numbers are kept as digits, nothing goes through a float.
+- `tables_xlsx.rs`: inline strings with the text format, no formulas; number formats keep decimals and grouping; the container is `textflow_write::zip`.
+  `tables_csv.rs`: BOM, CRLF, an apostrophe before text a spreadsheet would run.
+- Both windows get `Response::StyledText` and `PageRules`; `opening.rs` offers them to the tables first, which take only the page they asked for.
 
 ## Compare Documents (issue #124)
 

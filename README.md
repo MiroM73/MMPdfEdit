@@ -49,7 +49,7 @@ needs no installation ([more about installing](docs/installing.md)).
 - [typewriter](docs/typewriter.md) (Comment → Typewriter): text boxes anywhere on a page with an
   installed font, size and colour; move, resize, undo
 - [comments](docs/comments.md) (Comment tab): Highlight, Underline, Strikeout on selected text, Sticky Notes,
-  Rectangle, Oval, Line, Arrow, free-hand Pencil and Eraser, stamps and pictures (also pasted ones); cut, copy, paste and duplicate of comments; callouts and files attached to a page; filter and sort of the list, a summary as text or web page or printed, XFDF export and import, a flattened copy;
+  Rectangle, Oval, Line, Arrow, free-hand Pencil and Eraser, stamps and pictures (also pasted ones), a handwritten signature drawn or taken from a photo; cut, copy, paste and duplicate of comments; callouts and files attached to a page; filter and sort of the list, a summary as text or web page or printed, XFDF export and import, a flattened copy;
   the Comments pane lists every comment by page with its replies – jump to it, write its comment, change its
   colour, delete it; an optional author name (Preferences)
 - [measuring](docs/measure.md) (Comment → Measure): distance, perimeter and area with a calibrated scale or `1 : 100` (mm, cm, m, in, ft), snapping to the lines of the drawing,
@@ -95,7 +95,8 @@ needs no installation ([more about installing](docs/installing.md)).
   crashes it is left out, the other pages, the other documents and unsaved changes stay, and an engine that does not
   answer can be stopped
 - updates (Help → Check for Updates, Windows): the program asks GitHub for a new release at start (can be set to once a day or never) and installs it over itself
-- printing (Home → Print…, Ctrl+P, Windows): printer and its driver properties, page range with a preview, copies, duplex, color or black and white, fit / shrink / actual size, annotations; see [printing](docs/printing.md)
+- export of tables to Excel or CSV (Convert → Export Tables…, `--convert xlsx|csv`), with amounts as numbers; see [export of tables](docs/export-tables.md)
+- printing (Home → Print…, Ctrl+P, Windows): printer and its driver properties, page range with a preview, copies, duplex, color or black and white, fit / shrink / actual size, several pages per sheet, booklet, annotations; see [printing](docs/printing.md)
 - [command line](docs/command-line.md): `mmpdfedit file.pdf --page N`, `--print` (silent printing), `--lang`; Help → Default app for PDF files (Windows)
 - password-protected PDFs: the tab asks for the password (asks again when it is wrong); it is never stored
 - [links](docs/links-and-bookmarks.md) (Hand / Select Text): click to follow a link to a page, a web address (asks first) or
@@ -120,7 +121,7 @@ needs no installation ([more about installing](docs/installing.md)).
 
 ## Documentation
 
-- [Redaction](docs/redaction.md), [Digital signatures](docs/signatures.md), [Create a PDF from pictures](docs/create-pdf.md), [Optimise](docs/optimise.md), [Export to Word](docs/convert-to-word.md), [Compare Documents](docs/compare.md), [Log file and reporting a problem](docs/diagnostics.md)
+- [Redaction](docs/redaction.md), [Digital signatures](docs/signatures.md), [Create a PDF from pictures](docs/create-pdf.md), [Optimise](docs/optimise.md), [Export to Word](docs/convert-to-word.md), [Export of tables](docs/export-tables.md), [Compare Documents](docs/compare.md), [Log file and reporting a problem](docs/diagnostics.md)
 - [Languages and translations](docs/languages.md)
 - [Printing](docs/printing.md)
 - [Typewriter](docs/typewriter.md)

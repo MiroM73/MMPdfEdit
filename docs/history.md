@@ -459,6 +459,11 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2027-01-02: **release v0.17.3**: #252 – #256, README for users, licence texts, no self-extracting archive.
 - 2027-01-02: **Pages with image masks are printed whole** (#257): a page that did not start in the corner of the paper lost its right or bottom part.
 - 2027-01-02: **release v0.17.4**: pages with image masks are printed whole (#257).
+- 2027-01-02: **Export of tables** (#258): Convert → Export Tables… and `--convert xlsx|csv`; amounts become numbers, codes and phone numbers stay text,
+  nothing becomes a formula. Opened in Excel; LibreOffice was not at hand.
+- 2027-01-02: **Handwritten signature** (#259): drawn or taken from a picture of paper, kept in the settings folder, placed as a stamp. Checked in PDF-XChange.
+- 2027-01-02: **Several pages per sheet and booklet** (#260), with a preview of the finished sheets. Tried with "Microsoft Print to PDF" only, duplex on
+  a real printer not yet. Owner's decisions: front and back sides are two print jobs, the layout turns on the sheet by itself.
 - 2027-01-02: **Phases 16–20 planned** (#258 – #276): comfort and new tools, in batches for parallel agents ([roadmap](roadmap.md)).
 
 ## Open ideas
