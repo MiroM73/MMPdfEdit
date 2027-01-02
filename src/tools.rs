@@ -207,6 +207,23 @@ impl CursorContext<'_> {
     }
 }
 
+/// The page the page menu was opened on (#255), as it was then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ClickedPage {
+    pub page: usize,
+    /// Its slot and the number of pages: both still so, or the pages changed meanwhile.
+    pub slot: crate::pdf::edit::PageId,
+    pub count: usize,
+}
+
+impl ClickedPage {
+    /// The page, if a document of `count` pages still has it where it was clicked.
+    pub fn still(self, edit: &DocEdit, count: usize) -> Option<usize> {
+        (count == self.count && self.page < count && edit.slot_of(self.page) == self.slot)
+            .then_some(self.page)
+    }
+}
+
 /// What a tool asks the application to do (chosen in its menu, or done with the mouse).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ToolAction {
@@ -224,6 +241,10 @@ pub enum ToolAction {
     Clip(AnnotKey, ClipOp),
     /// Paste, chosen in the page menu at this point.
     PasteAt(PagePos),
+    /// *Delete Page* of the page menu (#255).
+    DeletePage(ClickedPage),
+    /// *Delete Pages…* of the page menu: the window, filled in with that page.
+    DeletePagesWindow(ClickedPage),
     /// *Save attachment as…* / *Open* of the menu of an attached file (#100).
     SaveAttachment(AnnotKey),
     OpenAttachment(AnnotKey),

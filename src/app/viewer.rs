@@ -321,6 +321,8 @@ impl App {
             tools::ToolAction::AddBookmark => self.start_bookmark_from_selection(ctx),
             tools::ToolAction::Clip(key, op) => self.clip_op(ctx, key, op),
             tools::ToolAction::PasteAt(at) => self.paste_clip(Some(at)),
+            tools::ToolAction::DeletePage(page) => self.delete_clicked_page(page),
+            tools::ToolAction::DeletePagesWindow(page) => self.open_delete_on(page),
             tools::ToolAction::SaveAttachment(key) => self.save_attachment(ctx, key),
             tools::ToolAction::OpenAttachment(key) => self.open_attachment(ctx, key),
             tools::ToolAction::Mark(kind) => self.start_mark(kind),

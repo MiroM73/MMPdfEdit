@@ -249,3 +249,212 @@ fn a_document_without_a_tab_is_previewed() {
     preview.ask(|_| CancelToken::default());
     assert_eq!(preview.waiting().expect("asked").0.page, 1);
 }
+
+// The page menu (#255).
+
+use crate::tools::ClickedPage;
+use egui::accesskit::{ActionRequest, NodeId, TreeId};
+
+const ROOT: WinId = WinId::ROOT;
+const ONE: &str = "organize.delete_page";
+const WINDOW: &str = "organize.delete";
+
+impl Harness {
+    /// The three pages of the active document, all in view.
+    fn all_in_view(&mut self) {
+        self.ctx.enable_accesskit();
+        self.app.set_view_mode(ViewMode::Continuous);
+        self.app.set_zoom_mode(ZoomMode::Percent(25.0));
+        self.frames(3);
+    }
+
+    fn send_events(&mut self, id: WinId, events: Vec<egui::Event>) {
+        self.screen.borrow_mut().events.insert(id, events);
+        self.frame();
+    }
+
+    /// A point of the window where `page` is shown.
+    fn point_on(&mut self, id: WinId, page: usize) -> egui::Pos2 {
+        let x = self.seen(id, |d| d.view.view_rect.center().x);
+        for y in (0..650).step_by(10) {
+            let pos = pos2(x, y as f32);
+            self.seen(id, |d| d.view.hover = None);
+            self.send_events(id, vec![egui::Event::PointerMoved(pos)]);
+            if self
+                .seen(id, |d| d.view.hover)
+                .is_some_and(|h| h.page == page)
+            {
+                return pos;
+            }
+        }
+        panic!("page {page} is not in view");
+    }
+
+    fn right_click(&mut self, id: WinId, page: usize) {
+        let pos = self.point_on(id, page);
+        for pressed in [true, false] {
+            let button = egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.send_events(id, vec![button]);
+        }
+        self.frames(2);
+    }
+
+    /// An entry of the open page menu, and whether it works.
+    fn entry(&self, id: WinId, key: &str) -> Option<(NodeId, bool)> {
+        let label = t!(key);
+        let screen = self.screen.borrow();
+        let mut trees = screen.trees.iter().filter(|t| t.0 == id.viewport());
+        trees.find_map(|(_, tree)| {
+            let mut nodes = tree.nodes.iter();
+            let found = nodes.find(|(_, n)| n.label() == Some(label.as_str()));
+            found.map(|(node, n)| (*node, !n.is_disabled()))
+        })
+    }
+
+    fn works(&self, id: WinId) -> [bool; 2] {
+        [ONE, WINDOW].map(|key| self.entry(id, key).expect("the menu").1)
+    }
+
+    fn choose(&mut self, id: WinId, key: &str) {
+        let (target_node, works) = self.entry(id, key).expect("the menu");
+        assert!(works, "{key}");
+        let press = egui::Event::AccessKitActionRequest(ActionRequest {
+            action: egui::accesskit::Action::Click,
+            target_tree: TreeId::ROOT,
+            target_node,
+            data: None,
+        });
+        self.send_events(id, vec![press]);
+        self.frames(2);
+    }
+
+    /// Someone else leaves the pages `order` (their numbers now).
+    fn reorganise(&mut self, name: &str, order: &[usize]) {
+        let doc = self.doc(name);
+        let (id, count) = (doc.id, doc.pages.len());
+        let before = PageState::identity(count);
+        let mut after = before.clone();
+        after.order = order.to_vec();
+        let done = Reorganised {
+            from: order.iter().copied().map(Some).collect(),
+            sizes: vec![(300.0, 400.0); order.len()],
+            annots: Vec::new(),
+            labels: Vec::new(),
+            label_ranges: Vec::new(),
+            viewports: Default::default(),
+            change: PageChange { before, after },
+        };
+        self.doc(name).edit.set_pages(done.change.after.clone());
+        self.app.pages_answered(id, Some(&done));
+        self.frames(2);
+    }
+}
+
+#[test]
+fn the_page_menu_deletes_the_clicked_page() {
+    let mut h = Harness::new(&["a"]);
+    h.all_in_view();
+    h.doc("a").pane.selected.insert(1);
+    h.right_click(ROOT, 2);
+    assert_eq!(h.doc("a").view.current, 0);
+    assert_eq!(h.works(ROOT), [true, true]);
+    h.choose(ROOT, ONE);
+    assert_eq!(h.deleting("a"), Some(vec![2]));
+    assert!(!h.app.delete_win.is_open());
+    assert!(h.entry(ROOT, ONE).is_none(), "the menu is closed");
+}
+
+#[test]
+fn the_window_of_the_page_menu_has_the_clicked_page() {
+    let mut h = Harness::new(&["a"]);
+    h.all_in_view();
+    h.doc("a").pane.selected.insert(0);
+    h.right_click(ROOT, 1);
+    h.choose(ROOT, WINDOW);
+    assert!(h.app.delete_win.is_open());
+    assert_eq!(h.app.delete_dlg.text, "2");
+    assert_eq!(h.deleting("a"), None);
+}
+
+#[test]
+fn the_entries_are_disabled_where_pages_cannot_be_deleted() {
+    for case in ["one page", "forbidden", "read only", "printing"] {
+        let mut h = Harness::new(&["a"]);
+        h.all_in_view();
+        match case {
+            "one page" => h.doc("a").pages.truncate(1),
+            "forbidden" => h.doc("a").edit.pages_allowed = false,
+            "read only" => h.doc("a").edit.make_read_only(),
+            _ => {
+                h.app.open_print_dialog();
+                h.app.print_dlg.printer = "none".into();
+                h.frames(3);
+                h.click("print.print");
+                assert!(h.app.print_job.is_some());
+            }
+        }
+        h.frames(2);
+        h.right_click(ROOT, 0);
+        assert_eq!(h.works(ROOT), [false, false], "{case}");
+        // Nor does a click that was already on its way.
+        let count = h.doc("a").pages.len();
+        let clicked = ClickedPage {
+            page: 0,
+            slot: 0,
+            count,
+        };
+        h.app.delete_clicked_page(clicked);
+        h.app.open_delete_on(clicked);
+        assert_eq!(h.deleting("a"), None, "{case}");
+        assert!(!h.app.delete_win.is_open(), "{case}");
+    }
+}
+
+#[test]
+fn pages_that_changed_since_the_click_are_left_alone() {
+    // The first page goes: the number of the middle one is another page then, that of the last one
+    // is gone. A page moved: as many pages as before.
+    for (page, order) in [(1, &[1, 2][..]), (2, &[1, 2]), (1, &[1, 0, 2])] {
+        let mut h = Harness::new(&["a"]);
+        h.all_in_view();
+        h.right_click(ROOT, page);
+        let clicked = ClickedPage {
+            page,
+            slot: h.doc("a").edit.slot_of(page),
+            count: 3,
+        };
+        h.reorganise("a", order);
+        assert_eq!(h.doc("a").pages.len(), order.len());
+        assert_ne!(h.doc("a").edit.slot_of(1), 1);
+        assert_eq!(h.works(ROOT), [false, false]);
+        h.app.delete_clicked_page(clicked);
+        h.app.open_delete_on(clicked);
+        assert_eq!(h.deleting("a"), None);
+        assert!(!h.app.delete_win.is_open());
+    }
+}
+
+#[test]
+fn each_view_of_a_document_has_its_own_clicked_page() {
+    let mut h = Harness::new(&["a"]);
+    h.all_in_view();
+    let two = h.show_twice();
+    h.all_in_view();
+    h.focus(ROOT);
+    h.right_click(ROOT, 1);
+    h.focus(two);
+    h.right_click(two, 2);
+    h.choose(two, ONE);
+    let deleting = h.seen(two, |d| d.edit.queued_pages().cloned());
+    assert!(matches!(deleting, Some(PageOp::Delete { pages }) if pages == [2]));
+    // The menu of the first window still means its own page.
+    h.focus(ROOT);
+    h.choose(ROOT, ONE);
+    let deleting = h.seen(ROOT, |d| d.edit.queued_pages().cloned());
+    assert!(matches!(deleting, Some(PageOp::Delete { pages }) if pages == [1]));
+}

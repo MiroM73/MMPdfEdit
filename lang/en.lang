@@ -470,6 +470,7 @@ prefs.comment_author.hint = Written into the comments you make from now on. Empt
 group.pages = Pages
 organize.rotate_left = Rotate Left
 organize.rotate_right = Rotate Right
+organize.delete_page = Delete Page
 organize.delete = Delete Pages…
 delete.title = Delete Pages
 delete.pages = Pages:

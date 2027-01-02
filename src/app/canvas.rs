@@ -7,7 +7,7 @@ use crate::app::search::PageOnScreen;
 use crate::app::*;
 use crate::editing::{DocEdit, Style};
 use crate::tools::{
-    self, Hover, PagePos, PointerEvent, PointerKind, Tool, ToolAction, ToolContext,
+    self, ClickedPage, Hover, PagePos, PointerEvent, PointerKind, Tool, ToolAction, ToolContext,
 };
 
 /// A drag this close (points) to an edge of the view, or beyond it, scrolls the pages.
@@ -86,6 +86,7 @@ const PAGE_MENU: &[Option<Action>] = &[
     Some(Action::Paste),
     Some(Action::Delete),
     None,
+    // The entries of `delete_page_entries` go here.
     Some(Action::HandTool),
     Some(Action::SelectTextTool),
     Some(Action::SnapshotTool),
@@ -106,10 +107,19 @@ const PAGE_MENU: &[Option<Action>] = &[
 ];
 
 /// The context menu of a page: tools, copy, select, go to, print, find. Returns the command
-/// chosen. Commands that do not apply are grayed, not hidden.
-fn page_menu(ui: &mut egui::Ui, state: &crate::commands::CommandState) -> Option<ToolAction> {
+/// chosen. Commands that do not apply are grayed, not hidden. `delete` is the clicked page, `None`
+/// when it cannot be deleted.
+fn page_menu(
+    ui: &mut egui::Ui,
+    state: &crate::commands::CommandState,
+    delete: Option<ClickedPage>,
+) -> Option<ToolAction> {
     let mut chosen = None;
     for item in PAGE_MENU {
+        if *item == Some(Action::HandTool) {
+            chosen = delete_page_entries(ui, delete).or(chosen);
+            ui.separator();
+        }
         match item {
             Some(action) => {
                 if crate::app::splitbutton::command_entry(ui, *action, state) {
@@ -122,6 +132,23 @@ fn page_menu(ui: &mut egui::Ui, state: &crate::commands::CommandState) -> Option
         }
     }
     chosen
+}
+
+/// *Delete Page* and *Delete Pages…* (#255): about the clicked page, not the current or picked ones,
+/// so they are not the entries of the registry's command.
+fn delete_page_entries(ui: &mut egui::Ui, page: Option<ClickedPage>) -> Option<ToolAction> {
+    let mut entry = |label: String| {
+        let clicked = ui
+            .add_enabled(page.is_some(), egui::Button::new(label))
+            .clicked();
+        if clicked {
+            ui.close();
+        }
+        page.filter(|_| clicked)
+    };
+    let one = entry(t!("organize.delete_page")).map(ToolAction::DeletePage);
+    let window = entry(t!("organize.delete")).map(ToolAction::DeletePagesWindow);
+    one.or(window)
 }
 
 /// The point of a page in the middle of the view: of the page `current` if it is in view, else of
@@ -264,7 +291,15 @@ pub(in crate::app) fn tool_layer(
             .and_then(|pos| under(pages, pos));
         let on = at.is_some_and(|at| tool.menu_at(at, &ctx));
         if let Some(at) = at {
-            ui.data_mut(|d| d.insert_temp(flag, at));
+            let clicked = ClickedPage {
+                page: at.page,
+                slot: ctx.edit.slot_of(at.page),
+                count: ctx.pages.len(),
+            };
+            ui.data_mut(|d| {
+                d.insert_temp(flag, at);
+                d.insert_temp(flag, clicked);
+            });
         }
         if !on && let Some(at) = at {
             tool.menu_missed(at, &mut ctx);
@@ -298,8 +333,14 @@ pub(in crate::app) fn tool_layer(
         }
         Menu::Page => {
             let at = ui.data(|d| d.get_temp::<PagePos>(flag));
+            // `locked`: printed (no tool acts in a presentation).
+            let may = !locked && settings.commands.pages_allowed && !settings.commands.read_only;
+            let count = ctx.pages.len();
+            let delete = ui
+                .data(|d| d.get_temp::<ClickedPage>(flag))
+                .filter(|c| may && count > 1 && c.still(ctx.edit, count).is_some());
             response.context_menu(|ui| {
-                action = match page_menu(ui, settings.commands) {
+                action = match page_menu(ui, settings.commands, delete) {
                     // Paste goes where the menu was opened.
                     Some(ToolAction::Command(Action::Paste)) => match at {
                         Some(at) => Some(ToolAction::PasteAt(at)),

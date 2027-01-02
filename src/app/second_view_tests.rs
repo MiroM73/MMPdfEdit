@@ -41,7 +41,7 @@ impl Harness {
 
     /// View → New Window for the active document of the current window; the system gives the new
     /// window the focus.
-    fn show_twice(&mut self) -> WinId {
+    pub(super) fn show_twice(&mut self) -> WinId {
         let before = self.app.window_ids();
         let ctx = self.ctx.clone();
         self.app.run_action(&ctx, Action::NewWindow);
@@ -67,7 +67,7 @@ impl Harness {
     }
 
     /// The document shown in a window, with its view.
-    fn seen<R>(&mut self, id: WinId, f: impl FnOnce(&mut DocView) -> R) -> R {
+    pub(super) fn seen<R>(&mut self, id: WinId, f: impl FnOnce(&mut DocView) -> R) -> R {
         let seen = self.app.in_window(id, |app| f(app.doc_mut().unwrap()));
         seen.expect("a window")
     }

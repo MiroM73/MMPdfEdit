@@ -704,6 +704,12 @@ impl DocEdit {
         })
     }
 
+    /// The pages as an answer would leave them.
+    #[cfg(test)]
+    pub fn set_pages(&mut self, pages: PageState) {
+        self.pages = pages;
+    }
+
     /// An operation on the pages is queued or on its way.
     pub fn pages_pending(&self) -> bool {
         let queued = self

@@ -470,6 +470,7 @@ prefs.comment_author.hint = Zapíše sa do komentárov, ktoré odteraz vytvorí�
 group.pages = Strany
 organize.rotate_left = Otočiť doľava
 organize.rotate_right = Otočiť doprava
+organize.delete_page = Zmazať stranu
 organize.delete = Zmazať strany…
 delete.title = Zmazanie strán
 delete.pages = Strany:

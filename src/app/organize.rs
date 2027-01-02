@@ -7,6 +7,7 @@ use crate::app::document::DocView;
 use crate::app::*;
 use crate::pdf::edit::{PageOp, PageState, Reorganised};
 use crate::pdf::{PageSize, RenderSpec};
+use crate::tools::ClickedPage;
 
 impl DocView {
     /// Forgets what was asked of the worker and not delivered: after an operation on the pages
@@ -145,6 +146,40 @@ impl App {
     pub(in crate::app) fn delete_pages(&mut self) {
         let pages = self.page_targets();
         self.open_delete_dialog(pages);
+    }
+
+    /// The clicked page, if pages can still be deleted and it is still there (#255).
+    fn clicked_page(&mut self, clicked: ClickedPage) -> Option<usize> {
+        if self.refuse_read_only() {
+            return None;
+        }
+        // As for a command of the registry.
+        if let Some(doc) = self.doc_mut() {
+            doc.edit.finish_form_nudge();
+        }
+        let doc = self.doc()?;
+        let count = doc.pages.len();
+        clicked
+            .still(&doc.edit, count)
+            .filter(|_| count > 1 && doc.edit.pages_allowed)
+    }
+
+    /// Page menu → Delete Page: that page at once.
+    pub(in crate::app) fn delete_clicked_page(&mut self, clicked: ClickedPage) {
+        if let Some(page) = self.clicked_page(clicked)
+            && self.pages_may_change()
+        {
+            self.request_pages(PageOp::Delete { pages: vec![page] });
+        }
+    }
+
+    /// Page menu → Delete Pages…: the window, filled in with that page.
+    pub(in crate::app) fn open_delete_on(&mut self, clicked: ClickedPage) {
+        if let Some(page) = self.clicked_page(clicked)
+            && !self.printing_active()
+        {
+            self.open_delete_dialog(vec![page]);
+        }
     }
 
     /// What follows an answer to a page operation (also a refused one): the document forgets what
