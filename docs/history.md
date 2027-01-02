@@ -458,6 +458,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2027-01-02: **Save is a split button** with Save and Save As… (#256).
 - 2027-01-02: **release v0.17.3**: #252 – #256, README for users, licence texts, no self-extracting archive.
 - 2027-01-02: **Pages with image masks are printed whole** (#257): a page that did not start in the corner of the paper lost its right or bottom part.
+- 2027-01-02: **release v0.17.4**: pages with image masks are printed whole (#257).
 
 ## Open ideas
 
