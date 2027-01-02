@@ -165,12 +165,12 @@ impl PagePreview {
 
     fn arrows(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            if arrow(ui, "prev_page", "preview.prev", self.at > 0) {
+            if arrow(ui, "prev_tab", "preview.prev", self.at > 0) {
                 self.step(false);
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let more = self.at + 1 < self.pages.len();
-                if arrow(ui, "next_page", "preview.next", more) {
+                if arrow(ui, "next_tab", "preview.next", more) {
                     self.step(true);
                 }
                 ui.centered_and_justified(|ui| ui.label(self.text()));
@@ -331,7 +331,7 @@ fn arrow(ui: &mut egui::Ui, icon: &str, key: &str, enabled: bool) -> bool {
     let side = uizoom::px(ui.ctx(), 20.0);
     let button = match crate::icons::image(icon, side, tint) {
         Some(image) => egui::Button::image(image),
-        None => egui::Button::new(if icon == "prev_page" { "<" } else { ">" }),
+        None => egui::Button::new(if icon == "prev_tab" { "<" } else { ">" }),
     };
     let response = ui.add_enabled(enabled, button);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, t!(key)));
