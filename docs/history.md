@@ -459,6 +459,7 @@ What was done when (one line per issue / release) and the open ideas of the owne
 - 2027-01-02: **release v0.17.3**: #252 – #256, README for users, licence texts, no self-extracting archive.
 - 2027-01-02: **Pages with image masks are printed whole** (#257): a page that did not start in the corner of the paper lost its right or bottom part.
 - 2027-01-02: **release v0.17.4**: pages with image masks are printed whole (#257).
+- 2027-01-02: **Phases 16–20 planned** (#258 – #276): comfort and new tools, in batches for parallel agents ([roadmap](roadmap.md)).
 
 ## Open ideas
 

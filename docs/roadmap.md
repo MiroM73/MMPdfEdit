@@ -79,6 +79,71 @@ for parts that exist on Windows only. Not in a batch yet; the order below is a p
   Linux systems (x86-64): Ubuntu LTS is the main one, Linux Mint and Fedora are checked too, Debian and KDE without a promise.
 - Windows only by their nature, so not here: #128 (setup) and #214 (winget).
 
+## Phases 16–20 – comfort and new tools
+Proposed by Claude and entered at the owner's wish (2027-01-02). The phases are divided into batches for parallel agents (`docs/parallel-agents.md`): the issues
+of one batch work in different areas, and an issue that needs another one is in a later batch. The phases are independent of each other except for the column *Needs*;
+the order is a proposal, as is their place before or after phase 15.
+
+| Batch | Phase | Worker 1 | Worker 2 | Worker 3 | Status |
+|-------|-------|----------|----------|----------|--------|
+| P | 16 | #258 Export tables to Excel (XLSX) and CSV | #259 Handwritten signature: drawn or from a picture | #260 Print: several pages per sheet, booklet | open |
+| Q | 16 | #261 Comment tools: Polygon, Polyline, Cloud | #262 Start page with recent and pinned files | #263 Print: poster over several sheets | open |
+| R | 17 | #264 Layers pane | #265 Links: preview of the target | #266 Read aloud | open |
+| S | 17 | #267 Attachments pane | #268 Automatic scrolling | – | open |
+| T | 18 | #269 Saved styles of tools | #270 Rulers, guides and grid | #271 QR and bar codes: read and insert | open |
+| U | 19 | #272 Batch processing of many files | #273 Split scans by blank pages or codes | – | open |
+| V | 20 | #274 Trial: change existing text | #275 Save as PDF/A | – | open |
+| W | 20 | #276 Edit existing text | – | – | open |
+
+- **Model:** Sonnet, or Opus where the tables say so. *Plan first*: the coordinator writes the plan and asks the owner about the choices before the worker starts.
+- **Shared files** – `src/commands/`, `src/app/ribbon.rs`, `src/config.rs`, `src/app/mod.rs`, `lang/*.lang`, `Cargo.toml`: a worker only adds its own lines; the coordinator resolves the rest when merging.
+- A free place in a batch may be filled with an issue of another phase when its *Needs* are merged and the areas differ.
+- Independent review by a separate Opus agent: #264, #267, #271, #276 and #275 (foreign data or changes of the document).
+- After each batch: merge, tests, a check in the running program, push and a release.
+
+### Phase 16 – Everyday work
+Most useful for the least work: everything builds on parts that are finished.
+
+| Order | Issue | What | Approach | Plan first | Model | Batch | Needs | Status |
+|-------|-------|------|----------|------------|-------|-------|-------|--------|
+| 1 | #258 | Export tables to Excel (XLSX) and CSV | tables of the Word export, own small XLSX writer | no | Sonnet | P | – | open |
+| 2 | #259 | Handwritten signature: drawn or from a picture | on top of the stamps | no | Sonnet | P | – | open |
+| 3 | #260 | Print: several pages per sheet, booklet | pure layout of a sheet, several pages into one printed side | yes – order of the sheets | Sonnet | P | – | open |
+| 4 | #261 | Comment tools: Polygon, Polyline, Cloud | new kinds of shapes | no | Sonnet | Q | – | open |
+| 5 | #262 | Start page with recent and pinned files | replaces the empty view | no | Sonnet | Q | – | open |
+| 6 | #263 | Print: poster over several sheets | the layout of #260 | no | Sonnet | Q | #260 | open |
+
+### Phase 17 – Reading and the parts of a document
+| Order | Issue | What | Approach | Plan first | Model | Batch | Needs | Status |
+|-------|-------|------|----------|------------|-------|-------|-------|--------|
+| 1 | #264 | Layers pane | optional content, for the view only | yes – how PDFium gets the state | Opus | R | – | open |
+| 2 | #265 | Links: preview of the target | small picture of the target place | no | Sonnet | R | – | open |
+| 3 | #266 | Read aloud | Windows.Media.SpeechSynthesis | yes – playing of the sound | Sonnet | R | – | open |
+| 4 | #267 | Attachments pane | `/EmbeddedFiles` and attached comments | no | Sonnet | S | #264 | open |
+| 5 | #268 | Automatic scrolling | time-based scroll of a view | no | Sonnet | S | – | open |
+
+### Phase 18 – Precise work and codes
+| Order | Issue | What | Approach | Plan first | Model | Batch | Needs | Status |
+|-------|-------|------|----------|------------|-------|-------|-------|--------|
+| 1 | #269 | Saved styles of tools | named settings for the tool bars | no | Sonnet | T | #261 | open |
+| 2 | #270 | Rulers, guides and grid | drawn over the view, snapping | yes – snapping of all tools | Sonnet | T | – | open |
+| 3 | #271 | QR and bar codes: read and insert | an existing crate behind a module of ours | yes – which crate | Sonnet | T | – | open |
+
+### Phase 19 – Many files at once
+| Order | Issue | What | Approach | Plan first | Model | Batch | Needs | Status |
+|-------|-------|------|----------|------------|-------|-------|-------|--------|
+| 1 | #272 | Batch processing of many files | existing operations put in a row | yes – form of the steps | Opus | U | – | open |
+| 2 | #273 | Split scans by blank pages or codes | further ways in the Split window | no | Sonnet | U | #271 | open |
+
+### Phase 20 – Changing text and archiving
+The hardest part; the trial decides how much of the editing of text is possible.
+
+| Order | Issue | What | Approach | Plan first | Model | Batch | Needs | Status |
+|-------|-------|------|----------|------------|-------|-------|-------|--------|
+| 1 | #274 | Trial: change existing text | measure on real files before the design | yes – the whole issue | Opus | V | – | open |
+| 2 | #275 | Save as PDF/A | a new converted copy, PDF/A-2b first | yes – scope | Opus | V | – | open |
+| 3 | #276 | Edit existing text | by the result of #274 | yes – from the trial | Opus | W | #274 | open |
+
 ## Small follow-ups (outside the phases)
 Done next to the large issues of the phases, where they do not touch the same files.
 A finished row moves to `docs/roadmap-done.md` once a release ships it, with the version.
@@ -95,8 +160,8 @@ Issues put aside:
 
 Ideas without an issue yet:
 
-- Accessibility: document language, tag check, reading order, read aloud (Windows speech); accessibility of the program itself.
-- Excel export of tables (with #195), PDF/A and PDF/UA conversion and checks, JavaScript in forms (a script engine is not planned, #78 covers the common cases).
+- Accessibility: document language, tag check, reading order; accessibility of the program itself.
+- PDF/UA conversion and checks (PDF/A is #275), JavaScript in forms (a script engine is not planned, #78 covers the common cases).
 - Mobile builds, cloud services, collaboration.
 
 ## To discuss with the advisor (before the first code of each)
