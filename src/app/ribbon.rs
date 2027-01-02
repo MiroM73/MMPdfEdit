@@ -4,6 +4,7 @@
 //! document until a command is run (#117). Above the tabs: the quick access toolbar (`quickaccess.rs`). A tab without commands shows a short note: the commands
 //! come with their features.
 
+use crate::app::splitbutton;
 use crate::app::*;
 use crate::commands::{Command, Tab};
 
@@ -195,13 +196,21 @@ impl App {
                                     let small = commands::small_group(tab, group);
                                     drawn = group_buttons(ui, &in_group, small, state);
                                 });
-                                for (c, clicked, response) in drawn {
-                                    quick = quickaccess::ribbon_button_menu(
-                                        &response,
-                                        &self.cfg.quick_access,
-                                        c,
-                                    )
-                                    .or(quick);
+                                for Drawn {
+                                    command: c,
+                                    action,
+                                    response,
+                                    arrow,
+                                } in drawn
+                                {
+                                    for part in std::iter::once(&response).chain(&arrow) {
+                                        quick = quickaccess::ribbon_button_menu(
+                                            part,
+                                            &self.cfg.quick_access,
+                                            c,
+                                        )
+                                        .or(quick);
+                                    }
                                     if c.action == Action::RecentFiles {
                                         let list = egui::Popup::menu(&response)
                                             // A click into the filter field must not close the list.
@@ -212,8 +221,8 @@ impl App {
                                         if list.is_none() {
                                             self.win.recent_filter.clear();
                                         }
-                                    } else if clicked {
-                                        run = Some(c.action);
+                                    } else {
+                                        run = action.or(run);
                                     }
                                 }
                                 // The group name, centred under the buttons (not across the whole ribbon).
@@ -234,14 +243,23 @@ impl App {
     }
 }
 
-/// The buttons of one group: small ones in two rows, or large ones side by side. For each the
-/// command, whether it was clicked and its response.
-fn group_buttons<'a>(
+/// A button of a group as drawn this frame.
+pub(in crate::app) struct Drawn<'a> {
+    pub command: &'a Command,
+    /// What was asked for: by a click on the button, or in the menu of its arrow.
+    pub action: Option<Action>,
+    pub response: egui::Response,
+    /// The arrow of a split button (#256).
+    pub arrow: Option<egui::Response>,
+}
+
+/// The buttons of one group: small ones in two rows, or large ones side by side.
+pub(in crate::app) fn group_buttons<'a>(
     ui: &mut egui::Ui,
     commands: &[&'a Command],
     small: bool,
     state: &commands::CommandState,
-) -> Vec<(&'a Command, bool, egui::Response)> {
+) -> Vec<Drawn<'a>> {
     if small {
         let z = uizoom::factor(ui.ctx());
         let (area, _) =
@@ -252,15 +270,34 @@ fn group_buttons<'a>(
             .map(|(n, c)| {
                 let (clicked, response) =
                     small_button(ui, small_cell_rect(area.min, n, z), c, state);
-                (*c, clicked, response)
+                Drawn {
+                    command: c,
+                    action: clicked.then_some(c.action),
+                    response,
+                    arrow: None,
+                }
             })
             .collect()
     } else {
         commands
             .iter()
             .map(|c| {
+                // The arrow of a split button follows it without a gap.
+                let gap = ui.spacing().item_spacing.x;
+                if !splitbutton::menu_of(c.id).is_empty() {
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                }
                 let (clicked, response) = large_button(ui, c, state);
-                (*c, clicked, response)
+                ui.spacing_mut().item_spacing.x = gap;
+                let size =
+                    egui::vec2(splitbutton::RIBBON_ARROW, BUTTON.y) * uizoom::factor(ui.ctx());
+                let (chosen, arrow) = splitbutton::menu_arrow(ui, size, c, state).unzip();
+                Drawn {
+                    command: c,
+                    action: chosen.flatten().or(clicked.then_some(c.action)),
+                    response,
+                    arrow,
+                }
             })
             .collect()
     }

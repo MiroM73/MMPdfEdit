@@ -394,6 +394,7 @@ dialog.copy_name = {name} - kópia
 
 # Saving
 menu.file.save = Uložiť
+button.more_choices = Ďalšie možnosti: {name}
 save.busy = Dokument sa ešte ukladá alebo pripravuje; skús to o chvíľu.
 save.error.open = Tento súbor je otvorený na inej karte. Zvoľ iný názov.
 save.error.changed = Neuložené: súbor zmenil iný program. Zmeny si ponecháš cez Uložiť ako.

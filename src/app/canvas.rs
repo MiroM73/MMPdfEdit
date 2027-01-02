@@ -109,24 +109,13 @@ const PAGE_MENU: &[Option<Action>] = &[
 /// chosen. Commands that do not apply are grayed, not hidden.
 fn page_menu(ui: &mut egui::Ui, state: &crate::commands::CommandState) -> Option<ToolAction> {
     let mut chosen = None;
-    let entry = |ui: &mut egui::Ui, action: Action| -> Option<ToolAction> {
-        let c = crate::commands::COMMANDS
-            .iter()
-            .find(|c| c.action == action)?;
-        let mut button =
-            egui::Button::new(t!(c.label)).selected(c.checked.is_some_and(|f| f(state)));
-        if let Some(s) = crate::shortcuts::of(c) {
-            button = button.shortcut_text(crate::shortcuts::shown(ui.ctx(), &s));
-        }
-        if ui.add_enabled(c.is_enabled(state), button).clicked() {
-            ui.close();
-            return Some(ToolAction::Command(action));
-        }
-        None
-    };
     for item in PAGE_MENU {
         match item {
-            Some(action) => chosen = entry(ui, *action).or(chosen),
+            Some(action) => {
+                if crate::app::splitbutton::command_entry(ui, *action, state) {
+                    chosen = Some(ToolAction::Command(*action));
+                }
+            }
             None => {
                 ui.separator();
             }

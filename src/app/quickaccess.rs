@@ -2,6 +2,7 @@
 //! commands the user picked (`Config::quick_access`, command ids). Right click on a ribbon button adds
 //! it, right click on a button of the toolbar removes it.
 
+use crate::app::splitbutton;
 use crate::app::*;
 use crate::commands::{COMMANDS, Command};
 
@@ -68,6 +69,53 @@ pub(in crate::app) fn ribbon_button_menu(
     chosen
 }
 
+/// One button of the toolbar, with the arrow of a split button (#256): what was asked for, the
+/// response of the button and that of the arrow.
+pub(in crate::app) fn toolbar_button(
+    ui: &mut egui::Ui,
+    c: &Command,
+    state: &commands::CommandState,
+) -> (Option<Action>, egui::Response, Option<egui::Response>) {
+    let z = uizoom::factor(ui.ctx());
+    let enabled = c.is_enabled(state);
+    let gap = ui.spacing().item_spacing.x;
+    if !splitbutton::menu_of(c.id).is_empty() {
+        ui.spacing_mut().item_spacing.x = 0.0;
+    }
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(BUTTON * z, BUTTON * z), egui::Sense::click());
+    ui.spacing_mut().item_spacing.x = gap;
+    let tip = tooltip(ui.ctx(), c, state);
+    let response = response
+        .on_hover_text(tip.clone())
+        .on_disabled_hover_text(tip);
+    if enabled && response.hovered() {
+        let visuals = ui.style().interact(&response);
+        ui.painter().rect(
+            rect,
+            4.0 * z,
+            visuals.bg_fill,
+            visuals.bg_stroke,
+            egui::StrokeKind::Inside,
+        );
+    }
+    let tint = if enabled {
+        ui.visuals().text_color()
+    } else {
+        ui.visuals().weak_text_color().gamma_multiply(0.6)
+    };
+    if let Some(img) = crate::icons::image(c.icon, ICON * z, tint) {
+        img.paint_at(
+            ui,
+            egui::Rect::from_center_size(rect.center(), egui::vec2(ICON * z, ICON * z)),
+        );
+    }
+    let size = egui::vec2(splitbutton::TOOLBAR_ARROW, BUTTON) * z;
+    let (chosen, arrow) = splitbutton::menu_arrow(ui, size, c, state).unzip();
+    let clicked = (enabled && response.clicked()).then_some(c.action);
+    (chosen.flatten().or(clicked), response, arrow)
+}
+
 impl App {
     /// Adds the command to the toolbar or takes it out, and keeps the choice.
     pub(in crate::app) fn toggle_quick_access(&mut self, id: &str) {
@@ -90,43 +138,16 @@ impl App {
             ui.set_min_height(BUTTON * z);
             ui.spacing_mut().item_spacing.x = 2.0 * z;
             for c in list {
-                let enabled = c.is_enabled(state);
-                let (rect, response) = ui
-                    .allocate_exact_size(egui::vec2(BUTTON * z, BUTTON * z), egui::Sense::click());
-                let tip = tooltip(ui.ctx(), c, state);
-                let response = response
-                    .on_hover_text(tip.clone())
-                    .on_disabled_hover_text(tip);
-                if enabled && response.hovered() {
-                    let visuals = ui.style().interact(&response);
-                    ui.painter().rect(
-                        rect,
-                        4.0 * z,
-                        visuals.bg_fill,
-                        visuals.bg_stroke,
-                        egui::StrokeKind::Inside,
-                    );
+                let (action, response, arrow) = toolbar_button(ui, c, state);
+                run = action.or(run);
+                for part in std::iter::once(&response).chain(&arrow) {
+                    part.context_menu(|ui| {
+                        if ui.button(t!("quick.remove")).clicked() {
+                            remove = Some(c.id);
+                            ui.close();
+                        }
+                    });
                 }
-                let tint = if enabled {
-                    ui.visuals().text_color()
-                } else {
-                    ui.visuals().weak_text_color().gamma_multiply(0.6)
-                };
-                if let Some(img) = crate::icons::image(c.icon, ICON * z, tint) {
-                    img.paint_at(
-                        ui,
-                        egui::Rect::from_center_size(rect.center(), egui::vec2(ICON * z, ICON * z)),
-                    );
-                }
-                if enabled && response.clicked() {
-                    run = Some(c.action);
-                }
-                response.context_menu(|ui| {
-                    if ui.button(t!("quick.remove")).clicked() {
-                        remove = Some(c.id);
-                        ui.close();
-                    }
-                });
             }
             run = run.or(self.win.quick.show(ui, state));
         });

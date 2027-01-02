@@ -394,6 +394,7 @@ dialog.copy_name = {name} - copy
 
 # Saving
 menu.file.save = Save
+button.more_choices = More choices: {name}
 save.busy = The document is still being saved or prepared; try again in a moment.
 save.error.open = This file is open in another tab. Choose another name.
 save.error.changed = Not saved: the file was changed by another program. Use Save As to keep your changes.

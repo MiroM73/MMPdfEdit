@@ -55,6 +55,7 @@ mod share;
 mod sidepane;
 mod signed_tab;
 mod snapshot;
+mod splitbutton;
 mod stamps;
 mod statusbar;
 mod tabmenu;
