@@ -208,6 +208,8 @@ pub struct Column {
     /// The number of digits of the first cell with spaced groups, and whether another differs.
     spaced: Option<usize>,
     lengths_differ: bool,
+    /// A whole number below 1000, which has nothing to group: `950` beside `1 250`.
+    small: bool,
 }
 
 impl Column {
@@ -218,6 +220,7 @@ impl Column {
                 self.point |= *decimal == Some('.');
                 self.comma |= *decimal == Some(',');
                 self.decimals |= !number.frac.is_empty();
+                self.small |= number.frac.is_empty() && number.int.len() <= 3;
             }
             Parsed::Ambiguous { sep, .. } => self.ambiguous.push(*sep),
             Parsed::Spaced(n) => {
@@ -249,8 +252,10 @@ impl Column {
                 .decimal()
                 .map(|d| if d == sep { as_decimal } else { as_group }),
             Parsed::Spaced(n) => {
+                // Beside a small number only up to six digits: longer ones may be phone numbers.
                 let amounts = self.decimals
                     || self.lengths_differ
+                    || (self.small && n.int.len() <= 6)
                     || self.decimal().is_some_and(|d| self.ambiguous.contains(&d));
                 amounts.then_some(n)
             }

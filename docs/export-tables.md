@@ -39,7 +39,8 @@ A cell becomes a number, so that it can be summed, only when its **whole** text 
 
 - `1,234` or `1.234` alone, unless other cells of the same column show what the separator means and none contradicts it;
 - digits grouped by spaces without decimals, such as `421 905 123` (a phone or account number), unless the column has
-  other signs of amounts: a number with decimals, or groups of different lengths (`1 250`, `12 500`);
+  other signs of amounts: a number with decimals, groups of different lengths (`1 250`, `12 500`), or, for
+  up to six digits, a whole number below 1000 (`950`, `1 250`);
 - codes with leading zeros (`007`), a leading `+`, more than 15 significant digits;
 - percentages, amounts with a currency, dates written with separators that are no number, anything in brackets;
 - a cell with several lines or paragraphs, and every cell of a header row.

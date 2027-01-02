@@ -131,6 +131,12 @@ fn spaced_groups_are_amounts_only_with_evidence() {
         column(&["1 250", "12 500"]),
         [Some("1250".into()), Some("12500".into())]
     );
+    // Small numbers have nothing to group; an extension beside a phone number is no evidence.
+    assert_eq!(
+        column(&["950", "1 250"]),
+        [Some("950".into()), Some("1250".into())]
+    );
+    assert_eq!(column(&["421 905 123", "112"]), [None, Some("112".into())]);
 }
 
 #[test]

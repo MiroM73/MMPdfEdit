@@ -5,7 +5,7 @@ use std::collections::HashSet;
 /// a collision, the shortcuts window lists in it): the parts joined must keep it.
 #[test]
 fn the_commands_keep_their_order() {
-    const IDS: [&str; 165] = [
+    const IDS: [&str; 166] = [
         "file.open",
         "file.save",
         "file.save_as",
