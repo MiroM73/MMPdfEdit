@@ -1,12 +1,14 @@
 //! The Print window (Home -> Print, Ctrl+P): printer with its driver properties, page range,
-//! copies, scaling and annotations. A tool window (`native_window.rs`); the job itself is
+//! copies, sides, colour, scaling and annotations. A tool window (`native_window.rs`); the job itself is
 //! `app/printing.rs`.
 
+mod device;
+
 use crate::app::native_window::{ToolSpec, ToolWindow};
-use crate::app::printing::PrintDialog;
+use crate::app::printing::{Device, PrintDialog};
 use crate::app::*;
 use crate::pdf::winprint;
-use crate::print::{RangeError, RangeKind, Scaling, parse_range};
+use crate::print::{RangeError, RangeKind, Scaling, devmode, parse_range};
 
 /// What the buttons of the window asked for.
 enum Request {
@@ -23,8 +25,8 @@ impl App {
             } else {
                 t!("print.title")
             },
-            default_size: [520.0, 400.0],
-            min_size: [440.0, 340.0],
+            default_size: [520.0, 460.0],
+            min_size: [440.0, 400.0],
             on_top: false,
         };
         // The comment summary is a file of its own (#136): its pages, not those of the tab.
@@ -56,8 +58,11 @@ impl App {
         self.print_win = window;
         // Closed without printing (Cancel, Esc or the cross): the summary is not needed any more.
         // A running job keeps it until it ends.
-        if !self.print_win.is_open() && self.print_job.is_none() {
-            self.print_summary = None;
+        if !self.print_win.is_open() {
+            dlg.device = Device::default();
+            if self.print_job.is_none() {
+                self.print_summary = None;
+            }
         }
         if state != before {
             self.cfg_dirty = true;
@@ -84,6 +89,7 @@ impl App {
                 };
                 match pages {
                     Ok(pages) => {
+                        dlg.device = Device::default();
                         self.print_dlg = dlg;
                         self.start_print(&pages);
                         self.print_win.close();
@@ -93,6 +99,7 @@ impl App {
                 }
             }
             Some(Request::Close) => {
+                dlg.device = Device::default();
                 self.print_win.close();
                 if self.print_job.is_none() {
                     self.print_summary = None;
@@ -128,9 +135,12 @@ fn open_properties(
     let spawned = std::thread::Builder::new()
         .name("print-properties".into())
         .spawn(move || {
-            let _ = tx.send(winprint::printer_properties_for(
-                &name, &current, true, owner,
-            ));
+            // Before the box: does the driver keep black and white?
+            let tried = (devmode::color(&current) == Some(false))
+                .then(|| winprint::printer_properties_for(&name, &current, false, 0))
+                .flatten();
+            let answer = winprint::printer_properties_for(&name, &current, true, owner);
+            let _ = tx.send(answer.map(|a| devmode::after_box(&current, tried.as_deref(), a)));
             ctx.request_repaint();
         });
     spawned.ok().map(|_| (printer.to_owned(), rx))
@@ -236,6 +246,8 @@ fn print_ui(
                 );
             });
             ui.end_row();
+
+            device::rows(ui, dlg);
 
             ui.label(t!("print.scaling"));
             egui::ComboBox::from_id_salt("print_scaling")

@@ -90,6 +90,19 @@ pub mod winprint {
     pub fn active_window() -> usize {
         0
     }
+
+    pub fn printer_support(_printer: &str) -> super::PrinterSupport {
+        super::PrinterSupport::default()
+    }
+}
+
+/// What a printer can do and its settings (#253); `None` = the driver does not say.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PrinterSupport {
+    pub duplex: Option<bool>,
+    pub color: Option<bool>,
+    /// The default `DEVMODE`; empty when the driver gives none.
+    pub defaults: Vec<u8>,
 }
 
 /// A printer opened on a thread of its own (`PdfBackend::open_print`): the driver may show a box
@@ -124,7 +137,7 @@ use std::path::Path;
 
 pub use fileinfo::DocProperties;
 
-use crate::print::PrintSettings;
+use crate::print::{PrintSettings, devmode::Sides};
 
 /// Identifies an open document for the whole run of the program (handed out by the service).
 pub type DocId = u64;
@@ -454,19 +467,20 @@ pub trait PdfBackend {
 
     /// Takes the opened printer of a print job of an open document (the second half, on the
     /// worker). The pages follow with [`print_page`](Self::print_page), the end with
-    /// [`print_end`](Self::print_end) (or [`print_abort`](Self::print_abort)).
+    /// [`print_end`](Self::print_end) (or [`print_abort`](Self::print_abort)). The answer says how
+    /// the sheets are printed: the order of the copies depends on it.
     fn print_start(
         &mut self,
         _id: PrintId,
         _doc: DocId,
         _settings: &PrintSettings,
         _opened: PrintOpened,
-    ) -> Result<(), PdfError> {
+    ) -> Result<Sides, PdfError> {
         Err(PdfError::Failed("printing is not supported here".into()))
     }
 
-    /// Prints one page (0-based) of the document of the job.
-    fn print_page(&mut self, _id: PrintId, _page: usize) -> Result<(), PdfError> {
+    /// Prints one page (0-based) of the document of the job; `None` = a blank side.
+    fn print_page(&mut self, _id: PrintId, _page: Option<usize>) -> Result<(), PdfError> {
         Err(PdfError::NoSuchTarget)
     }
 

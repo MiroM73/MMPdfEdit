@@ -17,7 +17,7 @@ use super::wire::{self, Answer, Call, Hello, MAGIC, Reply, WireOrigin};
 use crate::pdf::edit::Base;
 use crate::pdf::engine::{Origin, RawEngine};
 use crate::pdf::pdfium::LocalEngine;
-use crate::pdf::{PdfError, PrintOpened, RenderSpec};
+use crate::pdf::{PdfError, PrintOpened, RenderSpec, winprint};
 
 /// PDFium goes deep into nested objects; only what is used takes memory.
 const STACK: usize = 64 << 20;
@@ -216,6 +216,10 @@ impl Server {
             Call::PageLinks(doc, page) => e.page_links(doc, page).map(Reply::Links),
             Call::AnnotationCount(doc, page) => e.annotation_count(doc, page).map(Reply::Count),
             Call::Properties(doc) => e.properties(doc).map(Reply::Properties),
+            Call::PrinterSupport(printer) => {
+                fault_printer();
+                Ok(Reply::PrinterSupport(winprint::printer_support(&printer)))
+            }
             Call::PrintOpen(doc, settings) => {
                 LocalEngine::open_print(doc, &settings).map(|opened| {
                     self.printer = opened;
@@ -225,7 +229,7 @@ impl Server {
             Call::PrintStart(id, doc, settings) => {
                 let opened = std::mem::take(&mut self.printer);
                 e.print_start(id, doc, &settings, opened)
-                    .map(|()| Reply::Done)
+                    .map(Reply::PrintStarted)
             }
             Call::PrintPage(id, page) => e.print_page(id, page).map(|()| Reply::Done),
             Call::PrintEnd(id) => e.print_end(id).map(|()| Reply::Done),
@@ -275,7 +279,8 @@ fn no_error_boxes() {
 /// The name of the variable that makes a debug build fail on purpose: `crash@2` ends the helper
 /// that draws page 2 (1-based) as an access violation would, `hang@2` never answers. For work
 /// that draws nothing (Find in a folder, #206): `hang-open@name` never answers the opening of a
-/// file whose name contains `name`, `hang-text@2` never answers the text of page 2.
+/// file whose name contains `name`, `hang-text@2` never answers the text of page 2. A printer
+/// driver: `crash-printer` and `hang-printer`, when it is asked what the printer can do.
 #[cfg(any(test, debug_assertions))]
 pub(super) const FAULT: &str = "MMPDFEDIT_ENGINE_FAULT";
 
@@ -325,6 +330,18 @@ fn fault_text(page: usize) {
 
 #[cfg(not(debug_assertions))]
 fn fault_text(_page: usize) {}
+
+#[cfg(debug_assertions)]
+fn fault_printer() {
+    match std::env::var(FAULT).as_deref() {
+        Ok("crash-printer") => std::process::abort(),
+        Ok("hang-printer") => never(),
+        _ => {}
+    }
+}
+
+#[cfg(not(debug_assertions))]
+fn fault_printer() {}
 
 #[cfg(debug_assertions)]
 fn never() -> ! {

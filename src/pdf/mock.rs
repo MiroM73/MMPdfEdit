@@ -4,6 +4,8 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
+use crate::print::devmode::Sides;
+
 use super::edit::{EditError, EditInfo, EditOp, Edited, Listing, Loaded};
 use super::text::PageText;
 use super::{
@@ -171,15 +173,17 @@ impl PdfBackend for MockBackend {
         &mut self,
         _id: super::PrintId,
         _doc: DocId,
-        _settings: &crate::print::PrintSettings,
+        settings: &crate::print::PrintSettings,
         _opened: PrintOpened,
-    ) -> Result<(), PdfError> {
+    ) -> Result<Sides, PdfError> {
         self.prints.lock().unwrap().push("start".into());
-        Ok(())
+        // The bytes are the structure the printer uses, as with a real one.
+        Ok(crate::print::devmode::sides(&settings.devmode).unwrap_or_default())
     }
 
-    fn print_page(&mut self, _id: super::PrintId, page: usize) -> Result<(), PdfError> {
-        self.prints.lock().unwrap().push(format!("page {page}"));
+    fn print_page(&mut self, _id: super::PrintId, page: Option<usize>) -> Result<(), PdfError> {
+        let what = page.map_or("blank".into(), |page| format!("page {page}"));
+        self.prints.lock().unwrap().push(what);
         Ok(())
     }
 

@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use pdfium_render::prelude::*;
 
 use crate::pageview::Turn;
+use crate::print::devmode::Sides;
 
 use super::{
     Bitmap, DocId, DocInfo, DocProperties, MAX_OUTLINE_DEPTH, MAX_OUTLINE_ITEMS, OutlineItem,
@@ -612,12 +613,12 @@ impl RawEngine for LocalEngine {
         _doc: DocId,
         _settings: &crate::print::PrintSettings,
         _opened: PrintOpened,
-    ) -> Result<(), PdfError> {
+    ) -> Result<Sides, PdfError> {
         Err(PdfError::Failed("printing is not supported here".into()))
     }
 
     #[cfg(not(windows))]
-    fn print_page(&mut self, _id: PrintId, _page: usize) -> Result<(), PdfError> {
+    fn print_page(&mut self, _id: PrintId, _page: Option<usize>) -> Result<(), PdfError> {
         Err(PdfError::NoSuchTarget)
     }
 
@@ -657,7 +658,7 @@ impl RawEngine for LocalEngine {
         doc: DocId,
         settings: &crate::print::PrintSettings,
         opened: PrintOpened,
-    ) -> Result<(), PdfError> {
+    ) -> Result<Sides, PdfError> {
         // Dropping `opened` (the document is gone, the copy fails) cancels the job in the spooler.
         let PrintOpened::Session(session) = opened else {
             return Err(PdfError::Failed("the printer was not opened".into()));
@@ -681,13 +682,17 @@ impl RawEngine for LocalEngine {
         if let Some(copy) = copy {
             self.print_copies.insert(id, (copy, settings.annotations));
         }
+        let sides = session.sides();
         self.prints.insert(id, *session);
-        Ok(())
+        Ok(sides)
     }
 
     #[cfg(windows)]
-    fn print_page(&mut self, id: PrintId, page: usize) -> Result<(), PdfError> {
+    fn print_page(&mut self, id: PrintId, page: Option<usize>) -> Result<(), PdfError> {
         let session = self.prints.get_mut(&id).ok_or(PdfError::NoSuchTarget)?;
+        let Some(page) = page else {
+            return session.blank_side();
+        };
         let document = match self.print_copies.get(&id) {
             Some((copy, _)) => copy,
             None => self.docs.get(&session.doc).ok_or(PdfError::NoSuchTarget)?,

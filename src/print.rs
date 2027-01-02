@@ -5,9 +5,13 @@
 //! Everything here is pure and unit-tested; no handle of the printing system crosses a thread (a
 //! device context is created and used by the PDF worker only), so [`PrintSettings`] is plain data.
 
+pub mod devmode;
+
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
+
+use devmode::Sides;
 
 /// How the page is scaled onto the paper.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,16 +114,32 @@ pub fn parse_range(text: &str, count: usize) -> Result<Vec<usize>, RangeError> {
 /// The order the pages are sent to the printer in: every page `copies` times, either as whole
 /// copies (`collate`: 1 2 3, 1 2 3) or page by page (1 1, 2 2, 3 3). Copies are produced here
 /// instead of asking the driver (`dmCopies`), which not every driver honours.
-pub fn print_sequence(pages: &[usize], copies: u32, collate: bool) -> Vec<usize> {
+///
+/// On two-sided sheets whole sheets are repeated (collated: 1 2, 3 -, 1 2, 3; else 1 2, 1 2, 3 -,
+/// 3). `None` is a blank side: without it a copy would start on the back of the one before.
+pub fn print_sequence(
+    pages: &[usize],
+    copies: u32,
+    collate: bool,
+    sides: Sides,
+) -> Vec<Option<usize>> {
     let copies = copies.max(1) as usize;
-    if collate {
-        (0..copies).flat_map(|_| pages.iter().copied()).collect()
-    } else {
-        pages
-            .iter()
-            .flat_map(|&p| std::iter::repeat_n(p, copies))
-            .collect()
+    // What is repeated as a whole before the next part comes.
+    let part = match (collate, sides.two()) {
+        (true, _) => pages.len().max(1),
+        (false, true) => 2,
+        (false, false) => 1,
+    };
+    let mut sequence = Vec::new();
+    for part in pages.chunks(part) {
+        for copy in 0..copies {
+            if copy > 0 && sides.two() && part.len() % 2 == 1 {
+                sequence.push(None);
+            }
+            sequence.extend(part.iter().copied().map(Some));
+        }
     }
+    sequence
 }
 
 #[cfg(any(windows, test))] // placing pages is part of the Windows print path
@@ -213,6 +233,11 @@ pub struct PrintSettings {
     pub annotations: bool,
     /// Turn a page whose orientation differs from the paper.
     pub auto_rotate: bool,
+    /// Draw everything in shades of grey: not every driver honours `dmColor`.
+    pub grey: bool,
+    /// Ask the driver for its defaults when `devmode` is empty, so that the answer to the start of
+    /// the job says how many sides are printed. A slow call, needed only for more copies.
+    pub ask_sides: bool,
     /// The name of the job in the print queue.
     pub job_name: String,
     /// Print into this file instead of to the printer (the "Microsoft Print to PDF" driver then
@@ -257,10 +282,46 @@ mod tests {
 
     #[test]
     fn copies_collated_or_not() {
-        assert_eq!(print_sequence(&[0, 1], 1, true), vec![0, 1]);
-        assert_eq!(print_sequence(&[0, 1], 2, true), vec![0, 1, 0, 1]);
-        assert_eq!(print_sequence(&[0, 1], 2, false), vec![0, 0, 1, 1]);
-        assert_eq!(print_sequence(&[4], 0, false), vec![4]);
+        let order = |pages: &[usize], copies, collate| {
+            let order = print_sequence(pages, copies, collate, Sides::One);
+            order.into_iter().map(Option::unwrap).collect::<Vec<_>>()
+        };
+        assert_eq!(order(&[0, 1], 1, true), vec![0, 1]);
+        assert_eq!(order(&[0, 1], 2, true), vec![0, 1, 0, 1]);
+        assert_eq!(order(&[0, 1, 2], 2, true), vec![0, 1, 2, 0, 1, 2]);
+        assert_eq!(order(&[0, 1], 2, false), vec![0, 0, 1, 1]);
+        assert_eq!(order(&[4], 0, false), vec![4]);
+        assert!(order(&[], 2, true).is_empty());
+    }
+
+    /// Every copy starts on the front of a sheet; `.` is a blank side.
+    #[test]
+    fn copies_on_two_sided_sheets() {
+        let order = |pages: &[usize], copies, collate| {
+            let order = |sides| {
+                print_sequence(pages, copies, collate, sides)
+                    .into_iter()
+                    .map(|p| p.map_or(".".to_owned(), |p| p.to_string()))
+                    .collect::<String>()
+            };
+            // The edge does not matter.
+            assert_eq!(order(Sides::LongEdge), order(Sides::ShortEdge));
+            order(Sides::LongEdge)
+        };
+        assert_eq!(order(&[1, 2, 3], 3, true), "123.123.123");
+        assert_eq!(order(&[1, 2, 3, 4], 2, true), "12341234");
+        assert_eq!(order(&[1, 2, 3, 4], 2, false), "12123434");
+        assert_eq!(order(&[1, 2, 3], 3, false), "1212123.3.3");
+        for collate in [true, false] {
+            assert_eq!(order(&[1], 3, collate), "1.1.1");
+            assert_eq!(order(&[1], 1, collate), "1");
+            // One copy is never padded.
+            assert_eq!(order(&[1, 2, 3], 1, collate), "123");
+            assert_eq!(order(&[], 3, collate), "");
+        }
+        // A selection in its own order, with a page twice.
+        assert_eq!(order(&[7, 2, 2], 2, true), "722.722");
+        assert_eq!(order(&[7, 2, 2], 2, false), "72722.2");
     }
 
     /// A4 at 600 dpi with 0.17 inch unprintable margins (a typical laser printer).

@@ -3,6 +3,7 @@
 use super::*;
 use crate::pdf::Tile;
 use crate::pdf::mock::MockBackend;
+use crate::print::devmode::Sides;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -161,12 +162,14 @@ fn print_settings(printer: &str) -> PrintSettings {
         scaling: crate::print::Scaling::Fit,
         annotations: true,
         auto_rotate: true,
+        grey: false,
+        ask_sides: false,
         job_name: "test".into(),
         output: None,
     }
 }
 
-/// A print job runs as start, one job per page, end; each step has its own answer, and an
+/// A print job runs as start, one job per page (or blank side), end; each step has its own answer, and an
 /// abort has none but reaches the engine.
 #[test]
 fn print_job_runs_page_by_page() {
@@ -175,16 +178,19 @@ fn print_job_runs_page_by_page() {
     let mut svc = PdfService::start(move || Ok(backend), || {});
     let doc = svc.open("a.pdf".into(), None);
     wait_for(&svc, |r| matches!(r, Response::Opened { .. }));
-    svc.print_start(5, doc, print_settings("p"));
+    let mut settings = print_settings("p");
+    settings.devmode = crate::print::devmode::tests::sample();
+    crate::print::devmode::set_sides(&mut settings.devmode, Sides::ShortEdge);
+    svc.print_start(5, doc, settings);
     let r = wait_for(&svc, |r| matches!(r, Response::PrintStarted { .. }));
     assert!(matches!(
         r,
         Response::PrintStarted {
             id: 5,
-            result: Ok(())
+            result: Ok(Sides::ShortEdge)
         }
     ));
-    for page in [2, 0] {
+    for page in [Some(2), None, Some(0)] {
         svc.print_page(5, page);
         let r = wait_for(&svc, |r| matches!(r, Response::PrintedPage { .. }));
         assert!(matches!(
@@ -217,7 +223,12 @@ fn print_job_runs_page_by_page() {
         }
     ));
     let log = prints.lock().unwrap().clone();
-    assert_eq!(log, ["start", "page 2", "page 0", "end", "start", "abort"]);
+    assert_eq!(
+        log,
+        [
+            "start", "page 2", "blank", "page 0", "end", "start", "abort"
+        ]
+    );
 }
 
 /// When the worker is gone, `recv` ends with `None` (the `--print` loop must not hang), also
@@ -349,7 +360,7 @@ fn an_abort_drops_the_queued_start_of_its_job() {
         }
     }
     assert_eq!(eight, Some(Err(PdfError::Cancelled)));
-    assert_eq!(nine, Some(Ok(())));
+    assert_eq!(nine, Some(Ok(Sides::One)));
     // Job 8 never started; the engine only saw the (harmless) abort of an unknown id.
     assert_eq!(*prints.lock().unwrap(), ["abort", "start"]);
 }

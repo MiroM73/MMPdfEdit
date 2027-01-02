@@ -37,12 +37,14 @@ fn prints_into_a_pdf_through_the_print_driver() {
         scaling: Scaling::Fit,
         annotations: true,
         auto_rotate: true,
+        grey: false,
+        ask_sides: false,
         job_name: "MM PdfEdit test".into(),
         output: Some(out.to_path_buf()),
     };
     backend.print_start_threaded(7, 1, &settings).unwrap();
-    backend.print_page(7, 0).unwrap();
-    backend.print_page(7, 1).unwrap();
+    backend.print_page(7, Some(0)).unwrap();
+    backend.print_page(7, Some(1)).unwrap();
     backend.print_end(7).unwrap();
     assert!(backend.engine.prints.is_empty());
     let info = backend.open(2, &out, None).unwrap();
@@ -77,7 +79,7 @@ fn prints_into_a_pdf_through_the_print_driver() {
         ..settings
     };
     backend.print_start_threaded(8, 1, &settings).unwrap();
-    backend.print_page(8, 0).unwrap();
+    backend.print_page(8, Some(0)).unwrap();
     backend.print_abort(8);
     assert!(backend.engine.prints.is_empty());
 }
@@ -127,11 +129,13 @@ trailer<</Root 1 0 R/Size 9>>
             scaling: Scaling::Fit,
             annotations,
             auto_rotate: true,
+            grey: false,
+            ask_sides: false,
             job_name: "MM PdfEdit test".into(),
             output: Some(out.to_path_buf()),
         };
         backend.print_start_threaded(9, 1, &settings).unwrap();
-        backend.print_page(9, 0).unwrap();
+        backend.print_page(9, Some(0)).unwrap();
         backend.print_end(9).unwrap();
         assert!(backend.engine.print_copies.is_empty());
         let info = backend.open(2, &out, None).unwrap();
@@ -201,12 +205,14 @@ fn prints_with_a_devmode_from_the_driver() {
         scaling: Scaling::Actual,
         annotations: true,
         auto_rotate: false,
+        grey: false,
+        ask_sides: false,
         job_name: "MM PdfEdit devmode test".into(),
         output: Some(out.to_path_buf()),
     };
     backend.print_start_threaded(9, 1, &settings).unwrap();
     // Page 2 of the sample file is the landscape page turned by 90 degrees: portrait.
-    backend.print_page(9, 1).unwrap();
+    backend.print_page(9, Some(1)).unwrap();
     backend.print_end(9).unwrap();
     let info = backend.open(2, &out, None).unwrap();
     let page = info.pages[0];
@@ -274,12 +280,14 @@ fn a_document_in_memory_prints_through_the_print_driver() {
         scaling: Scaling::Fit,
         annotations: false,
         auto_rotate: true,
+        grey: false,
+        ask_sides: false,
         job_name: "MM PdfEdit test".into(),
         output: Some(out.to_path_buf()),
     };
     backend.print_start_threaded(11, id, &settings).unwrap();
     for page in 0..pages {
-        backend.print_page(11, page).unwrap();
+        backend.print_page(11, Some(page)).unwrap();
     }
     backend.print_end(11).unwrap();
     assert!(backend.engine.prints.is_empty());
@@ -294,4 +302,293 @@ fn a_document_in_memory_prints_through_the_print_driver() {
     backend.print_start_threaded(12, id, &settings).unwrap();
     backend.close(id);
     assert!(backend.engine.prints.is_empty());
+}
+
+/// What can be coloured on a page, one kind per cell of 100 x 100 points, three in a row.
+#[cfg(windows)]
+const COLOURED: [(&str, &str); 12] = [
+    ("fill", "1 0 0 rg 5 5 40 40 re f"),
+    ("line", "0 0 1 RG 30 w 5 25 m 45 25 l S"),
+    ("text", "1 0 0 rg BT /F 60 Tf 15 3 Td (I) Tj ET"),
+    ("image", "40 0 0 40 5 5 cm /I Do"),
+    ("jpeg", "40 0 0 40 5 5 cm /J Do"),
+    ("indexed image", "40 0 0 40 5 5 cm /X Do"),
+    ("shading", "5 5 40 40 re W n /H sh"),
+    ("pattern", "/Pattern cs /P scn 5 5 40 40 re f"),
+    ("cmyk", "0 1 1 0 k 5 5 40 40 re f"),
+    ("image mask", "0 0 1 rg 40 0 0 40 5 5 cm /M Do"),
+    ("soft mask", "40 0 0 40 5 5 cm /S Do"),
+    // The comment of the page is here.
+    ("comment", ""),
+];
+
+/// Objects that make PDFium print the whole page in another way: through a bitmap.
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum With {
+    Nothing,
+    Masks,
+    Blending,
+}
+
+/// A page with all of [`COLOURED`], the two masks only with [`With::Masks`].
+#[cfg(windows)]
+fn coloured_page(with: With) -> Vec<u8> {
+    let mut jpeg = Vec::new();
+    jpeg_encoder::Encoder::new(&mut jpeg, 95)
+        .encode(
+            &[220, 20, 20].repeat(256),
+            16,
+            16,
+            jpeg_encoder::ColorType::Rgb,
+        )
+        .unwrap();
+    let image = |extra: &str| {
+        format!("/Type/XObject/Subtype/Image/Width 16/Height 16/BitsPerComponent 8{extra}")
+    };
+    let mut content = String::new();
+    for (n, (kind, what)) in COLOURED.iter().enumerate() {
+        if !kind.ends_with(" mask") || with == With::Masks {
+            let (x, y) = (n % 3 * 100, n / 3 * 100);
+            content += &format!("q 2 0 0 2 {x} {y} cm {what} Q\n");
+        }
+    }
+    if with == With::Blending {
+        content += "q /G gs 0 1 0 rg 0 0 300 4 re f Q\n";
+    }
+    let stream = |dict: &str, data: &[u8]| {
+        let mut out = format!("<<{dict}/Length {}>>stream\n", data.len()).into_bytes();
+        out.extend_from_slice(data);
+        out.extend_from_slice(b"\nendstream");
+        out
+    };
+    let objects: Vec<Vec<u8>> = vec![
+        b"<</Type/Catalog/Pages 2 0 R>>".to_vec(),
+        b"<</Type/Pages/Kids[3 0 R]/Count 1>>".to_vec(),
+        b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 400]/Contents 4 0 R/Annots[13 0 R]/Resources<<\
+          /Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica-Bold>>>>\
+          /XObject<</I 5 0 R/J 6 0 R/X 7 0 R/M 8 0 R/S 9 0 R>>\
+          /ExtGState<</G<</ca 0.5/BM/Multiply>>>>\
+          /Shading<</H 11 0 R>>/Pattern<</P 12 0 R>>>>>>"
+            .to_vec(),
+        stream("", content.as_bytes()),
+        stream(
+            &image("/ColorSpace/DeviceRGB"),
+            &[20, 20, 220].repeat(256),
+        ),
+        stream(&image("/ColorSpace/DeviceRGB/Filter/DCTDecode"), &jpeg),
+        stream(
+            &image("/ColorSpace[/Indexed/DeviceRGB 1<DC1414000000>]"),
+            &[0; 256],
+        ),
+        stream(
+            "/Type/XObject/Subtype/Image/ImageMask true/Width 8/Height 8/BitsPerComponent 1",
+            &[0; 8],
+        ),
+        stream(
+            &image("/ColorSpace/DeviceRGB/SMask 10 0 R"),
+            &[220, 20, 20].repeat(256),
+        ),
+        stream(&image("/ColorSpace/DeviceGray"), &[200; 256]),
+        b"<</ShadingType 2/ColorSpace/DeviceRGB/Coords[0 0 50 0]/Extend[true true]\
+          /Function<</FunctionType 2/Domain[0 1]/C0[1 0 0]/C1[0 0 1]/N 1>>>>"
+            .to_vec(),
+        stream(
+            "/Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 8 8]/XStep 8/YStep 8\
+             /Resources<<>>",
+            b"1 0 0 rg 0 0 7 7 re f",
+        ),
+        b"<</Type/Annot/Subtype/Highlight/F 4/Rect[210 310 290 390]/C[1 1 0]\
+          /QuadPoints[210 390 290 390 210 310 290 310]/AP<</N 14 0 R>>>>"
+            .to_vec(),
+        stream(
+            "/Type/XObject/Subtype/Form/BBox[0 0 40 40]",
+            b"1 1 0 rg 0 0 40 40 re f",
+        ),
+    ];
+    let mut pdf = b"%PDF-1.7\n".to_vec();
+    for (n, object) in objects.iter().enumerate() {
+        pdf.extend_from_slice(format!("{} 0 obj\n", n + 1).as_bytes());
+        pdf.extend_from_slice(object);
+        pdf.extend_from_slice(b"\nendobj\n");
+    }
+    pdf.extend_from_slice(b"trailer<</Root 1 0 R/Size 15>>\n");
+    pdf
+}
+
+/// Black and white (#253): the driver is told nothing (an empty `DEVMODE`, as if it ignored
+/// `dmColor`), PDFium alone draws every kind of content without colour; without `grey` each of
+/// them has its colour. Skipped without the driver or `pdfium.dll`.
+#[cfg(windows)]
+#[test]
+fn black_and_white_prints_no_colour() {
+    use crate::print::{PrintSettings, Scaling};
+    const DRIVER: &str = "Microsoft Print to PDF";
+    let _engine = lock_engine();
+    let Ok(mut backend) = PdfiumBackend::load() else {
+        return;
+    };
+    if !crate::pdf::winprint::list_printers()
+        .iter()
+        .any(|p| p == DRIVER)
+    {
+        eprintln!("skipped, no {DRIVER}");
+        return;
+    }
+    for with in [With::Nothing, With::Masks, With::Blending] {
+        let path = TempPdf::new("print-grey-in");
+        std::fs::write(&path, coloured_page(with)).unwrap();
+        backend.open(1, &path, None).unwrap();
+        for grey in [false, true] {
+            let out = TempPdf::new("print-grey-out");
+            let settings = PrintSettings {
+                printer: DRIVER.into(),
+                devmode: Vec::new(),
+                scaling: Scaling::Fit,
+                annotations: true,
+                auto_rotate: true,
+                grey,
+                ask_sides: false,
+                job_name: "MM PdfEdit test".into(),
+                output: Some(out.to_path_buf()),
+            };
+            backend.print_start_threaded(9, 1, &settings).unwrap();
+            backend.print_page(9, Some(0)).unwrap();
+            backend.print_end(9).unwrap();
+            let page = backend.open(2, &out, None).unwrap().pages[0];
+            let (w, h) = (page.width as u32, page.height as u32);
+            let bitmap = backend
+                .render(&RenderSpec {
+                    doc: 2,
+                    page: 0,
+                    width: w,
+                    height: h,
+                    tile: Tile { x: 0, y: 0, w, h },
+                    dark: Default::default(),
+                    revision: 0,
+                    turn: crate::pageview::Turn::R0,
+                })
+                .unwrap();
+            let colour = |p: &[u8]| p[..3].iter().max().unwrap() - p[..3].iter().min().unwrap();
+            if grey {
+                let most = bitmap.rgba.chunks(4).map(colour).max().unwrap();
+                assert!(most < 8, "{with:?}: colour is left ({most})");
+            }
+            // The page is centred on the paper and fills its width or height.
+            let scale = (w as f32 / 300.0).min(h as f32 / 400.0);
+            let corner = |size: u32, page: f32| (size as f32 - page * scale) / 2.0;
+            for (n, (kind, _)) in COLOURED.iter().enumerate() {
+                if kind.ends_with(" mask") && with != With::Masks {
+                    continue;
+                }
+                // The middle of the cell; the rows go up from the bottom of the page.
+                let x = corner(w, 300.0) + (n % 3 * 100 + 50) as f32 * scale;
+                let y = corner(h, 400.0) + (400 - n / 3 * 100 - 50) as f32 * scale;
+                let at = (y as usize * w as usize + x as usize) * 4;
+                let pixel = &bitmap.rgba[at..at + 4];
+                assert!(
+                    pixel.iter().any(|v| *v < 235),
+                    "{with:?}, grey {grey}: no {kind} {pixel:?}"
+                );
+                let expected = if grey { 0..8 } else { 100..255 + 1 };
+                assert!(
+                    expected.contains(&i32::from(colour(pixel))),
+                    "{with:?}, grey {grey}: {kind} {pixel:?}"
+                );
+            }
+            backend.close(2);
+        }
+        backend.close(1);
+    }
+}
+
+/// A blank side is a page of its own without anything on it, and the start of a job tells how
+/// many sides are printed: this driver prints on one, also when the settings ask for two (#253).
+/// Skipped without the driver or `pdfium.dll`.
+#[cfg(windows)]
+#[test]
+fn a_blank_side_is_an_empty_page() {
+    use crate::print::devmode::{self, Sides};
+    use crate::print::{PrintSettings, Scaling};
+    const DRIVER: &str = "Microsoft Print to PDF";
+    let _engine = lock_engine();
+    let Ok(mut backend) = PdfiumBackend::load() else {
+        return;
+    };
+    if !crate::pdf::winprint::list_printers()
+        .iter()
+        .any(|p| p == DRIVER)
+    {
+        eprintln!("skipped, no {DRIVER}");
+        return;
+    }
+    let support = crate::pdf::winprint::printer_support(DRIVER);
+    assert_eq!((support.duplex, support.color), (Some(false), Some(true)));
+    assert!(devmode::can_change(&support.defaults));
+    let mut devmode = support.defaults;
+    assert!(devmode::set_sides(&mut devmode, Sides::LongEdge));
+    let path = write_temp("print-blank-in", MINIMAL_PDF);
+    backend.open(1, &path, None).unwrap();
+    for devmode in [devmode, Vec::new()] {
+        let out = TempPdf::new("print-blank-out");
+        let settings = PrintSettings {
+            printer: DRIVER.into(),
+            devmode,
+            scaling: Scaling::Fit,
+            annotations: true,
+            auto_rotate: true,
+            grey: false,
+            ask_sides: true,
+            job_name: "MM PdfEdit test".into(),
+            output: Some(out.to_path_buf()),
+        };
+        let sides = backend.print_start_threaded(9, 1, &settings).unwrap();
+        assert_eq!(sides, Sides::One);
+        for page in [Some(0), None, Some(0)] {
+            backend.print_page(9, page).unwrap();
+        }
+        backend.print_end(9).unwrap();
+        let info = backend.open(2, &out, None).unwrap();
+        assert_eq!(info.pages.len(), 3);
+        let (w, h) = (100, 100);
+        let painted: Vec<bool> = (0..3)
+            .map(|page| {
+                let spec = RenderSpec {
+                    doc: 2,
+                    page,
+                    width: w,
+                    height: h,
+                    tile: Tile { x: 0, y: 0, w, h },
+                    dark: Default::default(),
+                    revision: 0,
+                    turn: crate::pageview::Turn::R0,
+                };
+                let bitmap = backend.render(&spec).unwrap();
+                bitmap.rgba.iter().any(|v| *v < 250)
+            })
+            .collect();
+        assert_eq!(painted, [true, false, true]);
+        backend.close(2);
+    }
+    // A job that is cancelled after a blank side leaves nothing behind, and a structure shorter
+    // than that of the driver is an error before the driver sees it, not a job with the defaults.
+    let out = TempPdf::new("print-blank-abort");
+    let mut settings = PrintSettings {
+        printer: DRIVER.into(),
+        devmode: Vec::new(),
+        scaling: Scaling::Fit,
+        annotations: true,
+        auto_rotate: true,
+        grey: false,
+        ask_sides: false,
+        job_name: "MM PdfEdit test".into(),
+        output: Some(out.to_path_buf()),
+    };
+    backend.print_start_threaded(10, 1, &settings).unwrap();
+    backend.print_page(10, None).unwrap();
+    backend.print_abort(10);
+    assert!(backend.engine.prints.is_empty());
+    assert!(backend.print_page(10, None).is_err());
+    settings.devmode = vec![0; 80];
+    assert!(backend.print_start_threaded(11, 1, &settings).is_err());
 }

@@ -14,7 +14,7 @@ use super::{
     Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PagePicture, PdfBackend, PdfError, PrintId,
     PrintOpened, RenderSpec, Rights, fileinfo, links::PageLink, styles::PageStyles,
 };
-use crate::print::PrintSettings;
+use crate::print::{PrintSettings, devmode::Sides};
 
 #[path = "backend_edit.rs"]
 mod editing;
@@ -155,11 +155,11 @@ impl<E: RawEngine> PdfBackend for Backend<E> {
         doc: DocId,
         settings: &PrintSettings,
         opened: PrintOpened,
-    ) -> Result<(), PdfError> {
+    ) -> Result<Sides, PdfError> {
         self.engine.print_start(id, doc, settings, opened)
     }
 
-    fn print_page(&mut self, id: PrintId, page: usize) -> Result<(), PdfError> {
+    fn print_page(&mut self, id: PrintId, page: Option<usize>) -> Result<(), PdfError> {
         self.engine.print_page(id, page)
     }
 
@@ -273,7 +273,7 @@ impl PdfiumBackend {
         id: PrintId,
         doc: DocId,
         settings: &PrintSettings,
-    ) -> Result<(), PdfError> {
+    ) -> Result<Sides, PdfError> {
         let job = settings.clone();
         let opened = std::thread::spawn(move || Self::open_print(doc, &job))
             .join()

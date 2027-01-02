@@ -268,11 +268,13 @@ fn marked_text_is_printed_with_the_annotations() {
             scaling: Scaling::Fit,
             annotations,
             auto_rotate: true,
+            grey: false,
+            ask_sides: false,
             job_name: "MM PdfEdit test".into(),
             output: Some(out.clone()),
         };
         backend.print_start_threaded(id, 5, &settings).unwrap();
-        backend.print_page(id, 0).unwrap();
+        backend.print_page(id, Some(0)).unwrap();
         backend.print_end(id).unwrap();
         let doc = id + 100;
         let info = backend.open(doc, &out, None).unwrap();

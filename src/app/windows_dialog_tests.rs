@@ -20,11 +20,15 @@ impl Harness {
     }
 
     pub(super) fn click(&mut self, key: &str) {
+        self.click_role(key, Role::Button);
+    }
+
+    fn click_role(&mut self, key: &str, role: Role) {
         self.ctx.enable_accesskit();
         self.frame();
         let label = t!(key);
-        let found = self.node(&label, Role::Button);
-        let (viewport, target_node) = found.unwrap_or_else(|| panic!("no button {label}"));
+        let found = self.node(&label, role);
+        let (viewport, target_node) = found.unwrap_or_else(|| panic!("no {role:?} {label}"));
         let press = egui::Event::AccessKitActionRequest(ActionRequest {
             action: Action::Click,
             target_tree: TreeId::ROOT,
@@ -184,7 +188,98 @@ fn print_prints_the_document_it_was_opened_for() {
     let id = h.in_new_window("b");
     h.focus(id);
     h.click("print.print");
-    assert_eq!(h.app.print_job.as_ref().map(|j| j.doc()), Some(a));
+    let job = h.app.print_job.as_ref().unwrap();
+    assert_eq!(job.doc(), a);
+    // Nothing was changed: the driver gets no settings and is not asked for them.
+    let sent = &job.settings;
+    assert!(sent.devmode.is_empty() && !sent.grey && !sent.ask_sides);
+}
+
+/// The process that asks the driver ends when nobody waits for it: another printer is selected, or
+/// the window is closed.
+#[test]
+fn asking_the_printer_ends_with_the_window() {
+    let mut h = Harness::new(&["a"]);
+    h.app.open_print_dialog();
+    h.app.print_dlg.printer = "one".into();
+    h.frame();
+    let one = h.app.print_dlg.device.watch();
+    assert!(!one.is_closing());
+    h.app.print_dlg.printer = "two".into();
+    h.frame();
+    let two = h.app.print_dlg.device.watch();
+    assert!(one.is_closing() && !two.is_closing());
+    h.click("print.cancel");
+    assert!(two.is_closing());
+    for close in [true, false] {
+        h.app.open_print_dialog();
+        h.app.print_dlg.printer = "three".into();
+        h.frame();
+        let three = h.app.print_dlg.device.watch();
+        assert!(!three.is_closing());
+        if close {
+            // The cross of the window, or Esc.
+            h.app.print_win.close();
+            h.frame();
+        } else {
+            h.click("print.print");
+        }
+        assert!(three.is_closing(), "{close}");
+    }
+}
+
+/// Duplex and black and white chosen in the window (#253), and two copies of three pages: a blank
+/// side goes between them, and nobody counts it as a page.
+#[test]
+fn print_on_both_sides_without_colour() {
+    use crate::app::printing::Device;
+    use crate::print::devmode::{self, Sides};
+    let mut h = Harness::new(&["a"]);
+    h.app.open_print_dialog();
+    let dlg = &mut h.app.print_dlg;
+    dlg.printer = "none".into();
+    dlg.copies = 2;
+    let support = crate::pdf::PrinterSupport {
+        duplex: Some(true),
+        color: Some(true),
+        defaults: devmode::tests::sample(),
+    };
+    dlg.device = Device::pretend("none", support);
+    h.ctx.enable_accesskit();
+    h.frame();
+    // The edge can be chosen only with duplex.
+    let short = t!("print.duplex.short");
+    assert!(h.node(&short, Role::RadioButton).is_none());
+    h.click_role("print.duplex", Role::CheckBox);
+    let sides = |h: &Harness| devmode::sides(&h.app.print_dlg.devmode);
+    assert_eq!(sides(&h), Some(Sides::LongEdge));
+    h.click_role("print.duplex.short", Role::RadioButton);
+    assert_eq!(sides(&h), Some(Sides::ShortEdge));
+    h.click_role("print.color.bw", Role::RadioButton);
+    assert_eq!(devmode::color(&h.app.print_dlg.devmode), Some(false));
+    assert_eq!(sides(&h), Some(Sides::ShortEdge));
+
+    let chosen = h.app.print_dlg.devmode.clone();
+    h.click("print.print");
+    let sent = &h.app.print_job.as_ref().unwrap().settings;
+    assert!(sent.grey && sent.ask_sides);
+    assert_eq!(sent.devmode, chosen);
+    let id = h.app.next_print - 1;
+    let progress = |h: &Harness| h.app.print_job.as_ref().unwrap().progress();
+    assert_eq!(progress(&h), (1, 6));
+    h.app.print_started(id, Ok(Sides::ShortEdge));
+    let mut shown = vec![progress(&h)];
+    for _ in 0..7 {
+        h.app.print_page_done(id, Ok(()));
+        shown.push(progress(&h));
+    }
+    let pages: Vec<usize> = shown.iter().map(|(page, _)| *page).collect();
+    assert_eq!(pages, [1, 2, 3, 4, 4, 5, 6, 6]);
+    assert!(shown.iter().all(|(_, total)| *total == 6));
+    h.app.print_finished(id, Ok(()));
+    assert!(h.app.print_job.is_none());
+    let told = h.app.status_info.as_ref().map(|i| i.0.clone());
+    assert_eq!(told, Some(t!("print.done", pages = 6, printer = "none")));
 }
 
 #[test]

@@ -524,6 +524,8 @@ fn an_abort_overtakes_the_end_of_a_job() {
         scaling: Default::default(),
         annotations: true,
         auto_rotate: true,
+        grey: false,
+        ask_sides: false,
         job_name: String::new(),
         output: None,
     };
@@ -605,6 +607,8 @@ fn prints_from_a_process_of_its_own() {
         scaling: Scaling::Fit,
         annotations: true,
         auto_rotate: true,
+        grey: false,
+        ask_sides: false,
         job_name: "MM PdfEdit test".into(),
         output: Some(out.0.clone()),
     };
@@ -613,11 +617,12 @@ fn prints_from_a_process_of_its_own() {
     assert!(backend.engine.is_printing(1));
     // The view goes on from the process of the document.
     assert_eq!(color(&backend.render(&spec(1, 1)).unwrap()), GREEN);
-    backend.print_page(5, 0).unwrap();
-    backend.print_page(5, 2).unwrap();
+    backend.print_page(5, Some(0)).unwrap();
+    backend.print_page(5, None).unwrap();
+    backend.print_page(5, Some(2)).unwrap();
     backend.print_end(5).unwrap();
     assert!(!backend.engine.is_printing(1));
-    assert_eq!(backend.open(2, &out.0, None).unwrap().pages.len(), 2);
+    assert_eq!(backend.open(2, &out.0, None).unwrap().pages.len(), 3);
     backend.close(2);
     // Never another file than the one on screen.
     let mut other = three_pages();
@@ -631,4 +636,53 @@ fn prints_from_a_process_of_its_own() {
         backend.print_start(6, 1, &settings, opened),
         Err(PdfError::Open(_))
     ));
+}
+
+/// What a printer can do is asked in a process of its own (#253): the answer is that of the
+/// driver. Skipped without the driver or `pdfium.dll`.
+#[cfg(windows)]
+#[test]
+fn a_helper_asks_what_the_printer_can_do() {
+    use crate::pdf::winprint;
+    const DRIVER: &str = "Microsoft Print to PDF";
+    if super::super::pdfium::library_path().is_none()
+        || !winprint::list_printers().iter().any(|p| p == DRIVER)
+    {
+        eprintln!("skipped, no PDFium or no {DRIVER}");
+        return;
+    }
+    let support = printer_support(DRIVER, &Watch::default()).expect("an answer");
+    assert_eq!((support.duplex, support.color), (Some(false), Some(true)));
+    assert!(crate::print::devmode::can_change(&support.defaults));
+}
+
+/// A driver that crashes or hangs costs the helper only, and nobody waits for ever.
+#[test]
+fn a_printer_driver_that_fails_says_nothing() {
+    if super::super::pdfium::library_path().is_none() {
+        return;
+    }
+    let ask = |fault: &str, watch: &Watch, limit| {
+        FAULT.set(Some(fault.into()));
+        let watch = watch.clone();
+        start_call(move || ask_support("p", &watch, limit))
+    };
+    let watch = Watch::default();
+    let crashed = ask("crash-printer", &watch, LIMIT);
+    assert_eq!(result_of("end of the crash", crashed), None);
+    // The time limit.
+    let hung = ask("hang-printer", &watch, Duration::from_millis(300));
+    assert_eq!(result_of("end by the limit", hung), None);
+    // The window is closed while the driver hangs: its process is ended, far before the limit.
+    let hung = ask("hang-printer", &watch, LIMIT * 100);
+    let process = wait_for("call of the driver", || {
+        let state = watch.state();
+        state.call.as_ref().map(|(_, process)| process.clone())
+    });
+    watch.close();
+    assert_eq!(result_of("end by the close", hung), None);
+    assert!(matches!(client::lock(&process).try_wait(), Ok(Some(_))));
+    // From then on nothing is started.
+    let late = ask("hang-printer", &watch, LIMIT * 100);
+    assert_eq!(result_of("refusal", late), None);
 }

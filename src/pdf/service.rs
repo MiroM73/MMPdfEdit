@@ -506,8 +506,8 @@ impl PdfService {
         }
     }
 
-    /// Prints one page of a started job (answer: [`Response::PrintedPage`]).
-    pub fn print_page(&self, id: PrintId, page: usize) {
+    /// Prints one page (`None` = a blank side) of a started job (answer: [`Response::PrintedPage`]).
+    pub fn print_page(&self, id: PrintId, page: Option<usize>) {
         let request = Request::PrintPage { id, page };
         self.send(request, Priority::Normal, CancelToken::default());
     }

@@ -16,9 +16,10 @@ use crate::pdf::links::PageLink;
 use crate::pdf::styles::PageStyles;
 use crate::pdf::text::{PageText, TextRect};
 use crate::pdf::{
-    Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PagePicture, PdfError, PrintId, RenderSpec,
+    Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PagePicture, PdfError, PrintId,
+    PrinterSupport, RenderSpec,
 };
-use crate::print::PrintSettings;
+use crate::print::{PrintSettings, devmode::Sides};
 
 /// The helper writes this first; whatever a library printed before it is skipped.
 pub(super) const MAGIC: [u8; 16] = *b"\x02MMPdfEngine-1\x03\n";
@@ -77,10 +78,13 @@ pub(super) enum Call {
     PageLinks(DocId, usize),
     AnnotationCount(DocId, usize),
     Properties(DocId),
+    /// What a printer can do; needs no document.
+    PrinterSupport(String),
     PrintOpen(DocId, PrintSettings),
     /// Starts the job with the printer that was opened by [`Call::PrintOpen`].
     PrintStart(PrintId, DocId, PrintSettings),
-    PrintPage(PrintId, usize),
+    /// Without a page: a blank side.
+    PrintPage(PrintId, Option<usize>),
     PrintEnd(PrintId),
     PrintAbort(PrintId),
     Close(DocId),
@@ -113,6 +117,8 @@ pub(super) enum Reply {
     Links(Vec<PageLink>),
     Count(usize),
     Properties(DocProperties),
+    PrinterSupport(PrinterSupport),
+    PrintStarted(Sides),
 }
 
 #[derive(Debug, Serialize, Deserialize)]

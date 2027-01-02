@@ -30,9 +30,9 @@ use super::styles::PageStyles;
 use super::text::{PageText, TextRect};
 use super::{
     Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PagePicture, PdfError, PrintId,
-    PrintOpened, RenderSpec,
+    PrintOpened, PrinterSupport, RenderSpec,
 };
-use crate::print::PrintSettings;
+use crate::print::{PrintSettings, devmode::Sides};
 
 /// After so many crashes a document gets no new process until it is opened again.
 const MAX_CRASHES: u32 = 10;
@@ -97,7 +97,7 @@ impl Watch {
         }
     }
 
-    fn is_closing(&self) -> bool {
+    pub fn is_closing(&self) -> bool {
         self.state().closing
     }
 
@@ -278,6 +278,49 @@ fn check_unchanged(origin: &Origin) -> Result<(), PdfError> {
             "the file was changed or moved by another program".into(),
         )),
         _ => Ok(()),
+    }
+}
+
+/// How long a driver may take to say what its printer can do.
+const SUPPORT_LIMIT: Duration = Duration::from_secs(60);
+
+/// Asks the driver what a printer can do (#253), in a process that ends with the answer: the
+/// driver's code may crash or hang, and this runs as soon as the Print window opens. `None` when
+/// it did, or when [`Watch::close`] said that nobody waits any more. Blocks: not on the UI thread.
+pub fn printer_support(printer: &str, watch: &Watch) -> Option<PrinterSupport> {
+    ask_support(printer, watch, SUPPORT_LIMIT)
+}
+
+fn ask_support(printer: &str, watch: &Watch, limit: Duration) -> Option<PrinterSupport> {
+    let failed = |why: &str| {
+        crate::diag::warn("print", format!("the printer driver was not asked: {why}"));
+    };
+    if watch.is_closing() {
+        return None;
+    }
+    let mut client = Client::start()
+        .inspect_err(|e| failed(&e.to_string()))
+        .ok()?;
+    if !watch.begin(client.process(), false) {
+        return None;
+    }
+    let answer = client::with_limit(client.process(), limit, || {
+        client.ask(&Call::PrinterSupport(printer.to_owned()))
+    });
+    let stopped = watch.end();
+    match answer {
+        Ok(Ok(Reply::PrinterSupport(support))) => Some(support),
+        Ok(Ok(_)) => None,
+        Ok(Err(e)) => {
+            failed(&e.to_string());
+            None
+        }
+        Err(Gone) => {
+            if !stopped {
+                failed(&format!("its process ended ({})", client.ended()));
+            }
+            None
+        }
     }
 }
 
@@ -507,7 +550,7 @@ impl RawEngine for RemoteEngine {
         doc: DocId,
         settings: &PrintSettings,
         opened: PrintOpened,
-    ) -> Result<(), PdfError> {
+    ) -> Result<Sides, PdfError> {
         let PrintOpened::Process(mut client) = opened else {
             return Err(PdfError::Failed("the printer was not opened".into()));
         };
@@ -524,12 +567,12 @@ impl RawEngine for RemoteEngine {
             client.ask(&Call::PrintStart(id, doc, settings.clone()))
         });
         // Dropping the client cancels the job in the spooler.
-        result?;
+        let sides: Sides = expect!(result, PrintStarted)?;
         self.prints.insert(id, (doc, *client));
-        Ok(())
+        Ok(sides)
     }
 
-    fn print_page(&mut self, id: PrintId, page: usize) -> Result<(), PdfError> {
+    fn print_page(&mut self, id: PrintId, page: Option<usize>) -> Result<(), PdfError> {
         self.print(id, &Call::PrintPage(id, page))
     }
 

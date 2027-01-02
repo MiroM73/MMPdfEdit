@@ -4,15 +4,17 @@
 //! PDFium draws a page straight into the printer's device context (`FPDF_RenderPage` with
 //! `FPDF_PRINTING`): vector graphics and text stay vector, images are sent at their own resolution,
 //! so no huge bitmaps are rendered (a 600 dpi A4 page would be ~140 MB). Everything that touches a
-//! [`PrintSession`] runs on the PDF worker thread; the UI only calls [`list_printers`],
-//! [`default_printer`] and [`printer_properties`].
+//! [`PrintSession`] runs on the PDF worker thread; the UI only calls [`list_printers`] and
+//! [`default_printer`], and [`printer_properties_for`] on a thread of its own. [`printer_support`] runs
+//! in a helper process (`remote::printer_support`).
 
 use std::ffi::c_void;
 use std::path::Path;
 
+use crate::print::devmode::{self, Sides};
 use crate::print::{Paper, PrintSettings, place_page};
 
-use super::PdfError;
+use super::{PdfError, PrinterSupport};
 
 type Handle = *mut c_void;
 
@@ -20,6 +22,7 @@ type Handle = *mut c_void;
 pub type RenderPageFn = unsafe extern "C" fn(Handle, Handle, i32, i32, i32, i32, i32, i32);
 
 const FPDF_ANNOT: i32 = 0x01;
+const FPDF_GRAYSCALE: i32 = 0x08;
 const FPDF_PRINTING: i32 = 0x800;
 
 #[repr(C)]
@@ -77,7 +80,17 @@ unsafe extern "system" {
         input: *const u8,
         mode: u32,
     ) -> i32;
+    fn DeviceCapabilitiesW(
+        device: *const u16,
+        port: *const u16,
+        capability: u16,
+        output: *mut u16,
+        mode: *const u8,
+    ) -> i32;
 }
+
+const DC_DUPLEX: u16 = 7;
+const DC_COLORDEVICE: u16 = 32;
 
 #[link(name = "kernel32")]
 unsafe extern "system" {
@@ -101,9 +114,10 @@ fn wide_path(p: &Path) -> Vec<u16> {
 }
 
 /// A copy of `bytes` in 8-byte aligned storage (a `DEVMODEW` must be aligned; a `Vec<u8>` is not
-/// guaranteed to be).
+/// guaranteed to be). Never shorter than the structure says it is: the driver reads that much.
 fn aligned(bytes: &[u8]) -> Vec<u64> {
-    let mut v = vec![0u64; bytes.len().div_ceil(8)];
+    let len = bytes.len().max(devmode::declared_len(bytes));
+    let mut v = vec![0u64; len.div_ceil(8)];
     // SAFETY: `v` has at least `bytes.len()` bytes and does not overlap `bytes`.
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), v.as_mut_ptr().cast::<u8>(), bytes.len())
@@ -190,7 +204,8 @@ pub fn default_printer() -> Option<String> {
 /// Shows the property box of the printer driver (paper, orientation, quality …), starting from
 /// `current` (a `DEVMODE` of an earlier call, may be empty). Returns the new `DEVMODE`, or `None`
 /// when the user cancelled or the driver has none. Blocks until the box is closed. Without
-/// `prompt` no box is shown: the driver just validates and returns `current` (or its defaults).
+/// `prompt` no box is shown: the driver just validates and returns `current` (or its defaults when
+/// that is empty; `None` when it is too short for this driver).
 #[cfg(test)]
 pub fn printer_properties(printer: &str, current: &[u8], prompt: bool) -> Option<Vec<u8>> {
     printer_properties_for(printer, current, prompt, active_window())
@@ -240,8 +255,10 @@ pub fn printer_properties_for(
         let input = aligned(current);
         let (in_ptr, mut mode) = if current.len() >= size {
             (input.as_ptr().cast::<u8>(), DM_IN_BUFFER)
-        } else {
+        } else if prompt || current.is_empty() {
             (std::ptr::null(), 0)
+        } else {
+            return None;
         };
         mode |= DM_OUT_BUFFER | if prompt { DM_IN_PROMPT } else { 0 };
         // SAFETY: `out` has `size` bytes as the driver asked, `input` (when used) holds at least
@@ -268,12 +285,52 @@ pub fn printer_properties_for(
     result
 }
 
+/// Asks the driver a yes / no capability; `None` = it does not say. May block for long.
+fn capability(printer: &str, which: u16) -> Option<bool> {
+    let name = wide(printer);
+    // SAFETY: `name` is NUL-terminated and outlives the call. These capabilities write no output;
+    // without a DEVMODE the driver answers for its defaults, and the port is optional.
+    let answer = unsafe {
+        DeviceCapabilitiesW(
+            name.as_ptr(),
+            std::ptr::null(),
+            which,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+        )
+    };
+    (answer >= 0).then_some(answer > 0)
+}
+
+/// What the printer can do, and its default settings (#253). A printer on the network or switched
+/// off may take long to answer, and a driver may crash: only in a helper process.
+pub fn printer_support(printer: &str) -> PrinterSupport {
+    PrinterSupport {
+        duplex: capability(printer, DC_DUPLEX),
+        color: capability(printer, DC_COLORDEVICE),
+        defaults: printer_properties_for(printer, &[], false, 0).unwrap_or_default(),
+    }
+}
+
+/// The sides a job with this `DEVMODE` is printed on (empty = the defaults of the printer, asked
+/// for only with `ask`).
+fn job_sides(printer: &str, mode: &[u8], ask: bool) -> Sides {
+    let duplex = || capability(printer, DC_DUPLEX);
+    if mode.is_empty() && ask {
+        let defaults = printer_properties_for(printer, &[], false, 0).unwrap_or_default();
+        devmode::printed_sides(&defaults, duplex)
+    } else {
+        devmode::printed_sides(mode, duplex)
+    }
+}
+
 /// One print job: the device context of the printer with an open document in the spooler.
 pub struct PrintSession {
     hdc: Handle,
     render: RenderPageFn,
     paper: Paper,
     settings: PrintSettings,
+    sides: Sides,
     /// The document is open (`StartDoc` done, `EndDoc` / `AbortDoc` not yet).
     open: bool,
     /// The document the pages come from (checked by the backend).
@@ -294,8 +351,22 @@ impl PrintSession {
         render: RenderPageFn,
     ) -> Result<Self, PdfError> {
         let printer = wide(&settings.printer);
-        let devmode = aligned(&settings.devmode);
-        let devmode_ptr = if settings.devmode.is_empty() {
+        // The window may have changed fields: the driver has to merge them into its private part.
+        let mode = if settings.devmode.is_empty() {
+            Vec::new()
+        } else {
+            printer_properties_for(&settings.printer, &settings.devmode, false, 0).ok_or_else(
+                || {
+                    PdfError::Failed(format!(
+                        "the printer {} did not accept the settings",
+                        settings.printer
+                    ))
+                },
+            )?
+        };
+        let sides = job_sides(&settings.printer, &mode, settings.ask_sides);
+        let devmode = aligned(&mode);
+        let devmode_ptr = if mode.is_empty() {
             std::ptr::null()
         } else {
             devmode.as_ptr().cast::<u8>()
@@ -360,6 +431,7 @@ impl PrintSession {
             render,
             paper,
             settings: settings.clone(),
+            sides,
             open: true,
             doc,
         };
@@ -369,6 +441,32 @@ impl PrintSession {
             return Err(PdfError::Failed("the printer reports no paper size".into()));
         }
         Ok(session)
+    }
+
+    pub fn sides(&self) -> Sides {
+        self.sides
+    }
+
+    /// Leaves one side of a sheet empty.
+    pub fn blank_side(&mut self) -> Result<(), PdfError> {
+        self.start_page()?;
+        self.end_page()
+    }
+
+    fn start_page(&mut self) -> Result<(), PdfError> {
+        // SAFETY: `hdc` is valid and has an open document.
+        if unsafe { StartPage(self.hdc) } <= 0 {
+            return Err(PdfError::Failed("the printer refused a new page".into()));
+        }
+        Ok(())
+    }
+
+    fn end_page(&mut self) -> Result<(), PdfError> {
+        // SAFETY: `hdc` is valid; the page was started by `start_page`.
+        if unsafe { EndPage(self.hdc) } <= 0 {
+            return Err(PdfError::Failed("the page could not be sent".into()));
+        }
+        Ok(())
     }
 
     /// Prints one page. `handle` is the `FPDF_PAGE`, `width` / `height` its size in points.
@@ -388,17 +486,13 @@ impl PrintSession {
             self.settings.scaling,
             self.settings.auto_rotate,
         );
+        let on = |set: bool, flag| if set { flag } else { 0 };
         let flags = FPDF_PRINTING
-            | if self.settings.annotations {
-                FPDF_ANNOT
-            } else {
-                0
-            };
-        // SAFETY: `hdc` is valid; a page is started and ended around the drawing.
+            | on(self.settings.annotations, FPDF_ANNOT)
+            | on(self.settings.grey, FPDF_GRAYSCALE);
+        self.start_page()?;
+        // SAFETY: `hdc` is valid and a page is started; `handle` is valid (the caller's promise).
         unsafe {
-            if StartPage(self.hdc) <= 0 {
-                return Err(PdfError::Failed("the printer refused a new page".into()));
-            }
             (self.render)(
                 self.hdc,
                 handle,
@@ -409,11 +503,8 @@ impl PrintSession {
                 i32::from(place.rotated),
                 flags,
             );
-            if EndPage(self.hdc) <= 0 {
-                return Err(PdfError::Failed("the page could not be sent".into()));
-            }
         }
-        Ok(())
+        self.end_page()
     }
 
     /// Ends the document normally: the spooler prints it.

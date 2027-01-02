@@ -3,19 +3,25 @@
 //! work on the PDF worker (`pdf/winprint.rs`), the UI sends one page at a time and so can show the
 //! progress and cancel between pages.
 
+use std::sync::mpsc::{Receiver, TryRecvError};
+
 use crate::app::*;
 use crate::pdf::PrintId;
 use crate::pdf::inmemory::InMemory;
-use crate::pdf::winprint;
-use crate::print::{PrintSettings, RangeKind};
+use crate::pdf::remote::{self, Watch};
+use crate::pdf::{PrinterSupport, winprint};
+use crate::print::{PrintSettings, RangeKind, devmode, devmode::Sides, print_sequence};
 
 /// What the Print dialog edits.
 #[derive(Default)]
 pub(in crate::app) struct PrintDialog {
     pub printers: Vec<String>,
     pub printer: String,
-    /// The `DEVMODE` of the driver's property box for `printer` (empty = the defaults).
+    /// The `DEVMODE` of `printer`, changed by the driver's property box or by the controls of the
+    /// window, which show what is in it (empty = the defaults).
     pub devmode: Vec<u8>,
+    /// What `printer` can do; asked when another printer is selected.
+    pub device: Device,
     pub range: RangeKind,
     pub range_text: String,
     pub copies: u32,
@@ -24,6 +30,97 @@ pub(in crate::app) struct PrintDialog {
     /// The property box of the driver is open on a thread of its own (it blocks its thread, and
     /// the window must keep painting): the printer it was opened for and the answer to wait for.
     pub properties: Option<(String, std::sync::mpsc::Receiver<Option<Vec<u8>>>)>,
+}
+
+/// What the driver says about a printer (#253), asked on a thread of its own, which waits for a
+/// process of its own. Both end when this is dropped.
+#[derive(Default)]
+pub(in crate::app) struct Device {
+    /// The printer that was asked.
+    printer: String,
+    support: Option<PrinterSupport>,
+    answer: Option<Receiver<PrinterSupport>>,
+    watch: Watch,
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        self.watch.close();
+    }
+}
+
+impl Device {
+    /// Asks about `printer` when it is another one than before, and takes the answer. That of a
+    /// printer no longer selected is lost with its channel. A driver that crashed or hung says
+    /// nothing.
+    pub fn follow(&mut self, printer: &str, ctx: &egui::Context) {
+        if self.printer != printer {
+            let (tx, rx) = std::sync::mpsc::channel();
+            *self = Self {
+                printer: printer.to_owned(),
+                support: None,
+                answer: Some(rx),
+                watch: Watch::default(),
+            };
+            let (name, ctx) = (printer.to_owned(), ctx.clone());
+            let watch = self.watch.clone();
+            // Without a thread the sender is dropped, which reads as "the driver says nothing".
+            let _ = std::thread::Builder::new()
+                .name("print-support".into())
+                .spawn(move || {
+                    let support = remote::printer_support(&name, &watch);
+                    let _ = tx.send(support.unwrap_or_default());
+                    ctx.request_repaint();
+                });
+        }
+        let Some(answer) = &self.answer else { return };
+        match answer.try_recv() {
+            Err(TryRecvError::Empty) => {}
+            got => {
+                self.support = Some(got.unwrap_or_default());
+                self.answer = None;
+            }
+        }
+    }
+
+    /// `None` = not known yet.
+    pub fn support(&self) -> Option<&PrinterSupport> {
+        self.support.as_ref()
+    }
+
+    #[cfg(test)]
+    pub fn pretend(printer: &str, support: PrinterSupport) -> Self {
+        Self {
+            printer: printer.to_owned(),
+            support: Some(support),
+            answer: None,
+            watch: Watch::default(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn watch(&self) -> Watch {
+        self.watch.clone()
+    }
+}
+
+impl PrintDialog {
+    /// The settings the job will use, as far as they are known: those of the window, else the
+    /// defaults of the printer.
+    pub fn mode(&self) -> &[u8] {
+        match self.device.support() {
+            Some(support) if self.devmode.is_empty() => &support.defaults,
+            _ => &self.devmode,
+        }
+    }
+
+    /// Changes the settings; from then on the window has its own.
+    pub fn change(&mut self, change: impl FnOnce(&mut [u8]) -> bool) {
+        let mut mode = self.mode().to_vec();
+        if change(&mut mode) {
+            self.devmode = mode;
+        }
+    }
 }
 
 /// The comment summary the Print window is about (#136): a file in memory that the engine has open
@@ -40,10 +137,13 @@ pub(in crate::app) struct SummaryDoc {
 pub(in crate::app) struct PrintJob {
     id: PrintId,
     doc: DocId,
-    printer: String,
-    /// The pages to send (copies already expanded), and how many were printed.
-    sequence: Vec<usize>,
-    done: usize,
+    pub settings: PrintSettings,
+    /// The pages in print order, the copies and whether they are collated.
+    order: (Vec<usize>, u32, bool),
+    /// What to send, `None` = a blank side: known when the printer has said how many sides it
+    /// prints. And how much of it was sent.
+    sequence: Vec<Option<usize>>,
+    sent: usize,
 }
 
 impl PrintJob {
@@ -52,10 +152,16 @@ impl PrintJob {
         self.doc
     }
 
+    /// The pages to print, without the blank sides.
+    fn total(&self) -> usize {
+        self.order.0.len() * self.order.1.max(1) as usize
+    }
+
     /// The page being printed (1-based) and the number of pages to print.
     pub fn progress(&self) -> (usize, usize) {
-        let total = self.sequence.len();
-        ((self.done + 1).min(total), total)
+        let total = self.total();
+        let printed = self.sequence[..self.sent].iter().flatten().count();
+        ((printed + 1).min(total), total)
     }
 }
 
@@ -130,25 +236,30 @@ impl App {
             scaling: self.cfg.print_scaling,
             annotations,
             auto_rotate: self.cfg.print_auto_rotate,
+            // Only what was chosen here or in the property box: a printer whose default is black
+            // and white gets the page as ever.
+            grey: devmode::color(&dlg.devmode) == Some(false),
+            ask_sides: dlg.copies > 1,
             job_name,
             output: None,
         };
-        let sequence = crate::print::print_sequence(pages, dlg.copies, self.cfg.print_collate);
+        let order = (pages.to_vec(), dlg.copies, self.cfg.print_collate);
         self.cfg.print_printer = dlg.printer.clone();
         self.cfg_dirty = true;
-        self.begin_print(doc, settings, sequence);
+        self.begin_print(doc, settings, order);
     }
 
     /// Sends the first request of a job (the pages follow as the answers arrive).
-    fn begin_print(&mut self, doc: DocId, settings: PrintSettings, sequence: Vec<usize>) {
+    fn begin_print(&mut self, doc: DocId, settings: PrintSettings, order: (Vec<usize>, u32, bool)) {
         let id = self.next_print;
         self.next_print += 1;
         self.print_job = Some(PrintJob {
             id,
             doc,
-            printer: settings.printer.clone(),
-            sequence,
-            done: 0,
+            settings: settings.clone(),
+            order,
+            sequence: Vec::new(),
+            sent: 0,
         });
         self.pdf.print_start(id, doc, settings);
     }
@@ -165,7 +276,7 @@ impl App {
     /// Sends the next page of the job, or the end when all pages were sent.
     fn print_next(&mut self) {
         let Some(job) = &self.print_job else { return };
-        match job.sequence.get(job.done) {
+        match job.sequence.get(job.sent) {
             Some(&page) => self.pdf.print_page(job.id, page),
             None => self.pdf.print_end(job.id),
         }
@@ -186,14 +297,18 @@ impl App {
         }
     }
 
-    pub(in crate::app) fn print_started(&mut self, id: PrintId, result: Result<(), PdfError>) {
-        if self.print_job.as_ref().is_none_or(|j| j.id != id) {
+    pub(in crate::app) fn print_started(&mut self, id: PrintId, result: Result<Sides, PdfError>) {
+        let Some(job) = self.print_job.as_mut().filter(|j| j.id == id) else {
             // Cancelled meanwhile: the abort request ends the session, or – when it overtook a
             // start that was still queued – drops that start, which then answers "cancelled".
             return;
-        }
+        };
         match result {
-            Ok(()) => self.print_next(),
+            Ok(sides) => {
+                let (pages, copies, collate) = &job.order;
+                job.sequence = print_sequence(pages, *copies, *collate, sides);
+                self.print_next();
+            }
             Err(e) => self.print_failed(id, e),
         }
     }
@@ -204,7 +319,7 @@ impl App {
         };
         match result {
             Ok(()) => {
-                job.done += 1;
+                job.sent += 1;
                 self.print_next();
             }
             Err(e) => self.print_failed(id, e),
@@ -219,8 +334,8 @@ impl App {
         match result {
             Ok(()) => self.info(t!(
                 "print.done",
-                pages = job.sequence.len(),
-                printer = job.printer
+                pages = job.total(),
+                printer = job.settings.printer
             )),
             Err(e) => self.info(t!("print.error", error = e)),
         }

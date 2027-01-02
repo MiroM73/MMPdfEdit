@@ -15,7 +15,7 @@ use super::{
     Bitmap, DocId, DocInfo, DocProperties, OutlineItem, PdfError, PrintId, PrintOpened, RenderSpec,
     Rights, UnlockError,
 };
-use crate::print::PrintSettings;
+use crate::print::{PrintSettings, devmode::Sides};
 
 /// Cancels a queued job: the worker skips it when it is cancelled before it started.
 #[derive(Clone, Debug, Default)]
@@ -154,7 +154,8 @@ pub enum Request {
     },
     PrintPage {
         id: PrintId,
-        page: usize,
+        /// `None` = a blank side.
+        page: Option<usize>,
     },
     PrintEnd {
         id: PrintId,
@@ -368,9 +369,10 @@ pub enum Response {
         chars: usize,
         result: Result<PageFound, PdfError>,
     },
+    /// The sides of the sheets the printer uses: the order of more copies depends on them.
     PrintStarted {
         id: PrintId,
-        result: Result<(), PdfError>,
+        result: Result<Sides, PdfError>,
     },
     PrintedPage {
         id: PrintId,
