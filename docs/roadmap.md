@@ -49,40 +49,13 @@ The files, dependencies and traps of every issue are in its section *Checked aga
 - Workers run on Sonnet; #188, #186, #173, #215, #229, #230 and #130 on Opus. These and #208 get an independent review.
 - After each batch: merge, tests, a check in the running program, push and a release.
 - #130 touches most of `src/app/`, so nothing else runs next to it.
+- Next are the batches P–W of the phases 16–20 (below), then phase 15 (owner, 2027-01-02).
 - Phase 15 (Linux and macOS) has no batches yet. Not planned: #82 (needs a scanner with a feeder).
-
-## Phase 15 – Linux and macOS
-Created by the owner (2026-12-24): the program shall run on Linux and macOS and offer there everything it offers on Windows. This replaces
-*Windows first, Linux must build*. #129 came from phase 13, #22 from *Later / ideas*; the others were found by going through the code
-for parts that exist on Windows only. Not in a batch yet; the order below is a proposal.
-
-| Order | Issue | What | Approach | Advisor | Needs | Status |
-|-------|-------|------|----------|---------|-------|--------|
-| 1 | #216 | macOS: build, tests and CI | PDFium for every system pinned by hash; CI job on macOS; the tests with PDFium also on Linux | yes – PDFium builds | first, everything on macOS needs it | open |
-| 2 | #129 | Linux: release archive with `libpdfium.so` | Linux job in the release workflow; what is missing is disabled with a hint | no | after the PDFium part of #216 | open |
-| 3 | #217 | Network access and the check for updates | one HTTPS client behind `http.rs`, proxy and certificates of the system | yes – which library | – | open |
-| 4 | #222 | Behaviour with the system: signing out, screen, motion, memory, reports | system calls behind the existing modules | yes – base of an edited file | – | open |
-| 5 | #221 | Work with files: clipboard, trash, default app, Open With, e-mail | freedesktop.org / D-Bus / portal; `NSWorkspace`, `NSPasteboard` | no | – | open |
-| 6 | #218 | Linux: packages and updating | AppImage first, then `.deb` / Flatpak | yes – formats | #129, #217 | open |
-| 7 | #223 | Printing | CUPS on both systems, a PDF of the chosen sheets | yes – how much without a driver window | – | open |
-| 8 | #22 | OCR: Tesseract engine | second `OcrEngine`, a process of its own; on macOS compare with the Vision framework | yes – distribution | – | open |
-| 9 | #224 | Checking signatures | CMS and certificate chains without crypt32, the same rules | **yes – security**, independent review | – | open |
-| 10 | #225 | Signing documents | Keychain; `.p12` files and PKCS#11 on Linux | **yes – security**, independent review | #224 | open |
-| 11 | #226 | Scanning | SANE and ImageCaptureCore, or eSCL for both | yes – which way | a scanner to test | open |
-| 12 | #227 | Tool windows for screen readers | accesskit for further windows (AT-SPI, NSAccessibility) | no | – | open |
-| 13 | #220 | macOS: keyboard, menu bar, opening files from the Finder | menu from the command registry; open event of the system | yes – what winit offers | #216 | open |
-| 14 | #219 | macOS: application bundle, signing and updating | `.app` in a `.dmg`, ad-hoc signature, no notarisation | no | #216, #217 | open |
-
-- Decided by the owner (2026-12-24): no Mac is at hand, Apple silicon only, no paid Apple membership (the user allows the program by hand
-  at the first start).
-- Proposed by Claude: Linux first; macOS is built and tested in CI only and offered as a preview until somebody has tried it.
-  Linux systems (x86-64): Ubuntu LTS is the main one, Linux Mint and Fedora are checked too, Debian and KDE without a promise.
-- Windows only by their nature, so not here: #128 (setup) and #214 (winget).
 
 ## Phases 16–20 – comfort and new tools
 Proposed by Claude and entered at the owner's wish (2027-01-02). The phases are divided into batches for parallel agents (`docs/parallel-agents.md`): the issues
 of one batch work in different areas, and an issue that needs another one is in a later batch. The phases are independent of each other except for the column *Needs*;
-the order is a proposal, as is their place before or after phase 15.
+the order of the batches is a proposal. **All of them come before phase 15** (owner, 2027-01-02).
 
 | Batch | Phase | Worker 1 | Worker 2 | Worker 3 | Status |
 |-------|-------|----------|----------|----------|--------|
@@ -143,6 +116,34 @@ The hardest part; the trial decides how much of the editing of text is possible.
 | 1 | #274 | Trial: change existing text | measure on real files before the design | yes – the whole issue | Opus | V | – | open |
 | 2 | #275 | Save as PDF/A | a new converted copy, PDF/A-2b first | yes – scope | Opus | V | – | open |
 | 3 | #276 | Edit existing text | by the result of #274 | yes – from the trial | Opus | W | #274 | open |
+
+## Phase 15 – Linux and macOS
+Created by the owner (2026-12-24): the program shall run on Linux and macOS and offer there everything it offers on Windows. This replaces
+*Windows first, Linux must build*. #129 came from phase 13, #22 from *Later / ideas*; the others were found by going through the code
+for parts that exist on Windows only. Not in a batch yet; the order below is a proposal.
+
+| Order | Issue | What | Approach | Advisor | Needs | Status |
+|-------|-------|------|----------|---------|-------|--------|
+| 1 | #216 | macOS: build, tests and CI | PDFium for every system pinned by hash; CI job on macOS; the tests with PDFium also on Linux | yes – PDFium builds | first, everything on macOS needs it | open |
+| 2 | #129 | Linux: release archive with `libpdfium.so` | Linux job in the release workflow; what is missing is disabled with a hint | no | after the PDFium part of #216 | open |
+| 3 | #217 | Network access and the check for updates | one HTTPS client behind `http.rs`, proxy and certificates of the system | yes – which library | – | open |
+| 4 | #222 | Behaviour with the system: signing out, screen, motion, memory, reports | system calls behind the existing modules | yes – base of an edited file | – | open |
+| 5 | #221 | Work with files: clipboard, trash, default app, Open With, e-mail | freedesktop.org / D-Bus / portal; `NSWorkspace`, `NSPasteboard` | no | – | open |
+| 6 | #218 | Linux: packages and updating | AppImage first, then `.deb` / Flatpak | yes – formats | #129, #217 | open |
+| 7 | #223 | Printing | CUPS on both systems, a PDF of the chosen sheets | yes – how much without a driver window | – | open |
+| 8 | #22 | OCR: Tesseract engine | second `OcrEngine`, a process of its own; on macOS compare with the Vision framework | yes – distribution | – | open |
+| 9 | #224 | Checking signatures | CMS and certificate chains without crypt32, the same rules | **yes – security**, independent review | – | open |
+| 10 | #225 | Signing documents | Keychain; `.p12` files and PKCS#11 on Linux | **yes – security**, independent review | #224 | open |
+| 11 | #226 | Scanning | SANE and ImageCaptureCore, or eSCL for both | yes – which way | a scanner to test | open |
+| 12 | #227 | Tool windows for screen readers | accesskit for further windows (AT-SPI, NSAccessibility) | no | – | open |
+| 13 | #220 | macOS: keyboard, menu bar, opening files from the Finder | menu from the command registry; open event of the system | yes – what winit offers | #216 | open |
+| 14 | #219 | macOS: application bundle, signing and updating | `.app` in a `.dmg`, ad-hoc signature, no notarisation | no | #216, #217 | open |
+
+- Decided by the owner (2026-12-24): no Mac is at hand, Apple silicon only, no paid Apple membership (the user allows the program by hand
+  at the first start).
+- Proposed by Claude: Linux first; macOS is built and tested in CI only and offered as a preview until somebody has tried it.
+  Linux systems (x86-64): Ubuntu LTS is the main one, Linux Mint and Fedora are checked too, Debian and KDE without a promise.
+- Windows only by their nature, so not here: #128 (setup) and #214 (winget).
 
 ## Small follow-ups (outside the phases)
 Done next to the large issues of the phases, where they do not touch the same files.
