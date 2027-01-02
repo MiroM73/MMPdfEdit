@@ -26,8 +26,20 @@ const BUDGET: usize = 8 * 1024 * 1024;
 
 /// The request for the preview of a page of `size`.
 pub fn spec(doc: DocId, page: usize, size: PageSize, dark: Dark, revision: u32) -> RenderSpec {
+    spec_in([MAX_WIDTH, MAX_HEIGHT], doc, page, size, dark, revision)
+}
+
+/// The request for a picture of a whole page that fits into a box (pixels).
+pub fn spec_in(
+    [max_width, max_height]: [f32; 2],
+    doc: DocId,
+    page: usize,
+    size: PageSize,
+    dark: Dark,
+    revision: u32,
+) -> RenderSpec {
     let (w, h) = (size.width.max(1.0), size.height.max(1.0));
-    let scale = (MAX_WIDTH / w).min(MAX_HEIGHT / h);
+    let scale = (max_width / w).min(max_height / h);
     let width = (w * scale).round().max(1.0) as u32;
     let height = (h * scale).round().max(1.0) as u32;
     RenderSpec {

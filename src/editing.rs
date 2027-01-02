@@ -695,6 +695,15 @@ impl DocEdit {
         self.send(Out::Hide(key), Waiting::Hide);
     }
 
+    /// The operation on the pages that waits for the session.
+    #[cfg(test)]
+    pub fn queued_pages(&self) -> Option<&PageOp> {
+        self.queued.iter().find_map(|q| match q {
+            Queued::Pages(op) => Some(op),
+            _ => None,
+        })
+    }
+
     /// An operation on the pages is queued or on its way.
     pub fn pages_pending(&self) -> bool {
         let queued = self

@@ -6,7 +6,7 @@ use egui::accesskit::{Action, ActionRequest, NodeId, Role, TreeId};
 
 impl Harness {
     /// The button (or the text) `label` of an open tool window.
-    fn node(&self, label: &str, role: Role) -> Option<(ViewportId, NodeId)> {
+    pub(super) fn node(&self, label: &str, role: Role) -> Option<(ViewportId, NodeId)> {
         let screen = self.screen.borrow();
         screen.trees.iter().find_map(|(viewport, tree)| {
             let main = NAMES.iter().any(|id| id.viewport() == *viewport);
@@ -19,7 +19,7 @@ impl Harness {
         })
     }
 
-    fn click(&mut self, key: &str) {
+    pub(super) fn click(&mut self, key: &str) {
         self.ctx.enable_accesskit();
         self.frame();
         let label = t!(key);

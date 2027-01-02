@@ -345,6 +345,8 @@ pub struct Config {
     pub merge_window: ToolWindowState,
     pub replace_window: ToolWindowState,
     pub number_window: ToolWindowState,
+    /// The Delete Pages window (#252).
+    pub delete_pages_window: ToolWindowState,
     /// The Calibrate window (#125).
     pub calibrate_window: ToolWindowState,
     /// The unit new measurements are shown in (#125).
@@ -573,6 +575,7 @@ impl Default for Config {
             merge_window: ToolWindowState::default(),
             replace_window: ToolWindowState::default(),
             number_window: ToolWindowState::default(),
+            delete_pages_window: ToolWindowState::default(),
             calibrate_window: ToolWindowState::default(),
             measure_unit: crate::pdf::measure::Unit::default(),
             measure_snap: true,

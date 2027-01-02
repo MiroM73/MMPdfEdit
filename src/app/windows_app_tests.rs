@@ -16,6 +16,8 @@ use egui::{Rect, ViewportCommand as Cmd, ViewportId, pos2, vec2};
 
 #[path = "windows_close_tests.rs"]
 mod close_tests;
+#[path = "delete_pages_tests.rs"]
+mod delete_pages_tests;
 #[path = "windows_dialog_tests.rs"]
 mod dialog_tests;
 #[path = "windows_session_tests.rs"]

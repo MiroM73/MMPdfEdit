@@ -36,6 +36,7 @@ mod native_window;
 mod opening;
 mod organize;
 mod page_copy;
+mod page_preview;
 mod placesync;
 mod placing;
 mod printing;
@@ -263,9 +264,11 @@ pub struct App {
     replace_dlg: dialogs::ReplaceDialog,
     /// Organize → Number Pages… (#107).
     number_win: native_window::ToolWindow,
+    delete_win: native_window::ToolWindow,
     crop_win: native_window::ToolWindow,
     marks_win: native_window::ToolWindow,
     number_dlg: dialogs::NumberDialog,
+    delete_dlg: dialogs::DeleteDialog,
     /// Comment → Calibrate (#125).
     calibrate_win: native_window::ToolWindow,
     calibrate_dlg: dialogs::CalibrateDialog,
@@ -442,9 +445,11 @@ impl App {
             replace_win: native_window::ToolWindow::new("replace"),
             replace_dlg: dialogs::ReplaceDialog::default(),
             number_win: native_window::ToolWindow::new("number"),
+            delete_win: native_window::ToolWindow::new("delete_pages"),
             crop_win: native_window::ToolWindow::new("crop"),
             marks_win: native_window::ToolWindow::new("marks"),
             number_dlg: dialogs::NumberDialog::default(),
+            delete_dlg: dialogs::DeleteDialog::default(),
             calibrate_win: native_window::ToolWindow::new("calibrate"),
             calibrate_dlg: dialogs::CalibrateDialog::default(),
             crop_dlg: dialogs::CropDialog::default(),

@@ -54,6 +54,7 @@ const DIALOGS: &[Dialog] = &[
     staying(|a| &mut a.merge_win, App::merge_window),
     dialog(|a| &mut a.replace_win, App::replace_window),
     dialog(|a| &mut a.number_win, App::number_window),
+    dialog(|a| &mut a.delete_win, App::delete_window),
     dialog(|a| &mut a.calibrate_win, App::calibrate_window),
     dialog(|a| &mut a.crop_win, App::crop_window),
     dialog(|a| &mut a.marks_win, App::marks_window),

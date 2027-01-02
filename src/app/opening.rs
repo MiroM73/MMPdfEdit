@@ -430,6 +430,13 @@ impl App {
         spec: RenderSpec,
         result: Result<crate::pdf::Bitmap, PdfError>,
     ) {
+        // First the previews of the windows: their document may have no tab. Each takes only what
+        // it asked for, one answer per request, so the pane and the view still get theirs.
+        let previews = self.page_previews().into_iter();
+        if let Some(preview) = { previews }.find(|p| p.is_waiting_for(&spec)) {
+            preview.accept(ctx, spec, result);
+            return;
+        }
         let Some(doc) = self
             .tabs
             .iter_mut()

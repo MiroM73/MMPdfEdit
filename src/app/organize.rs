@@ -141,15 +141,10 @@ impl App {
         self.request_pages(PageOp::Rotate { pages, quarters });
     }
 
-    /// Organize → Delete Pages. The last page cannot be deleted.
+    /// Organize → Delete Pages…: the window, filled in with the pages the command is about.
     pub(in crate::app) fn delete_pages(&mut self) {
         let pages = self.page_targets();
-        let all = self.doc().is_some_and(|d| pages.len() >= d.pages.len());
-        if all {
-            self.info(t!("organize.error.last_page"));
-            return;
-        }
-        self.request_pages(PageOp::Delete { pages });
+        self.open_delete_dialog(pages);
     }
 
     /// What follows an answer to a page operation (also a refused one): the document forgets what
@@ -159,6 +154,9 @@ impl App {
         let by = self.doc_by_id(id).map(|d| d.find.by);
         let by = by.filter(|w| self.shows(*w, id));
         let shown_in = by.or_else(|| self.window_showing(id));
+        for preview in self.page_previews() {
+            preview.forget(id);
+        }
         let Some(doc) = self.doc_by_id(id) else {
             return;
         };
