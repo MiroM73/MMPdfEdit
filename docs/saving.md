@@ -7,6 +7,10 @@
 | Home → **Save** (Ctrl+S) | writes the changes into the opened file; available while there is something to save |
 | Home → **Save As…** (Ctrl+Shift+S) | writes the document under another name; the tab goes on with the new file. A document without changes is copied as it is |
 
+The Save icon on the Home tab and in the quick access toolbar is a **split button**: a click on the icon saves at once,
+the small arrow next to it opens a menu with *Save* and *Save As…*. Without unsaved changes the icon and *Save* are
+disabled and *Save As…* stays available.
+
 A document with unsaved changes has a `*` before its name, on its tab and in the window title. Undoing every
 change since the last save removes it.
 

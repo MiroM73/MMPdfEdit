@@ -19,7 +19,7 @@ saved, and a document with such a change is marked with `*` like any unsaved one
 | **Split** the document into several files | Organize → *Split Document*, see [below](#split-document) |
 | **Merge** several files into one | Organize (or Convert) → *Merge Files*, see [below](#merge-files) |
 | **Move** pages | drag the thumbnail (or the picked ones, as a block) to the line that shows where they go; right click → *Move to Start* / *Move to End* |
-| **Delete** pages | Organize → *Delete Pages*, the *Delete* key over the Thumbnails pane (the page in view when none is picked), or right click a thumbnail → *Delete* |
+| **Delete** pages | Organize → *Delete Pages…* opens a window with a preview, see [below](#delete-pages); at once: the *Delete* key over the Thumbnails pane (the page in view when none is picked), right click a thumbnail → *Delete*, or right click a page of the document → *Delete Page* |
 
 ## Header, footer, watermark and Bates numbering
 
@@ -49,6 +49,21 @@ One window with three tabs; the three commands of Organize → *Page marks* open
 In the Thumbnails pane a click shows the page, **Ctrl+click** adds or takes away a page, **Shift+click** picks
 the pages from the last one clicked. A right click on a thumbnail that is not picked picks only it. Without a
 pick the commands of the Organize tab work on the page in view. The last page of a document cannot be deleted.
+
+## Delete pages
+
+Organize → *Delete Pages…* (#252) opens a window with the pages to delete: a page or a range such as `3`, `2-5` or
+`1-3, 7`. It starts with the picked pages, else with the page in view.
+
+- The **preview** shows exactly the pages that will be deleted. Go through them with the arrows, or click the left or the
+  right half of the picture.
+- *Delete* or Enter deletes them as one Undo step; *Cancel* or Esc changes nothing.
+- A wrong range is explained in the window. All pages cannot be deleted.
+- A right click on a page of the document (#255) offers *Delete Page*, which deletes the clicked page at once (one Undo
+  step), and *Delete Pages…*, which opens the window with the clicked page filled in. Neither looks at the current page or
+  the pages picked in Thumbnails. They are disabled when the document has one page or does not allow changing its pages, and
+  while it is printed. *Delete* in the same menu removes the selected object.
+- When the pages of the document change while the window is open, it says so and waits until the new preview is shown.
 
 ## Number pages
 

@@ -383,6 +383,10 @@ HDC printing and page handles).
 - **Quick access toolbar** (`app/quickaccess.rs`): a row of small icon buttons above the tab names from
   `Config::quick_access` (command ids, default open / save / undo / print), enabled like their ribbon buttons; the
   context menu of every ribbon button adds / removes it, the one of a toolbar button removes it.
+- **Split buttons** (#256, `app/splitbutton.rs`): `menu_of(command id)` gives the commands in the menu of a button (only Save
+  has one); `menu_arrow` draws the arrow next to a large ribbon button or a toolbar button, a widget of its own with its own
+  popup id, because the context menu of a button has the default one. `command_entry` draws a registry command as a menu
+  entry, also for the page menu (`canvas.rs`).
 - **Quick Launch** (#209, `app/quicklaunch.rs`, search in `quicksearch.rs`): the box after those buttons, also when there are
   none. `QuickLaunch` needs only its own state and the `CommandState`; the chosen command goes back like a click on a
   toolbar button. `keys` runs in the frame **before** everything else that reads keys and takes Esc, Enter and the arrows
@@ -740,6 +744,23 @@ HDC printing and page handles).
   dropped when it arrives (`AbortDoc`) and the job is answered `Cancelled`. **Properties…** runs
   `printer_properties_for` on a short-lived thread over the window that had the focus (taken on the UI thread); Properties
   and Print are disabled while it is open and the thread repaints the UI when it ends.
+- **Duplex and color** (#253): `PrintDialog::devmode` is the only place of the choices; `app/dialogs/print/device.rs` shows and
+  changes it through `print/devmode.rs` (pure; every access is checked against the buffer and `dmSize`), and Properties… gets and
+  returns the same bytes. What the printer can do and its default `DEVMODE` come from `remote::printer_support`: a helper
+  process started only for this question, because a driver may crash or hang and the question is asked as soon as the
+  window opens. Its `Watch` ends it when another printer is selected or the window is closed, a limit after 60 s; no answer
+  means disabled controls and a job with the defaults. `PrintSession::start` sends a `DEVMODE` once more through the driver
+  before `CreateDCW`. Black and white also sets `PrintSettings::grey` (`FPDF_GRAYSCALE`): "Microsoft Print to PDF" turns
+  `dmColor` back to color; `devmode::after_box` keeps the choice over its property box.
+- **Preview** (#254, `app/dialogs/print/preview.rs`): `chosen_pages` is the one function that makes the pages of the range, for the
+  preview and for Print; its last answer is kept, so a list of thousands of pages is not made in every frame. The picture is
+  a `PagePreview` ([Page organisation](#page-organisation-issue-16)); the comment summary has no tab and gives its own id and
+  `summary_pdf::PAGE`. `end_print_dialog` releases the pictures, the question to the driver and the summary, however the
+  window was closed.
+- **Order with two sides** (#253): the answer `PrintStarted` carries the `Sides` the job really prints, and only then
+  `print_sequence` makes the order. `None` in it is a blank side (`print_page(id, None)`, an empty `StartPage` / `EndPage`);
+  collated copies get one after an odd number of pages, others repeat whole sheets. Debug builds: `MMPDFEDIT_ENGINE_FAULT` =
+  `crash-printer` / `hang-printer`.
 - **Comment summary** (#136): `saving/summary.rs` takes the snapshot like the Summary copy, `summary_pdf.rs` (pure) lays the entries of
   `xfdf::entries` out on A4 pages, the in-memory engine opens the file and `App::print_summary` owns it; dropping it closes it. Its
   id is no tab's, so the ordinary checks of `PrintJob::doc()` leave the tabs alone.
@@ -1155,6 +1176,17 @@ The plan and the decisions are in `docs/issues/15-page-organisation.md`; the use
   file continues the one before it). `EditSession::write_labels` rewrites the catalog next to `write_tree` (only when the
   order changed or labels were set, #107; no labels → nothing written; unreadable tree → `/PageLabels` removed); `clean::keep_labels` does the
   same for Extract Pages. Rotate alone never touches the catalog.
+- **Delete Pages** (#252, `app/dialogs/delete_pages.rs`): `open_delete_dialog(pages)` fills in the range; the pages are sorted
+  and counted once before the "all pages" check. The window keeps the slots the numbers were typed for; when they change,
+  Delete waits until the new preview was drawn.
+- **Page menu** (#255): a right click remembers `tools::ClickedPage` (page, slot, number of pages); `still` gives the page only
+  while all three are so, and is asked when the menu is drawn and again when the choice is done, so a page number that
+  means another page meanwhile deletes nothing.
+- **Page preview** (#252, `app/page_preview.rs`): `PagePreview` shows one page of a list with arrows. It knows no tab: the caller
+  gives the document id, the pages, their sizes and revisions (`PreviewSource`), draws with `ui` and then calls `ask`, which
+  requests one picture at a time (the shown page, the next, the one before). `App::page_previews` lists all of them:
+  `thumb_rendered` offers them an answer first, each takes only the request it waits for, and `pages_answered` makes them
+  forget their pictures.
 - **Number Pages** (#107, `app/dialogs/number_pages.rs`): the labels the user sets are part of `PageState`
   (`labels: Option<Arc<LabelSet>>` = the ranges and the slot order they were made for), so undo / redo
   (`PageOp::Set`), the unsaved `*` and later page operations need nothing of their own. `PageOp::SetLabels`

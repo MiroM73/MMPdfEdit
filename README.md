@@ -95,7 +95,7 @@ needs no installation ([more about installing](docs/installing.md)).
   crashes it is left out, the other pages, the other documents and unsaved changes stay, and an engine that does not
   answer can be stopped
 - updates (Help → Check for Updates, Windows): the program asks GitHub for a new release at start (can be set to once a day or never) and installs it over itself
-- printing (Home → Print…, Ctrl+P, Windows): printer and its driver properties, page range, copies, fit / shrink / actual size, annotations; see [printing](docs/printing.md)
+- printing (Home → Print…, Ctrl+P, Windows): printer and its driver properties, page range with a preview, copies, duplex, color or black and white, fit / shrink / actual size, annotations; see [printing](docs/printing.md)
 - [command line](docs/command-line.md): `mmpdfedit file.pdf --page N`, `--print` (silent printing), `--lang`; Help → Default app for PDF files (Windows)
 - password-protected PDFs: the tab asks for the password (asks again when it is wrong); it is never stored
 - [links](docs/links-and-bookmarks.md) (Hand / Select Text): click to follow a link to a page, a web address (asks first) or

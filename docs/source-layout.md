@@ -43,6 +43,8 @@ The files of `src/` and the conventions of the code.
 | `src/presentation.rs`, `src/power.rs`, `src/app/fullscreen.rs` | full screen and presentation (#116): keys, timers, `SetThreadExecutionState` guard, hidden chrome and the thin toolbar |
 | `src/icons.rs`, `assets/icons/` | embedded Tabler SVG icons tinted by the theme |
 | `src/app/tabs/` | tabs: `mod.rs` activating, closing, switching, labels and the title style; `strip.rs` the tab strip, the sorted tab list, moving and dragging; `remember.rs` the recent files list, session sync / restore |
+| `src/app/page_preview.rs`, `src/app/dialogs/delete_pages.rs` | the preview of pages in a window (#252) and the Delete Pages window |
+| `src/app/splitbutton.rs` | the arrow and the menu of a split button (Save, #256), a registry command as a menu entry |
 | `src/previews.rs` | low-resolution previews of the pages around the view (order, cache, one request at a time) |
 | `src/update.rs` (tests: `update_tests.rs`), `src/http.rs` (tests: `http_tests.rs`), `src/app/dialogs/update.rs` | update check over WinHTTP, download, in-place installation of exe + `pdfium.dll`, restart; the Updates window |
 | `src/recent.rs` | labels of the Recent Files list, background check for missing files |
@@ -123,7 +125,7 @@ The files of `src/` and the conventions of the code.
 | `src/diag/`, `src/app/dialogs/report.rs` | the log file (#126): `mod.rs` the logger and the panic hook, `scrub.rs` taking out paths and names, `report.rs` the text of the report, `sys.rs` versions; the Report a Problem window |
 | `src/app/markup.rs` | comments on the page: keys of the picked comment, Edit comment from its menu, showing the Comments pane for a comment to write |
 | `src/app/engine.rs` | running commands, shortcuts, the command state |
-| `src/print.rs`, `src/pdf/winprint.rs`, `src/app/printing.rs`, `src/app/dialogs/print.rs` | printing: pure page range / copies / placement on the paper (tested); Win32 printer list, device context and print session; the job state and progress; the Print window |
+| `src/print.rs`, `src/print/devmode.rs`, `src/pdf/winprint.rs`, `src/app/printing.rs`, `src/app/dialogs/print.rs`, `src/app/dialogs/print/device.rs`, `src/app/dialogs/print/preview.rs` | printing: pure page range / copies / placement on the paper and the duplex and color fields of a `DEVMODE` (tested); Win32 printer list, device context and print session; the job state and progress; the Print window with its duplex and color controls and its preview |
 | `vendor/lopdf/` | patched copy of `lopdf` 0.48.0: a limit for the values of object streams (#240); a new version needs the patch again (see its `PATCHES.md`) |
 | `vendor/pdfium-render/` | patched copy of `pdfium-render` 0.9.7 (see its `PATCHES.md`) |
 | `src/config.rs` | `Config` (serde defaults), load / atomic save |
